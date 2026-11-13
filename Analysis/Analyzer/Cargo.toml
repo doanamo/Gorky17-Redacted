@@ -1,0 +1,10 @@
+[package]
+name = "analyzer"
+version = "0.1.0"
+edition = "2021"
+description = "Independent cross-check of Ghidra's function boundaries for gorky17.exe, using the iced-x86 decoder"
+publish = false
+
+[dependencies]
+iced-x86 = "1.21"
+serde_json = "1"

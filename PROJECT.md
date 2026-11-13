@@ -8,7 +8,11 @@ The project's checklist, decision log and condensed memory. Keep it current: tic
 
 Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG release) run **natively on macOS (Apple Silicon)**. Later, use the same codebase to make it run better, look better and gain gameplay features.
 
-**Approach:** static recompilation. Translate the x86 code in `gorky17.exe` to C, compile it natively with clang, and replace the Windows-specific parts with our own runtime. Over time, replace recompiled functions with hand-written C.
+**Approach, in this order:**
+1. **Static recompilation.** Translate the x86 code in `gorky17.exe` to C and compile it natively with clang. The Windows-specific parts (Win32, DirectDraw, Miles, video) are replaced by our own **runtime, written in Rust**.
+2. **Get the game fully working** this way first.
+3. **Then gradually re-implement the game's functions in Rust**, one function or module at a time, replacing the recompiled C while the game keeps working.
+4. **Then modding and new features** (better rendering, widescreen, quality-of-life, gameplay additions), built on the Rust code.
 
 ## Ground rules
 
@@ -34,7 +38,7 @@ Folders use capitalized names. File names use PascalCase (`VerifyGame.sh`, `Prin
 | `Game/Game.sha256` | SHA-256 of every other file in `Game/` (the one file we add to `Game/`) | Never (inside `Game/`) |
 | `Analysis/Ghidra/` (except `Scripts/`, `SKILL.md`) | Ghidra project + run logs (generated) | Never |
 | `Analysis/Output/` | Generated exports: JSON, reports (planned) | Never |
-| `Runtime/` | Our replacements for Win32 / DirectDraw / Miles / video (later) | Yes |
+| `Runtime/` | Our replacements for Win32 / DirectDraw / Miles / video, in Rust (later) | Yes |
 | `Build/` | Generated C and binaries (later) | Never |
 
 There's no separate `Tools/` folder. Ghidra scripts live in `Analysis/Ghidra/Scripts/`, everything else in `Analysis/Scripts/` (decided 2026-11-13).
@@ -161,17 +165,24 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-13 | Checksum moved to `Game/Game.sha256`, not committed | User decision; `VerifyGame.sh` skips that file |
 | 2026-11-13 | Placeholders in `Game/` and `Installer/` + `Installer/ExtractGame.sh` (tracked) | A fresh clone shows where the user's game goes and extracts it in one step |
 | 2026-11-13 | **Release prebuilt recompiled binaries** that only run with the user's own GOG game files; the launcher checks `gorky17.exe` and the files against the known GOG checksums | Much simpler for users (no compiler, no long build) and easier to support; owning the game stays a hard requirement |
+| 2026-11-13 | **Translate the MSVC C runtime and libjpeg 6b like game code**; don't replace them with macOS's C library or Rust (for now) | Simplest and behaves identically; they use the game's 32-bit memory and structures; swapping hot spots can come in Phase 5 |
+| 2026-11-13 | **Graphics: implement the game's Direct3D 6 subset (and DirectDraw) on Metal from the start**, no own software rasterizer | The game's needs are simple; a GPU layer is not much harder and avoids writing and later replacing a rasterizer |
+| 2026-11-13 | **Long-term order:** recompile to C with a Rust runtime → get the game working → gradually re-implement in Rust → modding and features | User plan: working game first, then a cleaner Rust codebase, then extensions |
 | 2026-11-13 | Final step before release: a Rust UI app that guides the user through providing the game, recompiling and running it (Phase 6) | User plan; kept last on purpose |
 | 2026-11-13 | Languages: Java only for Ghidra scripts (in `Analysis/Ghidra/Scripts/`), Python for helpers, Rust for the recompiler | Plain Java has no built-in JSON support; Python is quicker for helpers |
 | 2026-11-13 | Analysis outputs are not committed; the recipe `RebuildAnalysis.sh` is | Outputs are derived from the game and large; a tested rebuild takes about 1 minute |
 | 2026-11-12 | General Ghidra know-how in `Analysis/Ghidra/SKILL.md` (a tracked project file, referenced from CLAUDE.md); no plugins or installed skills | Plugins were too much hassle; keep it simple and inside the project |
 
 ## Open questions
-- [ ] What does `ole32 CoCreateInstance` create? (DirectShow / Windows Media for `.asf`?)
-- [ ] Which DirectDraw interfaces, methods and display modes does the game use? (Probably 640×480, 8 or 16 bit.)
-- [ ] Is there self-modifying code, or code generated at run time? (Unlikely for MSVC.)
-- [ ] Does the code also load anything through `LoadLibraryA`/`GetProcAddress` at run time, beyond the import table?
-- [ ] What does `renderapi\3df.cpp` do? (3dfx/Glide leftovers?)
+- [x] ~~What does `CoCreateInstance` create?~~ `CLSID_AMMultiMediaStream` / `IAMMultiMediaStream`: DirectShow multimedia streaming, which plays the 15 `.asf` cutscenes into DirectDraw surfaces (Step 11)
+- [ ] Which DirectDraw/Direct3D methods? **Color depth answered: 16-bit** (device list accepts only 640×480 at >8 and ≤16 bpp, Step 12). Known so far: 640×480 ("brak trybu graficznego 640x480" = "no 640x480 graphics mode"), uses `DirectDrawEnumerateExA` when present. **Plan: answer it in Phase 3 by logging every call into our DirectDraw implementation**; that's more reliable than static data-flow analysis.
+- [x] ~~Is there self-modifying code?~~ Not through normal means: `.text` is read-only and no memory-protection functions are imported (Step 10). Caveat: `GetProcAddress` lookups (API report).
+- [x] ~~Run-time loading?~~ `winmm.dll!timeGetTime`, `user32.dll!MessageBoxA`/`GetActiveWindow`/`GetLastActivePopup`, `DDRAW.DLL!DirectDrawEnumerateExA`, `KERNEL32!IsProcessorFeaturePresent`. Nothing that could modify code (Step 11)
+- [x] ~~Which video player runs?~~ **Always the DirectShow/ASF player** (Step 13):
+  - The intro sequence (FUN_0040fa10) and FUN_00413380 play videos through **FUN_0045d620**, which builds `<game folder>avi\<name>`, lower-cases it, **replaces `.avi` with `.asf`**, and calls the DirectShow player **FUN_00436ae0**.
+  - Around each video it shuts Miles down and restarts it with `AIL_quick_startup(1, 0, 44100, 16, 2)` = **44.1 kHz, 16-bit, stereo**.
+  - The old AVIFile player (FUN_0045d240 → FUN_0045cfb0) is **dead code**: it's referenced nowhere. The AVIFile/`ICLocate`/`ICSendMessage` imports are only used by it, so they get logging stubs.
+- [ ] What does `renderapi\3df.cpp` do? (3dfx/Glide leftovers?) Related: the game uses **Direct3D 6**; its "Software Renderer" option is Direct3D's own software device, not the game's (Step 12).
 - [ ] Formats of `sprite.dat`, `other.dat`, `r*.dat`, `adjust.kdt`.
 
 ---
@@ -186,7 +197,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] SHA-256 baseline of `Game/` + `Analysis/Scripts/VerifyGame.sh`
 - [ ] Cargo project for the Rust analyzer in `Analysis/Scripts/analyzer/` (when needed)
 
-### Phase 1 — Static analysis *(plan below; in progress)*
+### Phase 1 — Static analysis *(done 2026-11-13; see the Phase 1 summary)*
 - [x] Install the analysis tools: Ghidra 12.2 + JDK 25; the headless analyzer runs
 - [x] Headless Ghidra import + auto-analysis of `gorky17.exe` (results below)
 - [x] Export the function list (`Functions.json`) and vtable candidates (`VTables.json`) to `Analysis/Output/` (results below)
@@ -196,13 +207,14 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] Create functions for the startup stubs/chains and exception handler stubs (Step 5): 99.6% of decoded code is now inside functions
 - [x] Split the 5 constructors absorbed into their startup stubs; checked the 21 unreferenced vtables (Step 7): **function discovery done, 8,351 functions**
 - [x] Explain the 112 KB of undefined bytes: 48% padding, 49% dead code (an unreachable island), 3% section tail (Step 6)
-- [ ] Export the call graph, cross-references and jump tables
-- [ ] Identify the statically linked C runtime functions
-- [ ] Coverage report: share of `.text` covered by known functions; list of gaps
-- [ ] Indirect-call report: call sites, which targets are resolved and which aren't
-- [ ] Usage report for DirectDraw, Miles, video and COM objects
-- [ ] Independent cross-check with our own Rust analyzer (`iced-x86`)
-- [ ] Go/no-go review for Phase 2
+- [x] ~~Export cross-references and jump tables~~: not needed separately; switch tables are resolved in the analyzer, references via `CallGraph.json`
+- [x] Identify the statically linked C runtime and libraries (Step 9): game 0x401000–0x4e4cdf, **libjpeg 6b** 0x4e4ce0–0x4f6162, **MSVC C runtime** 0x4f6163–end
+- [x] Export the call graph (`CallGraph.json`)
+- [x] Coverage report: every byte of `.text` classified (Steps 1–7)
+- [x] Indirect calls/jumps: vtables (231), callbacks (944), startup table (961), switch tables (79 resolved, 47 left) (Steps 2–8)
+- [x] Usage report: imports by caller, run-time loading, COM, video, display mode (Steps 9, 11); DirectDraw method details deferred to Phase 3 logging
+- [x] Independent cross-check with our own Rust analyzer (`iced-x86`): 99.8% match (Step 8); instruction inventory (Step 10)
+- [x] Go/no-go review for Phase 2: **go** (Phase 1 summary)
 
 ### Phase 2 — Recompiler prototype
 - [ ] Design the intermediate form for instructions (operands, flags, x87 FPU)
@@ -210,11 +222,13 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [ ] Dispatch table for indirect calls, with logging for unknown targets
 - [ ] Compile all generated C with clang, without running it yet
 
-### Phase 3 — Runtime
+### Phase 3 — Runtime (in Rust)
+- [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C"`) for every import and COM method
 - [ ] Loader: map the exe image into the 4 GB block and resolve imports to our stubs
 - [ ] KERNEL32/ADVAPI32: files (case-insensitive paths, mapped to `Game/`), heap, time, registry stored in a file
 - [ ] USER32: SDL3 window, input, message loop
-- [ ] DirectDraw: surfaces, palette, blitting, then present through SDL or Metal
+- [ ] DirectDraw (640×480, 16-bit): surfaces, blitting, gamma
+- [ ] Direct3D 6 subset (`IDirect3D3`, devices, textures, Z-buffer, drawing) **on Metal**
 - [ ] Miles quick API on Core Audio or SDL audio
 - [ ] Cutscene video via FFmpeg or AVFoundation
 - [ ] First boot to the main menu
@@ -224,9 +238,14 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [ ] Save games stored outside `Game/`
 - [ ] Mac app bundle (the setup flow itself is the Phase 6 app)
 
-### Phase 5 — Improvements (future)
-- [ ] Replace key functions with hand-written C (rendering, UI, combat)
-- [ ] Scaling, widescreen, modern controls, quality-of-life features, mods
+### Phase 5 — Re-implement in Rust (after the game works)
+- [ ] Mechanism to swap a single recompiled function for a Rust function with the same interface, switchable for side-by-side testing against the original
+- [ ] Re-implement step by step, starting where it pays off most (rendering, UI, file formats, game logic, combat); keep the game playable after every step
+- [ ] Name and document functions and classes as they are understood
+
+### Phase 5b — Modding and new features
+- [ ] Mod support on top of the Rust code
+- [ ] Scaling, widescreen, modern controls, quality-of-life features, gameplay additions
 
 ### Phase 6 — Release (last step)
 - [ ] **Setup and launcher app with a UI, written in Rust.** It walks the user through:
@@ -235,6 +254,15 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
   - running the game with our **prebuilt recompiled binaries** (no compiling on the user's Mac)
 - [ ] Release packaging: the app + prebuilt binaries + runtime. Never game files or the original exe. (This app comes last, after everything else works.)
 - [ ] Before release: final check of what's being distributed and how it's presented (credit the original developers, link to the GOG store page)
+
+### Option (undecided): web version via WebAssembly
+Not planned, just kept possible (noted 2026-11-13). Both halves can target WebAssembly: Rust natively (`wasm32-unknown-unknown`), the recompiled C with clang or Emscripten. Users would still provide their own game files, picked in the browser.
+
+**Design choices that keep this open (cheap to follow now):**
+- Keep the game's memory as **one 32-bit address space**. WebAssembly memory is 32-bit too, so it maps naturally.
+- Keep platform code (window, input, audio, video, files, threads) behind **one runtime layer**, so a web backend can replace the macOS one.
+- Don't rely on real OS threads in the core. The game calls `CreateThread`; threads on the web need special server headers.
+- Implement C++ exception unwinding in our own runtime, not via OS-specific mechanisms.
 
 ---
 
@@ -492,6 +520,212 @@ Only **8 of 7,376** undefined ranges have any reference into them.
 
 ---
 
+### Step 8 results: independent cross-check with iced-x86 (2026-11-13)
+Read-only. Tool: `Analysis/Analyzer/`, a Rust project using `iced-x86` 1.22 and `serde_json` (7 crates downloaded, ~19 MB in `~/.cargo/registry`; build output in `Analysis/Analyzer/target/`, git-ignored). `ExportFunctions.java` now also writes a `noReturn` flag; Ghidra knows 2 no-return functions (`__exit`, `__CxxThrowException@8`).
+```bash
+cargo build --release --manifest-path Analysis/Analyzer/Cargo.toml
+Analysis/Analyzer/target/release/analyzer Game/gorky17.exe Analysis/Output/Functions.json Analysis/Output/CrossCheck.json
+```
+For each function, the analyzer decodes from the entry, follows the code (stopping at `ret`, no-return calls and tail calls into other functions), resolves `switch` jump tables, and compares the bytes it reaches with Ghidra's ranges. The run takes 0.3 s.
+
+| | First run | Final |
+|---|---|---|
+| Functions matching Ghidra exactly | 8,314 | **8,332 (99.8%)** |
+| We reach less | 23 | 4 |
+| We reach more | 14 | 15 (710 of their 714 extra bytes are **shared code**) |
+| Switch tables resolved | 46 | 79 |
+| Bytes reached (Ghidra: 956,492) | 946,770 | 955,721 |
+
+**Findings:**
+- **Ghidra's function boundaries are confirmed** by an independent decoder for 99.8% of functions.
+- **Shared code:** some functions, mostly C runtime assembly such as `_strstr` and FUN_00500ac0, `jmp` into the *middle* of another function to reuse its code. Ghidra gives each byte one owner and ends the function at such a jump. **The recompiler must support jumps into the middle of another function.**
+- **MSVC switch shapes found in this exe**, all now handled:
+  - `cmp idx, N; ja default; jmp [idx*4 + table]`
+  - the bound in a register: `mov ebp, 4; cmp eax, ebp`
+  - **two-level**: `mov cl, byte [eax + bytetable]; jmp [ecx*4 + table]`; entries = max(byte table) + 1
+  - a mask instead of a compare: `and edx, 3`
+  - the compare on the variable the index came from: `cmp dword [ebp-0x10], N` … `mov edx, [ebp-0x10]` (unoptimized library code)
+- The optimizer **moves unrelated instructions** (here FPU code) between the `cmp` and the `ja`.
+
+**Mistake caught along the way:** a version that guessed the instructions before a jump by decoding *backwards* sometimes picked a misaligned window. It decoded cleanly and lined up with the jump, but swallowed the real `cmp`. Exact matches went up while the total reached went *down*, which exposed it. The fix rebuilds the window from instructions already decoded *forward* (correct alignment), resolving jumps after each walk and repeating until nothing changes.
+
+**Left open:** 4 functions with unusual switch shapes (two two-level switches, two C runtime routines); 47 indirect jumps unresolved, most in functions that Ghidra also didn't resolve further (those still match exactly). The recompiler's run-time check covers them.
+
+---
+
+### Step 9 results: C runtime and libraries (2026-11-13)
+Read-only. Tools:
+- `Analysis/Ghidra/Scripts/ExportCallGraph.java` → `Analysis/Output/CallGraph.json`: 21,434 call sites; calls through import thunks are resolved to the import
+- `Analysis/Scripts/FindRuntimeBoundary.py`
+- `Analysis/Scripts/SummarizeRegions.py`
+
+**How the boundaries were found:** the linker puts libraries after the program's code. Game code calls a library, but the library almost never calls game code. For each possible boundary, count the calls from above it into code below it:
+- **From 0x4f6163 to the end there is exactly 1**: the runtime's startup `entry` calling **FUN_004012a0, the game's `WinMain`**. That's where the C runtime starts.
+- **From 0x4e4ce0 there are only 2**, the second being a call into FUN_00401010. That's another self-contained block. Its strings ("Bogus Huffman table definition", "Copyright (C) 1998, Thomas G. Lane", version "6b  27-Mar-1998") identify it as **libjpeg 6b**, the Independent JPEG Group library (open source). It calls no Windows functions.
+
+| Part | Addresses | Functions | Bytes |
+|---|---|---|---|
+| Game code (incl. its exception pieces) | 0x401000–0x4e4cdf | 7,451 | 832,873 |
+| libjpeg 6b | 0x4e4ce0–0x4f6162 | 176 | 70,142 |
+| MSVC C runtime | 0x4f6163–0x507441 | 724 | 53,477 |
+
+**Imported Windows functions, by caller** (calls made by the import thunks themselves are not counted):
+- **Game only (80):**
+  - window/messages/dialogs (USER32)
+  - `DirectDrawCreate`, `DirectDrawEnumerateA`
+  - all 8 Miles `AIL_quick_*`
+  - AVI (`AVIStream*`, `ICLocate`, `ICSendMessage`)
+  - COM (`CoInitialize`, `CoCreateInstance`, `CoUninitialize`)
+  - registry
+  - threads (`CreateThread`, `ExitThread`, `Sleep`)
+  - timers (`QueryPerformanceCounter`/`Frequency`)
+  - file search (`FindFirstFileA`…), file mapping, `CreateDirectoryA`, `GetLocalTime`, `OutputDebugStringA`
+- **C runtime only (49):**
+  - heap (`HeapAlloc`…, `VirtualAlloc`)
+  - environment and command line
+  - console/std handles
+  - text conversion (`LCMapString*`, `CompareString*`, `GetStringType*`, `WideCharToMultiByte`)
+  - `ReadFile`/`WriteFile`/`SetFilePointer`
+  - exception plumbing (`RtlUnwind`, `RaiseException`, `UnhandledExceptionFilter`)
+  - `ExitProcess`
+- **Both (7):** `CreateFileA`, `CloseHandle`, `DeleteFileA`, `GetModuleHandleA`, `LoadLibraryA`, `GetProcAddress`, `MultiByteToWideChar`.
+- **Never called directly (13 of 149):** `GetOEMCP`, `GetACP`, `GlobalAlloc`, `GlobalFree`, `_lclose`, `_lwrite`, `OpenFile`, `SetCursorPos`, `GetFocus`, `DeleteObject`, `GetDIBits`, `CreateCompatibleBitmap`, `SelectObject`. Probably dead code or use through pointers; the runtime can start with logging stubs for these.
+
+**Decided (2026-11-13): translate the C runtime and libjpeg exactly like game code; don't replace them with macOS's C library or Rust for now.**
+- They work on the game's 32-bit memory and data structures (heap blocks, `FILE` structs, libjpeg's structs). Native macOS code uses 64-bit pointers and its own layouts, so mixing the two is error-prone.
+- Translated, they behave *exactly* like the original: `rand()` sequences, `printf` float formatting, `qsort` order, libjpeg decoding.
+- They're small (123 KB together), and everything they need from the OS goes through the Windows functions the runtime implements anyway.
+- Later (Phase 5), hot spots like `memcpy`/`memset`/`strlen`, or all of libjpeg, can be swapped for native or Rust versions working on the game's memory. We have libjpeg 6b's exact source.
+
+So the runtime must implement **136 Windows functions** (80 + 49 + 7) plus the DirectDraw/COM methods, with stubs for the 13 unused ones.
+
+---
+
+### Step 10 results: instruction inventory (2026-11-13)
+Read-only. `analyzer inventory` mode (same walk as the cross-check, every reachable instruction counted once):
+```bash
+Analysis/Analyzer/target/release/analyzer inventory Game/gorky17.exe Analysis/Output/Functions.json Analysis/Output/Instructions.json
+```
+**289,351 instructions, 128 different mnemonics: the translator's to-do list.**
+
+| CPU feature | Instructions |
+|---|---|
+| 386 integer | 255,358 |
+| 8086/186 basics | 12,146 |
+| **x87 FPU** (8087/287/387) | **21,831** (7.5%) |
+| MMX | 12 |
+| `cpuid` | 3 |
+| SSE | 1 |
+
+- Most common: `mov` 32.7%, `push` 14.8%, `call` 7.2%, `add`, `pop`, `lea`, `test`, `cmp`, `je`, `ret`, `jmp`, `fld` (2.1%).
+- **Prefixes:** `rep` 942, `repne` 509 (string copies and `strlen`-style scans), no `lock`.
+- **`fs:` 1,395 times, all `fs:[0]`:** the Windows exception-handler chain. The runtime needs one per-thread slot for it, nothing more.
+- **CPU detection at 0x470770:**
+  - flips EFLAGS bit 21 (`xor eax, 0x200000` with `pushfd`/`popfd`) to see whether `cpuid` exists
+  - runs `cpuid` (0x470812)
+  - executes `xorps xmm0, xmm0` inside a `try` block (0x47092a) to test OS support for SSE
+
+  The runtime decides what our emulated `cpuid` reports.
+- **MMX:** one small routine around 0x41c3f2 (10 `movq`, 2 `emms`), probably a fast copy. Easy to translate, or avoid by reporting "no MMX".
+- **Rare x87 instructions** (mostly in the C runtime's math code): `fsin`/`fcos`/`fptan`/`f2xm1`/`fyl2x`/`fxam`/`fldpi`, and the FPU state instructions `fnsave`/`frstor`/`fnstenv`/`fldenv`/`fnclex`. They need exact handling of the x87 stack and status word.
+- Others: `xlatb` (3), `cmpsw` (2), `jecxz` (1), `seta` (1).
+
+**Translator requirements:** full 32-bit integer x86 with flags, the x87 FPU with its register stack and control/status words (rounding modes matter for `__ftol`), `rep` string instructions, `fs:[0]`, a handful of MMX moves, and an emulated `cpuid`. **No self-modifying code is possible through normal means:** `.text` is read-only (`CODE EXECUTE READ`), and `VirtualProtect`, `WriteProcessMemory` and `FlushInstructionCache` are not imported. Remaining caveat: the game could fetch such a function with `GetProcAddress` (checked in the API report).
+
+---
+
+### Step 11 results: API usage (2026-11-13)
+Read-only. Tool: `Analysis/Scripts/ShowCallArguments.py`. It disassembles the instructions before each call to chosen imports and resolves pushed addresses in the data sections to strings or GUIDs.
+- **Run-time loading:**
+  - `winmm.dll!timeGetTime` (game clock)
+  - `user32.dll!MessageBoxA` (error boxes, game and C runtime), plus `GetActiveWindow`/`GetLastActivePopup` (C runtime)
+  - `DDRAW.DLL!DirectDrawEnumerateExA` (newer device enumeration, if present)
+  - `KERNEL32!IsProcessorFeaturePresent` (C runtime)
+  - Nothing that could modify code.
+- **COM:** a single object type, `CoCreateInstance(CLSID_AMMultiMediaStream {49C47CE5-9BA4-11D0-8212-00C04FC32C45}, IID_IAMMultiMediaStream {BEBE595C-9A6F-11D0-8FDE-00C04FD9189D})`. That's DirectShow's multimedia streaming, which plays video into a DirectDraw surface. It matches the **15 `.asf` cutscenes** in `Game/avi/` (ASF = Windows Media container). Our runtime will decode them with FFmpeg or AVFoundation.
+- **A second, AVI-based video player** (AVIFile API + `ICLocate`/`ICSendMessage` codecs) lives in a virtual method (FUN_0045d240, FUN_0045cfb0). The exe names `.avi` files that the GOG release doesn't have. Which player runs when is open.
+- **Display:** a 640×480 window at startup (0x4013a7); the error text "brak trybu graficznego 640x480" (Polish: "no 640x480 graphics mode"). The color depth comes from a variable. Method-level DirectDraw usage will come from **logging in our runtime** (Phase 3).
+- **Files:** saves are `SaveGame\%d.sav`; folders are searched with `%s\*.*` patterns.
+- Reading constants as GUIDs gives false positives (code bytes, import-table slots). Restrict to data sections and use known GUIDs.
+
+### Step 12 results: rendering technology (2026-11-13)
+Read-only. Tool: `Analysis/Scripts/FindKnownGuids.py`. It matches every 16-byte value in the data sections against Ghidra's lists of known Windows GUIDs (`iids.txt`, `guids.txt`) and shows which ones code refers to.
+- The exe contains Microsoft's **whole DirectX GUID table** (`dxguid.lib`: DirectDraw, Direct3D, Retained Mode, DirectInput, DirectPlay, DirectSound, DirectMusic…). Most of it is **never referenced**. Only the GUIDs that code uses matter:
+
+| GUID | Used at | Meaning |
+|---|---|---|
+| `IDirectDraw4` | 0x43785c, 0x438296, 0x43f098 | DirectDraw of **DirectX 6** |
+| `IDirect3D3` | 0x4378e3, 0x4382c9 | **Direct3D 6**: `QueryInterface` on the DirectDraw object (0x4378e3: `push &out; push IID; push obj; call [vtable+0]`) |
+| `IDirect3DTexture2` | 0x4097d4, 0x40cee2 | Direct3D textures (`QueryInterface` on a surface) |
+| `IDirect3DRGBDevice`, `IDirect3DRampDevice`, `IDirect3DRefDevice`, `IDirect3DNullDevice` | 0x40689f, 0x406836, 0x43861a, 0x438449, … | Microsoft's software 3D devices, probably for device selection |
+| `IDirectDrawGammaControl` | 0x407029 | screen brightness |
+| `IAMMultiMediaStream`, `IDirectDrawMediaStream` | 0x43696c, 0x436bdb | video playback into a DirectDraw surface |
+
+(`CDirect3DRMLight` "used" at 0x4688c1 is probably a coincidental 4-byte value; Retained Mode isn't used elsewhere.)
+- Game strings: **"Software Renderer"**, "Texture located in %s memory", pixel formats **"rgb565"** (16-bit) and "rgb332" (8-bit), "MMX technology %s", "Select New Direct3D Driver"; registry keys `Software\Metropolis\Gorky17 Demo` and `Software\Metropolis\Odium Demo` (Odium is the game's other title).
+- **Conclusion:** rendering is **DirectDraw + Direct3D 6** (3D with textures, presumably the 3D characters over 2D backgrounds), with a **"Software Renderer" option**. Likely 16-bit color.
+- **Is "Software Renderer" the game's own rasterizer? Most likely not.** Checked with Ghidra's decompiler (`Analysis/Ghidra/Scripts/Decompile.java` → `Analysis/Output/Decompiled/Renderer.c`):
+  - **FUN_00406700** builds the device list. It accepts only display modes of **640×480 with >8 and ≤16 bits per pixel** (so the game runs at **640×480, 16-bit color**), skips Direct3D's Ramp device, and flags Direct3D's RGB software device. After the loop it adds one more entry by **copying an existing Direct3D device entry** and renaming it "Software Renderer".
+  - **FUN_00438270** (per graphics driver): `DirectDrawCreate`, `QueryInterface(IDirectDraw4)`, `QueryInterface(IDirect3D3)`, `GetCaps`, `EnumDevices` (callback FUN_00438400).
+  - **FUN_004378d0** (renderer setup): `QueryInterface(IDirect3D3)`, then **`FindDevice`**. Without hardware support, textures go to system memory (`0x800`) instead of video memory (`0x4000`), which is the "Texture located in %s memory" message. Then `EnumZBufferFormats` (depth buffer).
+  - There is **one renderer class** (0x170 bytes, constructor FUN_00437640), and it always sets up Direct3D.
+  - **Conclusion:** "Software Renderer" is **Direct3D 6's own software rasterizer** (Microsoft's CPU device). The game makes the same Direct3D 6 calls in both modes, so choosing it doesn't let us skip Direct3D.
+  - **Consequence for Phase 3:** the runtime must provide the **subset of Direct3D 6 the game uses**. **Decided: implement it on Metal (GPU) from the start**, not as our own CPU rasterizer.
+
+
+### Step 13 results: closing the remaining gaps (2026-11-13)
+**Which video player runs:** always the **DirectShow/ASF player**.
+- FUN_0045d620 swaps `.avi` → `.asf` and calls FUN_00436ae0. It shuts Miles down around each video and restarts it at 44.1 kHz, 16-bit, stereo.
+- The AVIFile player (FUN_0045d240) is dead code.
+- Details: see the open questions. Decompiled code is in `Analysis/Output/Decompiled/Video.c` and `VideoPlay.c`.
+
+**Switch resolution improved** (analyzer):
+- It now looks back up to 64 instructions.
+- It handles a two-level switch whose index comes from a stack variable (FUN_004dd39c, FUN_004e6290).
+
+Result: **8,334 of 8,351 functions match Ghidra exactly; bytes reached 956,478 of 956,492.** The only 2 functions short are the C runtime's hand-written **`memcpy`/`memmove`** (FUN_004f6a90, FUN_004f95d0, identical code, 7 small jump tables each, bounds set far away). Ghidra resolves them. **Rule for the recompiler: use Ghidra's switch targets wherever our resolver has none.**
+
+**All 45 remaining unresolved indirect jumps are explained** (the analyzer now lists them):
+
+| Kind | Count | Handling in the recompiler |
+|---|---|---|
+| Jump to a Windows import through the import table (`jmp [0x508xxx]`) | 11 | call the runtime's implementation |
+| Virtual-method tail calls (`jmp [eax+0Ch]`…) | 9 | run-time dispatch table |
+| `memcpy`/`memmove` jump tables | 18 | Ghidra's targets |
+| `jmp eax`: 4 in the C runtime's exception unwinding, 1 a "call the hook if installed" stub at 0x493920–0x493949 (function pointers in globals 0x6b6a40…) | 5 | run-time dispatch table |
+| C runtime float-math dispatch `jmp [ebx]` (tables 0x530000, 0x530654) | 2 | run-time dispatch table |
+
+
+## Phase 1 summary: go/no-go for the recompiler (2026-11-13)
+**Verdict: go.** `gorky17.exe` is a good candidate for static recompilation.
+
+**What we know:**
+- **Code map:** 8,351 functions; every byte of `.text` classified.
+  - 88.8% is code in functions, cross-checked by an independent decoder (99.8% identical boundaries).
+  - ~5% is dead code, ~5% padding.
+  - Parts: game 833 KB, libjpeg 6b 70 KB, MSVC C runtime 53 KB. All three get translated.
+- **How code is reached:** direct calls, 231 vtables, 944 callbacks, a 961-entry startup table, 373 exception handler stubs, 79 resolved switch tables, shared code (jumps into the middle of functions), tail calls.
+- **Instructions:** 289,351 reachable, 128 mnemonics. Almost all 386 integer code, plus x87 FPU (7.5%), a handful of MMX, a CPU check with `cpuid`. No self-modifying code.
+- **C++ features:** exceptions on (35 throw sites, 29 catch blocks, 552 unwind pieces, `fs:[0]` chain); no RTTI.
+- **Windows surface:** 136 imported functions in use (80 by the game, 49 by the C runtime, 7 both; the AVIFile ones only by dead code), plus 4 loaded at run time. COM: DirectShow's multimedia stream (ASF cutscenes). **Graphics: DirectDraw + Direct3D 6 at 640×480, 16-bit.** Sound: 8 Miles "quick" functions, 44.1 kHz 16-bit stereo.
+
+**What the recompiler (Phase 2) must handle:**
+- all integer x86 with exact flags
+- the x87 FPU incl. rounding/control words
+- `rep` string instructions
+- `fs:[0]`
+- MMX moves and an emulated `cpuid`
+- indirect calls and jumps through a dispatch table, with a run-time check that logs unknown targets
+- jumps into the middle of functions
+- tail calls
+- C++ exception unwinding (in our runtime)
+
+**Still open (none blocks Phase 2):** the exact DirectDraw/Direct3D 6 methods used (answer by logging in Phase 3). Answered since: 16-bit color, rendering = DirectDraw + Direct3D 6 (implemented on Metal), video = DirectShow/ASF only, every unresolved indirect jump explained (Steps 12–13).
+
+**Rebuild:** `Analysis/Scripts/RebuildAnalysis.sh` rebuilds the Ghidra state; the read-only steps (8–11) are re-run with the commands in their sections.
+
+---
+
 ## Current status
 *Updated 2026-11-13.*
 - Game extracted; first exe inspection done; static recompilation chosen.
@@ -507,4 +741,10 @@ Only **8 of 7,376** undefined ranges have any reference into them.
 - Phase 1 step 7 done: absorbed constructors split, the 21 unreferenced tables explained. **Function discovery done: 8,351 functions.**
 - Recipe done (2026-11-13): `Analysis/Scripts/RebuildAnalysis.sh` replays steps 1–7. A test rebuild in a separate folder matched exactly (8,351 functions, 0 differences) in about 1 minute. Java scripts moved to `Analysis/Ghidra/Scripts/`; Python allowed for helpers; checksum moved to `Game/Game.sha256`.
 - Game setup: placeholders in `Game/` and `Installer/`, plus `Installer/ExtractGame.sh`. Tested: a fresh extraction is identical to our `Game/`.
-- **Next (proposed):** a git commit checkpoint (by the user), then the independent cross-check with our own Rust analyzer using `iced-x86` (needs Cargo to download the crate; ask first). After that: C runtime identification and the API usage report.
+- Checkpoint commit `e8ca462` made (2026-11-13).
+- Phase 1 step 8 done: iced cross-check, **99.8% of functions match Ghidra exactly** (see Step 8 results).
+- Phase 1 step 9 done: the code is game (833 KB) + **libjpeg 6b** (70 KB) + **MSVC C runtime** (53 KB). **Decided: translate the runtime and libjpeg like game code.**
+- Phase 1 steps 12–13 done: rendering is DirectDraw + **Direct3D 6** (the "Software Renderer" is Direct3D's own); **decided: implement it on Metal**. 640×480 at 16-bit. Videos always via DirectShow/ASF. All unresolved indirect jumps explained.
+- Phase 1 steps 10–11 done: instruction inventory (289,351 instructions, 128 mnemonics) and API usage (run-time loading, COM = DirectShow multimedia stream for the `.asf` cutscenes, 640×480).
+- **Phase 1 is complete. Verdict: go** (see the Phase 1 summary).
+- **Next (proposed):** a commit checkpoint, then **Phase 2: recompiler prototype**, starting with its design (how instructions, flags, the x87 FPU and memory are represented in C).

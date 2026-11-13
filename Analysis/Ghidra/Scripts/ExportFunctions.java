@@ -1,6 +1,6 @@
 // Exports every function Ghidra knows to a JSON file.
 // Usage: -postScript ExportFunctions.java <output.json>     (run with -readOnly)
-// One record per function: entry, name, how it was named, thunk flag,
+// One record per function: entry, name, how it was named, thunk flag, no-return flag,
 // calling convention, body ranges, size, caller/callee counts.
 // @category Gorky17
 
@@ -26,9 +26,9 @@ public class ExportFunctions extends GhidraScript {
                     ranges.append(String.format("[\"0x%s\", \"0x%s\"]", r.getMinAddress(), r.getMaxAddress()));
                 }
                 String rec = String.format(
-                    "  {\"entry\": \"0x%s\", \"name\": \"%s\", \"source\": \"%s\", \"thunk\": %b, " +
+                    "  {\"entry\": \"0x%s\", \"name\": \"%s\", \"source\": \"%s\", \"thunk\": %b, \"noReturn\": %b, " +
                     "\"convention\": \"%s\", \"size\": %d, \"callers\": %d, \"callees\": %d, \"ranges\": [%s]}",
-                    f.getEntryPoint(), esc(f.getName()), f.getSymbol().getSource(), f.isThunk(),
+                    f.getEntryPoint(), esc(f.getName()), f.getSymbol().getSource(), f.isThunk(), f.hasNoReturn(),
                     esc(f.getCallingConventionName()), f.getBody().getNumAddresses(),
                     f.getCallingFunctions(monitor).size(), f.getCalledFunctions(monitor).size(),
                     ranges);

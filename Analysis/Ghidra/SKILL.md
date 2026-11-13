@@ -115,6 +115,7 @@ Example scripts from real use:
 - [CheckCreated.java](Scripts/CheckCreated.java): read-only; checks that each address you created a function at still starts a function, or reports where it was merged
 - [ClassifyOrphans.java](Scripts/ClassifyOrphans.java): read-only; classifies orphan code by how it's reached → JSON
 - [PrintFunctionInfo.java](Scripts/PrintFunctionInfo.java): read-only lookup of addresses (owning function, noReturn, thunk, callers, references to it)
+- [Decompile.java](Scripts/Decompile.java): read-only; Ghidra's decompiled C for the functions containing given addresses; `out=/abs/path.c` writes to a file
 - [SplitTailCalls.java](Scripts/SplitTailCalls.java): **changes the project**; splits functions that absorbed their tail-call target (`stub:target` pairs)
 - [ExportUndefined.java](Scripts/ExportUndefined.java): read-only; undefined ranges of `.text` with every reference into them → JSON
 - [ClassifyUndefined.py](../Scripts/ClassifyUndefined.py): classifies those ranges by their bytes (padding, tables, function-like, other); Python, run with `python3 -I`
@@ -147,6 +148,25 @@ Example scripts from real use:
   - An alignment filter for function starts will skip them; handle them separately (byte pattern `B8 xx xx xx xx E9`).
 - **Ghidra records `jmp <function start>` (a tail call) as a CALL reference.** So "the instruction before this is a call" doesn't prove the bytes after it are code following a call. It may be a jump, and the bytes after it the start of the next stub.
 - **Classify orphan code by how it's reached:** called / jumped to from a function / falls through after a call / only from other orphan code / only from data (see `ClassifyOrphans.java`). Then look at a few of each by hand.
+- **MSVC `switch` jump tables** (seen in a 1999 exe; useful for any decoder, not just Ghidra):
+  - `cmp idx, N; ja default; jmp [idx*4 + table]` → N+1 entries
+  - the bound in a register: `mov ebp, 4; cmp eax, ebp`
+  - **two-level**: `mov cl, byte [eax + bytetable]; jmp [ecx*4 + table]`, where the `cmp` bounds `eax`; entries = max(byte table) + 1
+  - a mask: `and edx, 3` → 4 entries
+  - unoptimized code compares the variable, not the register: `cmp dword [ebp-0x10], N` … `mov edx, [ebp-0x10]`
+  - the optimizer may put unrelated instructions (e.g. FPU) between `cmp` and `ja`
+
+  **Don't find the `cmp` by decoding backwards from the jump.** A misaligned guess can decode cleanly, line up with the jump, and swallow the real `cmp`. Use the instructions you already decoded forward.
+- **Finding where statically linked libraries start:** export the call graph and, for each candidate boundary B, count calls from functions at/after B into functions before B. Libraries sit after the program's code and almost never call back, so the count drops to ~0 at a library's start. The C runtime's only back call is startup → `WinMain`. Identify a library by its strings (error messages, copyright, version).
+- **Import thunks** (`jmp [IAT entry]`) sit at the end of `.text`, among the C runtime. When attributing import calls to parts of the program, skip calls made *by* thunks, or every thunked import looks like a runtime call.
+- **Identifying COM/DirectX usage:** Ghidra ships GUID name lists (`Ghidra/Features/Base/data/typeinfo/win32/msvcrt/iids.txt`, `guids.txt`, ~15,000 entries). Match every 16-byte value in the data sections against them (`FindKnownGuids.py`), then keep only the GUIDs that **code refers to**. Binaries that link `dxguid.lib` contain hundreds of unused DirectX GUIDs.
+- **Reading COM calls in decompiled code:** `(**(code **)(*obj + 0x1c))(obj, …)` is a call to vtable slot 0x1c / 4 = 7. Count slots in the interface's declaration (QueryInterface = 0, AddRef = 1, Release = 2, …). `(**(code **)*obj)(obj, &IID, &out)` is `QueryInterface`.
+- **Decompile instead of reading long disassembly**: `Decompile.java` prints C-like code for whole functions; much faster for understanding what a function does.
+- **Self-modifying code check:** look at the section flags. If `.text` lacks WRITE and the binary doesn't import (or load with `GetProcAddress`) `VirtualProtect`/`WriteProcessMemory`/`FlushInstructionCache`, it can't patch its own code.
+- **Arguments of API calls:** decode a few instructions before each call site and resolve pushed constants that point into **data** sections. Strings name DLLs, functions and file patterns; 16-byte values may be COM GUIDs (look them up). Constants pointing into code, or at import-table slots, produce fake "GUIDs"; skip them.
+- **Which COM methods / DirectX calls are used** is hard to get statically (it needs data flow: which object sits in which register). When you'll write a replacement anyway, log every call in it instead.
+- **Unresolved indirect jumps usually fall into a few kinds:** `jmp [IAT slot]` (an import thunk or tail call to an import), `jmp [reg+offset]` (virtual-method tail call), `jmp reg` after loading a global function pointer (hooks), hand-written runtime routines (`memcpy`/`memmove` with several small tables), and exception-unwinding continuations. List them all with their instruction text and classify; don't leave a bare count.
+- **Shared code:** hand-written runtime assembly may `jmp` into the middle of another function. Ghidra assigns each byte to one function and ends the jumping function there, so an independent decoder will "reach more". That's not an error.
 - **Data inside code:** decompiler warnings like "Could not follow disassembly flow into non-existing memory at 04040404" mean a data table was decoded as code.
 - **Are C++ exceptions used? (MSVC)** Check three things:
   1. **Thrown at all:** count the callers of `__CxxThrowException@8`, the `throw` helper. Also count raw `E8` call sites, because Ghidra may link only some of them. Each throw site looks like `push <ThrowInfo>; push <object>; call __CxxThrowException@8`.
