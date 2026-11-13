@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the read-only reports of Phase 1 steps 8-13 on the finished Ghidra project and checks
+# Runs the read-only reports of Phase 1 steps 8-14 on the finished Ghidra project and checks
 # every number PROJECT.md documents: "ok" or "DIFF" lines; exit code 1 if anything differs.
 # Run RebuildAnalysis.sh first (it creates the project and Functions.json / VTables.json /
 # Undefined.json in the output dir).
@@ -33,7 +33,8 @@ mkdir -p "$out/Decompiled"
 readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Renderer.c" 0x437640 0x4378e3 0x4382c9 \
     -postScript Decompile.java "out=$out/Decompiled/Video.c" 0x436ae0 0x413380 0x40fa10 \
-    -postScript Decompile.java "out=$out/Decompiled/VideoPlay.c" 0x45d620
+    -postScript Decompile.java "out=$out/Decompiled/VideoPlay.c" 0x45d620 \
+    -postScript Decompile.java "out=$out/Decompiled/Exceptions.c" 0x4028c0 0x401ca0 0x44d960 0x410bb0 0x44be80 0x4012a0 0x479b70 0x44c6c0 0x4ae1e0
 L=$proj/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -99,5 +100,19 @@ expect "\"Software Renderer\" string"   "$(strings -a $EXE | grep -c '^Software 
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$proj/Step13AviPlayer.txt"
 expect "AVI player references"         "$(num $proj/Step13AviPlayer.txt '^0x45d240' 'at [0-9]+ place.*of [0-9]+' | grep -oE '[0-9]+' | paste -sd+ - | bc)" 0
+
+echo "== Step 14: how C++ exceptions are used"
+$P/ExceptionUsage.py "$EXE" "$out/Functions.json" "$out/CallGraph.json" > "$proj/Step14Exceptions.txt"
+L=$proj/Step14Exceptions.txt
+expect "throw sites"                   "$(num $L 'RESULT throw-sites' 'throw-sites=[0-9]+' | grep -oE '[0-9]+')" 35
+expect "throw sites: Exception"        "$(num $L 'RESULT throw-sites' 'AVException@@=[0-9]+' | grep -oE '[0-9]+$')" 18
+expect "throw sites: MeshTemplate"     "$(num $L 'RESULT throw-sites' 'MeshTemplate@@=[0-9]+' | grep -oE '[0-9]+$')" 11
+expect "throw sites: rethrow"          "$(num $L 'RESULT throw-sites' 'rethrow=[0-9]+' | grep -oE '[0-9]+')" 6
+expect "functions with try"            "$(num $L 'RESULT functions-with-try' 'try=[0-9]+' | grep -oE '[0-9]+')" 25
+expect "catch handlers"                "$(num $L 'RESULT functions-with-try' 'handlers=[0-9]+' | grep -oE '[0-9]+')" 29
+expect "catch(...) handlers"           "$(grep -c 'catch(\.\.\.)' $L | tr -d ' ')" 0
+expect "handlers that resume"          "$(num $L 'RESULT handlers' 'resumes=[0-9]+' | grep -oE '[0-9]+')" 21
+expect "handlers that throw on"        "$(num $L 'RESULT handlers' 'throws-on=[0-9]+' | grep -oE '[0-9]+')" 8
+expect "WinMain (0x4012a0) catches"    "$(grep -c '^stub 0x503ef0 ' $L | tr -d ' ')" 2
 
 expect_summary "RunReports"

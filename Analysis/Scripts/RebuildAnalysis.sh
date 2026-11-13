@@ -2,7 +2,7 @@
 # Rebuilds the Ghidra analysis of gorky17.exe from scratch (Phase 1 steps 1-7) and, at each
 # stage, runs the read-only reports whose numbers PROJECT.md documents for that stage.
 # Every documented number is checked: "ok" or "DIFF" lines; exit code 1 if anything differs.
-# The final-state reports (steps 8-13) are in RunReports.sh.
+# The final-state reports (steps 8-14) are in RunReports.sh.
 #
 # Usage (from the project folder):
 #   Analysis/Scripts/RebuildAnalysis.sh [ProjectDir] [OutputDir]

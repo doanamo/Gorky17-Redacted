@@ -38,6 +38,7 @@ Folders use capitalized names. File names use PascalCase (`VerifyGame.sh`, `Prin
 | `Game/Game.sha256` | SHA-256 of every other file in `Game/` (the one file we add to `Game/`) | Never (inside `Game/`) |
 | `Analysis/Ghidra/` (except `Scripts/`, `SKILL.md`) | Ghidra project + run logs (generated) | Never |
 | `Analysis/Output/` | Generated exports: JSON, reports (planned) | Never |
+| `Recompiler/` | The recompiler (Rust) and its design (`Design.md`) | Yes |
 | `Runtime/` | Our replacements for Win32 / DirectDraw / Miles / video, in Rust (later) | Yes |
 | `Build/` | Generated C and binaries (later) | Never |
 
@@ -64,13 +65,13 @@ It re-hashes all 526 files against `Game/Game.sha256` and reports any changed, m
 **Reproducing the whole analysis** (tested 2026-11-13, about 2 minutes, every documented number checked):
 ```bash
 Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project, steps 1-7, with stage reports: 29 checks
-Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-13: 39 checks
+Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14: 49 checks
 ```
 - `RebuildAnalysis.sh` re-imports the exe and replays every step that changes the Ghidra project. **After each step it runs that stage's read-only reports** (some documented numbers describe intermediate states, e.g. step 4's orphan code after step 3).
-- `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–13.
+- `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–14.
 - Both compare each number with the value documented here and print `ok` or `DIFF` (shared helper `Analysis/Scripts/Expect.sh`). They exit with code 1 if anything differs.
 - Both take an optional project and output folder, so they can run in a test folder: `RebuildAnalysis.sh Analysis/Backup/RebuildTest Analysis/Backup/RebuildTest/Output`, then the same for `RunReports.sh`.
-- Full test from scratch on 2026-11-13: extraction identical to `Game/`, **29 + 39 checks ok**, rebuilt function list and call graph identical to the originals.
+- Full test from scratch on 2026-11-13: extraction identical to `Game/`, **29 + 39 checks ok**, rebuilt function list and call graph identical to the originals. Step 14 added later: rebuild in a separate folder, **29 + 49 checks ok**.
 - Supporting checks that used to be one-off commands are now scripts: `FindReferences.py` ("who refers to this address"), `OrphanBreakdown.py` (step 4), `DeadCodeCheck.py` (step 6), `UnreferencedTables.py` (step 7), `CheckSelfModifying.py` (step 10). They share the PE reader `ReadPE32.py`.
 
 ## Working style
@@ -173,6 +174,8 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-13 | **Release prebuilt recompiled binaries** that only run with the user's own GOG game files; the launcher checks `gorky17.exe` and the files against the known GOG checksums | Much simpler for users (no compiler, no long build) and easier to support; owning the game stays a hard requirement |
 | 2026-11-13 | **Translate the MSVC C runtime and libjpeg 6b like game code**; don't replace them with macOS's C library or Rust (for now) | Simplest and behaves identically; they use the game's 32-bit memory and structures; swapping hot spots can come in Phase 5 |
 | 2026-11-13 | **Graphics: implement the game's Direct3D 6 subset (and DirectDraw) on Metal from the start**, no own software rasterizer | The game's needs are simple; a GPU layer is not much harder and avoids writing and later replacing a rasterizer |
+| 2026-11-13 | **Recompiler design approved** (`Recompiler/Design.md`): generated code was first **C++ written in C style** (changed to plain C on 2026-11-14, see below); one 4 GB guest memory with original addresses; one function signature `void f(Cpu*)` with arguments on the guest stack; lazy flags with liveness; a dispatch table for all indirect transfers; placeholder addresses for imports and COM methods; x87 as `double`; a non-local jump only to continue in older frames after a `catch` | User's choices; the rest as proposed |
+| 2026-11-14 | **Generated code is plain C**; exceptions continue in older functions via **`setjmp`/`longjmp`**, only in the 25 functions with try blocks (Design section 9). No C++ classes for vtables either. C++ exceptions are the fallback | User decision: generated code isn't meant to be readable, and pulling in C++ for one feature isn't worth it. Step 14 showed only 25 functions need a resume point, so the cost is negligible. The one real risk, `longjmp` jumping over Rust functions, is handled by rules for all Rust code (Design section 15) and tested in M5 |
 | 2026-11-13 | **Long-term order:** recompile to C with a Rust runtime → get the game working → gradually re-implement in Rust → modding and features | User plan: working game first, then a cleaner Rust codebase, then extensions |
 | 2026-11-13 | Final step before release: a Rust UI app that guides the user through providing the game, recompiling and running it (Phase 6) | User plan; kept last on purpose |
 | 2026-11-13 | Languages: Java only for Ghidra scripts (in `Analysis/Ghidra/Scripts/`), Python for helpers, Rust for the recompiler | Plain Java has no built-in JSON support; Python is quicker for helpers |
@@ -222,14 +225,19 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] Independent cross-check with our own Rust analyzer (`iced-x86`): 99.8% match (Step 8); instruction inventory (Step 10)
 - [x] Go/no-go review for Phase 2: **go** (Phase 1 summary)
 
-### Phase 2 — Recompiler prototype
-- [ ] Design the intermediate form for instructions (operands, flags, x87 FPU)
-- [ ] C code generator: one C function per x86 function; registers as locals; memory as a 4 GB block
-- [ ] Dispatch table for indirect calls, with logging for unknown targets
-- [ ] Compile all generated C with clang, without running it yet
+### Phase 2 — Recompiler *(design approved 2026-11-13: `Recompiler/Design.md`)*
+- [x] Design proposal written (2026-11-13)
+- [x] Decisions: **plain C** (revised 2026-11-14), x87 as `double`, instruction tests against Unicorn (ask before download), continuations via `setjmp`/`longjmp`
+- [ ] M1: skeleton, one simple function emitted and compiled
+- [ ] M2: all integer instructions + flag liveness; every function emitted
+- [ ] M3: control flow (blocks, calls, switches, tail calls, shared code, dispatch table); whole program compiles
+- [ ] M4: x87 FPU, MMX, string instructions, `cpuid`
+- [ ] M5: exception prototype (one `throw`/`catch` end to end)
+- [ ] M6: instruction tests for all 128 mnemonics
+- [ ] M7: link with a stub runtime; the program reaches `WinMain`
 
 ### Phase 3 — Runtime (in Rust)
-- [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C"`) for every import and COM method
+- [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Recompiler/Design.md` section 15 (Rust functions that a game exception may jump over hold nothing that needs cleanup)
 - [ ] Loader: map the exe image into the 4 GB block and resolve imports to our stubs
 - [ ] KERNEL32/ADVAPI32: files (case-insensitive paths, mapped to `Game/`), heap, time, registry stored in a file
 - [ ] USER32: SDL3 window, input, message loop
@@ -248,6 +256,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [ ] Mechanism to swap a single recompiled function for a Rust function with the same interface, switchable for side-by-side testing against the original
 - [ ] Re-implement step by step, starting where it pays off most (rendering, UI, file formats, game logic, combat); keep the game playable after every step
 - [ ] Name and document functions and classes as they are understood
+- [ ] Follow the rules for Rust code between generated functions (`Recompiler/Design.md` section 15): a game exception may `longjmp` over Rust functions, so those hold nothing that needs cleanup, use `extern "C-unwind"`, and never panic across C; functions between a `throw` and its `catch` (Step 14 list) are rewritten with their catcher, or follow the rule
 
 ### Phase 5b — Modding and new features
 - [ ] Mod support on top of the Rust code
@@ -702,6 +711,17 @@ Result: **8,334 of 8,351 functions match Ghidra exactly; bytes reached 956,478 o
 | C runtime float-math dispatch `jmp [ebx]` (tables 0x530000, 0x530654) | 2 | run-time dispatch table |
 
 
+### Step 14 results: how C++ exceptions are really used (2026-11-13)
+Asked before choosing C or C++ for generated code: are exceptions real control flow, or just "catch and abort"? Script: `Analysis/Scripts/ExceptionUsage.py` (reads the exe's own exception tables: ThrowInfo for each `throw`, FuncInfo → try blocks → handlers for each `catch`); decompiled code in `Analysis/Output/Decompiled/Exceptions.c`.
+
+- **35 throw sites:** 18 throw `Exception`, 11 throw `MeshTemplate::Exception` (all in the mesh loader FUN_0044d960), 6 are rethrows (`throw;`). No other types.
+- **The game's error function** (FUN_00401ca0 and its twin FUN_00401f20, 8 + 40 calling functions): formats a message, writes it to the log, calls a reporting method on a global object, then **throws `Exception`**. So every "fatal" error is reported, then unwinds.
+- **WinMain (FUN_004012a0, called from the C runtime startup at 0x4f6676) has 2 `catch(Exception)` blocks** that end the game cleanly (return 0). That is where fatal errors land, after every destructor on the way has run.
+- **25 functions have try blocks, 29 catch handlers, no `catch(...)`.** **21 handlers resume** after their try block (real recovery), **8 pass the error on** (6 rethrow, 2 throw a new `Exception`). Examples of recovery:
+  - FUN_00410bb0 (a named-resource cache): if creating an entry fails, frees the half-built entry and carries on.
+  - FUN_0044d960 (mesh loader): `catch(MeshTemplate::Exception)` cleans up and continues.
+- **Conclusion:** exceptions are real control flow, not just a crash path: execution must continue in an older function after a `catch`, skipping several call frames. Only the **25 functions with try blocks** can be continuation targets, so only they need the recompiler's resume wrapper (Design section 9).
+
 ## Phase 1 summary: go/no-go for the recompiler (2026-11-13)
 **Verdict: go.** `gorky17.exe` is a good candidate for static recompilation.
 
@@ -753,4 +773,7 @@ Result: **8,334 of 8,351 functions match Ghidra exactly; bytes reached 956,478 o
 - Phase 1 steps 12–13 done: rendering is DirectDraw + **Direct3D 6** (the "Software Renderer" is Direct3D's own); **decided: implement it on Metal**. 640×480 at 16-bit. Videos always via DirectShow/ASF. All unresolved indirect jumps explained.
 - Phase 1 steps 10–11 done: instruction inventory (289,583 instructions, 128 mnemonics) and API usage (run-time loading, COM = DirectShow multimedia stream for the `.asf` cutscenes, 640×480).
 - **Phase 1 is complete. Verdict: go** (see the Phase 1 summary).
-- **Next (proposed):** a commit checkpoint, then **Phase 2: recompiler prototype**, starting with its design (how instructions, flags, the x87 FPU and memory are represented in C).
+- Phase 1 made fully reproducible and self-checking (`RebuildAnalysis.sh` 29 checks + `RunReports.sh` 39 checks); committed.
+- Step 14 (exception usage) added before coding: exceptions are real control flow (21 of 29 handlers recover and carry on); `RunReports.sh` now has 49 checks.
+- **Generated code is plain C** (2026-11-14), with `setjmp`/`longjmp` for exception continuations; rules for Rust code that may be jumped over are in Design section 15.
+- **Phase 2:** design approved (`Recompiler/Design.md`). **Next: M1**, the recompiler skeleton that emits and compiles one simple function.
