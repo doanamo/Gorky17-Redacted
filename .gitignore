@@ -7,10 +7,8 @@
 !/Installer/ExtractGame.sh
 
 # Analysis: our scripts (Analysis/Scripts, Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
-# Everything generated from the copyrighted exe stays local.
-/Analysis/Ghidra/*
-!/Analysis/Ghidra/SKILL.md
-!/Analysis/Ghidra/Scripts/
+# Everything generated from the copyrighted exe (Ghidra project, logs, exports) goes to
+# Analysis/Output and stays local.
 /Analysis/Output/
 /Analysis/Backup/
 

@@ -5,17 +5,21 @@
 # The final-state reports (steps 8-14) are in RunReports.sh.
 #
 # Usage (from the project folder):
-#   Analysis/Scripts/RebuildAnalysis.sh [ProjectDir] [OutputDir]
-# Defaults: Analysis/Ghidra and Analysis/Output. The project dir must not already contain
-# a Gorky17 project (move or delete it first). Takes about 2 minutes.
+#   Analysis/Scripts/RebuildAnalysis.sh [OutputDir]
+# Default: Analysis/Output. Everything generated goes into it: the Ghidra project
+# (OutputDir/GhidraProject), Ghidra logs and step reports (OutputDir/Logs), and the exports
+# (JSON, Decompiled/). The output dir must not already contain a Gorky17 project (move or
+# delete it first). Takes about 2 minutes.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
-proj="${1:-Analysis/Ghidra}"
-out="${2:-Analysis/Output}"
-mkdir -p "$proj" "$out"
-out="$(cd "$out" && pwd)"               # scripts need absolute output paths
+given="${1:-Analysis/Output}"
+proj="$given/GhidraProject"             # as given (relative paths are safest for Ghidra)
+mkdir -p "$given"
+out="$(cd "$given" && pwd)"             # scripts need absolute output paths
+logs="$given/Logs"                      # relative too: checks use it unquoted
+mkdir -p "$proj" "$logs"
 if [ -e "$proj/Gorky17.gpr" ]; then
     echo "A Gorky17 project already exists in $proj. Move or delete it first." >&2
     exit 1
@@ -30,7 +34,7 @@ source Analysis/Scripts/Expect.sh
 
 # ghidra <log name> <analyzeHeadless arguments...>: run, keep the log, print our script output
 ghidra() {
-    local log="$proj/$1.out"; shift
+    local log="$logs/$1.out"; shift
     "$H" "$proj" Gorky17 "$@" > "$log" 2>&1 || { echo "FAILED, see $log" >&2; exit 1; }
     grep -E "^INFO  [A-Za-z]+\.java> " "$log" | sed -E 's/^INFO  [A-Za-z]+\.java> //; s/ \(GhidraScript\) *$//' > "$log.txt" || true
 }
@@ -40,7 +44,7 @@ num() { grep -E "$2" "$1" | head -1 | grep -oE "$3" | head -1; }
 
 echo "== Step 1: import + full auto-analysis"
 ghidra Step1Import -import "$EXE" -scriptPath "$S" -postScript PrintStats.java
-L=$proj/Step1Import.out.txt
+L=$logs/Step1Import.out.txt
 expect "step 1 functions"            "$(num $L 'functions total' '[0-9]+')" 5206
 expect "step 1 bytes as instructions" "$(num $L 'as instructions' '[0-9]+')" 959105
 expect "step 1 bytes inside functions" "$(num $L 'inside functions' '[0-9]+')" 783065
@@ -48,7 +52,7 @@ expect "step 1 undefined bytes"       "$(num $L 'undefined  ' '[0-9]+')" 113563
 
 echo "== Step 2: find vtables (read-only)"
 readonly_run Step2VTables -postScript FindVTables.java "$out/VTables.json" -postScript PrintGaps.java
-L=$proj/Step2VTables.out.txt
+L=$logs/Step2VTables.out.txt
 expect "step 2 vtables"               "$(num $L 'vtable +[0-9]+ tables' '[0-9]+')" 231
 expect "step 2 distinct targets"      "$(num $L 'distinct orphan' '[0-9]+$')" 770
 expect "step 2 orphan bytes at vtable targets" "$(num $L 'ORPHAN CODE ranges:' '\([0-9]+ of' | tr -d '( of')" 94672
@@ -60,19 +64,19 @@ $P/MakeVTableTargets.py "$out/VTables.json" "$out/VTableTargets.txt"
 # finds 9 more functions before our script runs.
 ghidra Step3CreateFunctions -process gorky17.exe -scriptPath "$S" \
     -postScript CreateFunctions.java "$out/VTableTargets.txt"
-L=$proj/Step3CreateFunctions.out.txt
+L=$logs/Step3CreateFunctions.out.txt
 expect "step 3 created at vtable targets" "$(num $L 'file targets' 'created [0-9]+' | grep -oE '[0-9]+')" 769
 expect "step 3 created at callbacks"      "$(num $L 'callback targets' 'created [0-9]+$' | grep -oE '[0-9]+')" 944
 
 echo "== Step 4: what the orphan code is (read-only, on the step-3 state)"
 readonly_run Step4Report -postScript PrintStats.java -postScript PrintGaps.java \
     -postScript ClassifyOrphans.java "$out/Orphans.json"
-L=$proj/Step4Report.out.txt
+L=$logs/Step4Report.out.txt
 expect "step 3 functions"             "$(num $L 'functions total' '[0-9]+')" 6929
 expect "step 3 bytes inside functions" "$(num $L 'inside functions' '[0-9]+')" 932107
 expect "step 3 orphan bytes"          "$(grep -A1 'ORPHAN CODE (instr' $L | grep -oE 'bytes: [0-9]+' | grep -oE '[0-9]+')" 28191
-$P/OrphanBreakdown.py "$EXE" "$out/Orphans.json" | tee "$proj/Step4Breakdown.txt"
-L=$proj/Step4Breakdown.txt
+$P/OrphanBreakdown.py "$EXE" "$out/Orphans.json" | tee "$logs/Step4Breakdown.txt"
+L=$logs/Step4Breakdown.txt
 expect "step 4 startup-code bytes"    "$(num $L 'RESULT startup ' 'bytes=[0-9]+' | cut -d= -f2)" 19249
 expect "step 4 exception-stub bytes"  "$(num $L 'RESULT exception-stubs' 'bytes=[0-9]+' | cut -d= -f2)" 3640
 
@@ -80,7 +84,7 @@ echo "== Step 5: functions for startup code + exception handler stubs"
 $P/MakeStartupTargets.py "$EXE" "$out/Step5Targets.txt"
 ghidra Step5CreateFunctions -process gorky17.exe -noanalysis -scriptPath "$S" \
     -postScript CreateFunctions.java "$out/Step5Targets.txt"
-L=$proj/Step5CreateFunctions.out.txt
+L=$logs/Step5CreateFunctions.out.txt
 expect "step 5 created"               "$(num $L 'file targets' 'created [0-9]+' | grep -oE '[0-9]+')" 1323
 expect "step 5 skipped (inside another function)" "$(num $L 'file targets' 'skipped\) [0-9]+' | grep -oE '[0-9]+$')" 5
 
@@ -88,14 +92,14 @@ echo "== Step 6: what the undefined bytes are (read-only, on the step-5 state)"
 readonly_run Step6Report -postScript PrintStats.java -postScript PrintGaps.java \
     -postScript ExportFunctions.java "$out/FunctionsStep5.json" \
     -postScript ExportUndefined.java "$out/Undefined.json"
-L=$proj/Step6Report.out.txt
+L=$logs/Step6Report.out.txt
 expect "step 5 functions"             "$(num $L 'functions total' '[0-9]+')" 8346
 expect "step 5 orphan bytes"          "$(grep -A1 'ORPHAN CODE (instr' $L | grep -oE 'bytes: [0-9]+' | grep -oE '[0-9]+')" 4048
 expect "step 6 undefined bytes"       "$(num $L 'undefined  ' '[0-9]+')" 111816
-$P/ClassifyUndefined.py "$EXE" "$out/Undefined.json" "$out/UndefinedClassified.json" | tee "$proj/Step6Classify.txt"
-expect "step 6 padding bytes"         "$(num $proj/Step6Classify.txt '^padding' '[0-9]+ +[0-9.]+%' | grep -oE '^[0-9]+')" 53508
-$P/DeadCodeCheck.py "$EXE" "$out/FunctionsStep5.json" "$out/Undefined.json" "$out/UndefinedClassified.json" | tee "$proj/Step6Dead.txt"
-L=$proj/Step6Dead.txt
+$P/ClassifyUndefined.py "$EXE" "$out/Undefined.json" "$out/UndefinedClassified.json" | tee "$logs/Step6Classify.txt"
+expect "step 6 padding bytes"         "$(num $logs/Step6Classify.txt '^padding' '[0-9]+ +[0-9.]+%' | grep -oE '^[0-9]+')" 53508
+$P/DeadCodeCheck.py "$EXE" "$out/FunctionsStep5.json" "$out/Undefined.json" "$out/UndefinedClassified.json" | tee "$logs/Step6Dead.txt"
+L=$logs/Step6Dead.txt
 expect "step 6 never-referenced code ranges" "$(num $L 'never-referenced' 'ranges=[0-9]+' | cut -d= -f2)" 402
 expect "step 6 call sites into undecoded code" "$(num $L 'call-sites-into' 'undecoded=[0-9]+' | cut -d= -f2)" 19
 expect "step 6 call sites from known functions" "$(num $L 'call-sites-into' 'function=[0-9]+' | cut -d= -f2)" ""
@@ -110,11 +114,11 @@ ghidra Step7Recreate -process gorky17.exe -noanalysis -scriptPath "$S" \
 
 echo "== Final: stats + function list (read-only)"
 readonly_run Final -postScript PrintStats.java -postScript ExportFunctions.java "$out/Functions.json"
-L=$proj/Final.out.txt
+L=$logs/Final.out.txt
 expect "final functions"              "$(num $L 'functions total' '[0-9]+')" 8351
 expect "final bytes inside functions" "$(num $L 'inside functions' '[0-9]+')" 956492
-$P/UnreferencedTables.py "$EXE" "$out/VTables.json" "$out/Functions.json" "$out/Undefined.json" | tee "$proj/Step7Tables.txt"
-L=$proj/Step7Tables.txt
+$P/UnreferencedTables.py "$EXE" "$out/VTables.json" "$out/Functions.json" "$out/Undefined.json" | tee "$logs/Step7Tables.txt"
+L=$logs/Step7Tables.txt
 expect "step 7 dead-class vtables"    "$(num $L '^RESULT' 'dead-class-vtable=[0-9]+' | cut -d= -f2)" 14
 expect "step 7 startup-table pieces"  "$(num $L '^RESULT' 'startup-table=[0-9]+' | cut -d= -f2)" 4
 expect "step 7 runtime jump tables"   "$(num $L '^RESULT' 'runtime-jump-table=[0-9]+' | cut -d= -f2)" 2

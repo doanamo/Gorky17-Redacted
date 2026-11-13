@@ -36,15 +36,14 @@ Folders use capitalized names. File names use PascalCase (`VerifyGame.sh`, `Prin
 | `Analysis/Ghidra/Scripts/` | Ghidra scripts (Java) | Yes |
 | `Analysis/Ghidra/SKILL.md` | General Ghidra know-how | Yes |
 | `Game/Game.sha256` | SHA-256 of every other file in `Game/` (the one file we add to `Game/`) | Never (inside `Game/`) |
-| `Analysis/Ghidra/` (except `Scripts/`, `SKILL.md`) | Ghidra project + run logs (generated) | Never |
-| `Analysis/Output/` | Generated exports: JSON, reports (planned) | Never |
+| `Analysis/Output/` | Everything the analysis generates: the Ghidra project (`GhidraProject/`), Ghidra logs and step reports (`Logs/`), exports (JSON, `Decompiled/`) | Never |
 | `Recompiler/` | The recompiler (Rust) and its design (`Design.md`) | Yes |
 | `Runtime/` | Our replacements for Win32 / DirectDraw / Miles / video, in Rust (later) | Yes |
 | `Build/` | Generated C and binaries (later) | Never |
 
 There's no separate `Tools/` folder. Ghidra scripts live in `Analysis/Ghidra/Scripts/`, everything else in `Analysis/Scripts/` (decided 2026-11-13).
 
-Version control: **git**. The user does all commits. `.gitignore` excludes `Game/`, `Installer/`, `Analysis/Ghidra/`, `Analysis/Output/`, `Build/` and Cargo's `target/`.
+Version control: **git**. The user does all commits. `.gitignore` excludes `Game/`, `Installer/`, `Analysis/Output/`, `Analysis/Backup/`, `Build/` and Cargo's `target/`.
 
 **Getting the game files (two choices):**
 1. Put the GOG installer (`setup_gorky_17_<version>.exe` + `…-1.bin`) into `Installer/` and run:
@@ -70,7 +69,7 @@ Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14: 49 ch
 - `RebuildAnalysis.sh` re-imports the exe and replays every step that changes the Ghidra project. **After each step it runs that stage's read-only reports** (some documented numbers describe intermediate states, e.g. step 4's orphan code after step 3).
 - `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–14.
 - Both compare each number with the value documented here and print `ok` or `DIFF` (shared helper `Analysis/Scripts/Expect.sh`). They exit with code 1 if anything differs.
-- Both take an optional project and output folder, so they can run in a test folder: `RebuildAnalysis.sh Analysis/Backup/RebuildTest Analysis/Backup/RebuildTest/Output`, then the same for `RunReports.sh`.
+- Both take one optional output folder (default `Analysis/Output`), which receives everything: the Ghidra project in `GhidraProject/`, logs and step reports in `Logs/`, and the exports. For a test: `RebuildAnalysis.sh Analysis/Backup/RebuildTest`, then `RunReports.sh Analysis/Backup/RebuildTest` (retested 2026-11-14 after moving the project out of `Analysis/Ghidra/`: 29 + 49 checks ok, identical function list).
 - Full test from scratch on 2026-11-13: extraction identical to `Game/`, **29 + 39 checks ok**, rebuilt function list and call graph identical to the originals. Step 14 added later: rebuild in a separate folder, **29 + 49 checks ok**.
 - Supporting checks that used to be one-off commands are now scripts: `FindReferences.py` ("who refers to this address"), `OrphanBreakdown.py` (step 4), `DeadCodeCheck.py` (step 6), `UnreferencedTables.py` (step 7), `CheckSelfModifying.py` (step 10). They share the PE reader `ReadPE32.py`.
 
@@ -137,17 +136,17 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 ```
 
-- **Project:** `Analysis/Ghidra/`, named `Gorky17`, holding program `gorky17.exe`.
+- **Project:** `Analysis/Output/GhidraProject/`, named `Gorky17`, holding program `gorky17.exe`. Logs go to `Analysis/Output/Logs/`. (Until 2026-11-14 the project and logs were in `Analysis/Ghidra/`; that folder now holds only source.) Use relative paths: this project's absolute path contains a space.
 - **Scripts:** `Analysis/Scripts/`. **Output:** `Analysis/Output/`.
 - **Read-only query** (the normal case):
   ```bash
-  "$H" Analysis/Ghidra Gorky17 -process gorky17.exe -noanalysis -readOnly \
-    -scriptPath Analysis/Ghidra/Scripts -postScript MyScript.java > Analysis/Ghidra/MyScript.out 2>&1
+  "$H" Analysis/Output/GhidraProject Gorky17 -process gorky17.exe -noanalysis -readOnly \
+    -scriptPath Analysis/Ghidra/Scripts -postScript MyScript.java > Analysis/Output/Logs/MyScript.out 2>&1
   ```
-- **Re-import** (ask before deleting `Analysis/Ghidra/`):
+- **Re-import:** normally via `RebuildAnalysis.sh` (ask before deleting `Analysis/Output/GhidraProject/`). By hand:
   ```bash
-  "$H" Analysis/Ghidra Gorky17 -import Game/gorky17.exe -scriptPath Analysis/Ghidra/Scripts \
-    -postScript PrintStats.java -log Analysis/Ghidra/analysis.log > Analysis/Ghidra/run.out 2>&1
+  "$H" Analysis/Output/GhidraProject Gorky17 -import Game/gorky17.exe -scriptPath Analysis/Ghidra/Scripts \
+    -postScript PrintStats.java -log Analysis/Output/Logs/analysis.log > Analysis/Output/Logs/run.out 2>&1
   ```
 - **Afterwards:** run `Analysis/Scripts/VerifyGame.sh`.
 - **Raw bytes:** `.text` is at address 0x401000, file offset 0x1000, so offset = address − 0x400000.
@@ -176,6 +175,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-13 | **Graphics: implement the game's Direct3D 6 subset (and DirectDraw) on Metal from the start**, no own software rasterizer | The game's needs are simple; a GPU layer is not much harder and avoids writing and later replacing a rasterizer |
 | 2026-11-13 | **Recompiler design approved** (`Recompiler/Design.md`): generated code was first **C++ written in C style** (changed to plain C on 2026-11-14, see below); one 4 GB guest memory with original addresses; one function signature `void f(Cpu*)` with arguments on the guest stack; lazy flags with liveness; a dispatch table for all indirect transfers; placeholder addresses for imports and COM methods; x87 as `double`; a non-local jump only to continue in older frames after a `catch` | User's choices; the rest as proposed |
 | 2026-11-14 | **Generated code is plain C**; exceptions continue in older functions via **`setjmp`/`longjmp`**, only in the 25 functions with try blocks (Design section 9). No C++ classes for vtables either. C++ exceptions are the fallback | User decision: generated code isn't meant to be readable, and pulling in C++ for one feature isn't worth it. Step 14 showed only 25 functions need a resume point, so the cost is negligible. The one real risk, `longjmp` jumping over Rust functions, is handled by rules for all Rust code (Design section 15) and tested in M5 |
+| 2026-11-14 | **Generated analysis data moved out of `Analysis/Ghidra/`**: the Ghidra project to `Analysis/Output/GhidraProject/`, logs and step reports to `Analysis/Output/Logs/`. Both analysis scripts take one output folder | User: keep source and generated output apart (like `Build/`), without a new folder in the project root |
 | 2026-11-13 | **Long-term order:** recompile to C with a Rust runtime → get the game working → gradually re-implement in Rust → modding and features | User plan: working game first, then a cleaner Rust codebase, then extensions |
 | 2026-11-13 | Final step before release: a Rust UI app that guides the user through providing the game, recompiling and running it (Phase 6) | User plan; kept last on purpose |
 | 2026-11-13 | Languages: Java only for Ghidra scripts (in `Analysis/Ghidra/Scripts/`), Python for helpers, Rust for the recompiler | Plain Java has no built-in JSON support; Python is quicker for helpers |
