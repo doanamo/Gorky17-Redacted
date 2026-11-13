@@ -1,0 +1,12 @@
+[package]
+name = "runtime"
+version = "0.1.0"
+edition = "2024"
+description = "Gorky 17 for macOS: the runtime around the recompiled game (Source/Native, Build/Objects)"
+
+# The executable: the recompiled game (game.o) + our C (native.o) + this runtime.
+[[bin]]
+name = "gorky17"
+path = "src/main.rs"
+
+[dependencies]

@@ -102,6 +102,9 @@ void dispatch(Cpu *c, uint32_t addr);
  * their placeholder addresses), or a fatal error for an unknown address. */
 void rt_dispatch_external(Cpu *c, uint32_t addr);
 
+/* Runtime: a function listed in Source/Native/entry_hooks.txt has started (e.g. WinMain). */
+void rt_entered(Cpu *c, uint32_t function);
+
 /* Stop with a message: something the original program would crash on, or a recompiler gap. */
 _Noreturn void rt_fatal(Cpu *c, uint32_t addr, const char *what);
 

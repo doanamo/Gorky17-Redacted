@@ -12,6 +12,9 @@
 /Tools/Analysis/Output/
 /Tools/Analysis/Backup/
 
+# What the running game writes (saves, settings, profiles): the player's, never tracked
+/Saves/
+
 # Generated C and binaries
 /Build/
 

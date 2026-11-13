@@ -134,8 +134,8 @@ B=$out/Build
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 29
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0
 expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8353
-expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" _setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_fatal,rt_resume_pop,rt_resume_push,sin,tan
-expect "build: native.o provides"         "$(nm "$B/Objects/native.o" | grep ' T ' | sed 's/.* _//' | paste -sd, -)" rt_RaiseException,rt_RtlUnwind,rt_continue,rt_nested_handler,rt_resume_pop,rt_resume_push
+expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" _setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_resume_pop,rt_resume_push,sin,tan
+expect "build: native.o provides"         "$(nm "$B/Objects/native.o" | grep ' T ' | sed 's/.* _//' | paste -sd, -)" rt_RaiseException,rt_RtlUnwind,rt_continue,rt_cpu_layout,rt_nested_handler,rt_resume_pop,rt_resume_push
 
 echo "== Switch tables, shared code and dispatch, linked against the whole game (milestone M3)"
 $CC Source/Native/tests/test_control_flow.c "$B/Objects/game.o" "$B/Objects/native.o" -o "$out/test_control_flow"

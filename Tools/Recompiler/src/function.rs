@@ -148,6 +148,8 @@ pub struct Program {
     pub resume: HashMap<u64, BTreeSet<u64>>,
     /// The C runtime's jump to a continuation (`jmp eax` in _JumpToContinuation).
     pub continuation_jumps: HashSet<u64>,
+    /// Functions that tell the runtime when they start (`rt_entered`), from an entry hooks file.
+    pub entry_hooks: HashSet<u64>,
 }
 
 /// From Exceptions.json: functions with try blocks and their catch handlers ("funclets"),
@@ -218,7 +220,7 @@ impl Program {
             resume.insert(*entry, targets);
         }
         let continuation_jumps = exceptions.continuation_jumps.iter().copied().collect();
-        let mut p = Program { functions, added, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps };
+        let mut p = Program { functions, added, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps, entry_hooks: HashSet::new() };
         p.flags = p.find_flag_links();
         p
     }
@@ -509,6 +511,9 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
     let mut code = format!("void f_{:08x}(Cpu *c) {{\n    Flags f = {{0}};\n    (void)f;\n", f.entry);
     if p.flags.takes.contains(&f.entry) {
         code.push_str("    f = c->flags; /* this function reads flags its caller set */\n");
+    }
+    if p.entry_hooks.contains(&f.entry) {
+        writeln!(code, "    rt_entered(c, 0x{:x}u); /* entry hook (entry_hooks.txt) */", f.entry).unwrap();
     }
     if let Some(targets) = continuations {
         // Resume point (Design section 9): 0 when the function starts; after a catch in this

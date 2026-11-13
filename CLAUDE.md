@@ -2,7 +2,7 @@
 
 Read `PROJECT.md` first. It is the project's checklist, decision log and condensed memory. Update its checkboxes, decision log and **Current status** section when work is done.
 
-- `Game/` and `Installer/` are read-only input. Never modify them. Exceptions: our checksum list `Game/Game.sha256` (git-ignored), the tracked placeholders `Game/PutGameFilesHere.txt` and `Installer/PutGogInstallerHere.txt`, and the tracked extraction script `Installer/ExtractGame.sh`.
+- `Game/` and `Installer/` are read-only input. Never modify them, **not even from the running game**: the runtime opens `Game/` files for reading only; everything the game writes (saves, settings, profiles) goes to `Saves/` at the project root (git-ignored). Exceptions: our checksum list `Game/Game.sha256` (git-ignored), the tracked placeholders `Game/PutGameFilesHere.txt` and `Installer/PutGogInstallerHere.txt`, and the tracked extraction script `Installer/ExtractGame.sh`.
 - Ask before installing anything (Homebrew, pip, downloads).
 - Never publish game files or generated analysis data (`Tools/Analysis/Output/`, `Tools/Analysis/Backup/`, `Build/`). Recompiled binaries are published only at release (Phase 6), never during development.
 - **Never commit generated C** (the recompiler's output, in `Build/Generated/`): it is the game's code in another form. Our changes live in committed files the build combines with it (recompiler rules, override lists, replacement code), never as edits to generated files.

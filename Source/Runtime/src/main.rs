@@ -1,0 +1,184 @@
+//! Gorky 17 for macOS: the runtime around the recompiled game.
+//!
+//! Starts the native program the way Windows starts gorky17.exe (loader.rs), then runs it: the
+//! recompiled C (game.o) calls back here for every Windows function (rt_dispatch_external),
+//! for entry hooks (rt_entered) and for fatal errors (rt_fatal). Exceptions are handled by our
+//! C in native.o (RaiseException, RtlUnwind).
+//!
+//! Milestone M7: Windows functions are stand-ins, just enough to reach WinMain (kernel32.rs).
+//! A Windows function without a stand-in stops the program with its name.
+//!
+//! Usage: gorky17 [--trace] [--stop-at-winmain] [--saves <folder>] [path/to/gorky17.exe]
+//!   --trace            print every Windows call with its caller and result
+//!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
+//!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
+//! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
+//!
+//! Rules for this code (Recompiler Design section 15): functions called from C are
+//! `extern "C-unwind"`, and while they call into C that may longjmp (game code, exceptions)
+//! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
+
+mod cpu;
+mod files;
+mod kernel32;
+mod loader;
+
+use cpu::{Cpu, push32, rd32};
+use std::ffi::{CStr, c_char};
+
+unsafe extern "C-unwind" {
+    /// Generated (dispatch.c): call whatever lives at a guest address.
+    fn dispatch(c: *mut Cpu, addr: u32);
+    /// native.o: Windows' exception functions, and the handler of Windows' own record.
+    fn rt_RaiseException(c: *mut Cpu);
+    fn rt_RtlUnwind(c: *mut Cpu);
+    fn rt_nested_handler(c: *mut Cpu);
+}
+
+/// guest.h RT_NESTED_HANDLER: the handler address of Windows' own exception record.
+const RT_NESTED_HANDLER: u32 = 0xfffe_fff0;
+/// Return address given to the entry point: reaching it means the program returned.
+const PROGRAM_RETURNED: u32 = 0xfffe_0000;
+
+/// Everything the runtime keeps. One thread for now.
+pub struct State {
+    /// Windows function names by placeholder (index = address - IMPORT_BASE): the exe's imports,
+    /// then any found at run time with GetProcAddress.
+    pub names: Vec<String>,
+    pub trace: bool,
+    stop_at_winmain: bool,
+    hooks: Vec<(u32, String)>,
+    pub k32: kernel32::Kernel32,
+    pub files: files::Files,
+}
+
+static mut STATE: Option<State> = None;
+
+pub fn state() -> &'static mut State {
+    unsafe { (*(&raw mut STATE)).as_mut().expect("runtime not started") }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    let saves_arg = value("--saves");
+    let exe = args
+        .iter()
+        .find(|a| !a.starts_with("--") && Some(*a) != saves_arg.as_ref())
+        .cloned()
+        .unwrap_or_else(|| "Game/gorky17.exe".to_string());
+    let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+    let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
+
+    cpu::check_layout();
+    loader::reserve_memory();
+    let image = loader::load(&exe);
+    // Entry hooks: the same list the recompiler used (Source/Native/entry_hooks.txt).
+    let hooks = include_str!("../../Native/entry_hooks.txt")
+        .lines()
+        .map(|l| l.split('#').next().unwrap().trim())
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let mut parts = l.split_whitespace();
+            let addr = u32::from_str_radix(parts.next().unwrap().trim_start_matches("0x"), 16).unwrap();
+            (addr, parts.next().unwrap_or("?").to_string())
+        })
+        .collect();
+    eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
+    let entry = image.entry;
+    unsafe {
+        STATE = Some(State {
+            names: image.imports,
+            trace: flag("--trace"),
+            stop_at_winmain: flag("--stop-at-winmain"),
+            hooks,
+            k32: kernel32::Kernel32::new(),
+            files: files::Files::new(game, saves),
+        });
+    }
+
+    // The first thread: registers, data block, stack; then the entry point, as if called.
+    let mut c: Cpu = unsafe { std::mem::zeroed() };
+    loader::setup_thread(&mut c);
+    push32(&mut c, PROGRAM_RETURNED);
+    unsafe { dispatch(&mut c, entry) };
+    eprintln!("gorky17: the entry point returned (eax = {:#x})", c.eax);
+}
+
+/// Every call to an address that isn't a recompiled function: Windows functions (placeholders),
+/// Windows' own exception record, or something unknown (fatal).
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
+    let c = unsafe { &mut *c };
+    if addr == RT_NESTED_HANDLER {
+        unsafe { rt_nested_handler(c) };
+        return;
+    }
+    if addr == PROGRAM_RETURNED {
+        eprintln!("gorky17: the program returned from its entry point (eax = {:#x})", c.eax);
+        std::process::exit(c.eax as i32);
+    }
+    let index = addr.wrapping_sub(loader::IMPORT_BASE) as usize;
+    let s = state();
+    if addr < loader::IMPORT_BASE || index >= s.names.len() {
+        fatal(c, addr, "call to an address that is neither game code nor a Windows function");
+    }
+    let name: &'static str = unsafe { &*(s.names[index].as_str() as *const str) };
+    let from = rd32(c.esp);
+    // Exceptions: our C may longjmp from here, over this function (nothing here needs cleanup).
+    match name {
+        "KERNEL32.DLL!RaiseException" => {
+            trace_call(name, from, None);
+            unsafe { rt_RaiseException(c) };
+            return;
+        }
+        "KERNEL32.DLL!RtlUnwind" => {
+            trace_call(name, from, None);
+            unsafe { rt_RtlUnwind(c) };
+            return;
+        }
+        _ => {}
+    }
+    if !kernel32::call(c, name) {
+        fatal(c, from, &format!("Windows function not implemented yet: {name}"));
+    }
+    trace_call(name, from, Some(c.eax));
+}
+
+fn trace_call(name: &str, from: u32, result: Option<u32>) {
+    if state().trace {
+        match result {
+            Some(r) => eprintln!("call {name} from {from:#x} -> {r:#x}"),
+            None => eprintln!("call {name} from {from:#x}"),
+        }
+    }
+}
+
+/// A function in Source/Native/entry_hooks.txt has started.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
+    let s = state();
+    let name = s.hooks.iter().find(|h| h.0 == function).map(|h| h.1.as_str()).unwrap_or("?");
+    eprintln!("gorky17: entered {name} ({function:#010x})");
+    if s.stop_at_winmain && name == "WinMain" {
+        eprintln!("gorky17: stopping at WinMain (--stop-at-winmain)");
+        std::process::exit(0);
+    }
+}
+
+/// guest.h rt_fatal: something the original program would crash on, or a gap of ours.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn rt_fatal(c: *mut Cpu, addr: u32, what: *const c_char) -> ! {
+    let what = unsafe { CStr::from_ptr(what) }.to_string_lossy();
+    fatal(unsafe { &*c }, addr, &what)
+}
+
+fn fatal(c: &Cpu, addr: u32, what: &str) -> ! {
+    eprintln!("gorky17: fatal at {addr:#x}: {what}");
+    eprintln!(
+        "  eax={:08x} ecx={:08x} edx={:08x} ebx={:08x} esp={:08x} ebp={:08x} esi={:08x} edi={:08x}",
+        c.eax, c.ecx, c.edx, c.ebx, c.esp, c.ebp, c.esi, c.edi
+    );
+    std::process::exit(2);
+}

@@ -4,9 +4,11 @@
 //!   recompiler translate <gorky17.exe> <Functions.json> <Exceptions.json> <Out.c> <address>...
 //!       Translates the given functions into one C file. Exit code 1 if any instruction
 //!       couldn't be translated (the C file still compiles; those places call rt_fatal).
-//!   recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir>
+//!   recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir> [entry_hooks.txt]
 //!       Translates every function: OutDir/functions.h (all prototypes), OutDir/code_NNN.c, and
-//!       OutDir/dispatch.c (guest address -> C function, for indirect calls).
+//!       OutDir/dispatch.c (guest address -> C function, for indirect calls). Functions listed in
+//!       the entry hooks file ("0x004012a0 WinMain" per line, # for comments) start with
+//!       rt_entered(c, address), so the runtime knows when they run.
 //!   recompiler report <gorky17.exe> <Functions.json> <Exceptions.json>
 //!       Translates every function in memory and reports what's missing: which instructions
 //!       are not supported yet, in how many functions, and which functions pass flags to
@@ -281,7 +283,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let usage = || -> ! {
         eprintln!("usage: recompiler translate <gorky17.exe> <Functions.json> <Exceptions.json> <Out.c> <address>...");
-        eprintln!("       recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir>");
+        eprintln!("       recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir> [entry_hooks.txt]");
         eprintln!("       recompiler report <gorky17.exe> <Functions.json> <Exceptions.json>");
         eprintln!("       recompiler snippets <Cases.h> <Out.c>");
         std::process::exit(2);
@@ -293,8 +295,17 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some("generate") if args.len() == 6 => {
-            let (img, p) = load(&args);
+        Some("generate") if args.len() == 6 || args.len() == 7 => {
+            let (img, mut p) = load(&args);
+            if let Some(path) = args.get(6) {
+                let text = fs::read_to_string(path).expect("cannot read the entry hooks file");
+                p.entry_hooks = text
+                    .lines()
+                    .map(|l| l.split('#').next().unwrap().trim())
+                    .filter(|l| !l.is_empty())
+                    .map(|l| hex(l.split_whitespace().next().unwrap()))
+                    .collect();
+            }
             generate(&p, &img, &args[5]);
         }
         Some("report") if args.len() == 5 => {

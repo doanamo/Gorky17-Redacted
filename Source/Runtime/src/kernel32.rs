@@ -1,0 +1,381 @@
+//! KERNEL32 stand-ins: just enough of Windows 98 for the C runtime's startup and the static
+//! initializers to reach WinMain (milestone M7). Each behaves like Windows 98 where the game can
+//! tell (e.g. the "W" functions don't exist there, so the C runtime falls back to "A" ones).
+//! These are a stepping stone: in the long run the game uses macOS directly (decision log).
+//!
+//! All are stdcall: arguments on the guest stack, the function removes them (`stdcall_return`).
+
+use crate::cpu::{Cpu, arg, copy, fill, rd16, rd32, read_cstr, stdcall_return, wr16, wr32, write_bytes};
+use crate::loader;
+
+/// GetVersion on Windows 98: version 4.10 in the low word, bit 31 set (not Windows NT).
+const VERSION_WINDOWS_98: u32 = 0xc000_0a04;
+/// Module handles: the exe's is its base address; KERNEL32's is where Windows 98 loads it.
+const KERNEL32_HANDLE: u32 = 0xbff7_0000;
+const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120;
+const INVALID_HANDLE_VALUE: u32 = 0xffff_ffff;
+const HEAP_ZERO_MEMORY: u32 = 8;
+/// Placeholder handle of the process heap(s) the C runtime creates.
+const HEAP_HANDLE: u32 = 0x00a0_0000;
+
+pub struct Kernel32 {
+    heap_next: u32,
+    regions_next: u32,
+    last_error: u32,
+    command_line: u32,
+    environment: u32,
+    /// SetUnhandledExceptionFilter: kept for when unhandled exceptions are handled like Windows.
+    unhandled_filter: u32,
+}
+
+impl Kernel32 {
+    pub fn new() -> Kernel32 {
+        Kernel32 { heap_next: 0x1000_0000, regions_next: 0x4000_0000, last_error: 0, command_line: 0, environment: 0, unhandled_filter: 0 }
+    }
+
+    /// A heap block: 16-byte aligned, its size kept just before it. Blocks are never reused yet
+    /// (HeapFree does nothing): fine for reaching WinMain, to be replaced by a real allocator.
+    fn alloc(&mut self, size: u32) -> u32 {
+        let p = self.heap_next + 16;
+        wr32(p - 4, size);
+        self.heap_next = (p + size + 15) & !15;
+        p // guest memory starts zeroed and is never reused, so the block is all zeros
+    }
+
+    /// A new region of guest memory (VirtualAlloc's reserve; also file views), 64 KB aligned.
+    pub fn region(&mut self, size: u32) -> u32 {
+        let p = self.regions_next;
+        self.regions_next = (p + size + 0xffff) & !0xffff;
+        p
+    }
+
+    /// A zero-terminated string in guest memory, made once.
+    fn string(&mut self, bytes: &[u8]) -> u32 {
+        let p = self.alloc(bytes.len() as u32 + 2);
+        write_bytes(p, bytes);
+        p
+    }
+}
+
+/// Runs the stand-in for `name` ("KERNEL32.DLL!GetVersion"). False if there is none yet.
+pub fn call(c: &mut Cpu, name: &str) -> bool {
+    let Some(function) = name.strip_prefix("KERNEL32.DLL!") else { return false };
+    // Files and folders: files.rs (Saves/ first, then Game/, read-only).
+    if crate::files::call(c, function, &mut crate::state().k32.last_error) {
+        return true;
+    }
+    let k = &mut crate::state().k32;
+    match function {
+        // ---- Process and module information ----
+        "GetVersion" => stdcall_return(c, 0, VERSION_WINDOWS_98),
+        "GetCommandLineA" => {
+            // Just the program name: the game takes no arguments (decision log).
+            if k.command_line == 0 {
+                k.command_line = k.string(b"gorky17.exe");
+            }
+            stdcall_return(c, 0, k.command_line)
+        }
+        "GetStartupInfoA" => {
+            // STARTUPINFOA (68 bytes): all zero except its size; no flags, no handles given.
+            let info = arg(c, 0);
+            fill(info, 68, 0);
+            wr32(info, 68);
+            stdcall_return(c, 1, 0)
+        }
+        "GetModuleHandleA" => {
+            let name = arg(c, 0);
+            let handle = if name == 0 {
+                0x0040_0000 // the exe itself
+            } else {
+                let n = String::from_utf8_lossy(&read_cstr(name)).to_uppercase();
+                if n == "KERNEL32" || n == "KERNEL32.DLL" { KERNEL32_HANDLE } else { 0 }
+            };
+            stdcall_return(c, 1, handle)
+        }
+        "GetModuleFileNameA" => {
+            // The exe in the install folder that files.rs maps to Game/.
+            let (buf, size) = (arg(c, 1), arg(c, 2));
+            let path = format!("{}gorky17.exe", crate::files::INSTALL_FOLDER).into_bytes();
+            let n = (path.len() as u32).min(size.saturating_sub(1));
+            write_bytes(buf, &path[..n as usize]);
+            crate::cpu::wr8(buf + n, 0);
+            stdcall_return(c, 3, n)
+        }
+        "GetProcAddress" => {
+            // Functions the game looks up at run time get placeholders like imports do;
+            // ones Windows 98 doesn't have (or name ordinals) give NULL.
+            let (module, name) = (arg(c, 0), arg(c, 1));
+            let wanted = if name < 0x10000 { None } else { Some(String::from_utf8_lossy(&read_cstr(name)).into_owned()) };
+            let result = match (module, wanted) {
+                (KERNEL32_HANDLE, Some(f)) if f == "IsProcessorFeaturePresent" => 0, // not on Windows 98
+                (KERNEL32_HANDLE, Some(f)) => placeholder(&format!("KERNEL32.DLL!{f}")),
+                _ => 0,
+            };
+            stdcall_return(c, 2, result)
+        }
+        "ExitProcess" => {
+            eprintln!("gorky17: ExitProcess({})", arg(c, 0));
+            std::process::exit(arg(c, 0) as i32);
+        }
+
+        // ---- Memory ----
+        "HeapCreate" => stdcall_return(c, 3, HEAP_HANDLE),
+        "HeapDestroy" => stdcall_return(c, 1, 1),
+        "HeapAlloc" => {
+            let p = k.alloc(arg(c, 2));
+            let _zero = arg(c, 1) & HEAP_ZERO_MEMORY; // blocks are always zero (see alloc)
+            stdcall_return(c, 3, p)
+        }
+        "HeapFree" => stdcall_return(c, 3, 1),
+        "HeapSize" => stdcall_return(c, 3, rd32(arg(c, 2) - 4)),
+        "HeapReAlloc" => {
+            let (old, size) = (arg(c, 2), arg(c, 3));
+            let old_size = rd32(old - 4);
+            let p = if size <= old_size {
+                wr32(old - 4, size);
+                old
+            } else {
+                let p = k.alloc(size);
+                copy(p, old, old_size);
+                p
+            };
+            stdcall_return(c, 4, p)
+        }
+        "VirtualAlloc" => {
+            // Reserving gives a new 64 KB-aligned region; committing (an address given) returns
+            // it as is: all guest memory is already usable and zeroed.
+            let (address, size) = (arg(c, 0), arg(c, 1));
+            let p = if address != 0 { address } else { k.region(size) };
+            stdcall_return(c, 4, p)
+        }
+        "VirtualFree" => stdcall_return(c, 3, 1),
+
+        // ---- Environment and text ----
+        "GetEnvironmentStrings" => {
+            // An empty environment: just the final terminator.
+            if k.environment == 0 {
+                k.environment = k.string(b"\0");
+            }
+            stdcall_return(c, 0, k.environment)
+        }
+        "FreeEnvironmentStringsA" => stdcall_return(c, 1, 1),
+        // Windows 98 has no Unicode versions of these: they fail, and the C runtime falls back
+        // to the "A" versions.
+        "GetEnvironmentStringsW" => not_on_windows_98(c, k, 0),
+        "FreeEnvironmentStringsW" => not_on_windows_98(c, k, 1),
+        "GetStringTypeW" => not_on_windows_98(c, k, 4),
+        "LCMapStringW" => not_on_windows_98(c, k, 6),
+        "GetStringTypeA" => {
+            // (locale, info type, source, length, types): one CT_CTYPE1 word per byte.
+            let (src, len, out) = (arg(c, 2), arg(c, 3) as i32, arg(c, 4));
+            let n = if len < 0 { read_cstr(src).len() as u32 + 1 } else { len as u32 };
+            for i in 0..n {
+                wr16(out + 2 * i, ctype1(crate::cpu::rd8(src + i)));
+            }
+            stdcall_return(c, 5, 1)
+        }
+        "LCMapStringA" => {
+            // (locale, flags, source, length, destination, size): upper or lower case.
+            let (flags, src, len, dst, size) = (arg(c, 1), arg(c, 2), arg(c, 3) as i32, arg(c, 4), arg(c, 5));
+            let n = if len < 0 { read_cstr(src).len() as u32 + 1 } else { len as u32 };
+            let result = if size == 0 {
+                n
+            } else if n > size {
+                0
+            } else {
+                for i in 0..n {
+                    let b = crate::cpu::rd8(src + i);
+                    let mapped = match flags & 0x300 {
+                        LCMAP_LOWERCASE => to_lower(b),
+                        LCMAP_UPPERCASE => to_upper(b),
+                        _ => b,
+                    };
+                    crate::cpu::wr8(dst + i, mapped);
+                }
+                n
+            };
+            stdcall_return(c, 6, result)
+        }
+        "GetACP" => stdcall_return(c, 0, 1252), // Windows-1252, Western European
+        "GetCPInfo" => {
+            // CPINFO: one byte per character, '?' as default, no lead bytes.
+            let info = arg(c, 1);
+            fill(info, 20, 0);
+            wr32(info, 1);
+            wr16(info + 4, b'?' as u16);
+            stdcall_return(c, 2, 1)
+        }
+        "MultiByteToWideChar" => {
+            // (code page, flags, source, length, destination, size): bytes to UTF-16 units.
+            // Treated as Latin-1 for now (Windows-1252 differs only in 0x80-0x9f).
+            let (src, len, dst, size) = (arg(c, 2), arg(c, 3) as i32, arg(c, 4), arg(c, 5));
+            let n = if len < 0 { read_cstr(src).len() as u32 + 1 } else { len as u32 };
+            let result = if size == 0 {
+                n
+            } else if n > size {
+                0
+            } else {
+                for i in 0..n {
+                    wr16(dst + 2 * i, crate::cpu::rd8(src + i) as u16);
+                }
+                n
+            };
+            stdcall_return(c, 6, result)
+        }
+        "WideCharToMultiByte" => {
+            // (code page, flags, source, length, destination, size, default char, used default)
+            let (src, len, dst, size) = (arg(c, 2), arg(c, 3) as i32, arg(c, 4), arg(c, 5));
+            let n = if len < 0 {
+                let mut i = 0;
+                while rd16(src + 2 * i) != 0 {
+                    i += 1;
+                }
+                i + 1
+            } else {
+                len as u32
+            };
+            let result = if size == 0 {
+                n
+            } else if n > size {
+                0
+            } else {
+                for i in 0..n {
+                    let ch = rd16(src + 2 * i);
+                    crate::cpu::wr8(dst + i, if ch < 0x100 { ch as u8 } else { b'?' });
+                }
+                n
+            };
+            stdcall_return(c, 8, result)
+        }
+
+        // ---- Standard handles: a windowed program on Windows 98 has none ----
+        "GetStdHandle" => stdcall_return(c, 1, INVALID_HANDLE_VALUE),
+        "SetHandleCount" => {
+            let n = arg(c, 0);
+            stdcall_return(c, 1, n)
+        }
+
+        // ---- Time ----
+        "GetSystemTimeAsFileTime" => {
+            // FILETIME: 100-nanosecond intervals since 1601-01-01 (UTC).
+            let since_1970 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let ft = since_1970.as_nanos() as u64 / 100 + 116_444_736_000_000_000;
+            let p = arg(c, 0);
+            wr32(p, ft as u32);
+            wr32(p + 4, (ft >> 32) as u32);
+            stdcall_return(c, 1, 0)
+        }
+        "QueryPerformanceFrequency" => {
+            let p = arg(c, 0);
+            wr32(p, 1_000_000); // the counter below counts microseconds
+            wr32(p + 4, 0);
+            stdcall_return(c, 1, 1)
+        }
+        "QueryPerformanceCounter" => {
+            let us = START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64;
+            let p = arg(c, 0);
+            wr32(p, us as u32);
+            wr32(p + 4, (us >> 32) as u32);
+            stdcall_return(c, 1, 1)
+        }
+        "GetTickCount" => {
+            let ms = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32;
+            stdcall_return(c, 0, ms)
+        }
+
+        // ---- Errors ----
+        "SetUnhandledExceptionFilter" => {
+            let previous = k.unhandled_filter;
+            k.unhandled_filter = arg(c, 0);
+            stdcall_return(c, 1, previous)
+        }
+        "GetLastError" => stdcall_return(c, 0, k.last_error),
+        "SetLastError" => {
+            k.last_error = arg(c, 0);
+            stdcall_return(c, 1, 0)
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// When the runtime started: the zero of QueryPerformanceCounter and GetTickCount.
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+const LCMAP_LOWERCASE: u32 = 0x100;
+const LCMAP_UPPERCASE: u32 = 0x200;
+
+/// Windows-1252 letters outside ASCII: À-Þ (except ×) are upper case, ß-ÿ (except ÷) lower
+/// case, plus Š Œ Ž Ÿ / š œ ž at 0x8a-0x9f.
+fn is_upper(b: u8) -> bool {
+    b.is_ascii_uppercase() || (0xc0..=0xde).contains(&b) && b != 0xd7 || matches!(b, 0x8a | 0x8c | 0x8e | 0x9f)
+}
+fn is_lower(b: u8) -> bool {
+    b.is_ascii_lowercase() || (0xdf..=0xff).contains(&b) && b != 0xf7 || matches!(b, 0x9a | 0x9c | 0x9e)
+}
+fn to_upper(b: u8) -> u8 {
+    match b {
+        b'a'..=b'z' => b - 32,
+        0xe0..=0xfe if b != 0xf7 => b - 32,
+        0x9a | 0x9c | 0x9e => b - 16,
+        0xff => 0x9f,
+        _ => b,
+    }
+}
+fn to_lower(b: u8) -> u8 {
+    match b {
+        b'A'..=b'Z' => b + 32,
+        0xc0..=0xde if b != 0xd7 => b + 32,
+        0x8a | 0x8c | 0x8e => b + 16,
+        0x9f => 0xff,
+        _ => b,
+    }
+}
+
+/// CT_CTYPE1 character class of a Windows-1252 byte (GetStringTypeA): upper 1, lower 2,
+/// digit 4, space 8, punctuation 0x10, control 0x20, blank 0x40, hex digit 0x80, alpha 0x100.
+fn ctype1(b: u8) -> u16 {
+    let mut t = 0;
+    if is_upper(b) {
+        t |= 0x1 | 0x100;
+    }
+    if is_lower(b) {
+        t |= 0x2 | 0x100;
+    }
+    if b.is_ascii_digit() {
+        t |= 0x4;
+    }
+    if matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | 0xa0) {
+        t |= 0x8;
+    }
+    if matches!(b, b' ' | b'\t' | 0xa0) {
+        t |= 0x40;
+    }
+    if b < 0x20 || b == 0x7f {
+        t |= 0x20;
+    }
+    if b.is_ascii_hexdigit() {
+        t |= 0x80;
+    }
+    let undefined = matches!(b, 0x81 | 0x8d | 0x8f | 0x90 | 0x9d);
+    if t & (0x100 | 0x4 | 0x8 | 0x20) == 0 && b > 0x20 && !undefined {
+        t |= 0x10; // everything else visible is punctuation
+    }
+    t
+}
+
+/// A Unicode function Windows 98 doesn't implement: returns 0 and sets the error code.
+fn not_on_windows_98(c: &mut Cpu, k: &mut Kernel32, args: u32) {
+    k.last_error = ERROR_CALL_NOT_IMPLEMENTED;
+    stdcall_return(c, args, 0)
+}
+
+/// A placeholder address for a Windows function found at run time (GetProcAddress).
+fn placeholder(name: &str) -> u32 {
+    let names = &mut crate::state().names;
+    let index = names.iter().position(|n| n == name).unwrap_or_else(|| {
+        names.push(name.to_string());
+        names.len() - 1
+    });
+    loader::IMPORT_BASE + index as u32
+}
