@@ -1,0 +1,25 @@
+# Gorky 17 for macOS
+
+Read `PROJECT.md` first. It is the project's checklist, decision log and condensed memory. Update its checkboxes, decision log and **Current status** section when work is done.
+
+- `Game/` and `Installer/` are read-only input. Never modify them. Exceptions: our checksum list `Game/Game.sha256` (git-ignored), the tracked placeholders `Game/PutGameFilesHere.txt` and `Installer/PutGogInstallerHere.txt`, and the tracked extraction script `Installer/ExtractGame.sh`.
+- Ask before installing anything (Homebrew, pip, downloads).
+- Never publish game files or generated analysis data (`Analysis/Ghidra/`, `Analysis/Output/`, `Build/`). Recompiled binaries are published only at release (Phase 6), never during development.
+- Folders use capitalized names; file names use PascalCase (`VerifyGame.sh`, `PrintStats.java`); `CLAUDE.md` and `PROJECT.md` keep their all-caps names. Ghidra scripts (Java) go in `Analysis/Ghidra/Scripts/`; all other analysis code (Python, shell) goes in `Analysis/Scripts/`. There is no `Tools/` folder.
+- Languages: **Java only for Ghidra scripts** (Ghidra requires it); **Python for analysis helpers** (raw-byte checks, JSON processing, target lists), run with `python3 -I`; **Rust for the recompiler**. Save every helper as a script; never leave a step only as an inline command.
+- **Recipe:** `Analysis/Scripts/RebuildAnalysis.sh` rebuilds the whole Ghidra analysis from scratch (about 1 minute). When a new step changes the Ghidra project, add it there and re-test it in a separate folder (`RebuildAnalysis.sh Analysis/Backup/RebuildTest Analysis/Backup/RebuildTest/Output`) with `CompareFunctions.py`.
+- After any step that touches the game, run `Analysis/Scripts/VerifyGame.sh` to prove `Game/` is unchanged.
+- Git: the repo exists, but **never commit**. The user commits.
+
+## Where to save what we learn
+Save anything worth remembering right away, in one of these places:
+- **This file (`CLAUDE.md`)**: rules and how we work. It loads every session, so keep it short.
+- **`PROJECT.md`**: findings about the game, the decision log, open questions, the checklist and current status. Its "How to run Ghidra here" section has only the Gorky-specific commands and paths.
+- **`Analysis/Ghidra/SKILL.md`**: general Ghidra know-how (setup, commands, script conventions, API calls that work, reading results), written to be reusable in other projects. It's a plain project file, not an installed skill or plugin. **Read it before any Ghidra work**, and add to it whenever you learn something general about Ghidra.
+- No Claude plugins or installed skills.
+
+## Working style
+- Small steps. Report back after each one; don't run ahead.
+- Explain what you're doing and why. The user is learning. After a success, explain exactly what was done and why it worked.
+- Use subagents for less demanding tasks: Sonnet for moderate tasks, Haiku for very simple ones. **Never use Fable.**
+- If a big problem blocks you, stop and tell the user so you can weigh options together.

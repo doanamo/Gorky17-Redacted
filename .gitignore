@@ -1,0 +1,24 @@
+# Game files the user owns. Never tracked or published.
+# Only the placeholders and the extraction script are tracked.
+/Game/*
+!/Game/PutGameFilesHere.txt
+/Installer/*
+!/Installer/PutGogInstallerHere.txt
+!/Installer/ExtractGame.sh
+
+# Analysis: our scripts (Analysis/Scripts, Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
+# Everything generated from the copyrighted exe stays local.
+/Analysis/Ghidra/*
+!/Analysis/Ghidra/SKILL.md
+!/Analysis/Ghidra/Scripts/
+/Analysis/Output/
+/Analysis/Backup/
+
+# Generated C and binaries
+/Build/
+
+# Rust build output
+target/
+
+# macOS
+.DS_Store
