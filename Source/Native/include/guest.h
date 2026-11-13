@@ -108,6 +108,13 @@ void rt_entered(Cpu *c, uint32_t function);
 /* Stop with a message: something the original program would crash on, or a recompiler gap. */
 _Noreturn void rt_fatal(Cpu *c, uint32_t addr, const char *what);
 
+/* Code the game copies into .data, patches and calls there, as hand-written C
+ * (Source/Native/src/copied_code.c): if addr is one of the buffers, runs the routine copied
+ * there and returns 1 (stops with rt_fatal if the copy changed outside its patch spots);
+ * otherwise returns 0. rt_copied_code_print lists the table (for the tests). */
+int rt_copied_code(Cpu *c, uint32_t addr);
+void rt_copied_code_print(void);
+
 /* ---- Exceptions: continuing in an older function after a catch (Design section 9) --------- */
 
 /* A C++ catch continues in the function that owns the try block, possibly several calls up.
@@ -501,6 +508,35 @@ static inline void fpu_frstor(Cpu *c, uint32_t a) {
  * emms marks them all empty again. That's what the real CPU does to the x87 state. */
 static inline void mmx_enter(Cpu *c) { c->fpu.top = 0; c->fpu.full = 0xff; }
 static inline void mmx_emms(Cpu *c) { c->fpu.top = 0; c->fpu.full = 0; }
+
+/* MMX arithmetic on four 16-bit lanes (Intel's manual): results wrap around in each lane;
+ * shifts by more than 15 (63 for psllq) give 0. Lane values go through uint32_t, so a product
+ * like 0xffff * 0xffff can't overflow C's int. pmullw keeps the low 16 bits of each product,
+ * which are the same for signed and unsigned lanes. */
+static inline uint64_t mmx_lanes(uint64_t a, uint64_t b, int op) {
+    uint64_t r = 0;
+    for (int i = 0; i < 64; i += 16) {
+        uint32_t x = (uint16_t)(a >> i), y = (uint16_t)(b >> i);
+        uint32_t v = op == 0 ? x + y : x * y;
+        r |= (uint64_t)(uint16_t)v << i;
+    }
+    return r;
+}
+static inline uint64_t mmx_paddw(uint64_t a, uint64_t b) { return mmx_lanes(a, b, 0); }
+static inline uint64_t mmx_pmullw(uint64_t a, uint64_t b) { return mmx_lanes(a, b, 1); }
+static inline uint64_t mmx_psrlw(uint64_t a, uint32_t n) {
+    uint64_t r = 0;
+    if (n > 15) return 0;
+    for (int i = 0; i < 64; i += 16) r |= (uint64_t)(uint16_t)((uint16_t)(a >> i) >> n) << i;
+    return r;
+}
+static inline uint64_t mmx_psllw(uint64_t a, uint32_t n) {
+    uint64_t r = 0;
+    if (n > 15) return 0;
+    for (int i = 0; i < 64; i += 16) r |= (uint64_t)(uint16_t)((uint32_t)(uint16_t)(a >> i) << n) << i;
+    return r;
+}
+static inline uint64_t mmx_psllq(uint64_t a, uint32_t n) { return n > 63 ? 0 : a << n; }
 
 /* Math instructions. fsin/fcos/fptan leave values of 2^63 and more alone and set C2 ("reduce
  * the argument first"); otherwise C2 is cleared. */

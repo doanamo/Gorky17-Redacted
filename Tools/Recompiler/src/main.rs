@@ -213,6 +213,12 @@ fn report(p: &Program, img: &Image) {
         }
     }
     println!("RESULT switch-jumps={switch_jumps} with-bound={bounded} scanned={}", switch_jumps - bounded);
+    // Functions found only through pointers (function::missing_code_pointers).
+    for a in &p.from_pointers {
+        println!("function from a pointer: {a:#x}");
+    }
+    let left = function::missing_code_pointers(img, &p.decoded, &p.entries).len();
+    println!("RESULT from-pointers={} pointers-left={left}", p.from_pointers.len());
     // x87 and MMX forms (mnemonic + operand shape), each with the number of uses.
     let mut forms: BTreeMap<String, usize> = BTreeMap::new();
     for d in &p.decoded {

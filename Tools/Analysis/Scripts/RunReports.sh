@@ -127,6 +127,9 @@ expect "exceptions: catch handlers"    "$(num $L 'RESULT try-functions' 'handler
 expect "exceptions: stubs without one owner" "$(num $L 'RESULT try-functions' 'problems=[0-9]+' | grep -oE '[0-9]+')" 0
 expect "exceptions: WinMain has a try"  "$(grep -c '^function 0x4012a0: ' $L | tr -d ' ')" 1
 expect "exceptions: continuation jump" "$(grep 'RESULT continuation-jumps' $L | cut -d= -f2)" 0x004f62ae
+expect "exceptions: FuncInfo tables found" "$(num $L 'RESULT funcinfos' 'funcinfos=[0-9]+' | grep -oE '[0-9]+')" 373
+expect "exceptions: cleanup actions"    "$(num $L 'RESULT funcinfos' 'cleanup-actions=[0-9]+' | grep -oE '[0-9]+')" 549
+expect "exceptions: cleanup actions not functions" "$(num $L 'RESULT funcinfos' 'inside=[0-9]+ none=[0-9]+' | grep -oE '[0-9]+' | paste -sd+ - | bc)" 0
 
 echo "== Before WinMain (milestone M7): C runtime startup and static initializers, Windows functions they reach"
 $P/StartupPath.py "$EXE" "$out/Functions.json" "$out/CallGraph.json" > "$logs/StartupPath.txt"
@@ -136,5 +139,20 @@ expect "startup: C runtime functions"   "$(num $L 'RESULT crt' 'functions=[0-9]+
 expect "startup: C runtime imports"     "$(num $L 'RESULT crt' 'imports=[0-9]+' | grep -oE '[0-9]+')" 33
 expect "startup: initializer imports"   "$(num $L 'RESULT initializers' 'imports=[0-9]+' | grep -oE '[0-9]+')" 38
 expect "startup: imports before WinMain" "$(num $L 'RESULT before-winmain' 'imports=[0-9]+' | grep -oE '[0-9]+')" 50
+
+echo "== Code copied into .data and run there: routines, patches, calls (analyzer code-copies)"
+$AN code-copies "$EXE" "$out/Functions.json" > "$logs/CodeCopies.txt"
+L=$logs/CodeCopies.txt
+expect "code copies: copies"             "$(num $L 'RESULT copies' 'copies=[0-9]+' | grep -oE '[0-9]+')" 20
+expect "code copies: copying functions"  "$(num $L 'RESULT copies' 'copying-functions=[0-9]+' | grep -oE '[0-9]+')" 3
+expect "code copies: patched"            "$(num $L 'RESULT copies' 'patched=[0-9]+' | grep -oE '[0-9]+')" 20
+expect "code copies: called"             "$(num $L 'RESULT copies' 'called=[0-9]+' | grep -oE '[0-9]+')" 20
+expect "code copies: instructions"       "$(num $L 'RESULT copies' 'instructions=[0-9]+' | grep -oE '[0-9]+')" 1891
+expect "code copies: patches"            "$(num $L 'RESULT patches' 'patches=[0-9]+' | grep -oE '[0-9]+')" 147
+expect "code copies: ModRM patches"      "$(num $L 'RESULT patches' 'modrm-patches=[0-9]+' | grep -oE '[0-9]+')" 12
+expect "code copies: opcode patches"     "$(num $L 'RESULT patches' 'opcode-patches=[0-9]+' | grep -oE '[0-9]+')" 4
+expect "code copies: jumps leaving a routine" "$(num $L 'RESULT patches' 'leaving-jumps=[0-9]+' | grep -oE '[0-9]+')" 0
+expect "code copies: immediate patches"  "$(grep -c 'immediate of' $L | tr -d ' ')" 58
+expect "code copies: displacement patches" "$(grep -c 'displacement of' $L | tr -d ' ')" 73
 
 expect_summary "RunReports"

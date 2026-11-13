@@ -15,11 +15,14 @@
 //!
 //! Usage: analyzer <gorky17.exe> <Functions.json> <CrossCheck.json>
 //!        analyzer inventory <gorky17.exe> <Functions.json> <Instructions.json>
+//!        analyzer code-copies <gorky17.exe> <Functions.json>   (see code_copies.rs)
 
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Formatter, Instruction, IntelFormatter, Register};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use analyzer::{switch_targets, Image};
 use std::fs;
+
+mod code_copies;
 
 #[derive(Default)]
 struct Notes {
@@ -250,6 +253,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 5 && args[1] == "inventory" {
         inventory(&args[2], &args[3], &args[4]);
+        return;
+    }
+    if args.len() == 4 && args[1] == "code-copies" {
+        code_copies::run(&args[2], &args[3]);
         return;
     }
     if args.len() != 4 {

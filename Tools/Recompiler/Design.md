@@ -69,11 +69,12 @@ x86 instructions set flags (zero, sign, carry, overflow…), but most flags are 
 | tail call: `jmp` to another function's start (Phase 1 steps 5, 7) | `f_target(c); return;` |
 | **jump into the middle of another function** (shared code) | the shared code is **duplicated** into each function that jumps to it: decoding follows the code from the jump target until known code, another function's entry or an exit (15 functions, 370 copied instructions); switch targets outside Ghidra's ranges are added the same way |
 | **call into the middle of a function** (2: the `call $+5` trick in the C runtime) | the recompiler adds a function at that address (`added` in the report) |
+| **code reached only through pointers** (86 functions Ghidra never made: `push 0x406250` to the C runtime's array helpers, SEH handlers and filters, float hooks, small vtables, exception stubs, routines the game copies) | the recompiler adds a function for every 32-bit immediate and aligned data word that points into code no decoded function covers (`function::missing_code_pointers`, added 2026-11-14), except catch continuations, padding, numbers that land mid-instruction (the uncovered gap is decoded from its start) and words inside text (runs of ≥ 4 text-like words) |
 | indirect `call`/`jmp` (vtables, callbacks, imports, unresolved: Phase 1 step 13) | `dispatch(c, target)`: see 5.1 |
 
 ### 5.1 Dispatch table
-- **Implemented (M3):** the generated `dispatch.c` holds a sorted table of every function (8,353 entries) and `dispatch(c, addr)`, a binary search that calls the C function.
-- Any other address goes to the runtime's `rt_dispatch_external(c, addr)`: import and COM-method placeholders (see 8), or **a clear fatal message** naming the address for an unknown one. That's the run-time safety net from Phase 1: we add the address and recompile.
+- **Implemented (M3):** the generated `dispatch.c` holds a sorted table of every function (8,439 entries since pointer-only code is added) and `dispatch(c, addr)`, a binary search that calls the C function.
+- Any other address goes to the runtime's `rt_dispatch_external(c, addr)`: code the game copied into `.data` (7.1), import and COM-method placeholders (see 8), or **a clear fatal message** naming the address for an unknown one. That's the run-time safety net from Phase 1: we add the address and recompile.
 - Startup table entries, exception handler stubs and callbacks are all just entries in this table.
 
 ## 6. x87 floating point (7.5% of instructions, Phase 1 step 10)
@@ -86,10 +87,14 @@ x86 instructions set flags (zero, sign, carry, overflow…), but most flags are 
 
 ## 7. Other instructions
 - **String instructions** (`rep movs/stos/scas/cmps`, 1,505 uses): **implemented (M4)** as helpers in `guest.h` (`rep_movs32(c)`, `repne_scas8(c, &f)`), one element at a time, honouring the direction flag; tested against the real instructions under Rosetta (`Source/Native/tests/test_string_instructions.c`).
-- **MMX** (12 instructions in two copy loops, at 0x41c3f2 and 0x45ce8c): **implemented (M4)**: `movq` between memory and `c->fpu.mm[]`; like the real CPU, MMX instructions set the x87 top to 0 and mark all registers full, `emms` marks them empty. (Rosetta leaves the top unchanged, unlike Intel's manual; the tests don't compare it.)
+- **MMX** (12 instructions in two copy loops, at 0x41c3f2 and 0x45ce8c): **implemented (M4)**: `movq` between memory and `c->fpu.mm[]`; like the real CPU, MMX instructions set the x87 top to 0 and mark all registers full, `emms` marks them empty. (Rosetta leaves the top unchanged, unlike Intel's manual; the tests don't compare it.) **Added 2026-11-14** for the cross-fade routine 0x480f90 (pointer-only code, 7.1): `movd`, `pand`, `por`, `paddw`, `pmullw`, `psrlw`/`psllw`/`psllq` by an immediate (lane helpers `mmx_*` in `guest.h`), and the x87 constant `fldl2e`; tested by known answers (11).
 - **`cpuid`** (CPU detection at 0x4707a0): **implemented (M4)** as `cpuid(c)` in `guest.h`, which reports an Intel **Pentium II** (family 6 model 5: FPU, MMX, FXSR, **no SSE**). The game prints "Pentium II processor detected" and never runs its SSE test. The `pushfd`/`popfd` ID-bit test (0x470750) works because `popfd` keeps EFLAGS bits 18 and 21 (`c->eflags_other`); without that, the game would think it runs on a 486.
 - **`xorps xmm0,xmm0`** (1, inside the SSE test): translated as an empty statement; it is unreachable with our `cpuid`, and no other instruction in the game uses SSE registers.
 - **`fs:[0]`** (1,395 uses, all the exception chain): `M32(c->fs_base)`.
+
+### 7.1 Code the game copies into `.data` and patches (found 2026-11-14)
+- 20 routines are copied by the game out of `.text` into fixed buffers in `.data`, patched (147 patches: loop counts, offsets, base addresses, masks, shift directions, blend factors: really their parameters) and called there: 3 pixel converters for a locked surface (`f_0040cba0`), an MMX cross-fade (`f_00481090`) and the 16 span routines of the software 3D renderer (`f_0043b500`, re-patched before every draw). Study: `analyzer code-copies`.
+- A static recompiler can't translate code that exists only at run time. **Decided (user): hand-written C** (`Source/Native/src/copied_code.c`, `copied_spans.c`), each routine reading its patched values from the copy in guest memory. `rt_copied_code` (asked first by `rt_dispatch_external`) runs the routine copied to a buffer after checking that every byte outside the known patch spots still equals the original (else a fatal message: catches the game bug at 0x43d506, which patches the wrong routine).
 - Everything else: 128 mnemonics in total (Phase 1 step 10); each gets a C template with a test (see 11).
 
 ## 8. Windows functions, COM and callbacks
@@ -145,6 +150,8 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 1. **Per-instruction tests (decided: Unicorn):** run the generated code for an instruction against a **reference x86 emulator** with random inputs, and compare registers, flags and memory. Proposal: **Unicorn** (QEMU's CPU emulator, as a Rust crate). It needs a download, so ask before installing. Alternative: hand-written expected values (slower to write, less thorough).
 2. **Function tests:** translated C runtime functions (`strlen`, `sprintf`, `qsort`, `__ftol`, libjpeg's decoder…) give the known results. Since M2: 9 functions compared with the Mac's C library on 20,000 random inputs each (`Source/Native/tests/test_library_functions.c`).
 3. **Whole program:** everything compiles and links with a stub runtime, and the game reaches `WinMain`.
+4. **Known answers** (since Rosetta is gone): instructions added later (MMX for the cross-fade, `fldl2e`) are checked against results worked out by hand from Intel's manual (`Source/Native/tests/known_answer_cases.h`, `test_known_answers.c`), with planted bugs that must be caught.
+5. **Copied code** (`Source/Native/TestCopiedCode.sh`): the reference is the recompiler's translation of the original routine with the same patch values written into a copy of the exe (in the test's output folder); the hand-written C must leave the same memory, registers and stack for random inputs, over several sets of patch values.
 
 ## 12. Code layout
 - `Tools/Recompiler/`: the tool, a Cargo project (Rust). It shares code with `Tools/Analysis/Analyzer/` through the analyzer's library (`src/lib.rs`: the PE reader so far; decoding walk and switch resolution move there when needed).
@@ -163,6 +170,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 | M5 ✓ | **Exception prototype**: one `throw`/`catch` path works end to end with a minimal runtime | done 2026-11-14: the resource cache's catch (0x410bb0) cleans up and continues; `Source/Native/tests/test_exceptions.c` (`TestRecompiler.sh`, 64 checks) |
 | ~~M6~~ | ~~Instruction tests against Unicorn for all 128 mnemonics~~ | **dropped 2026-11-14**: the Rosetta tests (flags, strings, x87/MMX) and the whole-game tests cover it; the game itself finds the rest |
 | M7 ✓ | **Link with a stub runtime** (every import logs "not implemented") | done 2026-11-14: `Build/gorky17` starts, runs the C runtime's startup and the static initializers, and enters `WinMain` (`Source/Runtime/TestRuntime.sh`) |
+| + ✓ | **Pointer-only code and copied code** (after M7: the first exception reached 0x406250, in no function) | done 2026-11-14: 86 functions added, 0 instructions untranslated; the 20 copied routines run as hand-written C (`TestCopiedCode.sh`, 59 checks) |
 
 Phase 3 (the real runtime) then makes `WinMain` run further, one Windows function at a time.
 

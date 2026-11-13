@@ -19,8 +19,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 /// One function from Ghidra's export: entry and body ranges (start, end exclusive).
-/// Extra functions the recompiler adds itself (call targets in the middle of other functions)
-/// have no ranges: their body is found by following the code from the entry.
+/// Extra functions the recompiler adds itself (call targets in the middle of other functions,
+/// and code reached only through pointers that no function covers) have no ranges: their body is found by following the code from the entry.
 pub struct Function {
     pub entry: u64,
     pub ranges: Vec<(u64, u64)>,
@@ -140,6 +140,8 @@ pub struct Program {
     /// Ghidra's functions, followed by the ones the recompiler adds (`added` of them).
     pub functions: Vec<Function>,
     pub added: usize,
+    /// The added functions found through pointers (missing_code_pointers), not calls.
+    pub from_pointers: BTreeSet<u64>,
     pub decoded: Vec<Decoded>,
     pub entries: HashSet<u64>,
     pub flags: FlagLinks,
@@ -159,6 +161,84 @@ pub struct Exceptions {
     pub continuation_jumps: Vec<u64>,
 }
 
+/// A catch funclet ends with `mov eax, <continuation>; ret`: where the function that owns the try
+/// block continues after the catch.
+fn continuations(functions: &[Function], decoded: &[Decoded], handlers: &[u64]) -> BTreeSet<u64> {
+    let mut targets = BTreeSet::new();
+    for h in handlers {
+        let Some(hi) = functions.iter().position(|f| f.entry == *h) else { continue };
+        for w in decoded[hi].instrs.windows(2) {
+            if w[0].mnemonic() == Mnemonic::Mov && w[0].op0_register() == Register::EAX && w[0].op_kind(1) == OpKind::Immediate32 && w[1].flow_control() == FlowControl::Return {
+                targets.insert(w[0].immediate32() as u64);
+            }
+        }
+    }
+    targets
+}
+
+/// Code reached only through a pointer: an address in the code section that an instruction uses
+/// as a number (`push 0x406250`, `mov esi, 0x43b6c0`) or that the data sections hold (tables,
+/// exception tables), but that no decoded function covers. Ghidra never made functions of these
+/// (only data refers to them); the C runtime or the game calls them through a register, which
+/// would reach no recompiled function. Not counted: addresses that start or sit inside a decoded
+/// instruction (labels and numbers that only look like addresses), padding (nop, int3), addresses
+/// that aren't an instruction boundary when the uncovered gap is decoded from its start (numbers
+/// pointing into the middle of an instruction: 0x480047, a 16-bit table entry), and data
+/// words inside text: runs of 4 or more words (16 bytes) of only printable characters and zero
+/// bytes, which are strings ("_IN\0" in "FADE_IN") or tables of small 16-bit numbers ("G\0H\0").
+/// Real pointers sit in at most 3 such words (0x4f6761 in an exception table). The caller leaves
+/// out catch continuations.
+pub fn missing_code_pointers(img: &Image, decoded: &[Decoded], entries: &HashSet<u64>) -> Vec<u64> {
+    let mut spans: Vec<(u64, u64)> = decoded.iter().flat_map(|d| d.instrs.iter()).map(|i| (i.ip(), i.next_ip())).collect();
+    spans.sort();
+    let covered = |a: u64| {
+        let k = spans.partition_point(|s| s.0 <= a);
+        k > 0 && a < spans[k - 1].1
+    };
+    let mut candidates: Vec<u64> = decoded
+        .iter()
+        .flat_map(|d| d.instrs.iter())
+        .flat_map(|i| (0..i.op_count()).filter(|&n| i.op_kind(n) == OpKind::Immediate32).map(|_| i.immediate32() as u64))
+        .collect();
+    for (name, _, _, raw, size) in &img.sections {
+        if name != ".text" {
+            let words: Vec<&[u8]> = img.data[*raw..*raw + *size].chunks_exact(4).collect();
+            let text = |w: &[u8]| w.iter().all(|&b| b == 0 || (0x20..0x7f).contains(&b));
+            let mut k = 0;
+            while k < words.len() {
+                let run = words[k..].iter().take_while(|w| text(w)).count().max(1);
+                if run < 4 {
+                    candidates.extend(words[k..k + run].iter().map(|w| u32::from_le_bytes((*w).try_into().unwrap()) as u64));
+                }
+                k += run;
+            }
+        }
+    }
+    candidates.sort();
+    candidates.dedup();
+    candidates
+        .into_iter()
+        .filter(|&a| img.in_code(a) && !entries.contains(&a) && !covered(a))
+        .filter(|&a| img.bytes_at(a).is_some_and(|b| b[0] != 0x90 && b[0] != 0xcc))
+        .filter(|&a| {
+            // Decode the uncovered gap from its start (the end of the last decoded instruction
+            // before it, after padding); a real pointer lands on an instruction boundary.
+            let k = spans.partition_point(|s| s.0 <= a);
+            let mut ip = if k > 0 { spans[k - 1].1 } else { img.text.0 };
+            while ip < a && img.bytes_at(ip).is_some_and(|b| b[0] == 0x90 || b[0] == 0xcc) {
+                ip += 1;
+            }
+            while ip < a {
+                match decode_one(img, ip) {
+                    Some(i) => ip = i.next_ip(),
+                    None => return false,
+                }
+            }
+            ip == a
+        })
+        .collect()
+}
+
 /// The six arithmetic flags as iced-x86 bits.
 const ARITH_FLAGS: u32 = RflagsBits::OF | RflagsBits::SF | RflagsBits::ZF | RflagsBits::AF | RflagsBits::CF | RflagsBits::PF;
 
@@ -168,6 +248,7 @@ impl Program {
         let no_return: HashSet<u64> = functions.iter().filter(|f| f.no_return).map(|f| f.entry).collect();
         let mut entries: HashSet<u64> = functions.iter().map(|f| f.entry).collect();
         let mut decoded: Vec<Decoded> = Vec::new();
+        let mut from_pointers = BTreeSet::new();
         // Calls into the middle of a function become calls to an extra function at that address;
         // decoding those can reveal more such calls, so repeat until nothing new appears.
         loop {
@@ -181,6 +262,10 @@ impl Program {
                 .map(|i| i.near_branch_target())
                 .filter(|&t| img.in_code(t))
                 .collect();
+            let resume_targets: HashSet<u64> = exceptions.try_functions.iter().flat_map(|(_, h)| continuations(&functions, &decoded, h)).collect();
+            let pointers: Vec<u64> = missing_code_pointers(img, &decoded, &entries).into_iter().filter(|a| !resume_targets.contains(a)).collect();
+            from_pointers.extend(pointers.iter().copied());
+            new.extend(pointers);
             new.sort();
             new.dedup();
             if new.is_empty() {
@@ -195,20 +280,11 @@ impl Program {
         }
         let added = functions.len() - ghidra;
 
-        // Continuations: a catch funclet ends with `mov eax, <continuation>; ret`. Decode each
-        // function with try blocks again, with its continuations as extra starting points.
+        // Continuations: decode each function with try blocks again, with its continuations as
+        // extra starting points.
         let mut resume: HashMap<u64, BTreeSet<u64>> = HashMap::new();
         for (entry, handlers) in &exceptions.try_functions {
-            let mut targets = BTreeSet::new();
-            for h in handlers {
-                let Some(hi) = functions.iter().position(|f| f.entry == *h) else { continue };
-                let ins = &decoded[hi].instrs;
-                for w in ins.windows(2) {
-                    if w[0].mnemonic() == Mnemonic::Mov && w[0].op0_register() == Register::EAX && w[0].op_kind(1) == OpKind::Immediate32 && w[1].flow_control() == FlowControl::Return {
-                        targets.insert(w[0].immediate32() as u64);
-                    }
-                }
-            }
+            let targets = continuations(&functions, &decoded, handlers);
             // Catches that only rethrow never continue here: no resume point needed.
             if targets.is_empty() {
                 continue;
@@ -220,7 +296,7 @@ impl Program {
             resume.insert(*entry, targets);
         }
         let continuation_jumps = exceptions.continuation_jumps.iter().copied().collect();
-        let mut p = Program { functions, added, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps, entry_hooks: HashSet::new() };
+        let mut p = Program { functions, added, from_pointers, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps, entry_hooks: HashSet::new() };
         p.flags = p.find_flag_links();
         p
     }

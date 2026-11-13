@@ -6,8 +6,10 @@
 #
 # Usage (from the project folder): Tools/Recompiler/TestRecompiler.sh [OutputDir]
 # Default output: Build/Tests (the game build goes to <OutputDir>/Build).
-# Needs Tools/Analysis/Output/Functions.json and Exceptions.json (RebuildAnalysis.sh, RunReports.sh) and
-# Rosetta (for the tests against real x86).
+# Needs Tools/Analysis/Output/Functions.json and Exceptions.json (RebuildAnalysis.sh, RunReports.sh).
+# The comparisons with real x86 instructions (flags, string instructions, x87) run x86_64 builds
+# under Rosetta; without Rosetta (macOS 27.2.1 removed it) those 19 checks are skipped. They all
+# passed while it was installed (PROJECT.md, M2-M4 results).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -39,6 +41,11 @@ expect "mov/ret: test checks passed"      "$(grep -c '^  ok' "$out/test_mov_ret.
 echo 'CASE(unsupported, "addps xmm0,xmm1", 0x0f, 0x58, 0xc1)' > "$out/unsupported_cases.h"
 expect "unsupported instruction reported" "$($RC snippets "$out/unsupported_cases.h" "$out/unsupported.c" 2>&1 | grep -c 'unsupported instruction addps' | tr -d ' ')" 1
 
+# Rosetta: can this Mac run x86_64 programs?
+rosetta=$(arch -x86_64 /usr/bin/true 2>/dev/null && echo yes || echo no)
+NO_ROSETTA="Rosetta is not installed (not needed by the game)"
+
+if [ $rosetta = yes ]; then
 echo "== Flag helpers against real x86 instructions (x86_64 build, runs under Rosetta)"
 clang -arch x86_64 -std=c11 -O1 -Wall -Wextra -Werror -ISource/Native/include Source/Native/tests/test_flags.c -o "$out/test_flags"
 "$out/test_flags" > "$out/test_flags.txt" || true
@@ -63,6 +70,11 @@ expect "strings: bug caught: direction flag ignored" "$(mutation 's/return c->df
 expect "strings: bug caught: repe stops like repne"  "$(mutation '/repe_scas##N(Cpu/,/repne_scas/s/if (!f->zf) break;/if (f->zf) break;/')" 3
 expect "strings: bug caught: rep one element short"  "$(mutation 's/while (c->ecx) { stos##N(c); c->ecx--; }/if (c->ecx > 1) c->ecx--; while (c->ecx) { stos##N(c); c->ecx--; }/')" 3
 expect "strings: bug caught: cmps operands swapped"  "$(mutation 's/sub##N(f, (T)ACC(c->esi), (T)ACC(c->edi));/sub##N(f, (T)ACC(c->edi), (T)ACC(c->esi));/')" 9
+else
+echo "== Flags and string instructions against real x86 instructions"
+skip "flags against real x86" 2 "$NO_ROSETTA"
+skip "string instructions against real x86" 6 "$NO_ROSETTA"
+fi
 
 echo "== C library functions from the game against the Mac's C library (milestone M2)"
 $RC translate "$EXE" "$FUNCS" "$EXCEPTIONS" "$out/library_functions.c" \
@@ -75,15 +87,19 @@ expect "library: mismatches"              "$(grep -c '^  FAIL' "$out/test_librar
 echo "== Coverage report over all functions"
 $RC report "$EXE" "$FUNCS" "$EXCEPTIONS" > "$out/report.txt"
 L=$out/report.txt
-expect "functions (Ghidra's + added)"     "$(num $L 'RESULT functions' 'functions=[0-9]+')" 8353
-expect "functions added by the recompiler" "$(num $L 'RESULT functions' 'added=[0-9]+')" 2
-expect "functions fully translated"       "$(num $L 'RESULT functions' 'complete=[0-9]+')" 8353
-expect "instructions"                     "$(num $L 'RESULT instructions' 'instructions=[0-9]+')" 289969
+# Added: 2 call targets inside other functions, 86 functions found only through pointers
+# (function::missing_code_pointers: 83 in Ghidra's code, 3 more in code found that way).
+expect "functions (Ghidra's + added)"     "$(num $L 'RESULT functions' 'functions=[0-9]+')" 8439
+expect "functions added by the recompiler" "$(num $L 'RESULT functions' 'added=[0-9]+')" 88
+expect "functions found through pointers" "$(num $L 'RESULT from-pointers' 'from-pointers=[0-9]+')" 83
+expect "pointers into uncovered code left" "$(num $L 'RESULT from-pointers' 'pointers-left=[0-9]+')" 0
+expect "functions fully translated"       "$(num $L 'RESULT functions' 'complete=[0-9]+')" 8439
+expect "instructions"                     "$(num $L 'RESULT instructions' 'instructions=[0-9]+')" 292847
 expect "instructions not translated yet"  "$(num $L 'RESULT instructions' 'untranslated=[0-9]+')" 0
 expect "kinds of instructions missing"    "$(grep -E '^ +[0-9]+ +[0-9]+ +[0-9]+  instruction ' $L | wc -l | tr -d ' ')" 0
 expect "control-flow gaps"                "$(grep -E '^ +[0-9]+ +[0-9]+ +[0-9]+  ' $L | grep -vc '  instruction ' | tr -d ' ')" 0
-expect "shared code: functions with copies" "$(num $L 'RESULT shared-code' 'with-copies=[0-9]+')" 21
-expect "shared code: copied instructions" "$(num $L 'RESULT shared-code' 'copied-instructions=[0-9]+')" 404
+expect "shared code: functions with copies" "$(num $L 'RESULT shared-code' 'with-copies=[0-9]+')" 107
+expect "shared code: copied instructions" "$(num $L 'RESULT shared-code' 'copied-instructions=[0-9]+')" 3282
 expect "switch jumps"                     "$(num $L 'RESULT switch-jumps' 'switch-jumps=[0-9]+')" 103
 expect "switch jumps with a bound"        "$(num $L 'RESULT switch-jumps' 'with-bound=[0-9]+')" 81
 expect "switch tables scanned: memcpy"    "$(grep -c 'table scanned.*f_004f6a90' $L | tr -d ' ')" 11
@@ -94,12 +110,16 @@ expect "flags read after indirect calls"  "$(grep 'RESULT flags-after-indirect' 
 expect "functions with a resume point"    "$(num $L 'RESULT resume-functions' 'resume-functions=[0-9]+')" 19
 expect "continuations after a catch"      "$(num $L 'RESULT resume-functions' 'continuations=[0-9]+')" 21
 expect "resume point of the cache (0x410bb0)" "$(grep 'resume point in f_00410bb0' $L | sed 's/.*continues at //')" 0x410ce0
-expect "x87 and MMX forms used by the game" "$(grep 'RESULT fpu-forms' $L | cut -d= -f2)" 86
+expect "x87 and MMX forms used by the game" "$(grep 'RESULT fpu-forms' $L | cut -d= -f2)" 97
 
 echo "== x87 and MMX: every form the game uses, recompiled, against the real x87 (x86_64 build, runs under Rosetta; milestone M4)"
 $RC snippets Source/Native/tests/fpu_cases.h "$out/fpu_snippets.c" > "$out/fpu_forms.txt"
 expect "x87: test cases"                  "$(wc -l < "$out/fpu_forms.txt" | tr -d ' ')" 86
-expect "x87: forms used but not tested"   "$(comm -23 <(grep '^fpu form' $L | sed -E 's/^fpu form +[0-9]+  //' | sort) <(sed 's/^form //' "$out/fpu_forms.txt" | sort) | wc -l | tr -d ' ')" 0
+# The MMX forms of the cross-fade routine 0x480f90 (copied code) and fldl2e (0x4fec31) are tested
+# by known answers (known_answer_cases.h, below), which run without Rosetta.
+$RC snippets Source/Native/tests/known_answer_cases.h "$out/known_snippets.c" > "$out/known_forms.txt"
+expect "x87: forms used but not tested"   "$(comm -23 <(grep '^fpu form' $L | sed -E 's/^fpu form +[0-9]+  //' | sort) <(cat "$out/fpu_forms.txt" "$out/known_forms.txt" | sed 's/^form //' | sort -u) | paste -sd, -)" ""
+if [ $rosetta = yes ]; then
 FPU_CC="clang -arch x86_64 -std=c11 -O1 -Wall -Wextra -Werror -ISource/Native/tests"
 $FPU_CC -ISource/Native/include Source/Native/tests/test_fpu.c "$out/fpu_snippets.c" -o "$out/test_fpu"
 "$out/test_fpu" > "$out/test_fpu.txt" 2> "$out/test_fpu_errors.txt" || true
@@ -127,15 +147,38 @@ expect "x87: bug caught: round down as truncate"   "$(fpu_mutation guest 's/case
 expect "x87: bug caught: 80-bit exponent"          "$(fpu_mutation guest 's/e80 = e - 1023 + 16383;/e80 = e - 1023 + 16382;/')" fstp_m80,fnsave_m864
 expect "x87: bug caught: tag word for zero"        "$(fpu_mutation guest 's/uint16_t t = !(c->fpu.full >> i \& 1) ? 3 : v == 0 ? 1 :/uint16_t t = !(c->fpu.full >> i \& 1) ? 3 : v == 0 ? 0 :/')" fnstenv_m224,fnsave_m864
 expect "x87: bug caught: fxam sign lost"           "$(fpu_mutation guest 's/else fpu_cc(c, FPU_C2 | sign);/else fpu_cc(c, FPU_C2);/')" fxam
+else
+skip "x87 and MMX against the real x87" 11 "$NO_ROSETTA"
+fi
+
+echo "== Known answers: MMX for the cross-fade, fldl2e (known_answer_cases.h; no Rosetta needed)"
+expect "known answers: test cases"        "$(wc -l < "$out/known_forms.txt" | tr -d ' ')" 17
+$CC -ISource/Native/tests Source/Native/tests/test_known_answers.c "$out/known_snippets.c" -o "$out/test_known_answers"
+"$out/test_known_answers" > "$out/test_known_answers.txt" || true
+expect "known answers: checks passed"     "$(grep -c '^  ok' "$out/test_known_answers.txt" | tr -d ' ')" 17
+expect "known answers: checks failed"     "$(grep -c '^  FAIL' "$out/test_known_answers.txt" | tr -d ' ')" 0
+known_mutation() { # <snippets|guest> <sed edit> -> names of the failing cases
+    mkdir -p "$out/known_mutations"
+    cp "$out/known_snippets.c" "$out/known_mutations/snippets.c"
+    cp Source/Native/include/guest.h "$out/known_mutations/guest.h"
+    local f="$out/known_mutations/$1.c"; [ "$1" = guest ] && f="$out/known_mutations/guest.h"
+    sed -i '' "$2" "$f"
+    $CC -I"$out/known_mutations" -ISource/Native/tests Source/Native/tests/test_known_answers.c "$out/known_mutations/snippets.c" -o "$out/known_mutations/test"
+    "$out/known_mutations/test" | grep '^  FAIL' | awk '{print $2}' | paste -sd, - || true
+}
+expect "known answers: bug caught: pmullw adds"     "$(known_mutation snippets '/snippet_pmullw/,/^}/s/mmx_pmullw/mmx_paddw/')" pmullw
+expect "known answers: bug caught: paddw subtracts" "$(known_mutation guest 's/uint32_t v = op == 0 ? x + y : x \* y;/uint32_t v = op == 0 ? x - y : x * y;/')" paddw
+expect "known answers: bug caught: movd keeps the upper half" "$(known_mutation snippets '/snippet_movd_eax/,/^}/s/= (uint64_t)c->eax;/= (c->fpu.mm[0] \& 0xffffffff00000000ull) | c->eax;/')" movd_eax
+expect "known answers: bug caught: fldl2e as a float" "$(known_mutation snippets '/snippet_fldl2e/,/^}/s/fpu_push(c, 1.44269504088896340736);/fpu_push(c, 1.44269504088896340736f);/')" fldl2e
 
 echo "== The whole game: BuildGame.sh into a build folder of this test run"
 ./BuildGame.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
 B=$out/Build
-expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 29
+expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 30
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0
-expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8353
+expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8439
 expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" _setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_resume_pop,rt_resume_push,sin,tan
-expect "build: native.o provides"         "$(nm "$B/Objects/native.o" | grep ' T ' | sed 's/.* _//' | paste -sd, -)" rt_RaiseException,rt_RtlUnwind,rt_continue,rt_cpu_layout,rt_nested_handler,rt_resume_pop,rt_resume_push
+expect "build: native.o provides"         "$(nm "$B/Objects/native.o" | grep ' T ' | sed 's/.* _//' | paste -sd, -)" rt_RaiseException,rt_RtlUnwind,rt_continue,rt_copied_code,rt_copied_code_print,rt_cpu_layout,rt_nested_handler,rt_resume_pop,rt_resume_push,span_additive,span_additive_ztest,span_darken_ztest,span_keyed_ztest,span_keyed_ztest_stipple,span_lit,span_lit_stipple,span_lit_ztest,span_lit_ztest_stipple,span_lit_zwrite,span_lit_zwrite_stipple,span_shaded_ztest,span_shaded_ztest_stipple,span_shaded_zwrite,span_shaded_zwrite_stipple,span_translucent_ztest
 
 echo "== Switch tables, shared code and dispatch, linked against the whole game (milestone M3)"
 $CC Source/Native/tests/test_control_flow.c "$B/Objects/game.o" "$B/Objects/native.o" -o "$out/test_control_flow"

@@ -3,7 +3,8 @@
 //! Starts the native program the way Windows starts gorky17.exe (loader.rs), then runs it: the
 //! recompiled C (game.o) calls back here for every Windows function (rt_dispatch_external),
 //! for entry hooks (rt_entered) and for fatal errors (rt_fatal). Exceptions are handled by our
-//! C in native.o (RaiseException, RtlUnwind).
+//! C in native.o (RaiseException, RtlUnwind), and so is code the game copies into .data and
+//! patches (copied_code.c).
 //!
 //! Milestone M7: Windows functions are stand-ins, just enough to reach WinMain (kernel32.rs).
 //! A Windows function without a stand-in stops the program with its name.
@@ -33,6 +34,9 @@ unsafe extern "C-unwind" {
     fn rt_RaiseException(c: *mut Cpu);
     fn rt_RtlUnwind(c: *mut Cpu);
     fn rt_nested_handler(c: *mut Cpu);
+    /// native.o (copied_code.c): code the game copied into .data and patched; runs the
+    /// hand-written C for it and returns 1 if `addr` is one of the buffers.
+    fn rt_copied_code(c: *mut Cpu, addr: u32) -> i32;
 }
 
 /// guest.h RT_NESTED_HANDLER: the handler address of Windows' own exception record.
@@ -107,7 +111,7 @@ fn main() {
 }
 
 /// Every call to an address that isn't a recompiled function: Windows functions (placeholders),
-/// Windows' own exception record, or something unknown (fatal).
+/// Windows' own exception record, code the game copied into .data, or something unknown (fatal).
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
     let c = unsafe { &mut *c };
@@ -118,6 +122,13 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
     if addr == PROGRAM_RETURNED {
         eprintln!("gorky17: the program returned from its entry point (eax = {:#x})", c.eax);
         std::process::exit(c.eax as i32);
+    }
+    // Copied code: the C may stop the program (rt_fatal) if the copy changed unexpectedly.
+    if unsafe { rt_copied_code(c, addr) } != 0 {
+        if state().trace {
+            eprintln!("call copied code {addr:#x} (hand-written C)");
+        }
+        return;
     }
     let index = addr.wrapping_sub(loader::IMPORT_BASE) as usize;
     let s = state();

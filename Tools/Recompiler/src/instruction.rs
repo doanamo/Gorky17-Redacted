@@ -139,7 +139,7 @@ fn int_type(bits: u32) -> &'static str {
 pub fn x87_form(ins: &Instruction) -> Option<String> {
     let name = format!("{:?}", ins.mnemonic()).to_lowercase();
     let mmx = |n: u32| ins.op_kind(n) == OpKind::Register && (Register::MM0..=Register::MM7).contains(&ins.op_register(n));
-    let is_mmx = ins.mnemonic() == Mnemonic::Emms || (ins.mnemonic() == Mnemonic::Movq && (mmx(0) || mmx(1)));
+    let is_mmx = ins.mnemonic() == Mnemonic::Emms || (0..ins.op_count()).any(mmx);
     if !(name.starts_with('f') || name == "wait" || is_mmx) {
         return None;
     }
@@ -217,6 +217,7 @@ fn x87(ins: &Instruction) -> Rule {
         Fldz => Ok("fpu_push(c, 0.0);".into()),
         Fld1 => Ok("fpu_push(c, 1.0);".into()),
         Fldpi => Ok("fpu_push(c, 3.14159265358979323846);".into()),
+        Fldl2e => Ok("fpu_push(c, 1.44269504088896340736);".into()),
         Fst | Fstp => {
             let store = match ins.op_kind(0) {
                 OpKind::Register => format!("{} = ST(0);", val(0)?),
@@ -257,7 +258,7 @@ fn x87(ins: &Instruction) -> Rule {
         Fldcw => Ok(format!("c->fpu.control = M16({});", addr()?)),
         Fnclex => Ok("c->fpu.status &= 0x7f00;".into()),
         Wait => Ok(";".into()), // exceptions are masked: nothing to wait for
-        // MMX: only 8-byte copies through MMX registers in this game.
+        // MMX: 8-byte copies, and the cross-fade routine 0x480f90 (copied code).
         Movq => {
             let mm = |n: u32| format!("c->fpu.mm[{}]", ins.op_register(n) as u32 - Register::MM0 as u32);
             match (ins.op_kind(0), ins.op_kind(1)) {
@@ -268,6 +269,40 @@ fn x87(ins: &Instruction) -> Rule {
             }
         }
         Emms => Ok("mmx_emms(c);".into()),
+        Movd => {
+            let mm = |n: u32| format!("c->fpu.mm[{}]", ins.op_register(n) as u32 - Register::MM0 as u32);
+            let is_mm = |n: u32| ins.op_kind(n) == OpKind::Register && (Register::MM0..=Register::MM7).contains(&ins.op_register(n));
+            match (is_mm(0), ins.op_kind(0), ins.op_kind(1)) {
+                // To an MMX register: zero-extended to 64 bits.
+                (true, _, OpKind::Register) => Ok(format!("mmx_enter(c); {} = (uint64_t){};", mm(0), register(ins.op_register(1))?.0)),
+                (true, _, OpKind::Memory) => Ok(format!("mmx_enter(c); {} = (uint64_t)M32({});", mm(0), addr()?)),
+                // From an MMX register: the low 32 bits.
+                (false, OpKind::Register, _) => Ok(format!("mmx_enter(c); {} = (uint32_t){};", register(ins.op_register(0))?.0, mm(1))),
+                (false, OpKind::Memory, _) => Ok(format!("mmx_enter(c); M32({}) = (uint32_t){};", addr()?, mm(1))),
+                _ => unsupported(),
+            }
+        }
+        Pand | Por | Paddw | Pmullw => {
+            let mm = |n: u32| format!("c->fpu.mm[{}]", ins.op_register(n) as u32 - Register::MM0 as u32);
+            let source = match ins.op_kind(1) {
+                OpKind::Register => mm(1),
+                OpKind::Memory => format!("M64({})", addr()?),
+                _ => return unsupported(),
+            };
+            let d = mm(0);
+            Ok(match m {
+                Pand => format!("mmx_enter(c); {d} &= {source};"),
+                Por => format!("mmx_enter(c); {d} |= {source};"),
+                Paddw => format!("mmx_enter(c); {d} = mmx_paddw({d}, {source});"),
+                _ => format!("mmx_enter(c); {d} = mmx_pmullw({d}, {source});"),
+            })
+        }
+        // Shifts by an immediate count (the forms the game uses).
+        Psrlw | Psllw | Psllq if ins.op_kind(1) == OpKind::Immediate8 => {
+            let d = format!("c->fpu.mm[{}]", ins.op_register(0) as u32 - Register::MM0 as u32);
+            let f = format!("mmx_{m:?}").to_lowercase();
+            Ok(format!("mmx_enter(c); {d} = {f}({d}, {}u);", ins.immediate8()))
+        }
         Fnstenv => Ok(format!("fpu_fnstenv(c, {});", addr()?)),
         Fldenv => Ok(format!("fpu_fldenv(c, {});", addr()?)),
         Fnsave => Ok(format!("fpu_fnsave(c, {});", addr()?)),
