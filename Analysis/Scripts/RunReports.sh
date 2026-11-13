@@ -1,0 +1,103 @@
+#!/bin/bash
+# Runs the read-only reports of Phase 1 steps 8-13 on the finished Ghidra project and checks
+# every number PROJECT.md documents: "ok" or "DIFF" lines; exit code 1 if anything differs.
+# Run RebuildAnalysis.sh first (it creates the project and Functions.json / VTables.json /
+# Undefined.json in the output dir).
+#
+# Usage (from the project folder):
+#   Analysis/Scripts/RunReports.sh [ProjectDir] [OutputDir]
+# Defaults: Analysis/Ghidra and Analysis/Output. Takes about 1 minute.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root"
+proj="${1:-Analysis/Ghidra}"
+out="$(cd "${2:-Analysis/Output}" && pwd)"
+export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
+H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
+S=Analysis/Ghidra/Scripts
+P="python3 -I Analysis/Scripts"
+EXE=Game/gorky17.exe
+AN=Analysis/Analyzer/target/release/analyzer
+source Analysis/Scripts/Expect.sh
+num() { grep -E "$2" "$1" | head -1 | grep -oE "$3" | head -1; }
+readonly_run() {
+    local log="$proj/$1.out"; shift
+    "$H" "$proj" Gorky17 -process gorky17.exe -noanalysis -readOnly -scriptPath "$S" "$@" > "$log" 2>&1 \
+        || { echo "FAILED, see $log" >&2; exit 1; }
+    grep -E "^INFO  [A-Za-z]+\.java> " "$log" | sed -E 's/^INFO  [A-Za-z]+\.java> //; s/ \(GhidraScript\) *$//' > "$log.txt" || true
+}
+
+echo "== Ghidra exports: call graph, decompiled renderer and video code"
+mkdir -p "$out/Decompiled"
+readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
+    -postScript Decompile.java "out=$out/Decompiled/Renderer.c" 0x437640 0x4378e3 0x4382c9 \
+    -postScript Decompile.java "out=$out/Decompiled/Video.c" 0x436ae0 0x413380 0x40fa10 \
+    -postScript Decompile.java "out=$out/Decompiled/VideoPlay.c" 0x45d620
+L=$proj/Reports.out.txt
+expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
+expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
+expect "video: .avi -> .asf swap in FUN_0045d620" "$(grep -c 's__asf_\|DAT_005252e8' "$out/Decompiled/VideoPlay.c" | tr -d ' ')" 1
+
+echo "== Step 8: iced cross-check"
+cargo build --release --quiet --manifest-path Analysis/Analyzer/Cargo.toml
+$AN "$EXE" "$out/Functions.json" "$out/CrossCheck.json" > "$proj/Step8CrossCheck.txt"
+L=$proj/Step8CrossCheck.txt
+expect "exact matches"                 "$(num $L 'exact match' '[0-9]+')" 8334
+expect "we reach less"                 "$(num $L 'we reach less' '[0-9]+')" 2
+expect "we reach more"                 "$(num $L 'we reach more' '[0-9]+')" 15
+expect "bytes we reach"                "$(num $L 'ours \(union\)' '[0-9]+$')" 956478
+expect "shared-code bytes"             "$(num $L 'shared code' '[0-9]+$')" 710
+expect "switch tables resolved"        "$(num $L 'switch tables resolved' 'resolved [0-9]+' | grep -oE '[0-9]+')" 81
+expect "unresolved indirect jumps"     "$(num $L 'unresolved indirect jumps \(distinct\)' '[0-9]+$')" 45
+
+echo "== Step 9: code regions and Windows imports by caller"
+$P/FindRuntimeBoundary.py "$out/Functions.json" "$out/CallGraph.json" 0x4e0000 > "$proj/Step9Boundary.txt"
+L=$proj/Step9Boundary.txt
+expect "C runtime starts at"           "$(num $L '<= 1 back calls' '0x[0-9a-f]+')" 0x4f6163
+expect "libjpeg starts at"             "$(num $L '<= 2 back calls' '0x[0-9a-f]+')" 0x4e4ce0
+expect "only back call: entry -> WinMain" "$(num $L 'back call: entry' '0x4012a0')" 0x4012a0
+$P/SummarizeRegions.py "$out/Functions.json" "$out/CallGraph.json" "$EXE" game=0x401000 libjpeg=0x4e4ce0 crt=0x4f6163 > "$proj/Step9Regions.txt"
+L=$proj/Step9Regions.txt
+expect "game functions"                "$(num $L '^game ' '[0-9]+')" 7451
+expect "libjpeg functions"             "$(num $L '^libjpeg ' '[0-9]+')" 176
+expect "C runtime functions"           "$(num $L '^crt ' '[0-9]+')" 724
+expect "imports called by game only"   "$(num $L '^  game \(' '[0-9]+')" 80
+expect "imports called by C runtime only" "$(num $L '^  crt \(' '[0-9]+')" 49
+expect "imports called by both"        "$(num $L '^  crt \+ game' '[0-9]+')" 7
+expect "imports never called directly" "$(num $L 'never called directly' '\([0-9]+\)' | tr -d '()')" 13
+expect "libjpeg version string"        "$(strings -a $EXE | grep -c '^6b  27-Mar-1998$' | tr -d ' ')" 1
+
+echo "== Step 10: instruction inventory, self-modifying code"
+$AN inventory "$EXE" "$out/Functions.json" "$out/Instructions.json" > "$proj/Step10Inventory.txt"
+L=$proj/Step10Inventory.txt
+expect "reachable instructions"        "$(num $L 'instructions reachable' '[0-9]+ \(' | grep -oE '[0-9]+')" 289583
+expect "different mnemonics"           "$(num $L 'different mnemonics' '\([0-9]+' | tr -d '(')" 128
+expect "x87 FPU instructions (FPU)"    "$(num $L '^  FPU +[0-9]+' '[0-9]+$')" 21112
+expect "MMX instructions"              "$(num $L '^  MMX ' '[0-9]+$')" 12
+$P/CheckSelfModifying.py "$EXE" > "$proj/Step10SelfModifying.txt"
+expect ".text writable"                "$(num $proj/Step10SelfModifying.txt 'text-writable' '(yes|no)$')" no
+expect "protection functions named"    "$(num $proj/Step10SelfModifying.txt 'protection-functions' '[a-zA-Z,]+$')" none
+
+echo "== Step 11: API usage"
+$P/ShowCallArguments.py "$EXE" "$out/CallGraph.json" LoadLibraryA GetProcAddress GetModuleHandleA CoCreateInstance > "$proj/Step11Args.txt"
+L=$proj/Step11Args.txt
+for name in timeGetTime MessageBoxA DirectDrawEnumerateExA IsProcessorFeaturePresent; do
+    expect "loaded at run time: $name"   "$(grep -c "\"$name\"" $L | tr -d ' ' | sed 's/^[1-9][0-9]*$/yes/')" yes
+done
+expect "COM: CLSID_AMMultiMediaStream"  "$(grep -c '49C47CE5-9BA4-11D0-8212-00C04FC32C45' $L | tr -d ' ')" 1
+
+echo "== Step 12: rendering technology (GUIDs used by code)"
+$P/FindKnownGuids.py "$EXE" > "$proj/Step12Guids.txt"
+L=$proj/Step12Guids.txt
+expect "GUIDs referenced by code"      "$(grep -vc 'referenced from code at: -' $L | tr -d ' ')" 11
+for g in IDirectDraw4 IDirect3D3 IDirect3DTexture2 IAMMultiMediaStream; do
+    expect "used: $g"                    "$(grep -E " $g +referenced from code at: 0x" $L | wc -l | tr -d ' ')" 1
+done
+expect "\"Software Renderer\" string"   "$(strings -a $EXE | grep -c '^Software Renderer$' | tr -d ' ')" 1
+
+echo "== Step 13: video player, unresolved jumps"
+$P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$proj/Step13AviPlayer.txt"
+expect "AVI player references"         "$(num $proj/Step13AviPlayer.txt '^0x45d240' 'at [0-9]+ place.*of [0-9]+' | grep -oE '[0-9]+' | paste -sd+ - | bc)" 0
+
+expect_summary "RunReports"

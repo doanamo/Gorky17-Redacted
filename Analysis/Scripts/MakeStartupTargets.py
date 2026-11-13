@@ -13,24 +13,18 @@ Usage: python3 -I Analysis/Scripts/MakeStartupTargets.py <gorky17.exe> <Step5Tar
 import struct
 import sys
 
-IMAGE_BASE = 0x400000
-TEXT_START, CODE_END = 0x401000, 0x507442
-TEXT_FILE_OFFSET, TEXT_SIZE = 0x1000, 0x106442
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ReadPE32 import Image  # noqa: E402
+
 STARTUP_TABLE = 0x51B000
 
 
-def main(exe_path, out_path):
-    data = open(exe_path, "rb").read()
-    byte = lambda a: data[a - IMAGE_BASE]
-    u32 = lambda a: struct.unpack_from("<I", data, a - IMAGE_BASE)[0]
-    i32 = lambda a: struct.unpack_from("<i", data, a - IMAGE_BASE)[0]
-    is_code = lambda v: TEXT_START <= v < CODE_END
-
-    # 1. Startup table, then follow the stubs
+def startup_targets(img):
+    """(table entries, all addresses reached from them through stub chains)."""
     entries, address = [], STARTUP_TABLE
     while True:
-        value = u32(address)
-        if is_code(value):
+        value = img.u32(address)
+        if value is not None and img.is_code(value):
             entries.append(value)
         elif value != 0:
             break
@@ -38,36 +32,48 @@ def main(exe_path, out_path):
 
     def stub_targets(a):
         out = []
-        if byte(a) == 0xE8:                 # call rel32
-            out.append(a + 5 + i32(a + 1))
-            a += 5
-        if byte(a) == 0xB9:                 # mov ecx, imm32
-            a += 5
-        if byte(a) == 0xE9:                 # jmp rel32
-            out.append(a + 5 + i32(a + 1))
-        return [t for t in out if is_code(t)]
+        b = img.read(a, 16)
+        i = 0
+        if b[i] == 0xE8:                                  # call rel32
+            out.append(a + 5 + struct.unpack_from("<i", b, 1)[0])
+            i = 5
+        if b[i] == 0xB9:                                  # mov ecx, imm32
+            i += 5
+        if b[i] == 0xE9:                                  # jmp rel32
+            out.append(a + i + 5 + struct.unpack_from("<i", b, i + 1)[0])
+        return [t for t in out if img.is_code(t)]
 
-    startup, todo = set(), list(entries)
+    reached, todo = set(), list(entries)
     while todo:
         a = todo.pop()
-        if a not in startup:
-            startup.add(a)
+        if a not in reached:
+            reached.add(a)
             todo += stub_targets(a)
+    return entries, reached
 
-    # 2. Exception handler stubs referenced from prologues
-    text = data[TEXT_FILE_OFFSET:TEXT_FILE_OFFSET + TEXT_SIZE]
-    stubs, i = set(), text.find(b"\x6a\xff\x68")
+
+def exception_stubs(img):
+    o = img.offset(img.text_start)
+    code = img.data[o:o + (img.code_end - img.text_start)]
+    stubs, i = set(), code.find(b"\x6a\xff\x68")
     while i != -1:
-        t = struct.unpack_from("<I", text, i + 3)[0]
-        if is_code(t) and byte(t) == 0xB8 and byte(t + 5) == 0xE9:
+        t = struct.unpack_from("<I", code, i + 3)[0]
+        b = img.read(t, 6) if img.is_code(t) else None
+        if b and b[0] == 0xB8 and b[5] == 0xE9:
             stubs.add(t)
-        i = text.find(b"\x6a\xff\x68", i + 1)
+        i = code.find(b"\x6a\xff\x68", i + 1)
+    return stubs
 
+
+def main(exe_path, out_path):
+    img = Image(exe_path)
+    entries, startup = startup_targets(img)
+    stubs = exception_stubs(img)
     targets = startup | stubs
     with open(out_path, "w") as f:
         for t in sorted(targets):
             f.write(hex(t) + "\n")
-    print(f"startup entries {len(entries)} (table ends {hex(address)}), with chain targets {len(startup)}; "
+    print(f"startup entries {len(entries)}, with chain targets {len(startup)}; "
           f"exception stubs {len(stubs)}; total {len(targets)} -> {out_path}")
 
 

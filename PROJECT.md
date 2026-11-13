@@ -61,11 +61,17 @@ Analysis/Scripts/VerifyGame.sh
 ```
 It re-hashes all 526 files against `Game/Game.sha256` and reports any changed, missing or added files. The baseline was taken 2026-11-12, right after extraction; the script's header shows how to recreate it.
 
-**Rebuilding the analysis (the recipe):**
+**Reproducing the whole analysis** (tested 2026-11-13, about 2 minutes, every documented number checked):
 ```bash
-Analysis/Scripts/RebuildAnalysis.sh            # into Analysis/Ghidra + Analysis/Output (must not contain a project yet)
+Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project, steps 1-7, with stage reports: 29 checks
+Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-13: 39 checks
 ```
-It re-imports the exe and replays every step that changed the Ghidra project (steps 1, 2, 3, 5, 7), in order. Tested 2026-11-13: a full rebuild took about 1 minute and matched the hand-built project exactly (8,351 functions; 0 gone, 0 new, 0 changed size, via `CompareFunctions.py`).
+- `RebuildAnalysis.sh` re-imports the exe and replays every step that changes the Ghidra project. **After each step it runs that stage's read-only reports** (some documented numbers describe intermediate states, e.g. step 4's orphan code after step 3).
+- `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–13.
+- Both compare each number with the value documented here and print `ok` or `DIFF` (shared helper `Analysis/Scripts/Expect.sh`). They exit with code 1 if anything differs.
+- Both take an optional project and output folder, so they can run in a test folder: `RebuildAnalysis.sh Analysis/Backup/RebuildTest Analysis/Backup/RebuildTest/Output`, then the same for `RunReports.sh`.
+- Full test from scratch on 2026-11-13: extraction identical to `Game/`, **29 + 39 checks ok**, rebuilt function list and call graph identical to the originals.
+- Supporting checks that used to be one-off commands are now scripts: `FindReferences.py` ("who refers to this address"), `OrphanBreakdown.py` (step 4), `DeadCodeCheck.py` (step 6), `UnreferencedTables.py` (step 7), `CheckSelfModifying.py` (step 10). They share the PE reader `ReadPE32.py`.
 
 ## Working style
 - **Small steps.** One step at a time, with a report after each.
@@ -170,7 +176,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-13 | **Long-term order:** recompile to C with a Rust runtime → get the game working → gradually re-implement in Rust → modding and features | User plan: working game first, then a cleaner Rust codebase, then extensions |
 | 2026-11-13 | Final step before release: a Rust UI app that guides the user through providing the game, recompiling and running it (Phase 6) | User plan; kept last on purpose |
 | 2026-11-13 | Languages: Java only for Ghidra scripts (in `Analysis/Ghidra/Scripts/`), Python for helpers, Rust for the recompiler | Plain Java has no built-in JSON support; Python is quicker for helpers |
-| 2026-11-13 | Analysis outputs are not committed; the recipe `RebuildAnalysis.sh` is | Outputs are derived from the game and large; a tested rebuild takes about 1 minute |
+| 2026-11-13 | Analysis outputs are not committed; the recipe is: `RebuildAnalysis.sh` + `RunReports.sh`, which also check every documented number | Outputs are derived from the game and large; a tested full rebuild + reports take about 2 minutes and prove every number in this file |
 | 2026-11-12 | General Ghidra know-how in `Analysis/Ghidra/SKILL.md` (a tracked project file, referenced from CLAUDE.md); no plugins or installed skills | Plugins were too much hassle; keep it simple and inside the project |
 
 ## Open questions
@@ -512,7 +518,7 @@ Only **8 of 7,376** undefined ranges have any reference into them.
 - Example of a full chain: startup table 0x51bd88 → thunk 0x4c91a0 (`jmp`) → stub 0x4c91b0 (`mov ecx, 0x6d2070; jmp`) → constructor 0x4c91c0.
 
 **The 21 "unreferenced" vtable candidates:** none means missing code.
-- **15** two-entry tables (0x512fdc–0x5135b0): never referenced anywhere in the file; all entries point into the dead-code island. They're vtables of classes the game never constructs.
+- **15** two-entry tables: never referenced anywhere in the file. **14** of them (0x512fdc–0x5135b0) point entirely into the dead-code island: vtables of classes the game never constructs. The 15th (0x50f050) has one entry in dead code and one inside a function (corrected 2026-11-13 by `UnreferencedTables.py`).
 - **4** are pieces of the startup table, already handled (all entries are function starts).
 - **2** (0x530000, 0x530654) are **jump tables of the C runtime's floating-point routines**. Their entries are `switch` cases (e.g. 0x4fddcd `fstp st(0); fld1; ret`) that make up part of the remaining 4 KB of orphan code. Left as is: the C runtime will be replaced natively.
 
@@ -606,11 +612,11 @@ Read-only. `analyzer inventory` mode (same walk as the cross-check, every reacha
 ```bash
 Analysis/Analyzer/target/release/analyzer inventory Game/gorky17.exe Analysis/Output/Functions.json Analysis/Output/Instructions.json
 ```
-**289,351 instructions, 128 different mnemonics: the translator's to-do list.**
+**289,583 instructions, 128 different mnemonics: the translator's to-do list.** (Updated after step 13: the improved switch resolution reaches 232 more integer instructions than the first count of 289,351; FPU, MMX and prefix counts are unchanged.)
 
 | CPU feature | Instructions |
 |---|---|
-| 386 integer | 255,358 |
+| 386 integer | 255,590 |
 | 8086/186 basics | 12,146 |
 | **x87 FPU** (8087/287/387) | **21,831** (7.5%) |
 | MMX | 12 |
@@ -705,7 +711,7 @@ Result: **8,334 of 8,351 functions match Ghidra exactly; bytes reached 956,478 o
   - ~5% is dead code, ~5% padding.
   - Parts: game 833 KB, libjpeg 6b 70 KB, MSVC C runtime 53 KB. All three get translated.
 - **How code is reached:** direct calls, 231 vtables, 944 callbacks, a 961-entry startup table, 373 exception handler stubs, 79 resolved switch tables, shared code (jumps into the middle of functions), tail calls.
-- **Instructions:** 289,351 reachable, 128 mnemonics. Almost all 386 integer code, plus x87 FPU (7.5%), a handful of MMX, a CPU check with `cpuid`. No self-modifying code.
+- **Instructions:** 289,583 reachable, 128 mnemonics. Almost all 386 integer code, plus x87 FPU (7.5%), a handful of MMX, a CPU check with `cpuid`. No self-modifying code.
 - **C++ features:** exceptions on (35 throw sites, 29 catch blocks, 552 unwind pieces, `fs:[0]` chain); no RTTI.
 - **Windows surface:** 136 imported functions in use (80 by the game, 49 by the C runtime, 7 both; the AVIFile ones only by dead code), plus 4 loaded at run time. COM: DirectShow's multimedia stream (ASF cutscenes). **Graphics: DirectDraw + Direct3D 6 at 640×480, 16-bit.** Sound: 8 Miles "quick" functions, 44.1 kHz 16-bit stereo.
 
@@ -745,6 +751,6 @@ Result: **8,334 of 8,351 functions match Ghidra exactly; bytes reached 956,478 o
 - Phase 1 step 8 done: iced cross-check, **99.8% of functions match Ghidra exactly** (see Step 8 results).
 - Phase 1 step 9 done: the code is game (833 KB) + **libjpeg 6b** (70 KB) + **MSVC C runtime** (53 KB). **Decided: translate the runtime and libjpeg like game code.**
 - Phase 1 steps 12–13 done: rendering is DirectDraw + **Direct3D 6** (the "Software Renderer" is Direct3D's own); **decided: implement it on Metal**. 640×480 at 16-bit. Videos always via DirectShow/ASF. All unresolved indirect jumps explained.
-- Phase 1 steps 10–11 done: instruction inventory (289,351 instructions, 128 mnemonics) and API usage (run-time loading, COM = DirectShow multimedia stream for the `.asf` cutscenes, 640×480).
+- Phase 1 steps 10–11 done: instruction inventory (289,583 instructions, 128 mnemonics) and API usage (run-time loading, COM = DirectShow multimedia stream for the `.asf` cutscenes, 640×480).
 - **Phase 1 is complete. Verdict: go** (see the Phase 1 summary).
 - **Next (proposed):** a commit checkpoint, then **Phase 2: recompiler prototype**, starting with its design (how instructions, flags, the x87 FPU and memory are represented in C).
