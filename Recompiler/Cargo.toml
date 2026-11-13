@@ -1,0 +1,11 @@
+[package]
+name = "recompiler"
+version = "0.1.0"
+edition = "2021"
+description = "Static recompiler: translates gorky17.exe's x86 functions into C"
+publish = false
+
+[dependencies]
+analyzer = { path = "../Analysis/Analyzer" }
+iced-x86 = "1.21"
+serde_json = "1"

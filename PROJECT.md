@@ -37,9 +37,12 @@ Folders use capitalized names. File names use PascalCase (`VerifyGame.sh`, `Prin
 | `Analysis/Ghidra/SKILL.md` | General Ghidra know-how | Yes |
 | `Game/Game.sha256` | SHA-256 of every other file in `Game/` (the one file we add to `Game/`) | Never (inside `Game/`) |
 | `Analysis/Output/` | Everything the analysis generates: the Ghidra project (`GhidraProject/`), Ghidra logs and step reports (`Logs/`), exports (JSON, `Decompiled/`) | Never |
-| `Recompiler/` | The recompiler (Rust) and its design (`Design.md`) | Yes |
+| `Recompiler/` | The recompiler (Rust tool, `src/`), its design (`Design.md`) and `TestRecompiler.sh` | Yes |
+| `Native/` | Hand-written C that generated code compiles against: `include/guest.h` (CPU struct, memory macros), later C helpers; C tests of the recompiler's output in `tests/` | Yes |
+| `Analysis/Analyzer/` | Rust analyzer; its `src/lib.rs` (PE reader) is shared with the recompiler | Yes |
 | `Runtime/` | Our replacements for Win32 / DirectDraw / Miles / video, in Rust (later) | Yes |
-| `Build/` | Generated C and binaries (later) | Never |
+| `BuildGame.sh` | Builds the game from the user's `gorky17.exe`: recompile to C, compile, combine | Yes |
+| `Build/` | Output of `BuildGame.sh`: generated C (`Build/Generated/`), compiled objects and `game.o` (`Build/Objects/`); test outputs (`Build/Tests/`). **Never committed** (it's the game's code in another form) | Never |
 
 There's no separate `Tools/` folder. Ghidra scripts live in `Analysis/Ghidra/Scripts/`, everything else in `Analysis/Scripts/` (decided 2026-11-13).
 
@@ -71,6 +74,18 @@ Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14: 49 ch
 - Both compare each number with the value documented here and print `ok` or `DIFF` (shared helper `Analysis/Scripts/Expect.sh`). They exit with code 1 if anything differs.
 - Both take one optional output folder (default `Analysis/Output`), which receives everything: the Ghidra project in `GhidraProject/`, logs and step reports in `Logs/`, and the exports. For a test: `RebuildAnalysis.sh Analysis/Backup/RebuildTest`, then `RunReports.sh Analysis/Backup/RebuildTest` (retested 2026-11-14 after moving the project out of `Analysis/Ghidra/`: 29 + 49 checks ok, identical function list).
 - Full test from scratch on 2026-11-13: extraction identical to `Game/`, **29 + 39 checks ok**, rebuilt function list and call graph identical to the originals. Step 14 added later: rebuild in a separate folder, **29 + 49 checks ok**.
+**Building the game** (about 5 seconds):
+```bash
+./BuildGame.sh                          # Build/Generated/ (C), Build/Objects/ (compiled, combined into game.o)
+```
+It builds the recompiler with `cargo --offline` (no downloads), translates every function, compiles each C file with clang (`-Wall -Wextra -Werror`, all CPU cores) and combines them into `Build/Objects/game.o`, which needs only `mem`, `rt_dispatch_external` and `rt_fatal` from the runtime. Later (Phase 3) it also links the runtime into a runnable app. An optional argument picks another build folder.
+
+**Testing the recompiler:**
+```bash
+Recompiler/TestRecompiler.sh            # C tests in Native/tests/, coverage report, and a full BuildGame.sh run (31 checks)
+```
+Prints `ok`/`DIFF` lines like the analysis scripts; outputs go to `Build/Tests/` (its game build to `Build/Tests/Build/`). Each milestone adds its checks here (31 checks after M3).
+
 - Supporting checks that used to be one-off commands are now scripts: `FindReferences.py` ("who refers to this address"), `OrphanBreakdown.py` (step 4), `DeadCodeCheck.py` (step 6), `UnreferencedTables.py` (step 7), `CheckSelfModifying.py` (step 10). They share the PE reader `ReadPE32.py`.
 
 ## Working style
@@ -175,6 +190,10 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-13 | **Graphics: implement the game's Direct3D 6 subset (and DirectDraw) on Metal from the start**, no own software rasterizer | The game's needs are simple; a GPU layer is not much harder and avoids writing and later replacing a rasterizer |
 | 2026-11-13 | **Recompiler design approved** (`Recompiler/Design.md`): generated code was first **C++ written in C style** (changed to plain C on 2026-11-14, see below); one 4 GB guest memory with original addresses; one function signature `void f(Cpu*)` with arguments on the guest stack; lazy flags with liveness; a dispatch table for all indirect transfers; placeholder addresses for imports and COM methods; x87 as `double`; a non-local jump only to continue in older frames after a `catch` | User's choices; the rest as proposed |
 | 2026-11-14 | **Generated code is plain C**; exceptions continue in older functions via **`setjmp`/`longjmp`**, only in the 25 functions with try blocks (Design section 9). No C++ classes for vtables either. C++ exceptions are the fallback | User decision: generated code isn't meant to be readable, and pulling in C++ for one feature isn't worth it. Step 14 showed only 25 functions need a resume point, so the cost is negligible. The one real risk, `longjmp` jumping over Rust functions, is handled by rules for all Rust code (Design section 15) and tested in M5 |
+| 2026-11-14 | **Generated C is never committed**; it is recreated in `Build/Generated/` by running the recompiler | It's the game's code in another form (publishing it is like publishing the exe); about a million lines that change whenever a rule improves; regenerating takes seconds |
+| 2026-11-14 | **Custom code is kept apart from generated code:** an override list makes the recompiler call our replacement (Rust or C) instead of a function, with the original kept as `orig_f_…` for comparison; hooks call our code before/after/instead of an address; a names file gives functions readable names in generated code; data-only mods are loaded by the runtime | Our work survives every regeneration; this is how the Phase 5 rewrite and Phase 5b modding plug in. To be designed in detail when first needed |
+| 2026-11-14 | Hand-written C lives in `Native/` (root folder), separate from the Rust tool in `Recompiler/`; C and Rust files use standard lowercase_with_underscores names; no phase/milestone abbreviations in file names | User decisions: keep the tool and its C counterpart apart, like the analysis; names that say what a file is |
+| 2026-11-14 | **`BuildGame.sh`** (project root) builds the game; `Recompiler/TestRecompiler.sh` only tests (and checks a `BuildGame.sh` run). Output: `Build/Generated/` and `Build/Objects/`; tests in `Build/Tests/` | User: producing the game is the goal, not a test; keep building and testing apart |
 | 2026-11-14 | **Generated analysis data moved out of `Analysis/Ghidra/`**: the Ghidra project to `Analysis/Output/GhidraProject/`, logs and step reports to `Analysis/Output/Logs/`. Both analysis scripts take one output folder | User: keep source and generated output apart (like `Build/`), without a new folder in the project root |
 | 2026-11-13 | **Long-term order:** recompile to C with a Rust runtime → get the game working → gradually re-implement in Rust → modding and features | User plan: working game first, then a cleaner Rust codebase, then extensions |
 | 2026-11-13 | Final step before release: a Rust UI app that guides the user through providing the game, recompiling and running it (Phase 6) | User plan; kept last on purpose |
@@ -228,13 +247,47 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 ### Phase 2 — Recompiler *(design approved 2026-11-13: `Recompiler/Design.md`)*
 - [x] Design proposal written (2026-11-13)
 - [x] Decisions: **plain C** (revised 2026-11-14), x87 as `double`, instruction tests against Unicorn (ask before download), continuations via `setjmp`/`longjmp`
-- [ ] M1: skeleton, one simple function emitted and compiled
-- [ ] M2: all integer instructions + flag liveness; every function emitted
-- [ ] M3: control flow (blocks, calls, switches, tail calls, shared code, dispatch table); whole program compiles
+- [x] M1: skeleton, simple functions emitted, compiled and run (2026-11-14; see M1 results)
+- [x] M2: all integer instructions + flags; every function emitted (2026-11-14; see M2 results)
+- [x] M3: control flow: switch tables, shared code, calls into the middle of functions, the dispatch table (2026-11-14; see M3 results)
 - [ ] M4: x87 FPU, MMX, string instructions, `cpuid`
 - [ ] M5: exception prototype (one `throw`/`catch` end to end)
 - [ ] M6: instruction tests for all 128 mnemonics
 - [ ] M7: link with a stub runtime; the program reaches `WinMain`
+
+#### M1 results (2026-11-14)
+- **Recompiler** (`Recompiler/src/main.rs`, Rust): `recompiler <exe> <Functions.json> <Out.c> <address>...` decodes each function's ranges with iced-x86 and writes one C function per x86 function, with each original instruction as a comment. Supported so far: `mov` with 32-bit registers, memory (`[base + index*scale + disp]`) and constants; `ret` and `ret n`. Anything else stops with e.g. `0x40efa0 \`fld …\`: unsupported instruction fld`.
+- **Shared code:** the PE reader moved from the analyzer's `main.rs` into `Analysis/Analyzer/src/lib.rs`; the recompiler uses it as a path dependency. Analysis unchanged (RunReports 49 checks ok).
+- **`Native/include/guest.h`** (hand-written; first named `Recompiler/Include/Guest.h`): the `Cpu` struct, `extern uint8_t *mem`, and the memory macros `M8`…`MF64`. **Lesson:** plain C pointer casts are not enough for guest memory: C forbids unaligned 4-byte reads and reading the same bytes as different types ("strict aliasing"), and the game does both. The macros use types with clang's `aligned(1)` and `may_alias` attributes, which make both legal.
+- **Test functions:** `0x406200` (`mov eax,[esp+4]; mov [51C7B8h],eax; ret`, a setter), `0x406210` (stores a constant), `0x40a3f0` (a getter). `Native/tests/test_mov_ret.c` reserves the 4 GB guest memory with `mmap`, pushes an argument and a return address on a guest stack, calls the translated functions and checks memory, `eax` and `esp`: 7 of 7 ok.
+- **What clang makes of it:** the 3 x86 instructions of `0x406200` become 14 arm64 instructions. Three of them load `mem`; `c->esp` is read again before the `ret` because the store into guest memory *may alias* the `Cpu` struct (that's what `may_alias` says). Keeping registers in local variables (Design section 3) will remove that later; correctness first.
+
+#### M2 results (2026-11-14)
+- **Recompiler structure** (`Recompiler/src/`): `main.rs` (commands `translate`, `generate`, `report`), `function.rs` (whole program decoded once as a `Program`; per function: labels, jumps, calls, fall-through, flag links), `instruction.rs` (one rule per instruction).
+- **All integer instructions translate**, at 8, 16 and 32 bits: `mov movzx movsx lea xchg add adc sub sbb cmp and or xor test inc dec neg not shl/sal shr sar rol ror rcr shld imul mul div idiv cdq sahf pushfd popfd setcc cld std leave xlatb push pop nop`, plus `fs:` addressing (`c->fs_base`).
+- **Registers with their parts:** `Cpu` holds each register as a union (`eax`/`ax`/`al`/`ah`); x86 and arm64 are both little-endian, so `c->al = x` changes exactly the low byte, as on x86.
+- **Flags:** a local `Flags f` per function plus inline helpers (`Native/include/guest.h`); clang removes unused flag work (checked: `test ecx,3; je` → `tst; b.eq`). Details and the three flag-passing C runtime helpers: Design section 4.
+- **Control flow:** `goto` labels; direct calls push the return address and call `f_…`; tail calls (jumps to another function's entry) call and return; indirect calls and `jmp [import]` go through `dispatch()`; falling out of a function or returning from a no-return call stops with `rt_fatal`.
+- **Lesson (bug found by the tests):** a Ghidra function body can include code *before* the entry (`strchr` has `0x4f6fb0–0x4f6fb4` before its entry `0x4f6fc0`). Emitting in address order made the C function start at the wrong place; it now starts with `goto` to the entry.
+- **Tests** (`Recompiler/TestRecompiler.sh`, 21 checks):
+  - `Native/tests/test_flags.c`: the flag helpers vs. **real x86 instructions under Rosetta**, 51 instruction/size combinations × 20,729 cases (edge values and random, with random starting flags). A deliberately broken helper is caught (checked with 3 mutations).
+  - `Native/tests/test_library_functions.c`: 9 of the game's own C library functions (`strlen strcmp strchr memchr strncpy __aulldiv __aullrem __allmul __allshl`) vs. the Mac's C library, 20,000 random cases each, plus the stack pointer after every call.
+  - Coverage report: 7,446 of 8,351 functions translate completely; 23,522 of 289,565 instructions not yet (x87, string instructions, MMX/`cpuid`, 103 switch jumps, 24 jumps and 2 calls into other functions).
+  - The whole program generates, compiles and combines (`BuildGame.sh`); it needs only `dispatch`, `mem` and `rt_fatal`.
+- **Speed, for later:** registers are stored back to the `Cpu` struct after every write, and `mem` is reloaded after every guest store (because of `may_alias`). Keeping registers in locals will remove both.
+
+#### M3 results (2026-11-14)
+- **Shared code:** where a jump leaves Ghidra's ranges for the middle of another function, the recompiler follows the code from there and **copies** it into the jumping function, so the jump is a plain `goto`. 15 functions get copies (370 instructions). Examples: `strstr` jumps into the middle of `strchr`; C++ `catch` code shares blocks with its parent; Ghidra's split pieces of FUN_00431600.
+- **Calls into the middle of a function** (`call $+5` in the C runtime's exception code, 2): the recompiler adds a function at that address. 8,353 functions in total.
+- **Switch tables (103 jumps):** the generated code loads the target from the table exactly like x86 and does a C `switch` on the target *address*; any address that isn't a case stops with `rt_fatal`. 81 tables get their exact length from the bound check before the jump: the analyzer's `switch_targets`, moved unchanged into the shared library (`Analysis/Analyzer/src/lib.rs`; RunReports still 49 checks ok). Their targets outside Ghidra's ranges are decoded and copied like shared code (this resolves a switch Ghidra never resolved, at 0x4b18ca). The other 22 are the hand-written `memcpy`/`memmove` tables (11 each), whose index doesn't start at 0: every entry around the table that points into the function becomes a case.
+- **Dispatch table:** `Build/Generated/dispatch.c` lists every function sorted by address; `dispatch()` finds one by binary search, anything else goes to the runtime's `rt_dispatch_external` (Windows/COM placeholders later, or a fatal message). `game.o` now needs only `mem`, `rt_dispatch_external` and `rt_fatal`.
+- **No control-flow gaps left.** What remains untranslated is M4: x87, string instructions, MMX, `cpuid` (23,399 of 289,935 instructions; 7,484 of 8,353 functions complete).
+- **Tests** (`Native/tests/test_control_flow.c`, linked against the **whole game**: the first executable containing all recompiled functions). A minimal PE loader puts the exe's sections at their original addresses, as the runtime will. Results:
+  - Two-level switch `0x40a000` for 300 inputs, checked against answers computed independently from the exe's tables. It maps 2, 4 … 256 to 8 different values and everything else to 0.
+  - State-machine switch `0x4b4400`: 48 cases.
+  - `strstr` (shared code) against the Mac's: 20,000 cases.
+  - `dispatch` to a function and to an unknown address.
+  - The stack pointer after every call.
 
 ### Phase 3 — Runtime (in Rust)
 - [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Recompiler/Design.md` section 15 (Rust functions that a game exception may jump over hold nothing that needs cleanup)
@@ -776,4 +829,6 @@ Asked before choosing C or C++ for generated code: are exceptions real control f
 - Phase 1 made fully reproducible and self-checking (`RebuildAnalysis.sh` 29 checks + `RunReports.sh` 39 checks); committed.
 - Step 14 (exception usage) added before coding: exceptions are real control flow (21 of 29 handlers recover and carry on); `RunReports.sh` now has 49 checks.
 - **Generated code is plain C** (2026-11-14), with `setjmp`/`longjmp` for exception continuations; rules for Rust code that may be jumped over are in Design section 15.
-- **Phase 2:** design approved (`Recompiler/Design.md`). **Next: M1**, the recompiler skeleton that emits and compiles one simple function.
+- **Phase 2:** design approved (`Recompiler/Design.md`). **M1 done** (2026-11-14): the recompiler translates simple functions (`mov`, `ret`) to C that clang compiles and a C test runs correctly; `TestRecompiler.sh` 5 checks ok.
+- **M2 done** (2026-11-14): all integer instructions and flags translate; the whole program (8,351 functions, 28 C files, ~638,000 lines) generates in 0.5 s and compiles in ~3 s with no warnings; it needs only `mem`, `dispatch` and `rt_fatal` from outside. Flag helpers match real x86 under Rosetta; 9 game C library functions match the Mac's. `TestRecompiler.sh` 21 checks ok.
+- **M3 done** (2026-11-14): no control-flow gaps left (switch tables, shared code, extra functions, dispatch table); the whole game links into a test program and passes the switch, shared-code and dispatch tests. `TestRecompiler.sh` 31 checks ok. **Next: M4**, x87 FPU, string instructions, MMX and `cpuid`.
