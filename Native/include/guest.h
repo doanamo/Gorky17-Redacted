@@ -7,8 +7,10 @@
 #ifndef GUEST_H
 #define GUEST_H
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 /* ---- CPU state ------------------------------------------------------------------------- */
 
@@ -25,11 +27,18 @@ typedef struct Flags {
     uint32_t of; /* overflow: signed overflow */
 } Flags;
 
-/* x87 floating-point state (section 6). Filled in at milestone M4. */
+/* x87 floating-point state (Design section 6). x87 has 8 registers used as a stack: `top` is the
+ * physical register that is ST(0), ST(i) is st[(top + i) & 7]. Values are doubles, not 80-bit.
+ * `full` has bit i set when physical register i holds a value (x87's tag word, simplified).
+ * `status` holds the condition codes C0 C1 C2 C3 (bits 8, 9, 10, 14); its top field (bits 11-13)
+ * is filled in from `top` when the program reads the status word. Exception flags (bits 0-7)
+ * are not tracked. `control`: rounding mode in bits 10-11; Windows starts programs with 0x27f. */
 typedef struct Fpu {
     double st[8];
-    uint32_t top;
-    uint16_t control, status, tag;
+    uint32_t top, full;
+    uint16_t control, status;
+    uint64_t mm[8]; /* MMX registers (on real CPUs they share the x87 registers' bits; the game
+                     * never mixes the two, see mmx_enter) */
 } Fpu;
 
 /* One general register with its 16-bit and 8-bit parts. x86 and arm64 are both little-endian,
@@ -49,6 +58,8 @@ typedef struct Cpu {
     union { uint32_t edi; uint16_t di; };
     Flags flags;      /* flags passed between functions (see Flags) */
     uint32_t df;      /* direction flag (cld/std), used by string instructions */
+    uint32_t eflags_other; /* EFLAGS bits 18 (AC) and 21 (ID) as last written by popfd: programs
+                            * toggle them to tell a 386/486 from a CPU with cpuid */
     Fpu fpu;
     uint32_t fs_base; /* per-thread data block (fs:[0]) */
 } Cpu;
@@ -249,11 +260,244 @@ static inline void sahf(Cpu *c, Flags *f) {
 /* pushfd/popfd: the flags as one 32-bit EFLAGS value. Bit 1 is always 1, bit 9 (interrupts on)
  * is what user programs see on Windows. */
 static inline uint32_t eflags(Cpu *c, Flags *f) {
-    return f->cf | 2u | f->pf << 2 | f->af << 4 | f->zf << 6 | f->sf << 7 | 1u << 9 | c->df << 10 | f->of << 11;
+    return f->cf | 2u | f->pf << 2 | f->af << 4 | f->zf << 6 | f->sf << 7 | 1u << 9 | c->df << 10 | f->of << 11
+         | c->eflags_other;
 }
 static inline void set_eflags(Cpu *c, Flags *f, uint32_t v) {
     f->cf = v & 1; f->pf = (v >> 2) & 1; f->af = (v >> 4) & 1; f->zf = (v >> 6) & 1;
     f->sf = (v >> 7) & 1; c->df = (v >> 10) & 1; f->of = (v >> 11) & 1;
+    c->eflags_other = v & (1u << 18 | 1u << 21);
+}
+
+/* cpuid: the CPU we report (Design section 7): an Intel Pentium II ("Deschutes", family 6,
+ * model 5) with FPU, MMX and FXSR but without SSE. The game prints "Pentium II processor
+ * detected" and never runs its SSE ("Katmai") test. Leaf 0: highest leaf 1 and "GenuineIntel"
+ * in ebx, edx, ecx; leaf 1: version in eax, features in edx; anything else: zeros. */
+static inline void cpuid(Cpu *c) {
+    switch (c->eax) {
+    case 0: c->eax = 1; c->ebx = 0x756e6547; c->edx = 0x49656e69; c->ecx = 0x6c65746e; break;
+    case 1: c->eax = 0x652; c->ebx = 0; c->ecx = 0; c->edx = 0x0183f9ff; break;
+    default: c->eax = c->ebx = c->ecx = c->edx = 0; break;
+    }
+}
+
+/* ---- String instructions (movs, stos, scas, cmps) -------------------------------------- */
+
+/* esi/edi move by the operand size after each element: forward if the direction flag is clear
+ * (cld), backward if it is set (std). */
+static inline uint32_t str_step(Cpu *c, uint32_t bytes) { return c->df ? 0u - bytes : bytes; }
+
+/* One helper per instruction and size N (8, 16, 32): accessor ACC, accumulator A (al/ax/eax).
+ * scas compares the accumulator with [edi]; cmps compares [esi] with [edi]: flags like cmp.
+ * Prefixes, exactly as on x86:
+ *   rep   (movs, stos): while ecx != 0: one step, ecx -= 1. Flags unchanged.
+ *   repe  (scas, cmps): the same, but stop after a step that leaves zf = 0 (a difference).
+ *   repne (scas, cmps): stop after a step that leaves zf = 1 (a match).
+ * With ecx = 0 nothing happens at all, not even to the flags. Elements are processed one at a
+ * time, so overlapping copies behave like on x86 (e.g. rep movsb with edi = esi + 1 repeats a
+ * byte). A faster path (memcpy when the areas don't overlap) is a later optimization. */
+#define GUEST_STRING_HELPERS(N, T, ACC, A)                                                      \
+    static inline void movs##N(Cpu *c) {                                                        \
+        ACC(c->edi) = ACC(c->esi);                                                              \
+        c->esi += str_step(c, N / 8); c->edi += str_step(c, N / 8);                             \
+    }                                                                                           \
+    static inline void stos##N(Cpu *c) { ACC(c->edi) = c->A; c->edi += str_step(c, N / 8); }    \
+    static inline void scas##N(Cpu *c, Flags *f) {                                              \
+        sub##N(f, c->A, (T)ACC(c->edi)); c->edi += str_step(c, N / 8);                          \
+    }                                                                                           \
+    static inline void cmps##N(Cpu *c, Flags *f) {                                              \
+        sub##N(f, (T)ACC(c->esi), (T)ACC(c->edi));                                              \
+        c->esi += str_step(c, N / 8); c->edi += str_step(c, N / 8);                             \
+    }                                                                                           \
+    static inline void rep_movs##N(Cpu *c) { while (c->ecx) { movs##N(c); c->ecx--; } }        \
+    static inline void rep_stos##N(Cpu *c) { while (c->ecx) { stos##N(c); c->ecx--; } }        \
+    static inline void repe_scas##N(Cpu *c, Flags *f) {                                         \
+        while (c->ecx) { scas##N(c, f); c->ecx--; if (!f->zf) break; }                          \
+    }                                                                                           \
+    static inline void repne_scas##N(Cpu *c, Flags *f) {                                        \
+        while (c->ecx) { scas##N(c, f); c->ecx--; if (f->zf) break; }                           \
+    }                                                                                           \
+    static inline void repe_cmps##N(Cpu *c, Flags *f) {                                         \
+        while (c->ecx) { cmps##N(c, f); c->ecx--; if (!f->zf) break; }                          \
+    }                                                                                           \
+    static inline void repne_cmps##N(Cpu *c, Flags *f) {                                        \
+        while (c->ecx) { cmps##N(c, f); c->ecx--; if (f->zf) break; }                           \
+    }
+
+GUEST_STRING_HELPERS(8, uint8_t, M8, al)
+GUEST_STRING_HELPERS(16, uint16_t, M16, ax)
+GUEST_STRING_HELPERS(32, uint32_t, M32, eax)
+
+/* ---- x87 floating point (Design section 6) --------------------------------------------- */
+
+/* ST(i): register i counted from the top of the stack. */
+#define ST(i) (c->fpu.st[(c->fpu.top + (i)) & 7])
+
+/* Condition code bits in the status word. */
+enum { FPU_C0 = 0x100, FPU_C1 = 0x200, FPU_C2 = 0x400, FPU_C3 = 0x4000, FPU_CC = 0x4700 };
+
+/* fninit: empty stack, round to nearest, 64-bit precision, all exceptions masked. */
+static inline void fpu_init(Cpu *c) {
+    c->fpu.top = 0; c->fpu.full = 0; c->fpu.control = 0x37f; c->fpu.status = 0;
+}
+/* fld and friends: the new value becomes ST(0). The argument is evaluated before top moves,
+ * so `fpu_push(c, ST(1))` pushes the old ST(1), like `fld st(1)`. */
+static inline void fpu_push(Cpu *c, double v) {
+    uint32_t t = (c->fpu.top - 1) & 7;
+    c->fpu.st[t] = v; c->fpu.top = t; c->fpu.full |= 1u << t;
+}
+static inline void fpu_pop(Cpu *c) {
+    c->fpu.full &= ~(1u << c->fpu.top); c->fpu.top = (c->fpu.top + 1) & 7;
+}
+static inline void fpu_cc(Cpu *c, uint16_t cc) { c->fpu.status = (uint16_t)((c->fpu.status & ~FPU_CC) | cc); }
+
+/* fnstsw: the status word with the current top in bits 11-13. */
+static inline uint16_t fpu_status(Cpu *c) {
+    return (uint16_t)((c->fpu.status & ~0x3800) | (c->fpu.top & 7) << 11);
+}
+
+/* fcom/fcomp/fcompp/ftst: C3 C2 C0 = 000 greater, 001 less, 100 equal, 111 unordered (NaN). */
+static inline void fpu_compare(Cpu *c, double a, double b) {
+    fpu_cc(c, a > b ? 0 : a < b ? FPU_C0 : a == b ? FPU_C3 : FPU_C3 | FPU_C2 | FPU_C0);
+}
+
+/* fxam: what kind of value ST(0) is (C3 C2 C0), and its sign (C1). A double that is denormal is
+ * a normal number in x87's 80-bit format, so it counts as normal. */
+static inline void fpu_fxam(Cpu *c) {
+    double v = ST(0);
+    uint16_t sign = signbit(v) ? FPU_C1 : 0;
+    if (!(c->fpu.full >> (c->fpu.top & 7) & 1)) fpu_cc(c, FPU_C3 | FPU_C0 | sign); /* empty */
+    else if (isnan(v)) fpu_cc(c, FPU_C0 | sign);
+    else if (isinf(v)) fpu_cc(c, FPU_C2 | FPU_C0 | sign);
+    else if (v == 0) fpu_cc(c, FPU_C3 | sign);
+    else fpu_cc(c, FPU_C2 | sign);
+}
+
+/* Rounding to an integer with the rounding mode of the control word (bits 10-11):
+ * 0 nearest (ties to even), 1 down, 2 up, 3 toward zero. Used by fistp and frndint. */
+static inline double fpu_round(Cpu *c, double v) {
+    switch ((c->fpu.control >> 10) & 3) {
+    case 0: return __builtin_roundeven(v);
+    case 1: return floor(v);
+    case 2: return ceil(v);
+    default: return trunc(v);
+    }
+}
+/* fistp: values that don't fit (and NaN) become the "integer indefinite" 0x80000000... */
+static inline uint32_t fpu_fist32(Cpu *c, double v) {
+    double r = fpu_round(c, v);
+    return r >= -2147483648.0 && r < 2147483648.0 ? (uint32_t)(int32_t)r : 0x80000000u;
+}
+static inline uint64_t fpu_fist64(Cpu *c, double v) {
+    double r = fpu_round(c, v);
+    return r >= -9223372036854775808.0 && r < 9223372036854775808.0 ? (uint64_t)(int64_t)r : 0x8000000000000000u;
+}
+
+/* The 80-bit memory format (fld/fstp m80, fnsave/frstor): 64-bit mantissa with an explicit
+ * integer bit, then sign and 15-bit exponent (bias 16383). Every double converts exactly, so
+ * storing and loading again gives back the same double. Loading rounds to 53 bits. */
+static inline void fpu_store80(uint32_t a, double v) {
+    uint64_t bits; memcpy(&bits, &v, 8);
+    uint64_t frac = bits & 0xfffffffffffffull, mant;
+    uint32_t e = (uint32_t)(bits >> 52) & 0x7ff, e80;
+    if (e == 0 && frac == 0) { mant = 0; e80 = 0; }
+    else if (e == 0) { /* double denormal: normal in 80 bits */
+        int n = __builtin_clzll(frac);
+        mant = frac << n; e80 = (uint32_t)(16383 - 1074 + 63 - n);
+    } else if (e == 0x7ff) { mant = 1ull << 63 | frac << 11; e80 = 0x7fff; }
+    else { mant = 1ull << 63 | frac << 11; e80 = e - 1023 + 16383; }
+    M64(a) = mant;
+    M16(a + 8) = (uint16_t)((bits >> 63) << 15 | e80);
+}
+static inline double fpu_load80(uint32_t a) {
+    uint64_t mant = M64(a);
+    uint32_t se = M16(a + 8), e = se & 0x7fff;
+    double v;
+    if (e == 0x7fff) {
+        if ((mant << 1) == 0) v = INFINITY;
+        else { uint64_t b = 0x7ff0000000000000ull | 1ull << 51 | (mant << 1) >> 12; memcpy(&v, &b, 8); }
+    } else v = ldexp((double)mant, (int)e - 16383 - 63); /* includes zero */
+    return se & 0x8000 ? -v : v;
+}
+
+/* fnstenv/fnsave write the tag word: 2 bits per physical register,
+ * 00 valid, 01 zero, 10 special (NaN, infinity), 11 empty. */
+static inline uint16_t fpu_tag_word(Cpu *c) {
+    uint16_t tw = 0;
+    for (int i = 0; i < 8; i++) {
+        double v = c->fpu.st[i];
+        uint16_t t = !(c->fpu.full >> i & 1) ? 3 : v == 0 ? 1 : !isfinite(v) ? 2 : 0;
+        tw |= (uint16_t)(t << (2 * i));
+    }
+    return tw;
+}
+/* The 28-byte environment in 32-bit format: control, status, tag word (each in the low half of
+ * a 32-bit slot), then the last instruction and operand pointers (written as 0: unused here). */
+static inline void fpu_fnstenv(Cpu *c, uint32_t a) {
+    M32(a) = 0xffff0000u | c->fpu.control;
+    M32(a + 4) = 0xffff0000u | fpu_status(c);
+    M32(a + 8) = 0xffff0000u | fpu_tag_word(c);
+    for (uint32_t i = 12; i < 28; i += 4) M32(a + i) = 0;
+    c->fpu.control |= 0x3f; /* fnstenv masks all exceptions */
+}
+static inline void fpu_fldenv(Cpu *c, uint32_t a) {
+    c->fpu.control = M16(a);
+    uint16_t s = M16(a + 4), tw = M16(a + 8);
+    c->fpu.status = s & ~0x3800; c->fpu.top = (s >> 11) & 7;
+    c->fpu.full = 0;
+    for (int i = 0; i < 8; i++) if (((tw >> (2 * i)) & 3) != 3) c->fpu.full |= 1u << i;
+}
+/* fnsave: the environment, then ST(0)..ST(7) as 80-bit values (108 bytes); then fninit. */
+static inline void fpu_fnsave(Cpu *c, uint32_t a) {
+    fpu_fnstenv(c, a);
+    for (int i = 0; i < 8; i++) fpu_store80(a + 28 + 10 * (uint32_t)i, ST(i));
+    fpu_init(c);
+}
+static inline void fpu_frstor(Cpu *c, uint32_t a) {
+    fpu_fldenv(c, a);
+    for (int i = 0; i < 8; i++) ST(i) = fpu_load80(a + 28 + 10 * (uint32_t)i);
+}
+
+/* MMX: every MMX instruction makes ST(0) physical register 0 and marks all 8 registers full;
+ * emms marks them all empty again. That's what the real CPU does to the x87 state. */
+static inline void mmx_enter(Cpu *c) { c->fpu.top = 0; c->fpu.full = 0xff; }
+static inline void mmx_emms(Cpu *c) { c->fpu.top = 0; c->fpu.full = 0; }
+
+/* Math instructions. fsin/fcos/fptan leave values of 2^63 and more alone and set C2 ("reduce
+ * the argument first"); otherwise C2 is cleared. */
+static inline void fpu_fsin(Cpu *c) {
+    if (fabs(ST(0)) >= 9223372036854775808.0) { fpu_cc(c, (c->fpu.status & FPU_CC) | FPU_C2); return; }
+    ST(0) = sin(ST(0)); fpu_cc(c, c->fpu.status & FPU_CC & ~FPU_C2);
+}
+static inline void fpu_fcos(Cpu *c) {
+    if (fabs(ST(0)) >= 9223372036854775808.0) { fpu_cc(c, (c->fpu.status & FPU_CC) | FPU_C2); return; }
+    ST(0) = cos(ST(0)); fpu_cc(c, c->fpu.status & FPU_CC & ~FPU_C2);
+}
+static inline void fpu_fptan(Cpu *c) { /* ST(0) = tan, then push 1.0 */
+    if (fabs(ST(0)) >= 9223372036854775808.0) { fpu_cc(c, (c->fpu.status & FPU_CC) | FPU_C2); return; }
+    ST(0) = tan(ST(0)); fpu_cc(c, c->fpu.status & FPU_CC & ~FPU_C2); fpu_push(c, 1.0);
+}
+static inline void fpu_fpatan(Cpu *c) { ST(1) = atan2(ST(1), ST(0)); fpu_pop(c); }
+static inline void fpu_fyl2x(Cpu *c) { ST(1) = ST(1) * log2(ST(0)); fpu_pop(c); }
+static inline void fpu_f2xm1(Cpu *c) { ST(0) = expm1(ST(0) * 0.69314718055994530942); }
+static inline void fpu_fscale(Cpu *c) { /* ST(0) * 2^(ST(1) rounded toward zero) */
+    double n = trunc(ST(1));
+    ST(0) = ldexp(ST(0), n > 100000 ? 100000 : n < -100000 ? -100000 : (int)n);
+}
+static inline void fpu_frndint(Cpu *c) { ST(0) = fpu_round(c, ST(0)); }
+/* fprem: the remainder of ST(0) / ST(1) with the quotient rounded toward zero (C's fmod, which
+ * is exact). The low 3 bits of the quotient go to C0 (bit 2), C3 (bit 1), C1 (bit 0). Real x87
+ * only reduces partially when the exponents differ by 64 or more (C2 = 1, and the program loops);
+ * here the result is always complete, which gives the program the same final answer. */
+static inline void fpu_fprem(Cpu *c) {
+    double x = ST(0), y = ST(1), r = fmod(x, y);
+    uint32_t q = 0;
+    if (isfinite(x) && y != 0 && isfinite(y)) {
+        double r8 = fmod(x, 8 * y);            /* (q mod 8) * y + r, exactly */
+        q = (uint32_t)fabs(trunc((r8 - r) / y)) & 7;
+    }
+    ST(0) = r;
+    fpu_cc(c, (q & 4 ? FPU_C0 : 0) | (q & 2 ? FPU_C3 : 0) | (q & 1 ? FPU_C1 : 0));
 }
 
 /* ---- Conditions (jcc, setcc) ----------------------------------------------------------- */

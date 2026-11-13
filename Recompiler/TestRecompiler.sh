@@ -32,14 +32,35 @@ $CC Native/tests/test_mov_ret.c "$out/mov_ret.o" -o "$out/test_mov_ret"
 "$out/test_mov_ret" > "$out/test_mov_ret.txt" || true
 expect "mov/ret: test checks failed"      "$(grep -c FAIL "$out/test_mov_ret.txt" | tr -d ' ')" 0
 expect "mov/ret: test checks passed"      "$(grep -c '^  ok' "$out/test_mov_ret.txt" | tr -d ' ')" 7
-# An FPU function must be refused with a clear message, not translated wrongly.
-expect "unsupported x87 reported"         "$($RC translate "$EXE" "$FUNCS" "$out/unsupported.c" 0x40efa0 2>&1 | grep -c 'unsupported instruction fld' | tr -d ' ')" 1
+# An instruction without a rule (here SSE's addps, which the game doesn't use) must be refused
+# with a clear message, not translated wrongly.
+echo 'CASE(unsupported, "addps xmm0,xmm1", 0x0f, 0x58, 0xc1)' > "$out/unsupported_cases.h"
+expect "unsupported instruction reported" "$($RC snippets "$out/unsupported_cases.h" "$out/unsupported.c" 2>&1 | grep -c 'unsupported instruction addps' | tr -d ' ')" 1
 
 echo "== Flag helpers against real x86 instructions (x86_64 build, runs under Rosetta)"
 clang -arch x86_64 -std=c11 -O1 -Wall -Wextra -Werror -INative/include Native/tests/test_flags.c -o "$out/test_flags"
 "$out/test_flags" > "$out/test_flags.txt" || true
 expect "flags: instructions compared"     "$(grep -cE '^  (ok|FAIL)' "$out/test_flags.txt" | tr -d ' ')" 51
 expect "flags: mismatches"                "$(grep -c '^  FAIL' "$out/test_flags.txt" | tr -d ' ')" 0
+
+echo "== String instructions against real x86 instructions (x86_64 build, runs under Rosetta; milestone M4)"
+clang -arch x86_64 -std=c11 -O1 -Wall -Wextra -Werror -INative/include Native/tests/test_string_instructions.c -o "$out/test_string_instructions"
+"$out/test_string_instructions" > "$out/test_string_instructions.txt" || true
+expect "strings: forms compared"          "$(grep -cE '^  (ok|FAIL)' "$out/test_string_instructions.txt" | tr -d ' ')" 30
+expect "strings: mismatches"              "$(grep -c '^  FAIL' "$out/test_string_instructions.txt" | tr -d ' ')" 0
+# The test must notice mistakes: build it against copies of guest.h with one deliberate bug each
+# and count the failing checks (each bug should fail exactly the forms it affects).
+mkdir -p "$out/mutations"
+mutation() { # <sed edit> -> number of failing checks
+    sed "$1" Native/include/guest.h > "$out/mutations/guest.h"
+    if cmp -s "$out/mutations/guest.h" Native/include/guest.h; then echo "not applied"; return; fi
+    clang -arch x86_64 -std=c11 -O1 -I"$out/mutations" -INative/include Native/tests/test_string_instructions.c -o "$out/mutations/test"
+    "$out/mutations/test" 2>/dev/null | grep -c '^  FAIL' | tr -d ' '
+}
+expect "strings: bug caught: direction flag ignored" "$(mutation 's/return c->df ? 0u - bytes : bytes;/return bytes;/')" 30
+expect "strings: bug caught: repe stops like repne"  "$(mutation '/repe_scas##N(Cpu/,/repne_scas/s/if (!f->zf) break;/if (f->zf) break;/')" 3
+expect "strings: bug caught: rep one element short"  "$(mutation 's/while (c->ecx) { stos##N(c); c->ecx--; }/if (c->ecx > 1) c->ecx--; while (c->ecx) { stos##N(c); c->ecx--; }/')" 3
+expect "strings: bug caught: cmps operands swapped"  "$(mutation 's/sub##N(f, (T)ACC(c->esi), (T)ACC(c->edi));/sub##N(f, (T)ACC(c->edi), (T)ACC(c->esi));/')" 9
 
 echo "== C library functions from the game against the Mac's C library (milestone M2)"
 $RC translate "$EXE" "$FUNCS" "$out/library_functions.c" \
@@ -54,10 +75,10 @@ $RC report "$EXE" "$FUNCS" > "$out/report.txt"
 L=$out/report.txt
 expect "functions (Ghidra's + added)"     "$(num $L 'RESULT functions' 'functions=[0-9]+')" 8353
 expect "functions added by the recompiler" "$(num $L 'RESULT functions' 'added=[0-9]+')" 2
-expect "functions fully translated"       "$(num $L 'RESULT functions' 'complete=[0-9]+')" 7484
+expect "functions fully translated"       "$(num $L 'RESULT functions' 'complete=[0-9]+')" 8353
 expect "instructions"                     "$(num $L 'RESULT instructions' 'instructions=[0-9]+')" 289935
-expect "instructions not translated yet"  "$(num $L 'RESULT instructions' 'untranslated=[0-9]+')" 23399
-expect "integer instructions missing"     "$(grep -E '^ +[0-9]+ +[0-9]+ +[0-9]+  instruction ' $L | grep -vE 'instruction (f[a-z0-9]+|wait|movs[bwd]|stos[bwd]|scas[bwd]|cmps[bwd]|movq|emms|cpuid|xorps)$' | wc -l | tr -d ' ')" 0
+expect "instructions not translated yet"  "$(num $L 'RESULT instructions' 'untranslated=[0-9]+')" 0
+expect "kinds of instructions missing"    "$(grep -E '^ +[0-9]+ +[0-9]+ +[0-9]+  instruction ' $L | wc -l | tr -d ' ')" 0
 expect "control-flow gaps"                "$(grep -E '^ +[0-9]+ +[0-9]+ +[0-9]+  ' $L | grep -vc '  instruction ' | tr -d ' ')" 0
 expect "shared code: functions with copies" "$(num $L 'RESULT shared-code' 'with-copies=[0-9]+')" 15
 expect "shared code: copied instructions" "$(num $L 'RESULT shared-code' 'copied-instructions=[0-9]+')" 370
@@ -68,6 +89,39 @@ expect "switch tables scanned: memmove"   "$(grep -c 'table scanned.*f_004f95d0'
 expect "functions taking flags"           "$(grep 'RESULT flags-taken-by' $L | cut -d= -f2)" 0x4f894d
 expect "functions returning flags"        "$(grep 'RESULT flags-returned-by' $L | cut -d= -f2)" 0x4feed5,0x4fef18
 expect "flags read after indirect calls"  "$(grep 'RESULT flags-after-indirect' $L | cut -d= -f2)" 0
+expect "x87 and MMX forms used by the game" "$(grep 'RESULT fpu-forms' $L | cut -d= -f2)" 86
+
+echo "== x87 and MMX: every form the game uses, recompiled, against the real x87 (x86_64 build, runs under Rosetta; milestone M4)"
+$RC snippets Native/tests/fpu_cases.h "$out/fpu_snippets.c" > "$out/fpu_forms.txt"
+expect "x87: test cases"                  "$(wc -l < "$out/fpu_forms.txt" | tr -d ' ')" 86
+expect "x87: forms used but not tested"   "$(comm -23 <(grep '^fpu form' $L | sed -E 's/^fpu form +[0-9]+  //' | sort) <(sed 's/^form //' "$out/fpu_forms.txt" | sort) | wc -l | tr -d ' ')" 0
+FPU_CC="clang -arch x86_64 -std=c11 -O1 -Wall -Wextra -Werror -INative/tests"
+$FPU_CC -INative/include Native/tests/test_fpu.c "$out/fpu_snippets.c" -o "$out/test_fpu"
+"$out/test_fpu" > "$out/test_fpu.txt" 2> "$out/test_fpu_errors.txt" || true
+expect "x87: forms compared"              "$(grep -cE '^  (ok|FAIL)' "$out/test_fpu.txt" | tr -d ' ')" 86
+expect "x87: mismatches"                  "$(grep -c '^  FAIL' "$out/test_fpu.txt" | tr -d ' ')" 0
+# The test must notice mistakes, in the helpers (guest.h) and in the recompiler's rules (the
+# generated snippets): one deliberate bug each; the names of the failing cases are compared.
+mkdir -p "$out/fpu_mutations"
+fpu_mutation() { # <guest|snippets> <sed edit> -> names of the failing cases
+    cp Native/include/guest.h "$out/fpu_mutations/guest.h"
+    cp "$out/fpu_snippets.c" "$out/fpu_mutations/snippets.c"
+    local f="$out/fpu_mutations/snippets.c" orig="$out/fpu_snippets.c"
+    if [ "$1" = guest ]; then f="$out/fpu_mutations/guest.h"; orig=Native/include/guest.h; fi
+    sed -i '' "$2" "$f"
+    if cmp -s "$f" "$orig"; then echo "not applied"; return; fi
+    $FPU_CC -I"$out/fpu_mutations" -INative/include Native/tests/test_fpu.c "$out/fpu_mutations/snippets.c" -o "$out/fpu_mutations/test"
+    "$out/fpu_mutations/test" 2>/dev/null | grep '^  FAIL' | awk '{print $2}' | paste -sd, -
+}
+expect "x87: bug caught: fsubr operands swapped"   "$(fpu_mutation snippets 's/ST(2) = ST(0) - ST(2);/ST(2) = ST(2) - ST(0);/')" fsubr_sti_st0
+expect "x87: bug caught: faddp without the pop"    "$(fpu_mutation snippets '/snippet_faddp_sti_st0/,/^}/s/ fpu_pop(c);//')" faddp_sti_st0
+expect "x87: bug caught: fdivr not reversed"       "$(fpu_mutation snippets '/snippet_fdivr_m32/,/^}/s/(double)MF32(c->eax) \/ ST(0)/ST(0) \/ (double)MF32(c->eax)/')" fdivr_m32
+expect "x87: bug caught: fiadd reads unsigned"     "$(fpu_mutation snippets '/snippet_fiadd_m32/,/^}/s/(int32_t)M32/(uint32_t)M32/')" fiadd_m32
+expect "x87: bug caught: compare less/greater"     "$(fpu_mutation guest 's/fpu_cc(c, a > b ? 0 : a < b ? FPU_C0 : /fpu_cc(c, a < b ? 0 : a > b ? FPU_C0 : /')" fcom_m32,fcom_m64,fcom_st0_sti,fcomp_m32,fcomp_m64,fcomp_st0_sti,fcompp,ftst
+expect "x87: bug caught: round down as truncate"   "$(fpu_mutation guest 's/case 1: return floor(v);/case 1: return trunc(v);/')" fistp_m32,fistp_m64,frndint
+expect "x87: bug caught: 80-bit exponent"          "$(fpu_mutation guest 's/e80 = e - 1023 + 16383;/e80 = e - 1023 + 16382;/')" fstp_m80,fnsave_m864
+expect "x87: bug caught: tag word for zero"        "$(fpu_mutation guest 's/uint16_t t = !(c->fpu.full >> i \& 1) ? 3 : v == 0 ? 1 :/uint16_t t = !(c->fpu.full >> i \& 1) ? 3 : v == 0 ? 0 :/')" fnstenv_m224,fnsave_m864
+expect "x87: bug caught: fxam sign lost"           "$(fpu_mutation guest 's/else fpu_cc(c, FPU_C2 | sign);/else fpu_cc(c, FPU_C2);/')" fxam
 
 echo "== The whole game: BuildGame.sh into a build folder of this test run"
 ./BuildGame.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
@@ -75,12 +129,33 @@ B=$out/Build
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 29
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0
 expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8353
-expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" mem,rt_dispatch_external,rt_fatal
+expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" atan2,cos,expm1,fmod,ldexp,log2,mem,rt_dispatch_external,rt_fatal,sin,tan
 
 echo "== Switch tables, shared code and dispatch, linked against the whole game (milestone M3)"
 $CC Native/tests/test_control_flow.c "$B/Objects/game.o" -o "$out/test_control_flow"
 "$out/test_control_flow" "$EXE" > "$out/test_control_flow.txt" || true
 expect "control flow: checks"             "$(grep -cE '^  (ok|FAIL)' "$out/test_control_flow.txt" | tr -d ' ')" 5
 expect "control flow: mismatches"         "$(grep -c '^  FAIL' "$out/test_control_flow.txt" | tr -d ' ')" 0
+
+echo "== The game's memset, memcpy and memmove (rep stosd/movsd, backward copies) against the Mac's (milestone M4)"
+$CC Native/tests/test_memory_functions.c "$B/Objects/game.o" -o "$out/test_memory_functions"
+"$out/test_memory_functions" "$EXE" > "$out/test_memory_functions.txt" || true
+expect "memory functions: checks"         "$(grep -cE '^  (ok|FAIL)' "$out/test_memory_functions.txt" | tr -d ' ')" 5
+expect "memory functions: mismatches"     "$(grep -c '^  FAIL' "$out/test_memory_functions.txt" | tr -d ' ')" 0
+
+echo "== The game's own CPU detection sees a Pentium II with MMX, without SSE (milestone M4)"
+$CC Native/tests/test_cpu_detection.c "$B/Objects/game.o" -o "$out/test_cpu_detection"
+"$out/test_cpu_detection" "$EXE" > "$out/test_cpu_detection.txt" 2>&1 || true
+expect "cpu detection: checks"            "$(grep -cE '^  (ok|FAIL)' "$out/test_cpu_detection.txt" | tr -d ' ')" 8
+expect "cpu detection: mismatches"        "$(grep -c '^  FAIL' "$out/test_cpu_detection.txt" | tr -d ' ')" 0
+# Without the EFLAGS ID bit kept by popfd, the game would think the CPU has no cpuid (a 486).
+# Rebuild only the C file with the detection against a guest.h with that bug, and expect it.
+mkdir -p "$out/cpu_mutation"
+sed 's/    c->eflags_other = v \& (1u << 18 | 1u << 21);/    c->eflags_other = 0;/' Native/include/guest.h > "$out/cpu_mutation/guest.h"
+detection_file=$(grep -l '^void f_00470750(Cpu \*c) {' "$B/Generated"/code_*.c)
+clang -std=c11 -O2 -I"$out/cpu_mutation" -I"$B/Generated" -c "$detection_file" -o "$out/cpu_mutation/detection.o"
+ld -r -o "$out/cpu_mutation/game.o" "$out/cpu_mutation/detection.o" $(ls "$B/Objects"/code_*.o "$B/Objects/dispatch.o" | grep -v "/$(basename "$detection_file" .c).o$")
+$CC Native/tests/test_cpu_detection.c "$out/cpu_mutation/game.o" -o "$out/cpu_mutation/test"
+expect "cpu detection: bug caught: popfd forgets the ID bit" "$("$out/cpu_mutation/test" "$EXE" 2>/dev/null | grep '^  FAIL' | sed -E 's/^  FAIL +//; s/ +[0-9]+ cases$//' | paste -sd, -)" "cpuid available (ID bit, 0x470750),detects a Pentium II,detects MMX,detects no SSE"
 
 expect_summary "TestRecompiler"

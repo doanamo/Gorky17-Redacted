@@ -212,6 +212,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
   - The old AVIFile player (FUN_0045d240 → FUN_0045cfb0) is **dead code**: it's referenced nowhere. The AVIFile/`ICLocate`/`ICSendMessage` imports are only used by it, so they get logging stubs.
 - [ ] What does `renderapi\3df.cpp` do? (3dfx/Glide leftovers?) Related: the game uses **Direct3D 6**; its "Software Renderer" option is Direct3D's own software device, not the game's (Step 12).
 - [ ] Formats of `sprite.dat`, `other.dat`, `r*.dat`, `adjust.kdt`.
+- [ ] Does the game rely on x87 behavior we don't emulate? Direct3D usually switches the FPU to 24-bit precision (unless created with `DDSCL_FPUPRESERVE`), the C runtime may read exception flags (`_statusfp`/`_clearfp`), and arm64 makes a positive "default NaN" where x87 makes a negative one. **Plan: watch the control word and status reads in Phase 3 logging.**
 
 ---
 
@@ -250,7 +251,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] M1: skeleton, simple functions emitted, compiled and run (2026-11-14; see M1 results)
 - [x] M2: all integer instructions + flags; every function emitted (2026-11-14; see M2 results)
 - [x] M3: control flow: switch tables, shared code, calls into the middle of functions, the dispatch table (2026-11-14; see M3 results)
-- [ ] M4: x87 FPU, MMX, string instructions, `cpuid`
+- [x] M4: x87 FPU, MMX, string instructions, `cpuid` (2026-11-14; see M4 results)
 - [ ] M5: exception prototype (one `throw`/`catch` end to end)
 - [ ] M6: instruction tests for all 128 mnemonics
 - [ ] M7: link with a stub runtime; the program reaches `WinMain`
@@ -288,6 +289,32 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
   - `strstr` (shared code) against the Mac's: 20,000 cases.
   - `dispatch` to a function and to an unknown address.
   - The stack pointer after every call.
+
+#### M4 results (2026-11-14)
+- **String instructions done (2026-11-14):** `movs`, `stos`, `scas`, `cmps` at 8, 16 and 32 bits, without a prefix and with `rep`/`repe`/`repne`, become calls to helpers in `guest.h` (`rep_movs32(c);`, `repne_scas8(c, &f);`). They follow x86 exactly: the direction flag picks forward or backward, a count of 0 does nothing (not even to the flags), `repe`/`repne` stop on the zero flag after decrementing `ecx`, and elements are copied one at a time (overlapping copies behave like x86). The recompiler refuses any other form (16-bit addresses, segment overrides, odd prefixes); the game has none. A `memcpy` fast path is a later optimization.
+- **Coverage after string instructions:** 1,505 more instructions translate; 7,722 of 8,353 functions complete; 21,894 of 289,935 instructions left (x87, MMX, `cpuid`, `xorps`).
+- **Tests** (`TestRecompiler.sh`, 39 checks):
+  - `Native/tests/test_string_instructions.c`: all 30 instruction/size/prefix forms against **the real instructions under Rosetta**, 4,000 random cases each, both directions, counts including 0, overlapping copies; compares memory, `esi`/`edi`/`ecx` and flags.
+  - The test is itself checked: 4 deliberately broken copies of `guest.h` (direction ignored, `repe` stopping like `repne`, one element short, `cmps` operands swapped) each fail exactly the forms they affect (30, 3, 3 and 9 checks).
+  - `Native/tests/test_memory_functions.c`: the game's own `memset` (0x4f9330), `memcpy` (0x4f6a90) and `memmove` (0x4f95d0), linked against the whole game, against the Mac's: 20,000 random cases each, comparing the whole surrounding area; 5,606 `memmove` cases took the backward path (`std` + `rep movsd`).
+  - The PE loader and call helpers shared by the whole-game tests moved into `Native/tests/test_support.h`.
+- **x87 FPU done (2026-11-14):** the game uses **83 x87 forms** (mnemonic + operand shape; `recompiler report` lists them). All translate:
+  - State in `c->fpu` (`guest.h`): 8 `double` registers, `top`, a mask of full registers, control and status words. `ST(i)` = `st[(top+i)&7]`. Each instruction becomes one line of C, e.g. `ST(2) = ST(0) - ST(2); fpu_pop(c);` for `fsubrp st(2),st`.
+  - Compares set C0/C2/C3 like x87; `fnstsw` adds `top`. `fistp`/`frndint` follow the control word's rounding mode. `fld`/`fstp m80` and `fnsave`/`frstor` convert to and from the 80-bit format (exact for every double). `fsin`, `fpatan`… use the C math library, so `game.o` now also needs `sin cos tan atan2 expm1 log2 fmod ldexp`.
+  - **Not emulated (on purpose):** exception flags (bits 0-7 of the status word), the precision setting, and partial `fprem` (always complete; same final result). Values are `double`, not 80-bit (decision 2026-11-13).
+- **Coverage:** 8,350 of 8,353 functions complete; **16 instructions left** in the whole game (`movq` 10, `cpuid` 3, `emms` 2, `xorps` 1).
+- **x87 tests** (`TestRecompiler.sh`, now **53 checks**):
+  - `Native/tests/fpu_cases.h`: one case per form, as machine-code bytes (memory operands are `[eax]`, which in 64-bit mode is `[rax]`, so the real x87 can run the same bytes). A check confirms the cases cover all 83 forms the game uses.
+  - New command `recompiler snippets` translates the cases' bytes into C with the recompiler's real rules, and refuses bytes that don't decode to the named form (it caught my own mistake when parsing forms).
+  - `Native/tests/test_fpu.c` (x86_64, under Rosetta): 2,000 random cases per form, both sides starting from the same state; compares stack top, full registers, every register value **bit for bit** (the six math functions within 1e-13), control word, condition codes, memory and `ax`. With Windows' default control word (53-bit precision) `double` matches the real x87 exactly. **Lesson:** `fninit` only marks registers empty; `fnsave` and `fldenv` expose their old contents, so both sides start with the same background values.
+  - The test is checked with 9 deliberate bugs, 4 in the generated code (operand order of `fsubr`, a missing pop, `fdivr` not reversed, `fiadd` unsigned) and 5 in `guest.h` (compare, rounding mode, 80-bit exponent, tag word, `fxam` sign): each fails exactly the forms it affects.
+  - The "unsupported instruction" check now uses an SSE instruction the game never uses (`addps`), since `fld` translates.
+- **MMX, `cpuid`, `xorps` done (2026-11-14): every instruction of all 8,353 functions now translates (0 untranslated).**
+  - **CPU detection** (0x4707a0, "Examining CPU type"): first the classic test for `cpuid` (0x470750: flip EFLAGS bit 21 with `popfd`, see if it sticks), then `cpuid` leaves 0 and 1; it stores Pentium II or newer (0x659110), MMX (0x659114) and SSE (0x659118). SSE ("Katmai") is checked only after testing OS support with `xorps` inside a `try` block.
+  - **Gap found and fixed:** `pushfd` rebuilt EFLAGS from the six flags only, so the ID bit never stuck and the game would have concluded "486, no `cpuid`". `popfd` now keeps bits 18 (AC) and 21 (ID) (`c->eflags_other`).
+  - `cpuid(c)` (`guest.h`) reports an Intel **Pentium II** (family 6 model 5, "GenuineIntel"; FPU, MMX, FXSR, no SSE). `xorps xmm0,xmm0` is unreachable and becomes an empty statement.
+  - **MMX** is only used for 8-byte copies (2 loops). `movq` goes through `c->fpu.mm[]`; like the real CPU, MMX instructions set the x87 top to 0 and mark all registers full, `emms` empties them. **Finding:** Rosetta leaves the top unchanged (Intel's manual says 0); after `emms` the stack is empty either way, so the MMX cases compare everything except the top.
+- **Tests** (`TestRecompiler.sh`, **56 checks**): the 3 MMX forms joined `fpu_cases.h` (86 forms, all match); `Native/tests/test_cpu_detection.c` runs the game's own detection linked against the whole game (logging off): `cpuid` found, Pentium II, MMX, no SSE, exception chain restored, no calls outside the game. Rebuilding just that function's C file with a `popfd` that forgets the ID bit makes the detection fail, as expected. The shared test helpers became `static inline`.
 
 ### Phase 3 — Runtime (in Rust)
 - [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Recompiler/Design.md` section 15 (Rust functions that a game exception may jump over hold nothing that needs cleanup)
@@ -832,3 +859,6 @@ Asked before choosing C or C++ for generated code: are exceptions real control f
 - **Phase 2:** design approved (`Recompiler/Design.md`). **M1 done** (2026-11-14): the recompiler translates simple functions (`mov`, `ret`) to C that clang compiles and a C test runs correctly; `TestRecompiler.sh` 5 checks ok.
 - **M2 done** (2026-11-14): all integer instructions and flags translate; the whole program (8,351 functions, 28 C files, ~638,000 lines) generates in 0.5 s and compiles in ~3 s with no warnings; it needs only `mem`, `dispatch` and `rt_fatal` from outside. Flag helpers match real x86 under Rosetta; 9 game C library functions match the Mac's. `TestRecompiler.sh` 21 checks ok.
 - **M3 done** (2026-11-14): no control-flow gaps left (switch tables, shared code, extra functions, dispatch table); the whole game links into a test program and passes the switch, shared-code and dispatch tests. `TestRecompiler.sh` 31 checks ok. **Next: M4**, x87 FPU, string instructions, MMX and `cpuid`.
+- **M4 started** (2026-11-14): string instructions done and tested against real x86 under Rosetta and through the game's `memset`/`memcpy`/`memmove`; `TestRecompiler.sh` 39 checks ok. **Next: x87 FPU**, then MMX, `cpuid` and `xorps`.
+- **x87 done** (2026-11-14): all 83 forms the game uses translate and match the real x87 under Rosetta bit for bit (9 planted bugs all caught); 16 instructions left in the whole game; `TestRecompiler.sh` 53 checks ok. **Next: MMX, `cpuid`, `xorps`** (finishes M4).
+- **M4 done** (2026-11-14): **every instruction in the game translates** (8,353 of 8,353 functions); the game's own CPU detection sees a Pentium II with MMX and without SSE; `TestRecompiler.sh` 56 checks ok. **Next: M5**, the exception prototype (`setjmp`/`longjmp`, Design section 9).

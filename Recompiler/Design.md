@@ -81,11 +81,14 @@ x86 instructions set flags (zero, sign, carry, overflow…), but most flags are 
 - **Precision (decided: `double`):** x87 computes with 80-bit numbers; arm64 has only 64-bit `double`. Proposal: **use `double`**. The game stores values as 32- or 64-bit anyway; differences only show in rare edge cases. Real 80-bit emulation in software is possible but much slower.
 - **Rounding control matters:** `fistp` and the C runtime's `__ftol` depend on the rounding mode set in the control word. The generated code honours it.
 - `fsin`/`fcos`/`fptan`/`f2xm1`/`fyl2x`… map to the C math library. `fnsave`/`frstor`/`fnstenv`/`fldenv` convert to and from the 80-bit memory format.
+- **Implemented (M4):** state in `c->fpu`, helpers `fpu_*` and `ST(i)` in `guest.h`; one rule per form in `instruction.rs` (83 forms in this game). Not emulated: exception flags, the precision setting, partial `fprem`. Tested form by form against the real x87 (`Native/tests/test_fpu.c`, cases in `fpu_cases.h`, translated by `recompiler snippets`).
+- **Speed, for later:** the stack lives in memory with a moving `top`. Within a function the stack depth is usually known at each instruction, so the recompiler could keep the registers in local variables (like the integer registers, section 3).
 
 ## 7. Other instructions
-- **String instructions** (`rep movs/stos/scas/cmps`, 1,451 uses): loops in C, honouring the direction flag.
-- **MMX** (12 instructions, one routine at 0x41c3f2): `movq`/`emms` on 64-bit values.
-- **`cpuid`** (CPU detection at 0x470770): calls the runtime, which reports a plain Pentium II-class CPU **without SSE**. The game then never runs its SSE test (`xorps`). The `pushfd`/`popfd` "ID bit" test is answered consistently.
+- **String instructions** (`rep movs/stos/scas/cmps`, 1,505 uses): **implemented (M4)** as helpers in `guest.h` (`rep_movs32(c)`, `repne_scas8(c, &f)`), one element at a time, honouring the direction flag; tested against the real instructions under Rosetta (`Native/tests/test_string_instructions.c`).
+- **MMX** (12 instructions in two copy loops, at 0x41c3f2 and 0x45ce8c): **implemented (M4)**: `movq` between memory and `c->fpu.mm[]`; like the real CPU, MMX instructions set the x87 top to 0 and mark all registers full, `emms` marks them empty. (Rosetta leaves the top unchanged, unlike Intel's manual; the tests don't compare it.)
+- **`cpuid`** (CPU detection at 0x4707a0): **implemented (M4)** as `cpuid(c)` in `guest.h`, which reports an Intel **Pentium II** (family 6 model 5: FPU, MMX, FXSR, **no SSE**). The game prints "Pentium II processor detected" and never runs its SSE test. The `pushfd`/`popfd` ID-bit test (0x470750) works because `popfd` keeps EFLAGS bits 18 and 21 (`c->eflags_other`); without that, the game would think it runs on a 486.
+- **`xorps xmm0,xmm0`** (1, inside the SSE test): translated as an empty statement; it is unreachable with our `cpuid`, and no other instruction in the game uses SSE registers.
 - **`fs:[0]`** (1,395 uses, all the exception chain): `M32(c->fs_base)`.
 - Everything else: 128 mnemonics in total (Phase 1 step 10); each gets a C template with a test (see 11).
 
@@ -151,7 +154,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 | M1 ✓ | Skeleton: load exe + `Functions.json`, decode, emit code for **one simple function**, compile it with clang | done 2026-11-14: 3 functions compile and pass a C test (`TestRecompiler.sh`) |
 | M2 ✓ | **All integer instructions** + flags; emit every function (no FPU yet: stubs) | done 2026-11-14: every integer instruction translates; the whole program generates and compiles (`TestRecompiler.sh`, 21 checks) |
 | M3 ✓ | **Control flow**: blocks, calls, switches, tail calls, shared code, dispatch table | done 2026-11-14: no control-flow gaps left; switch tables, shared code and dispatch tested against the whole linked game (`TestRecompiler.sh`, 31 checks) |
-| M4 | **x87 FPU**, MMX, string instructions, `cpuid` | no stubs left in generated code |
+| M4 ✓ | **x87 FPU**, MMX, string instructions, `cpuid` | done 2026-11-14: every instruction of all 8,353 functions translates; every x87/MMX form and string instruction matches the real CPU under Rosetta (`TestRecompiler.sh`, 56 checks) |
 | M5 | **Exception prototype**: one `throw`/`catch` path works end to end with a minimal runtime | a test `throw` is caught |
 | M6 | **Instruction tests** against Unicorn for all 128 mnemonics (download only after approval) | all pass |
 | M7 | **Link with a stub runtime** (every import logs "not implemented") | the native program starts and reaches `WinMain` |
