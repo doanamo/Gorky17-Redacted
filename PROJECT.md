@@ -67,7 +67,7 @@ It re-hashes all 526 files against `Game/Game.sha256` and reports any changed, m
 **Reproducing the whole analysis** (tested 2026-11-13, about 2 minutes, every documented number checked):
 ```bash
 Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project, steps 1-7, with stage reports: 29 checks
-Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14: 49 checks
+Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14 and Exceptions.json: 54 checks
 ```
 - `RebuildAnalysis.sh` re-imports the exe and replays every step that changes the Ghidra project. **After each step it runs that stage's read-only reports** (some documented numbers describe intermediate states, e.g. step 4's orphan code after step 3).
 - `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–14.
@@ -194,6 +194,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-14 | **Custom code is kept apart from generated code:** an override list makes the recompiler call our replacement (Rust or C) instead of a function, with the original kept as `orig_f_…` for comparison; hooks call our code before/after/instead of an address; a names file gives functions readable names in generated code; data-only mods are loaded by the runtime | Our work survives every regeneration; this is how the Phase 5 rewrite and Phase 5b modding plug in. To be designed in detail when first needed |
 | 2026-11-14 | Hand-written C lives in `Native/` (root folder), separate from the Rust tool in `Recompiler/`; C and Rust files use standard lowercase_with_underscores names; no phase/milestone abbreviations in file names | User decisions: keep the tool and its C counterpart apart, like the analysis; names that say what a file is |
 | 2026-11-14 | **`BuildGame.sh`** (project root) builds the game; `Recompiler/TestRecompiler.sh` only tests (and checks a `BuildGame.sh` run). Output: `Build/Generated/` and `Build/Objects/`; tests in `Build/Tests/` | User: producing the game is the goal, not a test; keep building and testing apart |
+| 2026-11-14 | **The exception machinery is C, for good** (`Native/`): Windows' `RaiseException`/`RtlUnwind` on the guest `fs:[0]` chain, the resume points, and the `longjmp` back into the function that catches. Rust stays for the platform: Windows functions (files, windows, graphics, sound) and the libraries the game needs. For the M5 test, import placeholders and a heap are stand-ins in the test program | User decision: this is too low level for Rust; it belongs with the CPU-level C. It also keeps `longjmp` from jumping over Rust frames on the throw path itself (Design section 15 still applies to Rust callbacks) |
 | 2026-11-14 | **Generated analysis data moved out of `Analysis/Ghidra/`**: the Ghidra project to `Analysis/Output/GhidraProject/`, logs and step reports to `Analysis/Output/Logs/`. Both analysis scripts take one output folder | User: keep source and generated output apart (like `Build/`), without a new folder in the project root |
 | 2026-11-13 | **Long-term order:** recompile to C with a Rust runtime → get the game working → gradually re-implement in Rust → modding and features | User plan: working game first, then a cleaner Rust codebase, then extensions |
 | 2026-11-13 | Final step before release: a Rust UI app that guides the user through providing the game, recompiling and running it (Phase 6) | User plan; kept last on purpose |
@@ -252,7 +253,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] M2: all integer instructions + flags; every function emitted (2026-11-14; see M2 results)
 - [x] M3: control flow: switch tables, shared code, calls into the middle of functions, the dispatch table (2026-11-14; see M3 results)
 - [x] M4: x87 FPU, MMX, string instructions, `cpuid` (2026-11-14; see M4 results)
-- [ ] M5: exception prototype (one `throw`/`catch` end to end)
+- [x] M5: exception prototype (one `throw`/`catch` end to end) (2026-11-14; see M5 results)
 - [ ] M6: instruction tests for all 128 mnemonics
 - [ ] M7: link with a stub runtime; the program reaches `WinMain`
 
@@ -316,8 +317,18 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
   - **MMX** is only used for 8-byte copies (2 loops). `movq` goes through `c->fpu.mm[]`; like the real CPU, MMX instructions set the x87 top to 0 and mark all registers full, `emms` empties them. **Finding:** Rosetta leaves the top unchanged (Intel's manual says 0); after `emms` the stack is empty either way, so the MMX cases compare everything except the top.
 - **Tests** (`TestRecompiler.sh`, **56 checks**): the 3 MMX forms joined `fpu_cases.h` (86 forms, all match); `Native/tests/test_cpu_detection.c` runs the game's own detection linked against the whole game (logging off): `cpuid` found, Pentium II, MMX, no SSE, exception chain restored, no calls outside the game. Rebuilding just that function's C file with a `popfd` that forgets the ID bit makes the detection fail, as expected. The shared test helpers became `static inline`.
 
+#### M5 results (2026-11-14)
+- **Decision:** the exception machinery is **C** (`Native/src/exceptions.c`), for good (decision log). Rust stays for the platform.
+- **How a throw reaches its catch** in this game (all of it now runs): the game calls `_CxxThrowException` (recompiled C runtime) → `RaiseException` (ours, C) walks the `fs:[0]` chain → the C runtime's `__CxxFrameHandler` (recompiled) finds the catch, calls `RtlUnwind` (ours) for the newer frames, runs destructors, calls the catch block ("funclet"), which returns the continuation address → `_JumpToContinuation` restores the catching function's `esp`/`ebp` and jumps → the recompiler made that jump `rt_continue()`, which `_longjmp`s back to the catching function's resume point.
+- **Analysis:** `Analysis/Scripts/ExportExceptions.py` → `Exceptions.json` (25 functions with try blocks, 29 catch handlers, the continuation jump at 0x4f62ae); `RunReports.sh` now has **54 checks**.
+- **Recompiler** (takes `Exceptions.json` as a third input now): 21 continuations decoded from the funclets (Ghidra missed some, e.g. 0x403e2b and 0x40fdc0: only the C runtime jumps there); resume points in the **19** functions whose catches continue in them (the other 6 only rethrow). 289,969 instructions now (34 found through continuations).
+- **Native C:** resume stack in `Cpu.resume`, `rt_continue` (finds the catching frame by `ebp + 4`), `RaiseException`, `RtlUnwind`. `BuildGame.sh` builds it into `Build/Objects/native.o`, apart from `game.o`.
+- **Lesson:** Windows keeps a record of its own on top of the `fs:[0]` chain while a handler runs, and the C runtime depends on it; without it the catching function's record pointed to itself after the catch (Design section 9).
+- **Test** (`Native/tests/test_exceptions.c`, linked against the whole game + `native.o`): the **resource cache** `Cache::get(name)` (0x410bb0). Its virtual load method is a function of the test that throws the game's `Exception` through the game's own `_CxxThrowException`. Result: `get()` returns 0, the cache stays empty, the handler chain and the resume points are as before, every allocation is freed (after warming up the allocator), `RaiseException` ran once and `RtlUnwind` once, and the load method never got control back (its C frame was jumped over). Then a successful load is cached and found again. The test fills the import table with placeholder addresses (`test_support.h` now also maps the PE headers, like Windows) and stands in for the Windows heap (`HeapAlloc`, `HeapReAlloc`, `HeapFree`, `VirtualAlloc`).
+- **`TestRecompiler.sh`: 64 checks**, including two planted bugs in `exceptions.c` (no Windows record; resume point matched 4 bytes off), each caught exactly.
+
 ### Phase 3 — Runtime (in Rust)
-- [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Recompiler/Design.md` section 15 (Rust functions that a game exception may jump over hold nothing that needs cleanup)
+- [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Recompiler/Design.md` section 15 (Rust functions that a game exception may jump over hold nothing that needs cleanup). The runtime routes `RaiseException`, `RtlUnwind` and `RT_NESTED_HANDLER` to the C in `native.o` (as `test_exceptions.c` does)
 - [ ] Loader: map the exe image into the 4 GB block and resolve imports to our stubs
 - [ ] KERNEL32/ADVAPI32: files (case-insensitive paths, mapped to `Game/`), heap, time, registry stored in a file
 - [ ] USER32: SDL3 window, input, message loop
@@ -862,3 +873,4 @@ Asked before choosing C or C++ for generated code: are exceptions real control f
 - **M4 started** (2026-11-14): string instructions done and tested against real x86 under Rosetta and through the game's `memset`/`memcpy`/`memmove`; `TestRecompiler.sh` 39 checks ok. **Next: x87 FPU**, then MMX, `cpuid` and `xorps`.
 - **x87 done** (2026-11-14): all 83 forms the game uses translate and match the real x87 under Rosetta bit for bit (9 planted bugs all caught); 16 instructions left in the whole game; `TestRecompiler.sh` 53 checks ok. **Next: MMX, `cpuid`, `xorps`** (finishes M4).
 - **M4 done** (2026-11-14): **every instruction in the game translates** (8,353 of 8,353 functions); the game's own CPU detection sees a Pentium II with MMX and without SSE; `TestRecompiler.sh` 56 checks ok. **Next: M5**, the exception prototype (`setjmp`/`longjmp`, Design section 9).
+- **M5 done** (2026-11-14): the exception machinery is C (user decision); one real throw/catch path (the resource cache) works end to end through the recompiled C runtime, our `RaiseException`/`RtlUnwind` and a `longjmp` back into the catching function; `RunReports.sh` 54 checks, `TestRecompiler.sh` 64 checks. **Next: M6** (instruction tests; Unicorn only after approval) or M7 (stub runtime, reach `WinMain`).

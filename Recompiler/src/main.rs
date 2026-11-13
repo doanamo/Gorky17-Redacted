@@ -1,13 +1,13 @@
 //! Static recompiler for gorky17.exe: translates x86 functions into C (Recompiler/Design.md).
 //!
 //! Usage:
-//!   recompiler translate <gorky17.exe> <Functions.json> <Out.c> <address>...
+//!   recompiler translate <gorky17.exe> <Functions.json> <Exceptions.json> <Out.c> <address>...
 //!       Translates the given functions into one C file. Exit code 1 if any instruction
 //!       couldn't be translated (the C file still compiles; those places call rt_fatal).
-//!   recompiler generate <gorky17.exe> <Functions.json> <OutDir>
+//!   recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir>
 //!       Translates every function: OutDir/functions.h (all prototypes), OutDir/code_NNN.c, and
 //!       OutDir/dispatch.c (guest address -> C function, for indirect calls).
-//!   recompiler report <gorky17.exe> <Functions.json>
+//!   recompiler report <gorky17.exe> <Functions.json> <Exceptions.json>
 //!       Translates every function in memory and reports what's missing: which instructions
 //!       are not supported yet, in how many functions, and which functions pass flags to
 //!       their callers or take flags from them. Prints "RESULT ..." lines for the test script.
@@ -21,7 +21,7 @@ mod function;
 mod instruction;
 
 use analyzer::Image;
-use function::{translate_function, Function, Program};
+use function::{translate_function, Exceptions, Function, Program};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 
@@ -45,6 +45,29 @@ fn load_functions(path: &str) -> Vec<Function> {
                 .collect(),
         })
         .collect()
+}
+
+/// Exceptions.json (Analysis/Scripts/ExportExceptions.py): functions with try blocks, their
+/// catch handlers, and the C runtime's continuation jump.
+fn load_exceptions(path: &str) -> Exceptions {
+    let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).expect("cannot read Exceptions.json")).unwrap();
+    let addresses = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|a| hex(a.as_str().unwrap())).collect::<Vec<u64>>();
+    Exceptions {
+        try_functions: json["tryFunctions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (hex(f["entry"].as_str().unwrap()), addresses(&f["handlers"])))
+            .collect(),
+        continuation_jumps: addresses(&json["continuationJumps"]),
+    }
+}
+
+/// Reads the inputs every command needs and decodes the whole program.
+fn load(args: &[String]) -> (Image, Program) {
+    let img = Image::load(&args[2]);
+    let program = Program::new(&img, load_functions(&args[3]), &load_exceptions(&args[4]));
+    (img, program)
 }
 
 fn translate(p: &Program, img: &Image, out_path: &str, addresses: &[String]) -> bool {
@@ -205,6 +228,15 @@ fn report(p: &Program, img: &Image) {
     println!("RESULT flags-taken-by={}", hexes(&p.flags.takes));
     println!("RESULT flags-returned-by={}", hexes(&p.flags.returns));
     println!("RESULT flags-after-indirect-call={}", p.flags.unlinked_indirect.len());
+    // Resume points: functions with try blocks and the addresses their catches continue at.
+    let mut resume: Vec<_> = p.resume.iter().collect();
+    resume.sort();
+    for (f, targets) in &resume {
+        let list: Vec<String> = targets.iter().map(|t| format!("{t:#x}")).collect();
+        println!("resume point in f_{f:08x}: continues at {}", list.join(", "));
+    }
+    let continuations: usize = p.resume.values().map(|t| t.len()).sum();
+    println!("RESULT resume-functions={} continuations={continuations}", p.resume.len());
 }
 
 /// Test snippets (see the usage at the top): one C function per `CASE(...)` line.
@@ -248,29 +280,26 @@ fn snippets(cases_path: &str, out_path: &str) -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let usage = || -> ! {
-        eprintln!("usage: recompiler translate <gorky17.exe> <Functions.json> <Out.c> <address>...");
-        eprintln!("       recompiler generate <gorky17.exe> <Functions.json> <OutDir>");
-        eprintln!("       recompiler report <gorky17.exe> <Functions.json>");
+        eprintln!("usage: recompiler translate <gorky17.exe> <Functions.json> <Exceptions.json> <Out.c> <address>...");
+        eprintln!("       recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir>");
+        eprintln!("       recompiler report <gorky17.exe> <Functions.json> <Exceptions.json>");
         eprintln!("       recompiler snippets <Cases.h> <Out.c>");
         std::process::exit(2);
     };
     match args.get(1).map(String::as_str) {
-        Some("translate") if args.len() >= 6 => {
-            let img = Image::load(&args[2]);
-            let functions = load_functions(&args[3]);
-            if !translate(&Program::new(&img, functions), &img, &args[4], &args[5..]) {
+        Some("translate") if args.len() >= 7 => {
+            let (img, p) = load(&args);
+            if !translate(&p, &img, &args[5], &args[6..]) {
                 std::process::exit(1);
             }
         }
-        Some("generate") if args.len() == 5 => {
-            let img = Image::load(&args[2]);
-            let functions = load_functions(&args[3]);
-            generate(&Program::new(&img, functions), &img, &args[4]);
+        Some("generate") if args.len() == 6 => {
+            let (img, p) = load(&args);
+            generate(&p, &img, &args[5]);
         }
-        Some("report") if args.len() == 4 => {
-            let img = Image::load(&args[2]);
-            let functions = load_functions(&args[3]);
-            report(&Program::new(&img, functions), &img);
+        Some("report") if args.len() == 5 => {
+            let (img, p) = load(&args);
+            report(&p, &img);
         }
         Some("snippets") if args.len() == 4 => {
             if !snippets(&args[2], &args[3]) {

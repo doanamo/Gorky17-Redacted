@@ -11,8 +11,8 @@
 #include <sys/mman.h>
 #include "guest.h"
 
-/* Reserve the 4 GB guest memory and copy every section of the exe to image base + its
- * address, the way the runtime will (switch tables and constants are read from there). */
+/* Reserve the 4 GB guest memory and copy the exe's headers and every section to image base +
+ * its address, the way the runtime will (switch tables and constants are read from there). */
 static inline int load_exe(const char *path) {
     mem = mmap(NULL, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (mem == MAP_FAILED) { perror("mmap"); return 0; }
@@ -32,6 +32,9 @@ static inline int load_exe(const char *path) {
     opt = pe + 24;
     memcpy(&base, file + opt + 28, 4);
     first = opt + opt_size;
+    uint32_t headers; /* Windows maps the headers too (the import table is found through them) */
+    memcpy(&headers, file + opt + 60, 4);
+    memcpy(mem + base, file, headers);
     for (int i = 0; i < count; i++) {
         uint32_t va, raw_size, raw_off, s = first + 40u * (uint32_t)i;
         memcpy(&va, file + s + 12, 4);
@@ -42,6 +45,34 @@ static inline int load_exe(const char *path) {
     free(file);
     return 1;
 }
+
+/* Imports, the way the runtime will handle them (Design section 8): every entry of the import
+ * address table gets a placeholder address IMPORT_BASE + n, so a call through it reaches
+ * rt_dispatch_external, which can tell which Windows function was meant (import_name). */
+enum { IMPORT_BASE = 0xffff0000u, MAX_IMPORTS = 1024 };
+static char import_names[MAX_IMPORTS][64];
+static uint32_t import_count;
+
+static inline void load_imports(void) {
+    const uint32_t base = 0x400000;
+    uint32_t pe = M32(base + 0x3c), dir = base + M32(base + pe + 24 + 96 + 8);
+    for (; M32(dir + 12) != 0; dir += 20) {             /* one descriptor per DLL, until Name = 0 */
+        uint32_t names = M32(dir) ? M32(dir) : M32(dir + 16), iat = base + M32(dir + 16);
+        for (uint32_t i = 0; M32(base + names + 4 * i) != 0; i++) {
+            uint32_t entry = M32(base + names + 4 * i), n = import_count++;
+            if (entry & 0x80000000u) snprintf(import_names[n], 64, "ordinal %u", entry & 0xffff);
+            else snprintf(import_names[n], 64, "%s", (const char *)&M8(base + entry + 2));
+            M32(iat + 4 * i) = IMPORT_BASE + n;
+        }
+    }
+}
+static inline const char *import_name(uint32_t addr) {
+    return addr >= IMPORT_BASE && addr - IMPORT_BASE < import_count ? import_names[addr - IMPORT_BASE] : NULL;
+}
+
+/* For an import implemented in the test: the arguments, and returning like stdcall. */
+static inline uint32_t arg(Cpu *c, int n) { return M32(c->esp + 4 + 4 * (uint32_t)n); }
+static inline void stdcall_return(Cpu *c, int args, uint32_t value) { c->eax = value; c->esp += 4 + 4 * (uint32_t)args; }
 
 static Cpu cpu;
 static const uint32_t STACK = 0x00200000; /* guest stack top */

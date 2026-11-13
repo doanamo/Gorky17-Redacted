@@ -51,7 +51,7 @@ fn decode_one(img: &Image, ip: u64) -> Option<Instruction> {
 /// Decodes Ghidra's ranges, then follows the code wherever a jump leaves them for the middle of
 /// another function ("shared code"): those instructions are copied into this function, so the
 /// jump becomes a plain `goto`. Copying is safe because it is the same machine code.
-fn decode(img: &Image, f: &Function, entries: &HashSet<u64>, no_return: &HashSet<u64>) -> Decoded {
+fn decode(img: &Image, f: &Function, entries: &HashSet<u64>, no_return: &HashSet<u64>, extra: &[u64]) -> Decoded {
     let mut instrs = Vec::new();
     let mut error = None;
     for &(start, end) in &f.ranges {
@@ -71,6 +71,8 @@ fn decode(img: &Image, f: &Function, entries: &HashSet<u64>, no_return: &HashSet
     if !have.contains(&f.entry) {
         todo.push(f.entry);
     }
+    // Continuations after a catch: only the C runtime jumps there, so Ghidra may not have them.
+    todo.extend(extra.iter().filter(|a| !have.contains(a)));
     let outside_targets = |ins: &Instruction, out: &mut Vec<u64>| {
         if matches!(ins.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) {
             out.push(ins.near_branch_target());
@@ -141,13 +143,25 @@ pub struct Program {
     pub decoded: Vec<Decoded>,
     pub entries: HashSet<u64>,
     pub flags: FlagLinks,
+    /// Functions with try blocks (Exceptions.json) whose catch blocks continue in them -> the
+    /// continuation addresses. Only these functions get a resume point (Design section 9).
+    pub resume: HashMap<u64, BTreeSet<u64>>,
+    /// The C runtime's jump to a continuation (`jmp eax` in _JumpToContinuation).
+    pub continuation_jumps: HashSet<u64>,
+}
+
+/// From Exceptions.json: functions with try blocks and their catch handlers ("funclets"),
+/// and the C runtime's continuation jump.
+pub struct Exceptions {
+    pub try_functions: Vec<(u64, Vec<u64>)>,
+    pub continuation_jumps: Vec<u64>,
 }
 
 /// The six arithmetic flags as iced-x86 bits.
 const ARITH_FLAGS: u32 = RflagsBits::OF | RflagsBits::SF | RflagsBits::ZF | RflagsBits::AF | RflagsBits::CF | RflagsBits::PF;
 
 impl Program {
-    pub fn new(img: &Image, mut functions: Vec<Function>) -> Program {
+    pub fn new(img: &Image, mut functions: Vec<Function>, exceptions: &Exceptions) -> Program {
         let ghidra = functions.len();
         let no_return: HashSet<u64> = functions.iter().filter(|f| f.no_return).map(|f| f.entry).collect();
         let mut entries: HashSet<u64> = functions.iter().map(|f| f.entry).collect();
@@ -156,7 +170,7 @@ impl Program {
         // decoding those can reveal more such calls, so repeat until nothing new appears.
         loop {
             while decoded.len() < functions.len() {
-                decoded.push(decode(img, &functions[decoded.len()], &entries, &no_return));
+                decoded.push(decode(img, &functions[decoded.len()], &entries, &no_return, &[]));
             }
             let mut new: Vec<u64> = decoded
                 .iter()
@@ -178,7 +192,33 @@ impl Program {
             decoded.clear();
         }
         let added = functions.len() - ghidra;
-        let mut p = Program { functions, added, decoded, entries, flags: FlagLinks::default() };
+
+        // Continuations: a catch funclet ends with `mov eax, <continuation>; ret`. Decode each
+        // function with try blocks again, with its continuations as extra starting points.
+        let mut resume: HashMap<u64, BTreeSet<u64>> = HashMap::new();
+        for (entry, handlers) in &exceptions.try_functions {
+            let mut targets = BTreeSet::new();
+            for h in handlers {
+                let Some(hi) = functions.iter().position(|f| f.entry == *h) else { continue };
+                let ins = &decoded[hi].instrs;
+                for w in ins.windows(2) {
+                    if w[0].mnemonic() == Mnemonic::Mov && w[0].op0_register() == Register::EAX && w[0].op_kind(1) == OpKind::Immediate32 && w[1].flow_control() == FlowControl::Return {
+                        targets.insert(w[0].immediate32() as u64);
+                    }
+                }
+            }
+            // Catches that only rethrow never continue here: no resume point needed.
+            if targets.is_empty() {
+                continue;
+            }
+            if let Some(fi) = functions.iter().position(|f| f.entry == *entry) {
+                let extra: Vec<u64> = targets.iter().copied().collect();
+                decoded[fi] = decode(img, &functions[fi], &entries, &no_return, &extra);
+            }
+            resume.insert(*entry, targets);
+        }
+        let continuation_jumps = exceptions.continuation_jumps.iter().copied().collect();
+        let mut p = Program { functions, added, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps };
         p.flags = p.find_flag_links();
         p
     }
@@ -263,9 +303,20 @@ struct Context<'a> {
     index: &'a HashMap<u64, usize>,
     labels: BTreeSet<u64>,
     calls: BTreeSet<u64>,
+    /// This function has a resume point, which every exit must drop.
+    resume: bool,
 }
 
 impl Context<'_> {
+    /// Leaving the function: drop the resume point first (if there is one).
+    fn exit(&self) -> &'static str {
+        if self.resume {
+            "rt_resume_pop(c, &r); return;"
+        } else {
+            "return;"
+        }
+    }
+
     /// Before leaving through `ret` or a tail call: hand the flags to the caller if it reads them.
     fn flags_out(&self) -> &'static str {
         if self.p.flags.returns.contains(&self.entry) {
@@ -290,7 +341,9 @@ impl Context<'_> {
             Ok(format!("goto L_{target:08x};"))
         } else if self.p.entries.contains(&target) {
             let call = self.call(target);
-            Ok(format!("{{ {call} {}return; }}", self.flags_out()))
+            // A tail call replaces this function: its resume point goes first.
+            let pop = if self.resume { "rt_resume_pop(c, &r); " } else { "" };
+            Ok(format!("{{ {pop}{call} {}return; }}", self.flags_out()))
         } else {
             Err("jump into the middle of another function".into())
         }
@@ -302,7 +355,7 @@ impl Context<'_> {
             FlowControl::Next => instruction::translate(ins),
             FlowControl::Return => {
                 let pop = 4 + if ins.op_count() == 1 { ins.immediate16() as u32 } else { 0 };
-                Ok(format!("{}c->esp += {pop}; return;", self.flags_out()))
+                Ok(format!("{}c->esp += {pop}; {}", self.flags_out(), self.exit()))
             }
             FlowControl::UnconditionalBranch => self.jump_to(ins.near_branch_target()),
             FlowControl::ConditionalBranch => {
@@ -333,8 +386,14 @@ impl Context<'_> {
                     let known = self.switches.get(&ins.ip());
                     return self.switch_table(ins, known);
                 }
+                // The C runtime's jump to the continuation after a catch: back to the function
+                // that catches, leaving every newer C function at once (Design section 9).
+                if self.p.continuation_jumps.contains(&ins.ip()) {
+                    return Ok(format!("rt_continue(c, {});", operand(ins, 0, 32)?));
+                }
                 // jmp [import] or jmp eax: a tail call to whatever is there.
-                Ok(format!("dispatch(c, {}); return;", operand(ins, 0, 32)?))
+                let pop = if self.resume { "rt_resume_pop(c, &r); " } else { "" };
+                Ok(format!("{pop}dispatch(c, {}); return;", operand(ins, 0, 32)?))
             }
             FlowControl::Interrupt if ins.mnemonic() == Mnemonic::Int3 => Ok(format!("rt_fatal(c, 0x{:x}u, \"int3\");", ins.ip())),
             other => Err(format!("flow control {other:?} ({})", format!("{:?}", ins.mnemonic()).to_lowercase())),
@@ -392,7 +451,26 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
     if let Some(e) = &d.error {
         errors.push((f.entry, e.clone()));
     }
-    let mut cx = Context { p, img, switches: &d.switches, entry: f.entry, index: &d.index, labels: BTreeSet::new(), calls: BTreeSet::new() };
+    let continuations = p.resume.get(&f.entry);
+    let mut cx = Context {
+        p,
+        img,
+        switches: &d.switches,
+        entry: f.entry,
+        index: &d.index,
+        labels: BTreeSet::new(),
+        calls: BTreeSet::new(),
+        resume: continuations.is_some(),
+    };
+    // The runtime finds a function's resume point by its frame: ebp = esp at entry - 4. That
+    // holds for the standard prologue `push ebp; mov ebp, esp`, which every function with a
+    // try block has (MSVC needs the frame); check it.
+    if continuations.is_some() {
+        let prologue: Vec<String> = d.instrs.iter().take(2).map(|i| format!("{:?} {:?}", i.mnemonic(), i.op0_register())).collect();
+        if d.instrs.first().map(|i| i.ip()) != Some(f.entry) || prologue != ["Push EBP", "Mov EBP"] {
+            errors.push((f.entry, "function with a try block without the standard prologue".to_string()));
+        }
+    }
 
     // Pass 1: translate every instruction (this also collects the labels that are needed).
     let mut bodies = Vec::with_capacity(d.instrs.len());
@@ -431,6 +509,22 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
     let mut code = format!("void f_{:08x}(Cpu *c) {{\n    Flags f = {{0}};\n    (void)f;\n", f.entry);
     if p.flags.takes.contains(&f.entry) {
         code.push_str("    f = c->flags; /* this function reads flags its caller set */\n");
+    }
+    if let Some(targets) = continuations {
+        // Resume point (Design section 9): 0 when the function starts; after a catch in this
+        // function, the runtime's longjmp comes back here with the continuation address.
+        writeln!(code, "    Resume r;
+    switch (RESUME_POINT(c, &r, 0x{:x}u)) {{
+    case 0: break;", f.entry).unwrap();
+        for t in targets {
+            let jump = cx.jump_to(*t);
+            match jump {
+                Ok(jump) => writeln!(code, "    case 0x{t:x}: {jump}").unwrap(),
+                Err(e) => errors.push((*t, format!("continuation: {e}"))),
+            }
+        }
+        writeln!(code, "    default: rt_fatal(c, 0x{:x}u, \"unknown continuation\");
+    }}", f.entry).unwrap();
     }
     if starts_elsewhere {
         writeln!(code, "    goto L_{:08x}; /* the entry; lower addresses come first below */", f.entry).unwrap();

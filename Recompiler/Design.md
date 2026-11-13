@@ -127,7 +127,12 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
   - Cost: one `_setjmp` per call of those 25 functions (mostly WinMain and loaders), nothing elsewhere.
   - WebAssembly: Emscripten supports `setjmp`/`longjmp`.
 - **The catch: `longjmp` jumps over Rust functions** (`RaiseException`, and any Rust code that called back into generated code). See the rules in section 15.
-- **Early prototype** in milestone M5. Fallbacks if something unexpected shows up:
+- **Implemented (M5, 2026-11-14), all in C** (decision log: too low level for Rust):
+  - **Analysis:** `Analysis/Scripts/ExportExceptions.py` writes `Exceptions.json`: the 25 functions with try blocks (found by the `push <handler stub>` in their prologue), their 29 catch funclets, and the C runtime's continuation jump (`jmp eax` at 0x4f62ae in `_JumpToContinuation`).
+  - **Recompiler:** each catch funclet ends with `mov eax, <continuation>; ret`; the continuations (21, one per handler that resumes) are decoded as extra entry points of their function (Ghidra missed some: nothing but the C runtime jumps there). The **19** functions whose catches continue in them get the resume point shown above (the 6 others only rethrow); every exit drops it; a continuation that is a function of its own (0x410ce0) is called and returned from. The continuation jump becomes `rt_continue(c, c->eax)`. A function with a resume point must start with `push ebp; mov ebp, esp` (checked).
+  - **Native C** (`Native/src/exceptions.c`, built into `Build/Objects/native.o`): the resume stack (`Cpu.resume`) and `rt_continue`, which finds the catching function by its frame (`ebp + 4` = esp at entry) and `_longjmp`s there; Windows' `RaiseException` and `RtlUnwind` on the guest `fs:[0]` chain.
+  - **Lesson (found by the test):** while a handler runs, Windows keeps a registration record of its own on top of the chain, and the C runtime depends on it (`_UnwindNestedFrames` re-links it after `RtlUnwind`; `_JumpToContinuation` removes exactly one record). Without it the catching function's record ended up pointing to itself. `RaiseException`/`RtlUnwind` now push it around every handler call; its handler (`RT_NESTED_HANDLER`, routed by the runtime like an import) lets the search go on. Windows' "nested exception" answer (skipping frames an outer search already visited) is not needed yet; watch rethrows.
+- Fallbacks, if something unexpected shows up later:
   - C++ exceptions for just these 25 functions (the earlier design: zero cost until thrown, and allowed through `extern "C-unwind"` Rust functions).
   - A flag checked after every call (`if (c->unwinding) return;`): fully portable, but about 21,000 extra checks.
 
@@ -155,7 +160,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 | M2 ✓ | **All integer instructions** + flags; emit every function (no FPU yet: stubs) | done 2026-11-14: every integer instruction translates; the whole program generates and compiles (`TestRecompiler.sh`, 21 checks) |
 | M3 ✓ | **Control flow**: blocks, calls, switches, tail calls, shared code, dispatch table | done 2026-11-14: no control-flow gaps left; switch tables, shared code and dispatch tested against the whole linked game (`TestRecompiler.sh`, 31 checks) |
 | M4 ✓ | **x87 FPU**, MMX, string instructions, `cpuid` | done 2026-11-14: every instruction of all 8,353 functions translates; every x87/MMX form and string instruction matches the real CPU under Rosetta (`TestRecompiler.sh`, 56 checks) |
-| M5 | **Exception prototype**: one `throw`/`catch` path works end to end with a minimal runtime | a test `throw` is caught |
+| M5 ✓ | **Exception prototype**: one `throw`/`catch` path works end to end with a minimal runtime | done 2026-11-14: the resource cache's catch (0x410bb0) cleans up and continues; `Native/tests/test_exceptions.c` (`TestRecompiler.sh`, 64 checks) |
 | M6 | **Instruction tests** against Unicorn for all 128 mnemonics (download only after approval) | all pass |
 | M7 | **Link with a stub runtime** (every import logs "not implemented") | the native program starts and reaches `WinMain` |
 
@@ -169,14 +174,14 @@ Phase 3 (the real runtime) then makes `WinMain` run further, one Windows functio
 5. Folder: `Recompiler/` for the recompiler (Rust) and this design; generated code in `Build/Generated/` (approved).
 
 ## 15. Rules for Rust code that runs between generated functions
-Applies to the Phase 3 runtime **and to every part re-implemented in Rust in Phase 5**. The reason: a game exception can `longjmp` from deep inside the call chain to an older generated function, jumping over any Rust functions in between. Rust allows that only for functions that have nothing to clean up ("plain old frames").
+Applies to the Phase 3 runtime **and to every part re-implemented in Rust in Phase 5**. Since M5 the throw path itself (`RaiseException`, `RtlUnwind`, the handler loop, `rt_continue`) is C, so no Rust frame is jumped over there; the rules still apply to Rust code that calls generated code (callbacks, window procedures, Phase 5 rewrites), which a game exception can still jump over. The reason: a game exception can `longjmp` from deep inside the call chain to an older generated function, jumping over any Rust functions in between. Rust allows that only for functions that have nothing to clean up ("plain old frames").
 1. **Know which Rust functions can be jumped over.** That's every Rust function that is on the call stack while generated code runs below it:
-   - `RaiseException`/`RtlUnwind` and the handler-calling loop.
+   - (Not `RaiseException`/`RtlUnwind` and the handler-calling loop: they are C since M5.)
    - Rust code that calls generated code: window procedures and other callbacks, `dispatch()`, and in Phase 5 any rewritten function that calls a not-yet-rewritten one.
    Rust functions that only do work and return (most Windows functions, Metal, audio) are never jumped over.
 2. **Such functions hold nothing that needs cleanup while generated code runs:** no `Drop` values (`Vec`, `String`, `Box`, `Rc`, file handles), no held locks (`Mutex` guards, `RefCell` borrows). Keep their state in plain values, in guest memory, or in long-lived runtime structures. Finish or drop everything *before* calling into generated code.
 3. **Use the `extern "C-unwind"` ABI** for Rust functions called from generated C, and for C functions Rust calls that may jump, so the compiler doesn't assume nothing can leave them early.
 4. **A Rust function rewritten in Phase 5 that the game catches across** (it sits between a `throw` and its `catch`) either follows rule 2, or is rewritten together with its catching function, so the error becomes a normal Rust `Result` and no `longjmp` crosses it. The Step 14 list (`Analysis/Scripts/ExceptionUsage.py`) names the throwing and catching functions to watch.
 5. **Never `panic!` across generated code.** A Rust panic must not unwind through C frames: abort with a clear message, or catch it with `catch_unwind` at the boundary.
-6. **Test it:** milestone M5 builds one `throw`/`catch` path through a Rust frame; keep it as a regression test, and add one for each Rust function that may be jumped over.
+6. **Test it:** M5's `test_exceptions` jumps over a C frame of the test (the "load method" standing in for runtime code that calls back into the game); add a test like it for each Rust function that may be jumped over.
 

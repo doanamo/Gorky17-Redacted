@@ -8,6 +8,7 @@
 #define GUEST_H
 
 #include <math.h>
+#include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -62,6 +63,7 @@ typedef struct Cpu {
                             * toggle them to tell a 386/486 from a CPU with cpuid */
     Fpu fpu;
     uint32_t fs_base; /* per-thread data block (fs:[0]) */
+    struct Resume *resume; /* newest resume point of this thread (see Exceptions below) */
 } Cpu;
 
 /* ---- Guest memory ---------------------------------------------------------------------- */
@@ -102,6 +104,40 @@ void rt_dispatch_external(Cpu *c, uint32_t addr);
 
 /* Stop with a message: something the original program would crash on, or a recompiler gap. */
 _Noreturn void rt_fatal(Cpu *c, uint32_t addr, const char *what);
+
+/* ---- Exceptions: continuing in an older function after a catch (Design section 9) --------- */
+
+/* A C++ catch continues in the function that owns the try block, possibly several calls up.
+ * The functions whose catches continue in them (19 in this game) start with a resume point:
+ *
+ *     Resume r;
+ *     switch (RESUME_POINT(c, &r, 0x410bb0u)) { case 0: break; case 0x410ce0: ... }
+ *
+ * RESUME_POINT registers r in the thread's list and calls _setjmp, which returns 0. After a
+ * catch, the C runtime's continuation jump calls rt_continue (Native/src/exceptions.c), which
+ * finds the resume point of the catching function by its guest frame and _longjmp's there:
+ * _setjmp then returns the continuation address. Every exit of the function drops r first.
+ * _setjmp must be called by the function itself (not by a helper), hence the macro. */
+typedef struct Resume {
+    jmp_buf jb;
+    uint32_t function;  /* guest address of the function */
+    uint32_t entry_esp; /* esp when it started: its frame has ebp = entry_esp - 4 */
+    struct Resume *older;
+} Resume;
+void rt_resume_push(Cpu *c, Resume *r, uint32_t function);
+void rt_resume_pop(Cpu *c, Resume *r);
+_Noreturn void rt_continue(Cpu *c, uint32_t target);
+#define RESUME_POINT(c, r, function) (rt_resume_push((c), (r), (function)), _setjmp((r)->jb))
+
+/* Windows functions implemented in C (Native/src/exceptions.c), called like any import:
+ * arguments on the guest stack, stdcall. */
+void rt_RaiseException(Cpu *c);
+void rt_RtlUnwind(Cpu *c);
+/* While a handler runs, Windows keeps a record of its own on top of the fs:[0] chain, whose
+ * handler deals with exceptions inside handlers; the C runtime relies on it being there. Its
+ * guest address is this one; the runtime routes calls to it to rt_nested_handler. */
+#define RT_NESTED_HANDLER 0xfffefff0u
+void rt_nested_handler(Cpu *c);
 
 /* ---- Stack ----------------------------------------------------------------------------- */
 

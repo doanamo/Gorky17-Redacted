@@ -119,4 +119,13 @@ expect "handlers that resume"          "$(num $L 'RESULT handlers' 'resumes=[0-9
 expect "handlers that throw on"        "$(num $L 'RESULT handlers' 'throws-on=[0-9]+' | grep -oE '[0-9]+')" 8
 expect "WinMain (0x4012a0) catches"    "$(grep -c '^stub 0x503ef0 ' $L | tr -d ' ')" 2
 
+echo "== Exceptions.json for the recompiler (milestone M5): functions with try blocks, the continuation jump"
+$P/ExportExceptions.py "$EXE" "$out/Functions.json" "$out/Exceptions.json" > "$logs/ExportExceptions.txt"
+L=$logs/ExportExceptions.txt
+expect "exceptions: functions with try" "$(num $L 'RESULT try-functions' 'try-functions=[0-9]+' | grep -oE '[0-9]+')" 25
+expect "exceptions: catch handlers"    "$(num $L 'RESULT try-functions' 'handlers=[0-9]+' | grep -oE '[0-9]+')" 29
+expect "exceptions: stubs without one owner" "$(num $L 'RESULT try-functions' 'problems=[0-9]+' | grep -oE '[0-9]+')" 0
+expect "exceptions: WinMain has a try"  "$(grep -c '^function 0x4012a0: ' $L | tr -d ' ')" 1
+expect "exceptions: continuation jump" "$(grep 'RESULT continuation-jumps' $L | cut -d= -f2)" 0x004f62ae
+
 expect_summary "RunReports"

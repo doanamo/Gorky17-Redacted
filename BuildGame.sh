@@ -4,11 +4,13 @@
 #   2. clang compiles each C file (all CPU cores)           -> <BuildDir>/Objects/*.o
 #      (code_NNN.c: the functions; dispatch.c: guest address -> function, for indirect calls)
 #   3. the objects are combined into one                    -> <BuildDir>/Objects/game.o
-# Later steps (Phase 3) link game.o with the runtime into a runnable app.
+#   4. our own C (Native/src: exceptions...) is compiled    -> <BuildDir>/Objects/native.o
+# Later steps (Phase 3) link game.o and native.o with the runtime into a runnable app.
 # Nothing in <BuildDir> is ever committed: it is the game's code in another form.
 #
 # Usage (from anywhere): ./BuildGame.sh [BuildDir]      default: Build
-# Needs Analysis/Output/Functions.json (Analysis/Scripts/RebuildAnalysis.sh) and clang.
+# Needs Analysis/Output/Functions.json and Exceptions.json (Analysis/Scripts/RebuildAnalysis.sh and
+# RunReports.sh) and clang.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")" && pwd)"
@@ -16,6 +18,7 @@ cd "$root"
 build="${1:-Build}"
 EXE=Game/gorky17.exe
 FUNCS=Analysis/Output/Functions.json
+EXCEPTIONS=Analysis/Output/Exceptions.json
 RC=Recompiler/target/release/recompiler
 CC="clang -std=c11 -O2 -Wall -Wextra -Werror -INative/include -I$build/Generated"
 
@@ -25,7 +28,7 @@ cargo build --release --offline --quiet --manifest-path Recompiler/Cargo.toml
 echo "== Translate gorky17.exe into C"
 rm -rf "$build/Generated" "$build/Objects"
 mkdir -p "$build/Objects"
-$RC generate "$EXE" "$FUNCS" "$build/Generated" | tee "$build/Objects/generate.txt"
+$RC generate "$EXE" "$FUNCS" "$EXCEPTIONS" "$build/Generated" | tee "$build/Objects/generate.txt"
 
 echo "== Compile"
 # One clang per file, all CPU cores at once; each file is passed as $1.
@@ -39,3 +42,11 @@ fi
 echo "== Combine"
 ld -r -o "$build/Objects/game.o" "$build/Objects"/code_*.o "$build/Objects/dispatch.o"
 echo "game.o: $(nm "$build/Objects/game.o" | grep -c ' T _f_' | tr -d ' ') functions; needs from the runtime: $(nm -u "$build/Objects/game.o" | sed 's/^_//' | paste -sd, -)"
+
+echo "== Native C (our own code, kept apart from the game's)"
+mkdir -p "$build/Objects/Native"
+for src in Native/src/*.c; do
+    $CC -c "$src" -o "$build/Objects/Native/$(basename "$src" .c).o"
+done
+ld -r -o "$build/Objects/native.o" "$build/Objects/Native"/*.o
+echo "native.o: provides $(nm "$build/Objects/native.o" | grep ' T ' | sed 's/.* _//' | paste -sd, -)"
