@@ -13,7 +13,7 @@
 #   Language  defaults to en-US (the GOG release contains English game data only).
 #
 # Needs innoextract (https://constexpr.org/innoextract/), e.g.: brew install innoextract
-# Afterwards it writes TargetDir/Game.sha256, the baseline for Analysis/Scripts/VerifyGame.sh.
+# Afterwards it writes TargetDir/Game.sha256, the baseline for Tools/Analysis/Scripts/VerifyGame.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

@@ -32,21 +32,21 @@ Folders use capitalized names. File names use PascalCase (`VerifyGame.sh`, `Prin
 | `Game/` | Extracted game, read-only reference install | Never |
 | `Game/PutGameFilesHere.txt` | Empty placeholder | Yes |
 | `PROJECT.md` | This guide | Yes |
-| `Analysis/Scripts/` | Python and shell helpers, incl. `RebuildAnalysis.sh` (the recipe) and `VerifyGame.sh` | Yes |
-| `Analysis/Ghidra/Scripts/` | Ghidra scripts (Java) | Yes |
-| `Analysis/Ghidra/SKILL.md` | General Ghidra know-how | Yes |
+| `Tools/Analysis/Scripts/` | Python and shell helpers, incl. `RebuildAnalysis.sh` (the recipe) and `VerifyGame.sh` | Yes |
+| `Tools/Analysis/Ghidra/Scripts/` | Ghidra scripts (Java) | Yes |
+| `Tools/Analysis/Ghidra/SKILL.md` | General Ghidra know-how | Yes |
 | `Game/Game.sha256` | SHA-256 of every other file in `Game/` (the one file we add to `Game/`) | Never (inside `Game/`) |
-| `Analysis/Output/` | Everything the analysis generates: the Ghidra project (`GhidraProject/`), Ghidra logs and step reports (`Logs/`), exports (JSON, `Decompiled/`) | Never |
-| `Recompiler/` | The recompiler (Rust tool, `src/`), its design (`Design.md`) and `TestRecompiler.sh` | Yes |
-| `Native/` | Hand-written C that generated code compiles against: `include/guest.h` (CPU struct, memory macros), later C helpers; C tests of the recompiler's output in `tests/` | Yes |
-| `Analysis/Analyzer/` | Rust analyzer; its `src/lib.rs` (PE reader) is shared with the recompiler | Yes |
-| `Runtime/` | Our replacements for Win32 / DirectDraw / Miles / video, in Rust (later) | Yes |
+| `Tools/Analysis/Output/` | Everything the analysis generates: the Ghidra project (`GhidraProject/`), Ghidra logs and step reports (`Logs/`), exports (JSON, `Decompiled/`) | Never |
+| `Tools/Recompiler/` | The recompiler (Rust tool, `src/`), its design (`Design.md`) and `TestRecompiler.sh` | Yes |
+| `Source/Native/` | Hand-written C that generated code compiles against: `include/guest.h` (CPU struct, memory macros), later C helpers; C tests of the recompiler's output in `tests/` | Yes |
+| `Tools/Analysis/Analyzer/` | Rust analyzer; its `src/lib.rs` (PE reader) is shared with the recompiler | Yes |
+| `Source/Runtime/` | Our replacements for Win32 / DirectDraw / Miles / video, in Rust (later) | Yes |
 | `BuildGame.sh` | Builds the game from the user's `gorky17.exe`: recompile to C, compile, combine | Yes |
 | `Build/` | Output of `BuildGame.sh`: generated C (`Build/Generated/`), compiled objects and `game.o` (`Build/Objects/`); test outputs (`Build/Tests/`). **Never committed** (it's the game's code in another form) | Never |
 
-There's no separate `Tools/` folder. Ghidra scripts live in `Analysis/Ghidra/Scripts/`, everything else in `Analysis/Scripts/` (decided 2026-11-13).
+Top level (decided 2026-11-14): **`Source/`** is what becomes the game port (`Native/`, later `Runtime/`); **`Tools/`** is what we use to make it (`Analysis/`, `Recompiler/`). Ghidra scripts live in `Tools/Analysis/Ghidra/Scripts/`, everything else of the analysis in `Tools/Analysis/Scripts/`.
 
-Version control: **git**. The user does all commits. `.gitignore` excludes `Game/`, `Installer/`, `Analysis/Output/`, `Analysis/Backup/`, `Build/` and Cargo's `target/`.
+Version control: **git**. The user does all commits. `.gitignore` excludes `Game/`, `Installer/`, `Tools/Analysis/Output/`, `Tools/Analysis/Backup/`, `Build/` and Cargo's `target/`.
 
 **Getting the game files (two choices):**
 1. Put the GOG installer (`setup_gorky_17_<version>.exe` + `…-1.bin`) into `Installer/` and run:
@@ -60,19 +60,19 @@ The empty files `Installer/PutGogInstallerHere.txt` and `Game/PutGameFilesHere.t
 
 **Checking that `Game/` is untouched:**
 ```bash
-Analysis/Scripts/VerifyGame.sh
+Tools/Analysis/Scripts/VerifyGame.sh
 ```
 It re-hashes all 526 files against `Game/Game.sha256` and reports any changed, missing or added files. The baseline was taken 2026-11-12, right after extraction; the script's header shows how to recreate it.
 
 **Reproducing the whole analysis** (tested 2026-11-13, about 2 minutes, every documented number checked):
 ```bash
-Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project, steps 1-7, with stage reports: 29 checks
-Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14 and Exceptions.json: 54 checks
+Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project, steps 1-7, with stage reports: 29 checks
+Tools/Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14, Exceptions.json, startup path: 59 checks
 ```
 - `RebuildAnalysis.sh` re-imports the exe and replays every step that changes the Ghidra project. **After each step it runs that stage's read-only reports** (some documented numbers describe intermediate states, e.g. step 4's orphan code after step 3).
 - `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–14.
-- Both compare each number with the value documented here and print `ok` or `DIFF` (shared helper `Analysis/Scripts/Expect.sh`). They exit with code 1 if anything differs.
-- Both take one optional output folder (default `Analysis/Output`), which receives everything: the Ghidra project in `GhidraProject/`, logs and step reports in `Logs/`, and the exports. For a test: `RebuildAnalysis.sh Analysis/Backup/RebuildTest`, then `RunReports.sh Analysis/Backup/RebuildTest` (retested 2026-11-14 after moving the project out of `Analysis/Ghidra/`: 29 + 49 checks ok, identical function list).
+- Both compare each number with the value documented here and print `ok` or `DIFF` (shared helper `Tools/Analysis/Scripts/Expect.sh`). They exit with code 1 if anything differs.
+- Both take one optional output folder (default `Tools/Analysis/Output`), which receives everything: the Ghidra project in `GhidraProject/`, logs and step reports in `Logs/`, and the exports. For a test: `RebuildAnalysis.sh Tools/Analysis/Backup/RebuildTest`, then `RunReports.sh Tools/Analysis/Backup/RebuildTest` (retested 2026-11-14 after moving the project out of `Tools/Analysis/Ghidra/`: 29 + 49 checks ok, identical function list).
 - Full test from scratch on 2026-11-13: extraction identical to `Game/`, **29 + 39 checks ok**, rebuilt function list and call graph identical to the originals. Step 14 added later: rebuild in a separate folder, **29 + 49 checks ok**.
 **Building the game** (about 5 seconds):
 ```bash
@@ -82,7 +82,7 @@ It builds the recompiler with `cargo --offline` (no downloads), translates every
 
 **Testing the recompiler:**
 ```bash
-Recompiler/TestRecompiler.sh            # C tests in Native/tests/, coverage report, and a full BuildGame.sh run (31 checks)
+Tools/Recompiler/TestRecompiler.sh            # C tests in Source/Native/tests/, coverage report, and a full BuildGame.sh run (31 checks)
 ```
 Prints `ok`/`DIFF` lines like the analysis scripts; outputs go to `Build/Tests/` (its game build to `Build/Tests/Build/`). Each milestone adds its checks here (31 checks after M3).
 
@@ -144,26 +144,26 @@ Prints `ok`/`DIFF` lines like the analysis scripts; outputs go to `Build/Tests/`
 
 ## How to run Ghidra here
 
-General Ghidra know-how (setup, commands, script conventions, API calls, reading results) lives in **`Analysis/Ghidra/SKILL.md`**. Below are only the Gorky 17 specifics.
+General Ghidra know-how (setup, commands, script conventions, API calls, reading results) lives in **`Tools/Analysis/Ghidra/SKILL.md`**. Below are only the Gorky 17 specifics.
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 ```
 
-- **Project:** `Analysis/Output/GhidraProject/`, named `Gorky17`, holding program `gorky17.exe`. Logs go to `Analysis/Output/Logs/`. (Until 2026-11-14 the project and logs were in `Analysis/Ghidra/`; that folder now holds only source.) Use relative paths: this project's absolute path contains a space.
-- **Scripts:** `Analysis/Scripts/`. **Output:** `Analysis/Output/`.
+- **Project:** `Tools/Analysis/Output/GhidraProject/`, named `Gorky17`, holding program `gorky17.exe`. Logs go to `Tools/Analysis/Output/Logs/`. (Until 2026-11-14 the project and logs were in `Tools/Analysis/Ghidra/`; that folder now holds only source.) Use relative paths: this project's absolute path contains a space.
+- **Scripts:** `Tools/Analysis/Scripts/`. **Output:** `Tools/Analysis/Output/`.
 - **Read-only query** (the normal case):
   ```bash
-  "$H" Analysis/Output/GhidraProject Gorky17 -process gorky17.exe -noanalysis -readOnly \
-    -scriptPath Analysis/Ghidra/Scripts -postScript MyScript.java > Analysis/Output/Logs/MyScript.out 2>&1
+  "$H" Tools/Analysis/Output/GhidraProject Gorky17 -process gorky17.exe -noanalysis -readOnly \
+    -scriptPath Tools/Analysis/Ghidra/Scripts -postScript MyScript.java > Tools/Analysis/Output/Logs/MyScript.out 2>&1
   ```
-- **Re-import:** normally via `RebuildAnalysis.sh` (ask before deleting `Analysis/Output/GhidraProject/`). By hand:
+- **Re-import:** normally via `RebuildAnalysis.sh` (ask before deleting `Tools/Analysis/Output/GhidraProject/`). By hand:
   ```bash
-  "$H" Analysis/Output/GhidraProject Gorky17 -import Game/gorky17.exe -scriptPath Analysis/Ghidra/Scripts \
-    -postScript PrintStats.java -log Analysis/Output/Logs/analysis.log > Analysis/Output/Logs/run.out 2>&1
+  "$H" Tools/Analysis/Output/GhidraProject Gorky17 -import Game/gorky17.exe -scriptPath Tools/Analysis/Ghidra/Scripts \
+    -postScript PrintStats.java -log Tools/Analysis/Output/Logs/analysis.log > Tools/Analysis/Output/Logs/run.out 2>&1
   ```
-- **Afterwards:** run `Analysis/Scripts/VerifyGame.sh`.
+- **Afterwards:** run `Tools/Analysis/Scripts/VerifyGame.sh`.
 - **Raw bytes:** `.text` is at address 0x401000, file offset 0x1000, so offset = address − 0x400000.
 
 ---
@@ -176,11 +176,11 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-12 | `Game/` is read-only and user-supplied | The product runs on the user's own purchased copy |
 | 2026-11-12 | Go with **static recompilation** (not Wine, not a from-scratch engine) | Native arm64, behaves like the original, and allows function-by-function replacement for future mods |
 | 2026-11-12 | ~~Recompile on the user's machine; never ship translated code~~ → replaced 2026-11-13 | Kept the "users must own the game" model |
-| 2026-11-12 | Top-level folders use capitalized names (`Tools/`, `Runtime/`, `Analysis/`, `Build/`) | User preference |
+| 2026-11-12 | Top-level folders use capitalized names (`Tools/`, `Runtime/`, `Tools/Analysis/`, `Build/`) | User preference |
 | 2026-11-12 | ~~No git for now~~ → git initialized the same day; only the user commits | User preference |
 | 2026-11-12 | Small steps, explain each one, subagents on Sonnet/Haiku (no Fable) | User wants to learn and stay in control |
 | 2026-11-12 | Our own tools are written in **Rust** (Cargo workspace), using the `iced-x86` crate | iced is a Rust library; Rust is already installed; the same code can become the recompiler |
-| 2026-11-12 | No `Tools/` folder: all analysis code in `Analysis/Scripts/` (tracked); generated data in `Analysis/Ghidra/` and `Analysis/Output/` (ignored) | User preference: one folder for analysis |
+| 2026-11-12 | No `Tools/` folder: all analysis code in `Tools/Analysis/Scripts/` (tracked); generated data in `Tools/Analysis/Ghidra/` and `Tools/Analysis/Output/` (ignored) | User preference: one folder for analysis |
 | 2026-11-12 | File names in PascalCase (`CLAUDE.md`, `PROJECT.md` excepted) | User preference |
 | 2026-11-12 | SHA-256 baseline of `Game/`, checked with `VerifyGame.sh` | Proves the read-only rule is kept |
 | 2026-11-13 | Checksum moved to `Game/Game.sha256`, not committed | User decision; `VerifyGame.sh` skips that file |
@@ -188,19 +188,21 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 | 2026-11-13 | **Release prebuilt recompiled binaries** that only run with the user's own GOG game files; the launcher checks `gorky17.exe` and the files against the known GOG checksums | Much simpler for users (no compiler, no long build) and easier to support; owning the game stays a hard requirement |
 | 2026-11-13 | **Translate the MSVC C runtime and libjpeg 6b like game code**; don't replace them with macOS's C library or Rust (for now) | Simplest and behaves identically; they use the game's 32-bit memory and structures; swapping hot spots can come in Phase 5 |
 | 2026-11-13 | **Graphics: implement the game's Direct3D 6 subset (and DirectDraw) on Metal from the start**, no own software rasterizer | The game's needs are simple; a GPU layer is not much harder and avoids writing and later replacing a rasterizer |
-| 2026-11-13 | **Recompiler design approved** (`Recompiler/Design.md`): generated code was first **C++ written in C style** (changed to plain C on 2026-11-14, see below); one 4 GB guest memory with original addresses; one function signature `void f(Cpu*)` with arguments on the guest stack; lazy flags with liveness; a dispatch table for all indirect transfers; placeholder addresses for imports and COM methods; x87 as `double`; a non-local jump only to continue in older frames after a `catch` | User's choices; the rest as proposed |
+| 2026-11-13 | **Recompiler design approved** (`Tools/Recompiler/Design.md`): generated code was first **C++ written in C style** (changed to plain C on 2026-11-14, see below); one 4 GB guest memory with original addresses; one function signature `void f(Cpu*)` with arguments on the guest stack; lazy flags with liveness; a dispatch table for all indirect transfers; placeholder addresses for imports and COM methods; x87 as `double`; a non-local jump only to continue in older frames after a `catch` | User's choices; the rest as proposed |
 | 2026-11-14 | **Generated code is plain C**; exceptions continue in older functions via **`setjmp`/`longjmp`**, only in the 25 functions with try blocks (Design section 9). No C++ classes for vtables either. C++ exceptions are the fallback | User decision: generated code isn't meant to be readable, and pulling in C++ for one feature isn't worth it. Step 14 showed only 25 functions need a resume point, so the cost is negligible. The one real risk, `longjmp` jumping over Rust functions, is handled by rules for all Rust code (Design section 15) and tested in M5 |
 | 2026-11-14 | **Generated C is never committed**; it is recreated in `Build/Generated/` by running the recompiler | It's the game's code in another form (publishing it is like publishing the exe); about a million lines that change whenever a rule improves; regenerating takes seconds |
 | 2026-11-14 | **Custom code is kept apart from generated code:** an override list makes the recompiler call our replacement (Rust or C) instead of a function, with the original kept as `orig_f_…` for comparison; hooks call our code before/after/instead of an address; a names file gives functions readable names in generated code; data-only mods are loaded by the runtime | Our work survives every regeneration; this is how the Phase 5 rewrite and Phase 5b modding plug in. To be designed in detail when first needed |
-| 2026-11-14 | Hand-written C lives in `Native/` (root folder), separate from the Rust tool in `Recompiler/`; C and Rust files use standard lowercase_with_underscores names; no phase/milestone abbreviations in file names | User decisions: keep the tool and its C counterpart apart, like the analysis; names that say what a file is |
-| 2026-11-14 | **`BuildGame.sh`** (project root) builds the game; `Recompiler/TestRecompiler.sh` only tests (and checks a `BuildGame.sh` run). Output: `Build/Generated/` and `Build/Objects/`; tests in `Build/Tests/` | User: producing the game is the goal, not a test; keep building and testing apart |
-| 2026-11-14 | **The exception machinery is C, for good** (`Native/`): Windows' `RaiseException`/`RtlUnwind` on the guest `fs:[0]` chain, the resume points, and the `longjmp` back into the function that catches. Rust stays for the platform: Windows functions (files, windows, graphics, sound) and the libraries the game needs. For the M5 test, import placeholders and a heap are stand-ins in the test program | User decision: this is too low level for Rust; it belongs with the CPU-level C. It also keeps `longjmp` from jumping over Rust frames on the throw path itself (Design section 15 still applies to Rust callbacks) |
-| 2026-11-14 | **Generated analysis data moved out of `Analysis/Ghidra/`**: the Ghidra project to `Analysis/Output/GhidraProject/`, logs and step reports to `Analysis/Output/Logs/`. Both analysis scripts take one output folder | User: keep source and generated output apart (like `Build/`), without a new folder in the project root |
+| 2026-11-14 | Hand-written C lives in `Source/Native/` (root folder), separate from the Rust tool in `Tools/Recompiler/`; C and Rust files use standard lowercase_with_underscores names; no phase/milestone abbreviations in file names | User decisions: keep the tool and its C counterpart apart, like the analysis; names that say what a file is |
+| 2026-11-14 | **`BuildGame.sh`** (project root) builds the game; `Tools/Recompiler/TestRecompiler.sh` only tests (and checks a `BuildGame.sh` run). Output: `Build/Generated/` and `Build/Objects/`; tests in `Build/Tests/` | User: producing the game is the goal, not a test; keep building and testing apart |
+| 2026-11-14 | **M6 dropped; no Unicorn.** The recompiler is done when every instruction translates (true since M4); it is touched again only when running the game shows a mistake, or for speed. Focus moves to the runtime (M7 on) | The game runs as native arm64 code; x86 is only the recompiler's input, so time goes into translating it exactly, not into studying or emulating it. The risky translations (flags, strings, x87/MMX, exceptions) are already tested against the real CPU under Rosetta; bugs in combinations show up when the game runs, and get a focused test then. Unicorn (a CPU emulator library, GPLv2, a download) stays an option only for a bug that is hard to locate |
+| 2026-11-14 | **Folders reorganized:** `Native/` → `Source/Native/`; `Analysis/` → `Tools/Analysis/`, `Recompiler/` → `Tools/Recompiler/`; the planned Rust runtime goes to `Source/Runtime/`. `Game/`, `Installer/`, `Build/`, `BuildGame.sh` stay at the top | User: more organized; what we ship apart from the tools that make it |
+| 2026-11-14 | **The exception machinery is C, for good** (`Source/Native/`): Windows' `RaiseException`/`RtlUnwind` on the guest `fs:[0]` chain, the resume points, and the `longjmp` back into the function that catches. Rust stays for the platform: Windows functions (files, windows, graphics, sound) and the libraries the game needs. For the M5 test, import placeholders and a heap are stand-ins in the test program | User decision: this is too low level for Rust; it belongs with the CPU-level C. It also keeps `longjmp` from jumping over Rust frames on the throw path itself (Design section 15 still applies to Rust callbacks) |
+| 2026-11-14 | **Generated analysis data moved out of `Tools/Analysis/Ghidra/`**: the Ghidra project to `Tools/Analysis/Output/GhidraProject/`, logs and step reports to `Tools/Analysis/Output/Logs/`. Both analysis scripts take one output folder | User: keep source and generated output apart (like `Build/`), without a new folder in the project root |
 | 2026-11-13 | **Long-term order:** recompile to C with a Rust runtime → get the game working → gradually re-implement in Rust → modding and features | User plan: working game first, then a cleaner Rust codebase, then extensions |
 | 2026-11-13 | Final step before release: a Rust UI app that guides the user through providing the game, recompiling and running it (Phase 6) | User plan; kept last on purpose |
-| 2026-11-13 | Languages: Java only for Ghidra scripts (in `Analysis/Ghidra/Scripts/`), Python for helpers, Rust for the recompiler | Plain Java has no built-in JSON support; Python is quicker for helpers |
+| 2026-11-13 | Languages: Java only for Ghidra scripts (in `Tools/Analysis/Ghidra/Scripts/`), Python for helpers, Rust for the recompiler | Plain Java has no built-in JSON support; Python is quicker for helpers |
 | 2026-11-13 | Analysis outputs are not committed; the recipe is: `RebuildAnalysis.sh` + `RunReports.sh`, which also check every documented number | Outputs are derived from the game and large; a tested full rebuild + reports take about 2 minutes and prove every number in this file |
-| 2026-11-12 | General Ghidra know-how in `Analysis/Ghidra/SKILL.md` (a tracked project file, referenced from CLAUDE.md); no plugins or installed skills | Plugins were too much hassle; keep it simple and inside the project |
+| 2026-11-12 | General Ghidra know-how in `Tools/Analysis/Ghidra/SKILL.md` (a tracked project file, referenced from CLAUDE.md); no plugins or installed skills | Plugins were too much hassle; keep it simple and inside the project |
 
 ## Open questions
 - [x] ~~What does `CoCreateInstance` create?~~ `CLSID_AMMultiMediaStream` / `IAMMultiMediaStream`: DirectShow multimedia streaming, which plays the 15 `.asf` cutscenes into DirectDraw surfaces (Step 11)
@@ -224,13 +226,13 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] First look at the exe: sections, imports, compiler
 - [x] Project guide (this file)
 - [x] `git init` + `.gitignore` (no commits by Claude)
-- [x] SHA-256 baseline of `Game/` + `Analysis/Scripts/VerifyGame.sh`
-- [ ] Cargo project for the Rust analyzer in `Analysis/Scripts/analyzer/` (when needed)
+- [x] SHA-256 baseline of `Game/` + `Tools/Analysis/Scripts/VerifyGame.sh`
+- [ ] Cargo project for the Rust analyzer in `Tools/Analysis/Scripts/analyzer/` (when needed)
 
 ### Phase 1 — Static analysis *(done 2026-11-13; see the Phase 1 summary)*
 - [x] Install the analysis tools: Ghidra 12.2 + JDK 25; the headless analyzer runs
 - [x] Headless Ghidra import + auto-analysis of `gorky17.exe` (results below)
-- [x] Export the function list (`Functions.json`) and vtable candidates (`VTables.json`) to `Analysis/Output/` (results below)
+- [x] Export the function list (`Functions.json`) and vtable candidates (`VTables.json`) to `Tools/Analysis/Output/` (results below)
 - [x] Register the vtable targets (and pushed callback addresses) as functions, then re-measure coverage (72.7% → 86.5%)
 - [x] ~~146 functions removed~~: not real. It was a counting artifact; `getFunctionCount()` includes the 147 imported functions (checked with `CheckCreated.java` + a before/after export diff)
 - [x] Explain the 28 KB of orphan code: 81% is startup code for global objects + exception handler stubs (Step 4)
@@ -246,7 +248,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] Independent cross-check with our own Rust analyzer (`iced-x86`): 99.8% match (Step 8); instruction inventory (Step 10)
 - [x] Go/no-go review for Phase 2: **go** (Phase 1 summary)
 
-### Phase 2 — Recompiler *(design approved 2026-11-13: `Recompiler/Design.md`)*
+### Phase 2 — Recompiler *(design approved 2026-11-13: `Tools/Recompiler/Design.md`)*
 - [x] Design proposal written (2026-11-13)
 - [x] Decisions: **plain C** (revised 2026-11-14), x87 as `double`, instruction tests against Unicorn (ask before download), continuations via `setjmp`/`longjmp`
 - [x] M1: skeleton, simple functions emitted, compiled and run (2026-11-14; see M1 results)
@@ -254,26 +256,26 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [x] M3: control flow: switch tables, shared code, calls into the middle of functions, the dispatch table (2026-11-14; see M3 results)
 - [x] M4: x87 FPU, MMX, string instructions, `cpuid` (2026-11-14; see M4 results)
 - [x] M5: exception prototype (one `throw`/`catch` end to end) (2026-11-14; see M5 results)
-- [ ] M6: instruction tests for all 128 mnemonics
-- [ ] M7: link with a stub runtime; the program reaches `WinMain`
+- [x] ~~M6: instruction tests for all 128 mnemonics against Unicorn~~ **dropped** (2026-11-14): covered by the Rosetta tests of M2–M5; running the game finds the rest (decision log)
+- [ ] M7: link with a stub runtime; the program reaches `WinMain`. Study done (2026-11-14, `StartupPath.py`): the entry point (0x4f6676, the C runtime's startup) calls `WinMain` (0x4012a0) directly; before it, the C runtime startup (59 functions) needs 33 Windows functions, all KERNEL32 (heap, environment, command line, code pages, standard handles, `GetVersion`, `LoadLibraryA`/`GetProcAddress`); the 961 static initializers reach 38 (an overestimate: it includes every error path, e.g. logging to a file and `RaiseException`); 50 different ones in all, no window, graphics or sound
 
 #### M1 results (2026-11-14)
-- **Recompiler** (`Recompiler/src/main.rs`, Rust): `recompiler <exe> <Functions.json> <Out.c> <address>...` decodes each function's ranges with iced-x86 and writes one C function per x86 function, with each original instruction as a comment. Supported so far: `mov` with 32-bit registers, memory (`[base + index*scale + disp]`) and constants; `ret` and `ret n`. Anything else stops with e.g. `0x40efa0 \`fld …\`: unsupported instruction fld`.
-- **Shared code:** the PE reader moved from the analyzer's `main.rs` into `Analysis/Analyzer/src/lib.rs`; the recompiler uses it as a path dependency. Analysis unchanged (RunReports 49 checks ok).
-- **`Native/include/guest.h`** (hand-written; first named `Recompiler/Include/Guest.h`): the `Cpu` struct, `extern uint8_t *mem`, and the memory macros `M8`…`MF64`. **Lesson:** plain C pointer casts are not enough for guest memory: C forbids unaligned 4-byte reads and reading the same bytes as different types ("strict aliasing"), and the game does both. The macros use types with clang's `aligned(1)` and `may_alias` attributes, which make both legal.
-- **Test functions:** `0x406200` (`mov eax,[esp+4]; mov [51C7B8h],eax; ret`, a setter), `0x406210` (stores a constant), `0x40a3f0` (a getter). `Native/tests/test_mov_ret.c` reserves the 4 GB guest memory with `mmap`, pushes an argument and a return address on a guest stack, calls the translated functions and checks memory, `eax` and `esp`: 7 of 7 ok.
+- **Recompiler** (`Tools/Recompiler/src/main.rs`, Rust): `recompiler <exe> <Functions.json> <Out.c> <address>...` decodes each function's ranges with iced-x86 and writes one C function per x86 function, with each original instruction as a comment. Supported so far: `mov` with 32-bit registers, memory (`[base + index*scale + disp]`) and constants; `ret` and `ret n`. Anything else stops with e.g. `0x40efa0 \`fld …\`: unsupported instruction fld`.
+- **Shared code:** the PE reader moved from the analyzer's `main.rs` into `Tools/Analysis/Analyzer/src/lib.rs`; the recompiler uses it as a path dependency. Analysis unchanged (RunReports 49 checks ok).
+- **`Source/Native/include/guest.h`** (hand-written; first named `Recompiler/Include/Guest.h`): the `Cpu` struct, `extern uint8_t *mem`, and the memory macros `M8`…`MF64`. **Lesson:** plain C pointer casts are not enough for guest memory: C forbids unaligned 4-byte reads and reading the same bytes as different types ("strict aliasing"), and the game does both. The macros use types with clang's `aligned(1)` and `may_alias` attributes, which make both legal.
+- **Test functions:** `0x406200` (`mov eax,[esp+4]; mov [51C7B8h],eax; ret`, a setter), `0x406210` (stores a constant), `0x40a3f0` (a getter). `Source/Native/tests/test_mov_ret.c` reserves the 4 GB guest memory with `mmap`, pushes an argument and a return address on a guest stack, calls the translated functions and checks memory, `eax` and `esp`: 7 of 7 ok.
 - **What clang makes of it:** the 3 x86 instructions of `0x406200` become 14 arm64 instructions. Three of them load `mem`; `c->esp` is read again before the `ret` because the store into guest memory *may alias* the `Cpu` struct (that's what `may_alias` says). Keeping registers in local variables (Design section 3) will remove that later; correctness first.
 
 #### M2 results (2026-11-14)
-- **Recompiler structure** (`Recompiler/src/`): `main.rs` (commands `translate`, `generate`, `report`), `function.rs` (whole program decoded once as a `Program`; per function: labels, jumps, calls, fall-through, flag links), `instruction.rs` (one rule per instruction).
+- **Recompiler structure** (`Tools/Recompiler/src/`): `main.rs` (commands `translate`, `generate`, `report`), `function.rs` (whole program decoded once as a `Program`; per function: labels, jumps, calls, fall-through, flag links), `instruction.rs` (one rule per instruction).
 - **All integer instructions translate**, at 8, 16 and 32 bits: `mov movzx movsx lea xchg add adc sub sbb cmp and or xor test inc dec neg not shl/sal shr sar rol ror rcr shld imul mul div idiv cdq sahf pushfd popfd setcc cld std leave xlatb push pop nop`, plus `fs:` addressing (`c->fs_base`).
 - **Registers with their parts:** `Cpu` holds each register as a union (`eax`/`ax`/`al`/`ah`); x86 and arm64 are both little-endian, so `c->al = x` changes exactly the low byte, as on x86.
-- **Flags:** a local `Flags f` per function plus inline helpers (`Native/include/guest.h`); clang removes unused flag work (checked: `test ecx,3; je` → `tst; b.eq`). Details and the three flag-passing C runtime helpers: Design section 4.
+- **Flags:** a local `Flags f` per function plus inline helpers (`Source/Native/include/guest.h`); clang removes unused flag work (checked: `test ecx,3; je` → `tst; b.eq`). Details and the three flag-passing C runtime helpers: Design section 4.
 - **Control flow:** `goto` labels; direct calls push the return address and call `f_…`; tail calls (jumps to another function's entry) call and return; indirect calls and `jmp [import]` go through `dispatch()`; falling out of a function or returning from a no-return call stops with `rt_fatal`.
 - **Lesson (bug found by the tests):** a Ghidra function body can include code *before* the entry (`strchr` has `0x4f6fb0–0x4f6fb4` before its entry `0x4f6fc0`). Emitting in address order made the C function start at the wrong place; it now starts with `goto` to the entry.
-- **Tests** (`Recompiler/TestRecompiler.sh`, 21 checks):
-  - `Native/tests/test_flags.c`: the flag helpers vs. **real x86 instructions under Rosetta**, 51 instruction/size combinations × 20,729 cases (edge values and random, with random starting flags). A deliberately broken helper is caught (checked with 3 mutations).
-  - `Native/tests/test_library_functions.c`: 9 of the game's own C library functions (`strlen strcmp strchr memchr strncpy __aulldiv __aullrem __allmul __allshl`) vs. the Mac's C library, 20,000 random cases each, plus the stack pointer after every call.
+- **Tests** (`Tools/Recompiler/TestRecompiler.sh`, 21 checks):
+  - `Source/Native/tests/test_flags.c`: the flag helpers vs. **real x86 instructions under Rosetta**, 51 instruction/size combinations × 20,729 cases (edge values and random, with random starting flags). A deliberately broken helper is caught (checked with 3 mutations).
+  - `Source/Native/tests/test_library_functions.c`: 9 of the game's own C library functions (`strlen strcmp strchr memchr strncpy __aulldiv __aullrem __allmul __allshl`) vs. the Mac's C library, 20,000 random cases each, plus the stack pointer after every call.
   - Coverage report: 7,446 of 8,351 functions translate completely; 23,522 of 289,565 instructions not yet (x87, string instructions, MMX/`cpuid`, 103 switch jumps, 24 jumps and 2 calls into other functions).
   - The whole program generates, compiles and combines (`BuildGame.sh`); it needs only `dispatch`, `mem` and `rt_fatal`.
 - **Speed, for later:** registers are stored back to the `Cpu` struct after every write, and `mem` is reloaded after every guest store (because of `may_alias`). Keeping registers in locals will remove both.
@@ -281,10 +283,10 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 #### M3 results (2026-11-14)
 - **Shared code:** where a jump leaves Ghidra's ranges for the middle of another function, the recompiler follows the code from there and **copies** it into the jumping function, so the jump is a plain `goto`. 15 functions get copies (370 instructions). Examples: `strstr` jumps into the middle of `strchr`; C++ `catch` code shares blocks with its parent; Ghidra's split pieces of FUN_00431600.
 - **Calls into the middle of a function** (`call $+5` in the C runtime's exception code, 2): the recompiler adds a function at that address. 8,353 functions in total.
-- **Switch tables (103 jumps):** the generated code loads the target from the table exactly like x86 and does a C `switch` on the target *address*; any address that isn't a case stops with `rt_fatal`. 81 tables get their exact length from the bound check before the jump: the analyzer's `switch_targets`, moved unchanged into the shared library (`Analysis/Analyzer/src/lib.rs`; RunReports still 49 checks ok). Their targets outside Ghidra's ranges are decoded and copied like shared code (this resolves a switch Ghidra never resolved, at 0x4b18ca). The other 22 are the hand-written `memcpy`/`memmove` tables (11 each), whose index doesn't start at 0: every entry around the table that points into the function becomes a case.
+- **Switch tables (103 jumps):** the generated code loads the target from the table exactly like x86 and does a C `switch` on the target *address*; any address that isn't a case stops with `rt_fatal`. 81 tables get their exact length from the bound check before the jump: the analyzer's `switch_targets`, moved unchanged into the shared library (`Tools/Analysis/Analyzer/src/lib.rs`; RunReports still 49 checks ok). Their targets outside Ghidra's ranges are decoded and copied like shared code (this resolves a switch Ghidra never resolved, at 0x4b18ca). The other 22 are the hand-written `memcpy`/`memmove` tables (11 each), whose index doesn't start at 0: every entry around the table that points into the function becomes a case.
 - **Dispatch table:** `Build/Generated/dispatch.c` lists every function sorted by address; `dispatch()` finds one by binary search, anything else goes to the runtime's `rt_dispatch_external` (Windows/COM placeholders later, or a fatal message). `game.o` now needs only `mem`, `rt_dispatch_external` and `rt_fatal`.
 - **No control-flow gaps left.** What remains untranslated is M4: x87, string instructions, MMX, `cpuid` (23,399 of 289,935 instructions; 7,484 of 8,353 functions complete).
-- **Tests** (`Native/tests/test_control_flow.c`, linked against the **whole game**: the first executable containing all recompiled functions). A minimal PE loader puts the exe's sections at their original addresses, as the runtime will. Results:
+- **Tests** (`Source/Native/tests/test_control_flow.c`, linked against the **whole game**: the first executable containing all recompiled functions). A minimal PE loader puts the exe's sections at their original addresses, as the runtime will. Results:
   - Two-level switch `0x40a000` for 300 inputs, checked against answers computed independently from the exe's tables. It maps 2, 4 … 256 to 8 different values and everything else to 0.
   - State-machine switch `0x4b4400`: 48 cases.
   - `strstr` (shared code) against the Mac's: 20,000 cases.
@@ -295,19 +297,19 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - **String instructions done (2026-11-14):** `movs`, `stos`, `scas`, `cmps` at 8, 16 and 32 bits, without a prefix and with `rep`/`repe`/`repne`, become calls to helpers in `guest.h` (`rep_movs32(c);`, `repne_scas8(c, &f);`). They follow x86 exactly: the direction flag picks forward or backward, a count of 0 does nothing (not even to the flags), `repe`/`repne` stop on the zero flag after decrementing `ecx`, and elements are copied one at a time (overlapping copies behave like x86). The recompiler refuses any other form (16-bit addresses, segment overrides, odd prefixes); the game has none. A `memcpy` fast path is a later optimization.
 - **Coverage after string instructions:** 1,505 more instructions translate; 7,722 of 8,353 functions complete; 21,894 of 289,935 instructions left (x87, MMX, `cpuid`, `xorps`).
 - **Tests** (`TestRecompiler.sh`, 39 checks):
-  - `Native/tests/test_string_instructions.c`: all 30 instruction/size/prefix forms against **the real instructions under Rosetta**, 4,000 random cases each, both directions, counts including 0, overlapping copies; compares memory, `esi`/`edi`/`ecx` and flags.
+  - `Source/Native/tests/test_string_instructions.c`: all 30 instruction/size/prefix forms against **the real instructions under Rosetta**, 4,000 random cases each, both directions, counts including 0, overlapping copies; compares memory, `esi`/`edi`/`ecx` and flags.
   - The test is itself checked: 4 deliberately broken copies of `guest.h` (direction ignored, `repe` stopping like `repne`, one element short, `cmps` operands swapped) each fail exactly the forms they affect (30, 3, 3 and 9 checks).
-  - `Native/tests/test_memory_functions.c`: the game's own `memset` (0x4f9330), `memcpy` (0x4f6a90) and `memmove` (0x4f95d0), linked against the whole game, against the Mac's: 20,000 random cases each, comparing the whole surrounding area; 5,606 `memmove` cases took the backward path (`std` + `rep movsd`).
-  - The PE loader and call helpers shared by the whole-game tests moved into `Native/tests/test_support.h`.
+  - `Source/Native/tests/test_memory_functions.c`: the game's own `memset` (0x4f9330), `memcpy` (0x4f6a90) and `memmove` (0x4f95d0), linked against the whole game, against the Mac's: 20,000 random cases each, comparing the whole surrounding area; 5,606 `memmove` cases took the backward path (`std` + `rep movsd`).
+  - The PE loader and call helpers shared by the whole-game tests moved into `Source/Native/tests/test_support.h`.
 - **x87 FPU done (2026-11-14):** the game uses **83 x87 forms** (mnemonic + operand shape; `recompiler report` lists them). All translate:
   - State in `c->fpu` (`guest.h`): 8 `double` registers, `top`, a mask of full registers, control and status words. `ST(i)` = `st[(top+i)&7]`. Each instruction becomes one line of C, e.g. `ST(2) = ST(0) - ST(2); fpu_pop(c);` for `fsubrp st(2),st`.
   - Compares set C0/C2/C3 like x87; `fnstsw` adds `top`. `fistp`/`frndint` follow the control word's rounding mode. `fld`/`fstp m80` and `fnsave`/`frstor` convert to and from the 80-bit format (exact for every double). `fsin`, `fpatan`… use the C math library, so `game.o` now also needs `sin cos tan atan2 expm1 log2 fmod ldexp`.
   - **Not emulated (on purpose):** exception flags (bits 0-7 of the status word), the precision setting, and partial `fprem` (always complete; same final result). Values are `double`, not 80-bit (decision 2026-11-13).
 - **Coverage:** 8,350 of 8,353 functions complete; **16 instructions left** in the whole game (`movq` 10, `cpuid` 3, `emms` 2, `xorps` 1).
 - **x87 tests** (`TestRecompiler.sh`, now **53 checks**):
-  - `Native/tests/fpu_cases.h`: one case per form, as machine-code bytes (memory operands are `[eax]`, which in 64-bit mode is `[rax]`, so the real x87 can run the same bytes). A check confirms the cases cover all 83 forms the game uses.
+  - `Source/Native/tests/fpu_cases.h`: one case per form, as machine-code bytes (memory operands are `[eax]`, which in 64-bit mode is `[rax]`, so the real x87 can run the same bytes). A check confirms the cases cover all 83 forms the game uses.
   - New command `recompiler snippets` translates the cases' bytes into C with the recompiler's real rules, and refuses bytes that don't decode to the named form (it caught my own mistake when parsing forms).
-  - `Native/tests/test_fpu.c` (x86_64, under Rosetta): 2,000 random cases per form, both sides starting from the same state; compares stack top, full registers, every register value **bit for bit** (the six math functions within 1e-13), control word, condition codes, memory and `ax`. With Windows' default control word (53-bit precision) `double` matches the real x87 exactly. **Lesson:** `fninit` only marks registers empty; `fnsave` and `fldenv` expose their old contents, so both sides start with the same background values.
+  - `Source/Native/tests/test_fpu.c` (x86_64, under Rosetta): 2,000 random cases per form, both sides starting from the same state; compares stack top, full registers, every register value **bit for bit** (the six math functions within 1e-13), control word, condition codes, memory and `ax`. With Windows' default control word (53-bit precision) `double` matches the real x87 exactly. **Lesson:** `fninit` only marks registers empty; `fnsave` and `fldenv` expose their old contents, so both sides start with the same background values.
   - The test is checked with 9 deliberate bugs, 4 in the generated code (operand order of `fsubr`, a missing pop, `fdivr` not reversed, `fiadd` unsigned) and 5 in `guest.h` (compare, rounding mode, 80-bit exponent, tag word, `fxam` sign): each fails exactly the forms it affects.
   - The "unsupported instruction" check now uses an SSE instruction the game never uses (`addps`), since `fld` translates.
 - **MMX, `cpuid`, `xorps` done (2026-11-14): every instruction of all 8,353 functions now translates (0 untranslated).**
@@ -315,20 +317,20 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
   - **Gap found and fixed:** `pushfd` rebuilt EFLAGS from the six flags only, so the ID bit never stuck and the game would have concluded "486, no `cpuid`". `popfd` now keeps bits 18 (AC) and 21 (ID) (`c->eflags_other`).
   - `cpuid(c)` (`guest.h`) reports an Intel **Pentium II** (family 6 model 5, "GenuineIntel"; FPU, MMX, FXSR, no SSE). `xorps xmm0,xmm0` is unreachable and becomes an empty statement.
   - **MMX** is only used for 8-byte copies (2 loops). `movq` goes through `c->fpu.mm[]`; like the real CPU, MMX instructions set the x87 top to 0 and mark all registers full, `emms` empties them. **Finding:** Rosetta leaves the top unchanged (Intel's manual says 0); after `emms` the stack is empty either way, so the MMX cases compare everything except the top.
-- **Tests** (`TestRecompiler.sh`, **56 checks**): the 3 MMX forms joined `fpu_cases.h` (86 forms, all match); `Native/tests/test_cpu_detection.c` runs the game's own detection linked against the whole game (logging off): `cpuid` found, Pentium II, MMX, no SSE, exception chain restored, no calls outside the game. Rebuilding just that function's C file with a `popfd` that forgets the ID bit makes the detection fail, as expected. The shared test helpers became `static inline`.
+- **Tests** (`TestRecompiler.sh`, **56 checks**): the 3 MMX forms joined `fpu_cases.h` (86 forms, all match); `Source/Native/tests/test_cpu_detection.c` runs the game's own detection linked against the whole game (logging off): `cpuid` found, Pentium II, MMX, no SSE, exception chain restored, no calls outside the game. Rebuilding just that function's C file with a `popfd` that forgets the ID bit makes the detection fail, as expected. The shared test helpers became `static inline`.
 
 #### M5 results (2026-11-14)
-- **Decision:** the exception machinery is **C** (`Native/src/exceptions.c`), for good (decision log). Rust stays for the platform.
+- **Decision:** the exception machinery is **C** (`Source/Native/src/exceptions.c`), for good (decision log). Rust stays for the platform.
 - **How a throw reaches its catch** in this game (all of it now runs): the game calls `_CxxThrowException` (recompiled C runtime) → `RaiseException` (ours, C) walks the `fs:[0]` chain → the C runtime's `__CxxFrameHandler` (recompiled) finds the catch, calls `RtlUnwind` (ours) for the newer frames, runs destructors, calls the catch block ("funclet"), which returns the continuation address → `_JumpToContinuation` restores the catching function's `esp`/`ebp` and jumps → the recompiler made that jump `rt_continue()`, which `_longjmp`s back to the catching function's resume point.
-- **Analysis:** `Analysis/Scripts/ExportExceptions.py` → `Exceptions.json` (25 functions with try blocks, 29 catch handlers, the continuation jump at 0x4f62ae); `RunReports.sh` now has **54 checks**.
+- **Analysis:** `Tools/Analysis/Scripts/ExportExceptions.py` → `Exceptions.json` (25 functions with try blocks, 29 catch handlers, the continuation jump at 0x4f62ae); `RunReports.sh` now has **54 checks**.
 - **Recompiler** (takes `Exceptions.json` as a third input now): 21 continuations decoded from the funclets (Ghidra missed some, e.g. 0x403e2b and 0x40fdc0: only the C runtime jumps there); resume points in the **19** functions whose catches continue in them (the other 6 only rethrow). 289,969 instructions now (34 found through continuations).
 - **Native C:** resume stack in `Cpu.resume`, `rt_continue` (finds the catching frame by `ebp + 4`), `RaiseException`, `RtlUnwind`. `BuildGame.sh` builds it into `Build/Objects/native.o`, apart from `game.o`.
 - **Lesson:** Windows keeps a record of its own on top of the `fs:[0]` chain while a handler runs, and the C runtime depends on it; without it the catching function's record pointed to itself after the catch (Design section 9).
-- **Test** (`Native/tests/test_exceptions.c`, linked against the whole game + `native.o`): the **resource cache** `Cache::get(name)` (0x410bb0). Its virtual load method is a function of the test that throws the game's `Exception` through the game's own `_CxxThrowException`. Result: `get()` returns 0, the cache stays empty, the handler chain and the resume points are as before, every allocation is freed (after warming up the allocator), `RaiseException` ran once and `RtlUnwind` once, and the load method never got control back (its C frame was jumped over). Then a successful load is cached and found again. The test fills the import table with placeholder addresses (`test_support.h` now also maps the PE headers, like Windows) and stands in for the Windows heap (`HeapAlloc`, `HeapReAlloc`, `HeapFree`, `VirtualAlloc`).
+- **Test** (`Source/Native/tests/test_exceptions.c`, linked against the whole game + `native.o`): the **resource cache** `Cache::get(name)` (0x410bb0). Its virtual load method is a function of the test that throws the game's `Exception` through the game's own `_CxxThrowException`. Result: `get()` returns 0, the cache stays empty, the handler chain and the resume points are as before, every allocation is freed (after warming up the allocator), `RaiseException` ran once and `RtlUnwind` once, and the load method never got control back (its C frame was jumped over). Then a successful load is cached and found again. The test fills the import table with placeholder addresses (`test_support.h` now also maps the PE headers, like Windows) and stands in for the Windows heap (`HeapAlloc`, `HeapReAlloc`, `HeapFree`, `VirtualAlloc`).
 - **`TestRecompiler.sh`: 64 checks**, including two planted bugs in `exceptions.c` (no Windows record; resume point matched 4 bytes off), each caught exactly.
 
 ### Phase 3 — Runtime (in Rust)
-- [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Recompiler/Design.md` section 15 (Rust functions that a game exception may jump over hold nothing that needs cleanup). The runtime routes `RaiseException`, `RtlUnwind` and `RT_NESTED_HANDLER` to the C in `native.o` (as `test_exceptions.c` does)
+- [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Tools/Recompiler/Design.md` section 15 (Rust functions that a game exception may jump over hold nothing that needs cleanup). The runtime routes `RaiseException`, `RtlUnwind` and `RT_NESTED_HANDLER` to the C in `native.o` (as `test_exceptions.c` does)
 - [ ] Loader: map the exe image into the 4 GB block and resolve imports to our stubs
 - [ ] KERNEL32/ADVAPI32: files (case-insensitive paths, mapped to `Game/`), heap, time, registry stored in a file
 - [ ] USER32: SDL3 window, input, message loop
@@ -347,7 +349,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [ ] Mechanism to swap a single recompiled function for a Rust function with the same interface, switchable for side-by-side testing against the original
 - [ ] Re-implement step by step, starting where it pays off most (rendering, UI, file formats, game logic, combat); keep the game playable after every step
 - [ ] Name and document functions and classes as they are understood
-- [ ] Follow the rules for Rust code between generated functions (`Recompiler/Design.md` section 15): a game exception may `longjmp` over Rust functions, so those hold nothing that needs cleanup, use `extern "C-unwind"`, and never panic across C; functions between a `throw` and its `catch` (Step 14 list) are rewritten with their catcher, or follow the rule
+- [ ] Follow the rules for Rust code between generated functions (`Tools/Recompiler/Design.md` section 15): a game exception may `longjmp` over Rust functions, so those hold nothing that needs cleanup, use `extern "C-unwind"`, and never panic across C; functions between a `throw` and its `catch` (Step 14 list) are rewritten with their catcher, or follow the rule
 
 ### Phase 5b — Modding and new features
 - [ ] Mod support on top of the Rust code
@@ -374,7 +376,7 @@ Not planned, just kept possible (noted 2026-11-13). Both halves can target WebAs
 
 ## Phase 1 analysis plan (for review)
 
-**Goal:** a complete, machine-readable map of `gorky17.exe`. It must tell us whether static recompilation is feasible and give the recompiler its input. **Read-only:** all output goes to `Analysis/Ghidra/` and `Analysis/Output/`; nothing in `Game/` changes.
+**Goal:** a complete, machine-readable map of `gorky17.exe`. It must tell us whether static recompilation is feasible and give the recompiler its input. **Read-only:** all output goes to `Tools/Analysis/Ghidra/` and `Tools/Analysis/Output/`; nothing in `Game/` changes.
 
 ### Tools
 
@@ -383,17 +385,17 @@ Not planned, just kept possible (noted 2026-11-13). Both halves can target WebAs
 | **Ghidra 12.2** (headless `analyzeHeadless`) | Main analysis: finding functions, resolving jump tables, cross-references, finding C runtime functions with its Function ID feature, decompiler output for reading | ✅ `brew install ghidra` (801 MB) |
 | **JDK 25** | Required by Ghidra | ✅ installed automatically with Ghidra (389 MB) |
 | **Rust / Cargo** | Our own tools | Already installed (1.99.1) |
-| **`iced-x86` crate** | x86 decoder for our Rust analyzer (`Analysis/Scripts/analyzer/`), and later the recompiler's front end | Cargo downloads it from crates.io on the first build (a few MB of source, project-local) |
+| **`iced-x86` crate** | x86 decoder for our Rust analyzer (`Tools/Analysis/Scripts/analyzer/`), and later the recompiler's front end | Cargo downloads it from crates.io on the first build (a few MB of source, project-local) |
 | Other small crates (`serde`, `serde_json`, `goblin` or `object` for PE parsing) | JSON output, reading the exe | Same: Cargo fetches them on build |
-| Ghidra export scripts (Java) | Run inside Ghidra to export JSON | Our code in `Analysis/Scripts/` |
+| Ghidra export scripts (Java) | Run inside Ghidra to export JSON | Our code in `Tools/Analysis/Scripts/` |
 
 `iced-x86` is a Rust **library**, not a program. We don't install it with `cargo install`. We add it as a dependency of our own Cargo project, and Cargo downloads and compiles it into our analyzer.
 
 *Not needed now:* Python packages, Wine (only later, as a reference for comparison) and IDA (commercial).
 
 ### Steps
-1. **Import + auto-analysis.** Headless Ghidra import of `Game/gorky17.exe`, with the project stored in `Analysis/Ghidra/`, all standard analyzers on, and the MSVC Function ID databases enabled.
-2. **Export** (`Analysis/Scripts/Export*.java` → `Analysis/Output/*.json`):
+1. **Import + auto-analysis.** Headless Ghidra import of `Game/gorky17.exe`, with the project stored in `Tools/Analysis/Ghidra/`, all standard analyzers on, and the MSVC Function ID databases enabled.
+2. **Export** (`Tools/Analysis/Scripts/Export*.java` → `Tools/Analysis/Output/*.json`):
    - functions: entry address, size, the address ranges it covers, name or library match, calling convention
    - direct call graph + cross-references
    - jump tables (switch statements) and their targets
@@ -407,23 +409,23 @@ Not planned, just kept possible (noted 2026-11-13). Both halves can target WebAs
    - for each gap: padding, data, or code that wasn't found
    - fix code that wasn't found by hand or with a script
    - target: ≥99% of real code covered
-5. **Independent cross-check.** Our Rust analyzer (`Analysis/Scripts/analyzer/`, using `iced-x86`): linear sweep + recursive descent from all known entries and vtable or function-pointer targets. Diff against Ghidra's JSON; investigate disagreements.
+5. **Independent cross-check.** Our Rust analyzer (`Tools/Analysis/Scripts/analyzer/`, using `iced-x86`): linear sweep + recursive descent from all known entries and vtable or function-pointer targets. Diff against Ghidra's JSON; investigate disagreements.
 6. **API usage reports.**
    - **DirectDraw:** follow the object returned by `DirectDrawCreate` and list every method slot called on IDirectDraw, IDirectDrawSurface and IDirectDrawPalette
    - **COM:** the `CoCreateInstance` class and interface IDs
    - **Miles:** call sites
    - **AVI/VFW:** call sites
    - **Run-time loading:** `LoadLibraryA`/`GetProcAddress` and the strings passed to them
-7. **Feasibility report** (`Analysis/Output/REPORT.md`, plus a summary here):
+7. **Feasibility report** (`Tools/Analysis/Output/REPORT.md`, plus a summary here):
    - function count, coverage, unresolved indirect calls
    - x87 FPU usage and any unusual instructions (MMX? `rdtsc`? self-modifying code?)
    - the complete list of runtime APIs and COM methods we must implement
    - estimated Phase 2/3 effort and a go/no-go recommendation
 
-**Done when:** `Analysis/Output/` holds the JSON exports and `REPORT.md`, the open questions above are answered or have a plan, and the Phase 1 checkboxes are ticked.
+**Done when:** `Tools/Analysis/Output/` holds the JSON exports and `REPORT.md`, the open questions above are answered or have a plan, and the Phase 1 checkboxes are ticked.
 
 ### Step 1 results (2026-11-12)
-The run took 30 s with exit code 0. The project is in `Analysis/Ghidra/` (22 MB). Scripts: `Analysis/Ghidra/Scripts/PrintStats.java` and `Analysis/Ghidra/Scripts/PrintGaps.java`.
+The run took 30 s with exit code 0. The project is in `Tools/Analysis/Ghidra/` (22 MB). Scripts: `Tools/Analysis/Ghidra/Scripts/PrintStats.java` and `Tools/Analysis/Ghidra/Scripts/PrintGaps.java`.
 
 | Measure | Value |
 |---|---|
@@ -458,11 +460,11 @@ The run took 30 s with exit code 0. The project is in `Analysis/Ghidra/` (22 MB)
 That work is steps 2–5.
 
 ### Step 2 results: function and vtable export (2026-11-12)
-Scripts: `Analysis/Ghidra/Scripts/ExportFunctions.java` and `Analysis/Ghidra/Scripts/FindVTables.java`. Both ran read-only.
+Scripts: `Tools/Analysis/Ghidra/Scripts/ExportFunctions.java` and `Tools/Analysis/Ghidra/Scripts/FindVTables.java`. Both ran read-only.
 
 **Outputs:**
-- `Analysis/Output/Functions.json`: 5,206 functions, 1.0 MB.
-- `Analysis/Output/VTables.json`: 270 tables of code pointers, 0.5 MB.
+- `Tools/Analysis/Output/Functions.json`: 5,206 functions, 1.0 MB.
+- `Tools/Analysis/Output/VTables.json`: 270 tables of code pointers, 0.5 MB.
 
 **Tables of code pointers found in `.rdata`/`.data`:**
 
@@ -486,8 +488,8 @@ Scripts: `Analysis/Ghidra/Scripts/ExportFunctions.java` and `Analysis/Ghidra/Scr
 
 ### Step 3 results: creating functions at vtable and callback targets (2026-11-13)
 **First change to the Ghidra project.**
-- The project was backed up first with a plain copy to `Analysis/Backup/` (git-ignored). Restore by copying `Gorky17.gpr` + `Gorky17.rep` back.
-- Script: `Analysis/Ghidra/Scripts/CreateFunctions.java`, reading `Analysis/Output/VTableTargets.txt` (770 addresses, made from `VTables.json`).
+- The project was backed up first with a plain copy to `Tools/Analysis/Backup/` (git-ignored). Restore by copying `Gorky17.gpr` + `Gorky17.rep` back.
+- Script: `Tools/Analysis/Ghidra/Scripts/CreateFunctions.java`, reading `Tools/Analysis/Output/VTableTargets.txt` (770 addresses, made from `VTables.json`).
 
 **What the script did:**
 - **Vtable targets:** 770 addresses (768 on a 16-byte boundary) → **769 functions created**, 1 already existed. 16 had to be decoded first. 0 failures.
@@ -517,8 +519,8 @@ Scripts: `Analysis/Ghidra/Scripts/ExportFunctions.java` and `Analysis/Ghidra/Scr
 
 ### Step 4 results: what the remaining orphan code is (2026-11-13)
 Scripts:
-- `Analysis/Ghidra/Scripts/ClassifyOrphans.java` → `Analysis/Output/Orphans.json`: each orphan range classified by how execution reaches it.
-- `Analysis/Ghidra/Scripts/PrintFunctionInfo.java`: a quick lookup of addresses.
+- `Tools/Analysis/Ghidra/Scripts/ClassifyOrphans.java` → `Tools/Analysis/Output/Orphans.json`: each orphan range classified by how execution reaches it.
+- `Tools/Analysis/Ghidra/Scripts/PrintFunctionInfo.java`: a quick lookup of addresses.
 
 Follow-ups were done in Python on the raw exe.
 
@@ -549,8 +551,8 @@ Follow-ups were done in Python on the raw exe.
 
 ### Step 5 results: functions for startup code and exception stubs (2026-11-13)
 **Second change to the Ghidra project.**
-- Backups, in plain copies: `Analysis/Backup/BeforeStep3/` (state after the first import) and `Analysis/Backup/BeforeStep5/` (state after step 3).
-- Targets: `Analysis/Output/Step5Targets.txt`, 2,955 addresses made from the raw exe:
+- Backups, in plain copies: `Tools/Analysis/Backup/BeforeStep3/` (state after the first import) and `Tools/Analysis/Backup/BeforeStep5/` (state after step 3).
+- Targets: `Tools/Analysis/Output/Step5Targets.txt`, 2,955 addresses made from the raw exe:
   - 961 startup-table entries plus 1,621 addresses their stubs `call`/`jmp` to
   - 373 exception handler stubs, from every `push -1; push <stub>` prologue (bytes `6A FF 68 <addr>`)
 - `CreateFunctions.java` was improved:
@@ -580,8 +582,8 @@ Follow-ups were done in Python on the raw exe.
 
 ### Step 6 results: what the 112 KB of undefined bytes is (2026-11-13)
 Read-only. Scripts:
-- `Analysis/Ghidra/Scripts/ExportUndefined.java` → `Analysis/Output/Undefined.json`: every undefined range with the references into it
-- `Analysis/Scripts/ClassifyUndefined.py` → `Analysis/Output/UndefinedClassified.json`: trims `90`/`CC` padding, then classifies the rest by its bytes
+- `Tools/Analysis/Ghidra/Scripts/ExportUndefined.java` → `Tools/Analysis/Output/Undefined.json`: every undefined range with the references into it
+- `Tools/Analysis/Scripts/ClassifyUndefined.py` → `Tools/Analysis/Output/UndefinedClassified.json`: trims `90`/`CC` padding, then classifies the rest by its bytes
 
 Only **8 of 7,376** undefined ranges have any reference into them.
 
@@ -608,12 +610,12 @@ Only **8 of 7,376** undefined ranges have any reference into them.
 **Decision for later:** the recompiler can either skip the dead code or translate it anyway (cheap). The run-time check for unknown jump targets (see the PROJECT plan) catches anything this analysis got wrong.
 
 ### Step 7 results: closing out function discovery (2026-11-13)
-**Third change to the Ghidra project.** Backup first: `Analysis/Backup/BeforeStep7/`.
+**Third change to the Ghidra project.** Backup first: `Tools/Analysis/Backup/BeforeStep7/`.
 
-**The 5 absorbed tail-call targets were split** with the new `Analysis/Ghidra/Scripts/SplitTailCalls.java`: remove the stub's function, create the target first, re-create the stub.
+**The 5 absorbed tail-call targets were split** with the new `Tools/Analysis/Ghidra/Scripts/SplitTailCalls.java`: remove the stub's function, create the target first, re-create the stub.
 - All 5 were startup stubs: `mov ecx, <global object>; jmp <constructor>` or `call <construct>; jmp <register destructor>`.
 - Every stub is now 10 bytes, and the targets are their own functions: 0x418d30, 0x458850, **0x4c91c0 (6,242 B constructor)**, 0x4d0000, 0x4d0050.
-- **Side effect:** removing a function also removed the **thunks** that only `jmp` to it. Two startup-table entries, 0x418d10 and 0x4c91a0, disappeared. They were re-created with `CreateFunctions.java` (`Analysis/Output/Step7Recreate.txt`).
+- **Side effect:** removing a function also removed the **thunks** that only `jmp` to it. Two startup-table entries, 0x418d10 and 0x4c91a0, disappeared. They were re-created with `CreateFunctions.java` (`Tools/Analysis/Output/Step7Recreate.txt`).
 - Final diff vs. step 5: **0 gone, 5 new**. **8,351 functions**, 88.8% of `.text` inside functions.
 - Example of a full chain: startup table 0x51bd88 → thunk 0x4c91a0 (`jmp`) → stub 0x4c91b0 (`mov ecx, 0x6d2070; jmp`) → constructor 0x4c91c0.
 
@@ -627,10 +629,10 @@ Only **8 of 7,376** undefined ranges have any reference into them.
 ---
 
 ### Step 8 results: independent cross-check with iced-x86 (2026-11-13)
-Read-only. Tool: `Analysis/Analyzer/`, a Rust project using `iced-x86` 1.22 and `serde_json` (7 crates downloaded, ~19 MB in `~/.cargo/registry`; build output in `Analysis/Analyzer/target/`, git-ignored). `ExportFunctions.java` now also writes a `noReturn` flag; Ghidra knows 2 no-return functions (`__exit`, `__CxxThrowException@8`).
+Read-only. Tool: `Tools/Analysis/Analyzer/`, a Rust project using `iced-x86` 1.22 and `serde_json` (7 crates downloaded, ~19 MB in `~/.cargo/registry`; build output in `Tools/Analysis/Analyzer/target/`, git-ignored). `ExportFunctions.java` now also writes a `noReturn` flag; Ghidra knows 2 no-return functions (`__exit`, `__CxxThrowException@8`).
 ```bash
-cargo build --release --manifest-path Analysis/Analyzer/Cargo.toml
-Analysis/Analyzer/target/release/analyzer Game/gorky17.exe Analysis/Output/Functions.json Analysis/Output/CrossCheck.json
+cargo build --release --manifest-path Tools/Analysis/Analyzer/Cargo.toml
+Tools/Analysis/Analyzer/target/release/analyzer Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/CrossCheck.json
 ```
 For each function, the analyzer decodes from the entry, follows the code (stopping at `ret`, no-return calls and tail calls into other functions), resolves `switch` jump tables, and compares the bytes it reaches with Ghidra's ranges. The run takes 0.3 s.
 
@@ -661,9 +663,9 @@ For each function, the analyzer decodes from the entry, follows the code (stoppi
 
 ### Step 9 results: C runtime and libraries (2026-11-13)
 Read-only. Tools:
-- `Analysis/Ghidra/Scripts/ExportCallGraph.java` → `Analysis/Output/CallGraph.json`: 21,434 call sites; calls through import thunks are resolved to the import
-- `Analysis/Scripts/FindRuntimeBoundary.py`
-- `Analysis/Scripts/SummarizeRegions.py`
+- `Tools/Analysis/Ghidra/Scripts/ExportCallGraph.java` → `Tools/Analysis/Output/CallGraph.json`: 21,434 call sites; calls through import thunks are resolved to the import
+- `Tools/Analysis/Scripts/FindRuntimeBoundary.py`
+- `Tools/Analysis/Scripts/SummarizeRegions.py`
 
 **How the boundaries were found:** the linker puts libraries after the program's code. Game code calls a library, but the library almost never calls game code. For each possible boundary, count the calls from above it into code below it:
 - **From 0x4f6163 to the end there is exactly 1**: the runtime's startup `entry` calling **FUN_004012a0, the game's `WinMain`**. That's where the C runtime starts.
@@ -710,7 +712,7 @@ So the runtime must implement **136 Windows functions** (80 + 49 + 7) plus the D
 ### Step 10 results: instruction inventory (2026-11-13)
 Read-only. `analyzer inventory` mode (same walk as the cross-check, every reachable instruction counted once):
 ```bash
-Analysis/Analyzer/target/release/analyzer inventory Game/gorky17.exe Analysis/Output/Functions.json Analysis/Output/Instructions.json
+Tools/Analysis/Analyzer/target/release/analyzer inventory Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Instructions.json
 ```
 **289,583 instructions, 128 different mnemonics: the translator's to-do list.** (Updated after step 13: the improved switch resolution reaches 232 more integer instructions than the first count of 289,351; FPU, MMX and prefix counts are unchanged.)
 
@@ -741,7 +743,7 @@ Analysis/Analyzer/target/release/analyzer inventory Game/gorky17.exe Analysis/Ou
 ---
 
 ### Step 11 results: API usage (2026-11-13)
-Read-only. Tool: `Analysis/Scripts/ShowCallArguments.py`. It disassembles the instructions before each call to chosen imports and resolves pushed addresses in the data sections to strings or GUIDs.
+Read-only. Tool: `Tools/Analysis/Scripts/ShowCallArguments.py`. It disassembles the instructions before each call to chosen imports and resolves pushed addresses in the data sections to strings or GUIDs.
 - **Run-time loading:**
   - `winmm.dll!timeGetTime` (game clock)
   - `user32.dll!MessageBoxA` (error boxes, game and C runtime), plus `GetActiveWindow`/`GetLastActivePopup` (C runtime)
@@ -755,7 +757,7 @@ Read-only. Tool: `Analysis/Scripts/ShowCallArguments.py`. It disassembles the in
 - Reading constants as GUIDs gives false positives (code bytes, import-table slots). Restrict to data sections and use known GUIDs.
 
 ### Step 12 results: rendering technology (2026-11-13)
-Read-only. Tool: `Analysis/Scripts/FindKnownGuids.py`. It matches every 16-byte value in the data sections against Ghidra's lists of known Windows GUIDs (`iids.txt`, `guids.txt`) and shows which ones code refers to.
+Read-only. Tool: `Tools/Analysis/Scripts/FindKnownGuids.py`. It matches every 16-byte value in the data sections against Ghidra's lists of known Windows GUIDs (`iids.txt`, `guids.txt`) and shows which ones code refers to.
 - The exe contains Microsoft's **whole DirectX GUID table** (`dxguid.lib`: DirectDraw, Direct3D, Retained Mode, DirectInput, DirectPlay, DirectSound, DirectMusic…). Most of it is **never referenced**. Only the GUIDs that code uses matter:
 
 | GUID | Used at | Meaning |
@@ -770,7 +772,7 @@ Read-only. Tool: `Analysis/Scripts/FindKnownGuids.py`. It matches every 16-byte 
 (`CDirect3DRMLight` "used" at 0x4688c1 is probably a coincidental 4-byte value; Retained Mode isn't used elsewhere.)
 - Game strings: **"Software Renderer"**, "Texture located in %s memory", pixel formats **"rgb565"** (16-bit) and "rgb332" (8-bit), "MMX technology %s", "Select New Direct3D Driver"; registry keys `Software\Metropolis\Gorky17 Demo` and `Software\Metropolis\Odium Demo` (Odium is the game's other title).
 - **Conclusion:** rendering is **DirectDraw + Direct3D 6** (3D with textures, presumably the 3D characters over 2D backgrounds), with a **"Software Renderer" option**. Likely 16-bit color.
-- **Is "Software Renderer" the game's own rasterizer? Most likely not.** Checked with Ghidra's decompiler (`Analysis/Ghidra/Scripts/Decompile.java` → `Analysis/Output/Decompiled/Renderer.c`):
+- **Is "Software Renderer" the game's own rasterizer? Most likely not.** Checked with Ghidra's decompiler (`Tools/Analysis/Ghidra/Scripts/Decompile.java` → `Tools/Analysis/Output/Decompiled/Renderer.c`):
   - **FUN_00406700** builds the device list. It accepts only display modes of **640×480 with >8 and ≤16 bits per pixel** (so the game runs at **640×480, 16-bit color**), skips Direct3D's Ramp device, and flags Direct3D's RGB software device. After the loop it adds one more entry by **copying an existing Direct3D device entry** and renaming it "Software Renderer".
   - **FUN_00438270** (per graphics driver): `DirectDrawCreate`, `QueryInterface(IDirectDraw4)`, `QueryInterface(IDirect3D3)`, `GetCaps`, `EnumDevices` (callback FUN_00438400).
   - **FUN_004378d0** (renderer setup): `QueryInterface(IDirect3D3)`, then **`FindDevice`**. Without hardware support, textures go to system memory (`0x800`) instead of video memory (`0x4000`), which is the "Texture located in %s memory" message. Then `EnumZBufferFormats` (depth buffer).
@@ -783,7 +785,7 @@ Read-only. Tool: `Analysis/Scripts/FindKnownGuids.py`. It matches every 16-byte 
 **Which video player runs:** always the **DirectShow/ASF player**.
 - FUN_0045d620 swaps `.avi` → `.asf` and calls FUN_00436ae0. It shuts Miles down around each video and restarts it at 44.1 kHz, 16-bit, stereo.
 - The AVIFile player (FUN_0045d240) is dead code.
-- Details: see the open questions. Decompiled code is in `Analysis/Output/Decompiled/Video.c` and `VideoPlay.c`.
+- Details: see the open questions. Decompiled code is in `Tools/Analysis/Output/Decompiled/Video.c` and `VideoPlay.c`.
 
 **Switch resolution improved** (analyzer):
 - It now looks back up to 64 instructions.
@@ -803,7 +805,7 @@ Result: **8,334 of 8,351 functions match Ghidra exactly; bytes reached 956,478 o
 
 
 ### Step 14 results: how C++ exceptions are really used (2026-11-13)
-Asked before choosing C or C++ for generated code: are exceptions real control flow, or just "catch and abort"? Script: `Analysis/Scripts/ExceptionUsage.py` (reads the exe's own exception tables: ThrowInfo for each `throw`, FuncInfo → try blocks → handlers for each `catch`); decompiled code in `Analysis/Output/Decompiled/Exceptions.c`.
+Asked before choosing C or C++ for generated code: are exceptions real control flow, or just "catch and abort"? Script: `Tools/Analysis/Scripts/ExceptionUsage.py` (reads the exe's own exception tables: ThrowInfo for each `throw`, FuncInfo → try blocks → handlers for each `catch`); decompiled code in `Tools/Analysis/Output/Decompiled/Exceptions.c`.
 
 - **35 throw sites:** 18 throw `Exception`, 11 throw `MeshTemplate::Exception` (all in the mesh loader FUN_0044d960), 6 are rethrows (`throw;`). No other types.
 - **The game's error function** (FUN_00401ca0 and its twin FUN_00401f20, 8 + 40 calling functions): formats a message, writes it to the log, calls a reporting method on a global object, then **throws `Exception`**. So every "fatal" error is reported, then unwinds.
@@ -839,7 +841,7 @@ Asked before choosing C or C++ for generated code: are exceptions real control f
 
 **Still open (none blocks Phase 2):** the exact DirectDraw/Direct3D 6 methods used (answer by logging in Phase 3). Answered since: 16-bit color, rendering = DirectDraw + Direct3D 6 (implemented on Metal), video = DirectShow/ASF only, every unresolved indirect jump explained (Steps 12–13).
 
-**Rebuild:** `Analysis/Scripts/RebuildAnalysis.sh` rebuilds the Ghidra state; the read-only steps (8–11) are re-run with the commands in their sections.
+**Rebuild:** `Tools/Analysis/Scripts/RebuildAnalysis.sh` rebuilds the Ghidra state; the read-only steps (8–11) are re-run with the commands in their sections.
 
 ---
 
@@ -850,13 +852,13 @@ Asked before choosing C or C++ for generated code: are exceptions real control f
 - Ghidra 12.2 + JDK 25 installed and verified (headless usage prints).
 - Phase 1 step 1 done: 5,206 functions; 72.7% of `.text` lies inside functions; the gaps are mostly methods only reached through pointers (see Step 1 results).
 - Phase 1 step 2 done: `Functions.json` + `VTables.json`. 231 vtables were found, explaining 54% of the orphan code. Callbacks and probably dead code explain more.
-- Phase 1 step 3 done: created functions at 769 vtable targets and 944 callbacks. Now 6,929 functions; **86.5% of `.text` is inside functions** (was 72.7%). Backup in `Analysis/Backup/`.
+- Phase 1 step 3 done: created functions at 769 vtable targets and 944 callbacks. Now 6,929 functions; **86.5% of `.text` is inside functions** (was 72.7%). Backup in `Tools/Analysis/Backup/`.
 - The "146 removed" scare was a counting artifact (imports included in one count). Nothing was lost.
 - Phase 1 step 4 done: 81% of the remaining orphan code explained. It's startup code for **961 startup-table entries** (589+ global C++ objects) and **364 exception handler stubs**. 5.3 KB is still unexplained.
 - Phase 1 step 5 done: functions for startup code and exception stubs. **8,346 functions; 88.8% of `.text` is inside functions; only 4 KB of decoded code is outside a function.**
 - Phase 1 step 6 done: the 112 KB of undefined bytes is 48% padding, 49% dead code (unreachable from any known code) and 3% section tail. **Every byte of `.text` is now accounted for.**
 - Phase 1 step 7 done: absorbed constructors split, the 21 unreferenced tables explained. **Function discovery done: 8,351 functions.**
-- Recipe done (2026-11-13): `Analysis/Scripts/RebuildAnalysis.sh` replays steps 1–7. A test rebuild in a separate folder matched exactly (8,351 functions, 0 differences) in about 1 minute. Java scripts moved to `Analysis/Ghidra/Scripts/`; Python allowed for helpers; checksum moved to `Game/Game.sha256`.
+- Recipe done (2026-11-13): `Tools/Analysis/Scripts/RebuildAnalysis.sh` replays steps 1–7. A test rebuild in a separate folder matched exactly (8,351 functions, 0 differences) in about 1 minute. Java scripts moved to `Tools/Analysis/Ghidra/Scripts/`; Python allowed for helpers; checksum moved to `Game/Game.sha256`.
 - Game setup: placeholders in `Game/` and `Installer/`, plus `Installer/ExtractGame.sh`. Tested: a fresh extraction is identical to our `Game/`.
 - Checkpoint commit `e8ca462` made (2026-11-13).
 - Phase 1 step 8 done: iced cross-check, **99.8% of functions match Ghidra exactly** (see Step 8 results).
@@ -867,10 +869,11 @@ Asked before choosing C or C++ for generated code: are exceptions real control f
 - Phase 1 made fully reproducible and self-checking (`RebuildAnalysis.sh` 29 checks + `RunReports.sh` 39 checks); committed.
 - Step 14 (exception usage) added before coding: exceptions are real control flow (21 of 29 handlers recover and carry on); `RunReports.sh` now has 49 checks.
 - **Generated code is plain C** (2026-11-14), with `setjmp`/`longjmp` for exception continuations; rules for Rust code that may be jumped over are in Design section 15.
-- **Phase 2:** design approved (`Recompiler/Design.md`). **M1 done** (2026-11-14): the recompiler translates simple functions (`mov`, `ret`) to C that clang compiles and a C test runs correctly; `TestRecompiler.sh` 5 checks ok.
+- **Phase 2:** design approved (`Tools/Recompiler/Design.md`). **M1 done** (2026-11-14): the recompiler translates simple functions (`mov`, `ret`) to C that clang compiles and a C test runs correctly; `TestRecompiler.sh` 5 checks ok.
 - **M2 done** (2026-11-14): all integer instructions and flags translate; the whole program (8,351 functions, 28 C files, ~638,000 lines) generates in 0.5 s and compiles in ~3 s with no warnings; it needs only `mem`, `dispatch` and `rt_fatal` from outside. Flag helpers match real x86 under Rosetta; 9 game C library functions match the Mac's. `TestRecompiler.sh` 21 checks ok.
 - **M3 done** (2026-11-14): no control-flow gaps left (switch tables, shared code, extra functions, dispatch table); the whole game links into a test program and passes the switch, shared-code and dispatch tests. `TestRecompiler.sh` 31 checks ok. **Next: M4**, x87 FPU, string instructions, MMX and `cpuid`.
 - **M4 started** (2026-11-14): string instructions done and tested against real x86 under Rosetta and through the game's `memset`/`memcpy`/`memmove`; `TestRecompiler.sh` 39 checks ok. **Next: x87 FPU**, then MMX, `cpuid` and `xorps`.
 - **x87 done** (2026-11-14): all 83 forms the game uses translate and match the real x87 under Rosetta bit for bit (9 planted bugs all caught); 16 instructions left in the whole game; `TestRecompiler.sh` 53 checks ok. **Next: MMX, `cpuid`, `xorps`** (finishes M4).
 - **M4 done** (2026-11-14): **every instruction in the game translates** (8,353 of 8,353 functions); the game's own CPU detection sees a Pentium II with MMX and without SSE; `TestRecompiler.sh` 56 checks ok. **Next: M5**, the exception prototype (`setjmp`/`longjmp`, Design section 9).
 - **M5 done** (2026-11-14): the exception machinery is C (user decision); one real throw/catch path (the resource cache) works end to end through the recompiled C runtime, our `RaiseException`/`RtlUnwind` and a `longjmp` back into the catching function; `RunReports.sh` 54 checks, `TestRecompiler.sh` 64 checks. **Next: M6** (instruction tests; Unicorn only after approval) or M7 (stub runtime, reach `WinMain`).
+- **Folders reorganized** (2026-11-14): `Source/Native/`, `Tools/Analysis/`, `Tools/Recompiler/`; all checks rerun (64 + 29 + 54, outputs identical). **M6 dropped** (user decision: the recompiler is done; no Unicorn). **Next: M7**, a stub runtime in `Source/Runtime/` that starts the native program and reaches `WinMain`. Startup studied (`StartupPath.py`, `RunReports.sh` 59 checks): 50 Windows functions at most before `WinMain`, all KERNEL32 but one; plan proposed, waiting for review.

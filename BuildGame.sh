@@ -4,12 +4,12 @@
 #   2. clang compiles each C file (all CPU cores)           -> <BuildDir>/Objects/*.o
 #      (code_NNN.c: the functions; dispatch.c: guest address -> function, for indirect calls)
 #   3. the objects are combined into one                    -> <BuildDir>/Objects/game.o
-#   4. our own C (Native/src: exceptions...) is compiled    -> <BuildDir>/Objects/native.o
+#   4. our own C (Source/Native/src: exceptions...) is compiled    -> <BuildDir>/Objects/native.o
 # Later steps (Phase 3) link game.o and native.o with the runtime into a runnable app.
 # Nothing in <BuildDir> is ever committed: it is the game's code in another form.
 #
 # Usage (from anywhere): ./BuildGame.sh [BuildDir]      default: Build
-# Needs Analysis/Output/Functions.json and Exceptions.json (Analysis/Scripts/RebuildAnalysis.sh and
+# Needs Tools/Analysis/Output/Functions.json and Exceptions.json (Tools/Analysis/Scripts/RebuildAnalysis.sh and
 # RunReports.sh) and clang.
 set -euo pipefail
 
@@ -17,13 +17,13 @@ root="$(cd "$(dirname "$0")" && pwd)"
 cd "$root"
 build="${1:-Build}"
 EXE=Game/gorky17.exe
-FUNCS=Analysis/Output/Functions.json
-EXCEPTIONS=Analysis/Output/Exceptions.json
-RC=Recompiler/target/release/recompiler
-CC="clang -std=c11 -O2 -Wall -Wextra -Werror -INative/include -I$build/Generated"
+FUNCS=Tools/Analysis/Output/Functions.json
+EXCEPTIONS=Tools/Analysis/Output/Exceptions.json
+RC=Tools/Recompiler/target/release/recompiler
+CC="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include -I$build/Generated"
 
 echo "== Build the recompiler"
-cargo build --release --offline --quiet --manifest-path Recompiler/Cargo.toml
+cargo build --release --offline --quiet --manifest-path Tools/Recompiler/Cargo.toml
 
 echo "== Translate gorky17.exe into C"
 rm -rf "$build/Generated" "$build/Objects"
@@ -45,7 +45,7 @@ echo "game.o: $(nm "$build/Objects/game.o" | grep -c ' T _f_' | tr -d ' ') funct
 
 echo "== Native C (our own code, kept apart from the game's)"
 mkdir -p "$build/Objects/Native"
-for src in Native/src/*.c; do
+for src in Source/Native/src/*.c; do
     $CC -c "$src" -o "$build/Objects/Native/$(basename "$src" .c).o"
 done
 ld -r -o "$build/Objects/native.o" "$build/Objects/Native"/*.o

@@ -6,11 +6,11 @@
 !/Installer/PutGogInstallerHere.txt
 !/Installer/ExtractGame.sh
 
-# Analysis: our scripts (Analysis/Scripts, Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
+# Analysis: our scripts (Tools/Analysis/Scripts, Tools/Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
 # Everything generated from the copyrighted exe (Ghidra project, logs, exports) goes to
-# Analysis/Output and stays local.
-/Analysis/Output/
-/Analysis/Backup/
+# Tools/Analysis/Output and stays local.
+/Tools/Analysis/Output/
+/Tools/Analysis/Backup/
 
 # Generated C and binaries
 /Build/
