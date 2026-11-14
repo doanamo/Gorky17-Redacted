@@ -250,6 +250,15 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 - [ ] **Which exe versions do the prebuilt binaries support?** They match one `gorky17.exe` by checksum (GOG, English). The other-language GOG downloads may have a different exe; each would need its own analysis and build.
 - [ ] **Prebuilt binaries vs. "the game's code in another form":** we never commit generated C for that reason, and a compiled binary is the same thing one step further. Decide before Phase 6 shapes the launcher. The fallback, building on the user's Mac, needs clang there and `Functions.json`, which today comes from Ghidra.
 
+## Known bugs in the original game
+Bugs found in `gorky17.exe` itself, not in our port. **For now the port keeps the original behaviour** (or stops with a clear message where reproducing it makes no sense). They get fixed much later, once the game runs the way we want natively on macOS (Phase 5b). Add every new find here, with where it is and how we found it.
+
+| # | Where | What goes wrong | Found | How the port handles it now |
+|---|---|---|---|---|
+| 1 | `f_0041cc00`, the jump at 0x41cc09 | **Possible freeze during loading.** Before pausing the loading screen, the main thread checks the thread's "busy drawing" byte (0x54c78c), but reads it only once: if it is set, it jumps to itself forever (the compiler turned `while (busy) {}` on a plain variable into an endless loop). The game hangs if it gets there while a loading-screen frame is half drawn: rare, since a frame is short | 2026-11-14, thread study (`ThreadStudy.py`, `Source/Runtime/RESULTS.md`) | Kept: the thread runs like on Windows (decision log), so the freeze stays possible |
+| 2 | 0x43d506 (copied code) | **Wrong routine patched.** The game applies the patcher of the 0x43bd00 routine (`f_0043d880`) to the copy of 0x43be40 and then runs it (`f_0043a550`). Four patches land on opcodes, which would corrupt that copy on Windows. Probably on a path that never runs (unconfirmed) | 2026-11-14, copied-code study (`analyzer code-copies`) | Stops with a fatal message if it ever runs (`rt_copied_code` checks the copy's unpatched bytes) |
+| 3 | `f_00410ef0` | **Thread handle leaked** (minor). The handle `CreateThread` returns is thrown away and never closed: one handle lost per loading screen. Harmless in practice | 2026-11-14, thread study | Kept (our `CreateThread` will hand out handles that cost nothing) |
+
 ---
 
 ## Roadmap checklist
@@ -338,6 +347,7 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
 ### Phase 5b — Modding and new features
 - [ ] Mod support on top of the Rust code
 - [ ] Scaling, widescreen, modern controls, quality-of-life features, gameplay additions
+- [ ] Fix the known bugs of the original game (section "Known bugs in the original game"), each switchable so the original behaviour can still be compared
 
 ### Phase 6 — Release (last step)
 - [ ] **Setup and launcher app with a UI, written in Rust.** It walks the user through:

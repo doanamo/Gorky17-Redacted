@@ -15,7 +15,7 @@ Read `PROJECT.md` first. It is the project's checklist, decision log and condens
 ## Where to save what we learn
 Save anything worth remembering right away, in one of these places:
 - **This file (`CLAUDE.md`)**: rules and how we work. It loads every session, so keep it short.
-- **`PROJECT.md`**: the key facts about the game, the decision log, open questions, the checklist and current status. Keep it short enough to read in one go.
+- **`PROJECT.md`**: the key facts about the game, the decision log, open questions, the checklist and current status. Keep it short enough to read in one go. **Bugs in the original game** go in its "Known bugs in the original game" table as soon as they're found; the port keeps the original behaviour until Phase 5b fixes them.
 - **`RESULTS.md`** next to the tool it belongs to (`Tools/Analysis/`, `Tools/Recompiler/`; a new one when the runtime needs it): the detailed results of each step or milestone, with every documented number. `PROJECT.md` gets only the summary and a pointer.
 - **`PROJECT.md` also:** Its "How to run Ghidra here" section has only the Gorky-specific commands and paths.
 - **`Tools/Analysis/Ghidra/SKILL.md`**: general Ghidra know-how (setup, commands, script conventions, API calls that work, reading results), written to be reusable in other projects. It's a plain project file, not an installed skill or plugin. **Read it before any Ghidra work**, and add to it whenever you learn something general about Ghidra.
