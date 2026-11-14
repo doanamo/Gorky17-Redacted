@@ -9,9 +9,10 @@
 //! Milestone M7: Windows functions are stand-ins, just enough to reach WinMain (kernel32.rs).
 //! A Windows function without a stand-in stops the program with its name.
 //!
-//! Usage: gorky17 [--trace] [--stop-at-winmain] [--saves <folder>] [path/to/gorky17.exe]
+//! Usage: gorky17 [--trace] [--stop-at-winmain] [--deterministic] [--saves <folder>] [path/to/gorky17.exe]
 //!   --trace            print every Windows call with its caller and result
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
+//!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
 //!
@@ -19,6 +20,7 @@
 //! `extern "C-unwind"`, and while they call into C that may longjmp (game code, exceptions)
 //! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
 
+mod clock;
 mod cpu;
 mod files;
 mod free_ranges;
@@ -59,6 +61,7 @@ pub struct State {
     pub k32: kernel32::Kernel32,
     pub files: files::Files,
     pub registry: registry::Registry,
+    pub clock: clock::Clock,
 }
 
 static mut STATE: Option<State> = None;
@@ -105,6 +108,7 @@ fn main() {
             k32: kernel32::Kernel32::new(),
             registry: registry::Registry::new(saves.join("Registry.reg"), files::INSTALL_FOLDER),
             files: files::Files::new(game, saves),
+            clock: clock::Clock::new(flag("--deterministic")),
         });
     }
 
@@ -157,7 +161,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !kernel32::call(c, name) && !registry::call(c, name) {
+    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

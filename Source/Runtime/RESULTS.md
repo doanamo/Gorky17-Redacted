@@ -120,3 +120,19 @@ GOG's installer (`Game/goggame-1207658744.script`) creates both keys and sets `s
 **Checks** (`TestRuntime.sh`): 4 new unit tests (21 in all): new files land in `Saves/` with their folders and are found again in any case and through `C:\GORKY17\…`; an original is copied before it changes, and truncating it doesn't touch it either; deleting an original is refused, folders are created in `Saves/`; FILETIME conversion. Run to `LoadCursorA`: still nothing written.
 
 **Not covered yet:** a writable file mapping (`CreateFileMappingA` with `PAGE_READWRITE`, which the game's mapper 0x44a430 can ask for) is still refused; a deleted original can't disappear (no "deleted" marker in `Saves/`), which only matters for the developer tool.
+
+### The deterministic clock (2026-11-14)
+**The clocks the game reads** (`ImportCallers.py`, Ghidra's `Decompiled/Time.c`; 6 checks in `RunReports.sh`, log `Logs/TimeCallers.txt`): 5 imported time functions, called by 6 game functions and 2 in the C runtime.
+- **The game's clock** is the performance counter: 0x402c70 sets it up (`QueryPerformanceCounter` + `QueryPerformanceFrequency`; only if they fail does it load `timeGetTime` from `winmm.dll`, which is why Step 11 lists `timeGetTime` among the functions looked up at run time), and 0x402c00 reads it as seconds (counter / frequency).
+- `GetSystemTimeAsFileTime`: only the C runtime's `clock()` (0x4f71df stores the start, 0x4f719c returns milliseconds since then).
+- `GetLocalTime`: only time stamps in a debug log (0x437440, next to `OutputDebugStringA`).
+- `Sleep`: the three loading-screen thread functions (thread study above). `GetTickCount` isn't imported (it can be looked up with `GetProcAddress`).
+- The CPU's own time counter (`rdtsc`) is never read: the game has no such instruction (only 3 `cpuid`, `Instructions.json`). So every time the game sees comes through a Windows function, and all of them are now in one Rust module; the generated C is untouched.
+
+**Now:** `Source/Runtime/src/clock.rs` holds all of them (moved out of `kernel32.rs`), plus `GetLocalTime` (the Mac's time zone, from the C library's `localtime_r`) and `Sleep`.
+- **Real** (default): the Mac's clock; the counter counts microseconds since the runtime started.
+- **Deterministic** (`--deterministic`): a virtual clock that starts at **2000-01-01 00:00:00** (UTC, also as local time) and moves only when the game looks: **every reading returns the time and then moves the clock on by 1 ms** (`STEP`); `Sleep(n)` moves it on by n ms without waiting. A loop that waits for time to pass still gets there, and how far time moves depends only on what the game did, never on how fast the Mac is. Consequence: game time per frame depends on how often the game reads the clock in a frame, not on real time, so animation speed in deterministic mode isn't the real one (it doesn't need to be: the mode is for comparing runs).
+
+**Checks** (`TestRuntime.sh`, 23 checks): 3 unit tests (24 in all): virtual time moves only when read or slept and is the same for two clocks; real time moves by itself; calendar dates (1970, a leap day in 2000, end of 2026, days of the week). Two runs to `WinMain` with `--deterministic --trace` print **byte-for-byte the same log**, with the virtual times `GetSystemTimeAsFileTime -> 125911584000000000` (2000-01-01) and `QueryPerformanceCounter -> 1000` (1 ms later); two real runs differ.
+
+**Not covered yet:** scripted input (with the message queue, R1) and frame hashes (with the first picture, R2); the loading-screen thread in deterministic mode (open question); file times of files the game writes in `Saves/` come from the Mac, so a run that saves and then lists its saves sees real times (`FindFirstFileA`).

@@ -50,11 +50,23 @@ expect "HeapReAlloc calls before WinMain"  "$(grep -c '^call KERNEL32.DLL!HeapRe
 # (virtual_memory.rs): both calls return the region's base.
 expect "VirtualAlloc before WinMain"       "$(grep '^call KERNEL32.DLL!VirtualAlloc ' $L | sed 's/.*-> //' | paste -sd, -)" "0x40000000,0x40000000"
 
-echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files)"
+echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files, clock)"
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "21 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "24 passed"
+
+echo "== The deterministic clock (clock.rs): the same times in every run"
+times() { grep -E '^  (QueryPerformanceCounter|GetSystemTimeAsFileTime) -> ' "$1" | paste -sd, -; }
+for n in 1 2; do
+    "$P" --trace --stop-at-winmain --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_$n.txt" 2>&1 || true
+done
+"$P" --trace --stop-at-winmain --saves "$out/Saves" Game/gorky17.exe > "$out/to_winmain_again.txt" 2>&1 || true
+# Before WinMain the C runtime reads the system time once (its clock() start) and a static
+# initializer the counter once: 2000-01-01 00:00:00 as a FILETIME, then 1 ms later (STEP).
+expect "virtual times before WinMain"      "$(times "$out/deterministic_1.txt")" "  GetSystemTimeAsFileTime -> 125911584000000000,  QueryPerformanceCounter -> 1000"
+expect "two deterministic runs: same log"  "$(cmp -s "$out/deterministic_1.txt" "$out/deterministic_2.txt" && echo same || echo differ)" same
+expect "two real runs: different times"    "$([ "$(times "$L")" != "$(times "$out/to_winmain_again.txt")" ] && echo differ || echo same)" differ
 
 echo "== Run on: where the stand-ins end (the first Windows function WinMain needs that isn't there yet)"
 set +e

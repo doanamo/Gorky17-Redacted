@@ -278,33 +278,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 1, n)
         }
 
-        // ---- Time ----
-        "GetSystemTimeAsFileTime" => {
-            // FILETIME: 100-nanosecond intervals since 1601-01-01 (UTC).
-            let since_1970 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-            let ft = since_1970.as_nanos() as u64 / 100 + 116_444_736_000_000_000;
-            let p = arg(c, 0);
-            wr32(p, ft as u32);
-            wr32(p + 4, (ft >> 32) as u32);
-            stdcall_return(c, 1, 0)
-        }
-        "QueryPerformanceFrequency" => {
-            let p = arg(c, 0);
-            wr32(p, 1_000_000); // the counter below counts microseconds
-            wr32(p + 4, 0);
-            stdcall_return(c, 1, 1)
-        }
-        "QueryPerformanceCounter" => {
-            let us = START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64;
-            let p = arg(c, 0);
-            wr32(p, us as u32);
-            wr32(p + 4, (us >> 32) as u32);
-            stdcall_return(c, 1, 1)
-        }
-        "GetTickCount" => {
-            let ms = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32;
-            stdcall_return(c, 0, ms)
-        }
+        // ---- Time: clock.rs ----
 
         // ---- Errors ----
         "SetUnhandledExceptionFilter" => {
@@ -321,9 +295,6 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
     }
     true
 }
-
-/// When the runtime started: the zero of QueryPerformanceCounter and GetTickCount.
-static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 const LCMAP_LOWERCASE: u32 = 0x100;
 const LCMAP_UPPERCASE: u32 = 0x200;

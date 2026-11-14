@@ -39,7 +39,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Video.c" 0x436ae0 0x413380 0x40fa10 \
     -postScript Decompile.java "out=$out/Decompiled/VideoPlay.c" 0x45d620 \
     -postScript Decompile.java "out=$out/Decompiled/Exceptions.c" 0x4028c0 0x401ca0 0x44d960 0x410bb0 0x44be80 0x4012a0 0x479b70 0x44c6c0 0x4ae1e0 \
-    -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240
+    -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240 \
+    -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -164,6 +165,21 @@ expect "writing: game callers"            "$(grep -oE '0x[0-9a-f]+ \(game\)' $L 
 $P/ShowCallArguments.py "$EXE" "$out/CallGraph.json" FindFirstFileA > "$logs/FindFiles.txt"
 expect "saves: newest save by file time"  "$(grep -c '(in 0x00412f70): "SaveGame\\%d.sav"' $logs/FindFiles.txt | tr -d ' ')" 1
 expect "saves: CompareFileTime callers"   "$($P/ImportCallers.py "$out/CallGraph.json" CompareFileTime | grep -oE '0x[0-9a-f]+ \(game\)' | paste -sd, -)" "0x412f70 (game),0x44a130 (game)"
+
+echo "== Phase 3 R0: the clocks the game reads (clock.rs, the deterministic clock)"
+$P/ImportCallers.py "$out/CallGraph.json" GetSystemTime GetLocalTime QueryPerformance TickCount Sleep > "$logs/TimeCallers.txt"
+L=$logs/TimeCallers.txt
+expect "time: Windows functions imported"  "$(num $L 'RESULT imports' 'imports=[0-9]+' | cut -d= -f2)" 5
+expect "time: callers"                     "$(num $L 'RESULT imports' 'game-callers=[0-9]+ library-callers=[0-9]+')" "game-callers=6 library-callers=2"
+T=$out/Decompiled/Time.c
+# 0x402c70 sets up the game's clock: the performance counter, or timeGetTime (winmm.dll) only
+# if the counter is missing; 0x402c00 reads it (seconds = counter / frequency).
+expect "time: timeGetTime only as fallback" "$(grep -c 'LoadLibraryA(s_winmm_dll' "$T" | tr -d ' ')" 1
+expect "time: the game's clock reads the counter" "$(grep -c 'QueryPerformanceCounter(&local_8)' "$T" | tr -d ' ')" 1
+# GetLocalTime: only for time stamps in a debug log (OutputDebugStringA, same function).
+expect "time: GetLocalTime beside OutputDebugStringA" "$(grep -c 'GetLocalTime\|OutputDebugStringA(' "$T" | tr -d ' ')" 3
+# GetSystemTimeAsFileTime: the C runtime's clock() (milliseconds since its start, / 10000).
+expect "time: clock() from the system time" "$(grep -c 'GetSystemTimeAsFileTime(&local_c)' "$T" | tr -d ' ')" 2
 
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"
