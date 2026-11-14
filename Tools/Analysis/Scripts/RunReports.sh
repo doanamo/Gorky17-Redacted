@@ -101,6 +101,17 @@ for g in IDirectDraw4 IDirect3D3 IDirect3DTexture2 IAMMultiMediaStream; do
 done
 expect "\"Software Renderer\" string"   "$(strings -a $EXE | grep -c '^Software Renderer$' | tr -d ' ')" 1
 
+echo "== Step 12 correction: \"Software Renderer\" is the game's own rasterizer (0x43ca40, 0x43e6e0 hand out the span routines)"
+$P/SoftwareRenderer.py "$EXE" "$out/Functions.json" "$out/CallGraph.json" 0x43ca40 0x43e6e0 > "$logs/SoftwareRenderer.txt"
+L=$logs/SoftwareRenderer.txt
+expect "software: entry named \"Software Renderer\"" "$(grep 'RESULT software-entry' $L | cut -d= -f2)" 0x53d538
+expect "software: flag (chosen device is it)" "$(grep 'RESULT software-flag' $L | cut -d= -f2)" 0x54b150
+expect "software: triangle functions"   "$(num $L 'RESULT triangle-functions' 'functions=[0-9]+' | grep -oE '[0-9]+')" 4
+expect "software: ... that read the flag" "$(num $L 'RESULT triangle-functions' 'reading-flag=[0-9]+' | grep -oE '[0-9]+')" 4
+expect "software: ... with a Direct3D draw" "$(num $L 'RESULT triangle-functions' 'direct3d=[0-9]+' | cut -d= -f2)" 3
+expect "software: Direct3D draw calls"  "$(grep -c '^  0x[0-9a-f]*: Draw' $L | tr -d ' ')" 4
+expect "software: vertex format global" "$(grep 'RESULT vertex-format-globals' $L | cut -d= -f2)" 0x51c9d0
+
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"
 expect "AVI player references"         "$(num $logs/Step13AviPlayer.txt '^0x45d240' 'at [0-9]+ place.*of [0-9]+' | grep -oE '[0-9]+' | paste -sd+ - | bc)" 0
