@@ -108,6 +108,11 @@ void rt_entered(Cpu *c, uint32_t function);
 /* Stop with a message: something the original program would crash on, or a recompiler gap. */
 _Noreturn void rt_fatal(Cpu *c, uint32_t addr, const char *what);
 
+/* Guest null pointers crash (Source/Native/src/memory_guard.c): makes guest addresses
+ * 0x0-0xffff inaccessible, like Windows, and reports a touch there (guest address, read or
+ * write, native function) before exiting with code 2. Call once, right after mem is reserved. */
+void rt_guard_low_memory(void);
+
 /* Code the game copies into .data, patches and calls there, as hand-written C
  * (Source/Native/src/copied_code.c): if addr is one of the buffers, runs the routine copied
  * there and returns 1 (stops with rt_fatal if the copy changed outside its patch spots);

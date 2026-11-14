@@ -1,6 +1,6 @@
 # Gorky 17 for macOS
 
-Read `PROJECT.md` first. It is the project's checklist, decision log and condensed memory. The detailed results it refers to are in `Tools/Analysis/RESULTS.md` (Phase 1 steps) and `Tools/Recompiler/RESULTS.md` (Phase 2 milestones); read those when a task needs them. Update its checkboxes, decision log and **Current status** section when work is done.
+Read `PROJECT.md` first. It is the project's checklist, decision log and condensed memory. The detailed results it refers to are in `Tools/Analysis/RESULTS.md` (Phase 1 steps) and `Tools/Recompiler/RESULTS.md` (Phase 2 milestones) and `Source/Runtime/RESULTS.md` (Phase 3 milestones); read those when a task needs them. Update its checkboxes, decision log and **Current status** section when work is done.
 
 - `Game/` and `Installer/` are read-only input. Never modify them, **not even from the running game**: the runtime opens `Game/` files for reading only; everything the game writes (saves, settings, profiles) goes to `Saves/` at the project root (git-ignored). Exceptions: our checksum list `Game/Game.sha256` (git-ignored), the tracked placeholders `Game/PutGameFilesHere.txt` and `Installer/PutGogInstallerHere.txt`, and the tracked extraction script `Installer/ExtractGame.sh`.
 - Ask before installing anything (Homebrew, pip, downloads).

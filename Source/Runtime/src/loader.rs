@@ -3,6 +3,7 @@
 //! point.
 //!
 //! Guest memory layout (all inside the 4 GB block):
+//!   0x00000000-0x00010000  no access, like Windows: a touch stops the program (memory_guard.c)
 //!   0x00200000-0x00300000  the main thread's stack (1 MB, Windows' default), growing down
 //!   0x00400000-            the exe (headers and sections, at its preferred base)
 //!   0x10000000-            heap blocks (HeapAlloc), see kernel32.rs
@@ -30,6 +31,9 @@ pub struct Image {
 
 unsafe extern "C" {
     fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut c_void;
+    /// native.o (memory_guard.c): guest addresses 0x0-0xffff become inaccessible, and a touch
+    /// there is reported with the guest address and the function.
+    fn rt_guard_low_memory();
 }
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
@@ -37,13 +41,17 @@ const MAP_PRIVATE: i32 = 0x0002;
 const MAP_ANON: i32 = 0x1000;
 
 /// Reserves the 4 GB guest memory. macOS only hands out pages when they are first touched.
+/// The lowest 64 KB then become inaccessible, as on Windows, so guest null pointers crash.
 pub fn reserve_memory() {
     let p = unsafe { mmap(std::ptr::null_mut(), 1usize << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) };
     if p as isize == -1 {
         eprintln!("cannot reserve 4 GB of guest memory");
         std::process::exit(3);
     }
-    unsafe { crate::cpu::mem = p as *mut u8 };
+    unsafe {
+        crate::cpu::mem = p as *mut u8;
+        rt_guard_low_memory();
+    }
 }
 
 /// Maps the exe like Windows: headers and every section at image base + its address, then the

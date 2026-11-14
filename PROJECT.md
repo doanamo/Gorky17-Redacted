@@ -32,7 +32,7 @@ Folders use capitalized names. File names use PascalCase (`VerifyGame.sh`, `Prin
 | `Game/` | Extracted game, read-only reference install | Never |
 | `Game/PutGameFilesHere.txt` | Empty placeholder | Yes |
 | `PROJECT.md` | This guide: plan, decisions, open questions, status | Yes |
-| `Tools/Analysis/RESULTS.md`, `Tools/Recompiler/RESULTS.md` | What each analysis step and each recompiler milestone found, in detail | Yes |
+| `Tools/Analysis/RESULTS.md`, `Tools/Recompiler/RESULTS.md`, `Source/Runtime/RESULTS.md` | What each analysis step, recompiler milestone and runtime milestone found, in detail | Yes |
 | `Tools/Analysis/Scripts/` | Python and shell helpers, incl. `RebuildAnalysis.sh` (the recipe) and `VerifyGame.sh` | Yes |
 | `Tools/Analysis/Ghidra/Scripts/` | Ghidra scripts (Java) | Yes |
 | `Tools/Analysis/Ghidra/SKILL.md` | General Ghidra know-how | Yes |
@@ -302,7 +302,7 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
 - [x] Loader: map the exe image into the 4 GB block and resolve imports to our stubs (M7, `loader.rs`)
 - [ ] **R0 Foundations** (no picture yet)
   - [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Tools/Recompiler/Design.md` section 15. The runtime routes `RaiseException`, `RtlUnwind` and `RT_NESTED_HANDLER` to the C in `native.o` (done in M7); COM vtables in guest memory with placeholder addresses
-  - [ ] **Guest null pointers crash:** today the whole 4 GB is readable and writable, so reading address 0 gives zeros where Windows would stop the game. Protect the low addresses (as Windows does below 0x10000) and report the guest address and the function on a fault
+  - [x] **Guest null pointers crash** (2026-11-14): guest addresses 0x0–0xffff are inaccessible, as on Windows; a touch there stops the program with the guest address, read or write, and the function (`Source/Native/src/memory_guard.c`; details in `Source/Runtime/RESULTS.md`)
   - [ ] KERNEL32/ADVAPI32: a real heap (blocks reused), writing files to `Saves/`, the registry stored in a file in `Saves/`
   - [ ] **Thread model** (open question; option: one thread at a time, switching at `Sleep`)
   - [ ] **Deterministic mode:** a virtual clock behind `timeGetTime`, `QueryPerformanceCounter` and `GetLocalTime`, input from a script, a hash of every shown frame in the log. Two runs must print the same log
@@ -391,9 +391,10 @@ Not planned, just kept possible (noted 2026-11-13). Both halves can target WebAs
 *Updated 2026-11-14.*
 - **Done:** Phase 0 (setup), Phase 1 (analysis; verdict: go), Phase 2 (recompiler: M1–M5 and M7; M6 dropped), pointer-only code and copied code, the Step 12 correction.
 - **Where the game is:** 8,439 functions, every instruction translates. `Build/gorky17` is a native Mac program that runs the C runtime's startup and the 961 static initializers, enters `WinMain` and stops at the first Windows function without a stand-in: `USER32.DLL!LoadCursorA`.
-- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 80, `TestRecompiler.sh` 54 (19 more skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 11 (rerun during the plan review).
+- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 80, `TestRecompiler.sh` 54 (19 more skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 16.
 - **Plan reviewed and revised (2026-11-14):** Phase 3 starts with the game's own Software Renderer and has milestones R0–R6; Direct3D 6 on Metal moved to Phase 4b; new open questions (thread, device choice, reference, exe versions, prebuilt binaries). Window and input: `winit`. This file was split (results moved to the two `RESULTS.md` files).
 - **Left open on purpose** (decide when the milestone needs it): the thread model, the crates beside winit, how winit fits the game's message loop.
-- **Next:** R0, starting with the guest null-pointer guard and the thread model.
+- **R0 started:** guest null pointers now crash with a report (guest address, read or write, function); `Source/Runtime/RESULTS.md` holds the runtime's detailed results.
+- **Next:** R0, the thread model (open question: one thread at a time, switching at `Sleep`).
 
 Earlier status lines were a history; that history is in the two `RESULTS.md` files and in git.

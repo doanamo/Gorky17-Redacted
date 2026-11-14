@@ -51,6 +51,24 @@ set -e
 expect "stops with a clear message"        "$code" 2
 expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_]+' "$out/run.txt" | head -1 | sed 's/.*: //')" 'USER32.DLL!LoadCursorA'
 
+echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"
+G="$out/test_memory_guard"
+clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include \
+    Source/Native/tests/test_memory_guard.c Source/Native/src/memory_guard.c -o "$G"
+guard() {  # one access per run: "<exit code>|<output>"
+    local o c
+    set +e; o="$("$G" "$1" 2>&1)"; c=$?; set -e
+    echo "$c|$o"
+}
+expect "null read stops"                   "$(guard null_read | sed -E 's/native pc 0x[0-9a-f]+/native pc …/')" \
+    '2|gorky17: fatal: guest read at guest address 0x00000010 (null pointer) in null_read+0xc (native pc …)'
+expect "write to the last guarded byte stops" "$(guard guard_write | grep -oE '^2\|.*guest write at guest address 0x0000ffff \(null pointer\) in guard_write\+')" \
+    '2|gorky17: fatal: guest write at guest address 0x0000ffff (null pointer) in guard_write+'
+expect "first address past the guard works" "$(guard first_free)" '0|ok 0'
+expect "crash outside guest memory is the system's (SIGSEGV)" "$(guard host_crash | cut -d'|' -f1)" 139
+# The report names the native function with dladdr, which reads the program's export table.
+expect "game functions exported (named in crash reports)" "$(nm -gU "$P" | grep -c ' _f_' | tr -d ' ')" 8439
+
 echo "== The game folder is untouched"
 expect "Game/ unchanged"                   "$(Tools/Analysis/Scripts/VerifyGame.sh 2>&1 | tail -1)" "Game/ is unchanged."
 

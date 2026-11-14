@@ -77,7 +77,8 @@ pub fn check_layout() {
 #[allow(non_upper_case_globals)]
 pub static mut mem: *mut u8 = std::ptr::null_mut();
 
-/// Guest memory access. Every guest address is valid: the whole 4 GB is reserved.
+/// Guest memory access. The whole 4 GB is reserved; only 0x0-0xffff stops the program, like a
+/// null pointer on Windows (memory_guard.c).
 pub fn base() -> *mut u8 {
     unsafe { mem }
 }
