@@ -344,6 +344,7 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
 - [ ] Mechanism to swap a single recompiled function for a Rust function with the same interface, switchable for side-by-side testing against the original
 - [ ] Re-implement step by step, starting where it pays off most (rendering, UI, file formats, game logic, combat); keep the game playable after every step
 - [ ] Name and document functions and classes as they are understood
+- [ ] **End state: pure 64-bit.** Rewritten modules keep their data as normal 64-bit Rust data; at the border with recompiled code they hand out 32-bit guest addresses or handles. Leaf systems first (rendering, sound, file formats), the core game data last. When the last recompiled function is gone, the 4 GB guest block goes too (user goal, 2026-11-14). Check on the way: does the game write raw pointers into save files (old saves must still load)?
 - [ ] Follow the rules for Rust code between generated functions (`Tools/Recompiler/Design.md` section 15): a game exception may `longjmp` over Rust functions, so those hold nothing that needs cleanup, use `extern "C-unwind"`, and never panic across C; functions between a `throw` and its `catch` (Step 14 list) are rewritten with their catcher, or follow the rule
 
 ### Phase 5b — Modding and new features
