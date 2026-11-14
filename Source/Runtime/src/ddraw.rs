@@ -22,6 +22,16 @@
 //! its "Software Renderer" entry; one display mode, 640×480 at 16 bits (RGB 565), which is also
 //! the desktop's mode. The driver can draw in a window (DDCAPS2_CANRENDERWINDOWED): the game
 //! requires that of the device it copies for the Software Renderer.
+//!
+//! **The renderer's setup** (Source/Runtime/RESULTS.md, "The renderer's setup"): `renderer_setup`
+//! (`f_004377b0`) sets the cooperative level, finds the Direct3D device and a 16-bit Z-buffer
+//! format, sets the display mode, creates the surfaces (primary with a back buffer, Z-buffer),
+//! then the Direct3D device and its viewport. Even the Software Renderer does all of this; it
+//! only draws its triangles itself. **Surfaces** are 16-bit pictures in guest memory (the game
+//! locks them and writes pixels); Rust keeps their size and what is attached to them
+//! (`Surface`). The Mac window stays a window (decided): the exclusive level and the display
+//! mode are accepted without changing the Mac's screen. The Direct3D device and viewport only
+//! record what the game sets; nothing draws through them in software mode.
 
 use crate::cpu::{Cpu, arg, fill, rd32, stdcall_return, wr32, write_bytes};
 use crate::heap::Heap;
@@ -46,6 +56,28 @@ const DD_OK: u32 = 0;
 const E_NOINTERFACE: u32 = 0x8000_4002;
 const DDERR_INVALIDOBJECT: u32 = 0x8876_0082;
 const DDERR_INVALIDPARAMS: u32 = 0x8007_0057;
+const DDERR_INVALIDMODE: u32 = 0x8876_0078;
+const DDERR_NOTFOUND: u32 = 0x8876_00ff;
+const DDERR_UNSUPPORTED: u32 = 0x8000_4001;
+
+/// DDSURFACEDESC2 flags: caps, height, width, pitch, back buffer count, pixel format.
+const DDSD_CAPS: u32 = 0x1;
+const DDSD_HEIGHT: u32 = 0x2;
+const DDSD_WIDTH: u32 = 0x4;
+const DDSD_BACKBUFFERCOUNT: u32 = 0x20;
+const DDSD_PIXELFORMAT: u32 = 0x1000;
+/// DDSCAPS: back buffer, complex, flip, front buffer, off-screen, primary, video and system
+/// memory, 3D device, Z-buffer.
+const DDSCAPS_BACKBUFFER: u32 = 0x4;
+const DDSCAPS_COMPLEX: u32 = 0x8;
+const DDSCAPS_FLIP: u32 = 0x10;
+const DDSCAPS_FRONTBUFFER: u32 = 0x20;
+const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
+const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
+/// DDPIXELFORMAT flag: a depth format.
+const DDPF_ZBUFFER: u32 = 0x400;
+/// D3DFINDDEVICERESULT: size, GUID, hardware and software D3DDEVICEDESC.
+const FIND_DEVICE_RESULT_SIZE: u32 = 4 + 16 + 2 * DEVICE_DESC_SIZE;
 
 /// The one display mode: the game accepts only 640×480 at more than 8 and at most 16 bits.
 const MODE_WIDTH: u32 = 640;
@@ -76,6 +108,10 @@ pub enum Interface {
     DirectDraw,
     DirectDraw4,
     Direct3D3,
+    Surface4,
+    Clipper,
+    Device3,
+    Viewport3,
 }
 
 const IDIRECTDRAW_METHODS: [&str; 23] = [
@@ -90,23 +126,57 @@ const IDIRECT3D3_METHODS: [&str; 12] = [
     "QueryInterface", "AddRef", "Release", "EnumDevices", "CreateLight", "CreateMaterial", "CreateViewport", "FindDevice",
     "CreateDevice", "CreateVertexBuffer", "EnumZBufferFormats", "EvictManagedTextures",
 ];
+/// IDirectDrawSurface4: IDirectDrawSurface's 36 methods, then IDirectDrawSurface2's, 3's and 4's.
+const IDIRECTDRAWSURFACE4_METHODS: [&str; 45] = [
+    "QueryInterface", "AddRef", "Release", "AddAttachedSurface", "AddOverlayDirtyRect", "Blt", "BltBatch", "BltFast",
+    "DeleteAttachedSurface", "EnumAttachedSurfaces", "EnumOverlayZOrders", "Flip", "GetAttachedSurface", "GetBltStatus",
+    "GetCaps", "GetClipper", "GetColorKey", "GetDC", "GetFlipStatus", "GetOverlayPosition", "GetPalette", "GetPixelFormat",
+    "GetSurfaceDesc", "Initialize", "IsLost", "Lock", "ReleaseDC", "Restore", "SetClipper", "SetColorKey",
+    "SetOverlayPosition", "SetPalette", "Unlock", "UpdateOverlay", "UpdateOverlayDisplay", "UpdateOverlayZOrder",
+    "GetDDInterface", "PageLock", "PageUnlock", "SetSurfaceDesc", "SetPrivateData", "GetPrivateData", "FreePrivateData",
+    "GetUniquenessValue", "ChangeUniquenessValue",
+];
+const IDIRECTDRAWCLIPPER_METHODS: [&str; 9] = [
+    "QueryInterface", "AddRef", "Release", "GetClipList", "GetHWnd", "Initialize", "IsClipListChanged", "SetClipList", "SetHWnd",
+];
+const IDIRECT3DDEVICE3_METHODS: [&str; 42] = [
+    "QueryInterface", "AddRef", "Release", "GetCaps", "GetStats", "AddViewport", "DeleteViewport", "NextViewport",
+    "EnumTextureFormats", "BeginScene", "EndScene", "GetDirect3D", "SetCurrentViewport", "GetCurrentViewport",
+    "SetRenderTarget", "GetRenderTarget", "Begin", "BeginIndexed", "Vertex", "Index", "End", "GetRenderState",
+    "SetRenderState", "GetLightState", "SetLightState", "SetTransform", "GetTransform", "MultiplyTransform",
+    "DrawPrimitive", "DrawIndexedPrimitive", "SetClipStatus", "GetClipStatus", "DrawPrimitiveStrided",
+    "DrawIndexedPrimitiveStrided", "DrawPrimitiveVB", "DrawIndexedPrimitiveVB", "ComputeSphereVisibility", "GetTexture",
+    "SetTexture", "GetTextureStageState", "SetTextureStageState", "ValidateDevice",
+];
+const IDIRECT3DVIEWPORT3_METHODS: [&str; 21] = [
+    "QueryInterface", "AddRef", "Release", "Initialize", "GetViewport", "SetViewport", "TransformVertices", "LightElements",
+    "SetBackground", "GetBackground", "SetBackgroundDepth", "GetBackgroundDepth", "Clear", "AddLight", "DeleteLight",
+    "NextLight", "GetViewport2", "SetViewport2", "SetBackgroundDepth2", "GetBackgroundDepth2", "Clear2",
+];
 
 impl Interface {
-    const ALL: [Interface; 3] = [Interface::DirectDraw, Interface::DirectDraw4, Interface::Direct3D3];
+    /// The interfaces QueryInterface gives between our DirectDraw objects (on Windows they are
+    /// one object). The others are only made by Create* methods so far.
+    const DIRECTDRAW_FAMILY: [Interface; 3] = [Interface::DirectDraw, Interface::DirectDraw4, Interface::Direct3D3];
 
     pub fn name(self) -> &'static str {
         match self {
             Interface::DirectDraw => "IDirectDraw",
             Interface::DirectDraw4 => "IDirectDraw4",
             Interface::Direct3D3 => "IDirect3D3",
+            Interface::Surface4 => "IDirectDrawSurface4",
+            Interface::Clipper => "IDirectDrawClipper",
+            Interface::Device3 => "IDirect3DDevice3",
+            Interface::Viewport3 => "IDirect3DViewport3",
         }
     }
 
-    fn iid(self) -> Guid {
+    fn iid(self) -> Option<Guid> {
         match self {
-            Interface::DirectDraw => IID_IDIRECTDRAW,
-            Interface::DirectDraw4 => IID_IDIRECTDRAW4,
-            Interface::Direct3D3 => IID_IDIRECT3D3,
+            Interface::DirectDraw => Some(IID_IDIRECTDRAW),
+            Interface::DirectDraw4 => Some(IID_IDIRECTDRAW4),
+            Interface::Direct3D3 => Some(IID_IDIRECT3D3),
+            _ => None,
         }
     }
 
@@ -115,11 +185,15 @@ impl Interface {
             Interface::DirectDraw => IDIRECTDRAW_METHODS.to_vec(),
             Interface::DirectDraw4 => IDIRECTDRAW_METHODS.iter().chain(IDIRECTDRAW4_EXTRA.iter()).copied().collect(),
             Interface::Direct3D3 => IDIRECT3D3_METHODS.to_vec(),
+            Interface::Surface4 => IDIRECTDRAWSURFACE4_METHODS.to_vec(),
+            Interface::Clipper => IDIRECTDRAWCLIPPER_METHODS.to_vec(),
+            Interface::Device3 => IDIRECT3DDEVICE3_METHODS.to_vec(),
+            Interface::Viewport3 => IDIRECT3DVIEWPORT3_METHODS.to_vec(),
         }
     }
 
     fn from_iid(iid: &Guid) -> Option<Interface> {
-        Interface::ALL.into_iter().find(|i| i.iid() == *iid)
+        Interface::DIRECTDRAW_FAMILY.into_iter().find(|i| i.iid() == Some(*iid))
     }
 }
 
@@ -129,11 +203,35 @@ struct Object {
     refs: u32,
 }
 
-/// Everything DirectDraw keeps: vtables, objects, and blocks of guest memory made once.
+/// A surface: a 16-bit picture in guest memory.
+pub struct Surface {
+    /// The surface object's address.
+    pub addr: u32,
+    pub width: u32,
+    pub height: u32,
+    /// Bytes per row.
+    pub pitch: u32,
+    /// The pixels, `pitch * height` bytes in guest memory.
+    pub pixels: u32,
+    /// DDSCAPS (dwCaps) as the game asked, plus what DirectDraw adds (front/back buffer).
+    pub caps: u32,
+    /// The pixel format (DDPIXELFORMAT, 0x20 bytes) as 8 words: RGB 565, or a depth format.
+    pub format: [u32; 8],
+    /// Surfaces attached to this one (a primary's back buffer, a render target's Z-buffer).
+    pub attached: Vec<u32>,
+    pub clipper: u32,
+}
+
+/// Everything DirectDraw keeps: vtables, objects, surfaces, and blocks of guest memory made once.
 #[derive(Default)]
 pub struct DirectDraw {
     vtables: Vec<(Interface, u32)>,
     objects: Vec<Object>,
+    pub surfaces: Vec<Surface>,
+    /// The cooperative level and window last set (SetCooperativeLevel).
+    pub cooperative_level: (u32, u32),
+    /// The viewport the game set (SetViewport2): x, y, width, height.
+    pub viewport: [u32; 4],
     /// Strings and structures handed to the game's callbacks, by name.
     blocks: Vec<(&'static str, u32)>,
 }
@@ -182,6 +280,32 @@ impl DirectDraw {
     fn string(&mut self, heap: &mut Heap, s: &'static str) -> u32 {
         self.block(heap, s, s.len() as u32 + 1, |p| write_bytes(p, s.as_bytes()))
     }
+
+    /// A new surface object with its pixels in guest memory.
+    fn create_surface(&mut self, heap: &mut Heap, width: u32, height: u32, caps: u32, format: [u32; 8]) -> u32 {
+        let addr = self.create(heap, Interface::Surface4);
+        let bits = format[3];
+        let pitch = (width * bits / 8 + 3) & !3;
+        let pixels = heap.alloc(0, pitch * height, true).expect("guest heap full");
+        if crate::state().trace {
+            eprintln!("  surface {addr:#x}: {width}x{height}, {bits} bits, caps {caps:#x}, pixels at {pixels:#x}");
+        }
+        self.surfaces.push(Surface { addr, width, height, pitch, pixels, caps, format, attached: Vec::new(), clipper: 0 });
+        addr
+    }
+
+    pub fn surface(&mut self, addr: u32) -> Option<&mut Surface> {
+        self.surfaces.iter_mut().find(|s| s.addr == addr)
+    }
+}
+
+/// The 16-bit RGB 565 pixel format as DDPIXELFORMAT's 8 words.
+const RGB565: [u32; 8] = [0x20, DDPF_RGB, 0, MODE_BITS, RED_MASK, GREEN_MASK, BLUE_MASK, 0];
+/// The one depth format we offer: 16 bits, no stencil (the game takes the first 16-bit one).
+const DEPTH16: [u32; 8] = [0x20, DDPF_ZBUFFER, 0, 16, 0, 0xffff, 0, 0];
+
+fn read_words<const N: usize>(p: u32) -> [u32; N] {
+    std::array::from_fn(|i| rd32(p + 4 * i as u32))
 }
 
 /// The display mode as a DDSURFACEDESC (`size` 0x6c, IDirectDraw) or DDSURFACEDESC2 (0x7c,
@@ -287,7 +411,8 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             // (this, interface id, out). The DirectDraw objects and Direct3D are one object on
             // Windows, so each gives the others.
             let (iid, out) = (read_guid(arg(c, 1)), arg(c, 2));
-            match Interface::from_iid(&iid) {
+            let family = Interface::DIRECTDRAW_FAMILY.contains(&obj.interface);
+            match Interface::from_iid(&iid).filter(|_| family) {
                 Some(wanted) => {
                     let obj = dd.create(heap, wanted);
                     wr32(out, obj);
@@ -337,7 +462,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             callback(c, cb, &[mode, context]);
             stdcall_return(c, 5, DD_OK);
         }
-        "GetDisplayMode" if interface.starts_with("IDirectDraw") => {
+        "GetDisplayMode" if interface == "IDirectDraw" || interface == "IDirectDraw4" => {
             // (this, desc): the desktop's mode, in the size the game set (0x6c or 0x7c).
             let p = arg(c, 1);
             let size = if p == 0 { 0 } else { rd32(p) };
@@ -361,6 +486,181 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             write_device_desc(hel, true);
             callback(c, cb, &[device, description, name, hal, hel, context]);
             stdcall_return(c, 3, DD_OK);
+        }
+        "SetCooperativeLevel" if interface == "IDirectDraw4" => {
+            // (this, window, level): recorded; the Mac window stays a window (decided).
+            let (window, level) = (arg(c, 1), arg(c, 2));
+            dd.cooperative_level = (level, window);
+            if s.trace {
+                eprintln!("  cooperative level {level:#x} for window {window:#x}");
+            }
+            stdcall_return(c, 3, DD_OK);
+        }
+        "TestCooperativeLevel" if interface == "IDirectDraw4" => {
+            // (this): DD_OK, the game still owns its screen (on Windows another program could
+            // take it and lose the surfaces; here nothing can).
+            stdcall_return(c, 1, DD_OK);
+        }
+        "SetDisplayMode" if interface == "IDirectDraw4" => {
+            // (this, width, height, bits, refresh rate, flags): only the one mode; the Mac's
+            // screen isn't changed.
+            let (w, h, bits) = (arg(c, 1), arg(c, 2), arg(c, 3));
+            let ok = (w, h, bits) == (MODE_WIDTH, MODE_HEIGHT, MODE_BITS);
+            if !ok {
+                eprintln!("gorky17: warning: SetDisplayMode {w}x{h}x{bits}: only {MODE_WIDTH}x{MODE_HEIGHT}x{MODE_BITS} exists");
+            } else if s.trace {
+                eprintln!("  display mode {w}x{h}x{bits}");
+            }
+            stdcall_return(c, 6, if ok { DD_OK } else { DDERR_INVALIDMODE });
+        }
+        "CreateSurface" if interface == "IDirectDraw4" => {
+            // (this, DDSURFACEDESC2, out, outer unknown).
+            let (desc, out) = (arg(c, 1), arg(c, 2));
+            if rd32(desc) != SURFACE_DESC2_SIZE {
+                stdcall_return(c, 4, DDERR_INVALIDPARAMS);
+                return true;
+            }
+            let flags = rd32(desc + 0x04);
+            let caps = if flags & DDSD_CAPS != 0 { rd32(desc + 0x68) } else { 0 };
+            let format = match (flags & DDSD_PIXELFORMAT != 0, caps & DDSCAPS_ZBUFFER != 0) {
+                (true, _) => read_words::<8>(desc + 0x48),
+                (false, true) => DEPTH16, // a Z-buffer without a format: our one depth format
+                (false, false) => RGB565,
+            };
+            let (width, height) = if caps & DDSCAPS_PRIMARYSURFACE != 0 {
+                (MODE_WIDTH, MODE_HEIGHT) // the primary is the screen
+            } else if flags & (DDSD_WIDTH | DDSD_HEIGHT) == DDSD_WIDTH | DDSD_HEIGHT {
+                (rd32(desc + 0x0c), rd32(desc + 0x08))
+            } else {
+                eprintln!("gorky17: warning: CreateSurface without a size (flags {flags:#x}, caps {caps:#x})");
+                stdcall_return(c, 4, DDERR_INVALIDPARAMS);
+                return true;
+            };
+            if format[3] != 16 {
+                eprintln!("gorky17: warning: CreateSurface: {}-bit surfaces not supported yet", format[3]);
+                stdcall_return(c, 4, DDERR_UNSUPPORTED);
+                return true;
+            }
+            // A flipping chain: the primary is the front buffer, with back buffers attached.
+            let chain = caps & (DDSCAPS_FLIP | DDSCAPS_COMPLEX) == DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+            let back_buffers = if chain && flags & DDSD_BACKBUFFERCOUNT != 0 { rd32(desc + 0x14) } else { 0 };
+            let front_caps = if back_buffers > 0 { caps | DDSCAPS_FRONTBUFFER } else { caps };
+            let surface = dd.create_surface(heap, width, height, front_caps, format);
+            let mut last = surface;
+            for _ in 0..back_buffers {
+                let back_caps = (caps & !(DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER)) | DDSCAPS_BACKBUFFER;
+                let back = dd.create_surface(heap, width, height, back_caps, format);
+                dd.surface(last).expect("surface").attached.push(back);
+                last = back;
+            }
+            wr32(out, surface);
+            stdcall_return(c, 4, DD_OK);
+        }
+        "CreateClipper" if interface == "IDirectDraw4" => {
+            // (this, flags, out, outer unknown).
+            let out = arg(c, 2);
+            let clipper = dd.create(heap, Interface::Clipper);
+            wr32(out, clipper);
+            stdcall_return(c, 4, DD_OK);
+        }
+        "SetHWnd" if interface == "IDirectDrawClipper" => {
+            // (this, flags, window): clipping to the window; nothing to do in our one window.
+            stdcall_return(c, 3, DD_OK);
+        }
+        "GetAttachedSurface" if interface == "IDirectDrawSurface4" => {
+            // (this, DDSCAPS2, out): the first attached surface with all the asked caps.
+            let (wanted, out) = (rd32(arg(c, 1)), arg(c, 2));
+            let attached = dd.surface(this).map(|s| s.attached.clone()).unwrap_or_default();
+            let found = attached.into_iter().find(|&a| dd.surface(a).is_some_and(|s| s.caps & wanted == wanted));
+            match found {
+                Some(a) => {
+                    if let Some(o) = dd.object(a) {
+                        o.refs += 1;
+                    }
+                    wr32(out, a);
+                    stdcall_return(c, 3, DD_OK);
+                }
+                None => {
+                    wr32(out, 0);
+                    stdcall_return(c, 3, DDERR_NOTFOUND);
+                }
+            }
+        }
+        "AddAttachedSurface" if interface == "IDirectDrawSurface4" => {
+            // (this, surface): the Z-buffer onto the render target.
+            let other = arg(c, 1);
+            if let Some(o) = dd.object(other) {
+                o.refs += 1;
+            }
+            if let Some(surface) = dd.surface(this) {
+                surface.attached.push(other);
+            }
+            stdcall_return(c, 2, DD_OK);
+        }
+        "SetClipper" if interface == "IDirectDrawSurface4" => {
+            // (this, clipper).
+            let clipper = arg(c, 1);
+            if let Some(surface) = dd.surface(this) {
+                surface.clipper = clipper;
+            }
+            stdcall_return(c, 2, DD_OK);
+        }
+        "FindDevice" if interface == "IDirect3D3" => {
+            // (this, D3DFINDDEVICESEARCH, D3DFINDDEVICERESULT): our one device, the software
+            // "RGB Emulation"; its hardware description is empty, so the game keeps textures in
+            // system memory.
+            let result = arg(c, 2);
+            if rd32(result) != FIND_DEVICE_RESULT_SIZE {
+                stdcall_return(c, 3, DDERR_INVALIDPARAMS);
+                return true;
+            }
+            write_bytes(result + 4, &IID_IDIRECT3DRGBDEVICE);
+            write_device_desc(result + 0x14, false);
+            write_device_desc(result + 0x14 + DEVICE_DESC_SIZE, true);
+            stdcall_return(c, 3, DD_OK);
+        }
+        "EnumZBufferFormats" if interface == "IDirect3D3" => {
+            // (this, device GUID, callback, context): one format, 16-bit depth.
+            let (cb, context) = (arg(c, 2), arg(c, 3));
+            let format = dd.block(heap, "Z-buffer format", 0x20, |_| {});
+            for (i, w) in DEPTH16.iter().enumerate() {
+                wr32(format + 4 * i as u32, *w); // fresh for every call
+            }
+            callback(c, cb, &[format, context]);
+            stdcall_return(c, 4, DD_OK);
+        }
+        "CreateDevice" if interface == "IDirect3D3" => {
+            // (this, device GUID, render target, out, outer unknown).
+            let (device, target, out) = (read_guid(arg(c, 1)), arg(c, 2), arg(c, 3));
+            if device != IID_IDIRECT3DRGBDEVICE || dd.surface(target).is_none() {
+                eprintln!("gorky17: warning: CreateDevice {} on {target:#x}: not our device or surface", guid_text(&device));
+                stdcall_return(c, 5, DDERR_INVALIDPARAMS);
+                return true;
+            }
+            let obj = dd.create(heap, Interface::Device3);
+            wr32(out, obj);
+            stdcall_return(c, 5, DD_OK);
+        }
+        "CreateViewport" if interface == "IDirect3D3" => {
+            // (this, out, outer unknown).
+            let out = arg(c, 1);
+            let obj = dd.create(heap, Interface::Viewport3);
+            wr32(out, obj);
+            stdcall_return(c, 3, DD_OK);
+        }
+        "AddViewport" | "SetCurrentViewport" if interface == "IDirect3DDevice3" => {
+            // (this, viewport): one viewport, always current.
+            stdcall_return(c, 2, DD_OK);
+        }
+        "SetViewport2" if interface == "IDirect3DViewport3" => {
+            // (this, D3DVIEWPORT2: size, x, y, width, height, clip volume...): recorded.
+            let p = arg(c, 1);
+            dd.viewport = [rd32(p + 4), rd32(p + 8), rd32(p + 12), rd32(p + 16)];
+            if s.trace {
+                let [x, y, w, h] = dd.viewport;
+                eprintln!("  viewport {x},{y} {w}x{h}");
+            }
+            stdcall_return(c, 2, DD_OK);
         }
         // Not yet: rt_dispatch_external stops with "not implemented yet: DDRAW.DLL!I…::Method".
         _ => return false,
@@ -386,5 +686,31 @@ mod tests {
         let dd4 = Interface::DirectDraw4.methods();
         assert_eq!((dd4.len(), dd4[0x2c / 4], dd4[0x20 / 4], dd4[0x30 / 4]), (28, "GetCaps", "EnumDisplayModes", "GetDisplayMode"));
         assert_eq!(Interface::Direct3D3.methods()[0xc / 4], "EnumDevices");
+        // The renderer's setup (RendererSetup.c): SetCooperativeLevel 0x50, SetDisplayMode 0x54,
+        // CreateSurface 0x18, CreateClipper 0x10 on IDirectDraw4; FindDevice 0x1c, CreateViewport
+        // 0x18, CreateDevice 0x20, EnumZBufferFormats 0x28 on IDirect3D3; AddAttachedSurface 0xc,
+        // GetAttachedSurface 0x30, SetClipper 0x70 on surfaces; SetHWnd 0x20 on clippers;
+        // AddViewport 0x14, SetCurrentViewport 0x30 on the device; SetViewport2 0x44 on viewports.
+        // And the draw calls the Direct3D path makes (DrawPrimitive 0x70, DrawIndexedPrimitive 0x74).
+        let slot = |i: Interface, offset: usize| i.methods()[offset / 4];
+        assert_eq!(
+            [slot(Interface::DirectDraw4, 0x50), slot(Interface::DirectDraw4, 0x54), slot(Interface::DirectDraw4, 0x18), slot(Interface::DirectDraw4, 0x10)],
+            ["SetCooperativeLevel", "SetDisplayMode", "CreateSurface", "CreateClipper"]
+        );
+        assert_eq!(
+            [slot(Interface::Direct3D3, 0x1c), slot(Interface::Direct3D3, 0x18), slot(Interface::Direct3D3, 0x20), slot(Interface::Direct3D3, 0x28)],
+            ["FindDevice", "CreateViewport", "CreateDevice", "EnumZBufferFormats"]
+        );
+        assert_eq!(
+            [slot(Interface::Surface4, 0xc), slot(Interface::Surface4, 0x30), slot(Interface::Surface4, 0x70), slot(Interface::Surface4, 0x64), slot(Interface::Surface4, 0x2c)],
+            ["AddAttachedSurface", "GetAttachedSurface", "SetClipper", "Lock", "Flip"]
+        );
+        assert_eq!(slot(Interface::Clipper, 0x20), "SetHWnd");
+        assert_eq!(
+            [slot(Interface::Device3, 0x14), slot(Interface::Device3, 0x30), slot(Interface::Device3, 0x70), slot(Interface::Device3, 0x74)],
+            ["AddViewport", "SetCurrentViewport", "DrawPrimitive", "DrawIndexedPrimitive"]
+        );
+        assert_eq!(slot(Interface::Viewport3, 0x44), "SetViewport2");
+        assert_eq!(FIND_DEVICE_RESULT_SIZE, 0x20c); // the size the game sets
     }
 }

@@ -95,8 +95,9 @@ expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetM
 # DirectDraw (ddraw.rs): one driver, one Direct3D device ("RGB Emulation"), one mode; every
 # method call is a "call DDRAW.DLL!Interface::Method" line.
 expect "DirectDraw functions and methods used" "$(grep -oE '^call DDRAW\.DLL![A-Za-z0-9:]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" \
-    "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::EnumDevices,IDirect3D3::Release,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release"
-expect "enumeration callbacks (driver, device, mode)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' $R | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650"
+    "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::CreateDevice,IDirect3D3::CreateViewport,IDirect3D3::EnumDevices,IDirect3D3::EnumZBufferFormats,IDirect3D3::FindDevice,IDirect3D3::Release,IDirect3DDevice3::AddViewport,IDirect3DDevice3::SetCurrentViewport,IDirect3DViewport3::SetViewport2,IDirectDraw4::CreateSurface,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw4::SetCooperativeLevel,IDirectDraw4::SetDisplayMode,IDirectDraw4::TestCooperativeLevel,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release,IDirectDrawSurface4::AddAttachedSurface,IDirectDrawSurface4::AddRef,IDirectDrawSurface4::GetAttachedSurface"
+# Callbacks: driver, device, mode (enumeration), then the renderer's Z-buffer format (0x437a20).
+expect "enumeration callbacks (driver, device, mode, Z-buffer)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' $R | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650,0x437a20"
 # The driver dialog (dialog.rs): the game lists one entry, the runtime chooses it, OK.
 expect "dialog: the game's list"           "$(grep -oE '^  list 1000: item .*' $R | paste -sd, -)" '  list 1000: item "Software Renderer"'
 expect "dialog: chosen automatically"      "$(grep '^gorky17: dialog ' $R)" 'gorky17: dialog 0x65: chose "Software Renderer" (item 0 of 1)'
@@ -117,7 +118,17 @@ expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z
 # screen's size: the 640x480 it already has), then its renderer's DirectDraw setup.
 expect "COM started"                       "$(grep -c '^call OLE32.DLL!CoInitialize from 0x40fbb1 -> 0x0$' $R | tr -d ' ')" 1
 expect "full screen: style, size"          "$(grep -c '^call USER32.DLL!SetWindowLongA from 0x4058df -> 0x80000000$' $R | tr -d ' '),$(grep -c '^call USER32.DLL!SetWindowPos from 0x405900 -> 0x1$' $R | tr -d ' ')" "1,1"
-expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@:]+' $R | head -1 | sed 's/.*: //')" 'DDRAW.DLL!IDirectDraw4::SetCooperativeLevel'
+# The renderer's setup (renderer_setup, f_004377b0; ddraw.rs) takes the full-screen branch:
+# exclusive full-screen level 0x813, the one display mode, a primary surface with a back buffer
+# (front 0x2238, back 0x201c: flip chain, 3D device), a 16-bit Z-buffer in system memory
+# (0x20800), the Direct3D device and a 640x480 viewport. Every setup call succeeds.
+expect "renderer: cooperative level, mode, viewport" "$(grep -E '^  (cooperative level|display mode|viewport) ' $R | sed -E 's/^  //; s/ for window 0x[0-9a-f]+//' | paste -sd, -)" "cooperative level 0x813,display mode 640x480x16,viewport 0,0 640x480"
+expect "renderer: surfaces"                "$(grep -E '^  surface 0x[0-9a-f]+: ' $R | sed -E 's/^  surface 0x[0-9a-f]+: //; s/, pixels at 0x[0-9a-f]+//' | paste -sd';' -)" "640x480, 16 bits, caps 0x2238;640x480, 16 bits, caps 0x201c;640x480, 16 bits, caps 0x20800"
+# (DirectDraw calls that return a result code: AddRef returns a count, SetRect TRUE.)
+expect "renderer: every setup call succeeds" "$(sed -n '/from 0x437845/,/from 0x437f2d/p' $R | grep -E '^call DDRAW' | grep -v '::AddRef ' | grep -vc ' -> 0x0$' | tr -d ' ')" 0
+# The first frame: the game checks it still owns the screen, then clears through Direct3D's
+# viewport (Clear2), the next stand-in.
+expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@:]+' $R | head -1 | sed 's/.*: //')" 'DDRAW.DLL!IDirect3DViewport3::Clear2'
 for n in 1 2; do
     "$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_$n.txt" 2>&1 || true
 done

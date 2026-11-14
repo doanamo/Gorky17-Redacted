@@ -221,6 +221,14 @@ Where the run stops (`IDirectDraw4::SetCooperativeLevel`) is the second step of 
   6. `renderer_create_viewport` (`f_00437eb0`): **`IDirect3D3::CreateViewport`**, **`IDirect3DDevice3::AddViewport`**, **`IDirect3DViewport3::SetViewport2`**, **`IDirect3DDevice3::SetCurrentViewport`**.
 - **So R2's next stand-ins:** 4 new interfaces (`IDirectDrawSurface4`, `IDirectDrawClipper`, `IDirect3DDevice3`, `IDirect3DViewport3`) and 14 methods for the setup, before the game draws anything. The run should take the full-screen branch (the saved `rmode` has full screen on); the trace will confirm it. The Mac window stays a window (decided): `SetDisplayMode` and the exclusive level are accepted without changing the Mac's screen.
 
+### Answering the renderer's setup (2026-11-14)
+`ddraw.rs` now answers the whole setup studied above; the game's first frame begins. 4 new interfaces (`IDirectDrawSurface4` 45 methods, `IDirectDrawClipper` 9, `IDirect3DDevice3` 42, `IDirect3DViewport3` 21; vtable slots checked against the offsets the game calls, unit test `interfaces_and_guids`) and 16 new methods.
+- **What the run does** (`TestRuntime.sh`, 3 new checks, 44 in all): the **full-screen branch**: cooperative level **0x813**, display mode **640×480×16**, a primary surface with one back buffer, a 16-bit Z-buffer, the Direct3D device, a **640×480 viewport**. Every DirectDraw call of the setup returns `DD_OK`.
+- **Surfaces** are 16-bit pictures in guest memory (`pitch × height` bytes from the guest heap, 614,400 for 640×480); Rust keeps their size, caps, pixel format and what's attached (`Surface`). The three made: the primary (caps 0x2238: front buffer, flip chain, 3D device), its back buffer (0x201c), the Z-buffer (0x20800: Z-buffer in system memory, because the software device has an empty hardware description, so the game asks for system memory).
+- **Accepted without effect** (the Mac window stays a window, decided): the exclusive level, `SetDisplayMode` (any mode but 640×480×16 is refused), the clipper's window. **Recorded only:** the viewport. `FindDevice` answers with our one device ("RGB Emulation", empty hardware description); `EnumZBufferFormats` offers one 16-bit depth format; `CreateDevice` accepts only that device on one of our surfaces.
+- `TestCooperativeLevel` (the game asks whether it still owns the screen, at the start of each frame) always answers `DD_OK`.
+- **Where the run stops:** `IDirect3DViewport3::Clear2`, the first frame clearing the back buffer and the Z-buffer through Direct3D's viewport.
+
 ### The game's videos (2026-11-14)
 The main menu plays a video in the background (user), so the videos can't be skipped. What they are (`Tools/Analysis/Scripts/AsfInfo.py`, reading only the ASF headers; 5 checks in `RunReports.sh`, log `Logs/Videos.txt`):
 - **15 files** in `Game/avi/`. **14: MS-MPEG-4 v3 video (`MP43`) with WMA v1 sound; 1 (`incubus.asf`): MS-MPEG-4 v1 video (`MPG4`) with MP3 sound.** All sound is 44.1 kHz stereo.
