@@ -1,4 +1,4 @@
-# Recompiler design (Phase 2) — proposal for review
+# Recompiler design (Phase 2)
 
 *Status: **approved 2026-11-13**. Revised 2026-11-14: the generated code is **plain C**; exceptions use `setjmp`/`longjmp` (section 9). Nothing is implemented yet.*
 
@@ -144,10 +144,11 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 ## 10. Threads
 - The game calls `CreateThread` (purpose not known yet). Each guest thread becomes a real host thread with its own `Cpu`, guest stack and `fs:[0]` block. The memory is shared, as on Windows.
 - The game imports **no synchronization functions** at all: no critical sections, mutexes, events, semaphores, `WaitForSingleObject`, `Interlocked…` or thread-local storage. The only thread functions are `CreateThread` and `ExitThread` (checked 2026-11-13). So the threads coordinate through plain shared variables and `Sleep`. We keep real threads unless that causes trouble; logging will show what the thread does.
+- **Update 2026-11-14 (plan review):** one thread, created by `f_00410ef0`, body `f_00410f50`, probably a loading-screen animation. Recommended instead of freely running threads: only one runs at a time, switching at `Sleep` (PROJECT.md, open questions). Not decided yet.
 
 ## 11. Testing
 0. **Reference without downloads: Rosetta.** Apple's x86 translator is installed on this Mac. A test compiled for x86_64 runs the *real* instructions with inline assembly and compares them with our C helpers (`Source/Native/tests/test_flags.c`: 51 instruction/size combinations, about 20,700 cases each, all ok). It works for every integer instruction that exists in 64-bit mode; Unicorn may only be needed for x87 details and 32-bit-only instructions.
-1. **Per-instruction tests (decided: Unicorn):** run the generated code for an instruction against a **reference x86 emulator** with random inputs, and compare registers, flags and memory. Proposal: **Unicorn** (QEMU's CPU emulator, as a Rust crate). It needs a download, so ask before installing. Alternative: hand-written expected values (slower to write, less thorough).
+1. **Per-instruction tests against Unicorn: dropped 2026-11-14** (M6; PROJECT.md decision log). The proposal was: run the generated code for an instruction against a **reference x86 emulator** with random inputs, and compare registers, flags and memory. Proposal: **Unicorn** (QEMU's CPU emulator, as a Rust crate). It needs a download, so ask before installing. Alternative: hand-written expected values (slower to write, less thorough).
 2. **Function tests:** translated C runtime functions (`strlen`, `sprintf`, `qsort`, `__ftol`, libjpeg's decoder…) give the known results. Since M2: 9 functions compared with the Mac's C library on 20,000 random inputs each (`Source/Native/tests/test_library_functions.c`).
 3. **Whole program:** everything compiles and links with a stub runtime, and the game reaches `WinMain`.
 4. **Known answers** (since Rosetta is gone): instructions added later (MMX for the cross-fade, `fldl2e`) are checked against results worked out by hand from Intel's manual (`Source/Native/tests/known_answer_cases.h`, `test_known_answers.c`), with planted bugs that must be caught.
@@ -177,7 +178,7 @@ Phase 3 (the real runtime) then makes `WinMain` run further, one Windows functio
 ## 14. Decisions (2026-11-13)
 1. Generated language: **plain C** (user's decision, 2026-11-14; first C++ in C style was chosen, then dropped). The code is generated, not meant to be read, and the only C++ feature it would use is exceptions, which `setjmp`/`longjmp` replace. A smaller toolchain: no C++ compiler mode or C++ runtime library. C++ classes for the game's vtables were rejected too. (Rust was considered: it would make the Phase 5 rewrite more direct, but has no `goto`.)
 2. x87 precision: **64-bit `double`** (approved).
-3. Per-instruction tests against **Unicorn** (approved; ask before the download).
+3. ~~Per-instruction tests against **Unicorn**~~ (approved 2026-11-13, dropped 2026-11-14 with M6).
 4. Exceptions: the translated MSVC runtime does the work; **`setjmp`/`longjmp`** carry continuations into older functions, in the 25 functions with try blocks only (section 9). C++ exceptions stay as the fallback.
 5. Folder: `Tools/Recompiler/` for the recompiler (Rust) and this design; generated code in `Build/Generated/` (approved).
 

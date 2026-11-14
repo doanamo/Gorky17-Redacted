@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the read-only reports of Phase 1 steps 8-14 on the finished Ghidra project and checks
-# every number PROJECT.md documents: "ok" or "DIFF" lines; exit code 1 if anything differs.
+# every number Tools/Analysis/RESULTS.md and PROJECT.md document: "ok" or "DIFF" lines; exit code 1 if anything differs.
 # Run RebuildAnalysis.sh first (it creates the project and Functions.json / VTables.json /
 # Undefined.json in the output dir).
 #
