@@ -7,7 +7,7 @@
 //! patches (copied_code.c).
 //!
 //! Windows functions are stand-ins (kernel32.rs, files.rs, registry.rs, clock.rs, user32.rs,
-//! dialog.rs, ddraw.rs, miles.rs; DirectDraw's COM objects too);
+//! dialog.rs, ddraw.rs, miles.rs, ole32.rs; DirectDraw's COM objects too);
 //! a Windows function without a stand-in stops the program with its name.
 //!
 //! Two threads (window.rs): the main thread runs winit's event loop and the Mac window; the
@@ -34,6 +34,7 @@ mod heap;
 mod kernel32;
 mod loader;
 mod miles;
+mod ole32;
 mod registry;
 mod user32;
 mod virtual_memory;
@@ -91,6 +92,7 @@ pub struct State {
     pub clock: clock::Clock,
     pub user32: user32::User32,
     pub ddraw: ddraw::DirectDraw,
+    pub ole32: ole32::Ole32,
 }
 
 static mut STATE: Option<State> = None;
@@ -146,6 +148,7 @@ fn game() {
             clock: clock::Clock::new(flag("--deterministic")),
             user32: user32::User32::default(),
             ddraw: ddraw::DirectDraw::default(),
+            ole32: ole32::Ole32::default(),
         });
     }
 
@@ -198,7 +201,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) {
+    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

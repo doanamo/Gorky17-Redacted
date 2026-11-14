@@ -43,6 +43,15 @@ const WM_SHOWWINDOW: u32 = 0x0018;
 const WM_ACTIVATEAPP: u32 = 0x001c;
 const WM_NCCREATE: u32 = 0x0081;
 const PM_REMOVE: u32 = 1;
+/// GetWindowLongA/SetWindowLongA indexes.
+const GWL_WNDPROC: i32 = -4;
+const GWL_HINSTANCE: i32 = -6;
+const GWL_STYLE: i32 = -16;
+const GWL_EXSTYLE: i32 = -20;
+const GWL_USERDATA: i32 = -21;
+/// The exe's instance handle (its load address).
+const INSTANCE: u32 = 0x0040_0000;
+const SWP_NOSIZE: u32 = 0x1;
 
 struct Class {
     name: String,
@@ -53,6 +62,9 @@ struct Win {
     window_proc: u32,
     width: u32,
     height: u32,
+    style: u32,
+    ex_style: u32,
+    user_data: u32,
 }
 
 #[derive(Default)]
@@ -71,6 +83,11 @@ impl User32 {
     fn window(&self, handle: u32) -> Option<&Win> {
         let i = handle.checked_sub(WINDOW_HANDLES)? / 4;
         self.windows.get(i as usize)?.as_ref()
+    }
+
+    fn window_mut(&mut self, handle: u32) -> Option<&mut Win> {
+        let i = handle.checked_sub(WINDOW_HANDLES)? / 4;
+        self.windows.get_mut(i as usize)?.as_mut()
     }
 
     /// The window that gets user events: the first one.
@@ -192,7 +209,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             }
             eprintln!("gorky17: window \"{title}\": {width}x{height}");
             drop((title, class_name, answer));
-            u.windows.push(Some(Win { window_proc, width, height }));
+            u.windows.push(Some(Win { window_proc, width, height, style: arg(c, 3), ex_style: arg(c, 0), user_data: 0 }));
             let hwnd = WINDOW_HANDLES + 4 * (u.windows.len() as u32 - 1);
             // WM_CREATE with a CREATESTRUCTA (48 bytes, on the game's stack): the arguments in
             // reverse order. -1 from the window procedure means "don't create".
@@ -318,6 +335,65 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 None => 0,
             };
             stdcall_return(c, 2, result);
+        }
+        "GetWindowLongA" | "SetWindowLongA" => {
+            // (window, index[, value]): the window's style, extended style, window procedure,
+            // user data; Set returns the old value.
+            let set = function == "SetWindowLongA";
+            let (hwnd, index, value) = (arg(c, 0), arg(c, 1) as i32, if set { arg(c, 2) } else { 0 });
+            let n = if set { 3 } else { 2 };
+            let Some(w) = u.window_mut(hwnd) else {
+                stdcall_return(c, n, 0);
+                return true;
+            };
+            let field = match index {
+                GWL_WNDPROC => &mut w.window_proc,
+                GWL_STYLE => &mut w.style,
+                GWL_EXSTYLE => &mut w.ex_style,
+                GWL_USERDATA => &mut w.user_data,
+                GWL_HINSTANCE if !set => {
+                    stdcall_return(c, n, INSTANCE);
+                    return true;
+                }
+                _ => {
+                    eprintln!("gorky17: warning: {function}: index {index} not known yet");
+                    stdcall_return(c, n, 0);
+                    return true;
+                }
+            };
+            let old = *field;
+            if set {
+                *field = value;
+                if crate::state().trace && index == GWL_STYLE {
+                    eprintln!("  window style {old:#x} -> {value:#x}");
+                }
+            }
+            stdcall_return(c, n, old);
+        }
+        "SetWindowPos" => {
+            // (window, insert after, x, y, width, height, flags). The Mac window keeps its
+            // place; a new size is kept and sent as WM_SIZE (Windows' DefWindowProc does that).
+            // The screen is 640x480, so full screen (style WS_POPUP, the screen's size) is the
+            // same size as the window; real full screen on the Mac comes with the picture.
+            let (hwnd, width, height, flags) = (arg(c, 0), arg(c, 4), arg(c, 5), arg(c, 6));
+            let Some(w) = u.window_mut(hwnd) else {
+                stdcall_return(c, 7, 0);
+                return true;
+            };
+            let resized = flags & SWP_NOSIZE == 0 && (width, height) != (w.width, w.height);
+            if resized {
+                eprintln!("gorky17: warning: SetWindowPos: {width}x{height}; the Mac window stays {}x{} for now", w.width, w.height);
+                (w.width, w.height) = (width, height);
+            }
+            let (window_proc, size) = (w.window_proc, w.height << 16 | w.width);
+            if resized {
+                call_window_proc(c, window_proc, hwnd, WM_SIZE, 0, size);
+            }
+            stdcall_return(c, 7, 1);
+        }
+        "InvalidateRect" => {
+            // (window, rectangle, erase): would lead to WM_PAINT; the game draws with DirectDraw.
+            stdcall_return(c, 3, 1);
         }
         "DestroyWindow" => {
             let hwnd = arg(c, 0);

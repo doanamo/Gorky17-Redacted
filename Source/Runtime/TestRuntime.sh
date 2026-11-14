@@ -80,7 +80,10 @@ expect "stops with a clear message"        "$code" 2
 expect "window opened"                     "$(grep '^gorky17: window ' $R)" 'gorky17: window "Gorky17": 640x480'
 # Messages Windows sends to the window procedure (0x403da0) while creating and showing it:
 # WM_CREATE (1), WM_SHOWWINDOW (0x18), WM_SIZE (5) with 640x480.
-expect "messages sent to the window procedure" "$(grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' $R | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -)" "0x1 0x0,0x18 0x1,0x5 0x0"
+messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' "$1" | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -; }
+# (Then focus messages, which depend on whether the Mac window gets the focus: checked below
+# in deterministic mode, where they don't.)
+expect "messages sent to the window procedure" "$(messages $R | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
 expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
 # DirectDraw (ddraw.rs): one driver, one Direct3D device ("RGB Emulation"), one mode; every
 # method call is a "call DDRAW.DLL!Interface::Method" line.
@@ -103,10 +106,17 @@ expect "rmode saved by the game"           "$(rmode "$out/Saves/Registry.reg")" 
 expect "sound: Miles not available"        "$(grep -c '^gorky17: sound: Miles Sound System not available yet (R4)' $R | tr -d ' ')" 1
 expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' $R | sed 's/^call //' | sort -u | paste -sd, -)" 'MSS32.DLL!_AIL_quick_startup@20'
 # Next: COM, for DirectShow (the game's videos).
-expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@]+' $R | head -1 | sed 's/.*: //')" 'OLE32.DLL!CoInitialize'
+# COM starts (ole32.rs). The game applies the chosen device: full screen (style WS_POPUP, the
+# screen's size: the 640x480 it already has), then its renderer's DirectDraw setup.
+expect "COM started"                       "$(grep -c '^call OLE32.DLL!CoInitialize from 0x40fbb1 -> 0x0$' $R | tr -d ' ')" 1
+expect "full screen: style, size"          "$(grep -c '^call USER32.DLL!SetWindowLongA from 0x4058df -> 0x80000000$' $R | tr -d ' '),$(grep -c '^call USER32.DLL!SetWindowPos from 0x405900 -> 0x1$' $R | tr -d ' ')" "1,1"
+expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@:]+' $R | head -1 | sed 's/.*: //')" 'DDRAW.DLL!IDirectDraw4::SetCooperativeLevel'
 for n in 1 2; do
     "$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_$n.txt" 2>&1 || true
 done
+# The game's message loop (0x403d00) runs: in deterministic mode the window is activated once
+# when shown, and the loop dispatches WM_ACTIVATEAPP and WM_ACTIVATE (both "active").
+expect "message loop: activation dispatched" "$(messages "$out/deterministic_run_1.txt" | cut -d, -f4-)" "0x1c 0x1,0x6 0x1"
 expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"
