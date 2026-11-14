@@ -33,7 +33,7 @@
 //! mode are accepted without changing the Mac's screen. The Direct3D device and viewport only
 //! record what the game sets; nothing draws through them in software mode.
 
-use crate::cpu::{Cpu, arg, fill, rd32, stdcall_return, wr32, write_bytes};
+use crate::cpu::{Cpu, arg, fill, rd32, stdcall_return, wr16, wr32, write_bytes};
 use crate::heap::Heap;
 
 /// A GUID as its 16 bytes in memory (Data1..Data3 little-endian, then Data4).
@@ -49,6 +49,9 @@ const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> Guid {
 const IID_IDIRECTDRAW: Guid = guid(0x6c14db80, 0xa733, 0x11ce, [0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60]);
 const IID_IDIRECTDRAW4: Guid = guid(0x9c59509a, 0x39bd, 0x11d1, [0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5]);
 const IID_IDIRECT3D3: Guid = guid(0xbb223240, 0xe72b, 0x11d0, [0xa9, 0xb4, 0x00, 0xaa, 0x00, 0xc0, 0x99, 0x3e]);
+/// Screen brightness (gamma ramps): asked of the primary surface; not offered yet, the game goes
+/// on without it.
+const IID_IDIRECTDRAWGAMMACONTROL: Guid = guid(0x69c11c3e, 0xb46b, 0x11d1, [0xad, 0x7a, 0x00, 0xc0, 0x4f, 0xc2, 0x9b, 0x4e]);
 /// Direct3D's software rasterizer device ("RGB Emulation").
 const IID_IDIRECT3DRGBDEVICE: Guid = guid(0xa4665c60, 0x2673, 0x11cf, [0xa3, 0x1a, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56]);
 
@@ -64,7 +67,9 @@ const DDERR_UNSUPPORTED: u32 = 0x8000_4001;
 const DDSD_CAPS: u32 = 0x1;
 const DDSD_HEIGHT: u32 = 0x2;
 const DDSD_WIDTH: u32 = 0x4;
+const DDSD_PITCH: u32 = 0x8;
 const DDSD_BACKBUFFERCOUNT: u32 = 0x20;
+const DDSD_LPSURFACE: u32 = 0x800;
 const DDSD_PIXELFORMAT: u32 = 0x1000;
 /// DDSCAPS: back buffer, complex, flip, front buffer, off-screen, primary, video and system
 /// memory, 3D device, Z-buffer.
@@ -220,6 +225,8 @@ pub struct Surface {
     /// Surfaces attached to this one (a primary's back buffer, a render target's Z-buffer).
     pub attached: Vec<u32>,
     pub clipper: u32,
+    /// Lock calls not yet ended by Unlock.
+    pub locks: u32,
 }
 
 /// Everything DirectDraw keeps: vtables, objects, surfaces, and blocks of guest memory made once.
@@ -232,6 +239,10 @@ pub struct DirectDraw {
     pub cooperative_level: (u32, u32),
     /// The viewport the game set (SetViewport2): x, y, width, height.
     pub viewport: [u32; 4],
+    /// The surface the Direct3D device draws into (CreateDevice): the back buffer.
+    pub render_target: u32,
+    /// Frames shown (Flip calls on the primary surface).
+    pub frames: u32,
     /// Strings and structures handed to the game's callbacks, by name.
     blocks: Vec<(&'static str, u32)>,
 }
@@ -290,17 +301,67 @@ impl DirectDraw {
         if crate::state().trace {
             eprintln!("  surface {addr:#x}: {width}x{height}, {bits} bits, caps {caps:#x}, pixels at {pixels:#x}");
         }
-        self.surfaces.push(Surface { addr, width, height, pitch, pixels, caps, format, attached: Vec::new(), clipper: 0 });
+        self.surfaces.push(Surface { addr, width, height, pitch, pixels, caps, format, attached: Vec::new(), clipper: 0, locks: 0 });
         addr
     }
 
     pub fn surface(&mut self, addr: u32) -> Option<&mut Surface> {
         self.surfaces.iter_mut().find(|s| s.addr == addr)
     }
+
+    /// The first surface attached to `addr` whose caps include `caps`.
+    fn attached_with(&mut self, addr: u32, caps: u32) -> Option<u32> {
+        let attached = self.surface(addr)?.attached.clone();
+        attached.into_iter().find(|&a| self.surface(a).is_some_and(|s| s.caps & caps == caps))
+    }
+}
+
+impl Surface {
+    /// Fills the rectangle (x1, y1)-(x2, y2), right and bottom edges excluded, clipped to the
+    /// surface, with one 16-bit value.
+    fn fill_rect(&self, x1: i32, y1: i32, x2: i32, y2: i32, value: u16) {
+        let (x1, x2) = (x1.max(0) as u32, (x2.max(0) as u32).min(self.width));
+        let (y1, y2) = (y1.max(0) as u32, (y2.max(0) as u32).min(self.height));
+        for y in y1..y2 {
+            for x in x1..x2 {
+                wr16(self.pixels + y * self.pitch + 2 * x, value);
+            }
+        }
+    }
+}
+
+/// A hash of a surface's pixels (FNV-1a, 64 bits, row by row without the padding), for checking
+/// frames in deterministic runs.
+pub fn picture_hash(s: &Surface) -> u64 {
+    fnv1a((0..s.height).flat_map(|y| (0..s.width * 2).map(move |x| crate::cpu::rd8(s.pixels + y * s.pitch + x))))
+}
+
+fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
+    bytes.fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// A Direct3D color (0xAARRGGBB) as an RGB 565 pixel.
+fn rgb565(color: u32) -> u16 {
+    let (r, g, b) = ((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+    ((r >> 3) << 11 | (g >> 2) << 5 | b >> 3) as u16
+}
+
+/// A depth from 0.0 (near) to 1.0 (far) as a 16-bit Z-buffer value.
+fn depth16(z: f32) -> u16 {
+    (z.clamp(0.0, 1.0) * 65535.0).round() as u16
 }
 
 /// The 16-bit RGB 565 pixel format as DDPIXELFORMAT's 8 words.
 const RGB565: [u32; 8] = [0x20, DDPF_RGB, 0, MODE_BITS, RED_MASK, GREEN_MASK, BLUE_MASK, 0];
+/// The texture formats we offer (EnumTextureFormats): the 16-bit ones Microsoft's software
+/// device has, RGB 565, ARGB 1555, ARGB 4444. The game looks four formats up (RGB 332, an
+/// 8-bit one, RGB 565, ARGB 4444) and takes the closest when one is missing.
+const DDPF_ALPHAPIXELS: u32 = 0x1;
+const TEXTURE_FORMATS: [[u32; 8]; 3] = [
+    RGB565,
+    [0x20, DDPF_RGB | DDPF_ALPHAPIXELS, 0, 16, 0x7c00, 0x03e0, 0x001f, 0x8000],
+    [0x20, DDPF_RGB | DDPF_ALPHAPIXELS, 0, 16, 0x0f00, 0x00f0, 0x000f, 0xf000],
+];
 /// The one depth format we offer: 16 bits, no stencil (the game takes the first 16-bit one).
 const DEPTH16: [u32; 8] = [0x20, DDPF_ZBUFFER, 0, 16, 0, 0xffff, 0, 0];
 
@@ -329,6 +390,22 @@ fn write_mode(p: u32, size: u32) {
     ] {
         wr32(p + offset, v);
     }
+}
+
+/// A surface as a DDSURFACEDESC2: size, pitch, pixel format, caps, and `pixels` (0 unless
+/// locked).
+fn write_surface_desc(p: u32, s: &Surface, pixels: u32) {
+    fill(p, SURFACE_DESC2_SIZE, 0);
+    wr32(p, SURFACE_DESC2_SIZE);
+    wr32(p + 0x04, DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT | if pixels != 0 { DDSD_LPSURFACE } else { 0 });
+    wr32(p + 0x08, s.height);
+    wr32(p + 0x0c, s.width);
+    wr32(p + 0x10, s.pitch);
+    wr32(p + 0x24, pixels);
+    for (i, w) in s.format.iter().enumerate() {
+        wr32(p + 0x48 + 4 * i as u32, *w);
+    }
+    wr32(p + 0x68, s.caps);
 }
 
 /// A D3DDEVICEDESC: the software device's capabilities (`software`), or the empty hardware
@@ -417,6 +494,13 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     let obj = dd.create(heap, wanted);
                     wr32(out, obj);
                     stdcall_return(c, 3, DD_OK);
+                }
+                None if iid == IID_IDIRECTDRAWGAMMACONTROL => {
+                    if s.trace {
+                        eprintln!("  {interface}::QueryInterface: IDirectDrawGammaControl not offered (no brightness control yet)");
+                    }
+                    wr32(out, 0);
+                    stdcall_return(c, 3, E_NOINTERFACE);
                 }
                 None => {
                     eprintln!("gorky17: warning: {interface}::QueryInterface: interface {} not known yet", guid_text(&iid));
@@ -570,9 +654,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
         "GetAttachedSurface" if interface == "IDirectDrawSurface4" => {
             // (this, DDSCAPS2, out): the first attached surface with all the asked caps.
             let (wanted, out) = (rd32(arg(c, 1)), arg(c, 2));
-            let attached = dd.surface(this).map(|s| s.attached.clone()).unwrap_or_default();
-            let found = attached.into_iter().find(|&a| dd.surface(a).is_some_and(|s| s.caps & wanted == wanted));
-            match found {
+            match dd.attached_with(this, wanted) {
                 Some(a) => {
                     if let Some(o) = dd.object(a) {
                         o.refs += 1;
@@ -594,6 +676,48 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             }
             if let Some(surface) = dd.surface(this) {
                 surface.attached.push(other);
+            }
+            stdcall_return(c, 2, DD_OK);
+        }
+        "GetSurfaceDesc" if interface == "IDirectDrawSurface4" => {
+            // (this, DDSURFACEDESC2): size, row length, pixel format and caps; no memory address
+            // (that comes with Lock).
+            let p = arg(c, 1);
+            let Some(surface) = dd.surface(this) else {
+                stdcall_return(c, 2, DDERR_INVALIDOBJECT);
+                return true;
+            };
+            if p == 0 || rd32(p) != SURFACE_DESC2_SIZE {
+                stdcall_return(c, 2, DDERR_INVALIDPARAMS);
+                return true;
+            }
+            write_surface_desc(p, surface, 0);
+            stdcall_return(c, 2, DD_OK);
+        }
+        "Lock" if interface == "IDirectDrawSurface4" => {
+            // (this, rect or null, DDSURFACEDESC2, flags, event): the pixels' address, at the
+            // rectangle's top-left corner if one is given; the game then reads and writes them
+            // directly. Nothing else uses the memory meanwhile, so no waiting (DDLOCK_WAIT).
+            let (rect, p) = (arg(c, 1), arg(c, 2));
+            let Some(surface) = dd.surface(this) else {
+                stdcall_return(c, 5, DDERR_INVALIDOBJECT);
+                return true;
+            };
+            if p == 0 || rd32(p) != SURFACE_DESC2_SIZE {
+                stdcall_return(c, 5, DDERR_INVALIDPARAMS);
+                return true;
+            }
+            let (x, y) = if rect != 0 { (rd32(rect), rd32(rect + 4)) } else { (0, 0) };
+            let bytes = surface.format[3] / 8;
+            let address = surface.pixels + y * surface.pitch + x * bytes;
+            write_surface_desc(p, surface, address);
+            surface.locks += 1;
+            stdcall_return(c, 5, DD_OK);
+        }
+        "Unlock" if interface == "IDirectDrawSurface4" => {
+            // (this, rect or null).
+            if let Some(surface) = dd.surface(this) {
+                surface.locks = surface.locks.saturating_sub(1);
             }
             stdcall_return(c, 2, DD_OK);
         }
@@ -638,6 +762,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 return true;
             }
             let obj = dd.create(heap, Interface::Device3);
+            dd.render_target = target;
             wr32(out, obj);
             stdcall_return(c, 5, DD_OK);
         }
@@ -648,9 +773,93 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             wr32(out, obj);
             stdcall_return(c, 3, DD_OK);
         }
+        "GetCaps" if interface == "IDirect3DDevice3" => {
+            // (this, hardware desc, software desc): as FindDevice reports the device.
+            let (hal, hel) = (arg(c, 1), arg(c, 2));
+            for (p, software) in [(hal, false), (hel, true)] {
+                if p != 0 && rd32(p) == DEVICE_DESC_SIZE {
+                    write_device_desc(p, software);
+                }
+            }
+            stdcall_return(c, 3, DD_OK);
+        }
+        "EnumTextureFormats" if interface == "IDirect3DDevice3" => {
+            // (this, callback, context): callback(DDPIXELFORMAT, context) per format, until it
+            // returns 0.
+            let (cb, context) = (arg(c, 1), arg(c, 2));
+            let format = dd.block(heap, "texture format", 0x20, |_| {});
+            for f in TEXTURE_FORMATS {
+                for (i, w) in f.iter().enumerate() {
+                    wr32(format + 4 * i as u32, *w);
+                }
+                if callback(c, cb, &[format, context]) == 0 {
+                    break;
+                }
+            }
+            stdcall_return(c, 3, DD_OK);
+        }
+        "GetRenderTarget" if interface == "IDirect3DDevice3" => {
+            // (this, out): the surface it draws into, with a reference for the caller.
+            let (out, target) = (arg(c, 1), dd.render_target);
+            if let Some(o) = dd.object(target) {
+                o.refs += 1;
+            }
+            wr32(out, target);
+            stdcall_return(c, 2, DD_OK);
+        }
         "AddViewport" | "SetCurrentViewport" if interface == "IDirect3DDevice3" => {
             // (this, viewport): one viewport, always current.
             stdcall_return(c, 2, DD_OK);
+        }
+        "Flip" if interface == "IDirectDrawSurface4" => {
+            // (this, override, flags): shows the back buffer. As on Windows, the surfaces swap
+            // their memory: the front buffer object now holds the finished picture and the back
+            // buffer object the old one, which the game draws over next. (Showing the picture on
+            // the Mac comes next: through Metal, decision log 2026-11-14.)
+            let (target, flags) = (arg(c, 1), arg(c, 2));
+            let back = if target != 0 { Some(target) } else { dd.attached_with(this, DDSCAPS_BACKBUFFER) };
+            let (Some(back), true) = (back, dd.surface(this).is_some()) else {
+                stdcall_return(c, 3, DDERR_NOTFOUND);
+                return true;
+            };
+            let front_pixels = dd.surface(this).expect("front").pixels;
+            let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
+            let Some(back_pixels) = back_pixels else {
+                stdcall_return(c, 3, DDERR_NOTFOUND);
+                return true;
+            };
+            dd.surface(this).expect("front").pixels = back_pixels;
+            dd.frames += 1;
+            if s.trace {
+                let hash = picture_hash(dd.surface(this).expect("front"));
+                eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}", dd.frames);
+            }
+            stdcall_return(c, 3, DD_OK);
+        }
+        "Clear2" if interface == "IDirect3DViewport3" => {
+            // (this, rect count, D3DRECTs, flags, color, z, stencil): fills the rectangles of the
+            // render target (D3DCLEAR_TARGET 1) with the color and of its Z-buffer
+            // (D3DCLEAR_ZBUFFER 2) with the depth. No stencil (our depth format has none).
+            let (count, rects, flags, color, z) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), f32::from_bits(arg(c, 5)));
+            let target = dd.render_target;
+            let zbuffer = dd.attached_with(target, DDSCAPS_ZBUFFER);
+            for i in 0..count {
+                let [x1, y1, x2, y2] = read_words::<4>(rects + 16 * i).map(|v| v as i32);
+                if flags & 1 != 0 {
+                    if let Some(t) = dd.surface(target) {
+                        t.fill_rect(x1, y1, x2, y2, rgb565(color));
+                    }
+                }
+                if flags & 2 != 0 {
+                    if let Some(zb) = zbuffer.and_then(|a| dd.surface(a)) {
+                        zb.fill_rect(x1, y1, x2, y2, depth16(z));
+                    }
+                }
+                if s.trace {
+                    eprintln!("  clear {x1},{y1}-{x2},{y2} flags {flags:#x} color {color:#010x} z {z}");
+                }
+            }
+            stdcall_return(c, 7, DD_OK);
         }
         "SetViewport2" if interface == "IDirect3DViewport3" => {
             // (this, D3DVIEWPORT2: size, x, y, width, height, clip volume...): recorded.
@@ -712,5 +921,19 @@ mod tests {
         );
         assert_eq!(slot(Interface::Viewport3, 0x44), "SetViewport2");
         assert_eq!(FIND_DEVICE_RESULT_SIZE, 0x20c); // the size the game sets
+        assert_eq!(slot(Interface::Viewport3, 0x50), "Clear2");
+        assert_eq!(slot(Interface::DirectDraw4, 0x68), "TestCooperativeLevel");
+    }
+
+    #[test]
+    fn colors_and_depths() {
+        assert_eq!(rgb565(0x00ff_ffff), 0xffff);
+        assert_eq!(rgb565(0xff00_0000), 0); // alpha ignored
+        assert_eq!(rgb565(0x00ff_0000), 0xf800);
+        assert_eq!(rgb565(0x0000_ff00), 0x07e0);
+        assert_eq!(rgb565(0x0000_00ff), 0x001f);
+        assert_eq!((depth16(1.0), depth16(0.0), depth16(2.0)), (0xffff, 0, 0xffff));
+        // The picture hash of an all-black 640x480 frame (TestRuntime's first 12 frames).
+        assert_eq!(fnv1a(std::iter::repeat_n(0u8, 640 * 480 * 2)), 0x4f2d_9f14_1eed_a325);
     }
 }

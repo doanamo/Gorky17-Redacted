@@ -57,7 +57,7 @@ echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memor
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "28 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "29 passed"
 
 echo "== The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg"
 cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$out/Build" "$(cd "$out" && pwd)/ffmpeg_bindings.rs" > "$out/bindings.txt" 2>&1 || true
@@ -95,9 +95,10 @@ expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetM
 # DirectDraw (ddraw.rs): one driver, one Direct3D device ("RGB Emulation"), one mode; every
 # method call is a "call DDRAW.DLL!Interface::Method" line.
 expect "DirectDraw functions and methods used" "$(grep -oE '^call DDRAW\.DLL![A-Za-z0-9:]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" \
-    "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::CreateDevice,IDirect3D3::CreateViewport,IDirect3D3::EnumDevices,IDirect3D3::EnumZBufferFormats,IDirect3D3::FindDevice,IDirect3D3::Release,IDirect3DDevice3::AddViewport,IDirect3DDevice3::SetCurrentViewport,IDirect3DViewport3::SetViewport2,IDirectDraw4::CreateSurface,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw4::SetCooperativeLevel,IDirectDraw4::SetDisplayMode,IDirectDraw4::TestCooperativeLevel,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release,IDirectDrawSurface4::AddAttachedSurface,IDirectDrawSurface4::AddRef,IDirectDrawSurface4::GetAttachedSurface"
-# Callbacks: driver, device, mode (enumeration), then the renderer's Z-buffer format (0x437a20).
-expect "enumeration callbacks (driver, device, mode, Z-buffer)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' $R | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650,0x437a20"
+    "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::CreateDevice,IDirect3D3::CreateViewport,IDirect3D3::EnumDevices,IDirect3D3::EnumZBufferFormats,IDirect3D3::FindDevice,IDirect3D3::Release,IDirect3DDevice3::AddViewport,IDirect3DDevice3::EnumTextureFormats,IDirect3DDevice3::GetCaps,IDirect3DDevice3::GetRenderTarget,IDirect3DDevice3::SetCurrentViewport,IDirect3DViewport3::Clear2,IDirect3DViewport3::SetViewport2,IDirectDraw4::CreateSurface,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw4::SetCooperativeLevel,IDirectDraw4::SetDisplayMode,IDirectDraw4::TestCooperativeLevel,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release,IDirectDrawSurface4::AddAttachedSurface,IDirectDrawSurface4::AddRef,IDirectDrawSurface4::Flip,IDirectDrawSurface4::GetAttachedSurface,IDirectDrawSurface4::GetSurfaceDesc,IDirectDrawSurface4::Lock,IDirectDrawSurface4::QueryInterface,IDirectDrawSurface4::Release,IDirectDrawSurface4::Unlock"
+# Callbacks: driver, device, mode (enumeration), the renderer's Z-buffer format (0x437a20),
+# then texture formats (texture_format_callback 0x407a40) once per offered format (3).
+expect "callbacks (enumeration, Z-buffer, texture formats)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' $R | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650,0x437a20,0x407a40,0x407a40,0x407a40"
 # The driver dialog (dialog.rs): the game lists one entry, the runtime chooses it, OK.
 expect "dialog: the game's list"           "$(grep -oE '^  list 1000: item .*' $R | paste -sd, -)" '  list 1000: item "Software Renderer"'
 expect "dialog: chosen automatically"      "$(grep '^gorky17: dialog ' $R)" 'gorky17: dialog 0x65: chose "Software Renderer" (item 0 of 1)'
@@ -126,15 +127,22 @@ expect "renderer: cooperative level, mode, viewport" "$(grep -E '^  (cooperative
 expect "renderer: surfaces"                "$(grep -E '^  surface 0x[0-9a-f]+: ' $R | sed -E 's/^  surface 0x[0-9a-f]+: //; s/, pixels at 0x[0-9a-f]+//' | paste -sd';' -)" "640x480, 16 bits, caps 0x2238;640x480, 16 bits, caps 0x201c;640x480, 16 bits, caps 0x20800"
 # (DirectDraw calls that return a result code: AddRef returns a count, SetRect TRUE.)
 expect "renderer: every setup call succeeds" "$(sed -n '/from 0x437845/,/from 0x437f2d/p' $R | grep -E '^call DDRAW' | grep -v '::AddRef ' | grep -vc ' -> 0x0$' | tr -d ' ')" 0
-# The first frame: the game checks it still owns the screen, then clears through Direct3D's
-# viewport (Clear2), the next stand-in.
-expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@:]+' $R | head -1 | sed 's/.*: //')" 'DDRAW.DLL!IDirect3DViewport3::Clear2'
+# The first frames: clear_screen (0x408710) through Direct3D's Clear2 and renderer_present
+# (0x437f50) through Flip; the Lock of the render target ends with its Unlock. The mouse isn't
+# connected yet (one warning). Then the start-up loads its sound data and plays the first
+# video: DirectShow (CoCreateInstance in create_video_stream, 0x436940), the next stand-in.
+expect "frame: render target locked and unlocked" "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4::(Lock|Unlock) .* -> 0x0$' $R | tr -d ' ')" 2
+expect "mouse: not connected yet (one warning)" "$(grep -c '^gorky17: warning: mouse input not connected yet' $R | tr -d ' ')" 1
+expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@:]+' $R | head -1 | sed 's/.*: //')" 'OLE32.DLL!CoCreateInstance'
 for n in 1 2; do
     "$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_$n.txt" 2>&1 || true
 done
 # The game's message loop (0x403d00) runs: in deterministic mode the window is activated once
 # when shown, and the loop dispatches WM_ACTIVATEAPP and WM_ACTIVATE (both "active").
 expect "message loop: activation dispatched" "$(messages "$out/deterministic_run_1.txt" | cut -d, -f4-)" "0x1c 0x1,0x6 0x1"
+# Frames shown before the first video, in deterministic mode: 12, all black (the same picture
+# hash: 640x480 pixels of 0).
+expect "frames before the first video: count, picture" "$(grep -oE '^  frame [0-9]+: flags 0x[0-9a-f]+, picture [0-9a-f]+' "$out/deterministic_run_1.txt" | awk '{print $NF}' | uniq -c | sed 's/^ *//')" "12 4f2d9f141eeda325"
 expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"

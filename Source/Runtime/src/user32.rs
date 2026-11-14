@@ -77,6 +77,8 @@ pub struct User32 {
     cursor_count: i32,
     /// The open dialog box (dialog.rs), if any.
     pub dialog: Option<crate::dialog::Dialog>,
+    /// Whether the "no mouse yet" warning was printed.
+    mouse_warned: bool,
 }
 
 impl User32 {
@@ -317,6 +319,24 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 window::request(Request::CursorVisible(u.cursor_count >= 0));
             }
             stdcall_return(c, 1, u.cursor_count as u32);
+        }
+        "GetCursorPos" => {
+            // (point): the mouse in screen coordinates. Mouse input isn't connected yet (later
+            // step): the mouse stays at the centre of the game's 640x480 screen, in every run
+            // (deterministic too).
+            if !u.mouse_warned {
+                eprintln!("gorky17: warning: mouse input not connected yet: the mouse stays at 320,240");
+                u.mouse_warned = true;
+            }
+            let p = arg(c, 0);
+            wr32(p, 320);
+            wr32(p + 4, 240);
+            stdcall_return(c, 1, 1);
+        }
+        "ScreenToClient" | "ClientToScreen" => {
+            // (window, point): the game's window covers its whole 640x480 screen at 0,0 (the Mac
+            // window is that screen), so the coordinates stay the same.
+            stdcall_return(c, 2, 1);
         }
         "ClipCursor" => {
             // Keeps the cursor inside a rectangle; on the Mac the window will grab the cursor

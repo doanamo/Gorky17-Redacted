@@ -19,6 +19,12 @@
 0x00406700  build_device_list            sure   builds the list of graphics devices (640x480, 9-16 bits) and adds "Software Renderer" first
 0x00406b40  pick_device                  sure   picks a device entry from the list (0x406b40(0,1): 640x480, can run in a window, not hardware)
 0x00406e10  apply_device                 sure   applies the chosen device: sets the Software Renderer flag 0x54b150, opens the renderer (twice if needed)
+0x00407560  read_device_caps             sure   reads the Direct3D device's caps, enumerates texture formats, looks up four of them
+0x00407760  find_texture_format          sure   finds the texture format closest to a wanted one in the enumerated list (any as a last resort)
+0x00407a40  texture_format_callback      sure   EnumTextureFormats callback: keeps palettized 8-bit and RGB formats of 8 bits or more
+0x00407e20  owns_screen                  sure   IDirectDraw4::TestCooperativeLevel: whether the game still owns the screen
+0x00407e40  present_frame                guess  shows the finished frame (calls renderer_present)
+0x00408710  clear_screen                 sure   clears the back buffer and Z-buffer to a color: Direct3D's Clear2, or its own code for the Software Renderer
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
 0x00413380  play_intro_video             guess  plays introkon.asf
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)
@@ -35,6 +41,7 @@
 0x00437d80  renderer_create_zbuffer      sure   setup step 4: the Z-buffer surface, attached to the render target
 0x00437e40  renderer_create_device       sure   setup step 5: GetDisplayMode (more than 8 bits), IDirect3D3::CreateDevice
 0x00437eb0  renderer_create_viewport     sure   setup step 6: the viewport, added to the device and made current
+0x00437f50  renderer_present             sure   shows the back buffer: Flip in full screen, Blt to the primary in a window
 0x00438200  enumerate_drivers            sure   enumerates DirectDraw drivers (DirectDrawEnumerateExA or DirectDrawEnumerateA)
 0x00438270  add_driver                   sure   per driver: DirectDrawCreate, IDirectDraw4, IDirect3D3, GetCaps, EnumDevices
 0x00438400  device_enum_callback         sure   per Direct3D device: skips the Null device, enumerates its display modes
