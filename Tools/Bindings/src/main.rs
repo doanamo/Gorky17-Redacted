@@ -65,6 +65,11 @@ const FFMPEG_CONSTANTS: &[&str] = &[
     "SWS_(BILINEAR|POINT|FAST_BILINEAR)",
     "AV_TIME_BASE",
 ];
+/// Structs FFmpeg allocates (av_frame_alloc, av_packet_alloc, avcodec_alloc_context3,
+/// avformat_open_input...): never made in Rust.
+const FFMPEG_ALLOCATED: &[&str] = &[
+    "AVFrame", "AVPacket", "AVCodecContext", "AVFormatContext", "AVStream", "AVCodecParameters",
+];
 /// Types used only through pointers: their fields stay hidden, so their layout can't be misread.
 const FFMPEG_OPAQUE: &[&str] = &[
     "AVClass", "AVIOContext", "AVCodec", "AVCodecInternal", "AVInputFormat", "AVOutputFormat",
@@ -127,6 +132,11 @@ fn ffmpeg(root: &Path, build: &Path, out: Option<PathBuf>) {
         b = b.allowlist_var(c);
     }
     // Opaque types must be listed too: marking a type opaque doesn't make bindgen write it.
+    // No Default for structs only FFmpeg may allocate: their size isn't part of FFmpeg's ABI,
+    // so a later compatible release may have grown them (ffmpeg.rs, "Rules").
+    for t in FFMPEG_ALLOCATED {
+        b = b.no_default(*t);
+    }
     for t in FFMPEG_OPAQUE {
         b = b.allowlist_type(t).opaque_type(t);
     }

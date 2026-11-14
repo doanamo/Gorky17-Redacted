@@ -30,8 +30,8 @@ set -e
 L="$out/to_winmain.txt"
 expect "exit code at WinMain"              "$code" 0
 expect "entered WinMain"                   "$(grep -c '^gorky17: entered WinMain (0x004012a0)$' $L | tr -d ' ')" 1
-expect "FFmpeg loaded, matches the bindings" "$(grep '^gorky17: video: ' $L | sed 's/^gorky17: video: //')" \
-    "FFmpeg 9.0.2 (LGPL version 2.1 or later): libavformat 63.1.102, libavcodec 63.1.102, libavutil 61.1.102, libswscale 10.1.102, libswresample 7.1.102"
+expect "FFmpeg loaded, compatible with bindings" "$(grep '^gorky17: video: ' $L | sed 's/^gorky17: video: //')" \
+    "FFmpeg (LGPL version 2.1 or later): libavformat 63.1.102, libavcodec 63.1.102, libavutil 61.1.102, libswscale 10.1.102, libswresample 7.1.102; bindings from FFmpeg 9.0.2"
 expect "program finds FFmpeg next to itself" "$(otool -l "$P" | grep -A2 LC_RPATH | grep -c ' path @executable_path/FFmpeg/lib ' | tr -d ' ')" 1
 expect "Windows calls before WinMain"      "$(grep -c '^call ' $L | tr -d ' ')" 965
 { grep '^call ' $L || true; } | awk '{print $2}' | sort -u > "$out/functions_before_winmain.txt"
@@ -57,7 +57,7 @@ echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memor
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "27 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "28 passed"
 
 echo "== The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg"
 cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$out/Build" "$(cd "$out" && pwd)/ffmpeg_bindings.rs" > "$out/bindings.txt" 2>&1 || true

@@ -1320,15 +1320,6 @@ const _: () = {
         [::std::mem::offset_of!(AVPacket, opaque_ref) - 88usize];
     ["Offset of field: AVPacket::time_base"][::std::mem::offset_of!(AVPacket, time_base) - 96usize];
 };
-impl Default for AVPacket {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
 unsafe extern "C" {
     pub fn av_packet_alloc() -> *mut AVPacket;
 }
@@ -1443,15 +1434,6 @@ const _: () = {
     ["Offset of field: AVCodecParameters::alpha_mode"]
         [::std::mem::offset_of!(AVCodecParameters, alpha_mode) - 176usize];
 };
-impl Default for AVCodecParameters {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
 #[repr(C)]
 #[repr(align(8))]
 #[derive(Debug, Default, Copy, Clone)]
@@ -1594,15 +1576,6 @@ const _: () = {
     ["Offset of field: AVFrame::alpha_mode"]
         [::std::mem::offset_of!(AVFrame, alpha_mode) - 416usize];
 };
-impl Default for AVFrame {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
 unsafe extern "C" {
     pub fn av_frame_alloc() -> *mut AVFrame;
 }
@@ -1701,15 +1674,6 @@ const _: () = {
     ["Offset of field: AVStream::pts_wrap_bits"]
         [::std::mem::offset_of!(AVStream, pts_wrap_bits) - 212usize];
 };
-impl Default for AVStream {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct AVStreamGroupTileGrid {
@@ -2210,15 +2174,6 @@ const _: () = {
     ["Offset of field: AVFormatContext::name"]
         [::std::mem::offset_of!(AVFormatContext, name) - 472usize];
 };
-impl Default for AVFormatContext {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
 unsafe extern "C" {
     pub fn avformat_version() -> ::std::os::raw::c_uint;
 }
@@ -2805,15 +2760,6 @@ const _: () = {
     ["Offset of field: AVCodecContext::alpha_mode"]
         [::std::mem::offset_of!(AVCodecContext, alpha_mode) - 860usize];
 };
-impl Default for AVCodecContext {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
 #[repr(C)]
 #[repr(align(8))]
 #[derive(Debug, Default, Copy, Clone)]
