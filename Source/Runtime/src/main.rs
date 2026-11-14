@@ -6,7 +6,8 @@
 //! C in native.o (RaiseException, RtlUnwind), and so is code the game copies into .data and
 //! patches (copied_code.c).
 //!
-//! Windows functions are stand-ins (kernel32.rs, files.rs, registry.rs, clock.rs, user32.rs);
+//! Windows functions are stand-ins (kernel32.rs, files.rs, registry.rs, clock.rs, user32.rs,
+//! dialog.rs, ddraw.rs; DirectDraw's COM objects too);
 //! a Windows function without a stand-in stops the program with its name.
 //!
 //! Two threads (window.rs): the main thread runs winit's event loop and the Mac window; the
@@ -25,6 +26,7 @@
 
 mod clock;
 mod cpu;
+mod ddraw;
 mod dialog;
 mod files;
 mod free_ranges;
@@ -55,6 +57,24 @@ unsafe extern "C-unwind" {
 const RT_NESTED_HANDLER: u32 = 0xfffe_fff0;
 /// Return address given to the entry point: reaching it means the program returned.
 const PROGRAM_RETURNED: u32 = 0xfffe_0000;
+/// Return address pushed when the runtime calls game code (a window procedure, a callback):
+/// the game's `ret` only pops it.
+const CALLBACK_RETURN: u32 = 0xfffe_0010;
+
+/// Calls game code from inside a Windows function (a window procedure, an enumeration
+/// callback): the arguments pushed right to left, then CALLBACK_RETURN; returns eax. The stack
+/// pointer is put back afterwards, whether the callee removed its arguments (stdcall) or not.
+/// Recompiler Design section 15: the caller holds nothing that needs cleanup meanwhile.
+pub fn call_guest(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
+    let saved_esp = c.esp;
+    for &a in args.iter().rev() {
+        push32(c, a);
+    }
+    push32(c, CALLBACK_RETURN);
+    unsafe { dispatch(c, addr) };
+    c.esp = saved_esp;
+    c.eax
+}
 
 /// Everything the runtime keeps, used by the game thread only.
 pub struct State {
@@ -69,6 +89,7 @@ pub struct State {
     pub registry: registry::Registry,
     pub clock: clock::Clock,
     pub user32: user32::User32,
+    pub ddraw: ddraw::DirectDraw,
 }
 
 static mut STATE: Option<State> = None;
@@ -123,6 +144,7 @@ fn game() {
             files: files::Files::new(game, saves),
             clock: clock::Clock::new(flag("--deterministic")),
             user32: user32::User32::default(),
+            ddraw: ddraw::DirectDraw::default(),
         });
     }
 
@@ -175,7 +197,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) {
+    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

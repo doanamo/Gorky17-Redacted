@@ -50,11 +50,11 @@ expect "HeapReAlloc calls before WinMain"  "$(grep -c '^call KERNEL32.DLL!HeapRe
 # (virtual_memory.rs): both calls return the region's base.
 expect "VirtualAlloc before WinMain"       "$(grep '^call KERNEL32.DLL!VirtualAlloc ' $L | sed 's/.*-> //' | paste -sd, -)" "0x40000000,0x40000000"
 
-echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files, clock, dialog)"
+echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files, clock, dialog, ddraw)"
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "25 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "26 passed"
 
 echo "== The deterministic clock (clock.rs): the same times in every run"
 times() { grep -E '^  (QueryPerformanceCounter|GetSystemTimeAsFileTime) -> ' "$1" | paste -sd, -; }
@@ -68,7 +68,7 @@ expect "virtual times before WinMain"      "$(times "$out/deterministic_1.txt")"
 expect "two deterministic runs: same log"  "$(cmp -s "$out/deterministic_1.txt" "$out/deterministic_2.txt" && echo same || echo differ)" same
 expect "two real runs: different times"    "$([ "$(times "$L")" != "$(times "$out/to_winmain_again.txt")" ] && echo differ || echo same)" differ
 
-echo "== Run on: the window (R1), then where the stand-ins end"
+echo "== Run on: the window (R1), the device list and the driver dialog (R2), then where the stand-ins end"
 # The game thread runs the game, winit's event loop the main thread (window.rs); a window
 # opens on the screen for a moment.
 set +e
@@ -82,7 +82,24 @@ expect "window opened"                     "$(grep '^gorky17: window ' $R)" 'gor
 # WM_CREATE (1), WM_SHOWWINDOW (0x18), WM_SIZE (5) with 640x480.
 expect "messages sent to the window procedure" "$(grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' $R | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -)" "0x1 0x0,0x18 0x1,0x5 0x0"
 expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
-expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_]+' $R | head -1 | sed 's/.*: //')" 'DDRAW.DLL!DirectDrawEnumerateA'
+# DirectDraw (ddraw.rs): one driver, one Direct3D device ("RGB Emulation"), one mode; every
+# method call is a "call DDRAW.DLL!Interface::Method" line.
+expect "DirectDraw functions and methods used" "$(grep -oE '^call DDRAW\.DLL![A-Za-z0-9:]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" \
+    "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::EnumDevices,IDirect3D3::Release,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release"
+expect "enumeration callbacks (driver, device, mode)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' $R | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650"
+# The driver dialog (dialog.rs): the game lists one entry, the runtime chooses it, OK.
+expect "dialog: the game's list"           "$(grep -oE '^  list 1000: item .*' $R | paste -sd, -)" '  list 1000: item "Software Renderer"'
+expect "dialog: chosen automatically"      "$(grep '^gorky17: dialog ' $R)" 'gorky17: dialog 0x65: chose "Software Renderer" (item 0 of 1)'
+expect "dialog: result OK"                 "$(grep -c '^call USER32.DLL!DialogBoxParamA from 0x401612 -> 0x1$' $R | tr -d ' ')" 1
+# The game saves the choice as rmode (0x84 bytes): name, width, height, bits, hardware,
+# can draw in a window; full screen (+0x70), hardware zoom off (+0x71).
+rmode() { python3 -I -c 'import re,struct,sys
+t=open(sys.argv[1]).read(); m=re.search(r"\"rmode\"=hex:([0-9a-f,\\\s]+)", t)
+b=bytes(int(x, 16) for x in re.findall(r"[0-9a-f]{2}", m.group(1)))
+print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0x54), b[0x70], b[0x71])' "$1"; }
+expect "rmode saved by the game"           "$(rmode "$out/Saves/Registry.reg")" "132 Software Renderer 640 480 16 0 1 1 0"
+# The game starts Miles Sound System (MSS32.DLL) next, before applying the device.
+expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@]+' $R | head -1 | sed 's/.*: //')" 'MSS32.DLL!_AIL_quick_startup@20'
 for n in 1 2; do
     "$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_$n.txt" 2>&1 || true
 done

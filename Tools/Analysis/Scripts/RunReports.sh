@@ -42,7 +42,7 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240 \
     -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df \
     -postScript Decompile.java "out=$out/Decompiled/Window.c" 0x401020 0x403da0 0x4011b0 0x403d00 0x438200 \
-    -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2
+    -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2 0x438400 0x438650 0x4387a0 0x438940
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -226,6 +226,16 @@ expect "device: no fitting device stops the game" "$(grep -c 'FUN_00401f20(s_bra
 # OK saves the choice as rmode with full screen on (+0x70 = 1); 0x405470 (from 0x40fa10) reads
 # it back and 0x406e10 sets the Software Renderer flag 0x54b150 from the chosen entry.
 expect "device: rmode saved, full screen on" "$(grep -c 'uStack_20 = 1;' "$D" | tr -d ' ')" 1
+# The enumeration (ddraw.rs answers it): per Direct3D device 0x438400 skips the Null device, takes
+# software devices only on the primary driver, and marks "can draw in a window" (+0x140) when the
+# driver can (DDCAPS2_CANRENDERWINDOWED 0x80000, also needed by 0x4387a0) and a mode has the
+# desktop's bit depth; 0x438650 keeps a 16-bit mode only if the device renders 16 bits (DDBD_16
+# 0x400) and prefers 640x480x16.
+expect "device: Null device skipped"       "$(grep -c 'piVar5 = &DAT_00513998;' "$D" | tr -d ' ')" 1
+expect "device: software only on the primary driver" "$(grep -c 'if ((\*(int \*)(param_6 + 0x10) != 0) && (uVar4 == 0))' "$D" | tr -d ' ')" 1
+expect "device: draws in a window needs DDCAPS2_CANRENDERWINDOWED" "$(grep -c '0x80000) != 0' "$D" | tr -d ' ')" 2
+expect "device: 16-bit modes need DDBD_16" "$(grep -c 'if ((uVar1 & 0x400) == 0)' "$D" | tr -d ' ')" 1
+expect "device: 640x480x16 preferred"      "$(grep -c 'if (((param_1\[3\] == 0x280) && (param_1\[2\] == 0x1e0)) && (param_1\[0x15\] == 0x10))' "$D" | tr -d ' ')" 1
 expect "device: flag 0x54b150 from the choice" "$(grep -c 'DAT_0054b150 = (uint)(DAT_0054b144 == &DAT_0053d538);' "$D" | tr -d ' ')" 1
 
 echo "== Step 13: video player, unresolved jumps"

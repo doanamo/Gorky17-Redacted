@@ -20,7 +20,7 @@
 //! the rules of Recompiler Design section 15 apply: nothing that needs cleanup (Vec, String,
 //! locks) is alive while it runs.
 
-use crate::cpu::{Cpu, arg, push32, rd32, read_cstr, stdcall_return, wr32};
+use crate::cpu::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32};
 use crate::window::{self, Event, Request};
 use std::collections::VecDeque;
 
@@ -34,9 +34,6 @@ const ICON_HANDLES: u32 = 0x0007_0000;
 const GDI_OBJECTS: u32 = 0x0008_0000;
 /// Class atoms (RegisterClassExA's result).
 const FIRST_ATOM: u32 = 0xc000;
-/// Return address pushed when the runtime calls game code (a window procedure): the game's
-/// `ret` only pops it.
-const CALLBACK_RETURN: u32 = 0xfffe_0010;
 
 const WM_CREATE: u32 = 0x0001;
 const WM_SIZE: u32 = 0x0005;
@@ -108,13 +105,7 @@ pub fn call_window_proc(c: &mut Cpu, window_proc: u32, hwnd: u32, message: u32, 
     if crate::state().trace {
         eprintln!("  -> window procedure {window_proc:#x}(message {message:#x}, {wparam:#x}, {lparam:#x})");
     }
-    push32(c, lparam);
-    push32(c, wparam);
-    push32(c, message);
-    push32(c, hwnd);
-    push32(c, CALLBACK_RETURN);
-    unsafe { crate::dispatch(c, window_proc) };
-    c.eax
+    crate::call_guest(c, window_proc, &[hwnd, message, wparam, lparam])
 }
 
 /// A resource name: a number (MAKEINTRESOURCE) or a string.

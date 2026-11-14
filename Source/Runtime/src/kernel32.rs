@@ -389,7 +389,7 @@ fn module_handle(name: &str) -> u32 {
 }
 
 /// A placeholder address for a Windows function found at run time (GetProcAddress).
-fn placeholder(name: &str) -> u32 {
+pub fn placeholder(name: &str) -> u32 {
     let names = &mut crate::state().names;
     let index = names.iter().position(|n| n == name).unwrap_or_else(|| {
         names.push(name.to_string());
