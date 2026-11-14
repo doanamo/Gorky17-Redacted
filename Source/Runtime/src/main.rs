@@ -25,6 +25,7 @@ mod free_ranges;
 mod heap;
 mod kernel32;
 mod loader;
+mod registry;
 mod virtual_memory;
 
 use cpu::{Cpu, push32, rd32};
@@ -57,6 +58,7 @@ pub struct State {
     hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
     pub files: files::Files,
+    pub registry: registry::Registry,
 }
 
 static mut STATE: Option<State> = None;
@@ -101,6 +103,7 @@ fn main() {
             stop_at_winmain: flag("--stop-at-winmain"),
             hooks,
             k32: kernel32::Kernel32::new(),
+            registry: registry::Registry::new(saves.join("Registry.reg"), files::INSTALL_FOLDER),
             files: files::Files::new(game, saves),
         });
     }
@@ -154,7 +157,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !kernel32::call(c, name) {
+    if !kernel32::call(c, name) && !registry::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

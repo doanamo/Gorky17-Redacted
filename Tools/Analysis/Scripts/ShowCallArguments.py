@@ -1,11 +1,12 @@
-"""Shows the arguments pushed before every call to given imported functions.
+"""Shows the arguments pushed before every call to given imported functions or game functions.
 
 For each call site (from CallGraph.json), the instructions just before the call are
 disassembled with macOS's objdump, and every pushed / loaded address constant is resolved:
 to a string if it points at text, to a GUID if 16 bytes look like one.
 
 Usage: python3 -I Tools/Analysis/Scripts/ShowCallArguments.py <gorky17.exe> <CallGraph.json> Import1 [Import2 ...]
-       (import names as in CallGraph.json, e.g. LoadLibraryA GetProcAddress CoCreateInstance)
+       (import names as in CallGraph.json, e.g. LoadLibraryA GetProcAddress CoCreateInstance,
+       or game function addresses, e.g. 0x417130: every direct call to that function)
 """
 import json
 import re
@@ -53,8 +54,14 @@ def describe(data, secs, addr):
 def main(exe, callgraph, *imports):
     data = open(exe, "rb").read()
     secs = sections(data)
-    calls = [c for c in json.load(open(callgraph)) if "import" in c and c["import"].split("!")[1] in imports]
-    for c in sorted(calls, key=lambda c: (c["import"], int(c["site"], 16))):
+    addrs = {int(i, 16) for i in imports if i.startswith("0x")}
+
+    def name(c):
+        return c["import"].split("!")[1] if "import" in c else f"FUN_{int(c['callee'], 16):08x}"
+
+    calls = [c for c in json.load(open(callgraph))
+             if ("import" in c and name(c) in imports) or (c["callee"] != "external" and int(c["callee"], 16) in addrs)]
+    for c in sorted(calls, key=lambda c: (name(c), int(c["site"], 16))):
         site = int(c["site"], 16)
         out = subprocess.run(["objdump", "-d", "--x86-asm-syntax=intel", f"--start-address={site - 40:#x}",
                               f"--stop-address={site:#x}", exe], capture_output=True, text=True).stdout
@@ -65,7 +72,7 @@ def main(exe, callgraph, *imports):
                 d = describe(data, secs, int(m.group(1), 16))
                 if d:
                     found.append(d)
-        print(f"{c['import'].split('!')[1]:18} at {c['site']} (in {c['caller']}): {', '.join(found) or '(no constant arguments)'}")
+        print(f"{name(c):18} at {c['site']} (in {c['caller']}): {', '.join(found) or '(no constant arguments)'}")
 
 
 if __name__ == "__main__":

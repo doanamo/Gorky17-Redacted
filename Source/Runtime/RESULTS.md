@@ -82,3 +82,26 @@ Study: `Tools/Analysis/Scripts/ThreadStudy.py` (raw bytes and the call graph), l
 **Checks** (`TestRuntime.sh`): 6 new unit tests (1 for free ranges, 5 for regions: 64 KB rounding and reuse, reserving at an address, decommitted and released pages are zero while neighbours survive, **a decommitted page leaves RAM** (`mincore`), addresses outside regions fail), 14 unit tests in all. At startup the C runtime reserves its region at **0x40000000** and commits the first group there; the startup is otherwise unchanged (965 calls, heap state as before).
 
 **Not covered:** which pages are committed isn't tracked: touching a reserved but uncommitted page works here, where Windows would stop the program. Protecting them like the null guard would need tracking in 16 KB units (Windows commits 4 KB pages). The file views' release is tested only through the regions' unit tests; the game hasn't mapped a file yet.
+
+### The registry (2026-11-14)
+**What the game keeps there** (`ImportCallers.py`, `ShowCallArguments.py`, Ghidra's decompiled `Decompiled/Registry.c` and `Video.c`; 12 checks in `RunReports.sh`, logs `Logs/RegistryCallers.txt`, `Logs/RegistryValues.txt`): 4 ADVAPI32 functions (`RegCreateKeyExA`, `RegQueryValueExA`, `RegSetValueExA`, `RegCloseKey`), called only by **8 small game functions** (0x4170d0–0x417290): open a key, set a number / text / bytes, get a number / text / bytes, close. Every one of the 8 opening calls with a name uses **`Software\Metropolis\G17`**; the opener's first argument picks the hive (`-0x7ffffffe - (arg != 0)`: 1 = `HKEY_CURRENT_USER`, 0 = `HKEY_LOCAL_MACHINE`).
+
+| Hive | Value | Type | Who |
+|---|---|---|---|
+| `HKEY_LOCAL_MACHINE` | `src` | text | the installer; read at startup (0x40fa10) as the install folder. **Empty or missing: the game stops with "Game not installed!"** It builds the video folder from it (`%savi\` = `src` + `avi\`) |
+| `HKEY_LOCAL_MACHINE` | `dst` | text | the installer; the game never reads it |
+| `HKEY_LOCAL_MACHINE` | `rlist` | 7 bytes | the game (0x41d9b0 writes, 0x41da40 reads) |
+| `HKEY_CURRENT_USER` | `gamma`, `mvolume` | text | the game's options (0x4110f0 writes, 0x411240 reads) |
+| `HKEY_CURRENT_USER` | `shadow`, `dialog`, `sound`, `cvolume`, `vvolume`, `mp3` | number | the game's options (same functions; defaults when missing: shadow 0, dialog 1, sound 1, cvolume 0x55, vvolume 100, mp3 0) |
+| `HKEY_CURRENT_USER` | `rmode` | 0x84 bytes | the game (0x401420, 0x405470, 0x4056f0); probably the display mode and device (the open question on how the game picks its device, R2) |
+
+GOG's installer (`Game/goggame-1207658744.script`) creates both keys and sets `src` and `dst` to the install folder.
+
+**Now:** `Source/Runtime/src/registry.rs`.
+- Until the game writes anything, the registry holds what GOG's installer writes: both keys, with `src` = `dst` = `C:\GORKY17` (the install folder as Windows paths name it, `files.rs`).
+- It's kept in **`Saves/Registry.reg`**, in Windows' own `.reg` text format (REGEDIT4: `"shadow"=dword:00000001`, `"gamma"="…"`, `"rmode"=hex:…`), readable and editable by hand. The file is written when the game closes a key it changed (written as a new file, then renamed over the old one, so a crash never leaves half a file); nothing is written until then.
+- Key and value names ignore case; `RegQueryValueExA` without a buffer reports the size, with a too-small one `ERROR_MORE_DATA`, as on Windows.
+
+**Checks:** 3 unit tests (`cargo test`, 17 in all): the installer's values and nothing written without a change; every value type written and read back from the file, names in any case, quotes and backslashes escaped; unknown handles, a bad line in the file (a warning), a key under an opened key. The startup to `WinMain` doesn't touch the registry (unchanged: 965 calls, no `Saves/` folder); neither does the run on to `LoadCursorA` (checked with `--trace`): the registry is first used after that.
+
+**Files the game writes** (found on the way, `Logs/WriteCallers.txt`, `Logs/FindFiles.txt`): the Windows functions that write (`WriteFile`, `DeleteFileA`, `CreateDirectoryA`, `SetEndOfFile`, `FlushFileBuffers`, `SetFileAttributesA`) are called only by the C runtime (`fopen`/`fwrite`) and by one game function, **0x40ff70, a developer tool** that rebuilds the data packs from a `dat.txt` list (started by a command-line switch). Saves are **`SaveGame\<n>.sav`** (and `SaveGame\<name>.sav`/`.bmp`) relative to the game's folder, so they go to `Saves/SaveGame/`. 0x412f70 finds the newest save by its **last-write time** (`FindFirstFileA` + `CompareFileTime`): our `FindFirstFileA` reports zero times so far, which the file-writing step must fix.

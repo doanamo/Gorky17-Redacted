@@ -38,7 +38,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Renderer.c" 0x437640 0x4378e3 0x4382c9 \
     -postScript Decompile.java "out=$out/Decompiled/Video.c" 0x436ae0 0x413380 0x40fa10 \
     -postScript Decompile.java "out=$out/Decompiled/VideoPlay.c" 0x45d620 \
-    -postScript Decompile.java "out=$out/Decompiled/Exceptions.c" 0x4028c0 0x401ca0 0x44d960 0x410bb0 0x44be80 0x4012a0 0x479b70 0x44c6c0 0x4ae1e0
+    -postScript Decompile.java "out=$out/Decompiled/Exceptions.c" 0x4028c0 0x401ca0 0x44d960 0x410bb0 0x44be80 0x4012a0 0x479b70 0x44c6c0 0x4ae1e0 \
+    -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -132,6 +133,37 @@ L=$logs/MemoryCallers.txt
 expect "memory: Windows functions used"  "$(num $L 'RESULT imports' 'imports=[0-9]+' | cut -d= -f2)" 8
 expect "memory: callers in game code"    "$(num $L 'RESULT imports' 'game-callers=[0-9]+' | cut -d= -f2)" 0
 expect "memory: callers in the C runtime" "$(num $L 'RESULT imports' 'library-callers=[0-9]+' | cut -d= -f2)" 10
+
+echo "== Phase 3 R0: the registry (registry.rs) and the files the game writes"
+$P/ImportCallers.py "$out/CallGraph.json" ADVAPI32 > "$logs/RegistryCallers.txt"
+L=$logs/RegistryCallers.txt
+expect "registry: Windows functions used" "$(num $L 'RESULT imports' 'imports=[0-9]+' | cut -d= -f2)" 4
+expect "registry: callers (all game code)" "$(num $L 'RESULT imports' 'game-callers=[0-9]+ library-callers=[0-9]+')" "game-callers=8 library-callers=0"
+# The game's own registry functions: open (0x4170d0), set (0x417130 number, 0x4171b0 text,
+# 0x417260 bytes), get (0x417160, 0x4171f0, 0x417290). The value name is the last string pushed.
+$P/ShowCallArguments.py "$EXE" "$out/CallGraph.json" 0x4170d0 0x417130 0x4171b0 0x417260 0x417160 0x4171f0 0x417290 > "$logs/RegistryValues.txt"
+L=$logs/RegistryValues.txt
+names() { grep -E "^FUN_($1) " $L | sed -E 's/.*"([^"]*)".*$/\1/' | sort -u | paste -sd, -; }
+expect "registry: key opened"             "$(grep '^FUN_004170d0 ' $L | grep -oE '"[^"]+"' | sort | uniq -c | sed 's/^ *//')" '8 "Software\Metropolis\G17"'
+expect "registry: values written"         "$(names '00417130|004171b0|00417260')" "cvolume,dialog,gamma,mp3,mvolume,rlist,rmode,shadow,sound,vvolume"
+expect "registry: values read"            "$(names '00417160|004171f0|00417290')" "cvolume,dialog,gamma,mp3,mvolume,rlist,rmode,shadow,sound,src,vvolume"
+# 0x4170d0 opens HKEY_CURRENT_USER (0x80000001) when its first argument is 1, else
+# HKEY_LOCAL_MACHINE (0x80000002): the install folder ("src", 0x40fa10) and rlist are there.
+R=$out/Decompiled/Registry.c
+expect "registry: hive chosen by argument" "$(grep -c -- '-0x7ffffffe - (uint)(param_2 != 0)' "$R" | tr -d ' ')" 1
+expect "registry: HKEY_LOCAL_MACHINE: src, rlist" "$(cat "$out/Decompiled/Video.c" "$R" | grep -c 'FUN_004170d0(0,s_ASoftware_Metropolis_G17' | tr -d ' ')" 2
+expect "registry: HKEY_CURRENT_USER: options" "$(grep -c 'FUN_004170d0(1,s_ASoftware_Metropolis_G17' "$R" | tr -d ' ')" 1
+expect "registry: without src the game stops" "$(grep -c 's_Game_not_installed' "$out/Decompiled/Video.c" | tr -d ' ')" 1
+# Files the game writes: everything goes through the C runtime (fopen/fwrite) but for a
+# developer tool (0x40ff70: rebuilds the data packs, creates folders, deletes files).
+$P/ImportCallers.py "$out/CallGraph.json" WriteFile DeleteFile CreateDirectory SetEndOfFile FlushFileBuffers SetFileAttributes > "$logs/WriteCallers.txt"
+L=$logs/WriteCallers.txt
+expect "writing: game callers"            "$(grep -oE '0x[0-9a-f]+ \(game\)' $L | sort -u | paste -sd, -)" "0x40ff70 (game)"
+# Saves: SaveGame\<n>.sav in the game's folder; the newest is found by its last-write time
+# (FindFirstFileA + CompareFileTime in 0x412f70), so FindFirstFileA must report file times.
+$P/ShowCallArguments.py "$EXE" "$out/CallGraph.json" FindFirstFileA > "$logs/FindFiles.txt"
+expect "saves: newest save by file time"  "$(grep -c '(in 0x00412f70): "SaveGame\\%d.sav"' $logs/FindFiles.txt | tr -d ' ')" 1
+expect "saves: CompareFileTime callers"   "$($P/ImportCallers.py "$out/CallGraph.json" CompareFileTime | grep -oE '0x[0-9a-f]+ \(game\)' | paste -sd, -)" "0x412f70 (game),0x44a130 (game)"
 
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"
