@@ -253,6 +253,17 @@ expect "sound: loaders"                    "$(grep -oE 'AIL_quick_load_mem@8: .*
 expect "sound: loaders read the flag"      "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x54c47c | grep -cE 'function 0x00(40eed0|40f180|450340)' | tr -d ' ')" 3
 expect "sound: no flag, no load"           "$(grep -c 'if (DAT_0054c47c == 0) {' "$out/Decompiled/Sound.c" | tr -d ' '),$(grep -c 'if (DAT_0054c47c != 0) {' "$out/Decompiled/Sound.c" | tr -d ' ')" "3,1"
 
+echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
+$P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
+L=$logs/Videos.txt
+expect "videos: files"                     "$(grep -c '^RESULT ' $L | tr -d ' ')" 15
+expect "videos: kinds"                     "$(grep '^RESULT ' $L | sed 's/^RESULT [^:]*: //' | sed -E 's/ [0-9]+x[0-9]+$//' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 audio MP3 2ch 44100Hz; video MPG4,14 audio WMA v1 2ch 44100Hz; video MP43"
+expect "videos: frame sizes"               "$(grep -E '^  stream [0-9]+: video ' $L | awk '{print $5}' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 480x256,13 640x180,1 640x320"
+# One DirectShow player (0x436ae0), called only from 0x45d620; it plays a video to its end
+# or until a key (its own loop), copying each frame from a DirectDraw surface.
+expect "videos: one player, one caller"    "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x436ae0 | sed -n 2p | sed 's/^ *//')" "call/jmp at 0x45d718 (function 0x0045d620)"
+expect "videos: callers of 0x45d620"       "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d620 | grep -oE 'function 0x[0-9a-f]+' | sort -u | sed 's/function //' | paste -sd, -)" "0x0040fa10,0x00413380,0x004763f0,0x004c2120"
+
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"
 expect "AVI player references"         "$(num $logs/Step13AviPlayer.txt '^0x45d240' 'at [0-9]+ place.*of [0-9]+' | grep -oE '[0-9]+' | paste -sd+ - | bc)" 0

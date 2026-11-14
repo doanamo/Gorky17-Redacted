@@ -208,3 +208,12 @@ GOG's installer (`Game/goggame-1207658744.script`) creates both keys and sets `s
 - **The renderer's setup** (`f_004378d0`, Step 12) starts: `DirectDrawCreate`, `QueryInterface(IDirectDraw4)`, and stops at **`IDirectDraw4::SetCooperativeLevel`**, the start of DirectDraw proper (display mode, surfaces).
 
 **Checks** (`TestRuntime.sh`, 38 checks): COM starts, the full-screen calls, the activation dispatched by the message loop (deterministic run), and the new first missing function. The window procedure's first three messages are still checked in a normal run; the focus messages after them depend on the Mac's focus, so they're checked in deterministic mode.
+
+### The game's videos (2026-11-14)
+The main menu plays a video in the background (user), so the videos can't be skipped. What they are (`Tools/Analysis/Scripts/AsfInfo.py`, reading only the ASF headers; 5 checks in `RunReports.sh`, log `Logs/Videos.txt`):
+- **15 files** in `Game/avi/`. **14: MS-MPEG-4 v3 video (`MP43`) with WMA v1 sound; 1 (`incubus.asf`): MS-MPEG-4 v1 video (`MPG4`) with MP3 sound.** All sound is 44.1 kHz stereo.
+- Frame sizes: **640×180 (13)**, 640×320 (`topware.asf`), 480×256 (`logo.asf`). Lengths from 6.7 s (`logo.asf`) to 114 s (`introkon.asf`).
+- **One player:** `f_00436ae0`, called only from `f_0045d620` (which picks the file and stops Miles around the video), which is called from the start-up sequence (`f_0040fa10`: `logo1`, `monolith`, `topware`, `logo`, `presents`, `intro`), `f_00413380` (`introkon`) and two places with names from data (`f_004763f0`, `f_004c2120`). The player runs its own loop until the video's end or a key, and copies each frame out of a DirectDraw surface that DirectShow's multimedia stream fills.
+- macOS can't decode these codecs (AVFoundation has no ASF or WMV). How to decode them is an open question (PROJECT.md).
+
+The Mac window stays a window for now (user): the game's full-screen request happens inside it.
