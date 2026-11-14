@@ -251,6 +251,9 @@ pub struct DirectDraw {
     pub frames: u32,
     /// Pictures drawn straight onto the screen (Unlock of the primary surface).
     pub screen_updates: u32,
+    /// The device's render states (SetRenderState), by D3DRENDERSTATETYPE; unset ones read 0.
+    /// The Software Renderer draws with the game's own code, so they only need to be kept.
+    pub render_states: std::collections::BTreeMap<u32, u32>,
     /// Strings and structures handed to the game's callbacks, by name.
     blocks: Vec<(&'static str, u32)>,
 }
@@ -760,13 +763,8 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                         let hash = picture_hash(dd.surface(this).expect("primary"));
                         eprintln!("  screen {}: picture {hash:016x}", dd.screen_updates);
                     }
-                    if let Some(folder) = &s.save_screens {
-                        if dd.screen_updates % 500 == 0 && (w, h) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
-                            let file = folder.join(format!("screen_{:06}.bmp", dd.screen_updates));
-                            if let Err(e) = crate::display::save_bmp(&file, &crate::display::read_picture(pixels, pitch)) {
-                                eprintln!("gorky17: warning: can't save {}: {e}", file.display());
-                            }
-                        }
+                    if (w, h) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+                        save_picture(s.save_screens.as_deref(), "screen", dd.screen_updates, pixels, pitch);
                     }
                 }
             }
@@ -858,6 +856,22 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             wr32(out, target);
             stdcall_return(c, 2, DD_OK);
         }
+        "SetRenderState" if interface == "IDirect3DDevice3" => {
+            // (this, state, value): kept. The game sets some even with the Software Renderer
+            // (texture addressing, f_0040a400), which then draws with its own code.
+            let (state, value) = (arg(c, 1), arg(c, 2));
+            dd.render_states.insert(state, value);
+            if s.trace {
+                eprintln!("  render state {state} = {value:#x}");
+            }
+            stdcall_return(c, 3, DD_OK);
+        }
+        "GetRenderState" if interface == "IDirect3DDevice3" => {
+            // (this, state, out): the value last set, 0 if never set.
+            let (state, out) = (arg(c, 1), arg(c, 2));
+            wr32(out, dd.render_states.get(&state).copied().unwrap_or(0));
+            stdcall_return(c, 3, DD_OK);
+        }
         "AddViewport" | "SetCurrentViewport" if interface == "IDirect3DDevice3" => {
             // (this, viewport): one viewport, always current.
             stdcall_return(c, 2, DD_OK);
@@ -885,9 +899,17 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
                 crate::display::submit(front.pixels, front.pitch);
             }
+            if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+                let (pixels, pitch) = (front.pixels, front.pitch);
+                save_picture(s.save_screens.as_deref(), "frame", dd.frames, pixels, pitch);
+            }
             if s.trace {
                 let hash = picture_hash(dd.surface(this).expect("front"));
                 eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}", dd.frames);
+            }
+            if s.quit_after_frames == Some(dd.frames) {
+                eprintln!("gorky17: quitting after {} frames (--quit-after-frames)", dd.frames);
+                std::process::exit(4);
             }
             stdcall_return(c, 3, DD_OK);
         }
@@ -930,6 +952,19 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+/// With --save-screens: saves every 500th picture of a kind ("screen": drawn straight onto the
+/// screen; "frame": flipped) as <folder>/<kind>_NNNNNN.bmp, to look at runs without a screen.
+fn save_picture(folder: Option<&std::path::Path>, kind: &str, n: u32, pixels: u32, pitch: u32) {
+    let Some(folder) = folder else { return };
+    if n % 500 != 0 {
+        return;
+    }
+    let file = folder.join(format!("{kind}_{n:06}.bmp"));
+    if let Err(e) = crate::display::save_bmp(&file, &crate::display::read_picture(pixels, pitch)) {
+        eprintln!("gorky17: warning: can't save {}: {e}", file.display());
+    }
 }
 
 #[cfg(test)]
@@ -978,6 +1013,13 @@ mod tests {
         assert_eq!(FIND_DEVICE_RESULT_SIZE, 0x20c); // the size the game sets
         assert_eq!(slot(Interface::Viewport3, 0x50), "Clear2");
         assert_eq!(slot(Interface::DirectDraw4, 0x68), "TestCooperativeLevel");
+        // The menu (Menu.c): SetRenderState 0x58 (set_texture_wrap, also for the Software
+        // Renderer), GetRenderState 0x54, BeginScene 0x24, EndScene 0x28, GetRenderTarget 0x3c,
+        // SetTexture 0x98.
+        assert_eq!(
+            [0x58, 0x54, 0x24, 0x28, 0x3c, 0x98].map(|o| slot(Interface::Device3, o)),
+            ["SetRenderState", "GetRenderState", "BeginScene", "EndScene", "GetRenderTarget", "SetTexture"]
+        );
     }
 
     #[test]

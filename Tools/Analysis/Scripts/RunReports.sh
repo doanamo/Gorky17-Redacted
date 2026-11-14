@@ -45,7 +45,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2 0x438400 0x438650 0x4387a0 0x438940 \
     -postScript Decompile.java "out=$out/Decompiled/Sound.c" 0x40ec00 0x40ec70 0x40ed20 0x40eed0 0x40eff0 0x40f180 0x40f2a0 0x40f2d0 0x40fa00 0x450340 0x4503a0 0x450410 0x450490 0x4504b0 0x4504f0 0x450530 \
     -postScript Decompile.java "out=$out/Decompiled/RendererSetup.c" 0x437740 0x4377b0 0x437830 0x4378d0 0x437a20 0x437a60 0x437d80 0x437e40 0x437eb0 0x437680 \
-    -postScript Decompile.java "out=$out/Decompiled/VideoStream.c" 0x436940
+    -postScript Decompile.java "out=$out/Decompiled/VideoStream.c" 0x436940 \
+    -postScript Decompile.java "out=$out/Decompiled/Menu.c" 0x405e10 0x416330 0x40a400 0x407e80 0x407f10 0x407f50 0x40c0d0 0x40a690
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -309,11 +310,26 @@ expect "video: sample with its own surface" "$(grep -c '+ 0x34))(local_3c,0,0,1,
 expect "video: run, update, time, duration" "$(grep -c '+ 0x1c))(local_18,1);' "$VP" | tr -d ' '),$(grep -c '+ 0x18))(local_24,2,0,0,0);' "$VP" | tr -d ' '),$(grep -c '+ 0x20))(local_18,&local_60);' "$VP" | tr -d ' '),$(grep -c '+ 0x24))(local_18,&local_70);' "$VP" | tr -d ' ')" "1,1,1,1"
 expect "video: surface read with Lock, Unlock" "$(grep -c '(local_30,0,local_dc,0x11,0);' "$VP" | tr -d ' '),$(grep -c 'local_dc\[0\] = 0x6c;' "$VP" | tr -d ' '),$(grep -c '+ 0x80))(local_30,0);' "$VP" | tr -d ' ')" "1,1,1"
 
+echo "== Phase 3: the main menu (Direct3D calls with the Software Renderer)"
+MN=$out/Decompiled/Menu.c
+# draw_screen (0x405e10) draws the screen 0x53d0c8 says; 3 is the main menu (draw_main_menu,
+# 0x416330), which loads the lens flare's four textures.
+expect "menu: drawn by screen 3"           "$(grep -A2 '  case 3:' "$MN" | grep -c 'FUN_00416330();' | tr -d ' ')" 1
+expect "menu: the lens flare's textures"   "$(grep -oE 's_(MenuFlare|white_circle|lens|lens2)_3df' "$MN" | sort -u | paste -sd, -)" "s_MenuFlare_3df,s_lens2_3df,s_lens_3df,s_white_circle_3df"
+# set_texture_wrap (0x40a400) calls SetRenderState (0x58) without asking whether the Software
+# Renderer draws: TEXTUREADDRESSU/V (0x2c, 0x2d) clamp (3) or wrap (1). So the device must answer
+# it even then.
+expect "menu: texture addressing set unguarded" "$(sed -n '/FUN_0040a400 @/,/^}/p' "$MN" | grep -cE '\+ 0x58\)\)\(\*\(int \*\*\)\(DAT_0054b138 \+ 0x40\),0x2[cd],[13]\);' | tr -d ' '),$(sed -n '/FUN_0040a400 @/,/^}/p' "$MN" | grep -c 'DAT_0054b150' | tr -d ' ')" "4,0"
+# begin_frame (0x407e80): BeginScene (0x24) for Direct3D, else lock_render_target (0x407f50);
+# draw_sprite (0x40c0d0): DrawPrimitive (0x70, a fan of 4 vertices) for Direct3D, else two
+# triangles of the game's own rasterizer (draw_triangle_spans, 0x43ca40).
+expect "menu: Software Renderer draws itself" "$(sed -n '/FUN_00407e80 @/,/^}/p' "$MN" | grep -c '+ 0x24))' | tr -d ' '),$(sed -n '/FUN_0040c0d0 @/,/^}/p' "$MN" | grep -c '+ 0x70))' | tr -d ' '),$(sed -n '/FUN_0040c0d0 @/,/^}/p' "$MN" | grep -c 'FUN_0043ca40(&local_80' | tr -d ' ')" "1,1,2"
+
 echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=50 sure=40 guess=10"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=72 sure=62 guess=10"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

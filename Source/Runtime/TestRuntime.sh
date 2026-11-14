@@ -99,17 +99,19 @@ messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[
 expect "messages sent to the window procedure" "$(messages $R | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
 expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
 # From here on: deterministic runs (the window is activated when shown, the clock is virtual).
+# The game now reaches its main menu and keeps drawing it: --quit-after-frames ends each run at
+# the same frame (300).
 set +e
-"$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
+"$P" --trace --deterministic --quit-after-frames 300 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
 code=$?
-"$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
+"$P" --trace --deterministic --quit-after-frames 300 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
 set -e
 R=$out/deterministic_run_1.txt
-expect "deterministic: stops with a clear message" "$code" 2
+expect "deterministic: ends at frame 300"  "$code $(grep -c '^gorky17: quitting after 300 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
 # DirectDraw (ddraw.rs): one driver, one Direct3D device ("RGB Emulation"), one mode; every
 # method call is a "call DDRAW.DLL!Interface::Method" line.
 expect "DirectDraw functions and methods used" "$(grep -oE '^call DDRAW\.DLL![A-Za-z0-9:]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" \
-    "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::CreateDevice,IDirect3D3::CreateViewport,IDirect3D3::EnumDevices,IDirect3D3::EnumZBufferFormats,IDirect3D3::FindDevice,IDirect3D3::Release,IDirect3DDevice3::AddViewport,IDirect3DDevice3::EnumTextureFormats,IDirect3DDevice3::GetCaps,IDirect3DDevice3::GetRenderTarget,IDirect3DDevice3::SetCurrentViewport,IDirect3DViewport3::Clear2,IDirect3DViewport3::SetViewport2,IDirectDraw4::CreateSurface,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw4::SetCooperativeLevel,IDirectDraw4::SetDisplayMode,IDirectDraw4::TestCooperativeLevel,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release,IDirectDrawSurface4::AddAttachedSurface,IDirectDrawSurface4::AddRef,IDirectDrawSurface4::Flip,IDirectDrawSurface4::GetAttachedSurface,IDirectDrawSurface4::GetSurfaceDesc,IDirectDrawSurface4::Lock,IDirectDrawSurface4::QueryInterface,IDirectDrawSurface4::Release,IDirectDrawSurface4::Unlock,IDirectDrawSurface::Lock,IDirectDrawSurface::Release,IDirectDrawSurface::Unlock"
+    "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::CreateDevice,IDirect3D3::CreateViewport,IDirect3D3::EnumDevices,IDirect3D3::EnumZBufferFormats,IDirect3D3::FindDevice,IDirect3D3::Release,IDirect3DDevice3::AddViewport,IDirect3DDevice3::EnumTextureFormats,IDirect3DDevice3::GetCaps,IDirect3DDevice3::GetRenderTarget,IDirect3DDevice3::SetCurrentViewport,IDirect3DDevice3::SetRenderState,IDirect3DViewport3::Clear2,IDirect3DViewport3::SetViewport2,IDirectDraw4::CreateSurface,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw4::SetCooperativeLevel,IDirectDraw4::SetDisplayMode,IDirectDraw4::TestCooperativeLevel,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release,IDirectDrawSurface4::AddAttachedSurface,IDirectDrawSurface4::AddRef,IDirectDrawSurface4::Flip,IDirectDrawSurface4::GetAttachedSurface,IDirectDrawSurface4::GetSurfaceDesc,IDirectDrawSurface4::Lock,IDirectDrawSurface4::QueryInterface,IDirectDrawSurface4::Release,IDirectDrawSurface4::Unlock,IDirectDrawSurface::Lock,IDirectDrawSurface::Release,IDirectDrawSurface::Unlock"
 # Callbacks: driver, device, mode (enumeration), the renderer's Z-buffer format (0x437a20),
 # then texture formats (texture_format_callback 0x407a40) once per offered format (3).
 expect "callbacks (enumeration, Z-buffer, texture formats)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' $R | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650,0x437a20,0x407a40,0x407a40,0x407a40"
@@ -147,7 +149,7 @@ expect "renderer: every setup call succeeds" "$(sed -n '/from 0x437845/,/from 0x
 # release (the game skips them); topware.asf, logo.asf and intro.asf play to their end. The
 # game draws each video picture straight onto the screen (the primary surface): 21126 screen
 # pictures, 900 different; the pictures at screens 2000 (topware) and 16000 (intro) are fixed
-# by their hashes. After the start-up the game sets up its 3D drawing (SetRenderState).
+# by their hashes. After the start-up comes the main menu (below).
 expect "videos: played"                    "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //' | paste -sd';' -)" '"c:\gorky17\avi\topware.asf": 640x320, 13.1 s;"c:\gorky17\avi\logo.asf": 480x256, 6.7 s;"c:\gorky17\avi\intro.asf": 640x180, 43.6 s'
 expect "videos: missing ones skipped"      "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found' $R | grep -oE '[a-z0-9]+\.asf' | paste -sd, -)" "logo1.asf,monolith.asf,presents.asf"
 expect "videos: DirectShow calls"          "$(grep -oE '^call AMSTREAM\.DLL![A-Za-z0-9:]+' $R | sort -u | sed 's/^call AMSTREAM.DLL!//' | paste -sd, -)" \
@@ -155,16 +157,30 @@ expect "videos: DirectShow calls"          "$(grep -oE '^call AMSTREAM\.DLL![A-Z
 expect "videos: all three released"        "$(grep -c 'multimedia stream .* released, its video closed' $R | tr -d ' ')" 3
 expect "videos: screen pictures, different" "$(grep -c '^  screen [0-9]*:' $R | tr -d ' '),$(grep -oE '^  screen [0-9]+: picture [0-9a-f]+' $R | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "21126,900"
 expect "videos: pictures at screens 2000, 16000" "$(grep -E '^  screen (2000|16000):' $R | awk '{print $NF}' | paste -sd, -)" "9b94c474e3b5056f,455f572253dc976c"
-# Every Lock is matched by an Unlock, except the one still open where the run stops.
-expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' $R | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' $R | tr -d ' ')" "42255,42254"
+# Every Lock is matched by an Unlock (the run ends between frames). Each menu frame locks the
+# render target (lock_render_target, the Software Renderer draws into it).
+expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' $R | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' $R | tr -d ' ')" "44206,44206"
 expect "mouse: not connected yet (one warning)" "$(grep -c '^gorky17: warning: mouse input not connected yet' $R | tr -d ' ')" 1
-expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@:]+' $R | head -1 | sed 's/.*: //')" 'DDRAW.DLL!IDirect3DDevice3::SetRenderState'
+expect "no missing Windows function"       "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
 # The game's message loop (0x403d00) runs: in deterministic mode the window is activated once
 # when shown, and the loop dispatches WM_ACTIVATEAPP and WM_ACTIVATE (both "active").
 expect "message loop: activation dispatched" "$(messages "$out/deterministic_run_1.txt" | cut -d, -f4-5)" "0x1c 0x1,0x6 0x1"
-# Frames shown with Flip, in deterministic mode: 21, all black (the same picture hash: 640x480
-# pixels of 0): before, between and after the videos, which draw onto the screen directly.
-expect "flipped frames: count, picture" "$(grep -oE '^  frame [0-9]+: flags 0x[0-9a-f]+, picture [0-9a-f]+' "$out/deterministic_run_1.txt" | awk '{print $NF}' | uniq -c | sed 's/^ *//')" "21 4f2d9f141eeda325"
+# Frames shown with Flip, in deterministic mode: first 21, all black (the same picture hash:
+# 640x480 pixels of 0): before, between and after the videos, which draw onto the screen
+# directly.
+frames() { grep -oE '^  frame [0-9]+: flags 0x[0-9a-f]+, picture [0-9a-f]+' "$1"; }
+expect "flipped frames: the first, black"  "$(frames $R | awk '{print $NF}' | uniq -c | head -1 | sed 's/^ *//')" "21 4f2d9f141eeda325"
+# Then the main menu (draw_screen 0x405e10, screen 3: draw_main_menu 0x416330), drawn by the
+# game's own Software Renderer into the locked back buffer, from frame 22 on; the lens flare
+# moves (30 different pictures in 279 frames). The pictures at frames 22 and 300 are fixed by their hashes.
+expect "main menu: frames, different pictures" "$(frames $R | sed -n '22,$p' | wc -l | tr -d ' '),$(frames $R | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "279,30"
+expect "main menu: pictures at frames 22, 300" "$(frames $R | grep -E '^  frame (22|300):' | awk '{print $NF}' | paste -sd, -)" "adca9916ffa15ce8,0385d9dbffd8def8"
+# Direct3D calls the Software Renderer still makes (set_texture_wrap 0x40a400 and set_specular
+# 0x40a470, not guarded by the Software Renderer flag): per menu frame, TEXTUREADDRESSU/V (44, 45) clamp (3)
+# then wrap (1) and SPECULARENABLE (29) off, kept by ddraw.rs.
+expect "main menu: render states set"      "$(grep '^  render state ' $R | sort | uniq -c | sed 's/^ *//; s/  render state //' | paste -sd, -)" "558 29 = 0x0,558 44 = 0x1,558 44 = 0x3,558 45 = 0x1,558 45 = 0x3"
+# The span code the Software Renderer copies and calls (copied_code.c): traced once per address.
+expect "main menu: copied span code used"  "$(grep -c '^call copied code 0x63da20 (hand-written C; first call, later ones not traced)$' $R | tr -d ' ')" 1
 expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"

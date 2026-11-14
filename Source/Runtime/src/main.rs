@@ -19,10 +19,13 @@
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
-//!   --save-screens <folder>  save every 500th picture drawn onto the screen as BMP (the
-//!                      videos draw there; for looking without a screen)
+//!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
+//!                      draw there) and every 500th flipped frame as BMP, for looking
+//!                      without a screen
 //!   --quit-after <seconds>  end the program (exit code 4) if it still runs then: for
 //!                      unattended runs, e.g. a game paused because its window has no focus
+//!   --quit-after-frames <n>  end the program (exit code 4) at the n-th flipped frame: an
+//!                      exact end for deterministic runs
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -98,8 +101,11 @@ pub struct State {
     pub trace: bool,
     /// --test-picture: show display.rs's test picture when the window opens.
     pub test_picture: bool,
-    /// --save-screens <folder>: every 500th picture drawn onto the screen saved as BMP.
+    /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
+    /// flipped frame saved as BMP.
     pub save_screens: Option<std::path::PathBuf>,
+    /// --quit-after-frames <n>: exit (code 4) at the n-th flipped frame (ddraw.rs, Flip).
+    pub quit_after_frames: Option<u32>,
     stop_at_winmain: bool,
     hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
@@ -113,6 +119,11 @@ pub struct State {
 }
 
 static mut STATE: Option<State> = None;
+
+thread_local! {
+    /// Copied-code addresses already traced (rt_dispatch_external).
+    static COPIED_CODE_TRACED: std::cell::RefCell<std::collections::BTreeSet<u32>> = Default::default();
+}
 
 pub fn state() -> &'static mut State {
     unsafe { (*(&raw mut STATE)).as_mut().expect("runtime not started") }
@@ -138,7 +149,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--save-screens", "--quit-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--save-screens", "--quit-after", "--quit-after-frames"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -178,6 +189,7 @@ fn game() {
             trace: flag("--trace"),
             test_picture: flag("--test-picture"),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
+            quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
             stop_at_winmain: flag("--stop-at-winmain"),
             hooks,
             k32: kernel32::Kernel32::new(),
@@ -213,9 +225,11 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         std::process::exit(c.eax as i32);
     }
     // Copied code: the C may stop the program (rt_fatal) if the copy changed unexpectedly.
+    // The Software Renderer calls its copied span code for every line it draws, so only the
+    // first call of each address is traced.
     if unsafe { rt_copied_code(c, addr) } != 0 {
-        if state().trace {
-            eprintln!("call copied code {addr:#x} (hand-written C)");
+        if state().trace && COPIED_CODE_TRACED.with(|t| t.borrow_mut().insert(addr)) {
+            eprintln!("call copied code {addr:#x} (hand-written C; first call, later ones not traced)");
         }
         return;
     }
