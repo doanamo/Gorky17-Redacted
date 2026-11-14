@@ -12,6 +12,8 @@ Read `PROJECT.md` first. It is the project's checklist, decision log and condens
 - After any step that touches the game, run `Tools/Analysis/Scripts/VerifyGame.sh` to prove `Game/` is unchanged.
 - Git: the repo exists, but **never commit**. The user commits.
 
+- **Naming the game's functions:** whenever we learn (or can make a good guess at) what a game function does, add it to `Tools/Analysis/FunctionNames.txt` right away: address, a lowercase_with_underscores name, `sure` or `guess`, one line on what it does (`CheckFunctionNames.py` checks it in `RunReports.sh`; update the counts there). Rename or confirm guesses as we learn more. **In messages and documents, name a function by its name with the address: `renderer_setup` (`f_004377b0`)**; the bare address only for functions not yet named. The recompiled C keeps the address names.
+
 ## Where to save what we learn
 Save anything worth remembering right away, in one of these places:
 - **This file (`CLAUDE.md`)**: rules and how we work. It loads every session, so keep it short.
