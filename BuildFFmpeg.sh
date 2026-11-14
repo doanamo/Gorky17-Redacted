@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the minimal, LGPL-only FFmpeg the game's videos need (PROJECT.md, decision log 2026-11-14):
-#   1. downloads the official release tarball from ffmpeg.org   -> <BuildDir>/Downloads/
+#   1. downloads the official release tarball from ffmpeg.org   -> Build/Downloads/ (shared by
+#      every build folder, so a test build doesn't download it again)
 #   2. checks its SHA-256 against the one recorded below
 #   3. unpacks it                                                 -> <BuildDir>/FFmpegSource/
 #   4. configures and builds only what the videos use, as shared libraries
@@ -50,7 +51,8 @@ CONFIGURE=(
 root="$(cd "$(dirname "$0")" && pwd)"
 cd "$root"
 build="$(mkdir -p "${1:-Build}" && cd "${1:-Build}" && pwd)"
-tarball="$build/Downloads/ffmpeg-$VERSION.tar.xz"
+downloads="$root/Build/Downloads"
+tarball="$downloads/ffmpeg-$VERSION.tar.xz"
 source="$build/FFmpegSource/ffmpeg-$VERSION"
 prefix="$build/FFmpeg"
 stamp="$prefix/BuildSettings.txt"
@@ -62,7 +64,7 @@ if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$settings" ]; then
 fi
 
 echo "== Download FFmpeg $VERSION"
-mkdir -p "$build/Downloads"
+mkdir -p "$downloads"
 if [ ! -f "$tarball" ]; then
     curl --fail --location --proto '=https' --output "$tarball.part" "$URL"
     mv "$tarball.part" "$tarball"

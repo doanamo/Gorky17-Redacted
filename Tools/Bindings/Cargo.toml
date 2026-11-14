@@ -1,0 +1,10 @@
+[package]
+name = "bindings"
+version = "0.1.0"
+edition = "2024"
+description = "Generates the runtime's Rust declarations of C libraries (FFmpeg) with bindgen; the output is committed"
+publish = false
+
+[dependencies]
+# Exact version; "runtime" loads libclang when the tool runs (the command line tools' copy).
+bindgen = { version = "=0.73.2", default-features = false, features = ["runtime"] }

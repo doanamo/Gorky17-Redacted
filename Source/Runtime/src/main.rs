@@ -8,6 +8,7 @@
 //!
 //! Windows functions are stand-ins (kernel32.rs, files.rs, registry.rs, clock.rs, user32.rs,
 //! dialog.rs, ddraw.rs, miles.rs, ole32.rs; DirectDraw's COM objects too);
+//! FFmpeg (ffmpeg.rs, linked dynamically) will decode the game's videos.
 //! a Windows function without a stand-in stops the program with its name.
 //!
 //! Two threads (window.rs): the main thread runs winit's event loop and the Mac window; the
@@ -28,6 +29,9 @@ mod clock;
 mod cpu;
 mod ddraw;
 mod dialog;
+mod ffmpeg;
+#[allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, clippy::all)]
+mod ffmpeg_bindings;
 mod files;
 mod free_ranges;
 mod heap;
@@ -121,6 +125,13 @@ fn game() {
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
 
     cpu::check_layout();
+    match ffmpeg::check() {
+        Ok(versions) => eprintln!("gorky17: video: {versions}"),
+        Err(e) => {
+            eprintln!("gorky17: fatal: {e}");
+            std::process::exit(1);
+        }
+    }
     loader::reserve_memory();
     let image = loader::load(&exe);
     // Entry hooks: the same list the recompiler used (Source/Native/entry_hooks.txt).
