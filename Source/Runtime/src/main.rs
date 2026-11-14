@@ -21,6 +21,7 @@
 
 mod cpu;
 mod files;
+mod heap;
 mod kernel32;
 mod loader;
 
@@ -173,6 +174,8 @@ pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
     let name = s.hooks.iter().find(|h| h.0 == function).map(|h| h.1.as_str()).unwrap_or("?");
     eprintln!("gorky17: entered {name} ({function:#010x})");
     if s.stop_at_winmain && name == "WinMain" {
+        let (blocks, bytes) = s.k32.heap.in_use();
+        eprintln!("gorky17: heap at WinMain: {blocks} blocks in use, {bytes} bytes, {} warnings", s.k32.heap.warnings);
         eprintln!("gorky17: stopping at WinMain (--stop-at-winmain)");
         std::process::exit(0);
     }

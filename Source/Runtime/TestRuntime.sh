@@ -42,6 +42,16 @@ sed -nE 's/^  ([A-Z0-9]+\.DLL) \([0-9]+\): /\1 /p' Tools/Analysis/Output/Logs/St
 expect "called but not predicted"          "$(comm -23 "$out/functions_before_winmain.txt" "$out/functions_predicted.txt" | paste -sd, -)" 'KERNEL32.DLL!GetACP'
 expect "game files read before WinMain"    "$(grep -E '^  CreateFileA' $L | sed 's/^  //' | paste -sd, -)" 'CreateFileA("adjust.dat") -> not found,CreateFileA("adjust.kdt") -> opened'
 expect "nothing written (no Saves folder)" "$(test -e "$out/Saves" && echo written || echo none)" none
+# The C runtime's startup uses the heap (heap.rs): 17 HeapAlloc, 150 HeapReAlloc (its exit-function
+# table growing), 1 HeapFree; plus the runtime's own two strings (command line, environment).
+expect "heap at WinMain"                   "$(grep '^gorky17: heap at WinMain' $L | sed 's/^gorky17: heap at WinMain: //')" "18 blocks in use, 189540 bytes, 0 warnings"
+expect "HeapReAlloc calls before WinMain"  "$(grep -c '^call KERNEL32.DLL!HeapReAlloc ' $L | tr -d ' ')" 150
+
+echo "== Unit tests of the runtime (cargo test: the heap)"
+set +e
+GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
+set -e
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "8 passed"
 
 echo "== Run on: where the stand-ins end (the first Windows function WinMain needs that isn't there yet)"
 set +e

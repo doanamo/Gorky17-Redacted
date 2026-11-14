@@ -5,7 +5,8 @@
 //!
 //! All are stdcall: arguments on the guest stack, the function removes them (`stdcall_return`).
 
-use crate::cpu::{Cpu, arg, copy, fill, rd16, rd32, read_cstr, stdcall_return, wr16, wr32, write_bytes};
+use crate::cpu::{Cpu, arg, fill, rd16, read_cstr, stdcall_return, wr16, wr32, write_bytes};
+use crate::heap::Heap;
 use crate::loader;
 
 /// GetVersion on Windows 98: version 4.10 in the low word, bit 31 set (not Windows NT).
@@ -15,11 +16,13 @@ const KERNEL32_HANDLE: u32 = 0xbff7_0000;
 const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120;
 const INVALID_HANDLE_VALUE: u32 = 0xffff_ffff;
 const HEAP_ZERO_MEMORY: u32 = 8;
-/// Placeholder handle of the process heap(s) the C runtime creates.
-const HEAP_HANDLE: u32 = 0x00a0_0000;
+const HEAP_REALLOC_IN_PLACE_ONLY: u32 = 0x10;
+/// The heap's guest memory (the 4 GB layout is in loader.rs).
+const HEAP_START: u32 = 0x1000_0000;
+const HEAP_END: u32 = 0x4000_0000;
 
 pub struct Kernel32 {
-    heap_next: u32,
+    pub heap: Heap,
     regions_next: u32,
     last_error: u32,
     command_line: u32,
@@ -30,16 +33,7 @@ pub struct Kernel32 {
 
 impl Kernel32 {
     pub fn new() -> Kernel32 {
-        Kernel32 { heap_next: 0x1000_0000, regions_next: 0x4000_0000, last_error: 0, command_line: 0, environment: 0, unhandled_filter: 0 }
-    }
-
-    /// A heap block: 16-byte aligned, its size kept just before it. Blocks are never reused yet
-    /// (HeapFree does nothing): fine for reaching WinMain, to be replaced by a real allocator.
-    fn alloc(&mut self, size: u32) -> u32 {
-        let p = self.heap_next + 16;
-        wr32(p - 4, size);
-        self.heap_next = (p + size + 15) & !15;
-        p // guest memory starts zeroed and is never reused, so the block is all zeros
+        Kernel32 { heap: Heap::new(HEAP_START, HEAP_END), regions_next: 0x4000_0000, last_error: 0, command_line: 0, environment: 0, unhandled_filter: 0 }
     }
 
     /// A new region of guest memory (VirtualAlloc's reserve; also file views), 64 KB aligned.
@@ -49,9 +43,9 @@ impl Kernel32 {
         p
     }
 
-    /// A zero-terminated string in guest memory, made once.
+    /// A zero-terminated string in guest memory, made once (owned by the runtime, never freed).
     fn string(&mut self, bytes: &[u8]) -> u32 {
-        let p = self.alloc(bytes.len() as u32 + 2);
+        let p = self.heap.alloc(0, bytes.len() as u32 + 2, true).expect("guest heap full");
         write_bytes(p, bytes);
         p
     }
@@ -118,28 +112,33 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             std::process::exit(arg(c, 0) as i32);
         }
 
-        // ---- Memory ----
-        "HeapCreate" => stdcall_return(c, 3, HEAP_HANDLE),
-        "HeapDestroy" => stdcall_return(c, 1, 1),
-        "HeapAlloc" => {
-            let p = k.alloc(arg(c, 2));
-            let _zero = arg(c, 1) & HEAP_ZERO_MEMORY; // blocks are always zero (see alloc)
-            stdcall_return(c, 3, p)
+        // ---- Memory: the heap (heap.rs); failures return 0 (NULL), as on Windows ----
+        "HeapCreate" => {
+            let handle = k.heap.create();
+            stdcall_return(c, 3, handle)
         }
-        "HeapFree" => stdcall_return(c, 3, 1),
-        "HeapSize" => stdcall_return(c, 3, rd32(arg(c, 2) - 4)),
+        "HeapDestroy" => {
+            let ok = k.heap.destroy(arg(c, 0));
+            stdcall_return(c, 1, ok as u32)
+        }
+        "HeapAlloc" => {
+            // (heap, flags, size)
+            let p = k.heap.alloc(arg(c, 0), arg(c, 2), arg(c, 1) & HEAP_ZERO_MEMORY != 0);
+            stdcall_return(c, 3, p.unwrap_or(0))
+        }
+        "HeapFree" => {
+            let ok = k.heap.free(arg(c, 2));
+            stdcall_return(c, 3, ok as u32)
+        }
+        "HeapSize" => {
+            let size = k.heap.size(arg(c, 2));
+            stdcall_return(c, 3, size.unwrap_or(0xffff_ffff)) // Windows: -1 on failure
+        }
         "HeapReAlloc" => {
-            let (old, size) = (arg(c, 2), arg(c, 3));
-            let old_size = rd32(old - 4);
-            let p = if size <= old_size {
-                wr32(old - 4, size);
-                old
-            } else {
-                let p = k.alloc(size);
-                copy(p, old, old_size);
-                p
-            };
-            stdcall_return(c, 4, p)
+            // (heap, flags, block, size)
+            let flags = arg(c, 1);
+            let p = k.heap.realloc(arg(c, 2), arg(c, 3), flags & HEAP_ZERO_MEMORY != 0, flags & HEAP_REALLOC_IN_PLACE_ONLY != 0);
+            stdcall_return(c, 4, p.unwrap_or(0))
         }
         "VirtualAlloc" => {
             // Reserving gives a new 64 KB-aligned region; committing (an address given) returns

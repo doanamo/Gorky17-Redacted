@@ -6,7 +6,7 @@
 //!   0x00000000-0x00010000  no access, like Windows: a touch stops the program (memory_guard.c)
 //!   0x00200000-0x00300000  the main thread's stack (1 MB, Windows' default), growing down
 //!   0x00400000-            the exe (headers and sections, at its preferred base)
-//!   0x10000000-            heap blocks (HeapAlloc), see kernel32.rs
+//!   0x10000000-0x40000000  the heap (HeapAlloc), see heap.rs
 //!   0x40000000-            VirtualAlloc regions
 //!   0x7ffde000             the thread's data block (TIB): fs:[0] etc.
 //!   0xffff0000 + n         placeholder addresses of Windows functions (never real memory)

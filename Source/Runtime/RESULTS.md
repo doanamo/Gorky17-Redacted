@@ -50,3 +50,18 @@ Study: `Tools/Analysis/Scripts/ThreadStudy.py` (raw bytes and the call graph), l
 **A hang in the original game.** `f_0041cc00` reads the busy byte **once**. If it is set, it jumps to itself forever (`0x41cc09: jmp 0x41cc09`): the compiler turned `while (busy) {}` on a plain variable into an endless loop. On Windows the game freezes whenever the main thread gets there while the thread is in the middle of a frame (a short window, so it was rare). This is exactly the risk of two real threads sharing plain variables (PROJECT.md, open question on threads).
 
 **Decision (2026-11-14, user):** the thread runs like on Windows, as a real second thread, and is reconsidered in the Phase 5 rewrite. It is the loading screen shown between scene changes and before combat. What the runtime needs for it: a `Cpu`, a data block (`fs:[0]`) and a 64 KB guest stack per thread (the exception C already keeps its resume points and handler chain per `Cpu`); a lock around the Rust runtime's state (`static mut STATE` is single-thread today); the window and screen updated only from the main thread. Built when the game first calls `CreateThread`.
+
+### A real heap (2026-11-14)
+**Who allocates:** the game uses 8 Windows memory functions (`HeapCreate`, `HeapDestroy`, `HeapAlloc`, `HeapFree`, `HeapReAlloc`, `HeapSize`, `VirtualAlloc`, `VirtualFree`), called by **10 functions, all in the statically linked C runtime** (0x4f6efe–0x4fc239), **none in game code** (`Tools/Analysis/Scripts/ImportCallers.py`, log `Logs/MemoryCallers.txt`, 3 checks in `RunReports.sh`). The game uses `malloc`/`new`; the C runtime serves small blocks from its own small-block manager (whose regions come from `VirtualAlloc`) and passes large ones to `HeapAlloc`.
+
+**Before:** a bump allocator: each block came after the previous one and `HeapFree` did nothing, so nothing was ever reused. Fine for reaching `WinMain`, but every scene change or battle that frees its bitmaps would have grown the heap without limit.
+
+**Now:** `Source/Runtime/src/heap.rs`, on guest addresses 0x10000000–0x40000000 (768 MB):
+- free space is a set of free ranges, ordered by address (merging neighbours when a block is freed) and by size (the smallest range that fits: best fit);
+- the bookkeeping is in Rust, outside guest memory, so a game overrun can't damage the allocator;
+- each block is 16-byte aligned and followed by slack (rounded size + 16 bytes) filled with the marker 0xfd; a changed marker on free or resize means the game wrote past the end: a warning (Windows wouldn't notice either), to go into the known-bugs table if it happens;
+- like Windows: `HEAP_ZERO_MEMORY` zeroes, a reused block keeps its old contents otherwise, `HeapReAlloc` grows in place when the space after the block is free (`HEAP_REALLOC_IN_PLACE_ONLY` respected), freeing an unknown block returns FALSE (with a warning), `HeapDestroy` frees exactly that heap's blocks.
+
+**Checks** (`TestRuntime.sh`): 8 unit tests (`cargo test`: reuse, merging, best fit, zeroing, resizing in place and by moving, overrun and unknown-block reports, `HeapDestroy`, too-large requests). The startup to `WinMain` still makes 965 Windows calls, among them 150 `HeapReAlloc` (the C runtime's exit-function table growing, one static initializer at a time), and ends with **18 blocks in use, 189,540 bytes, 0 warnings**.
+
+**Not yet:** `VirtualAlloc`/`VirtualFree` still never reuse a region and don't zero decommitted pages (next step). No lock yet (needed when the second thread runs).

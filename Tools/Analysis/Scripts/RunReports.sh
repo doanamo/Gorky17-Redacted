@@ -126,6 +126,13 @@ expect "thread: drawing enabled elsewhere" "$(grep 'RESULT enable-writes-elsewhe
 expect "thread: wait that never re-reads" "$(grep 'RESULT hang-wait' $L | cut -d' ' -f2-)" "hang-wait=0x41cc00 jmp-self=0x41cc09 callers=12"
 expect "thread: functions drawing reaches" "$(num $L 'RESULT drawing-functions' 'functions=[0-9]+' | cut -d= -f2)" 11
 
+echo "== Phase 3 R0: who calls the Windows memory functions (the heap, heap.rs)"
+$P/ImportCallers.py "$out/CallGraph.json" Heap Virtual > "$logs/MemoryCallers.txt"
+L=$logs/MemoryCallers.txt
+expect "memory: Windows functions used"  "$(num $L 'RESULT imports' 'imports=[0-9]+' | cut -d= -f2)" 8
+expect "memory: callers in game code"    "$(num $L 'RESULT imports' 'game-callers=[0-9]+' | cut -d= -f2)" 0
+expect "memory: callers in the C runtime" "$(num $L 'RESULT imports' 'library-callers=[0-9]+' | cut -d= -f2)" 10
+
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"
 expect "AVI player references"         "$(num $logs/Step13AviPlayer.txt '^0x45d240' 'at [0-9]+ place.*of [0-9]+' | grep -oE '[0-9]+' | paste -sd+ - | bc)" 0
