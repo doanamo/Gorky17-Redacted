@@ -68,13 +68,25 @@ expect "virtual times before WinMain"      "$(times "$out/deterministic_1.txt")"
 expect "two deterministic runs: same log"  "$(cmp -s "$out/deterministic_1.txt" "$out/deterministic_2.txt" && echo same || echo differ)" same
 expect "two real runs: different times"    "$([ "$(times "$L")" != "$(times "$out/to_winmain_again.txt")" ] && echo differ || echo same)" differ
 
-echo "== Run on: where the stand-ins end (the first Windows function WinMain needs that isn't there yet)"
+echo "== Run on: the window (R1), then where the stand-ins end"
+# The game thread runs the game, winit's event loop the main thread (window.rs); a window
+# opens on the screen for a moment.
 set +e
-"$P" --saves "$out/Saves" Game/gorky17.exe > "$out/run.txt" 2>&1
+"$P" --trace --saves "$out/Saves" Game/gorky17.exe > "$out/run.txt" 2>&1
 code=$?
 set -e
+R=$out/run.txt
 expect "stops with a clear message"        "$code" 2
-expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_]+' "$out/run.txt" | head -1 | sed 's/.*: //')" 'USER32.DLL!LoadCursorA'
+expect "window opened"                     "$(grep '^gorky17: window ' $R)" 'gorky17: window "Gorky17": 640x480'
+# Messages Windows sends to the window procedure (0x403da0) while creating and showing it:
+# WM_CREATE (1), WM_SHOWWINDOW (0x18), WM_SIZE (5) with 640x480.
+expect "messages sent to the window procedure" "$(grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' $R | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -)" "0x1 0x0,0x18 0x1,0x5 0x0"
+expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
+expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_]+' $R | head -1 | sed 's/.*: //')" 'DDRAW.DLL!DirectDrawEnumerateA'
+for n in 1 2; do
+    "$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_$n.txt" 2>&1 || true
+done
+expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"
 G="$out/test_memory_guard"

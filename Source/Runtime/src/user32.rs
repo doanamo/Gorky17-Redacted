@@ -1,0 +1,338 @@
+//! USER32 (and GDI32's GetStockObject): window classes, the window, its messages and the
+//! cursor, on the game thread. The Mac window itself is window.rs, on the main thread.
+//!
+//! What the game does (Source/Runtime/RESULTS.md, "R1: the window"): `f_00401020` registers
+//! one window class whose window procedure is `f_00403da0`, and creates one window: normally a
+//! borderless window the size of the screen (`GetSystemMetrics`), with the `debug` switch a
+//! 640×480 window with a title bar. Its own loop (`f_00403d00`) takes messages with
+//! `PeekMessageA` and hands them to the window procedure with `DispatchMessageA`.
+//!
+//! How it's done here:
+//! - The screen is 640×480 (the display mode the game sets with DirectDraw), so the window is
+//!   640×480. On the Mac it always has a title bar; the size the game asks for is the inside.
+//! - Messages Windows *sends* (straight to the window procedure: WM_CREATE while creating,
+//!   WM_SHOWWINDOW and WM_SIZE while showing) are sent the same way here. Messages it *posts*
+//!   (from the user: closing, focus) go into the queue PeekMessageA reads.
+//! - Deterministic mode (`--deterministic`) ignores focus changes (they depend on the user) and
+//!   posts one activation when the window is first shown instead.
+//!
+//! Calling the window procedure means running game code from inside a Windows function, so
+//! the rules of Recompiler Design section 15 apply: nothing that needs cleanup (Vec, String,
+//! locks) is alive while it runs.
+
+use crate::cpu::{Cpu, arg, push32, rd32, read_cstr, stdcall_return, wr32};
+use crate::window::{self, Event, Request};
+use std::collections::VecDeque;
+
+/// The screen the game sees: the 640×480 display mode it switches to.
+const SCREEN_WIDTH: u32 = 640;
+const SCREEN_HEIGHT: u32 = 480;
+/// Handles: windows, cursors, icons, GDI objects (each its own range, apart from files.rs').
+const WINDOW_HANDLES: u32 = 0x0005_0000;
+const CURSOR_HANDLES: u32 = 0x0006_0000;
+const ICON_HANDLES: u32 = 0x0007_0000;
+const GDI_OBJECTS: u32 = 0x0008_0000;
+/// Class atoms (RegisterClassExA's result).
+const FIRST_ATOM: u32 = 0xc000;
+/// Return address pushed when the runtime calls game code (a window procedure): the game's
+/// `ret` only pops it.
+const CALLBACK_RETURN: u32 = 0xfffe_0010;
+
+const WM_CREATE: u32 = 0x0001;
+const WM_SIZE: u32 = 0x0005;
+const WM_ACTIVATE: u32 = 0x0006;
+const WM_CLOSE: u32 = 0x0010;
+const WM_SHOWWINDOW: u32 = 0x0018;
+const WM_ACTIVATEAPP: u32 = 0x001c;
+const WM_NCCREATE: u32 = 0x0081;
+const PM_REMOVE: u32 = 1;
+
+struct Class {
+    name: String,
+    window_proc: u32,
+}
+
+struct Win {
+    window_proc: u32,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Default)]
+pub struct User32 {
+    classes: Vec<Class>,
+    windows: Vec<Option<Win>>,
+    /// Posted messages: (window, message, wParam, lParam).
+    queue: VecDeque<[u32; 4]>,
+    /// ShowCursor's display count: the cursor shows while it's 0 or more.
+    cursor_count: i32,
+}
+
+impl User32 {
+    fn window(&self, handle: u32) -> Option<&Win> {
+        let i = handle.checked_sub(WINDOW_HANDLES)? / 4;
+        self.windows.get(i as usize)?.as_ref()
+    }
+
+    /// The window that gets user events: the first one.
+    fn main_window(&self) -> Option<u32> {
+        self.windows.iter().position(|w| w.is_some()).map(|i| WINDOW_HANDLES + 4 * i as u32)
+    }
+
+    /// Moves the window's events (main thread) into the message queue.
+    fn collect_events(&mut self) {
+        let Some(hwnd) = self.main_window() else { return };
+        let deterministic = crate::state().clock.is_deterministic();
+        for e in window::take_events() {
+            match e {
+                Event::Close => self.queue.push_back([hwnd, WM_CLOSE, 0, 0]),
+                Event::Focus(_) if deterministic => {}
+                Event::Focus(active) => self.post_activation(hwnd, active),
+            }
+        }
+    }
+
+    /// WM_ACTIVATEAPP and WM_ACTIVATE (WA_ACTIVE = 1, WA_INACTIVE = 0), as Windows sends them
+    /// when the program becomes active or stops being it.
+    fn post_activation(&mut self, hwnd: u32, active: bool) {
+        self.queue.push_back([hwnd, WM_ACTIVATEAPP, active as u32, 0]);
+        self.queue.push_back([hwnd, WM_ACTIVATE, active as u32, 0]);
+    }
+}
+
+/// Calls a window procedure (stdcall: hwnd, message, wParam, lParam) and returns its result.
+/// Section 15: the caller holds nothing that needs cleanup; neither does this function.
+fn call_window_proc(c: &mut Cpu, window_proc: u32, hwnd: u32, message: u32, wparam: u32, lparam: u32) -> u32 {
+    if crate::state().trace {
+        eprintln!("  -> window procedure {window_proc:#x}(message {message:#x}, {wparam:#x}, {lparam:#x})");
+    }
+    push32(c, lparam);
+    push32(c, wparam);
+    push32(c, message);
+    push32(c, hwnd);
+    push32(c, CALLBACK_RETURN);
+    unsafe { crate::dispatch(c, window_proc) };
+    c.eax
+}
+
+/// A resource name: a number (MAKEINTRESOURCE) or a string.
+fn resource_id(name: u32) -> u32 {
+    if name < 0x1_0000 { name } else { 0xffff }
+}
+
+/// Runs the USER32 or GDI32 function `name`. False if it isn't one of these.
+pub fn call(c: &mut Cpu, name: &str) -> bool {
+    if name == "GDI32.DLL!GetStockObject" {
+        let i = arg(c, 0);
+        stdcall_return(c, 1, GDI_OBJECTS + i);
+        return true;
+    }
+    let Some(function) = name.strip_prefix("USER32.DLL!") else { return false };
+    let u = &mut crate::state().user32;
+    match function {
+        "LoadCursorA" => {
+            // (instance, name): the system's cursors (IDC_ARROW = 0x7f00, ...); a handle that
+            // names it. The game draws its own cursor in the picture.
+            let id = resource_id(arg(c, 1));
+            stdcall_return(c, 2, CURSOR_HANDLES + (id & 0xffff));
+        }
+        "LoadIconA" => {
+            let id = resource_id(arg(c, 1));
+            stdcall_return(c, 2, ICON_HANDLES + (id & 0xffff));
+        }
+        "RegisterClassExA" => {
+            // WNDCLASSEXA: size 0, style 4, window procedure 8, ..., class name 40.
+            let p = arg(c, 0);
+            let (window_proc, class_name) = (rd32(p + 8), rd32(p + 40));
+            let name = if class_name < 0x1_0000 { format!("#{class_name}") } else { String::from_utf8_lossy(&read_cstr(class_name)).into_owned() };
+            u.classes.push(Class { name, window_proc });
+            stdcall_return(c, 1, FIRST_ATOM + u.classes.len() as u32 - 1);
+        }
+        "GetSystemMetrics" => {
+            let result = match arg(c, 0) {
+                0 => SCREEN_WIDTH,  // SM_CXSCREEN
+                1 => SCREEN_HEIGHT, // SM_CYSCREEN
+                n => {
+                    eprintln!("gorky17: warning: GetSystemMetrics({n}) not known yet: 0");
+                    0
+                }
+            };
+            stdcall_return(c, 1, result);
+        }
+        "AdjustWindowRect" => {
+            // (rect, style, menu): the Mac adds its own title bar outside the size the game
+            // asks for, so the rectangle stays as it is (CreateWindowExA takes it as the inside).
+            stdcall_return(c, 3, 1);
+        }
+        "SetRect" => {
+            let p = arg(c, 0);
+            for i in 0..4 {
+                wr32(p + 4 * i, arg(c, 1 + i));
+            }
+            stdcall_return(c, 5, 1);
+        }
+        "CreateWindowExA" => {
+            // (ex style, class, title, style, x, y, width, height, parent, menu, instance, param)
+            let class = arg(c, 1);
+            let class_name = if class < 0x1_0000 { format!("#{class}") } else { String::from_utf8_lossy(&read_cstr(class)).into_owned() };
+            let title = if arg(c, 2) == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(arg(c, 2))).into_owned() };
+            let (width, height) = (arg(c, 6), arg(c, 7));
+            let window_proc = u.classes.iter().find(|k| k.name.eq_ignore_ascii_case(&class_name)).map(|k| k.window_proc);
+            let Some(window_proc) = window_proc else {
+                eprintln!("gorky17: warning: CreateWindowExA: no window class \"{class_name}\"");
+                stdcall_return(c, 12, 0);
+                return true;
+            };
+            if u.main_window().is_some() {
+                eprintln!("gorky17: warning: CreateWindowExA: a second window (only one Mac window so far)");
+                stdcall_return(c, 12, 0);
+                return true;
+            }
+            let (reply, answer) = std::sync::mpsc::channel();
+            window::request(Request::Create { title: title.clone(), width, height, reply });
+            if answer.recv() != Ok(true) {
+                stdcall_return(c, 12, 0);
+                return true;
+            }
+            eprintln!("gorky17: window \"{title}\": {width}x{height}");
+            drop((title, class_name, answer));
+            u.windows.push(Some(Win { window_proc, width, height }));
+            let hwnd = WINDOW_HANDLES + 4 * (u.windows.len() as u32 - 1);
+            // WM_CREATE with a CREATESTRUCTA (48 bytes, on the game's stack): the arguments in
+            // reverse order. -1 from the window procedure means "don't create".
+            let (style, ex_style, x, y) = (arg(c, 3), arg(c, 0), arg(c, 4), arg(c, 5));
+            let fields = [arg(c, 11), arg(c, 10), arg(c, 9), arg(c, 8), height, width, y, x, style, arg(c, 2), class, ex_style];
+            let saved_esp = c.esp;
+            c.esp -= 48;
+            let create = c.esp;
+            for (i, v) in fields.into_iter().enumerate() {
+                wr32(create + 4 * i as u32, v);
+            }
+            let result = call_window_proc(c, window_proc, hwnd, WM_CREATE, 0, create);
+            c.esp = saved_esp;
+            if result == u32::MAX {
+                crate::state().user32.windows[((hwnd - WINDOW_HANDLES) / 4) as usize] = None;
+                window::request(Request::Destroy);
+                stdcall_return(c, 12, 0);
+                return true;
+            }
+            stdcall_return(c, 12, hwnd);
+        }
+        "ShowWindow" => {
+            // (window, how): shown unless SW_HIDE (0); sends WM_SHOWWINDOW and WM_SIZE.
+            let (hwnd, how) = (arg(c, 0), arg(c, 1));
+            let Some(w) = u.window(hwnd) else {
+                stdcall_return(c, 2, 0);
+                return true;
+            };
+            let (window_proc, size) = (w.window_proc, w.height << 16 | w.width);
+            if how != 0 {
+                window::request(Request::Show);
+                if crate::state().clock.is_deterministic() {
+                    u.post_activation(hwnd, true);
+                }
+            }
+            call_window_proc(c, window_proc, hwnd, WM_SHOWWINDOW, (how != 0) as u32, 0);
+            call_window_proc(c, window_proc, hwnd, WM_SIZE, 0, size);
+            stdcall_return(c, 2, 0); // it wasn't visible before
+        }
+        "UpdateWindow" => {
+            // Would send WM_PAINT for a damaged window; the game paints with DirectDraw.
+            stdcall_return(c, 1, 1);
+        }
+        "PeekMessageA" => {
+            // (message out, window, first, last, flags): the next message in the range (0, 0:
+            // any), removed with PM_REMOVE. MSG: window, message, wParam, lParam, time, point.
+            let (out, first, last, flags) = (arg(c, 0), arg(c, 2), arg(c, 3), arg(c, 4));
+            u.collect_events();
+            let wanted = |m: u32| (first == 0 && last == 0) || (first..=last).contains(&m);
+            let found = u.queue.iter().position(|m| wanted(m[1]));
+            let result = match found {
+                Some(i) => {
+                    let m = if flags & PM_REMOVE != 0 { u.queue.remove(i).unwrap() } else { u.queue[i] };
+                    let time = crate::state().clock.ticks();
+                    for (k, v) in [m[0], m[1], m[2], m[3], time, 0, 0].into_iter().enumerate() {
+                        wr32(out + 4 * k as u32, v);
+                    }
+                    1
+                }
+                None => 0,
+            };
+            stdcall_return(c, 5, result);
+        }
+        "TranslateMessage" => {
+            // Turns key presses into characters (WM_CHAR): comes with the keyboard.
+            stdcall_return(c, 1, 0);
+        }
+        "DispatchMessageA" => {
+            let m = arg(c, 0);
+            let (hwnd, message, wparam, lparam) = (rd32(m), rd32(m + 4), rd32(m + 8), rd32(m + 12));
+            let result = match u.window(hwnd).map(|w| w.window_proc) {
+                Some(window_proc) => call_window_proc(c, window_proc, hwnd, message, wparam, lparam),
+                None => 0,
+            };
+            stdcall_return(c, 1, result);
+        }
+        "SendMessageA" => {
+            let (hwnd, message, wparam, lparam) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+            let result = match u.window(hwnd).map(|w| w.window_proc) {
+                Some(window_proc) => call_window_proc(c, window_proc, hwnd, message, wparam, lparam),
+                None => 0,
+            };
+            stdcall_return(c, 4, result);
+        }
+        "PostMessageA" => {
+            let m = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
+            u.queue.push_back(m);
+            stdcall_return(c, 4, 1);
+        }
+        "DefWindowProcA" => {
+            // What Windows does with a message the game doesn't handle: nothing that matters
+            // here (WM_NCCREATE must say yes).
+            let message = arg(c, 1);
+            stdcall_return(c, 4, (message == WM_NCCREATE) as u32);
+        }
+        "GetForegroundWindow" => {
+            let active = crate::state().clock.is_deterministic() || window::focused();
+            let result = if active { u.main_window().unwrap_or(0) } else { 0 };
+            stdcall_return(c, 0, result);
+        }
+        "ShowCursor" => {
+            let show = arg(c, 0) != 0;
+            u.cursor_count += if show { 1 } else { -1 };
+            if u.cursor_count == 0 || u.cursor_count == -1 {
+                window::request(Request::CursorVisible(u.cursor_count >= 0));
+            }
+            stdcall_return(c, 1, u.cursor_count as u32);
+        }
+        "ClipCursor" => {
+            // Keeps the cursor inside a rectangle; on the Mac the window will grab the cursor
+            // when the game takes input (later). For now: accepted, no effect.
+            stdcall_return(c, 1, 1);
+        }
+        "GetClientRect" | "GetWindowRect" => {
+            let (hwnd, rect) = (arg(c, 0), arg(c, 1));
+            let result = match u.window(hwnd) {
+                Some(w) => {
+                    for (i, v) in [0, 0, w.width, w.height].into_iter().enumerate() {
+                        wr32(rect + 4 * i as u32, v);
+                    }
+                    1
+                }
+                None => 0,
+            };
+            stdcall_return(c, 2, result);
+        }
+        "DestroyWindow" => {
+            let hwnd = arg(c, 0);
+            let i = hwnd.wrapping_sub(WINDOW_HANDLES) / 4;
+            let ok = u.windows.get_mut(i as usize).and_then(|w| w.take()).is_some();
+            if ok {
+                window::request(Request::Destroy);
+            }
+            stdcall_return(c, 1, ok as u32);
+        }
+        _ => return false,
+    }
+    true
+}

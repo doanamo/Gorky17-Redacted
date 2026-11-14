@@ -40,7 +40,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/VideoPlay.c" 0x45d620 \
     -postScript Decompile.java "out=$out/Decompiled/Exceptions.c" 0x4028c0 0x401ca0 0x44d960 0x410bb0 0x44be80 0x4012a0 0x479b70 0x44c6c0 0x4ae1e0 \
     -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240 \
-    -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df
+    -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df \
+    -postScript Decompile.java "out=$out/Decompiled/Window.c" 0x401020 0x403da0 0x4011b0 0x403d00 0x438200
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -180,6 +181,24 @@ expect "time: the game's clock reads the counter" "$(grep -c 'QueryPerformanceCo
 expect "time: GetLocalTime beside OutputDebugStringA" "$(grep -c 'GetLocalTime\|OutputDebugStringA(' "$T" | tr -d ' ')" 3
 # GetSystemTimeAsFileTime: the C runtime's clock() (milliseconds since its start, / 10000).
 expect "time: clock() from the system time" "$(grep -c 'GetSystemTimeAsFileTime(&local_c)' "$T" | tr -d ' ')" 2
+
+echo "== Phase 3 R1: the window (user32.rs, window.rs)"
+W=$out/Decompiled/Window.c
+$P/ImportCallers.py "$out/CallGraph.json" USER32 GDI32 > "$logs/WindowCallers.txt"
+expect "window: USER32 and GDI32 functions" "$(num $logs/WindowCallers.txt 'RESULT imports' 'imports=[0-9]+' | cut -d= -f2)" 42
+# 0x401020: one window class with the window procedure 0x403da0, one window: borderless
+# (WS_POPUP) the size of the screen, or 640x480 with a title bar (0xc70000) with "debug".
+expect "window: window procedure"          "$(grep -c 'lpfnWndProc = FUN_00403da0' "$W" | tr -d ' ')" 1
+expect "window: borderless, screen-sized"  "$(grep -c 'CreateWindowExA(0,&DAT_0051bf44,param_2,0x80000000,0,0,nWidth,nHeight' "$W" | tr -d ' ')" 1
+expect "window: with a title bar (debug)"  "$(grep -c 'CreateWindowExA(0,&DAT_0051bf44,param_2,0xc70000' "$W" | tr -d ' ')" 1
+# The game's loop takes every message (PeekMessageA with PM_REMOVE) and dispatches it.
+expect "window: message loop"              "$(grep -c 'PeekMessageA(&local_1c,(HWND)0x0,0,0,1)' "$W" | tr -d ' ')" 2
+# The main handler (0x4011b0) ignores messages until WinMain sets 0x530f40 (after the window).
+expect "window: handler waits for WinMain" "$(grep -c 'if (DAT_00530f40 == 0)' "$W" | tr -d ' '),$(grep -c 'DAT_00530f40 = 1;' "$out/Decompiled/Exceptions.c" | tr -d ' ')" "1,1"
+# DirectDraw: found with GetModuleHandleA("DDRAW.DLL") (not loaded: "DirectX not detected");
+# DirectDrawEnumerateExA if GetProcAddress has it, else the imported DirectDrawEnumerateA.
+expect "window: DirectDraw by module handle" "$(grep -c 'GetModuleHandleA(s_DDRAW_DLL' "$W" | tr -d ' ')" 1
+expect "window: older enumeration as fallback" "$(grep -c 'DirectDrawEnumerateA(FUN_00438780,0)' "$W" | tr -d ' ')" 1
 
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"

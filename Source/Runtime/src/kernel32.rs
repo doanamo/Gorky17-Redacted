@@ -84,7 +84,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 0x0040_0000 // the exe itself
             } else {
                 let n = String::from_utf8_lossy(&read_cstr(name)).to_uppercase();
-                if n == "KERNEL32" || n == "KERNEL32.DLL" { KERNEL32_HANDLE } else { 0 }
+                module_handle(&n)
             };
             stdcall_return(c, 1, handle)
         }
@@ -99,7 +99,9 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         }
         "GetProcAddress" => {
             // Functions the game looks up at run time get placeholders like imports do;
-            // ones Windows 98 doesn't have (or name ordinals) give NULL.
+            // ones Windows 98 doesn't have (or name ordinals) give NULL. Other DLLs give NULL
+            // for now: the game then uses its imported fallbacks (DirectDrawEnumerateA instead
+            // of DirectDrawEnumerateExA, 0x438200).
             let (module, name) = (arg(c, 0), arg(c, 1));
             let wanted = if name < 0x10000 { None } else { Some(String::from_utf8_lossy(&read_cstr(name)).into_owned()) };
             let result = match (module, wanted) {
@@ -362,6 +364,28 @@ fn ctype1(b: u8) -> u16 {
 fn not_on_windows_98(c: &mut Cpu, k: &mut Kernel32, args: u32) {
     k.last_error = ERROR_CALL_NOT_IMPLEMENTED;
     stdcall_return(c, args, 0)
+}
+
+/// Module handles of the other DLLs the exe imports (KERNEL32 has its Windows 98 address):
+/// OTHER_MODULES + 0x10000 * their place in the import list.
+const OTHER_MODULES: u32 = 0x7000_0000;
+
+/// GetModuleHandleA: every DLL the exe imports is loaded when it starts, as on Windows, so
+/// each has a handle ("ddraw", "DDRAW.DLL"); anything else isn't loaded (0).
+fn module_handle(name: &str) -> u32 {
+    let wanted = name.strip_suffix(".DLL").unwrap_or(name);
+    if wanted == "KERNEL32" {
+        return KERNEL32_HANDLE;
+    }
+    let mut dlls: Vec<&str> = Vec::new();
+    for n in &crate::state().names {
+        let dll = n.split('!').next().unwrap_or("");
+        if !dlls.contains(&dll) {
+            dlls.push(dll);
+        }
+    }
+    let found = dlls.iter().position(|d| d.strip_suffix(".DLL").unwrap_or(d) == wanted);
+    found.map_or(0, |i| OTHER_MODULES + 0x1_0000 * i as u32)
 }
 
 /// A placeholder address for a Windows function found at run time (GetProcAddress).

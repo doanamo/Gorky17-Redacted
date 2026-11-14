@@ -53,6 +53,10 @@ impl Clock {
         Clock { deterministic, started: Instant::now(), now: Duration::ZERO }
     }
 
+    pub fn is_deterministic(&self) -> bool {
+        self.deterministic
+    }
+
     /// Time since the runtime started; in deterministic mode, moves the clock on by STEP.
     fn elapsed(&mut self) -> Duration {
         if self.deterministic {

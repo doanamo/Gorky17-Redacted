@@ -6,8 +6,11 @@
 //! C in native.o (RaiseException, RtlUnwind), and so is code the game copies into .data and
 //! patches (copied_code.c).
 //!
-//! Milestone M7: Windows functions are stand-ins, just enough to reach WinMain (kernel32.rs).
-//! A Windows function without a stand-in stops the program with its name.
+//! Windows functions are stand-ins (kernel32.rs, files.rs, registry.rs, clock.rs, user32.rs);
+//! a Windows function without a stand-in stops the program with its name.
+//!
+//! Two threads (window.rs): the main thread runs winit's event loop and the Mac window; the
+//! game runs on the "game" thread, from loading the exe to the end.
 //!
 //! Usage: gorky17 [--trace] [--stop-at-winmain] [--deterministic] [--saves <folder>] [path/to/gorky17.exe]
 //!   --trace            print every Windows call with its caller and result
@@ -28,7 +31,9 @@ mod heap;
 mod kernel32;
 mod loader;
 mod registry;
+mod user32;
 mod virtual_memory;
+mod window;
 
 use cpu::{Cpu, push32, rd32};
 use std::ffi::{CStr, c_char};
@@ -50,7 +55,7 @@ const RT_NESTED_HANDLER: u32 = 0xfffe_fff0;
 /// Return address given to the entry point: reaching it means the program returned.
 const PROGRAM_RETURNED: u32 = 0xfffe_0000;
 
-/// Everything the runtime keeps. One thread for now.
+/// Everything the runtime keeps, used by the game thread only.
 pub struct State {
     /// Windows function names by placeholder (index = address - IMPORT_BASE): the exe's imports,
     /// then any found at run time with GetProcAddress.
@@ -62,6 +67,7 @@ pub struct State {
     pub files: files::Files,
     pub registry: registry::Registry,
     pub clock: clock::Clock,
+    pub user32: user32::User32,
 }
 
 static mut STATE: Option<State> = None;
@@ -71,6 +77,12 @@ pub fn state() -> &'static mut State {
 }
 
 fn main() {
+    // The main thread belongs to the window system; the game gets its own (window.rs).
+    window::run(game)
+}
+
+/// The game thread: loads the exe and runs it, as Windows would start it.
+fn game() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
@@ -109,6 +121,7 @@ fn main() {
             registry: registry::Registry::new(saves.join("Registry.reg"), files::INSTALL_FOLDER),
             files: files::Files::new(game, saves),
             clock: clock::Clock::new(flag("--deterministic")),
+            user32: user32::User32::default(),
         });
     }
 
@@ -161,7 +174,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) {
+    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));
