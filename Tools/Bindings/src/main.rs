@@ -56,6 +56,7 @@ const FFMPEG_FUNCTIONS: &[&str] = &[
 const FFMPEG_TYPES: &[&str] = &[
     "AVFormatContext", "AVStream", "AVCodecParameters", "AVCodecContext", "AVFrame", "AVPacket",
     "AVRational", "AVMediaType", "AVPixelFormat", "AVSampleFormat", "AVCodecID", "AVChannelLayout",
+    "SwsFlags",
 ];
 const FFMPEG_CONSTANTS: &[&str] = &[
     "LIBAV(FORMAT|CODEC|UTIL)_VERSION_(MAJOR|MINOR|MICRO)",

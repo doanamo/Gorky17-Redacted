@@ -261,6 +261,22 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             // Would send WM_PAINT for a damaged window; the game paints with DirectDraw.
             stdcall_return(c, 1, 1);
         }
+        "WaitMessage" => {
+            // (): sleeps until a message is waiting. The game calls it while it is paused
+            // (game_tick, f_00403f60: inactive, after WM_ACTIVATEAPP 0) until it is activated
+            // again, e.g. when the player clicks the window. Deterministic runs are always
+            // active and never wait (the clock moves only by the game's own calls).
+            if !crate::state().clock.is_deterministic() {
+                loop {
+                    u.collect_events();
+                    if !u.queue.is_empty() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            stdcall_return(c, 0, 1);
+        }
         "PeekMessageA" => {
             // (message out, window, first, last, flags): the next message in the range (0, 0:
             // any), removed with PM_REMOVE. MSG: window, message, wParam, lParam, time, point.

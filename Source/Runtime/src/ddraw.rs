@@ -37,9 +37,9 @@ use crate::cpu::{Cpu, arg, fill, rd32, stdcall_return, wr16, wr32, write_bytes};
 use crate::heap::Heap;
 
 /// A GUID as its 16 bytes in memory (Data1..Data3 little-endian, then Data4).
-type Guid = [u8; 16];
+pub type Guid = [u8; 16];
 
-const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> Guid {
+pub const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> Guid {
     let a = d1.to_le_bytes();
     let b = d2.to_le_bytes();
     let c = d3.to_le_bytes();
@@ -77,6 +77,8 @@ const DDSCAPS_BACKBUFFER: u32 = 0x4;
 const DDSCAPS_COMPLEX: u32 = 0x8;
 const DDSCAPS_FLIP: u32 = 0x10;
 const DDSCAPS_FRONTBUFFER: u32 = 0x20;
+const DDSCAPS_OFFSCREENPLAIN: u32 = 0x40;
+const DDSCAPS_SYSTEMMEMORY: u32 = 0x800;
 const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
 const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
 /// DDPIXELFORMAT flag: a depth format.
@@ -114,6 +116,8 @@ pub enum Interface {
     DirectDraw4,
     Direct3D3,
     Surface4,
+    /// The first IDirectDrawSurface: DirectShow's video sample surface (amstream.rs).
+    Surface,
     Clipper,
     Device3,
     Viewport3,
@@ -170,6 +174,7 @@ impl Interface {
             Interface::DirectDraw4 => "IDirectDraw4",
             Interface::Direct3D3 => "IDirect3D3",
             Interface::Surface4 => "IDirectDrawSurface4",
+            Interface::Surface => "IDirectDrawSurface",
             Interface::Clipper => "IDirectDrawClipper",
             Interface::Device3 => "IDirect3DDevice3",
             Interface::Viewport3 => "IDirect3DViewport3",
@@ -191,6 +196,7 @@ impl Interface {
             Interface::DirectDraw4 => IDIRECTDRAW_METHODS.iter().chain(IDIRECTDRAW4_EXTRA.iter()).copied().collect(),
             Interface::Direct3D3 => IDIRECT3D3_METHODS.to_vec(),
             Interface::Surface4 => IDIRECTDRAWSURFACE4_METHODS.to_vec(),
+            Interface::Surface => IDIRECTDRAWSURFACE4_METHODS[..36].to_vec(), // IDirectDrawSurface's own 36
             Interface::Clipper => IDIRECTDRAWCLIPPER_METHODS.to_vec(),
             Interface::Device3 => IDIRECT3DDEVICE3_METHODS.to_vec(),
             Interface::Viewport3 => IDIRECT3DVIEWPORT3_METHODS.to_vec(),
@@ -243,6 +249,8 @@ pub struct DirectDraw {
     pub render_target: u32,
     /// Frames shown (Flip calls on the primary surface).
     pub frames: u32,
+    /// Pictures drawn straight onto the screen (Unlock of the primary surface).
+    pub screen_updates: u32,
     /// Strings and structures handed to the game's callbacks, by name.
     blocks: Vec<(&'static str, u32)>,
 }
@@ -294,7 +302,11 @@ impl DirectDraw {
 
     /// A new surface object with its pixels in guest memory.
     fn create_surface(&mut self, heap: &mut Heap, width: u32, height: u32, caps: u32, format: [u32; 8]) -> u32 {
-        let addr = self.create(heap, Interface::Surface4);
+        self.create_surface_as(heap, Interface::Surface4, width, height, caps, format)
+    }
+
+    fn create_surface_as(&mut self, heap: &mut Heap, interface: Interface, width: u32, height: u32, caps: u32, format: [u32; 8]) -> u32 {
+        let addr = self.create(heap, interface);
         let bits = format[3];
         let pitch = (width * bits / 8 + 3) & !3;
         let pixels = heap.alloc(0, pitch * height, true).expect("guest heap full");
@@ -307,6 +319,19 @@ impl DirectDraw {
 
     pub fn surface(&mut self, addr: u32) -> Option<&mut Surface> {
         self.surfaces.iter_mut().find(|s| s.addr == addr)
+    }
+
+    /// A video sample's surface (amstream.rs): an IDirectDrawSurface of `width` × `height` RGB
+    /// 565 in system memory, as DirectShow makes one in the display's format.
+    pub fn create_video_surface(&mut self, heap: &mut Heap, width: u32, height: u32) -> u32 {
+        self.create_surface_as(heap, Interface::Surface, width, height, DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN, RGB565)
+    }
+
+    /// Adds a reference to one of our objects (a COM pointer handed out again).
+    pub fn add_ref(&mut self, addr: u32) {
+        if let Some(o) = self.object(addr) {
+            o.refs += 1;
+        }
     }
 
     /// The first surface attached to `addr` whose caps include `caps`.
@@ -394,9 +419,11 @@ fn write_mode(p: u32, size: u32) {
 
 /// A surface as a DDSURFACEDESC2: size, pitch, pixel format, caps, and `pixels` (0 unless
 /// locked).
-fn write_surface_desc(p: u32, s: &Surface, pixels: u32) {
-    fill(p, SURFACE_DESC2_SIZE, 0);
-    wr32(p, SURFACE_DESC2_SIZE);
+fn write_surface_desc(p: u32, size: u32, s: &Surface, pixels: u32) {
+    // DDSURFACEDESC (0x6c) and DDSURFACEDESC2 (0x7c) share these fields; caps at 0x68 is the
+    // first word of DDSCAPS / DDSCAPS2.
+    fill(p, size, 0);
+    wr32(p, size);
     wr32(p + 0x04, DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT | if pixels != 0 { DDSD_LPSURFACE } else { 0 });
     wr32(p + 0x08, s.height);
     wr32(p + 0x0c, s.width);
@@ -420,7 +447,7 @@ fn write_device_desc(p: u32, software: bool) {
     }
 }
 
-fn read_guid(p: u32) -> Guid {
+pub fn read_guid(p: u32) -> Guid {
     let mut g = [0u8; 16];
     for (i, b) in g.iter_mut().enumerate() {
         *b = crate::cpu::rd8(p + i as u32);
@@ -428,7 +455,7 @@ fn read_guid(p: u32) -> Guid {
     g
 }
 
-fn guid_text(g: &Guid) -> String {
+pub fn guid_text(g: &Guid) -> String {
     let d1 = u32::from_le_bytes([g[0], g[1], g[2], g[3]]);
     let d2 = u16::from_le_bytes([g[4], g[5]]);
     let d3 = u16::from_le_bytes([g[6], g[7]]);
@@ -679,7 +706,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             }
             stdcall_return(c, 2, DD_OK);
         }
-        "GetSurfaceDesc" if interface == "IDirectDrawSurface4" => {
+        "GetSurfaceDesc" if interface.starts_with("IDirectDrawSurface") => {
             // (this, DDSURFACEDESC2): size, row length, pixel format and caps; no memory address
             // (that comes with Lock).
             let p = arg(c, 1);
@@ -687,14 +714,15 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 stdcall_return(c, 2, DDERR_INVALIDOBJECT);
                 return true;
             };
-            if p == 0 || rd32(p) != SURFACE_DESC2_SIZE {
+            let size = if p == 0 { 0 } else { rd32(p) };
+            if size != SURFACE_DESC_SIZE && size != SURFACE_DESC2_SIZE {
                 stdcall_return(c, 2, DDERR_INVALIDPARAMS);
                 return true;
             }
-            write_surface_desc(p, surface, 0);
+            write_surface_desc(p, size, surface, 0);
             stdcall_return(c, 2, DD_OK);
         }
-        "Lock" if interface == "IDirectDrawSurface4" => {
+        "Lock" if interface.starts_with("IDirectDrawSurface") => {
             // (this, rect or null, DDSURFACEDESC2, flags, event): the pixels' address, at the
             // rectangle's top-left corner if one is given; the game then reads and writes them
             // directly. Nothing else uses the memory meanwhile, so no waiting (DDLOCK_WAIT).
@@ -703,21 +731,44 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 stdcall_return(c, 5, DDERR_INVALIDOBJECT);
                 return true;
             };
-            if p == 0 || rd32(p) != SURFACE_DESC2_SIZE {
+            let size = if p == 0 { 0 } else { rd32(p) };
+            if size != SURFACE_DESC_SIZE && size != SURFACE_DESC2_SIZE {
                 stdcall_return(c, 5, DDERR_INVALIDPARAMS);
                 return true;
             }
             let (x, y) = if rect != 0 { (rd32(rect), rd32(rect + 4)) } else { (0, 0) };
             let bytes = surface.format[3] / 8;
             let address = surface.pixels + y * surface.pitch + x * bytes;
-            write_surface_desc(p, surface, address);
+            write_surface_desc(p, size, surface, address);
             surface.locks += 1;
             stdcall_return(c, 5, DD_OK);
         }
-        "Unlock" if interface == "IDirectDrawSurface4" => {
-            // (this, rect or null).
+        "Unlock" if interface.starts_with("IDirectDrawSurface") => {
+            // (this, rect or null). The game also draws straight onto the screen (the primary
+            // surface): the videos (play_video, f_00436ae0, locks it through f_004080c0). On
+            // Windows that shows at once; here the window gets the picture when the primary is
+            // unlocked.
             if let Some(surface) = dd.surface(this) {
                 surface.locks = surface.locks.saturating_sub(1);
+                if surface.caps & DDSCAPS_PRIMARYSURFACE != 0 && surface.locks == 0 {
+                    let (pixels, pitch, w, h) = (surface.pixels, surface.pitch, surface.width, surface.height);
+                    dd.screen_updates += 1;
+                    if (w, h) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+                        crate::display::submit(pixels, pitch);
+                    }
+                    if s.trace {
+                        let hash = picture_hash(dd.surface(this).expect("primary"));
+                        eprintln!("  screen {}: picture {hash:016x}", dd.screen_updates);
+                    }
+                    if let Some(folder) = &s.save_screens {
+                        if dd.screen_updates % 500 == 0 && (w, h) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+                            let file = folder.join(format!("screen_{:06}.bmp", dd.screen_updates));
+                            if let Err(e) = crate::display::save_bmp(&file, &crate::display::read_picture(pixels, pitch)) {
+                                eprintln!("gorky17: warning: can't save {}: {e}", file.display());
+                            }
+                        }
+                    }
+                }
             }
             stdcall_return(c, 2, DD_OK);
         }

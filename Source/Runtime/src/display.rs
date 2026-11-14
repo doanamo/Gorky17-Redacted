@@ -64,6 +64,11 @@ fragment float4 fragment_main(Corner c [[stage_in]], texture2d<float> picture [[
 /// Called on the game thread by `Flip`: copies the front buffer (guest memory at `pixels`,
 /// `pitch` bytes per row) and asks the main thread to show it.
 pub fn submit(pixels: u32, pitch: u32) {
+    submit_picture(read_picture(pixels, pitch));
+}
+
+/// The 640×480 picture at `pixels` in guest memory, `pitch` bytes per row.
+pub fn read_picture(pixels: u32, pitch: u32) -> Vec<u16> {
     let mut frame = vec![0u16; WIDTH * HEIGHT];
     for (y, row) in frame.chunks_exact_mut(WIDTH).enumerate() {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
@@ -72,7 +77,7 @@ pub fn submit(pixels: u32, pitch: u32) {
             *p = u16::from_le_bytes([src[2 * x], src[2 * x + 1]]);
         }
     }
-    submit_picture(frame);
+    frame
 }
 
 /// A test picture for checking the display (`--test-picture`): eight vertical color bars
@@ -103,6 +108,31 @@ pub fn submit_picture(picture: Vec<u16>) {
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
     }
+}
+
+/// Saves a 640×480 RGB 565 picture as a 24-bit BMP file (`--save-screens`, for looking at
+/// what the game shows without a screen; `sips -s format png` turns it into PNG).
+pub fn save_bmp(path: &std::path::Path, picture: &[u16]) -> std::io::Result<()> {
+    let (w, h) = (WIDTH as u32, HEIGHT as u32);
+    let row = w * 3; // 1920: already a multiple of 4
+    let mut out = Vec::with_capacity(54 + (row * h) as usize);
+    out.extend_from_slice(b"BM");
+    for v in [54 + row * h, 0, 54, 40, w, h] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&1u16.to_le_bytes()); // planes
+    out.extend_from_slice(&24u16.to_le_bytes()); // bits per pixel
+    for v in [0u32, row * h, 2835, 2835, 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for y in (0..HEIGHT).rev() {
+        // BMP rows go bottom to top, pixels as B, G, R.
+        for &p in &picture[y * WIDTH..(y + 1) * WIDTH] {
+            let (r, g, b) = ((p >> 11) & 31, (p >> 5) & 63, p & 31);
+            out.extend_from_slice(&[(b << 3 | b >> 2) as u8, (g << 2 | g >> 4) as u8, (r << 3 | r >> 2) as u8]);
+        }
+    }
+    std::fs::write(path, out)
 }
 
 /// The GPU side: the device, the shader, and the 640×480 RGB 565 texture the frames go into.
@@ -195,6 +225,7 @@ impl Gpu {
 
     /// Draws the texture into an off-screen 640×480 BGRA picture and reads it back: what the
     /// window would show, 4 bytes (B, G, R, A) per pixel. For tests.
+    #[cfg(test)]
     pub fn render_offscreen(&self) -> Result<Vec<u8>, String> {
         let target = Self::texture(&self.device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::RenderTarget)?;
         let commands = self.draw(&target).ok_or("cannot record the drawing")?;

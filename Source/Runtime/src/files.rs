@@ -112,6 +112,12 @@ impl Files {
         self.folders.iter().find_map(|f| Self::find_in(f, &parts))
     }
 
+    /// The Mac path of an existing game file (Saves/ first, then Game/), for code that opens
+    /// files itself (FFmpeg for the videos, amstream.rs). Read only.
+    pub fn host_path(&self, windows_path: &str) -> Option<PathBuf> {
+        self.locate(windows_path).filter(|p| p.is_file())
+    }
+
     /// Where `parts` goes in Saves/: existing folders and files matched without regard to
     /// case, the rest spelled as the game spells it.
     fn saves_path(&self, parts: &[String]) -> PathBuf {

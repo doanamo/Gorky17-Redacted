@@ -2811,6 +2811,31 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn swscale_version() -> ::std::os::raw::c_uint;
 }
+impl SwsFlags {
+    pub const SWS_STRICT: SwsFlags = SwsFlags(2048);
+    pub const SWS_PRINT_INFO: SwsFlags = SwsFlags(4096);
+    pub const SWS_FULL_CHR_H_INT: SwsFlags = SwsFlags(8192);
+    pub const SWS_FULL_CHR_H_INP: SwsFlags = SwsFlags(16384);
+    pub const SWS_ACCURATE_RND: SwsFlags = SwsFlags(262144);
+    pub const SWS_BITEXACT: SwsFlags = SwsFlags(524288);
+    pub const SWS_UNSTABLE: SwsFlags = SwsFlags(1048576);
+    pub const SWS_DIRECT_BGR: SwsFlags = SwsFlags(32768);
+    pub const SWS_ERROR_DIFFUSION: SwsFlags = SwsFlags(8388608);
+    pub const SWS_FAST_BILINEAR: SwsFlags = SwsFlags(1);
+    pub const SWS_BILINEAR: SwsFlags = SwsFlags(2);
+    pub const SWS_BICUBIC: SwsFlags = SwsFlags(4);
+    pub const SWS_X: SwsFlags = SwsFlags(8);
+    pub const SWS_POINT: SwsFlags = SwsFlags(16);
+    pub const SWS_AREA: SwsFlags = SwsFlags(32);
+    pub const SWS_BICUBLIN: SwsFlags = SwsFlags(64);
+    pub const SWS_GAUSS: SwsFlags = SwsFlags(128);
+    pub const SWS_SINC: SwsFlags = SwsFlags(256);
+    pub const SWS_LANCZOS: SwsFlags = SwsFlags(512);
+    pub const SWS_SPLINE: SwsFlags = SwsFlags(1024);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct SwsFlags(pub ::std::os::raw::c_uint);
 #[repr(C)]
 #[repr(align(8))]
 #[derive(Debug, Default, Copy, Clone)]

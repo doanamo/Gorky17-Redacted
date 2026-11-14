@@ -19,6 +19,10 @@
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
+//!   --save-screens <folder>  save every 500th picture drawn onto the screen as BMP (the
+//!                      videos draw there; for looking without a screen)
+//!   --quit-after <seconds>  end the program (exit code 4) if it still runs then: for
+//!                      unattended runs, e.g. a game paused because its window has no focus
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -27,6 +31,7 @@
 //! `extern "C-unwind"`, and while they call into C that may longjmp (game code, exceptions)
 //! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
 
+mod amstream;
 mod clock;
 mod cpu;
 mod ddraw;
@@ -93,6 +98,8 @@ pub struct State {
     pub trace: bool,
     /// --test-picture: show display.rs's test picture when the window opens.
     pub test_picture: bool,
+    /// --save-screens <folder>: every 500th picture drawn onto the screen saved as BMP.
+    pub save_screens: Option<std::path::PathBuf>,
     stop_at_winmain: bool,
     hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
@@ -102,6 +109,7 @@ pub struct State {
     pub user32: user32::User32,
     pub ddraw: ddraw::DirectDraw,
     pub ole32: ole32::Ole32,
+    pub amstream: amstream::AmStream,
 }
 
 static mut STATE: Option<State> = None;
@@ -121,9 +129,21 @@ fn game() {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     let saves_arg = value("--saves");
+    if let Some(seconds) = value("--quit-after").and_then(|v| v.parse::<u64>().ok()) {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+            eprintln!("gorky17: quitting after {seconds} s (--quit-after)");
+            std::process::exit(4);
+        });
+    }
+    // The exe is the first argument that is neither an option nor an option's value.
+    let option_values: Vec<usize> =
+        ["--saves", "--save-screens", "--quit-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
-        .find(|a| !a.starts_with("--") && Some(*a) != saves_arg.as_ref())
+        .enumerate()
+        .find(|(i, a)| !a.starts_with("--") && !option_values.contains(i))
+        .map(|(_, a)| a)
         .cloned()
         .unwrap_or_else(|| "Game/gorky17.exe".to_string());
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
@@ -157,6 +177,7 @@ fn game() {
             names: image.imports,
             trace: flag("--trace"),
             test_picture: flag("--test-picture"),
+            save_screens: value("--save-screens").map(std::path::PathBuf::from),
             stop_at_winmain: flag("--stop-at-winmain"),
             hooks,
             k32: kernel32::Kernel32::new(),
@@ -166,6 +187,7 @@ fn game() {
             user32: user32::User32::default(),
             ddraw: ddraw::DirectDraw::default(),
             ole32: ole32::Ole32::default(),
+            amstream: amstream::AmStream::default(),
         });
     }
 
@@ -218,7 +240,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) {
+    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

@@ -13,7 +13,9 @@
 0x004012a0  win_main                     sure   WinMain: builds the device list, shows the driver dialog, runs the game
 0x00401420  show_driver_dialog           sure   shows the driver dialog (template 0x65); Cancel ends the game; saves the choice as rmode
 0x00401730  driver_dialog_proc           sure   the driver dialog's procedure: fills the device list box, reads the selection on OK
+0x00401c60  pump_messages                guess  handles the window messages waiting (called by game_tick, also while paused)
 0x00401f20  exit_with_message            guess  ends the game, with an error message if given ("brak trybu graficznego 640x480")
+0x00403f60  game_tick                    sure   the game's timer tick: while paused (inactive) waits with WaitMessage; returns which tick it is
 0x00405470  apply_saved_device           sure   reads rmode back from the registry and applies the chosen device
 0x00405850  apply_device_mode            guess  between apply_saved_device and apply_device: applies the chosen mode
 0x00406700  build_device_list            sure   builds the list of graphics devices (640x480, 9-16 bits) and adds "Software Renderer" first
@@ -24,6 +26,8 @@
 0x00407a40  texture_format_callback      sure   EnumTextureFormats callback: keeps palettized 8-bit and RGB formats of 8 bits or more
 0x00407e20  owns_screen                  sure   IDirectDraw4::TestCooperativeLevel: whether the game still owns the screen
 0x00407e40  present_frame                guess  shows the finished frame (calls renderer_present)
+0x004080c0  lock_screen                  sure   locks the primary surface (the screen) for drawing straight onto it; sets the screen pointer and pitch
+0x004081c0  unlock_screen                sure   unlocks the primary surface locked by lock_screen
 0x00408710  clear_screen                 sure   clears the back buffer and Z-buffer to a color: Direct3D's Clear2, or its own code for the Software Renderer
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
 0x00413380  play_intro_video             guess  plays introkon.asf
