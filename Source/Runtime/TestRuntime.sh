@@ -46,12 +46,15 @@ expect "nothing written (no Saves folder)" "$(test -e "$out/Saves" && echo writt
 # table growing), 1 HeapFree; plus the runtime's own two strings (command line, environment).
 expect "heap at WinMain"                   "$(grep '^gorky17: heap at WinMain' $L | sed 's/^gorky17: heap at WinMain: //')" "18 blocks in use, 189540 bytes, 0 warnings"
 expect "HeapReAlloc calls before WinMain"  "$(grep -c '^call KERNEL32.DLL!HeapReAlloc ' $L | tr -d ' ')" 150
+# The small-block manager reserves its 1 MB region and commits the first 32 KB group of it
+# (virtual_memory.rs): both calls return the region's base.
+expect "VirtualAlloc before WinMain"       "$(grep '^call KERNEL32.DLL!VirtualAlloc ' $L | sed 's/.*-> //' | paste -sd, -)" "0x40000000,0x40000000"
 
-echo "== Unit tests of the runtime (cargo test: the heap)"
+echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory)"
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "8 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "14 passed"
 
 echo "== Run on: where the stand-ins end (the first Windows function WinMain needs that isn't there yet)"
 set +e

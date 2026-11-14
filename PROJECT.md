@@ -316,7 +316,8 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
   - [ ] Interface between recompiled C and the Rust runtime: plain C-compatible functions (`extern "C-unwind"`) for every import and COM method; follow `Tools/Recompiler/Design.md` section 15. The runtime routes `RaiseException`, `RtlUnwind` and `RT_NESTED_HANDLER` to the C in `native.o` (done in M7); COM vtables in guest memory with placeholder addresses
   - [x] **Guest null pointers crash** (2026-11-14): guest addresses 0x0–0xffff are inaccessible, as on Windows; a touch there stops the program with the guest address, read or write, and the function (`Source/Native/src/memory_guard.c`; details in `Source/Runtime/RESULTS.md`)
   - [x] A real heap (2026-11-14): `heap.rs`, freed blocks reused, best fit with merging, bookkeeping outside guest memory, overruns reported (details in `Source/Runtime/RESULTS.md`)
-  - [ ] KERNEL32/ADVAPI32: `VirtualAlloc`/`VirtualFree` reusing regions, writing files to `Saves/`, the registry stored in a file in `Saves/`
+  - [x] `VirtualAlloc`/`VirtualFree` and file views (2026-11-14): regions reused, uncommitted memory always zero, RAM given back to macOS (`virtual_memory.rs`)
+  - [ ] KERNEL32/ADVAPI32: writing files to `Saves/`, the registry stored in a file in `Saves/`
   - [x] **Thread model** decided (2026-11-14): a real second thread, like Windows. Built when the game first calls `CreateThread` (loading, R3), so it can be tested on the real thing
   - [ ] **Deterministic mode:** a virtual clock behind `timeGetTime`, `QueryPerformanceCounter` and `GetLocalTime`, input from a script, a hash of every shown frame in the log. Two runs must print the same log
   - [ ] Optional, needs Rosetta reinstalled once (ask first): save the real-x86 results of the flag, string and x87 tests as a committed answer file, so the 19 skipped checks run again without Rosetta. The answers are facts about the CPU, not game data
@@ -405,12 +406,13 @@ Not planned, just kept possible (noted 2026-11-13). Both halves can target WebAs
 *Updated 2026-11-14.*
 - **Done:** Phase 0 (setup), Phase 1 (analysis; verdict: go), Phase 2 (recompiler: M1–M5 and M7; M6 dropped), pointer-only code and copied code, the Step 12 correction.
 - **Where the game is:** 8,439 functions, every instruction translates. `Build/gorky17` is a native Mac program that runs the C runtime's startup and the 961 static initializers, enters `WinMain` and stops at the first Windows function without a stand-in: `USER32.DLL!LoadCursorA`.
-- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 93, `TestRecompiler.sh` 54 (19 more skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 19.
+- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 93, `TestRecompiler.sh` 54 (19 more skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 20.
 - **Plan reviewed and revised (2026-11-14):** Phase 3 starts with the game's own Software Renderer and has milestones R0–R6; Direct3D 6 on Metal moved to Phase 4b; new open questions (thread, device choice, reference, exe versions, prebuilt binaries). Window and input: `winit`. This file was split (results moved to the two `RESULTS.md` files).
 - **Thread study done and decided:** the second thread is the loading screen; it runs as a real thread, like Windows (built in R3, when the game first creates it); reconsidered in the rewrite.
 - **Left open on purpose** (decide when the milestone needs it): the crates beside winit, how winit fits the game's message loop, deterministic mode with the real thread.
 - **R0 started:** guest null pointers now crash with a report (guest address, read or write, function); `Source/Runtime/RESULTS.md` holds the runtime's detailed results.
 - **R0: a real heap** (`heap.rs`): freed blocks are reused; the startup ends with 18 blocks, 189,540 bytes in use.
-- **Next:** R0, `VirtualAlloc`/`VirtualFree` (regions reused, decommitted pages zeroed), then writing files to `Saves/` and the registry file.
+- **R0: regions** (`virtual_memory.rs`): `VirtualAlloc`/`VirtualFree` and file views reuse address space; uncommitted memory is always zero.
+- **Next:** R0, writing files to `Saves/` and the registry stored in a file there.
 
 Earlier status lines were a history; that history is in the two `RESULTS.md` files and in git.

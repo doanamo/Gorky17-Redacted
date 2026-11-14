@@ -8,6 +8,7 @@
 use crate::cpu::{Cpu, arg, fill, rd16, read_cstr, stdcall_return, wr16, wr32, write_bytes};
 use crate::heap::Heap;
 use crate::loader;
+use crate::virtual_memory::Regions;
 
 /// GetVersion on Windows 98: version 4.10 in the low word, bit 31 set (not Windows NT).
 const VERSION_WINDOWS_98: u32 = 0xc000_0a04;
@@ -20,10 +21,18 @@ const HEAP_REALLOC_IN_PLACE_ONLY: u32 = 0x10;
 /// The heap's guest memory (the 4 GB layout is in loader.rs).
 const HEAP_START: u32 = 0x1000_0000;
 const HEAP_END: u32 = 0x4000_0000;
+/// VirtualAlloc regions and mapped file views (virtual_memory.rs), up to below the thread's data block.
+const REGIONS_START: u32 = 0x4000_0000;
+const REGIONS_END: u32 = 0x7ff0_0000;
+const MEM_COMMIT: u32 = 0x1000;
+const MEM_RESERVE: u32 = 0x2000;
+const MEM_DECOMMIT: u32 = 0x4000;
+const MEM_RELEASE: u32 = 0x8000;
+const ERROR_INVALID_ADDRESS: u32 = 487;
 
 pub struct Kernel32 {
     pub heap: Heap,
-    regions_next: u32,
+    pub regions: Regions,
     last_error: u32,
     command_line: u32,
     environment: u32,
@@ -33,14 +42,7 @@ pub struct Kernel32 {
 
 impl Kernel32 {
     pub fn new() -> Kernel32 {
-        Kernel32 { heap: Heap::new(HEAP_START, HEAP_END), regions_next: 0x4000_0000, last_error: 0, command_line: 0, environment: 0, unhandled_filter: 0 }
-    }
-
-    /// A new region of guest memory (VirtualAlloc's reserve; also file views), 64 KB aligned.
-    pub fn region(&mut self, size: u32) -> u32 {
-        let p = self.regions_next;
-        self.regions_next = (p + size + 0xffff) & !0xffff;
-        p
+        Kernel32 { heap: Heap::new(HEAP_START, HEAP_END), regions: Regions::new(REGIONS_START, REGIONS_END), last_error: 0, command_line: 0, environment: 0, unhandled_filter: 0 }
     }
 
     /// A zero-terminated string in guest memory, made once (owned by the runtime, never freed).
@@ -141,13 +143,35 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 4, p.unwrap_or(0))
         }
         "VirtualAlloc" => {
-            // Reserving gives a new 64 KB-aligned region; committing (an address given) returns
-            // it as is: all guest memory is already usable and zeroed.
-            let (address, size) = (arg(c, 0), arg(c, 1));
-            let p = if address != 0 { address } else { k.region(size) };
-            stdcall_return(c, 4, p)
+            // (address or 0, size, MEM_RESERVE and/or MEM_COMMIT, protection): reserving makes a
+            // region (at the address, if given); committing pages of a region needs no work, as
+            // uncommitted memory is always zero. Committing without an address reserves too.
+            let (address, size, kind) = (arg(c, 0), arg(c, 1), arg(c, 2));
+            let p = if kind & MEM_RESERVE != 0 || address == 0 {
+                k.regions.reserve((address != 0).then_some(address), size)
+            } else if kind & MEM_COMMIT != 0 {
+                k.regions.commit(address, size)
+            } else {
+                None
+            };
+            if p.is_none() {
+                k.last_error = ERROR_INVALID_ADDRESS;
+            }
+            stdcall_return(c, 4, p.unwrap_or(0))
         }
-        "VirtualFree" => stdcall_return(c, 3, 1),
+        "VirtualFree" => {
+            // (address, size, MEM_DECOMMIT or MEM_RELEASE): the pages become zero again.
+            let (address, size, kind) = (arg(c, 0), arg(c, 1), arg(c, 2));
+            let ok = match kind {
+                MEM_DECOMMIT => k.regions.decommit(address, size),
+                MEM_RELEASE if size == 0 => k.regions.release(address),
+                _ => false,
+            };
+            if !ok {
+                k.last_error = ERROR_INVALID_ADDRESS;
+            }
+            stdcall_return(c, 3, ok as u32)
+        }
 
         // ---- Environment and text ----
         "GetEnvironmentStrings" => {

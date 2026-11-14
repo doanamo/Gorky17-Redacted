@@ -3,9 +3,8 @@
 //! small-block manager), so this is where every large allocation of the game ends up.
 //!
 //! How it works:
-//! - **Free space** is a set of free ranges, kept twice: by address (to merge neighbours when a
-//!   block is freed, "coalescing") and by size (to find the smallest range that fits, "best
-//!   fit"). Both are ordered sets, so every operation is a few lookups.
+//! - **Free space** is a set of free ranges (free_ranges.rs): a new block takes the smallest
+//!   range that fits ("best fit"), a freed block merges with free neighbours ("coalescing").
 //! - **The bookkeeping lives here in Rust**, not in guest memory: a game bug that writes past a
 //!   block can't damage the allocator (on Windows it would hit the next block's header).
 //! - **Each block has slack after it**: its size rounded up to 16, plus 16 bytes (about what a
@@ -19,7 +18,8 @@
 //! frees exactly that heap's blocks. Owner 0 is the runtime itself (strings it hands the game).
 
 use crate::cpu::{copy, fill, rd8};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::free_ranges::FreeRanges;
+use std::collections::HashMap;
 
 const ALIGN: u32 = 16;
 /// Bytes after every block, beyond its rounded size: room for small overruns, checked on free.
@@ -37,8 +37,7 @@ struct Block {
 }
 
 pub struct Heap {
-    free_by_addr: BTreeMap<u32, u32>,
-    free_by_size: BTreeSet<(u32, u32)>,
+    free: FreeRanges,
     blocks: HashMap<u32, Block>,
     heaps: Vec<u32>,
     next_handle: u32,
@@ -54,16 +53,7 @@ fn footprint(size: u32) -> Option<u32> {
 impl Heap {
     /// A heap on guest addresses `start..end` (both 16-byte aligned).
     pub fn new(start: u32, end: u32) -> Heap {
-        let mut h = Heap {
-            free_by_addr: BTreeMap::new(),
-            free_by_size: BTreeSet::new(),
-            blocks: HashMap::new(),
-            heaps: Vec::new(),
-            next_handle: FIRST_HANDLE,
-            warnings: 0,
-        };
-        h.add_free(start, end - start);
-        h
+        Heap { free: FreeRanges::new(start, end), blocks: HashMap::new(), heaps: Vec::new(), next_handle: FIRST_HANDLE, warnings: 0 }
     }
 
     /// HeapCreate: a new heap handle.
@@ -91,11 +81,7 @@ impl Heap {
     /// HeapAlloc: a new block of `size` bytes owned by heap `owner`, or None if nothing fits.
     pub fn alloc(&mut self, owner: u32, size: u32, zero: bool) -> Option<u32> {
         let need = footprint(size)?;
-        let &(len, start) = self.free_by_size.range((need, 0)..).next()?;
-        self.take_free(start, len);
-        if len > need {
-            self.add_free(start + need, len - need);
-        }
+        let start = self.free.take_best(need, ALIGN)?;
         self.blocks.insert(start, Block { size, footprint: need, owner });
         if zero {
             fill(start, size, 0);
@@ -113,7 +99,7 @@ impl Heap {
             return false;
         };
         self.check_slack(p, &b);
-        self.add_free(p, b.footprint);
+        self.free.give_back(p, b.footprint);
         true
     }
 
@@ -138,29 +124,22 @@ impl Heap {
         self.check_slack(p, &Block { size: old_size, footprint: old_footprint, owner });
         let need = footprint(size)?;
         if need > old_footprint {
-            let end = p + old_footprint;
-            let extra = need - old_footprint;
-            match self.free_by_addr.get(&end) {
-                Some(&len) if len >= extra => {
-                    self.take_free(end, len);
-                    if len > extra {
-                        self.add_free(end + extra, len - extra);
-                    }
+            if self.free.take_at(p + old_footprint, need - old_footprint) {
+                // grown in place, into the free space right after the block
+            } else if in_place_only {
+                return None;
+            } else {
+                let q = self.alloc(owner, size, false)?;
+                copy(q, p, old_size.min(size));
+                if zero && size > old_size {
+                    fill(q + old_size, size - old_size, 0);
                 }
-                _ if in_place_only => return None,
-                _ => {
-                    let q = self.alloc(owner, size, false)?;
-                    copy(q, p, old_size.min(size));
-                    if zero && size > old_size {
-                        fill(q + old_size, size - old_size, 0);
-                    }
-                    let old = self.blocks.remove(&p).unwrap();
-                    self.add_free(p, old.footprint);
-                    return Some(q);
-                }
+                let old = self.blocks.remove(&p).unwrap();
+                self.free.give_back(p, old.footprint);
+                return Some(q);
             }
         } else if need < old_footprint {
-            self.add_free(p + need, old_footprint - need);
+            self.free.give_back(p + need, old_footprint - need);
         }
         if zero && size > old_size {
             fill(p + old_size, size - old_size, 0);
@@ -184,28 +163,6 @@ impl Heap {
     fn warn(&mut self, what: &str) {
         self.warnings += 1;
         eprintln!("gorky17: warning: heap: {what}");
-    }
-
-    /// Adds a free range, merged with free neighbours on both sides.
-    fn add_free(&mut self, mut start: u32, mut len: u32) {
-        if let Some((&before, &before_len)) = self.free_by_addr.range(..start).next_back() {
-            if before + before_len == start {
-                self.take_free(before, before_len);
-                start = before;
-                len += before_len;
-            }
-        }
-        if let Some(&after_len) = self.free_by_addr.get(&(start + len)) {
-            self.take_free(start + len, after_len);
-            len += after_len;
-        }
-        self.free_by_addr.insert(start, len);
-        self.free_by_size.insert((len, start));
-    }
-
-    fn take_free(&mut self, start: u32, len: u32) {
-        self.free_by_addr.remove(&start);
-        self.free_by_size.remove(&(len, start));
     }
 }
 

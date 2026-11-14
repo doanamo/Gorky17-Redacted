@@ -25,6 +25,7 @@ const ERROR_PATH_NOT_FOUND: u32 = 3;
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_NO_MORE_FILES: u32 = 18;
+const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const PAGE_READONLY: u32 = 2;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -223,11 +224,16 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                 Some(data)
             });
             let result = match data {
-                Some(data) => {
-                    let view = crate::state().k32.region(data.len() as u32);
-                    write_bytes(view, &data);
-                    view
-                }
+                Some(data) => match crate::state().k32.regions.reserve(None, data.len() as u32) {
+                    Some(view) => {
+                        write_bytes(view, &data);
+                        view
+                    }
+                    None => {
+                        *last_error = ERROR_NOT_ENOUGH_MEMORY;
+                        0
+                    }
+                },
                 None => {
                     *last_error = ERROR_ACCESS_DENIED;
                     0
@@ -235,7 +241,11 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             };
             stdcall_return(c, 5, result);
         }
-        "UnmapViewOfFile" => stdcall_return(c, 1, 1),
+        "UnmapViewOfFile" => {
+            // The view's region is released (zeroed, its address space reused).
+            let ok = crate::state().k32.regions.release(arg(c, 0));
+            stdcall_return(c, 1, ok as u32)
+        }
         "CloseHandle" => {
             let handle = arg(c, 0);
             if (MAPPING_HANDLES..MAPPING_HANDLES + 0x1_0000).contains(&handle) {

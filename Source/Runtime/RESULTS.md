@@ -64,4 +64,21 @@ Study: `Tools/Analysis/Scripts/ThreadStudy.py` (raw bytes and the call graph), l
 
 **Checks** (`TestRuntime.sh`): 8 unit tests (`cargo test`: reuse, merging, best fit, zeroing, resizing in place and by moving, overrun and unknown-block reports, `HeapDestroy`, too-large requests). The startup to `WinMain` still makes 965 Windows calls, among them 150 `HeapReAlloc` (the C runtime's exit-function table growing, one static initializer at a time), and ends with **18 blocks in use, 189,540 bytes, 0 warnings**.
 
-**Not yet:** `VirtualAlloc`/`VirtualFree` still never reuse a region and don't zero decommitted pages (next step). No lock yet (needed when the second thread runs).
+**Not yet:** no lock (needed when the second thread runs). Free ranges are now shared with the regions (`free_ranges.rs`, next section).
+
+### Regions: VirtualAlloc, VirtualFree and file views (2026-11-14)
+**How the C runtime uses them** (the generated C of its three call sites): its small-block manager reserves **1 MB** (`VirtualAlloc(0, 0x100000, MEM_RESERVE)`), commits **32 KB groups** inside it (`MEM_COMMIT`), decommits a group when all its blocks are free (`VirtualFree(…, 0x8000, MEM_DECOMMIT)`) and releases the empty region (`MEM_RELEASE`). Windows promises that committed pages start as zeros.
+
+**Before:** every reserve took new address space and `VirtualFree` did nothing: no reuse, and a group decommitted and committed again kept its old contents. `MapViewOfFile` used the same allocator and `UnmapViewOfFile` did nothing, so every mapped file stayed in memory.
+
+**Now:**
+- `Source/Runtime/src/free_ranges.rs`: the free-range bookkeeping (best fit with alignment, taking an exact range, merging on give-back), moved out of the heap so the heap and the regions share it.
+- `Source/Runtime/src/virtual_memory.rs`, on guest addresses 0x40000000–0x7ff00000:
+  - regions in steps of 64 KB (Windows' allocation granularity), anywhere or at a requested address; released regions are reused;
+  - **rule: memory that isn't committed is zero.** Decommitting or releasing resets the pages at once, so committing needs no work. Whole macOS pages (16 KB) get fresh pages mapped over them (`mmap` with `MAP_FIXED`), which gives their RAM back to macOS; the parts before and after are cleared byte by byte;
+  - an address outside any region fails (NULL / FALSE, `ERROR_INVALID_ADDRESS`) with a warning.
+- `UnmapViewOfFile` releases the view's region.
+
+**Checks** (`TestRuntime.sh`): 6 new unit tests (1 for free ranges, 5 for regions: 64 KB rounding and reuse, reserving at an address, decommitted and released pages are zero while neighbours survive, **a decommitted page leaves RAM** (`mincore`), addresses outside regions fail), 14 unit tests in all. At startup the C runtime reserves its region at **0x40000000** and commits the first group there; the startup is otherwise unchanged (965 calls, heap state as before).
+
+**Not covered:** which pages are committed isn't tracked: touching a reserved but uncommitted page works here, where Windows would stop the program. Protecting them like the null guard would need tracking in 16 KB units (Windows commits 4 KB pages). The file views' release is tested only through the regions' unit tests; the game hasn't mapped a file yet.

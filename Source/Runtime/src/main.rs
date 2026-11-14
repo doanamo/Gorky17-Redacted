@@ -21,9 +21,11 @@
 
 mod cpu;
 mod files;
+mod free_ranges;
 mod heap;
 mod kernel32;
 mod loader;
+mod virtual_memory;
 
 use cpu::{Cpu, push32, rd32};
 use std::ffi::{CStr, c_char};

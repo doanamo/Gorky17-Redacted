@@ -7,7 +7,7 @@
 //!   0x00200000-0x00300000  the main thread's stack (1 MB, Windows' default), growing down
 //!   0x00400000-            the exe (headers and sections, at its preferred base)
 //!   0x10000000-0x40000000  the heap (HeapAlloc), see heap.rs
-//!   0x40000000-            VirtualAlloc regions
+//!   0x40000000-0x7ff00000  VirtualAlloc regions and mapped file views, see virtual_memory.rs
 //!   0x7ffde000             the thread's data block (TIB): fs:[0] etc.
 //!   0xffff0000 + n         placeholder addresses of Windows functions (never real memory)
 
