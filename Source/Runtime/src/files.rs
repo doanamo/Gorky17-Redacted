@@ -8,12 +8,17 @@
 //! `C:\GORKY17\dat\Common\lang.dat` both mean `dat/Common/lang.dat` in those folders. Like on
 //! Windows, upper and lower case don't matter.
 //!
-//! Writing isn't connected yet: opening for writing is refused (and logged) until the game
-//! first needs it; it will create the file in `Saves/`.
+//! Writing always goes to `Saves/`:
+//! - a new file is created there, with any missing folders on its way (the game expects its
+//!   `SaveGame` folder to exist, as the installer would have made it);
+//! - an original file from `Game/` opened for writing is first copied to `Saves/`, and the copy
+//!   is changed ("copy on write"); from then on the copy is the file;
+//! - deleting works only on files in `Saves/`: an original can't be deleted (access denied, with
+//!   a warning). Only the developer tool at 0x40ff70 deletes files.
 
 use crate::cpu::{Cpu, arg, fill, rd32, read_cstr, stdcall_return, wr32, write_bytes};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// The game's install folder as Windows paths name it (what GetModuleFileNameA reports).
@@ -26,7 +31,16 @@ const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_NO_MORE_FILES: u32 = 18;
 const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
+const ERROR_FILE_EXISTS: u32 = 80;
+const ERROR_INVALID_PARAMETER: u32 = 87;
+const ERROR_ALREADY_EXISTS: u32 = 183;
 const GENERIC_WRITE: u32 = 0x4000_0000;
+/// CreateFileA's creation modes.
+const CREATE_NEW: u32 = 1;
+const CREATE_ALWAYS: u32 = 2;
+const OPEN_EXISTING: u32 = 3;
+const OPEN_ALWAYS: u32 = 4;
+const TRUNCATE_EXISTING: u32 = 5;
 const PAGE_READONLY: u32 = 2;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
@@ -36,12 +50,15 @@ const FILE_HANDLES: u32 = 0x0001_0000;
 const FIND_HANDLES: u32 = 0x0002_0000;
 const MAPPING_HANDLES: u32 = 0x0003_0000;
 
+/// A folder entry as FindFirstFileA reports it: name, is a folder, size, last-write time (FILETIME).
+type Entry = (String, bool, u64, u64);
+
 pub struct Files {
     /// Searched in this order: Saves/, then Game/.
     folders: Vec<PathBuf>,
     open: Vec<Option<File>>,
-    /// One folder search: the matching entries (name, is folder, size) and the next one to return.
-    finds: Vec<Option<(Vec<(String, bool, u64)>, usize)>>,
+    /// One folder search: the matching entries and the next one to return.
+    finds: Vec<Option<(Vec<Entry>, usize)>>,
     /// File mappings: the file handle they map.
     mappings: Vec<Option<u32>>,
 }
@@ -95,6 +112,84 @@ impl Files {
         self.folders.iter().find_map(|f| Self::find_in(f, &parts))
     }
 
+    /// Where `parts` goes in Saves/: existing folders and files matched without regard to
+    /// case, the rest spelled as the game spells it.
+    fn saves_path(&self, parts: &[String]) -> PathBuf {
+        let mut path = self.folders[0].clone();
+        for part in parts {
+            let existing = std::fs::read_dir(&path).ok().and_then(|d| {
+                d.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part)).map(|e| e.path())
+            });
+            path = existing.unwrap_or_else(|| path.join(part));
+        }
+        path
+    }
+
+    /// CreateFileA: opens or creates a file (`disposition`: CREATE_NEW ... TRUNCATE_EXISTING).
+    /// Reading only: the file as found (Saves/, then Game/). Writing: always a file in Saves/.
+    /// Returns the handle, or the Windows error code.
+    pub fn open(&mut self, windows_path: &str, write: bool, disposition: u32) -> Result<u32, u32> {
+        let parts = Self::parts(windows_path).ok_or(ERROR_PATH_NOT_FOUND)?;
+        let found = self.locate(windows_path).filter(|p| p.is_file());
+        if found.as_ref().is_some_and(|_| disposition == CREATE_NEW) {
+            return Err(ERROR_FILE_EXISTS);
+        }
+        if found.is_none() && matches!(disposition, OPEN_EXISTING | TRUNCATE_EXISTING) {
+            return Err(ERROR_FILE_NOT_FOUND);
+        }
+        // Does the file start empty?
+        let empty = match disposition {
+            CREATE_NEW | CREATE_ALWAYS | TRUNCATE_EXISTING => true,
+            OPEN_EXISTING | OPEN_ALWAYS => found.is_none(),
+            _ => return Err(ERROR_INVALID_PARAMETER),
+        };
+        let file = if !write && !empty {
+            File::open(found.unwrap()).map_err(|_| ERROR_ACCESS_DENIED)?
+        } else {
+            let target = self.saves_path(&parts);
+            let io = || -> std::io::Result<File> {
+                std::fs::create_dir_all(target.parent().unwrap())?;
+                if !empty && found.as_ref() != Some(&target) {
+                    std::fs::copy(found.as_ref().unwrap(), &target)?; // copy on write
+                }
+                OpenOptions::new().read(true).write(true).create(true).truncate(empty).open(&target)
+            };
+            io().map_err(|e| {
+                eprintln!("gorky17: warning: cannot write {}: {e}", target.display());
+                ERROR_ACCESS_DENIED
+            })?
+        };
+        self.open.push(Some(file));
+        Ok(FILE_HANDLES + 4 * (self.open.len() as u32 - 1))
+    }
+
+    /// DeleteFileA: only files in Saves/; an original in Game/ can't be deleted.
+    pub fn delete(&mut self, windows_path: &str) -> Result<(), u32> {
+        let parts = Self::parts(windows_path).ok_or(ERROR_PATH_NOT_FOUND)?;
+        if let Some(p) = Self::find_in(&self.folders[0], &parts).filter(|p| p.is_file()) {
+            return std::fs::remove_file(p).map_err(|_| ERROR_ACCESS_DENIED);
+        }
+        if self.locate(windows_path).is_some_and(|p| p.is_file()) {
+            eprintln!("gorky17: warning: DeleteFileA(\"{windows_path}\"): an original game file, not deleted");
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        Err(ERROR_FILE_NOT_FOUND)
+    }
+
+    /// CreateDirectoryA: a new folder in Saves/. Fails if the name exists (in either folder)
+    /// or its parent doesn't.
+    pub fn create_folder(&mut self, windows_path: &str) -> Result<(), u32> {
+        let parts = Self::parts(windows_path).filter(|p| !p.is_empty()).ok_or(ERROR_PATH_NOT_FOUND)?;
+        if self.folders.iter().any(|f| Self::find_in(f, &parts).is_some()) {
+            return Err(ERROR_ALREADY_EXISTS);
+        }
+        let parent = &parts[..parts.len() - 1];
+        if !self.folders.iter().any(|f| Self::find_in(f, parent).is_some_and(|p| p.is_dir())) {
+            return Err(ERROR_PATH_NOT_FOUND);
+        }
+        std::fs::create_dir_all(self.saves_path(&parts)).map_err(|_| ERROR_ACCESS_DENIED)
+    }
+
     fn file(&mut self, handle: u32) -> Option<&mut File> {
         let i = handle.checked_sub(FILE_HANDLES)? / 4;
         self.open.get_mut(i as usize)?.as_mut()
@@ -108,26 +203,19 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
         "CreateFileA" => {
             // (name, access, share, security, creation, flags, template)
             let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
-            let access = arg(c, 1);
-            if access & GENERIC_WRITE != 0 {
-                eprintln!("gorky17: CreateFileA(\"{name}\") for writing: refused (writing to Saves/ comes later)");
-                *last_error = ERROR_ACCESS_DENIED;
-                stdcall_return(c, 7, INVALID_HANDLE_VALUE);
-                return true;
-            }
-            let opened = f.locate(&name).filter(|p| p.is_file()).and_then(|p| File::open(p).ok());
-            let result = match opened {
-                Some(file) => {
-                    f.open.push(Some(file));
-                    FILE_HANDLES + 4 * (f.open.len() as u32 - 1)
-                }
-                None => {
-                    *last_error = ERROR_FILE_NOT_FOUND;
-                    INVALID_HANDLE_VALUE
-                }
-            };
+            let (write, disposition) = (arg(c, 1) & GENERIC_WRITE != 0, arg(c, 4));
+            let result = f.open(&name, write, disposition).unwrap_or_else(|e| {
+                *last_error = e;
+                INVALID_HANDLE_VALUE
+            });
             if crate::state().trace {
-                eprintln!("  CreateFileA(\"{name}\") -> {}", if result == INVALID_HANDLE_VALUE { "not found" } else { "opened" });
+                let what = match (result == INVALID_HANDLE_VALUE, *last_error) {
+                    (true, ERROR_FILE_NOT_FOUND) => "not found".to_string(),
+                    (true, e) => format!("error {e}"),
+                    (false, _) if write => "opened for writing".to_string(),
+                    (false, _) => "opened".to_string(),
+                };
+                eprintln!("  CreateFileA(\"{name}\") -> {what}");
             }
             stdcall_return(c, 7, result);
         }
@@ -153,6 +241,60 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                 wr32(read_out, got as u32);
             }
             stdcall_return(c, 5, 1);
+        }
+        "WriteFile" => {
+            // (handle, buffer, bytes to write, bytes written, overlapped)
+            let (handle, buffer, n, written_out) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+            let data: Vec<u8> = (0..n).map(|i| crate::cpu::rd8(buffer + i)).collect();
+            let ok = f.file(handle).is_some_and(|file| file.write_all(&data).is_ok());
+            drop(data);
+            if written_out != 0 {
+                wr32(written_out, if ok { n } else { 0 });
+            }
+            if !ok {
+                *last_error = ERROR_ACCESS_DENIED; // a read-only handle, or the disk failed
+            }
+            stdcall_return(c, 5, ok as u32);
+        }
+        "SetEndOfFile" => {
+            // The file ends at the current position.
+            let ok = f.file(arg(c, 0)).is_some_and(|file| file.stream_position().and_then(|p| file.set_len(p)).is_ok());
+            if !ok {
+                *last_error = ERROR_INVALID_HANDLE;
+            }
+            stdcall_return(c, 1, ok as u32);
+        }
+        "FlushFileBuffers" => {
+            // Writes go straight to macOS (no buffer of ours), so there's nothing to flush.
+            let ok = f.file(arg(c, 0)).is_some();
+            stdcall_return(c, 1, ok as u32);
+        }
+        "DeleteFileA" => {
+            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
+            let result = f.delete(&name);
+            if let Err(e) = result {
+                *last_error = e;
+            }
+            stdcall_return(c, 1, result.is_ok() as u32);
+        }
+        "CreateDirectoryA" => {
+            // (name, security)
+            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
+            let result = f.create_folder(&name);
+            if let Err(e) = result {
+                *last_error = e;
+            }
+            stdcall_return(c, 2, result.is_ok() as u32);
+        }
+        "SetFileAttributesA" => {
+            // (name, attributes): Mac files have no read-only/hidden/archive flags of Windows'
+            // kind; succeeds for an existing file and changes nothing.
+            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
+            let ok = f.locate(&name).is_some();
+            if !ok {
+                *last_error = ERROR_FILE_NOT_FOUND;
+            }
+            stdcall_return(c, 2, ok as u32);
         }
         "SetFilePointer" => {
             // (handle, low 32 bits, address of the high 32 bits or 0, from: 0 start, 1 current, 2 end)
@@ -290,25 +432,26 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             // The folder's entries from Saves/ and Game/ (Saves/ wins for the same name), plus
             // "." and "..", which Windows lists in every folder but the drive's root.
             let parts = Files::parts(folder);
-            let mut entries: Vec<(String, bool, u64)> = Vec::new();
+            let mut entries: Vec<Entry> = Vec::new();
             let mut found_folder = false;
             for root in &f.folders {
                 let Some(dir) = parts.as_ref().and_then(|p| Files::find_in(root, p)).filter(|d| d.is_dir()) else { continue };
                 found_folder = true;
                 for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                     let name = e.file_name().to_string_lossy().into_owned();
-                    if name.starts_with('.') || entries.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&name)) {
+                    if name.starts_with('.') || entries.iter().any(|e| e.0.eq_ignore_ascii_case(&name)) {
                         continue; // Mac hidden files (.DS_Store) aren't the game's
                     }
                     let meta = e.metadata().ok();
-                    entries.push((name, meta.as_ref().is_some_and(|m| m.is_dir()), meta.map_or(0, |m| m.len())));
+                    let time = meta.as_ref().and_then(|m| m.modified().ok()).map_or(0, filetime);
+                    entries.push((name, meta.as_ref().is_some_and(|m| m.is_dir()), meta.map_or(0, |m| m.len()), time));
                 }
             }
             if found_folder {
-                entries.insert(0, ("..".to_string(), true, 0));
-                entries.insert(0, (".".to_string(), true, 0));
+                entries.insert(0, ("..".to_string(), true, 0, 0));
+                entries.insert(0, (".".to_string(), true, 0, 0));
             }
-            entries.retain(|(n, _, _)| wildcard_match(wildcard, n));
+            entries.retain(|e| wildcard_match(wildcard, &e.0));
             if crate::state().trace {
                 eprintln!("  FindFirstFileA(\"{pattern}\") -> {} entries", entries.len());
             }
@@ -350,10 +493,22 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
     true
 }
 
-/// WIN32_FIND_DATAA (320 bytes): attributes, three times (left 0), size high/low, name.
-fn write_find_data(data: u32, (name, is_dir, size): &(String, bool, u64)) {
+/// A Mac file time as a Windows FILETIME: 100-nanosecond steps since 1601-01-01 (UTC).
+fn filetime(t: std::time::SystemTime) -> u64 {
+    let since_1970 = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    since_1970.as_nanos() as u64 / 100 + 116_444_736_000_000_000
+}
+
+/// WIN32_FIND_DATAA (320 bytes): attributes, creation / last access / last write times (all
+/// three the Mac's last-write time: the game compares last-write times to find the newest
+/// save), size high/low, name.
+fn write_find_data(data: u32, (name, is_dir, size, time): &Entry) {
     fill(data, 320, 0);
     wr32(data, if *is_dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_ARCHIVE });
+    for at in [4, 12, 20] {
+        wr32(data + at, *time as u32);
+        wr32(data + at + 4, (*time >> 32) as u32);
+    }
     wr32(data + 28, (size >> 32) as u32);
     wr32(data + 32, *size as u32);
     let bytes = name.as_bytes();
@@ -376,4 +531,77 @@ fn wildcard_match(pattern: &str, name: &str) -> bool {
         }
     }
     go(pattern.as_bytes(), name.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A game folder with one original file, and an empty Saves folder, for each test.
+    fn folders(name: &str) -> (Files, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("gorky17_files_test_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (game, saves) = (root.join("Game"), root.join("Saves"));
+        std::fs::create_dir_all(game.join("dat")).unwrap();
+        std::fs::write(game.join("dat/Original.txt"), "original").unwrap();
+        (Files::new(game.clone(), saves.clone()), game, saves)
+    }
+
+    fn contents(f: &mut Files, handle: u32) -> String {
+        let file = f.file(handle).unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        let mut s = String::new();
+        file.read_to_string(&mut s).unwrap();
+        s
+    }
+
+    #[test]
+    fn new_files_go_to_saves_with_their_folders() {
+        let (mut f, game, saves) = folders("new");
+        let h = f.open("SaveGame\\1.sav", true, CREATE_ALWAYS).unwrap();
+        f.file(h).unwrap().write_all(b"saved").unwrap();
+        assert_eq!(std::fs::read(saves.join("SaveGame/1.sav")).unwrap(), b"saved");
+        assert!(!game.join("SaveGame").exists());
+        // Found again, in any case, with the full Windows path too.
+        let again = f.open("C:\\GORKY17\\savegame\\1.SAV", false, OPEN_EXISTING).unwrap();
+        assert_eq!(contents(&mut f, again), "saved");
+        assert_eq!(f.open("SaveGame\\1.sav", true, CREATE_NEW), Err(ERROR_FILE_EXISTS));
+        assert_eq!(f.open("SaveGame\\2.sav", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
+        assert_eq!(f.open("D:\\elsewhere.txt", true, CREATE_ALWAYS), Err(ERROR_PATH_NOT_FOUND));
+    }
+
+    #[test]
+    fn originals_are_copied_before_they_change() {
+        let (mut f, game, saves) = folders("copy");
+        let h = f.open("dat\\original.txt", true, OPEN_EXISTING).unwrap();
+        assert_eq!(contents(&mut f, h), "original"); // the copy starts as the original
+        f.file(h).unwrap().write_all(b"!").unwrap();
+        assert_eq!(std::fs::read_to_string(game.join("dat/Original.txt")).unwrap(), "original");
+        assert_eq!(std::fs::read_to_string(saves.join("dat/Original.txt")).unwrap(), "original!");
+        // Truncating starts empty, still without touching the original.
+        let t = f.open("dat\\Original.txt", true, TRUNCATE_EXISTING).unwrap();
+        assert_eq!(contents(&mut f, t), "");
+        assert_eq!(std::fs::read_to_string(game.join("dat/Original.txt")).unwrap(), "original");
+    }
+
+    #[test]
+    fn delete_and_folders() {
+        let (mut f, game, saves) = folders("delete");
+        assert_eq!(f.delete("dat\\Original.txt"), Err(ERROR_ACCESS_DENIED));
+        assert!(game.join("dat/Original.txt").exists());
+        f.open("dat\\Mine.txt", true, CREATE_NEW).unwrap();
+        assert_eq!(f.delete("dat\\mine.txt"), Ok(()));
+        assert_eq!(f.delete("dat\\mine.txt"), Err(ERROR_FILE_NOT_FOUND));
+        assert_eq!(f.create_folder("dat"), Err(ERROR_ALREADY_EXISTS)); // exists in Game/
+        assert_eq!(f.create_folder("dat\\new"), Ok(())); // parent only in Game/: fine
+        assert!(saves.join("dat/new").is_dir());
+        assert_eq!(f.create_folder("no\\such"), Err(ERROR_PATH_NOT_FOUND));
+    }
+
+    #[test]
+    fn file_times_are_windows_filetimes() {
+        assert_eq!(filetime(std::time::UNIX_EPOCH), 116_444_736_000_000_000);
+        let one_second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        assert_eq!(filetime(one_second), 116_444_736_010_000_000);
+    }
 }
