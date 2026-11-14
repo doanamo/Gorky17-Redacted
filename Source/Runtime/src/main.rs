@@ -25,6 +25,7 @@
 
 mod clock;
 mod cpu;
+mod dialog;
 mod files;
 mod free_ranges;
 mod heap;

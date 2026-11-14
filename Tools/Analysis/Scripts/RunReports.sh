@@ -213,8 +213,8 @@ expect "device: dialog functions' callers" "$($P/ImportCallers.py "$out/CallGrap
 expect "device: SDK dialog never called"   "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x4389f2 | head -1 | sed 's/^0x4389f2: //')" "stored as a value at 0 place(s), target of 0 relative call/jmp"
 # Device entries are 0x10c bytes, linked by +0x6c; rmode is 0x84 bytes (read by 0x401420, 0x405470).
 expect "device: entry size, rmode size"    "$(grep -c 'iVar10 = iVar5 + 0x10c;' "$D" | tr -d ' '),$(grep -c 'FUN_00417290(s_rmode_0051bfcc,local_90,0x84)' "$D" | tr -d ' ')" "1,2"
-# The dialog's list box (control 1000): LB_ADDSTRING (0x180) per visible entry, LB_SETCURSEL
-# (0x18c) for the preselection, LB_GETCURSEL (0x188) on OK or a double click.
+# The dialog's list box (control 1000): LB_ADDSTRING (0x180) per visible entry, LB_SELECTSTRING
+# (0x18c, from the start: wParam -1) with the preselected entry, LB_GETCURSEL (0x188) on OK or a double click.
 expect "device: list box messages"         "$(grep -oE 'SendDlgItemMessageA\(param_1,1000,0x[0-9a-f]+' "$D" | sed 's/.*,//' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 0x180,2 0x188,1 0x18c"
 expect "device: only entries with +0x68 == 0 listed" "$(grep -c 'if (\*(int \*)(lParam + 0x68) == 0)' "$D" | tr -d ' ')" 1
 # The "Software Renderer" entry (0x53d538) is a copy of the entry 0x406b40(0,1) picks (640x480,

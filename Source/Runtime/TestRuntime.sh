@@ -50,11 +50,11 @@ expect "HeapReAlloc calls before WinMain"  "$(grep -c '^call KERNEL32.DLL!HeapRe
 # (virtual_memory.rs): both calls return the region's base.
 expect "VirtualAlloc before WinMain"       "$(grep '^call KERNEL32.DLL!VirtualAlloc ' $L | sed 's/.*-> //' | paste -sd, -)" "0x40000000,0x40000000"
 
-echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files, clock)"
+echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files, clock, dialog)"
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "24 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "25 passed"
 
 echo "== The deterministic clock (clock.rs): the same times in every run"
 times() { grep -E '^  (QueryPerformanceCounter|GetSystemTimeAsFileTime) -> ' "$1" | paste -sd, -; }

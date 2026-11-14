@@ -66,6 +66,8 @@ pub struct User32 {
     queue: VecDeque<[u32; 4]>,
     /// ShowCursor's display count: the cursor shows while it's 0 or more.
     cursor_count: i32,
+    /// The open dialog box (dialog.rs), if any.
+    pub dialog: Option<crate::dialog::Dialog>,
 }
 
 impl User32 {
@@ -102,7 +104,7 @@ impl User32 {
 
 /// Calls a window procedure (stdcall: hwnd, message, wParam, lParam) and returns its result.
 /// Section 15: the caller holds nothing that needs cleanup; neither does this function.
-fn call_window_proc(c: &mut Cpu, window_proc: u32, hwnd: u32, message: u32, wparam: u32, lparam: u32) -> u32 {
+pub fn call_window_proc(c: &mut Cpu, window_proc: u32, hwnd: u32, message: u32, wparam: u32, lparam: u32) -> u32 {
     if crate::state().trace {
         eprintln!("  -> window procedure {window_proc:#x}(message {message:#x}, {wparam:#x}, {lparam:#x})");
     }
@@ -128,6 +130,9 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         return true;
     }
     let Some(function) = name.strip_prefix("USER32.DLL!") else { return false };
+    if crate::dialog::call(c, function) {
+        return true;
+    }
     let u = &mut crate::state().user32;
     match function {
         "LoadCursorA" => {
