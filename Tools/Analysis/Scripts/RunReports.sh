@@ -112,6 +112,20 @@ expect "software: ... with a Direct3D draw" "$(num $L 'RESULT triangle-functions
 expect "software: Direct3D draw calls"  "$(grep -c '^  0x[0-9a-f]*: Draw' $L | tr -d ' ')" 4
 expect "software: vertex format global" "$(grep 'RESULT vertex-format-globals' $L | cut -d= -f2)" 0x51c9d0
 
+echo "== Phase 3 R0: the game's second thread (busy flag 0x54c78c, drawing-enabled flag 0x54c78b)"
+$P/ThreadStudy.py "$EXE" "$out/Functions.json" "$out/CallGraph.json" 0x54c78c 0x54c78b > "$logs/ThreadStudy.txt"
+L=$logs/ThreadStudy.txt
+expect "thread: CreateThread calls"     "$(grep 'RESULT calls CreateThread' $L | cut -d= -f2)" 1
+expect "thread: ExitThread calls"       "$(grep 'RESULT calls ExitThread' $L | cut -d= -f2)" 1
+expect "thread: Sleep calls"            "$(grep 'RESULT calls Sleep' $L | cut -d= -f2)" 4
+expect "thread: functions calling Sleep" "$(grep 'RESULT sleep-functions' $L | cut -d= -f2)" 0x410ef0,0x410f50,0x4110a0
+expect "thread: synchronization functions" "$(grep 'RESULT sync-functions' $L | cut -d= -f2 | cut -d' ' -f1)" 0
+expect "thread: start address"          "$(grep 'RESULT thread-start' $L | cut -d= -f2)" 0x410f50
+expect "thread: busy flag written only by" "$(grep 'RESULT busy-writers' $L | cut -d= -f2)" 0x410f50
+expect "thread: drawing enabled elsewhere" "$(grep 'RESULT enable-writes-elsewhere' $L | cut -d' ' -f3-)" "set=5 cleared=5 functions=3"
+expect "thread: wait that never re-reads" "$(grep 'RESULT hang-wait' $L | cut -d' ' -f2-)" "hang-wait=0x41cc00 jmp-self=0x41cc09 callers=12"
+expect "thread: functions drawing reaches" "$(num $L 'RESULT drawing-functions' 'functions=[0-9]+' | cut -d= -f2)" 11
+
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"
 expect "AVI player references"         "$(num $logs/Step13AviPlayer.txt '^0x45d240' 'at [0-9]+ place.*of [0-9]+' | grep -oE '[0-9]+' | paste -sd+ - | bc)" 0

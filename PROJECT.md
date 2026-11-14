@@ -69,7 +69,7 @@ It re-hashes all 526 files against `Game/Game.sha256` and reports any changed, m
 **Reproducing the whole analysis** (tested 2026-11-13, about 2 minutes, every documented number checked):
 ```bash
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project, steps 1-7, with stage reports: 29 checks
-Tools/Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14, exceptions, startup path, copied code, software renderer: 80 checks
+Tools/Analysis/Scripts/RunReports.sh          # final-state reports, steps 8-14, exceptions, startup path, copied code, software renderer, thread: 90 checks
 ```
 - `RebuildAnalysis.sh` re-imports the exe and replays every step that changes the Ghidra project. **After each step it runs that stage's read-only reports** (some documented numbers describe intermediate states, e.g. step 4's orphan code after step 3).
 - `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–14.
@@ -241,6 +241,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
   - a second thread would draw, while macOS wants window work on the main thread;
   - the runtime's state (`static mut STATE`) is single-thread only;
   - two real threads sharing plain variables is fragile in optimized C on arm64 (the compiler may keep a value in a register; arm64 orders memory writes more loosely than x86).
+  - **Studied 2026-11-14** (`ThreadStudy.py`, details in `Source/Runtime/RESULTS.md`): no synchronization functions at all; `Sleep` is called only by the three thread functions; the main thread pauses the animation around its loading work. **The original game can hang:** `f_0041cc00` reads the busy byte once and then loops forever if a frame is half drawn.
   - **Recommended: only one of the two runs at a time, switching at `Sleep`** (and `ExitThread`). Every wait loop of both sides calls `Sleep`, so nothing can hang; the run stays deterministic; it fits the WebAssembly note (no real threads in the core). Confirm what the thread draws when R3 runs it.
 - [ ] How does the game choose its graphics device: a registry setting, the "Select New Direct3D Driver" dialog, or both? We need it to pick "Software Renderer" (flag 0x54b150 = 1) without a dialog. Note: the Software Renderer entry is a *copy* of a Direct3D device entry (Step 12), so our device enumeration must report at least one device. First task of R2.
 - [ ] **Reference for comparing behaviour:** Wine or a Windows PC, and when? Until then the golden run (R3) only protects against *changes*, not against mistakes that were there from the start.
@@ -391,7 +392,7 @@ Not planned, just kept possible (noted 2026-11-13). Both halves can target WebAs
 *Updated 2026-11-14.*
 - **Done:** Phase 0 (setup), Phase 1 (analysis; verdict: go), Phase 2 (recompiler: M1–M5 and M7; M6 dropped), pointer-only code and copied code, the Step 12 correction.
 - **Where the game is:** 8,439 functions, every instruction translates. `Build/gorky17` is a native Mac program that runs the C runtime's startup and the 961 static initializers, enters `WinMain` and stops at the first Windows function without a stand-in: `USER32.DLL!LoadCursorA`.
-- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 80, `TestRecompiler.sh` 54 (19 more skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 16.
+- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 90, `TestRecompiler.sh` 54 (19 more skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 16.
 - **Plan reviewed and revised (2026-11-14):** Phase 3 starts with the game's own Software Renderer and has milestones R0–R6; Direct3D 6 on Metal moved to Phase 4b; new open questions (thread, device choice, reference, exe versions, prebuilt binaries). Window and input: `winit`. This file was split (results moved to the two `RESULTS.md` files).
 - **Left open on purpose** (decide when the milestone needs it): the thread model, the crates beside winit, how winit fits the game's message loop.
 - **R0 started:** guest null pointers now crash with a report (guest address, read or write, function); `Source/Runtime/RESULTS.md` holds the runtime's detailed results.
