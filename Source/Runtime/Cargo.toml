@@ -11,3 +11,13 @@ path = "src/main.rs"
 
 [dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+# Metal, to show the frames (display.rs); the versions winit 0.30 uses (objc2 0.5).
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSString", "NSError", "NSGeometry"] }
+objc2-metal = { version = "0.2", features = [
+    "MTLDevice", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder", "MTLRenderCommandEncoder",
+    "MTLLibrary", "MTLRenderPipeline", "MTLRenderPass", "MTLTexture", "MTLPixelFormat", "MTLTypes",
+    "MTLResource", "MTLDrawable",
+] }
+objc2-quartz-core = { version = "0.2", features = ["CALayer", "CAMetalLayer", "objc2-metal"] }
+raw-window-handle = "0.6"

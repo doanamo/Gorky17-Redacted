@@ -814,8 +814,8 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
         "Flip" if interface == "IDirectDrawSurface4" => {
             // (this, override, flags): shows the back buffer. As on Windows, the surfaces swap
             // their memory: the front buffer object now holds the finished picture and the back
-            // buffer object the old one, which the game draws over next. (Showing the picture on
-            // the Mac comes next: through Metal, decision log 2026-11-14.)
+            // buffer object the old one, which the game draws over next. The finished picture
+            // goes to the Mac window (display.rs, Metal).
             let (target, flags) = (arg(c, 1), arg(c, 2));
             let back = if target != 0 { Some(target) } else { dd.attached_with(this, DDSCAPS_BACKBUFFER) };
             let (Some(back), true) = (back, dd.surface(this).is_some()) else {
@@ -830,6 +830,10 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             };
             dd.surface(this).expect("front").pixels = back_pixels;
             dd.frames += 1;
+            let front = dd.surface(this).expect("front");
+            if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+                crate::display::submit(front.pixels, front.pitch);
+            }
             if s.trace {
                 let hash = picture_hash(dd.surface(this).expect("front"));
                 eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}", dd.frames);

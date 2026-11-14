@@ -238,6 +238,14 @@ After the setup, `apply_device` (`f_00406e10`) clears and shows the screen three
 - **Up to the first video:** **12 frames, all black** (the hash of 614,400 zero bytes, proved by a unit test), the sound data loaded (`dat\common\sound.dat`, `voice.dat`), then `create_video_stream` (`f_00436940`) calls **`CoCreateInstance`** for DirectShow's player: the run's stop.
 - 7 functions named (`FunctionNames.txt`: 46).
 
+### The frames in the Mac window, through Metal (2026-11-14)
+`display.rs` shows each flipped frame in the window (decided: Metal from the start, PROJECT.md decision log).
+- **Path of a frame:** `Flip` (ddraw.rs) copies the front buffer (640×480 RGB 565) and asks the main thread to show it (`Request::Present`, at most one queued; frames in between are skipped). The main thread uploads it into a Metal texture of the same format (**`B5G6R5Unorm`**: the GPU reads the game's pixels as they are, no conversion on the CPU) and draws one window-covering triangle that samples it into the window's **`CAMetalLayer`** (set as the NSView's layer). Sampling is "nearest": on a Retina screen each game pixel is a sharp 2×2 block. The drawable follows the window's pixel size.
+- **The shader** is compiled from source when the window opens (macOS's Metal compiler), so building needs no Xcode tools.
+- **Crates:** `objc2` 0.5, `objc2-foundation`, `objc2-metal`, `objc2-quartz-core` 0.2, `raw-window-handle` 0.6: the versions winit 0.30 already uses, all in Cargo's cache (built offline, nothing downloaded).
+- **Proof without a screen:** the GPU part (`Gpu`) is apart from the window, so the unit test `metal_draws_the_test_picture` draws the **test picture** (8 color bars, a gray ramp, a red corner square) with the same shader and texture into an off-screen picture, reads it back and checks 9 points: colors, which way is up, which way is left. The first run found a slip in the test picture itself (the ramp's green stopped at 62 of 63), fixed. `TestRuntime.sh` (48): unit tests 30, and Metal sets up in the real window without complaint.
+- **Looking at it:** `Build/gorky17 --test-picture` shows the test picture for 15 s when the window opens, then the game goes on (12 black frames, then the stop at the first video). Screenshots from here failed: the terminal has no Screen Recording permission, and the computer-use tools only see `.app` programs.
+
 ### The game's videos (2026-11-14)
 The main menu plays a video in the background (user), so the videos can't be skipped. What they are (`Tools/Analysis/Scripts/AsfInfo.py`, reading only the ASF headers; 5 checks in `RunReports.sh`, log `Logs/Videos.txt`):
 - **15 files** in `Game/avi/`. **14: MS-MPEG-4 v3 video (`MP43`) with WMA v1 sound; 1 (`incubus.asf`): MS-MPEG-4 v1 video (`MPG4`) with MP3 sound.** All sound is 44.1 kHz stereo.

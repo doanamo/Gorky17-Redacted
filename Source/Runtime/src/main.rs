@@ -19,6 +19,8 @@
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
+//!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
+//!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
 //!
 //! Rules for this code (Recompiler Design section 15): functions called from C are
@@ -29,6 +31,7 @@ mod clock;
 mod cpu;
 mod ddraw;
 mod dialog;
+mod display;
 mod ffmpeg;
 #[allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, clippy::all)]
 mod ffmpeg_bindings;
@@ -88,6 +91,8 @@ pub struct State {
     /// then any found at run time with GetProcAddress.
     pub names: Vec<String>,
     pub trace: bool,
+    /// --test-picture: show display.rs's test picture when the window opens.
+    pub test_picture: bool,
     stop_at_winmain: bool,
     hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
@@ -151,6 +156,7 @@ fn game() {
         STATE = Some(State {
             names: image.imports,
             trace: flag("--trace"),
+            test_picture: flag("--test-picture"),
             stop_at_winmain: flag("--stop-at-winmain"),
             hooks,
             k32: kernel32::Kernel32::new(),

@@ -53,11 +53,11 @@ expect "HeapReAlloc calls before WinMain"  "$(grep -c '^call KERNEL32.DLL!HeapRe
 # (virtual_memory.rs): both calls return the region's base.
 expect "VirtualAlloc before WinMain"       "$(grep '^call KERNEL32.DLL!VirtualAlloc ' $L | sed 's/.*-> //' | paste -sd, -)" "0x40000000,0x40000000"
 
-echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files, clock, dialog, ddraw, ffmpeg)"
+echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memory, registry, files, clock, dialog, ddraw, ffmpeg, display)"
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "29 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "30 passed"
 
 echo "== The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg"
 cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$out/Build" "$(cd "$out" && pwd)/ffmpeg_bindings.rs" > "$out/bindings.txt" 2>&1 || true
@@ -85,6 +85,8 @@ set -e
 R=$out/run.txt
 expect "stops with a clear message"        "$code" 2
 expect "window opened"                     "$(grep '^gorky17: window ' $R)" 'gorky17: window "Gorky17": 640x480'
+# Metal set up in the window without complaint (display.rs prints "gorky17: Metal: ..." if not).
+expect "Metal display set up"              "$(grep -c '^gorky17: Metal: ' $R | tr -d ' ')" 0
 # Messages Windows sends to the window procedure (0x403da0) while creating and showing it:
 # WM_CREATE (1), WM_SHOWWINDOW (0x18), WM_SIZE (5) with 640x480.
 messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' "$1" | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -; }

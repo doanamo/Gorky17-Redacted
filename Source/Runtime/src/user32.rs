@@ -243,6 +243,12 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let (window_proc, size) = (w.window_proc, w.height << 16 | w.width);
             if how != 0 {
                 window::request(Request::Show);
+                if crate::state().test_picture {
+                    // Checking the display: the test picture for 15 s before the game goes on.
+                    eprintln!("gorky17: showing the test picture for 15 s");
+                    crate::display::submit_picture(crate::display::test_picture());
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                }
                 if crate::state().clock.is_deterministic() {
                     u.post_activation(hwnd, true);
                 }

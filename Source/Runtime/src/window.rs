@@ -30,6 +30,8 @@ pub enum Request {
     Create { title: String, width: u32, height: u32, reply: mpsc::Sender<bool> },
     Show,
     CursorVisible(bool),
+    /// Show the newest frame (display.rs).
+    Present,
     Destroy,
 }
 
@@ -83,7 +85,7 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
             std::process::exit(0);
         })
         .expect("cannot start the game thread");
-    let mut app = App { window: None };
+    let mut app = App { window: None, display: None };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("gorky17: the window's event loop failed: {e}");
     }
@@ -92,6 +94,8 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
 
 struct App {
     window: Option<Window>,
+    /// Metal, once the window exists (display.rs).
+    display: Option<crate::display::Display>,
 }
 
 impl App {
@@ -114,6 +118,7 @@ impl ApplicationHandler<Request> for App {
                     .with_visible(false);
                 let ok = match event_loop.create_window(attributes) {
                     Ok(w) => {
+                        self.display = crate::display::Display::new(&w);
                         self.window = Some(w);
                         true
                     }
@@ -135,7 +140,15 @@ impl ApplicationHandler<Request> for App {
                     w.set_cursor_visible(visible);
                 }
             }
-            Request::Destroy => self.window = None,
+            Request::Present => {
+                if let Some(d) = &self.display {
+                    d.present();
+                }
+            }
+            Request::Destroy => {
+                self.display = None;
+                self.window = None;
+            }
         }
     }
 
@@ -143,6 +156,11 @@ impl ApplicationHandler<Request> for App {
         match event {
             // Closing is the game's decision (it gets WM_CLOSE); the window stays until then.
             WindowEvent::CloseRequested => self.post(Event::Close),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if let (Some(d), Some(w)) = (&self.display, &self.window) {
+                    d.resize(w);
+                }
+            }
             WindowEvent::Focused(f) => {
                 FOCUSED.store(f, Ordering::Relaxed);
                 self.post(Event::Focus(f));
