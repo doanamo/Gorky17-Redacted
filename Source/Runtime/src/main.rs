@@ -7,7 +7,7 @@
 //! patches (copied_code.c).
 //!
 //! Windows functions are stand-ins (kernel32.rs, files.rs, registry.rs, clock.rs, user32.rs,
-//! dialog.rs, ddraw.rs; DirectDraw's COM objects too);
+//! dialog.rs, ddraw.rs, miles.rs; DirectDraw's COM objects too);
 //! a Windows function without a stand-in stops the program with its name.
 //!
 //! Two threads (window.rs): the main thread runs winit's event loop and the Mac window; the
@@ -33,6 +33,7 @@ mod free_ranges;
 mod heap;
 mod kernel32;
 mod loader;
+mod miles;
 mod registry;
 mod user32;
 mod virtual_memory;
@@ -197,7 +198,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) {
+    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

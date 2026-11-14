@@ -42,7 +42,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240 \
     -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df \
     -postScript Decompile.java "out=$out/Decompiled/Window.c" 0x401020 0x403da0 0x4011b0 0x403d00 0x438200 \
-    -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2 0x438400 0x438650 0x4387a0 0x438940
+    -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2 0x438400 0x438650 0x4387a0 0x438940 \
+    -postScript Decompile.java "out=$out/Decompiled/Sound.c" 0x40ec00 0x40ec70 0x40ed20 0x40eed0 0x40eff0 0x40f180 0x40f2a0 0x40f2d0 0x40fa00 0x450340 0x4503a0 0x450410 0x450490 0x4504b0 0x4504f0 0x450530
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -237,6 +238,20 @@ expect "device: draws in a window needs DDCAPS2_CANRENDERWINDOWED" "$(grep -c '0
 expect "device: 16-bit modes need DDBD_16" "$(grep -c 'if ((uVar1 & 0x400) == 0)' "$D" | tr -d ' ')" 1
 expect "device: 640x480x16 preferred"      "$(grep -c 'if (((param_1\[3\] == 0x280) && (param_1\[2\] == 0x1e0)) && (param_1\[0x15\] == 0x10))' "$D" | tr -d ' ')" 1
 expect "device: flag 0x54b150 from the choice" "$(grep -c 'DAT_0054b150 = (uint)(DAT_0054b144 == &DAT_0053d538);' "$D" | tr -d ' ')" 1
+
+echo "== Phase 3 R2/R4: Miles Sound System (miles.rs: no sound until R4)"
+$P/ImportCallers.py "$out/CallGraph.json" MSS32 > "$logs/MilesCallers.txt"
+L=$logs/MilesCallers.txt
+expect "sound: Miles functions and callers" "$(num $L 'RESULT imports' 'imports=[0-9]+ game-callers=[0-9]+')" "imports=8 game-callers=18"
+# Started twice (0x40fa10 at startup, 0x45d620 after a video): digital, no MIDI, 44.1 kHz,
+# 16 bits, stereo; the result becomes the sound flag 0x54c47c.
+expect "sound: startup 44.1 kHz, 16-bit, stereo" "$(cat "$out/Decompiled/Video.c" "$out/Decompiled/VideoPlay.c" | grep -c '_AIL_quick_startup_20(1,0,0xac44,0x10,2);' | tr -d ' ')" 2
+expect "sound: the result is the sound flag" "$(cat "$out/Decompiled/Video.c" "$out/Decompiled/VideoPlay.c" | grep -c 'DAT_0054c47c = (uint)(iVar[0-9] != 0);' | tr -d ' ')" 2
+# Sounds are loaded (the only source of sound handles) only by three functions, and all three
+# read the flag first; every other Miles call takes a handle (Decompiled/Sound.c).
+expect "sound: loaders"                    "$(grep -oE 'AIL_quick_load_mem@8: .*' $L | grep -oE '0x[0-9a-f]+' | paste -sd, -)" "0x40eed0,0x40f180,0x450340"
+expect "sound: loaders read the flag"      "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x54c47c | grep -cE 'function 0x00(40eed0|40f180|450340)' | tr -d ' ')" 3
+expect "sound: no flag, no load"           "$(grep -c 'if (DAT_0054c47c == 0) {' "$out/Decompiled/Sound.c" | tr -d ' '),$(grep -c 'if (DAT_0054c47c != 0) {' "$out/Decompiled/Sound.c" | tr -d ' ')" "3,1"
 
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"

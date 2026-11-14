@@ -98,8 +98,12 @@ t=open(sys.argv[1]).read(); m=re.search(r"\"rmode\"=hex:([0-9a-f,\\\s]+)", t)
 b=bytes(int(x, 16) for x in re.findall(r"[0-9a-f]{2}", m.group(1)))
 print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0x54), b[0x70], b[0x71])' "$1"; }
 expect "rmode saved by the game"           "$(rmode "$out/Saves/Registry.reg")" "132 Software Renderer 640 480 16 0 1 1 0"
-# The game starts Miles Sound System (MSS32.DLL) next, before applying the device.
-expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@]+' $R | head -1 | sed 's/.*: //')" 'MSS32.DLL!_AIL_quick_startup@20'
+# Miles Sound System (miles.rs): start-up fails until R4, the game goes on silently and calls
+# no other Miles function.
+expect "sound: Miles not available"        "$(grep -c '^gorky17: sound: Miles Sound System not available yet (R4)' $R | tr -d ' ')" 1
+expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' $R | sed 's/^call //' | sort -u | paste -sd, -)" 'MSS32.DLL!_AIL_quick_startup@20'
+# Next: COM, for DirectShow (the game's videos).
+expect "first missing Windows function"    "$(grep -oE 'not implemented yet: [A-Z0-9.]+![A-Za-z0-9_@]+' $R | head -1 | sed 's/.*: //')" 'OLE32.DLL!CoInitialize'
 for n in 1 2; do
     "$P" --trace --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_$n.txt" 2>&1 || true
 done
