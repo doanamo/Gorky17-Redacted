@@ -214,6 +214,18 @@ The main menu plays a video in the background (user), so the videos can't be ski
 - **15 files** in `Game/avi/`. **14: MS-MPEG-4 v3 video (`MP43`) with WMA v1 sound; 1 (`incubus.asf`): MS-MPEG-4 v1 video (`MPG4`) with MP3 sound.** All sound is 44.1 kHz stereo.
 - Frame sizes: **640×180 (13)**, 640×320 (`topware.asf`), 480×256 (`logo.asf`). Lengths from 6.7 s (`logo.asf`) to 114 s (`introkon.asf`).
 - **One player:** `f_00436ae0`, called only from `f_0045d620` (which picks the file and stops Miles around the video), which is called from the start-up sequence (`f_0040fa10`: `logo1`, `monolith`, `topware`, `logo`, `presents`, `intro`), `f_00413380` (`introkon`) and two places with names from data (`f_004763f0`, `f_004c2120`). The player runs its own loop until the video's end or a key, and copies each frame out of a DirectDraw surface that DirectShow's multimedia stream fills.
-- macOS can't decode these codecs (AVFoundation has no ASF or WMV). How to decode them is an open question (PROJECT.md).
+- macOS can't decode these codecs (AVFoundation has no ASF or WMV). FFmpeg's libraries decode them (decided, PROJECT.md; built as below).
 
 The Mac window stays a window for now (user): the game's full-screen request happens inside it.
+
+### FFmpeg, built from the official release (2026-11-14)
+`BuildFFmpeg.sh` (top level; `BuildGame.sh` calls it last) builds the FFmpeg the videos need. FFmpeg's source never enters the repository (decision log, 2026-11-14): the script records the release, its checksum and the settings.
+- **Release:** FFmpeg 9.0.2 (2026-09-18), `https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz`, downloaded once into `Build/Downloads/` (user's approval, 2026-11-14). **SHA-256** `8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`, recorded at that first download; a different file is refused. ffmpeg.org publishes GPG signatures, not checksums, and GPG isn't installed, so the signature wasn't checked: the checksum guarantees later builds use the same file, not that the first download was genuine. The download is HTTPS-only.
+- **Settings:** `--disable-everything --disable-autodetect`, no programs, documentation, network, devices or filters; shared libraries only; enabled: demuxer `asf`, decoders `msmpeg4v3`, `msmpeg4v1`, `wmav1`, `mp3float`, parser `mpegaudio`, protocol `file`, libswscale (pictures to the game's 16-bit pixels) and libswresample (sound, for R4). No `--enable-gpl`, `--enable-version3` or `--enable-nonfree`. Install names are `@rpath/…`, so the program can carry the libraries as separate, replaceable files. Building takes about 20 s.
+- **What came out (12 checks in the script itself, `ok`/`DIFF`, any difference stops it):**
+  - license **"LGPL version 2.1 or later"** (FFmpeg's own `FFMPEG_LICENSE`);
+  - demuxers `asf`; decoders `h263,msmpeg4v1,msmpeg4v3,mp3float,wmav1`; parsers `mpegaudio`; protocols `file`. **h263** wasn't asked for: FFmpeg's MS-MPEG-4 decoders are built on its H.263 decoder (`configure`: `msmpeg4dec_select="h263_decoder"`);
+  - **5 libraries:** `libavcodec.63`, `libavformat.63`, `libavutil.61`, `libswresample.7`, `libswscale.10`, together under 4 MB (2,989 KB);
+  - each needs, besides the others, only parts of macOS: `libSystem`, CoreFoundation, CoreVideo, CoreMedia. `configure` links these three frameworks on every Mac even with `--disable-autodetect`; the features that would use them (VideoToolbox, AudioToolbox, AVFoundation) are off.
+- Re-tested in a separate folder (`Tools/Analysis/Backup/RebuildTest`, the tarball copied, not downloaded again): 12 `ok`; a second run builds nothing ("already built").
+- Not linked to the runtime yet: how the runtime calls FFmpeg is still open (PROJECT.md).

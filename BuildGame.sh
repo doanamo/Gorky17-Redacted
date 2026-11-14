@@ -6,6 +6,8 @@
 #   3. the objects are combined into one                    -> <BuildDir>/Objects/game.o
 #   4. our own C (Source/Native/src: exceptions...) is compiled    -> <BuildDir>/Objects/native.o
 #   5. the Rust runtime (Source/Runtime) links both into the program  -> <BuildDir>/gorky17
+#   6. FFmpeg, for the videos (BuildFFmpeg.sh: downloads and builds it once)  -> <BuildDir>/FFmpeg/
+#      (not linked yet: the video player comes in R5)
 # Run it from the project folder: <BuildDir>/gorky17 [--trace] [--stop-at-winmain]
 # Nothing in <BuildDir> is ever committed: it is the game's code in another form.
 #
@@ -56,3 +58,6 @@ echo "== The program: the Rust runtime linked with game.o and native.o"
 GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml
 cp Source/Runtime/target/release/gorky17 "$build/gorky17"
 echo "program: $build/gorky17"
+
+echo "== FFmpeg (for the videos)"
+./BuildFFmpeg.sh "$build"
