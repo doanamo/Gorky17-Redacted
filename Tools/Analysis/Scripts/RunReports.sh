@@ -41,7 +41,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Exceptions.c" 0x4028c0 0x401ca0 0x44d960 0x410bb0 0x44be80 0x4012a0 0x479b70 0x44c6c0 0x4ae1e0 \
     -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240 \
     -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df \
-    -postScript Decompile.java "out=$out/Decompiled/Window.c" 0x401020 0x403da0 0x4011b0 0x403d00 0x438200
+    -postScript Decompile.java "out=$out/Decompiled/Window.c" 0x401020 0x403da0 0x4011b0 0x403d00 0x438200 \
+    -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -199,6 +200,33 @@ expect "window: handler waits for WinMain" "$(grep -c 'if (DAT_00530f40 == 0)' "
 # DirectDrawEnumerateExA if GetProcAddress has it, else the imported DirectDrawEnumerateA.
 expect "window: DirectDraw by module handle" "$(grep -c 'GetModuleHandleA(s_DDRAW_DLL' "$W" | tr -d ' ')" 1
 expect "window: older enumeration as fallback" "$(grep -c 'DirectDrawEnumerateA(FUN_00438780,0)' "$W" | tr -d ' ')" 1
+
+echo "== Phase 3 R2: how the game picks its graphics device (the driver dialog, rmode)"
+D=$out/Decompiled/Device.c
+# WinMain builds the device list (0x406700), then always shows the driver dialog (0x401420):
+# dialog template 0x65 with the procedure 0x401730; Cancel ends the game.
+expect "device: dialog right after the device list" "$(grep -A1 'FUN_00406700();' "$out/Decompiled/Exceptions.c" | grep -c 'FUN_00401420();' | tr -d ' ')" 1
+expect "device: template 0x65, procedure 0x401730" "$(grep -c 'lpTemplateName = &DAT_00000065' "$D" | tr -d ' '),$(grep -c 'lpDialogFunc = FUN_00401730' "$D" | tr -d ' ')" "1,1"
+expect "device: Cancel ends the game"      "$(grep -A1 'if (IVar3 != 1)' "$D" | grep -c 'FUN_00401f20(0)' | tr -d ' ')" 1
+expect "device: dialog functions' callers" "$($P/ImportCallers.py "$out/CallGraph.json" DialogBox | grep -oE '^USER32.DLL![A-Za-z]+: 0x[0-9a-f]+' | paste -sd, -)" "USER32.DLL!DialogBoxIndirectParamA: 0x4389f2,USER32.DLL!DialogBoxParamA: 0x401420"
+# 0x4389f2 is the DirectX SDK framework's "change device" dialog: nothing calls it.
+expect "device: SDK dialog never called"   "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x4389f2 | head -1 | sed 's/^0x4389f2: //')" "stored as a value at 0 place(s), target of 0 relative call/jmp"
+# Device entries are 0x10c bytes, linked by +0x6c; rmode is 0x84 bytes (read by 0x401420, 0x405470).
+expect "device: entry size, rmode size"    "$(grep -c 'iVar10 = iVar5 + 0x10c;' "$D" | tr -d ' '),$(grep -c 'FUN_00417290(s_rmode_0051bfcc,local_90,0x84)' "$D" | tr -d ' ')" "1,2"
+# The dialog's list box (control 1000): LB_ADDSTRING (0x180) per visible entry, LB_SETCURSEL
+# (0x18c) for the preselection, LB_GETCURSEL (0x188) on OK or a double click.
+expect "device: list box messages"         "$(grep -oE 'SendDlgItemMessageA\(param_1,1000,0x[0-9a-f]+' "$D" | sed 's/.*,//' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 0x180,2 0x188,1 0x18c"
+expect "device: only entries with +0x68 == 0 listed" "$(grep -c 'if (\*(int \*)(lParam + 0x68) == 0)' "$D" | tr -d ' ')" 1
+# The "Software Renderer" entry (0x53d538) is a copy of the entry 0x406b40(0,1) picks (640x480,
+# can run in a window (+0x64), not hardware (+0x60)), put first in the list; with no such entry
+# the game stops ("brak trybu graficznego 640x480").
+expect "device: Software Renderer copies 0x406b40's pick" "$(grep -c 'FUN_00406b40(0,1);' "$D" | tr -d ' ')" 1
+expect "device: Software Renderer first"   "$(grep -c '_DAT_0053d5a4 = (int)DAT_0054b140;' "$D" | tr -d ' '),$(grep -c 'DAT_0054b140 = &DAT_0053d538;' "$D" | tr -d ' ')" "1,1"
+expect "device: no fitting device stops the game" "$(grep -c 'FUN_00401f20(s_brak_trybu_graficznego_640x480' "$D" | tr -d ' ')" 1
+# OK saves the choice as rmode with full screen on (+0x70 = 1); 0x405470 (from 0x40fa10) reads
+# it back and 0x406e10 sets the Software Renderer flag 0x54b150 from the chosen entry.
+expect "device: rmode saved, full screen on" "$(grep -c 'uStack_20 = 1;' "$D" | tr -d ' ')" 1
+expect "device: flag 0x54b150 from the choice" "$(grep -c 'DAT_0054b150 = (uint)(DAT_0054b144 == &DAT_0053d538);' "$D" | tr -d ' ')" 1
 
 echo "== Step 13: video player, unresolved jumps"
 $P/FindReferences.py "$EXE" "$out/Functions.json" 0x45d240 > "$logs/Step13AviPlayer.txt"
