@@ -43,7 +43,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df \
     -postScript Decompile.java "out=$out/Decompiled/Window.c" 0x401020 0x403da0 0x4011b0 0x403d00 0x438200 \
     -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2 0x438400 0x438650 0x4387a0 0x438940 \
-    -postScript Decompile.java "out=$out/Decompiled/Sound.c" 0x40ec00 0x40ec70 0x40ed20 0x40eed0 0x40eff0 0x40f180 0x40f2a0 0x40f2d0 0x40fa00 0x450340 0x4503a0 0x450410 0x450490 0x4504b0 0x4504f0 0x450530
+    -postScript Decompile.java "out=$out/Decompiled/Sound.c" 0x40ec00 0x40ec70 0x40ed20 0x40eed0 0x40eff0 0x40f180 0x40f2a0 0x40f2d0 0x40fa00 0x450340 0x4503a0 0x450410 0x450490 0x4504b0 0x4504f0 0x450530 \
+    -postScript Decompile.java "out=$out/Decompiled/RendererSetup.c" 0x437740 0x4377b0 0x437830 0x4378d0 0x437a20 0x437a60 0x437d80 0x437e40 0x437eb0 0x437680
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -252,6 +253,38 @@ expect "sound: the result is the sound flag" "$(cat "$out/Decompiled/Video.c" "$
 expect "sound: loaders"                    "$(grep -oE 'AIL_quick_load_mem@8: .*' $L | grep -oE '0x[0-9a-f]+' | paste -sd, -)" "0x40eed0,0x40f180,0x450340"
 expect "sound: loaders read the flag"      "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x54c47c | grep -cE 'function 0x00(40eed0|40f180|450340)' | tr -d ' ')" 3
 expect "sound: no flag, no load"           "$(grep -c 'if (DAT_0054c47c == 0) {' "$out/Decompiled/Sound.c" | tr -d ' '),$(grep -c 'if (DAT_0054c47c != 0) {' "$out/Decompiled/Sound.c" | tr -d ' ')" "3,1"
+
+echo "== Phase 3 R2: the renderer's DirectDraw and Direct3D setup"
+RS=$out/Decompiled/RendererSetup.c
+$P/Callers.py "$out/CallGraph.json" 0x437740 0x4377b0 > "$logs/RendererSetup.txt"
+objdump -d --start-address=0x406ec0 --stop-address=0x406f10 --x86-asm-syntax=intel "$EXE" > "$logs/RendererSetupCall.txt"
+objdump -d --start-address=0x437880 --stop-address=0x4378c0 --x86-asm-syntax=intel "$EXE" > "$logs/RendererCooperativeLevel.txt"
+L=$logs/RendererSetup.txt
+# 0x406e10 (applies the chosen device) calls the setup 0x437740 twice: the second time after
+# 0x406b40 picked another device, if the first failed.
+expect "renderer: setup called from"       "$(grep 'RESULT 0x00437740 callers' $L | sed 's/.*callers: //')" "0x00406e10 at 0x00406f06, 0x00406e10 at 0x00406f4a"
+# Its steps, in order: DirectDraw and the cooperative level (0x437830), Direct3D and its device
+# search (0x4378d0), the surfaces (0x437a60), the Z-buffer (0x437d80), the Direct3D device
+# (0x437e40), the viewport (0x437eb0).
+expect "renderer: setup steps in order"    "$(grep 'RESULT 0x004377b0 calls' $L | sed 's/.*calls: //')" \
+    "0x00437830 at 0x004377bf, 0x004378d0 at 0x004377d4, 0x00437a60 at 0x004377e5, 0x00437d80 at 0x00437801, 0x00437e40 at 0x0043780d, 0x00437eb0 at 0x00437818"
+# The flags 0x406e10 passes (in ebp): 6 in a window, 7 full screen (bit 1 full screen, bit 2: the
+# primary surface isn't a 3D target, bit 4 a Z-buffer).
+expect "renderer: flags 6 (window), 7 (full screen)" "$(grep -oE 'mov[[:space:]]+ebp, 0x[0-9a-f]+' "$logs/RendererSetupCall.txt" | grep -oE '0x[0-9a-f]+' | paste -sd, -)" "0x6,0x7"
+expect "renderer: Z-buffer only with flag 4" "$(grep -c '((param_4 & 4) != 0) && (uVar1 = FUN_00437d80()' "$RS" | tr -d ' ')" 1
+# Cooperative level: full screen DDSCL_EXCLUSIVE|DDSCL_ALLOWREBOOT|DDSCL_FULLSCREEN (0x13), else
+# DDSCL_NORMAL (8); both with DDSCL_FPUSETUP (0x800, "or ch, 0x8") unless flag 0x10, which
+# 0x406e10 never passes. The cleanup (0x437680) goes back to DDSCL_NORMAL.
+expect "renderer: cooperative levels"      "$(grep -oE 'mov[[:space:]]+ecx, 0x(8|13)$|or[[:space:]]+ch, 0x8' "$logs/RendererCooperativeLevel.txt" | sed -E 's/[[:space:]]+/ /' | paste -sd, -)" "mov ecx, 0x8,mov ecx, 0x13,or ch, 0x8"
+expect "renderer: cleanup back to normal"  "$(grep -c '(\*\*(code \*\*)(\*piVar1 + 0x50))(piVar1,\*param_1,8);' "$RS" | tr -d ' ')" 1
+# Surfaces: full screen calls SetDisplayMode (IDirectDraw4 method 0x54) with the mode's size;
+# in a window the client area is clamped to 640x480 and a clipper ties the primary to the window.
+expect "renderer: full screen sets the display mode" "$(grep -c '+ 0x54))((int \*)param_1\[0x12\],param_1\[10\]);' "$RS" | tr -d ' ')" 1
+expect "renderer: window clamped to 640x480" "$(grep -c 'if (0x280 < (int)param_1\[10\])' "$RS" | tr -d ' '),$(grep -c 'if (0x1e0 < (int)param_1\[0xb\])' "$RS" | tr -d ' ')" "1,1"
+# The Direct3D device needs more than 8 bits per pixel (GetDisplayMode), and the Z-buffer format
+# callback (0x437a20, from EnumZBufferFormats) takes the first 16-bit format.
+expect "renderer: more than 8 bits per pixel" "$(grep -c 'if (uStack_30 < 9)' "$RS" | tr -d ' ')" 1
+expect "renderer: 16-bit Z-buffer"         "$(grep -c 'if (param_1\[3\] == 0x10)' "$RS" | tr -d ' ')" 1
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
