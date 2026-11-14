@@ -44,7 +44,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Window.c" 0x401020 0x403da0 0x4011b0 0x403d00 0x438200 \
     -postScript Decompile.java "out=$out/Decompiled/Device.c" 0x401420 0x401730 0x405470 0x4056f0 0x405850 0x406700 0x406b40 0x406e10 0x4389f2 0x438400 0x438650 0x4387a0 0x438940 \
     -postScript Decompile.java "out=$out/Decompiled/Sound.c" 0x40ec00 0x40ec70 0x40ed20 0x40eed0 0x40eff0 0x40f180 0x40f2a0 0x40f2d0 0x40fa00 0x450340 0x4503a0 0x450410 0x450490 0x4504b0 0x4504f0 0x450530 \
-    -postScript Decompile.java "out=$out/Decompiled/RendererSetup.c" 0x437740 0x4377b0 0x437830 0x4378d0 0x437a20 0x437a60 0x437d80 0x437e40 0x437eb0 0x437680
+    -postScript Decompile.java "out=$out/Decompiled/RendererSetup.c" 0x437740 0x4377b0 0x437830 0x4378d0 0x437a20 0x437a60 0x437d80 0x437e40 0x437eb0 0x437680 \
+    -postScript Decompile.java "out=$out/Decompiled/VideoStream.c" 0x436940
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -285,6 +286,28 @@ expect "renderer: window clamped to 640x480" "$(grep -c 'if (0x280 < (int)param_
 # callback (0x437a20, from EnumZBufferFormats) takes the first 16-bit format.
 expect "renderer: more than 8 bits per pixel" "$(grep -c 'if (uStack_30 < 9)' "$RS" | tr -d ' ')" 1
 expect "renderer: 16-bit Z-buffer"         "$(grep -c 'if (param_1\[3\] == 0x10)' "$RS" | tr -d ' ')" 1
+
+echo "== Phase 3 R5: the video player's DirectShow calls"
+VS=$out/Decompiled/VideoStream.c
+VP=$out/Decompiled/Video.c
+$P/ShowGuids.py "$EXE" 0x514da8 0x514db8 0x514dc8 0x514dd8 0x514de8 > "$logs/VideoGuids.txt"
+expect "video: the five GUIDs"             "$(grep -oE '[A-Za-z_]+$' "$logs/VideoGuids.txt" | paste -sd, -)" \
+    "MSPID_PrimaryAudio,MSPID_PrimaryVideo,CLSID_AMMultiMediaStream,IID_IAMMultiMediaStream,IID_IDirectDrawMediaStream"
+# create_video_stream (0x436940): DirectShow's multimedia stream (CoCreateInstance), Initialize
+# (0x30: for reading, no flags, its own graph), a video stream on the renderer's DirectDraw
+# (AddMediaStream 0x3c, MSPID_PrimaryVideo), an audio stream with the default sound renderer
+# (flag AMMSF_ADDDEFAULTRENDERER 1, MSPID_PrimaryAudio), then OpenFile (0x40) with the path.
+expect "video: the multimedia stream object" "$(grep -c 'CoCreateInstance((IID \*)&DAT_00514dc8,(LPUNKNOWN)0x0,1,(IID \*)&DAT_00514dd8' "$VS" | tr -d ' ')" 1
+expect "video: Initialize, video, audio, open" "$(grep -c '+ 0x30))(param_3,0,0,0);' "$VS" | tr -d ' '),$(grep -c '+ 0x3c))(param_3,param_2,&DAT_00514db8,0,0);' "$VS" | tr -d ' '),$(grep -c '+ 0x3c))(param_3,0,&DAT_00514da8,1,0);' "$VS" | tr -d ' '),$(grep -c '+ 0x40))(param_3,&local_228,0);' "$VS" | tr -d ' ')" "1,1,1,1"
+# play_video (0x436ae0): the video stream (GetMediaStream 0x10), its IDirectDrawMediaStream, a
+# sample with a surface DirectShow makes itself (CreateSample 0x34: no surface, no rect, flag 1),
+# the sample's surface (GetSurface 0x20), then run (SetState 0x1c, 1). Per tick: Update (0x18,
+# SSUPDATE_CONTINUOUS 2), GetTime (0x20), the end when the time reaches the duration
+# (GetDuration 0x24); the surface is read with Lock (IDirectDrawSurface method 0x64: a
+# DDSURFACEDESC of 0x6c bytes, DDLOCK_WAIT | DDLOCK_READONLY 0x11) and Unlock (0x80).
+expect "video: sample with its own surface" "$(grep -c '+ 0x34))(local_3c,0,0,1,&local_24);' "$VP" | tr -d ' '),$(grep -c '+ 0x20))(local_24,&local_30,local_18c);' "$VP" | tr -d ' ')" "1,1"
+expect "video: run, update, time, duration" "$(grep -c '+ 0x1c))(local_18,1);' "$VP" | tr -d ' '),$(grep -c '+ 0x18))(local_24,2,0,0,0);' "$VP" | tr -d ' '),$(grep -c '+ 0x20))(local_18,&local_60);' "$VP" | tr -d ' '),$(grep -c '+ 0x24))(local_18,&local_70);' "$VP" | tr -d ' ')" "1,1,1,1"
+expect "video: surface read with Lock, Unlock" "$(grep -c '(local_30,0,local_dc,0x11,0);' "$VP" | tr -d ' '),$(grep -c 'local_dc\[0\] = 0x6c;' "$VP" | tr -d ' '),$(grep -c '+ 0x80))(local_30,0);' "$VP" | tr -d ' ')" "1,1,1"
 
 echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
