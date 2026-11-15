@@ -12,9 +12,11 @@
 //!   640×480. On the Mac it always has a title bar; the size the game asks for is the inside.
 //! - Messages Windows *sends* (straight to the window procedure: WM_CREATE while creating,
 //!   WM_SHOWWINDOW and WM_SIZE while showing) are sent the same way here. Messages it *posts*
-//!   (from the user: closing, focus) go into the queue PeekMessageA reads.
-//! - Deterministic mode (`--deterministic`) ignores focus changes (they depend on the user) and
-//!   posts one activation when the window is first shown instead.
+//!   (from the user: closing, focus, mouse and keyboard, made by input.rs) go into the queue
+//!   PeekMessageA reads.
+//! - Deterministic mode (`--deterministic`) ignores focus changes and the Mac's input (they
+//!   depend on the user), posts one activation when the window is first shown instead, and takes
+//!   its input from a script (`--input`).
 //!
 //! Calling the window procedure means running game code from inside a Windows function, so
 //! the rules of Recompiler Design section 15 apply: nothing that needs cleanup (Vec, String,
@@ -77,11 +79,18 @@ pub struct User32 {
     cursor_count: i32,
     /// The open dialog box (dialog.rs), if any.
     pub dialog: Option<crate::dialog::Dialog>,
-    /// Whether the "no mouse yet" warning was printed.
-    mouse_warned: bool,
+    /// Mouse and keyboard as Windows keeps them (input.rs).
+    pub input: crate::input::Input,
+    /// Scripted input still to come (--input): actions by the frame they belong to.
+    pub script: VecDeque<(u32, crate::input::Action)>,
 }
 
 impl User32 {
+    /// No windows yet, and the input script to play (--input).
+    pub fn with_script(script: Vec<(u32, crate::input::Action)>) -> User32 {
+        User32 { script: script.into(), ..Default::default() }
+    }
+
     fn window(&self, handle: u32) -> Option<&Win> {
         let i = handle.checked_sub(WINDOW_HANDLES)? / 4;
         self.windows.get(i as usize)?.as_ref()
@@ -106,8 +115,64 @@ impl User32 {
                 Event::Close => self.queue.push_back([hwnd, WM_CLOSE, 0, 0]),
                 Event::Focus(_) if deterministic => {}
                 Event::Focus(active) => self.post_activation(hwnd, active),
+                // Deterministic runs take their input from a script, never from the user.
+                Event::MouseMove(..) | Event::MouseButton(..) | Event::Key { .. } if deterministic => {}
+                Event::MouseMove(x, y) => {
+                    let m = self.input.mouse_move(x, y);
+                    self.post_input(hwnd, m);
+                }
+                Event::MouseButton(button, pressed) => {
+                    let m = self.input.mouse_button(button, pressed, crate::state().clock.ticks());
+                    self.post_input(hwnd, m);
+                }
+                Event::Key { code, pressed, text, .. } => {
+                    if let Some(m) = self.input.key(code, pressed, text) {
+                        self.post_input(hwnd, m);
+                    }
+                }
             }
         }
+        self.apply_script(hwnd);
+    }
+
+    /// Posts the scripted actions whose frame has been flipped (--input).
+    fn apply_script(&mut self, hwnd: u32) {
+        use crate::input::{Action, script_char};
+        let frames = crate::state().ddraw.frames;
+        while let Some(&(frame, action)) = self.script.front() {
+            if frame > frames {
+                break;
+            }
+            self.script.pop_front();
+            if crate::state().trace {
+                eprintln!("  script at frame {frame}: {action:?}");
+            }
+            let m = match action {
+                Action::Move(x, y) => Some(self.input.mouse_move(x, y)),
+                Action::Button(b, pressed) => Some(self.input.mouse_button(b, pressed, crate::state().clock.ticks())),
+                Action::Key(code, pressed) => self.input.key(code, pressed, script_char(code)),
+            };
+            if let Some(m) = m {
+                self.post_input(hwnd, m);
+            }
+        }
+    }
+
+    /// Posts an input message (input.rs). Like Windows, a mouse move replaces one still
+    /// waiting at the end of the queue: the game sees where the mouse is, not every step.
+    pub fn post_input(&mut self, hwnd: u32, [message, wparam, lparam]: crate::input::Message) {
+        if message == crate::input::WM_MOUSEMOVE {
+            if let Some(last) = self.queue.back_mut() {
+                if last[0] == hwnd && last[1] == message {
+                    *last = [hwnd, message, wparam, lparam];
+                    return;
+                }
+            }
+        }
+        if crate::state().trace {
+            eprintln!("  input: message {message:#x}, {wparam:#x}, {lparam:#x}");
+        }
+        self.queue.push_back([hwnd, message, wparam, lparam]);
     }
 
     /// WM_ACTIVATEAPP and WM_ACTIVATE (WA_ACTIVE = 1, WA_INACTIVE = 0), as Windows sends them
@@ -298,8 +363,18 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 5, result);
         }
         "TranslateMessage" => {
-            // Turns key presses into characters (WM_CHAR): comes with the keyboard.
-            stdcall_return(c, 1, 0);
+            // (MSG): a key press that types a character gets its WM_CHAR (WM_SYSCHAR with Alt)
+            // posted, to come next. Returns whether it translated.
+            let m = arg(c, 0);
+            let (hwnd, message, wparam, lparam) = (rd32(m), rd32(m + 4), rd32(m + 8), rd32(m + 12));
+            let translated = match u.input.take_char(message, wparam, lparam) {
+                Some([cm, cw, cl]) => {
+                    u.queue.push_front([hwnd, cm, cw, cl]);
+                    1
+                }
+                None => 0,
+            };
+            stdcall_return(c, 1, translated);
         }
         "DispatchMessageA" => {
             let m = arg(c, 0);
@@ -343,17 +418,19 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 1, u.cursor_count as u32);
         }
         "GetCursorPos" => {
-            // (point): the mouse in screen coordinates. Mouse input isn't connected yet (later
-            // step): the mouse stays at the centre of the game's 640x480 screen, in every run
-            // (deterministic too).
-            if !u.mouse_warned {
-                eprintln!("gorky17: warning: mouse input not connected yet: the mouse stays at 320,240");
-                u.mouse_warned = true;
-            }
-            let p = arg(c, 0);
-            wr32(p, 320);
-            wr32(p + 4, 240);
+            // (point): the mouse in screen coordinates: the game's window covers its 640x480
+            // screen, so the point in the picture (input.rs; the centre until it moves).
+            u.collect_events();
+            let (p, (x, y)) = (arg(c, 0), u.input.mouse);
+            wr32(p, x);
+            wr32(p + 4, y);
             stdcall_return(c, 1, 1);
+        }
+        "GetAsyncKeyState" => {
+            // (virtual key): bit 15 while the key or mouse button is held.
+            u.collect_events();
+            let vk = arg(c, 0);
+            stdcall_return(c, 1, u.input.async_key_state(vk));
         }
         "ScreenToClient" | "ClientToScreen" => {
             // (window, point): the game's window covers its whole 640x480 screen at 0,0 (the Mac

@@ -1,0 +1,12 @@
+# The golden run's input (TestRuntime.sh plays it in deterministic mode; input.rs, parse_script).
+# Lines: <frame> <action>, applied when that frame is flipped. The main menu shows from frame 22.
+# Its items (640x480 screen): "new game" y 207, "load" 250, "options" 300, "exit game" 345;
+# in the options menu "back" is at y 395.
+# A deterministic menu frame takes about 3.1 virtual ms (Flip doesn't wait for the screen yet),
+# so clicks closer than about 160 frames are a double-click (500 ms, as on Windows).
+100 move 320 300    # onto "options": the lens flare follows the mouse
+200 click left      # opens the options menu
+300 key escape      # back to the main menu
+420 click left      # the options menu again (the mouse is still on "options")
+480 move 320 395    # onto "back"
+600 click left      # back to the main menu

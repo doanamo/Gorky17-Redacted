@@ -57,7 +57,7 @@ echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memor
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "33 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "39 passed"
 
 echo "== The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg"
 cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$out/Build" "$(cd "$out" && pwd)/ffmpeg_bindings.rs" > "$out/bindings.txt" 2>&1 || true
@@ -99,15 +99,15 @@ messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[
 expect "messages sent to the window procedure" "$(messages $R | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
 expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
 # From here on: deterministic runs (the window is activated when shown, the clock is virtual).
-# The game now reaches its main menu and keeps drawing it: --quit-after-frames ends each run at
-# the same frame (300).
+# The golden run: the game's start, then the main menu used with scripted input
+# (Source/Runtime/GoldenRun.txt, input.rs); --quit-after-frames ends each run at frame 500.
 set +e
-"$P" --trace --deterministic --quit-after-frames 300 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
+"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
 code=$?
-"$P" --trace --deterministic --quit-after-frames 300 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
+"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
 set -e
 R=$out/deterministic_run_1.txt
-expect "deterministic: ends at frame 300"  "$code $(grep -c '^gorky17: quitting after 300 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
+expect "deterministic: ends at frame 700"  "$code $(grep -c '^gorky17: quitting after 700 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
 # DirectDraw (ddraw.rs): one driver, one Direct3D device ("RGB Emulation"), one mode; every
 # method call is a "call DDRAW.DLL!Interface::Method" line.
 expect "DirectDraw functions and methods used" "$(grep -oE '^call DDRAW\.DLL![A-Za-z0-9:]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" \
@@ -159,8 +159,7 @@ expect "videos: screen pictures, different" "$(grep -c '^  screen [0-9]*:' $R | 
 expect "videos: pictures at screens 2000, 16000" "$(grep -E '^  screen (2000|16000):' $R | awk '{print $NF}' | paste -sd, -)" "9b94c474e3b5056f,455f572253dc976c"
 # Every Lock is matched by an Unlock (the run ends between frames). Each menu frame locks the
 # render target (lock_render_target, the Software Renderer draws into it).
-expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' $R | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' $R | tr -d ' ')" "44206,44206"
-expect "mouse: not connected yet (one warning)" "$(grep -c '^gorky17: warning: mouse input not connected yet' $R | tr -d ' ')" 1
+expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' $R | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' $R | tr -d ' ')" "47006,47006"
 expect "no missing Windows function"       "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
 # The game's message loop (0x403d00) runs: in deterministic mode the window is activated once
 # when shown, and the loop dispatches WM_ACTIVATEAPP and WM_ACTIVATE (both "active").
@@ -172,15 +171,27 @@ frames() { grep -oE '^  frame [0-9]+: flags 0x[0-9a-f]+, picture [0-9a-f]+' "$1"
 expect "flipped frames: the first, black"  "$(frames $R | awk '{print $NF}' | uniq -c | head -1 | sed 's/^ *//')" "21 4f2d9f141eeda325"
 # Then the main menu (draw_screen 0x405e10, screen 3: draw_main_menu 0x416330), drawn by the
 # game's own Software Renderer into the locked back buffer, from frame 22 on; the lens flare
-# moves (30 different pictures in 279 frames). The pictures at frames 22 and 300 are fixed by their hashes.
-expect "main menu: frames, different pictures" "$(frames $R | sed -n '22,$p' | wc -l | tr -d ' '),$(frames $R | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "279,30"
-expect "main menu: pictures at frames 22, 300" "$(frames $R | grep -E '^  frame (22|300):' | awk '{print $NF}' | paste -sd, -)" "adca9916ffa15ce8,0385d9dbffd8def8"
+# moves. Until the first input (frame 100) the pictures are fixed by their hashes at frames 22
+# and 99.
+expect "main menu: frames, different pictures" "$(frames $R | sed -n '22,$p' | wc -l | tr -d ' '),$(frames $R | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,125"
+expect "main menu: pictures at frames 22, 99" "$(frames $R | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)" "adca9916ffa15ce8,40efd5465c6ce4f7"
 # Direct3D calls the Software Renderer still makes (set_texture_wrap 0x40a400 and set_specular
-# 0x40a470, not guarded by the Software Renderer flag): per menu frame, TEXTUREADDRESSU/V (44, 45) clamp (3)
-# then wrap (1) and SPECULARENABLE (29) off, kept by ddraw.rs.
-expect "main menu: render states set"      "$(grep '^  render state ' $R | sort | uniq -c | sed 's/^ *//; s/  render state //' | paste -sd, -)" "558 29 = 0x0,558 44 = 0x1,558 44 = 0x3,558 45 = 0x1,558 45 = 0x3"
+# 0x40a470, not guarded by the Software Renderer flag): per menu frame, TEXTUREADDRESSU/V (44, 45)
+# clamp (3) then wrap (1) and SPECULARENABLE (29) off, kept by ddraw.rs.
+expect "main menu: render states set"      "$(grep '^  render state ' $R | sort | uniq -c | sed 's/^ *//; s/  render state //' | paste -sd, -)" "1358 29 = 0x0,1358 44 = 0x1,1358 44 = 0x3,1358 45 = 0x1,1358 45 = 0x3"
 # The span code the Software Renderer copies and calls (copied_code.c): traced once per address.
 expect "main menu: copied span code used"  "$(grep -c '^call copied code 0x63da20 (hand-written C; first call, later ones not traced)$' $R | tr -d ' ')" 1
+# The golden run's input (GoldenRun.txt; input.rs): onto "options", click (the options menu),
+# Escape (back), click (the options menu again), onto "back", click (back). As Windows posts it:
+# WM_MOUSEMOVE 0x200, WM_LBUTTONDOWN/UP 0x201/0x202, WM_KEYDOWN/UP 0x100/0x101 with Escape's
+# scan code 1; TranslateMessage adds Escape's character (WM_CHAR 0x102, 0x1b). All reach the
+# window procedure (0x403da0), which hands them to the game's input queue (f_00404110).
+expect "input: messages posted"            "$(grep '^  input: message' $R | awk '{print $3}' | tr -d , | paste -sd, -)" "0x200,0x201,0x202,0x100,0x101,0x201,0x202,0x200,0x201,0x202"
+expect "input: Escape, as the game gets it" "$(grep -E '^  -> window procedure 0x403da0\(message 0x10[012], ' $R | sed 's/.*(message //; s/)$//' | paste -sd';' -)" "0x100, 0x1b, 0x10001;0x102, 0x1b, 0x10001;0x101, 0x1b, 0xc0010001"
+# What the input does, fixed by the pictures (looked at: the flare on "options" at 150; the
+# options menu at 250; the main menu at 350; the options menu with the flare on "back" at 550;
+# the main menu at 700).
+expect "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)" "d9a6d566de1a750a,829c33dcc1274d04,692eb033c76a1dd7,bc076162e8d726cd,e396e40f9cc78760"
 expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"

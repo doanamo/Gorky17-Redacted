@@ -15,7 +15,11 @@
 0x00401730  driver_dialog_proc           sure   the driver dialog's procedure: fills the device list box, reads the selection on OK
 0x00401c60  pump_messages                guess  handles the window messages waiting (called by game_tick, also while paused)
 0x00401f20  exit_with_message            guess  ends the game, with an error message if given ("brak trybu graficznego 640x480")
+0x00403c60  add_message_handler          sure   adds a function to the window procedure's handler list (0x535780, count 0x535884); each sees every message first
 0x00403f60  game_tick                    sure   the game's timer tick: while paused (inactive) waits with WaitMessage; returns which tick it is
+0x00404110  input_message_handler        sure   copies keyboard (0x100-0x105) and mouse (0x200-0x209) messages into the game's input queue while active; WM_ACTIVATEAPP pauses it
+0x00404be0  init_input                   sure   sets up input: the key table (init_key_names), the message loop and input_message_handler
+0x00404c10  init_key_names               sure   fills the key tables: names ("lshift", "kenter"...) and key numbers by scan code (+0x100 extended)
 0x00405470  apply_saved_device           sure   reads rmode back from the registry and applies the chosen device
 0x00405850  apply_device_mode            guess  between apply_saved_device and apply_device: applies the chosen mode
 0x00405e10  draw_screen                  sure   draws the current screen (0x53d0c8: 3 = the main menu), saves a screenshot if asked (scr%05d.bmp), shows the frame

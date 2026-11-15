@@ -1,0 +1,315 @@
+//! Mouse and keyboard as Windows messages, the way the game reads them (Source/Runtime/RESULTS.md,
+//! "Mouse and keyboard"): its window procedure hands keyboard (0x100-0x105) and mouse
+//! (0x200-0x209) messages to `f_00404110`, which copies message, wParam and lParam into its own
+//! input queue. So every detail Windows puts into those three numbers counts.
+//!
+//! `Input` keeps what Windows keeps (mouse position and buttons, which keys are down, the last
+//! click for double-clicks) and turns each event into the message Windows would post. It works
+//! the same for the Mac's events (window.rs, real time) and for a script (deterministic runs);
+//! user32.rs posts the results to the game's window.
+
+use crate::keys::{self, WinKey};
+use std::collections::VecDeque;
+use winit::keyboard::KeyCode;
+
+pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_KEYUP: u32 = 0x0101;
+pub const WM_CHAR: u32 = 0x0102;
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+pub const WM_SYSKEYUP: u32 = 0x0105;
+pub const WM_SYSCHAR: u32 = 0x0106;
+pub const WM_MOUSEMOVE: u32 = 0x0200;
+const VK_SHIFT: u32 = 0x10;
+const VK_CONTROL: u32 = 0x11;
+const VK_MENU: u32 = 0x12;
+/// The MK_* flags of mouse messages' wParam.
+const MK_SHIFT: u32 = 0x04;
+const MK_CONTROL: u32 = 0x08;
+/// Per button (left, right, middle): its MK_* flag and its DOWN message (UP is +1, DBLCLK +2).
+const BUTTONS: [(u32, u32); 3] = [(0x01, 0x0201), (0x02, 0x0204), (0x10, 0x0207)];
+/// Windows' defaults: a second click within 500 ms (GetDoubleClickTime) and inside a 4x4 pixel
+/// box around the first (SM_CXDOUBLECLK, SM_CYDOUBLECLK) is a double-click. Only for windows
+/// whose class asks for them (CS_DBLCLKS): the game's does (style 0xb).
+const DOUBLE_CLICK_MS: u32 = 500;
+const DOUBLE_CLICK_BOX: u32 = 2;
+
+/// A message for the game's window: message, wParam, lParam.
+pub type Message = [u32; 3];
+
+pub struct Input {
+    /// Where the mouse is, in the game's 640x480 screen. It starts at the centre.
+    pub mouse: (u32, u32),
+    /// Buttons held, as MK_* flags.
+    buttons: u32,
+    /// Keys held, by scan code + 0x100 for extended keys.
+    down: [bool; 0x200],
+    /// How many held keys have each virtual-key code (left and right Shift share one).
+    vk_held: [u8; 256],
+    /// The last button press (button, time in ms, x, y), for double-clicks.
+    last_click: Option<(u8, u32, u32, u32)>,
+    /// Characters typed with key presses not yet translated (TranslateMessage): the key
+    /// message's wParam and lParam, and the character.
+    chars: VecDeque<(u32, u32, u32)>,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Input { mouse: (320, 240), buttons: 0, down: [false; 0x200], vk_held: [0; 256], last_click: None, chars: VecDeque::new() }
+    }
+}
+
+impl Input {
+    fn held(&self, vk: u32) -> bool {
+        self.vk_held[(vk & 0xff) as usize] > 0
+    }
+
+    /// The MK_* flags: buttons held, Shift, Ctrl.
+    fn mk(&self) -> u32 {
+        self.buttons | if self.held(VK_SHIFT) { MK_SHIFT } else { 0 } | if self.held(VK_CONTROL) { MK_CONTROL } else { 0 }
+    }
+
+    fn point(&self) -> u32 {
+        self.mouse.0 | self.mouse.1 << 16
+    }
+
+    /// The mouse moved.
+    pub fn mouse_move(&mut self, x: u32, y: u32) -> Message {
+        self.mouse = (x, y);
+        [WM_MOUSEMOVE, self.mk(), self.point()]
+    }
+
+    /// A mouse button (0 left, 1 right, 2 middle) went down or up, at `time` ms.
+    pub fn mouse_button(&mut self, button: u8, pressed: bool, time: u32) -> Message {
+        let (flag, down_message) = BUTTONS[button as usize];
+        let (x, y) = self.mouse;
+        if !pressed {
+            self.buttons &= !flag;
+            return [down_message + 1, self.mk(), self.point()];
+        }
+        self.buttons |= flag;
+        let double = matches!(self.last_click, Some((b, t, px, py))
+            if b == button && time.wrapping_sub(t) <= DOUBLE_CLICK_MS && x.abs_diff(px) <= DOUBLE_CLICK_BOX && y.abs_diff(py) <= DOUBLE_CLICK_BOX);
+        // After a double-click the next press starts over, as on Windows.
+        self.last_click = if double { None } else { Some((button, time, x, y)) };
+        [down_message + if double { 2 } else { 0 }, self.mk(), self.point()]
+    }
+
+    /// A key went down (again, while held: a repeat) or up. `text` is the character it types,
+    /// handed out later by `take_char` (TranslateMessage). None for keys a PC keyboard lacks.
+    pub fn key(&mut self, code: KeyCode, pressed: bool, text: Option<char>) -> Option<Message> {
+        let key: WinKey = keys::windows_key(code)?;
+        let index = (key.scan | (key.extended as u32) << 8) as usize;
+        let was_down = self.down[index];
+        self.down[index] = pressed;
+        let count = &mut self.vk_held[key.vk as usize];
+        match (was_down, pressed) {
+            (false, true) => *count += 1,
+            (true, false) => *count -= 1,
+            _ => {}
+        }
+        let is_alt = key.vk == VK_MENU;
+        // With Alt held (or for Alt itself) Windows sends the SYS messages; Ctrl+Alt is AltGr
+        // on many layouts and stays a normal key.
+        let alt = (self.held(VK_MENU) || is_alt && pressed) && !self.held(VK_CONTROL);
+        let sys = alt || is_alt;
+        let message = match (pressed, sys) {
+            (true, false) => WM_KEYDOWN,
+            (true, true) => WM_SYSKEYDOWN,
+            (false, false) => WM_KEYUP,
+            (false, true) => WM_SYSKEYUP,
+        };
+        let lparam = keys::key_lparam(key, alt, was_down || !pressed, !pressed);
+        if let (true, Some(c)) = (pressed, text.and_then(windows_char)) {
+            self.chars.push_back((key.vk, lparam, c));
+        }
+        Some([message, key.vk, lparam])
+    }
+
+    /// The character a key press typed (TranslateMessage on that press): WM_CHAR, or WM_SYSCHAR
+    /// with Alt.
+    pub fn take_char(&mut self, message: u32, wparam: u32, lparam: u32) -> Option<Message> {
+        if message != WM_KEYDOWN && message != WM_SYSKEYDOWN {
+            return None;
+        }
+        let i = self.chars.iter().position(|&(w, l, _)| w == wparam && l == lparam)?;
+        let (_, _, c) = self.chars.remove(i)?;
+        let char_message = if message == WM_SYSKEYDOWN { WM_SYSCHAR } else { WM_CHAR };
+        Some([char_message, c, lparam])
+    }
+
+    /// GetAsyncKeyState: bit 15 while the key with this virtual-key code is held.
+    pub fn async_key_state(&self, vk: u32) -> u32 {
+        let held = match vk {
+            0x01 => self.buttons & 0x01 != 0,
+            0x02 => self.buttons & 0x02 != 0,
+            0x04 => self.buttons & 0x10 != 0,
+            _ => self.held(vk),
+        };
+        if held { 0x8000 } else { 0 }
+    }
+}
+
+/// A typed character as the game's Windows (an ANSI program) gets it in WM_CHAR: ASCII and the
+/// control characters keys type (Enter 0x0d, Backspace 0x08, Tab 0x09, Escape 0x1b) as they
+/// are; other characters only if they are in Latin-1 (the game's own code page, Polish
+/// Windows-1250, differs above 0x7f; its texts are English, so this waits until needed).
+fn windows_char(c: char) -> Option<u32> {
+    let c = c as u32;
+    match c {
+        0x08 | 0x09 | 0x0d | 0x1b | 0x20..=0x7e => Some(c),
+        0xa0..=0xff => Some(c),
+        _ => None,
+    }
+}
+
+/// One action of an input script (`--input`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    Move(u32, u32),
+    Button(u8, bool),
+    Key(KeyCode, bool),
+}
+
+/// Reads an input script: one action per line, `<frame> <action>`, applied when that frame is
+/// flipped (ddraw.rs, Flip), so deterministic runs get the same input at the same point:
+///   `move X Y`                      the mouse to X,Y of the 640x480 screen
+///   `down|up|click left|right|middle`  a button pressed, released, or both
+///   `keydown|keyup|key NAME`        a key (keys.rs, key_by_name) pressed, released, or both
+/// `#` starts a comment. Frames must not go backwards.
+pub fn parse_script(text: &str) -> Result<Vec<(u32, Action)>, String> {
+    let mut actions = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let bad = |why: &str| format!("line {}: {why}: {line}", n + 1);
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let frame: u32 = words[0].parse().map_err(|_| bad("no frame number"))?;
+        if actions.last().is_some_and(|&(f, _)| f > frame) {
+            return Err(bad("frames go backwards"));
+        }
+        let number = |i: usize| words.get(i).and_then(|w| w.parse::<u32>().ok()).ok_or_else(|| bad("missing number"));
+        let button = || match words.get(2) {
+            Some(&"left") => Ok(0u8),
+            Some(&"right") => Ok(1),
+            Some(&"middle") => Ok(2),
+            _ => Err(bad("button must be left, right or middle")),
+        };
+        let key = || words.get(2).and_then(|w| keys::key_by_name(w)).ok_or_else(|| bad("unknown key"));
+        let mut push = |a: Action| actions.push((frame, a));
+        match words.get(1).copied() {
+            Some("move") => {
+                let (x, y) = (number(2)?, number(3)?);
+                if x >= 640 || y >= 480 {
+                    return Err(bad("outside the 640x480 screen"));
+                }
+                push(Action::Move(x, y));
+            }
+            Some("down") => push(Action::Button(button()?, true)),
+            Some("up") => push(Action::Button(button()?, false)),
+            Some("click") => {
+                let b = button()?;
+                push(Action::Button(b, true));
+                push(Action::Button(b, false));
+            }
+            Some("keydown") => push(Action::Key(key()?, true)),
+            Some("keyup") => push(Action::Key(key()?, false)),
+            Some("key") => {
+                let k = key()?;
+                push(Action::Key(k, true));
+                push(Action::Key(k, false));
+            }
+            _ => return Err(bad("unknown action")),
+        }
+    }
+    Ok(actions)
+}
+
+/// The character a scripted key types (no Shift): lower-case letters, digits, Enter, Space,
+/// Tab, Backspace, Escape.
+pub fn script_char(code: KeyCode) -> Option<char> {
+    let key = keys::windows_key(code)?;
+    match key.vk {
+        0x41..=0x5a => Some((key.vk as u8 + 0x20) as char),
+        0x30..=0x39 | 0x20 if !key.extended => Some(key.vk as u8 as char),
+        0x0d if !key.extended => Some('\r'),
+        0x09 => Some('\t'),
+        0x08 => Some('\u{8}'),
+        0x1b => Some('\u{1b}'),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_messages() {
+        let mut i = Input::default();
+        assert_eq!(i.mouse, (320, 240));
+        assert_eq!(i.mouse_move(100, 200), [0x200, 0, 100 | 200 << 16]);
+        assert_eq!(i.mouse_button(0, true, 1000), [0x201, 1, 100 | 200 << 16]); // MK_LBUTTON
+        assert_eq!(i.mouse_move(101, 200), [0x200, 1, 101 | 200 << 16]); // dragging
+        assert_eq!(i.mouse_button(0, false, 1100), [0x202, 0, 101 | 200 << 16]);
+        // A second press within 500 ms and 2 pixels: a double-click; a third starts over.
+        assert_eq!(i.mouse_button(0, true, 1200)[0], 0x203);
+        i.mouse_button(0, false, 1250);
+        assert_eq!(i.mouse_button(0, true, 1300)[0], 0x201);
+        i.mouse_button(0, false, 1350);
+        // Too late for a double-click.
+        assert_eq!(i.mouse_button(0, true, 1900)[0], 0x201);
+        i.mouse_button(0, false, 1950);
+        // Right button with Shift held.
+        i.key(KeyCode::ShiftLeft, true, None);
+        assert_eq!(i.mouse_button(1, true, 5000), [0x204, 0x02 | 0x04, 101 | 200 << 16]);
+        assert_eq!(i.mouse_button(1, false, 5050), [0x205, 0x04, 101 | 200 << 16]);
+    }
+
+    #[test]
+    fn scripts() {
+        let s = parse_script("# the menu\n100 move 320 300\n120 click left # options\n130 key escape\n").unwrap();
+        assert_eq!(
+            s,
+            [
+                (100, Action::Move(320, 300)),
+                (120, Action::Button(0, true)),
+                (120, Action::Button(0, false)),
+                (130, Action::Key(KeyCode::Escape, true)),
+                (130, Action::Key(KeyCode::Escape, false)),
+            ]
+        );
+        assert!(parse_script("5 move 640 0").is_err());
+        assert!(parse_script("9 key a\n8 key b").is_err());
+        assert!(parse_script("1 jump").is_err());
+        assert_eq!((script_char(KeyCode::KeyN), script_char(KeyCode::Enter), script_char(KeyCode::F1)), (Some('n'), Some('\r'), None));
+    }
+
+    #[test]
+    fn keyboard_messages() {
+        let mut i = Input::default();
+        // A pressed: WM_KEYDOWN 'A', scan code 0x1e; held: repeats with bit 30; released.
+        assert_eq!(i.key(KeyCode::KeyA, true, Some('a')), Some([0x100, 0x41, 0x001e_0001]));
+        assert_eq!(i.key(KeyCode::KeyA, true, Some('a')), Some([0x100, 0x41, 0x401e_0001]));
+        assert_eq!(i.key(KeyCode::KeyA, false, None), Some([0x101, 0x41, 0xc01e_0001]));
+        // TranslateMessage on each press gives its character, once.
+        assert_eq!(i.take_char(0x100, 0x41, 0x001e_0001), Some([0x102, 'a' as u32, 0x001e_0001]));
+        assert_eq!(i.take_char(0x100, 0x41, 0x001e_0001), None);
+        assert_eq!(i.take_char(0x100, 0x41, 0x401e_0001), Some([0x102, 'a' as u32, 0x401e_0001]));
+        // Alt: SYS messages, context bit 29; Alt+F4.
+        assert_eq!(i.key(KeyCode::AltLeft, true, None), Some([0x104, 0x12, 0x2038_0001]));
+        assert_eq!(i.key(KeyCode::F4, true, None), Some([0x104, 0x73, 0x203e_0001]));
+        assert_eq!(i.key(KeyCode::F4, false, None), Some([0x105, 0x73, 0xe03e_0001]));
+        assert_eq!(i.key(KeyCode::AltLeft, false, None), Some([0x105, 0x12, 0xc038_0001]));
+        // An extended key; a key Windows doesn't have.
+        assert_eq!(i.key(KeyCode::ArrowDown, true, None), Some([0x100, 0x28, 0x0150_0001]));
+        assert_eq!(i.async_key_state(0x28), 0x8000);
+        assert_eq!(i.async_key_state(0x26), 0);
+        assert_eq!(i.key(KeyCode::Fn, true, None), None);
+        // Characters: Enter types 0x0d; an emoji isn't an ANSI character.
+        assert_eq!(windows_char('\r'), Some(0x0d));
+        assert_eq!(windows_char('é'), Some(0xe9));
+        assert_eq!(windows_char('😀'), None);
+    }
+}

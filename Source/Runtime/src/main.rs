@@ -26,6 +26,8 @@
 //!                      unattended runs, e.g. a game paused because its window has no focus
 //!   --quit-after-frames <n>  end the program (exit code 4) at the n-th flipped frame: an
 //!                      exact end for deterministic runs
+//!   --input <file>     scripted mouse and keyboard, by frame (input.rs, parse_script); with
+//!                      --deterministic the only input (the Mac's is ignored)
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -46,6 +48,8 @@ mod ffmpeg_bindings;
 mod files;
 mod free_ranges;
 mod heap;
+mod input;
+mod keys;
 mod kernel32;
 mod loader;
 mod miles;
@@ -149,7 +153,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--save-screens", "--quit-after", "--quit-after-frames"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--save-screens", "--quit-after", "--quit-after-frames", "--input"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -159,6 +163,14 @@ fn game() {
         .unwrap_or_else(|| "Game/gorky17.exe".to_string());
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
+    let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
+        None => Vec::new(),
+        Some(Ok(actions)) => actions,
+        Some(Err(e)) => {
+            eprintln!("gorky17: input script: {e}");
+            std::process::exit(1);
+        }
+    };
 
     cpu::check_layout();
     match ffmpeg::check() {
@@ -196,7 +208,7 @@ fn game() {
             registry: registry::Registry::new(saves.join("Registry.reg"), files::INSTALL_FOLDER),
             files: files::Files::new(game, saves),
             clock: clock::Clock::new(flag("--deterministic")),
-            user32: user32::User32::default(),
+            user32: user32::User32::with_script(script),
             ddraw: ddraw::DirectDraw::default(),
             ole32: ole32::Ole32::default(),
             amstream: amstream::AmStream::default(),

@@ -46,7 +46,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Sound.c" 0x40ec00 0x40ec70 0x40ed20 0x40eed0 0x40eff0 0x40f180 0x40f2a0 0x40f2d0 0x40fa00 0x450340 0x4503a0 0x450410 0x450490 0x4504b0 0x4504f0 0x450530 \
     -postScript Decompile.java "out=$out/Decompiled/RendererSetup.c" 0x437740 0x4377b0 0x437830 0x4378d0 0x437a20 0x437a60 0x437d80 0x437e40 0x437eb0 0x437680 \
     -postScript Decompile.java "out=$out/Decompiled/VideoStream.c" 0x436940 \
-    -postScript Decompile.java "out=$out/Decompiled/Menu.c" 0x405e10 0x416330 0x40a400 0x407e80 0x407f10 0x407f50 0x40c0d0 0x40a690
+    -postScript Decompile.java "out=$out/Decompiled/Menu.c" 0x405e10 0x416330 0x40a400 0x407e80 0x407f10 0x407f50 0x40c0d0 0x40a690 \
+    -postScript Decompile.java "out=$out/Decompiled/Input.c" 0x404be0 0x404110 0x404c10
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -325,11 +326,25 @@ expect "menu: texture addressing set unguarded" "$(sed -n '/FUN_0040a400 @/,/^}/
 # triangles of the game's own rasterizer (draw_triangle_spans, 0x43ca40).
 expect "menu: Software Renderer draws itself" "$(sed -n '/FUN_00407e80 @/,/^}/p' "$MN" | grep -c '+ 0x24))' | tr -d ' '),$(sed -n '/FUN_0040c0d0 @/,/^}/p' "$MN" | grep -c '+ 0x70))' | tr -d ' '),$(sed -n '/FUN_0040c0d0 @/,/^}/p' "$MN" | grep -c 'FUN_0043ca40(&local_80' | tr -d ' ')" "1,1,2"
 
+echo "== Phase 3: mouse and keyboard (window messages only)"
+IN=$out/Decompiled/Input.c
+# init_input (0x404be0) adds input_message_handler (0x404110) to the window procedure's handler
+# list (add_message_handler, 0x403c60). The handler takes keyboard messages 0x100-0x102 and
+# 0x104-0x105 and mouse messages 0x200-0x209 into the game's input queue (message, wParam,
+# lParam: 12 bytes each), only while the game is active (WM_ACTIVATEAPP 0x1c).
+expect "input: handler registered"         "$(grep -c 'FUN_00403c60(FUN_00404110);' "$IN" | tr -d ' ')" 1
+expect "input: messages taken"             "$(grep -c 'if (param_3 < 0x106)' "$IN" | tr -d ' '),$(grep -c 'if (0x102 < param_3)' "$IN" | tr -d ' '),$(grep -c 'if (0x209 < param_3)' "$IN" | tr -d ' '),$(grep -c 'DAT_00535894 \* 0xc) = param_3;' "$IN" | tr -d ' ')" "1,1,1,1"
+# init_key_names (0x404c10): the key table at 0x535124 is indexed by scan code (+0x100 for
+# extended keys): F1 (scan code 0x3b) is key 1, right Alt (0x38, extended) key 0x15.
+expect "input: keys by scan code"          "$(grep -c 'DAT_0053515f = 1;' "$IN" | tr -d ' '),$(grep -c 'DAT_0053525c = 0x15;' "$IN" | tr -d ' ')" "1,1"
+# The only other input functions: GetAsyncKeyState (one caller) and GetCursorPos (two).
+expect "input: other input functions' callers" "$($P/ImportCallers.py "$out/CallGraph.json" GetAsyncKeyState GetCursorPos | grep -oE '^USER32.DLL![A-Za-z]+: .*' | paste -sd';' -)" "USER32.DLL!GetAsyncKeyState: 0x4205b0 (game);USER32.DLL!GetCursorPos: 0x406e10 (game), 0x493090 (game)"
+
 echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=72 sure=62 guess=10"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=76 sure=66 guess=10"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

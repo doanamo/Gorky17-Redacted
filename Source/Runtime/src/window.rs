@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::keyboard::PhysicalKey;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
@@ -42,6 +43,24 @@ pub enum Event {
     Close,
     /// The window became the active one (true) or stopped being it (false).
     Focus(bool),
+    /// The mouse moved to this point of the game's picture (640x480, whatever the window's size).
+    MouseMove(u32, u32),
+    /// A mouse button (0 left, 1 right, 2 middle) went down (true) or up.
+    MouseButton(u8, bool),
+    /// A key went down (or repeats while held) or up; `text` is the character it types, if any.
+    Key { code: winit::keyboard::KeyCode, pressed: bool, repeat: bool, text: Option<char> },
+}
+
+/// A point in the window (in pixels, `width` x `height`) as a point of the game's picture,
+/// which covers the whole window (display.rs).
+pub fn to_picture(x: f64, y: f64, width: u32, height: u32) -> (u32, u32) {
+    let scale = |v: f64, size: u32, picture: usize| -> u32 {
+        if size == 0 {
+            return 0;
+        }
+        ((v * picture as f64 / size as f64).floor().max(0.0) as u32).min(picture as u32 - 1)
+    };
+    (scale(x, width, crate::display::WIDTH), scale(y, height, crate::display::HEIGHT))
 }
 
 static PROXY: OnceLock<EventLoopProxy<Request>> = OnceLock::new();
@@ -165,7 +184,50 @@ impl ApplicationHandler<Request> for App {
                 FOCUSED.store(f, Ordering::Relaxed);
                 self.post(Event::Focus(f));
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(w) = &self.window {
+                    let size = w.inner_size();
+                    let (x, y) = to_picture(position.x, position.y, size.width, size.height);
+                    self.post(Event::MouseMove(x, y));
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let b = match button {
+                    MouseButton::Left => 0,
+                    MouseButton::Right => 1,
+                    MouseButton::Middle => 2,
+                    _ => return,
+                };
+                self.post(Event::MouseButton(b, state == ElementState::Pressed));
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    let text = event.text.as_ref().and_then(|t| {
+                        let mut chars = t.chars();
+                        match (chars.next(), chars.next()) {
+                            (Some(c), None) => Some(c),
+                            _ => None,
+                        }
+                    });
+                    self.post(Event::Key { code, pressed: event.state == ElementState::Pressed, repeat: event.repeat, text });
+                }
+            }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_points_to_picture_points() {
+        // The picture covers the window: a 1280x960 Retina window is the 640x480 screen twice.
+        assert_eq!(to_picture(0.0, 0.0, 1280, 960), (0, 0));
+        assert_eq!(to_picture(640.0, 600.0, 1280, 960), (320, 300));
+        assert_eq!(to_picture(1279.9, 959.9, 1280, 960), (639, 479));
+        // Outside the window (dragging past its edge): clamped to the screen.
+        assert_eq!(to_picture(-5.0, 2000.0, 1280, 960), (0, 479));
     }
 }
