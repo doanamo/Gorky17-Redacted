@@ -41,6 +41,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 - [ ] Fix the in-game cursor staying visible after the real cursor leaves the window [Runtime · Medium] *(2026-11-15: the hardware cursor isn't in the picture; outside the window the Mac's arrow shows: check on screen)*
 - [ ] During videos, window events wait until the video ends: Ctrl+Cmd+F, the green button and keys apply late, so full screen looks broken at first. Probable cause fixed 2026-11-15 (the video player redrew the same picture hundreds of times a second and every redraw went to the window's thread; repeats are now dropped): check on screen [Runtime · Medium]
 - [ ] After alt-tabbing, a double cursor often appears: the game does not always hide the system cursor [Runtime · Medium] *(2026-11-15: with the hardware cursor the game's show and hide requests are ignored and only one cursor exists: check on screen)*
+- [ ] Aim/attack mode does not block interaction with the interface; it should be cancelled, as if the right mouse button was pressed [Runtime · Medium]
 
 ## Analysis
 
@@ -64,6 +65,13 @@ _(none yet)_
 - [ ] Add a smooth fade in and out between music tracks to hide jarring transitions [Medium]
 - [ ] Add quick save and quick load keybinds [Medium]
 - [ ] Render text at high resolution, even when upscaled [Medium]
+- [ ] Make the item selection popup larger, so no scrolling is needed [Medium]
+- [ ] Allow panning all scroll panels with two-finger trackpad motion [Medium]
+- [ ] Add difficulty levels beyond the default Normal, including a harder one [Medium]
+- [ ] Support a widescreen aspect ratio [Medium]
+- [ ] Add two active weapon slots that can be switched between quickly [Medium]
+- [ ] Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
+- [ ] Allow reusing an item stack multiple times without reselecting it [Medium]
 
 ## Bindings
 
