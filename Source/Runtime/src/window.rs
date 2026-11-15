@@ -16,6 +16,10 @@
 //! (display.rs, `fit`). **Full screen:** the window's green button, Ctrl+Cmd+F (the Mac's usual
 //! keys, handled here and not passed to the game), or `--fullscreen` at start.
 //!
+//! **The cursor** (cursor.rs): normally the Mac's own, with the game's picture, scaled like the
+//! picture (`set_cursor`); the game's requests to show or hide the system cursor are then
+//! ignored, winit's cursor stays hidden and ours is set over it on every mouse move.
+//!
 //! **`--background`** (for repros and tests): the program never takes focus or shows its
 //! window (no Dock icon either); the game runs as if its window were active, without the Mac's
 //! input and without sound (user32.rs, miles.rs), so the user can go on working meanwhile.
@@ -28,6 +32,10 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
+use objc2::rc::Retained;
+use objc2::ClassType;
+use objc2_app_kit::{NSBitmapImageRep, NSCursor, NSDeviceRGBColorSpace, NSImage};
+use objc2_foundation::{NSPoint, NSSize};
 
 /// The game thread's own stack (the recompiled functions' frames; the game's stack is in
 /// guest memory). Only what's touched takes memory.
@@ -39,6 +47,8 @@ pub enum Request {
     Create { title: String, width: u32, height: u32, reply: mpsc::Sender<bool> },
     Show,
     CursorVisible(bool),
+    /// The cursor picture the game draws now (cursor.rs, hardware cursor); None: no cursor.
+    Cursor(Option<crate::cursor::Picture>),
     /// Show the newest frame (display.rs).
     Present,
     Destroy,
@@ -135,7 +145,7 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
             std::process::exit(0);
         })
         .expect("cannot start the game thread");
-    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty() };
+    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("gorky17: the window's event loop failed: {e}");
     }
@@ -148,9 +158,38 @@ struct App {
     display: Option<crate::display::Display>,
     /// The modifier keys held now (for Ctrl+Cmd+F).
     modifiers: ModifiersState,
+    /// The hardware cursor's picture (cursor.rs) and the Mac cursor made from it for the
+    /// window's present size; an empty one while the game draws no cursor.
+    cursor: Option<crate::cursor::Picture>,
+    ns_cursor: Option<Retained<NSCursor>>,
 }
 
 impl App {
+    /// Makes the Mac cursor for the picture at the window's present scale: as many screen
+    /// pixels per game pixel as the picture has (display.rs, `fit`), sized in points so a
+    /// Retina screen shows it at full resolution; the hotspot at the mouse point.
+    fn make_cursor(&mut self) {
+        let Some(w) = &self.window else { return };
+        if !crate::cursor::hardware() {
+            return;
+        }
+        let size = w.inner_size();
+        let pixels_per_point = w.scale_factor();
+        let scale = crate::display::fit(size.width, size.height).2 as f64 / crate::display::WIDTH as f64;
+        let empty = crate::cursor::Picture { width: 1, height: 1, hot_x: 0, hot_y: 0, pixels: vec![None] };
+        let picture = self.cursor.as_ref().unwrap_or(&empty);
+        let (pw, ph, rgba) = crate::cursor::scale(picture, scale);
+        self.ns_cursor = Some(mac_cursor(pw, ph, &rgba, pixels_per_point, picture.hot_x as f64 * scale, picture.hot_y as f64 * scale));
+        self.set_cursor();
+    }
+
+    /// Shows our cursor (winit's cursor rect would show its hidden one when the mouse enters).
+    fn set_cursor(&self) {
+        if let Some(c) = &self.ns_cursor {
+            unsafe { c.set() };
+        }
+    }
+
     fn post(&self, e: Event) {
         EVENTS.lock().unwrap().push(e);
     }
@@ -178,6 +217,9 @@ impl ApplicationHandler<Request> for App {
                     .with_visible(false);
                 let ok = match event_loop.create_window(attributes) {
                     Ok(w) => {
+                        if crate::cursor::hardware() {
+                            w.set_cursor_visible(false);
+                        }
                         self.display = crate::display::Display::new(&w);
                         self.window = Some(w);
                         true
@@ -200,10 +242,16 @@ impl ApplicationHandler<Request> for App {
                     }
                 }
             }
+            // With the hardware cursor winit's stays hidden (ours is set over it).
+            Request::CursorVisible(_) if crate::cursor::hardware() => {}
             Request::CursorVisible(visible) => {
                 if let Some(w) = &self.window {
                     w.set_cursor_visible(visible);
                 }
+            }
+            Request::Cursor(picture) => {
+                self.cursor = picture;
+                self.make_cursor();
             }
             Request::Present => {
                 if let Some(d) = &self.display {
@@ -225,12 +273,16 @@ impl ApplicationHandler<Request> for App {
                 if let (Some(d), Some(w)) = (&self.display, &self.window) {
                     d.resize(w);
                 }
+                self.make_cursor();
             }
             WindowEvent::Focused(f) => {
                 FOCUSED.store(f, Ordering::Relaxed);
                 self.post(Event::Focus(f));
+                self.set_cursor();
             }
+            WindowEvent::CursorEntered { .. } => self.set_cursor(),
             WindowEvent::CursorMoved { position, .. } => {
+                self.set_cursor();
                 if let Some(w) = &self.window {
                     let size = w.inner_size();
                     let (x, y) = to_picture(position.x, position.y, size.width, size.height);
@@ -272,9 +324,49 @@ impl ApplicationHandler<Request> for App {
     }
 }
 
+/// An NSCursor from premultiplied RGBA pixels (`width` x `height` screen pixels), sized in
+/// points (`pixels_per_point`: 2 on Retina), its hotspot at (hot_x, hot_y) pixels from the top
+/// left. Like winit's own (`cursor_from_image`), but winit sizes the image in pixels as points,
+/// which a Retina screen shows twice as large, and blurred.
+fn mac_cursor(width: usize, height: usize, rgba: &[u8], pixels_per_point: f64, hot_x: f64, hot_y: f64) -> Retained<NSCursor> {
+    unsafe {
+        let bitmap = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            width as isize,
+            height as isize,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            width as isize * 4,
+            32,
+        )
+        .expect("cursor bitmap");
+        std::slice::from_raw_parts_mut(bitmap.bitmapData(), rgba.len()).copy_from_slice(rgba);
+        let points = NSSize::new(width as f64 / pixels_per_point, height as f64 / pixels_per_point);
+        bitmap.setSize(points);
+        let image = NSImage::initWithSize(NSImage::alloc(), points);
+        image.addRepresentation(&bitmap);
+        NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::new(hot_x / pixels_per_point, hot_y / pixels_per_point))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_cursor_is_sized_in_points() {
+        // The 32x26 pointer at 3.75 screen pixels per game pixel (full screen on a 2880x1800
+        // Retina display): 120x98 pixels, 60x49 points, hotspot (22, 22) game pixels of a
+        // crosshair at 3.75 = 82.5 pixels = 41.25 points.
+        let rgba = vec![255u8; 120 * 98 * 4];
+        let c = mac_cursor(120, 98, &rgba, 2.0, 82.5, 82.5);
+        let (size, hot) = unsafe { (c.image().size(), c.hotSpot()) };
+        assert_eq!((size.width, size.height, hot.x, hot.y), (60.0, 49.0, 41.25, 41.25));
+    }
 
     #[test]
     fn window_points_to_picture_points() {

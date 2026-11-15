@@ -57,7 +57,7 @@ echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memor
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "45 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "50 passed"
 
 echo "== The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg"
 cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$out/Build" "$(cd "$out" && pwd)/ffmpeg_bindings.rs" > "$out/bindings.txt" 2>&1 || true
@@ -265,16 +265,37 @@ echo "== The cursor (Source/Runtime/src/cursor.rs, Source/Native/hooks.txt)"
 # rt_replaced at its start. The game draws its cursor with it from mouse.spr: the pointer
 # (frame 0) with its corner at the mouse; in attack mode a 45x45 crosshair centred on the mouse,
 # its frame picked by what's under it (6 + a value / 10: 7 off target, 16 on a tile in reach).
+# Deterministic runs keep the game's own (software) cursor; --check-cursor compares cursor.rs'
+# decoding with what the game draws: equal, except in the fade to black after loading the save
+# (frames 119-128), which darkens the finished picture, cursor and all.
 expect "cursor: replacement hook generated" "$(grep -h 'rt_replaced(c, ' "$out/Build/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */"
 rm -rf "$out/CursorLoad"
 mkdir -p "$out/CursorLoad/SaveGame"
 cp "$out/BattleSaves/SaveGame/"1.* "$out/CursorLoad/SaveGame/"
 set +e
-"$P" --background --trace-cursor --deterministic --skip-intro-videos --input Source/Runtime/BattleCursors.txt --quit-after-frames 1200 --saves "$out/CursorLoad" Game/gorky17.exe > "$out/battle_cursors.txt" 2>&1
+"$P" --background --trace --trace-cursor --check-cursor --deterministic --skip-intro-videos --input Source/Runtime/BattleCursors.txt --quit-after-frames 1200 --saves "$out/CursorLoad" Game/gorky17.exe > "$out/battle_cursors.txt" 2>&1
 code=$?
 set -e
 expect "cursor: the ways the game draws it" "$code|$(grep '^gorky17: cursor: ' "$out/battle_cursors.txt" | sed 's/^gorky17: cursor: //' | paste -sd'|' -)" \
     "4|frame 0 (32x26) at mouse +0,+0 from 0x451390|frame 0 (32x26) at mouse +0,+0 from 0x4556e1|frame 7 (45x45) at mouse -22,-22 from 0x4527bd|frame 16 (45x45) at mouse -22,-22 from 0x4527bd"
+C=$out/battle_cursors.txt
+expect "cursor: decoding checked"          "$(grep '^gorky17: cursor check: [0-9]* draws' $C | sed 's/^gorky17: cursor check: //')" "531 draws, 668462 pixels, 4053 differ from the game's drawing"
+expect "cursor: differences only in the fade" "$(grep -oE '^gorky17: cursor check: frame [0-9]+' $C | awk '{print $NF}' | paste -sd, -)|$(grep -oE '^gorky17: cursor check: frame [0-9]+: [0-9]+ of' $C | awk '{s+=$(NF-1)} END{print s}')" \
+    "119,120,121,122,123,124,125,126,127,128|4053"
+# The Mac's cursor (the default in the window; --hardware-cursor here): the game's cursor isn't
+# drawn into the picture but sent to the window at each change: the pointer from the load menu,
+# none while the battle location loads and its dialogue plays, the crosshairs centred.
+rm -rf "$out/CursorLoad"
+mkdir -p "$out/CursorLoad/SaveGame"
+cp "$out/BattleSaves/SaveGame/"1.* "$out/CursorLoad/SaveGame/"
+set +e
+"$P" --background --trace --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Runtime/BattleCursors.txt --quit-after-frames 1200 --saves "$out/CursorLoad" Game/gorky17.exe > "$out/battle_cursors_hardware.txt" 2>&1
+code=$?
+set -e
+H=$out/battle_cursors_hardware.txt
+expect "hardware cursor: changes shown"    "$code|$(grep -E '^gorky17: cursor (shown|hidden)' $H | sed 's/^gorky17: cursor //' | paste -sd'|' -)" \
+    "4|shown at frame 119: 32x26, hotspot 0,0|hidden at frame 317|shown at frame 868: 32x26, hotspot 0,0|shown at frame 1011: 45x45, hotspot 22,22|shown at frame 1162: 45x45, hotspot 22,22"
+expect "hardware cursor: not in the picture" "$(for f in 100 1100; do a=$(frames $C | grep -E "^  frame $f:" | awk '{print $NF}'); b=$(frames $H | grep -E "^  frame $f:" | awk '{print $NF}'); [ -n "$a" ] && [ "$a" = "$b" ] && echo -n "$f same," || echo -n "$f differ,"; done)" "100 same,1100 differ,"
 # A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
 set +e
 "$P" --background --quit-after 60 Source/Runtime/BattleCursors.txt > "$out/panic.txt" 2>&1

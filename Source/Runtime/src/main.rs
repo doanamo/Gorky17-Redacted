@@ -39,7 +39,13 @@
 //!                      to a deterministic run
 //!   --skip-intro-videos  skip the start-up videos (topware, logo, intro): they look missing
 //!                      to the game, which goes straight on to the main menu; for quicker runs
+//!   --software-cursor  the game draws its cursor into the picture, as on Windows (always so
+//!                      with --deterministic or --background); otherwise the Mac's own
+//!                      cursor shows the game's picture, without lag (cursor.rs)
+//!   --hardware-cursor  the Mac's cursor even with --deterministic or --background (tests)
 //!   --trace-cursor     print each new way the game draws its cursor once (cursor.rs)
+//!   --check-cursor     with the software cursor: check cursor.rs' decoding of the cursor
+//!                      against the game's own drawing (a summary at --quit-after-frames)
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -165,6 +171,9 @@ fn main() {
     if std::env::args().any(|a| a == "--background") {
         window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    let software_cursor = std::env::args().any(|a| ["--deterministic", "--background", "--software-cursor"].contains(&a.as_str()));
+    let hardware_cursor = std::env::args().any(|a| a == "--hardware-cursor") || !software_cursor;
+    cursor::HARDWARE.store(hardware_cursor, std::sync::atomic::Ordering::Relaxed);
     window::run(game)
 }
 
@@ -224,6 +233,7 @@ fn game() {
         })
         .collect();
     cursor::TRACE.store(flag("--trace-cursor"), std::sync::atomic::Ordering::Relaxed);
+    cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
     let entry = image.entry;
     unsafe {
