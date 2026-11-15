@@ -152,7 +152,7 @@ expect "renderer: every setup call succeeds" "$(sed -n '/from 0x437845/,/from 0x
 # game draws each video picture straight onto the screen (the primary surface): 21126 screen
 # pictures, 900 different; the pictures at screens 2000 (topware) and 16000 (intro) are fixed
 # by their hashes. After the start-up comes the main menu (below).
-expect "videos: played"                    "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //' | paste -sd';' -)" '"c:\gorky17\avi\topware.asf": 640x320, 13.1 s;"c:\gorky17\avi\logo.asf": 480x256, 6.7 s;"c:\gorky17\avi\intro.asf": 640x180, 43.6 s'
+expect "videos: played"                    "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //' | paste -sd';' -)" '"c:\gorky17\avi\topware.asf": 640x320, 13.1 s, sound 12.4 s from 0.200 s;"c:\gorky17\avi\logo.asf": 480x256, 6.7 s, sound 6.6 s from 0.000 s;"c:\gorky17\avi\intro.asf": 640x180, 43.6 s, sound 43.2 s from 0.000 s'
 expect "videos: missing ones skipped"      "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found' $R | grep -oE '[a-z0-9]+\.asf' | paste -sd, -)" "logo1.asf,monolith.asf,presents.asf"
 expect "videos: DirectShow calls"          "$(grep -oE '^call AMSTREAM\.DLL![A-Za-z0-9:]+' $R | sort -u | sed 's/^call AMSTREAM.DLL!//' | paste -sd, -)" \
     "IAMMultiMediaStream::AddMediaStream,IAMMultiMediaStream::AddRef,IAMMultiMediaStream::GetDuration,IAMMultiMediaStream::GetMediaStream,IAMMultiMediaStream::GetTime,IAMMultiMediaStream::Initialize,IAMMultiMediaStream::OpenFile,IAMMultiMediaStream::Release,IAMMultiMediaStream::SetState,IDirectDrawMediaStream::CreateSample,IDirectDrawMediaStream::QueryInterface,IDirectDrawMediaStream::Release,IDirectDrawStreamSample::GetSurface,IDirectDrawStreamSample::Release,IDirectDrawStreamSample::Update"
@@ -218,7 +218,7 @@ set -e
 R=$out/new_game.txt
 expect "new game: ends at frame 1000"      "$code $(grep -c '^gorky17: quitting after 1000 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
 expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
-expect "new game: cutscene played"         "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s'
+expect "new game: cutscene played"         "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s, sound 114.0 s from 0.200 s'
 expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: start 0x[0-9a-f]+|ended \([A-Za-z]+)' $R | sed 's/^  //' | paste -sd';' -),$(grep -c '^  thread [0-9] -> thread [0-9] at ' $R | tr -d ' ')" "thread 1 created: start 0x410f50;thread 1 ended (ExitThread,4"
 # Sound (miles.rs): what the location loads and plays by frame 1000 (music, ambient loops,
 # effects, the dialogue's speech), and the recording's length.

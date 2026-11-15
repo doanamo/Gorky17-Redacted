@@ -115,6 +115,14 @@ fn decode(data: &[u8]) -> Result<(Vec<i16>, String), String> {
     Ok((out, "MP3".to_string()))
 }
 
+/// The mixer, made on first use (the videos' sound, amstream.rs, also plays through it; Miles
+/// may not have started yet).
+pub fn audio() -> &'static mut crate::audio::Audio {
+    let s = crate::state();
+    let (now, deterministic, record) = (s.clock.now(), s.clock.is_deterministic(), s.save_sound.is_some());
+    s.miles.audio.get_or_insert_with(|| crate::audio::Audio::new(!deterministic, record.then_some(now)))
+}
+
 /// At every flipped frame (ddraw.rs): --save-sound records what plays up to now.
 pub fn frame_flipped() {
     let s = crate::state();
@@ -139,15 +147,13 @@ pub fn save_recording() {
 pub fn call(c: &mut Cpu, name: &str) -> bool {
     let Some(function) = name.strip_prefix("MSS32.DLL!") else { return false };
     let s = crate::state();
-    let (trace, now, deterministic) = (s.trace, s.clock.now(), s.clock.is_deterministic());
+    let (trace, now) = (s.trace, s.clock.now());
     let m = &mut s.miles;
     match function {
         "_AIL_quick_startup@20" => {
             // (digital, MIDI, rate, bits, channels): 1 = started.
-            if m.audio.is_none() {
-                let record = crate::state().save_sound.is_some().then_some(now);
-                m.audio = Some(crate::audio::Audio::new(!deterministic, record));
-            }
+            audio();
+            let m = &mut crate::state().miles;
             if !m.announced {
                 m.announced = true;
                 eprintln!(
@@ -162,8 +168,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 5, 1);
         }
         "_AIL_quick_shutdown@0" => {
-            if let Some(a) = &m.audio {
-                a.stop_all();
+            if let Some(a) = m.audio.as_mut() {
+                a.stop_all(now);
             }
             for snd in m.sounds.iter_mut().flatten() {
                 if snd.started.is_some() {
@@ -197,8 +203,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         "_AIL_quick_unload@4" => {
             let h = arg(c, 0);
             if let Some(i) = m.index(h) {
-                if let Some(a) = &m.audio {
-                    a.stop(h);
+                if let Some(a) = m.audio.as_mut() {
+                    a.stop(now, h);
                 }
                 m.sounds[i] = None;
             }
@@ -213,8 +219,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     snd.started = Some((now, plays));
                     snd.halted = false;
                     let (l, r) = snd.sides();
-                    if let Some(a) = &m.audio {
-                        a.play(h, snd.samples.clone(), plays, l, r);
+                    if let Some(a) = m.audio.as_mut() {
+                        a.play(now, h, snd.samples.clone(), plays, l, r);
                     }
                     if trace {
                         eprintln!("  sound {h:#x} plays {} at {} ms", if plays == 0 { "for ever".to_string() } else { format!("{plays}x") }, now.as_millis());
@@ -232,8 +238,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 if snd.started.is_some() {
                     snd.halted = true;
                 }
-                if let Some(a) = &m.audio {
-                    a.stop(h);
+                if let Some(a) = m.audio.as_mut() {
+                    a.stop(now, h);
                 }
             }
             stdcall_return(c, 1, 0);
@@ -246,8 +252,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 snd.volume = volume;
                 snd.pan = pan;
                 let (l, r) = snd.sides();
-                if let Some(a) = &m.audio {
-                    a.set_volume(h, l, r);
+                if let Some(a) = m.audio.as_mut() {
+                    a.set_volume(now, h, l, r);
                 }
             }
             stdcall_return(c, 3, 0);

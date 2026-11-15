@@ -309,6 +309,15 @@ The game now plays its sounds: Miles starts, the sounds are decoded and mixed, a
 - **The new-game run** (`TestRuntime.sh`, 72 checks, 43 unit tests): by frame 1,000, 6 MP3 and 7 WAV sounds, 144.1 s of sound; the pictures at frames 212 and 1,000 are unchanged.
 - **Not yet:** the sound of the videos (WMA in the ASF files, decoded by FFmpeg but not played); the volumes in the registry (`mvolume`, `cvolume`, `vvolume`, `sound`); listening on the Mac itself (real-time runs with the device; the recording was checked only by its loudness and by the user's ears); memory (the music is decoded whole at load: tens of MB per track).
 
+### The videos' sound (2026-11-15)
+The videos now play their sound, through the same mixer as Miles' sounds (`amstream.rs`, `ffmpeg.rs`, `decode_video_sound`).
+- **What the game asks:** `create_video_stream` (`f_00436940`) adds an audio stream (`MSPID_PRIMARYAUDIO`) to every video, so DirectShow would play the file's sound by itself while the stream runs (Miles is shut down meanwhile). Until now our audio stream was accepted and silent.
+- **Now:** `OpenFile` also decodes the file's sound stream whole (WMA v1 in 14 files, MP3 in `incubus.asf`; FFmpeg, resampled to 44.1 kHz stereo); `SetState(run)` starts it in the mixer at the same clock time as the pictures' clock, `SetState` to anything else and the stream's last `Release` stop it (a key that skips a video releases it). Its voice is the stream's address with the top bit set, apart from Miles' handles.
+- **Lined up with the pictures:** pictures count from the first picture's timestamp, so the sound is moved by its own first timestamp minus that: `topware.asf` and `introkon.asf` start their sound 0.200 s after the first picture (silence put in front), `logo.asf` and `intro.asf` together. The log line says it: `video "...": 640x320, 13.1 s, sound 12.4 s from 0.200 s`.
+- **Recording:** each change to the mixer first records up to that moment, so `--save-sound` gets the videos' sound in place even though videos draw without flipping. The golden run's two recordings are still identical, the start-up videos are no longer silent, and a new-game recording (menu, cutscene, location) was sent to the user.
+- **Checks** (`TestRuntime.sh`): the start-up videos' and the cutscene's lines with their sound's length and start.
+- **Not yet:** a video's sound at the registry volume (`vvolume`); heard on the Mac itself.
+
 ### The game's videos (2026-11-14)
 The main menu plays a video in the background (user), so the videos can't be skipped. What they are (`Tools/Analysis/Scripts/AsfInfo.py`, reading only the ASF headers; 5 checks in `RunReports.sh`, log `Logs/Videos.txt`):
 - **15 files** in `Game/avi/`. **14: MS-MPEG-4 v3 video (`MP43`) with WMA v1 sound; 1 (`incubus.asf`): MS-MPEG-4 v1 video (`MPG4`) with MP3 sound.** All sound is 44.1 kHz stereo.

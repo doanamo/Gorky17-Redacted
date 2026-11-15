@@ -14,7 +14,10 @@
 //! other files are, files.rs). `CreateSample` makes an RGB 565 surface of the video's size
 //! (ddraw.rs). The stream's time runs from `SetState(run)` on the runtime's clock (clock.rs, so
 //! deterministic runs see the same frames). `Update` decodes every picture up to that time into
-//! the surface. The **audio** stream is accepted and stays silent until R4 (decided).
+//! the surface. If the game added the **audio** stream, `OpenFile` also decodes the file's sound
+//! stream whole (ffmpeg.rs, `decode_video_sound`) and `SetState(run)` starts it in the mixer
+//! (miles.rs, audio.rs) at the same clock time as the pictures; stopping or releasing the stream
+//! stops it.
 //!
 //! COM objects work as in ddraw.rs: 8 bytes in guest memory (the vtable pointer), method
 //! addresses are placeholders named "AMSTREAM.DLL!Interface::Method", so `--trace` logs every
@@ -104,6 +107,14 @@ struct Stream {
     surface: u32,
     /// The runtime clock's counter (microseconds) when the stream started running.
     started: Option<u64>,
+    /// The video's sound (the file's sound stream, in the mixer's format), if the game added an
+    /// audio stream and the file has one. It plays through miles.rs's mixer while the stream runs.
+    sound: Option<std::sync::Arc<Vec<i16>>>,
+}
+
+/// The mixer's voice for a stream's sound: apart from Miles' handles (miles.rs, 0x9000 + 4n).
+fn sound_voice(stream: u32) -> u32 {
+    0x8000_0000 | stream
 }
 
 #[derive(Default)]
@@ -155,7 +166,7 @@ pub fn create_instance(clsid: &Guid, iid: &Guid) -> Result<u32, u32> {
     }
     let s = crate::state();
     let addr = s.amstream.create(&mut s.k32.heap, Interface::MultiMediaStream, 0);
-    s.amstream.streams.push(Stream { addr, video_stream: 0, audio_stream: 0, video: None, surface: 0, started: None });
+    s.amstream.streams.push(Stream { addr, video_stream: 0, audio_stream: 0, video: None, surface: 0, started: None, sound: None });
     Ok(addr)
 }
 
@@ -209,6 +220,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let refs = o.refs;
             if refs == 0 && kind == Interface::MultiMediaStream {
                 am.streams.retain(|st| st.addr != this);
+                let now = s.clock.now();
+                crate::miles::audio().stop(now, sound_voice(this));
                 if trace {
                     eprintln!("  multimedia stream {this:#x} released, its video closed");
                 }
@@ -237,7 +250,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let (purpose, out) = (read_guid(arg(c, 2)), arg(c, 4));
             let (interface, which) = match purpose {
                 MSPID_PRIMARYVIDEO => (Interface::VideoStream, "video"),
-                MSPID_PRIMARYAUDIO => (Interface::AudioStream, "audio (silent until R4)"),
+                MSPID_PRIMARYAUDIO => (Interface::AudioStream, "audio"),
                 _ => {
                     eprintln!("gorky17: warning: AddMediaStream: purpose {} not known", guid_text(&purpose));
                     stdcall_return(c, 5, E_FAIL);
@@ -264,13 +277,30 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             // (this, path (UTF-16), flags): the file found like the game's other files.
             let path = read_wstr(arg(c, 1));
             let found = s.files.host_path(&path);
-            let result = match found.map(|p| crate::ffmpeg::Video::open(&p)) {
+            let result = match found.as_ref().map(|p| crate::ffmpeg::Video::open(p)) {
                 Some(Ok(video)) => {
+                    // Its sound, if the game asked for it (an audio stream added before).
+                    let wants_sound = s.amstream.stream(this).expect("stream").audio_stream != 0;
+                    let sound = match found.as_ref().filter(|_| wants_sound).map(|p| crate::ffmpeg::decode_video_sound(p)) {
+                        Some(Ok(Some((samples, late)))) => Some((std::sync::Arc::new(samples), late)),
+                        Some(Ok(None)) | None => None,
+                        Some(Err(e)) => {
+                            eprintln!("gorky17: warning: video \"{path}\": no sound: {e}");
+                            None
+                        }
+                    };
+                    let sound_text = match &sound {
+                        Some((samples, late)) => format!(", sound {:.1} s from {:.3} s", samples.len() as f64 / 2.0 / crate::ffmpeg::MIX_RATE as f64, late),
+                        None => String::new(),
+                    };
+                    let sound = sound.map(|(samples, _)| samples);
                     eprintln!(
-                        "gorky17: video \"{path}\": {}x{}, {:.1} s",
+                        "gorky17: video \"{path}\": {}x{}, {:.1} s{sound_text}",
                         video.width, video.height, video.duration
                     );
-                    s.amstream.stream(this).expect("stream").video = Some(video);
+                    let st = s.amstream.stream(this).expect("stream");
+                    st.video = Some(video);
+                    st.sound = sound;
                     S_OK
                 }
                 Some(Err(e)) => {
@@ -308,6 +338,14 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let now = s.clock.counter();
             let st = s.amstream.stream(this).expect("stream");
             st.started = if state == STREAMSTATE_RUN { Some(now) } else { None };
+            // The sound starts with the pictures' clock (the same moment) and stops with it.
+            let sound = st.sound.clone().filter(|_| state == STREAMSTATE_RUN);
+            let at = std::time::Duration::from_micros(now);
+            let audio = crate::miles::audio();
+            match sound {
+                Some(samples) => audio.play(at, sound_voice(this), samples, 1, 1.0, 1.0),
+                None => audio.stop(at, sound_voice(this)),
+            }
             stdcall_return(c, 2, S_OK);
         }
         "GetDuration" | "GetTime" if kind == Interface::MultiMediaStream => {

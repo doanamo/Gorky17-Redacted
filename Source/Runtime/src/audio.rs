@@ -140,26 +140,33 @@ impl Audio {
         self.mixer.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    // Each change first records what played up to `now` (--save-sound), so it lands at the
+    // right moment of the recording even where no frame was flipped (videos).
+
     /// Starts sound `id` from its beginning (stopping it first if it plays), `plays` times
     /// (0 = for ever), at the given volumes (0.0-1.0 each side).
-    pub fn play(&self, id: u32, samples: Arc<Vec<i16>>, plays: u32, left: f32, right: f32) {
+    pub fn play(&mut self, now: std::time::Duration, id: u32, samples: Arc<Vec<i16>>, plays: u32, left: f32, right: f32) {
+        self.record_until(now);
         let mut m = self.voices();
         m.voices.retain(|v| v.id != id);
         m.voices.push(Voice { id, samples, at: 0.0, plays, left, right });
     }
 
-    pub fn set_volume(&self, id: u32, left: f32, right: f32) {
+    pub fn set_volume(&mut self, now: std::time::Duration, id: u32, left: f32, right: f32) {
+        self.record_until(now);
         for v in self.voices().voices.iter_mut().filter(|v| v.id == id) {
             v.left = left;
             v.right = right;
         }
     }
 
-    pub fn stop(&self, id: u32) {
+    pub fn stop(&mut self, now: std::time::Duration, id: u32) {
+        self.record_until(now);
         self.voices().voices.retain(|v| v.id != id);
     }
 
-    pub fn stop_all(&self) {
+    pub fn stop_all(&mut self, now: std::time::Duration) {
+        self.record_until(now);
         self.voices().voices.clear();
     }
 }

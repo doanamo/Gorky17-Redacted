@@ -432,6 +432,119 @@ pub fn decode_mp3(data: &[u8]) -> Result<Vec<i16>, String> {
     Ok(out)
 }
 
+/// The sound stream of a video file, whole, in the mixer's format, lined up with the pictures
+/// (Video counts from the first picture's timestamp): silence put in front if the sound starts
+/// later, samples dropped if earlier. Also returns how much later (seconds, negative: earlier).
+/// None if the file has no sound stream.
+pub fn decode_video_sound(path: &std::path::Path) -> Result<Option<(Vec<i16>, f64)>, String> {
+    let name = std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "bad path".to_string())?;
+    let mut out = Vec::new();
+    let mut resampler: Option<Resampler> = None;
+    // SAFETY: FFmpeg's calls in their documented order, as in Video::open; everything made here
+    // is freed before returning.
+    unsafe {
+        sys::av_log_set_level(sys::AV_LOG_QUIET);
+        let mut format: *mut sys::AVFormatContext = std::ptr::null_mut();
+        if sys::avformat_open_input(&mut format, name.as_ptr(), std::ptr::null(), std::ptr::null_mut()) < 0 {
+            return Err(format!("FFmpeg can't open {}", path.display()));
+        }
+        let mut codec: *mut sys::AVCodecContext = std::ptr::null_mut();
+        let mut packet = sys::av_packet_alloc();
+        let mut frame = sys::av_frame_alloc();
+        let mut failed = None;
+        let mut decoder: *const sys::AVCodec = std::ptr::null();
+        let index = if sys::avformat_find_stream_info(format, std::ptr::null_mut()) < 0 {
+            -1
+        } else {
+            sys::av_find_best_stream(format, sys::AVMediaType::AVMEDIA_TYPE_AUDIO, -1, -1, &mut decoder, 0)
+        };
+        let mut none = index < 0 || decoder.is_null();
+        // The first timestamp of each kind of stream, in seconds.
+        let picture_index = sys::av_find_best_stream(format, sys::AVMediaType::AVMEDIA_TYPE_VIDEO, -1, -1, std::ptr::null_mut(), 0);
+        let seconds = |stream: i32, pts: i64| {
+            let tb = (**(*format).streams.add(stream as usize)).time_base;
+            pts as f64 * tb.num as f64 / tb.den as f64
+        };
+        let (mut first_picture, mut first_sound): (Option<f64>, Option<f64>) = (None, None);
+        if !none {
+            let stream = *(*format).streams.add(index as usize);
+            codec = sys::avcodec_alloc_context3(decoder);
+            if codec.is_null() || packet.is_null() || frame.is_null() || sys::avcodec_parameters_to_context(codec, (*stream).codecpar) < 0 || sys::avcodec_open2(codec, decoder, std::ptr::null_mut()) < 0 {
+                failed = Some("can't open the sound decoder".to_string());
+            }
+        }
+        if !none && failed.is_none() {
+            let mut draining = false;
+            loop {
+                if !draining {
+                    if sys::av_read_frame(format, packet) < 0 {
+                        sys::avcodec_send_packet(codec, std::ptr::null());
+                        draining = true;
+                    } else {
+                        let (i, pts) = ((*packet).stream_index, (*packet).pts);
+                        if pts != AV_NOPTS_VALUE {
+                            if i == picture_index && first_picture.is_none() {
+                                first_picture = Some(seconds(i, pts));
+                            }
+                            if i == index && first_sound.is_none() {
+                                first_sound = Some(seconds(i, pts));
+                            }
+                        }
+                        if i == index {
+                            sys::avcodec_send_packet(codec, packet);
+                        }
+                        sys::av_packet_unref(packet);
+                    }
+                }
+                let mut got_any = false;
+                while sys::avcodec_receive_frame(codec, frame) >= 0 {
+                    got_any = true;
+                    let f = &*frame;
+                    if resampler.is_none() {
+                        match Resampler::new(f.sample_rate as u32, f.ch_layout.nb_channels as u32, sys::AVSampleFormat(f.format)) {
+                            Ok(r) => resampler = Some(r),
+                            Err(e) => failed = Some(e),
+                        }
+                    }
+                    if let Some(r) = resampler.as_mut() {
+                        r.convert(f.extended_data as *const *const u8, f.nb_samples as usize, &mut out);
+                    }
+                    sys::av_frame_unref(frame);
+                }
+                if failed.is_some() || (draining && !got_any) {
+                    break;
+                }
+            }
+            if let Some(r) = resampler.as_mut() {
+                r.convert(std::ptr::null(), 0, &mut out);
+            }
+            none = out.is_empty() && failed.is_none();
+        }
+        drop(resampler);
+        sys::av_frame_free(&mut frame);
+        sys::av_packet_free(&mut packet);
+        sys::avcodec_free_context(&mut codec);
+        sys::avformat_close_input(&mut format);
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        if none {
+            return Ok(None);
+        }
+        let late = match (first_sound, first_picture) {
+            (Some(s), Some(p)) => s - p,
+            _ => 0.0,
+        };
+        let frames = (late.abs() * MIX_RATE as f64).round() as usize;
+        if late > 0.0 {
+            out.splice(0..0, std::iter::repeat_n(0i16, 2 * frames));
+        } else {
+            out.drain(..(2 * frames).min(out.len()));
+        }
+        Ok(Some((out, late)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
