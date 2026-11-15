@@ -318,6 +318,14 @@ The videos now play their sound, through the same mixer as Miles' sounds (`amstr
 - **Checks** (`TestRuntime.sh`): the start-up videos' and the cutscene's lines with their sound's length and start.
 - **Not yet:** a video's sound at the registry volume (`vvolume`); heard on the Mac itself.
 
+### Any window size and full screen (2026-11-15)
+The user's TODO item: resize the window and play in full screen, keeping the game's 640×480 pixels and 4:3 shape (`display.rs`, `window.rs`).
+- **The picture's rectangle:** `display::fit` gives the largest 4:3 rectangle that fits the window's pixels, centred, in whole pixels (e.g. 2400×1800 at x 240 on a 2880×1800 display). Metal draws the picture into it (a viewport) and clears the rest black.
+- **Sharp bilinear scaling** (the fragment shader): each game pixel is blown up by the largest whole number that fits (`prescale`), flat inside, and only a band one prescaled pixel wide at its edges blends with the neighbour. At whole-number sizes this equals nearest (a Retina 1280×960 window: exact 2×2 blocks); at sizes in between pixels stay even and crisp instead of nearest's uneven rows or linear's blur. At 640×480 the picture is unchanged (the old test passes as before).
+- **Mouse:** `window::to_picture` maps window points through the same rectangle; points on the bars or outside are clamped to the picture's nearest edge.
+- **Window and full screen:** resizable, at least 320×240; full screen with the green button, **Ctrl+Cmd+F** (the Mac's own key; handled by the window and not passed to the game) or `--fullscreen` at start (a full-screen space of its own, winit's borderless full screen).
+- **Checks:** 2 new unit tests (45): the rectangle for 4:3, 16:10, 16" MacBook Pro and tall windows, and the test picture drawn by Metal into a 1600×960 target (bars black, the red square exactly 32 screen pixels wide, no blending at scale 2); the mouse test extended to full screen and the bars. A start with `--fullscreen` ran without errors. Not yet looked at on screen.
+
 ### The first battle (2026-11-15)
 From the first location through its dialogue to control, then into the first battle (`Source/Runtime/BattleSave.txt`, `Battle.txt`, `ReproBattle.sh`, `generated_code.c`). 14 functions named (106 names).
 - **Control and a repro save:** clicks show the dialogue's lines one by one; once the heroes can be moved, Escape opens the in-game menu (resume, new game, load, save, options, exit game), and slot 1 is saved under the name "battle" (`SaveGame\1.sav`, `1.sav.dat`, `1.bmp`, the save's picture). The game's own `SaveGame\battle.sav` (written when a battle starts) is not in the load menu's slots.

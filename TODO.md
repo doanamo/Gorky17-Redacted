@@ -50,7 +50,7 @@ _(none yet)_
 
 ## Runtime
 
-- [ ] Allow the window to be resized while keeping the internal game resolution and aspect ratio [Medium]
+- [x] Allow the window to be resized while keeping the internal game resolution and aspect ratio [Medium] *(done 2026-11-15: also full screen with Ctrl+Cmd+F, the green button or `--fullscreen`)*
 - [ ] Uncap the cursor's update rate, or use the hardware cursor, before uncapping the frame rate [Medium]
 - [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium]
 - [ ] Allow the player to skip videos [Medium]

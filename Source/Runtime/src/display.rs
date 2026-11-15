@@ -5,9 +5,16 @@
 //! the front buffer, 640×480 pixels of RGB 565, into `FRAME` and asks the main thread to show it
 //! (`Request::Present`). The main thread (window.rs) uploads the pixels into a Metal texture of
 //! the same format (`B5G6R5Unorm`, which Apple GPUs read directly: no conversion on the CPU) and
-//! draws one triangle covering the window, sampling that texture, into the window's
-//! `CAMetalLayer`. Sampling is "nearest", so on a Retina screen each game pixel becomes a crisp
-//! 2×2 block.
+//! draws one triangle, sampling that texture, into the window's `CAMetalLayer`.
+//!
+//! **Any window size, the game's shape kept.** The window can be resized and made full screen;
+//! the picture stays 640×480 inside and is drawn as large as fits at 4:3, centred, with black
+//! bars beside or above it (`fit`, a Metal viewport). Mouse positions go back through the same
+//! rectangle (window.rs, `to_picture`). Scaling is "sharp bilinear": each game pixel is
+//! blown up by the largest whole number that fits (nearest, crisp), and only the leftover
+//! fraction is smoothed at the pixels' edges. At a whole-number size (640×480, a Retina window's
+//! 1280×960) every game pixel is an exact block; at sizes in between (full screen on a 16:10
+//! display, 3.75×) the pixels stay even instead of some rows being one screen pixel taller.
 //!
 //! Only the newest frame matters: if the game flips faster than the screen shows, frames in
 //! between are skipped (one request at a time, `PENDING`).
@@ -22,7 +29,7 @@ use objc2_foundation::{CGSize, NSString};
 use objc2_metal::{
     MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice,
     MTLDrawable, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
-    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSize,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLViewport, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSize,
     MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
@@ -46,7 +53,7 @@ using namespace metal;
 
 struct Corner { float4 position [[position]]; float2 uv; };
 
-// One triangle that covers the whole window: corners (0,0), (2,0), (0,2) in texture terms.
+// One triangle that covers the whole viewport (the picture's rectangle): corners (0,0), (2,0), (0,2) in texture terms.
 vertex Corner vertex_main(uint id [[vertex_id]]) {
     float2 uv = float2((id << 1) & 2, id & 2);
     Corner c;
@@ -55,9 +62,17 @@ vertex Corner vertex_main(uint id [[vertex_id]]) {
     return c;
 }
 
-fragment float4 fragment_main(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]]) {
-    constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
-    return picture.sample(nearest, c.uv);
+// Sharp bilinear: inside each game pixel the colour is flat; only a band at its edges, as wide
+// as one screen pixel of the whole-number scale `prescale`, blends with the neighbour.
+fragment float4 fragment_main(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
+                              constant float &prescale [[buffer(0)]]) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+    float2 size = float2(picture.get_width(), picture.get_height());
+    float2 texel = c.uv * size;
+    float2 d = fract(texel) - 0.5;
+    float range = 0.5 - 0.5 / prescale;
+    float2 f = (d - clamp(d, -range, range)) * prescale + 0.5;
+    return picture.sample(smooth, (floor(texel) + f) / size);
 }
 "#;
 
@@ -78,6 +93,15 @@ pub fn read_picture(pixels: u32, pitch: u32) -> Vec<u16> {
         }
     }
     frame
+}
+
+/// Where the 640×480 picture goes in a target of `width` × `height` pixels: the largest 4:3
+/// rectangle that fits, centred, in whole pixels: (x, y, w, h). Also used for the mouse.
+pub fn fit(width: u32, height: u32) -> (u32, u32, u32, u32) {
+    let scale = (width as f64 / WIDTH as f64).min(height as f64 / HEIGHT as f64);
+    let w = ((WIDTH as f64 * scale).round() as u32).clamp(1, width.max(1));
+    let h = ((HEIGHT as f64 * scale).round() as u32).clamp(1, height.max(1));
+    ((width.saturating_sub(w)) / 2, (height.saturating_sub(h)) / 2, w, h)
 }
 
 /// A test picture for checking the display (`--test-picture`): eight vertical color bars
@@ -199,9 +223,12 @@ impl Gpu {
         }
     }
 
-    /// Records drawing the texture over all of `target` (BGRA, any size) into a new command
-    /// buffer, not yet committed.
+    /// Records drawing the texture into `target` (BGRA, any size; the picture where `fit` puts
+    /// it, black around it) into a new command buffer, not yet committed.
     fn draw(&self, target: &ProtocolObject<dyn MTLTexture>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        let (x, y, w, h) = fit(target.width() as u32, target.height() as u32);
+        // The whole number each game pixel is blown up by before the edges are smoothed.
+        let prescale = ((w as f32 / WIDTH as f32).min(h as f32 / HEIGHT as f32)).floor().max(1.0);
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: index 0 always exists; the target is a live texture.
         unsafe {
@@ -214,9 +241,12 @@ impl Gpu {
         let commands = self.queue.commandBuffer()?;
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
         encoder.setRenderPipelineState(&self.pipeline);
-        // SAFETY: texture index 0 is the shader's `picture`; 3 vertices make the triangle.
+        encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
+        // SAFETY: texture index 0 is the shader's `picture`, buffer 0 its `prescale` (4 bytes);
+        // 3 vertices make the triangle.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(&self.texture), 0);
+            encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&prescale).cast(), 4, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         encoder.endEncoding();
@@ -227,17 +257,30 @@ impl Gpu {
     /// window would show, 4 bytes (B, G, R, A) per pixel. For tests.
     #[cfg(test)]
     pub fn render_offscreen(&self) -> Result<Vec<u8>, String> {
-        let target = Self::texture(&self.device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::RenderTarget)?;
+        self.render_offscreen_sized(WIDTH, HEIGHT)
+    }
+
+    /// The same into a `width` × `height` picture (a resized window).
+    #[cfg(test)]
+    pub fn render_offscreen_sized(&self, width: usize, height: usize) -> Result<Vec<u8>, String> {
+        // SAFETY: plain descriptor setters.
+        let target = unsafe {
+            let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
+            t.setUsage(MTLTextureUsage::RenderTarget);
+            t.setStorageMode(MTLStorageMode::Shared);
+            self.device.newTextureWithDescriptor(&t).ok_or("no texture")?
+        };
         let commands = self.draw(&target).ok_or("cannot record the drawing")?;
         commands.commit();
-        let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];
-        // SAFETY: waits for the GPU, then copies the 640x480 BGRA picture (rows of 2560 bytes).
+        let mut pixels = vec![0u8; width * height * 4];
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height, depth: 1 } };
+        // SAFETY: waits for the GPU, then copies the BGRA picture (rows of width * 4 bytes).
         unsafe {
             commands.waitUntilCompleted();
             target.getBytes_bytesPerRow_fromRegion_mipmapLevel(
                 std::ptr::NonNull::new(pixels.as_mut_ptr() as *mut _).unwrap(),
-                WIDTH * 4,
-                Self::region(),
+                width * 4,
+                region,
                 0,
             );
         }
@@ -331,5 +374,37 @@ mod tests {
         assert_eq!(rgb(600, 100), (0, 0, 0), "last bar black");
         assert_eq!(rgb(2, 470), (0, 0, 0), "gray ramp starts black at the bottom left");
         assert_eq!(rgb(637, 470), (255, 255, 255), "and ends white at the bottom right");
+    }
+
+    /// Where the picture goes: whole window at 4:3, bars on the sides of a wide window, above
+    /// and below in a tall one.
+    #[test]
+    fn picture_fits_at_four_to_three() {
+        assert_eq!(fit(640, 480), (0, 0, 640, 480));
+        assert_eq!(fit(1280, 960), (0, 0, 1280, 960));
+        assert_eq!(fit(2880, 1800), (240, 0, 2400, 1800)); // a 16:10 Retina display, full screen
+        assert_eq!(fit(3456, 2234), (238, 0, 2979, 2234)); // a 16" MacBook Pro
+        assert_eq!(fit(800, 1000), (0, 200, 800, 600));
+    }
+
+    /// The test picture in a wide window, twice the size: black bars on both sides, every game
+    /// pixel an exact 2x2 block (scale 2), the colours unchanged.
+    #[test]
+    fn metal_draws_into_a_resized_window() {
+        let gpu = Gpu::new().expect("Metal");
+        gpu.upload(&test_picture());
+        let (w, h) = (1600usize, 960usize); // picture 1280x960 at x 160
+        let p = gpu.render_offscreen_sized(w, h).expect("render");
+        let rgb = |x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            (p[i + 2], p[i + 1], p[i])
+        };
+        assert_eq!(rgb(10, 400), (0, 0, 0), "left bar black");
+        assert_eq!(rgb(1590, 400), (0, 0, 0), "right bar black");
+        assert_eq!(rgb(160, 0), (255, 0, 0), "red square starts right after the bar");
+        assert_eq!(rgb(160 + 31, 31), (255, 0, 0), "and is 32 screen pixels wide (16 game pixels x 2)");
+        assert_eq!(rgb(160 + 32, 31), (255, 255, 255), "then the white bar, no blending at scale 2");
+        assert_eq!(rgb(160 + 160, 200), (255, 255, 0), "second bar yellow");
+        assert_eq!(rgb(160 + 1270, 940), (255, 255, 255), "ramp ends white");
     }
 }

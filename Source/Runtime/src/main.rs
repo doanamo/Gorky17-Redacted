@@ -21,6 +21,7 @@
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
+//!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
 //!                      draw there) and every 500th flipped frame as BMP, for looking
 //!                      without a screen
@@ -154,6 +155,9 @@ pub fn state() -> &'static mut State {
 
 fn main() {
     // The main thread belongs to the window system; the game gets its own (window.rs).
+    if std::env::args().any(|a| a == "--fullscreen") {
+        window::START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     window::run(game)
 }
 
