@@ -1,4 +1,0 @@
-# Entry hooks: game functions that tell the runtime when they start (rt_entered in guest.h).
-# The recompiler puts `rt_entered(c, <address>);` at the start of each (BuildGame.sh passes this
-# file to `recompiler generate`). One function per line: address, then a name for the log.
-0x004012a0 WinMain

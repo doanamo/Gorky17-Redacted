@@ -1,0 +1,10 @@
+# Hooks: game functions that call our code when they start (guest.h). BuildGame.sh passes this
+# file to `recompiler generate`, which writes the call at the start of each function; the
+# runtime reads the same file for the names (main.rs).
+# One function per line: address, kind, then a name for the log.
+#   entry    rt_entered(c, address): tells the runtime the function has started; it then runs
+#   replace  if (rt_replaced(c, address)) return; our code may do the function's work instead
+#            (it must then return as the function would: pop the return address and the
+#            arguments, set eax). When it returns 0 the original runs as usual.
+0x004012a0 entry   WinMain
+0x0041b920 replace draw_sprite_frame

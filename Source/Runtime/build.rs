@@ -34,5 +34,5 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}", ffmpeg.display());
     println!("cargo:rerun-if-changed={}", ffmpeg.display());
     println!("cargo:rerun-if-env-changed=GORKY_OBJECTS");
-    println!("cargo:rerun-if-changed=../Native/entry_hooks.txt");
+    println!("cargo:rerun-if-changed=../Native/hooks.txt");
 }

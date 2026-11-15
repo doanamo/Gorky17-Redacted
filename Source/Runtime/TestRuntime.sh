@@ -260,6 +260,28 @@ expect "battle: generated converters (save picture, JPEG)" "$(grep '^call genera
     "1 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff0000 >> 16 >> 3) & 0x1f|2 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff0000 >> 16 << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff >> 3) & 0x1f"
 expect "battle: pictures at 1000, 1400"    "$(frames $R | grep -E '^  frame (1000|1400):' | awk '{print $NF}' | paste -sd, -)" "7394e7e6a1808289,cf25a20cc2718501"
 
+echo "== The cursor (Source/Runtime/src/cursor.rs, Source/Native/hooks.txt)"
+# draw_sprite_frame (f_0041b920) is a replacement hook: the recompiler writes the call to
+# rt_replaced at its start. The game draws its cursor with it from mouse.spr: the pointer
+# (frame 0) with its corner at the mouse; in attack mode a 45x45 crosshair centred on the mouse,
+# its frame picked by what's under it (6 + a value / 10: 7 off target, 16 on a tile in reach).
+expect "cursor: replacement hook generated" "$(grep -h 'rt_replaced(c, ' "$out/Build/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */"
+rm -rf "$out/CursorLoad"
+mkdir -p "$out/CursorLoad/SaveGame"
+cp "$out/BattleSaves/SaveGame/"1.* "$out/CursorLoad/SaveGame/"
+set +e
+"$P" --background --trace-cursor --deterministic --skip-intro-videos --input Source/Runtime/BattleCursors.txt --quit-after-frames 1200 --saves "$out/CursorLoad" Game/gorky17.exe > "$out/battle_cursors.txt" 2>&1
+code=$?
+set -e
+expect "cursor: the ways the game draws it" "$code|$(grep '^gorky17: cursor: ' "$out/battle_cursors.txt" | sed 's/^gorky17: cursor: //' | paste -sd'|' -)" \
+    "4|frame 0 (32x26) at mouse +0,+0 from 0x451390|frame 0 (32x26) at mouse +0,+0 from 0x4556e1|frame 7 (45x45) at mouse -22,-22 from 0x4527bd|frame 16 (45x45) at mouse -22,-22 from 0x4527bd"
+# A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
+set +e
+"$P" --background --quit-after 60 Source/Runtime/BattleCursors.txt > "$out/panic.txt" 2>&1
+code=$?
+set -e
+expect "a panic ends the program"          "$code $(grep -c "^thread 'game' .* panicked at " "$out/panic.txt" | tr -d ' ')" "101 1"
+
 echo "== Generated pixel converters against the game's generator (Source/Native/src/generated_code.c)"
 # The generator and its template writers, translated by the recompiler from the original exe.
 T="$out/GeneratedCode"

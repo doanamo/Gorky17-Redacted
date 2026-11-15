@@ -74,8 +74,10 @@ static inline const char *import_name(uint32_t addr) {
 static inline uint32_t arg(Cpu *c, int n) { return M32(c->esp + 4 + 4 * (uint32_t)n); }
 static inline void stdcall_return(Cpu *c, int args, uint32_t value) { c->eax = value; c->esp += 4 + 4 * (uint32_t)args; }
 
-/* Entry hooks (guest.h): nothing to do in the tests. Weak, so a test can define its own. */
+/* Hooks (guest.h): nothing to do in the tests, the originals run. Weak, so a test can define
+ * its own. */
 __attribute__((weak)) void rt_entered(Cpu *c, uint32_t function) { (void)c; (void)function; }
+__attribute__((weak)) int rt_replaced(Cpu *c, uint32_t function) { (void)c; (void)function; return 0; }
 
 static Cpu cpu;
 static const uint32_t STACK = 0x00200000; /* guest stack top */

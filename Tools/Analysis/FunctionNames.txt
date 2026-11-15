@@ -63,7 +63,9 @@
 0x004110a0  stop_loading_animation       sure   tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has
 0x00413380  play_intro_video             guess  plays introkon.asf
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
+0x004169e0  load_sprite_set              sure   returns the sprite set (.spr) of that name, loading it the first time; later calls count references
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)
+0x0041b920  draw_sprite_frame            guess  draws one frame of a sprite set (this) at x, y (frame, flags); the cursor is mouse.spr drawn at the mouse position
 0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
 0x004325b0  positional_sound_start       sure   starts a sound at a place: "%s.wav", volume and pan from the place (0x432a70), looping or once
 0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
@@ -113,6 +115,7 @@
 0x004504b0  sound_is_playing             sure   whether the sound object still plays: AIL_quick_status is 3 (Miles' QSTAT_PLAYING)
 0x004504f0  sound_set_pan                sure   sets the sound object's pan (0, 63 or 126; AIL_quick_set_volume)
 0x00450530  sound_set_volume             sure   sets the sound object's volume (AIL_quick_set_volume)
+0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video
 0x004ae1e0  load_jpeg_to_surface         guess  decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter

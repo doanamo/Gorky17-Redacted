@@ -31,7 +31,7 @@ cargo build --release --offline --quiet --manifest-path Tools/Recompiler/Cargo.t
 echo "== Translate gorky17.exe into C"
 rm -rf "$build/Generated" "$build/Objects"
 mkdir -p "$build/Objects"
-$RC generate "$EXE" "$FUNCS" "$EXCEPTIONS" "$build/Generated" Source/Native/entry_hooks.txt | tee "$build/Objects/generate.txt"
+$RC generate "$EXE" "$FUNCS" "$EXCEPTIONS" "$build/Generated" Source/Native/hooks.txt | tee "$build/Objects/generate.txt"
 
 echo "== Compile"
 # One clang per file, all CPU cores at once; each file is passed as $1.
@@ -59,5 +59,8 @@ echo "== FFmpeg (for the videos)"
 
 echo "== The program: the Rust runtime linked with game.o, native.o and FFmpeg"
 GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml
+# Removed first: overwriting the file of a running program gets it killed by macOS; a removed
+# file stays with the running game until it quits.
+rm -f "$build/gorky17"
 cp Source/Runtime/target/release/gorky17 "$build/gorky17"
 echo "program: $build/gorky17"

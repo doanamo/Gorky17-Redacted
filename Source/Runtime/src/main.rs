@@ -2,7 +2,7 @@
 //!
 //! Starts the native program the way Windows starts gorky17.exe (loader.rs), then runs it: the
 //! recompiled C (game.o) calls back here for every Windows function (rt_dispatch_external),
-//! for entry hooks (rt_entered) and for fatal errors (rt_fatal). Exceptions are handled by our
+//! for hooks (rt_entered, rt_replaced) and for fatal errors (rt_fatal). Exceptions are handled by our
 //! C in native.o (RaiseException, RtlUnwind), and so is code the game copies into .data and
 //! patches (copied_code.c).
 //!
@@ -39,6 +39,7 @@
 //!                      to a deterministic run
 //!   --skip-intro-videos  skip the start-up videos (topware, logo, intro): they look missing
 //!                      to the game, which goes straight on to the main menu; for quicker runs
+//!   --trace-cursor     print each new way the game draws its cursor once (cursor.rs)
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -51,6 +52,7 @@ mod amstream;
 mod audio;
 mod clock;
 mod cpu;
+mod cursor;
 mod ddraw;
 mod dialog;
 mod display;
@@ -210,17 +212,18 @@ fn game() {
     }
     loader::reserve_memory();
     let image = loader::load(&exe);
-    // Entry hooks: the same list the recompiler used (Source/Native/entry_hooks.txt).
-    let hooks = include_str!("../../Native/entry_hooks.txt")
+    // Hooks: the same list the recompiler used (Source/Native/hooks.txt): address, kind, name.
+    let hooks = include_str!("../../Native/hooks.txt")
         .lines()
         .map(|l| l.split('#').next().unwrap().trim())
         .filter(|l| !l.is_empty())
         .map(|l| {
             let mut parts = l.split_whitespace();
             let addr = u32::from_str_radix(parts.next().unwrap().trim_start_matches("0x"), 16).unwrap();
-            (addr, parts.next().unwrap_or("?").to_string())
+            (addr, parts.nth(1).unwrap_or("?").to_string())
         })
         .collect();
+    cursor::TRACE.store(flag("--trace-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
     let entry = image.entry;
     unsafe {
@@ -342,7 +345,7 @@ fn trace_call(name: &str, from: u32, result: Option<u32>) {
     }
 }
 
-/// A function in Source/Native/entry_hooks.txt has started.
+/// A function in Source/Native/hooks.txt (`entry`) has started.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
     let s = state();
@@ -354,6 +357,18 @@ pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
         eprintln!("gorky17: stopping at WinMain (--stop-at-winmain)");
         std::process::exit(0);
     }
+}
+
+/// A function in Source/Native/hooks.txt (`replace`) has been called: 1 if our code did its
+/// work instead, 0 to run the original.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
+    let c = unsafe { &mut *c };
+    let done = match function {
+        0x0041_b920 => cursor::draw_sprite_frame(c),
+        _ => false,
+    };
+    done as i32
 }
 
 /// guest.h rt_fatal: something the original program would crash on, or a gap of ours.

@@ -28,6 +28,7 @@ void f_0043fae0(Cpu *c);
 
 void rt_dispatch_external(Cpu *c, uint32_t addr) { rt_fatal(c, addr, "unexpected call out of the generator"); }
 void rt_entered(Cpu *c, uint32_t function) { (void)c; (void)function; }
+int rt_replaced(Cpu *c, uint32_t function) { (void)c; (void)function; return 0; }
 
 static jmp_buf fatal_jump;
 static int expect_fatal;

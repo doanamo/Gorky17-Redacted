@@ -1,0 +1,14 @@
+# The battle's cursors (cursor.rs, --trace-cursor; TestRuntime.sh): loads the battle repro save
+# and walks into the first battle as Battle.txt does, then makes the game pick other cursors.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 250     # main menu: onto "load"
+60 click left
+100 move 320 254    # onto slot 1 ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000 (pointer: frame 0)
+1000 move 125 445   # the attack box (fists)
+1010 click left     # attack mode: the tiles in reach turn red, the cursor a crosshair
+1040 move 90 235    # the spider, out of reach (frame 7)
+1160 move 330 250   # a red tile next to Cole (frame 16)
