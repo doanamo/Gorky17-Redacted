@@ -4,6 +4,7 @@
 # Frames are deterministic-run frames (--deterministic --skip-intro-videos).
 100 move 320 207    # onto "new game"
 200 click left      # starts a new game: the cutscene, then the first location and its dialogue
+200 video key escape  # skips the cutscene (introkon.asf, 114 s)
 300 move 400 300
 400 click left      # each click shows the next dialogue line
 460 click left

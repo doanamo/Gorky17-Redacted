@@ -22,6 +22,8 @@
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
 //!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it)
+//!   --background       never take focus or show the window, no sound, the Mac's input ignored;
+//!                      the game runs as if active (repros and tests while the user works on)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
 //!                      draw there) and every 500th flipped frame as BMP, for looking
 //!                      without a screen
@@ -157,6 +159,9 @@ fn main() {
     // The main thread belongs to the window system; the game gets its own (window.rs).
     if std::env::args().any(|a| a == "--fullscreen") {
         window::START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--background") {
+        window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     window::run(game)
 }

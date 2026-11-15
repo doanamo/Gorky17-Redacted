@@ -125,6 +125,12 @@ pub struct AmStream {
 }
 
 impl AmStream {
+    /// When the newest playing video started (a stream set to run; the runtime clock's
+    /// counter), or None: for scripted input (`video`).
+    pub fn playing_since(&self) -> Option<u64> {
+        self.streams.iter().filter_map(|s| s.started).max()
+    }
+
     fn create(&mut self, heap: &mut Heap, interface: Interface, owner: u32) -> u32 {
         let vtable = match self.vtables.iter().find(|(i, _)| *i == interface) {
             Some(&(_, v)) => v,

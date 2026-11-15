@@ -120,7 +120,8 @@ fn decode(data: &[u8]) -> Result<(Vec<i16>, String), String> {
 pub fn audio() -> &'static mut crate::audio::Audio {
     let s = crate::state();
     let (now, deterministic, record) = (s.clock.now(), s.clock.is_deterministic(), s.save_sound.is_some());
-    s.miles.audio.get_or_insert_with(|| crate::audio::Audio::new(!deterministic, record.then_some(now)))
+    let device = !deterministic && !crate::window::background();
+    s.miles.audio.get_or_insert_with(|| crate::audio::Audio::new(device, record.then_some(now)))
 }
 
 /// At every flipped frame (ddraw.rs): --save-sound records what plays up to now.
@@ -161,7 +162,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     arg(c, 2),
                     arg(c, 3),
                     arg(c, 4),
-                    if m.audio.as_ref().is_some_and(|a| a.has_device()) { "" } else { "; no output device (deterministic run or none found): silent" }
+                    if m.audio.as_ref().is_some_and(|a| a.has_device()) { "" } else { "; no output device (deterministic or background run, or none found): silent" }
                 );
             }
             m.started = true;

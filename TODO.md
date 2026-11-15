@@ -39,6 +39,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 - [ ] Hide the in-game cursor during videos; the macOS spinner cursor appears instead [Runtime · Medium]
 - [ ] Fix the in-game cursor staying visible after the real cursor leaves the window [Runtime · Medium]
+- [ ] During videos, window events wait until the video ends: Ctrl+Cmd+F, the green button and keys apply late, so full screen looks broken at first. Probable cause fixed 2026-11-15 (the video player redrew the same picture hundreds of times a second and every redraw went to the window's thread; repeats are now dropped): check on screen [Runtime · Medium]
 
 ## Analysis
 
@@ -53,8 +54,14 @@ _(none yet)_
 - [x] Allow the window to be resized while keeping the internal game resolution and aspect ratio [Medium] *(done 2026-11-15: also full screen with Ctrl+Cmd+F, the green button or `--fullscreen`)*
 - [ ] Uncap the cursor's update rate, or use the hardware cursor, before uncapping the frame rate [Medium]
 - [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium]
-- [ ] Allow the player to skip videos [Medium]
+- [ ] Allow the player to skip videos [Medium] *(2026-11-15: the game's player already stops on Escape, Space or a mouse button; scripted Escape now skips them, and the window-events fix above should let a real key through too: check on screen)*
 - [ ] Keep the loading-screen spinner visible for a minimum of 2-3 seconds, since it disappears too fast on modern computers [Medium]
+- [ ] Render 3D graphics at high resolution [Medium]
+- [ ] Trap the mouse cursor inside the window, since the camera moves when the cursor reaches the screen edges [Medium]
+- [ ] Add camera panning with two fingers on the trackpad [Medium]
+- [ ] On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
+- [ ] Add a smooth fade in and out between music tracks to hide jarring transitions [Medium]
+- [ ] Add quick save and quick load keybinds [Medium]
 
 ## Bindings
 

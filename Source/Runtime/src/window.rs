@@ -15,6 +15,10 @@
 //! The window can be resized; the picture keeps its 640×480 pixels and 4:3 shape inside it
 //! (display.rs, `fit`). **Full screen:** the window's green button, Ctrl+Cmd+F (the Mac's usual
 //! keys, handled here and not passed to the game), or `--fullscreen` at start.
+//!
+//! **`--background`** (for repros and tests): the program never takes focus or shows its
+//! window (no Dock icon either); the game runs as if its window were active, without the Mac's
+//! input and without sound (user32.rs, miles.rs), so the user can go on working meanwhile.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
@@ -68,6 +72,13 @@ pub fn to_picture(x: f64, y: f64, width: u32, height: u32) -> (u32, u32) {
 
 /// `--fullscreen`: start in full screen (set before the window opens).
 pub static START_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+/// `--background`: never focus or show the window (set before the event loop starts).
+pub static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Whether the program runs in the background (`--background`).
+pub fn background() -> bool {
+    BACKGROUND.load(Ordering::Relaxed)
+}
 
 static PROXY: OnceLock<EventLoopProxy<Request>> = OnceLock::new();
 /// Events not yet read by the game thread. Locked only for a moment on either side.
@@ -94,7 +105,13 @@ pub fn focused() -> bool {
 /// Starts the event loop on this (the main) thread and `game` on the game thread. The game
 /// ends the program (`std::process::exit`); so does closing the event loop.
 pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
-    let event_loop = match EventLoop::<Request>::with_user_event().build() {
+    let mut builder = EventLoop::<Request>::with_user_event();
+    if background() {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        // Never made the active app, no Dock icon, no menu bar of its own.
+        builder.with_activation_policy(ActivationPolicy::Prohibited).with_activate_ignoring_other_apps(false);
+    }
+    let event_loop = match builder.build() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("gorky17: cannot start the window system: {e}");
@@ -164,6 +181,8 @@ impl ApplicationHandler<Request> for App {
                 };
                 reply.send(ok).ok();
             }
+            // In the background the window stays hidden (frames are drawn for nobody).
+            Request::Show if background() => {}
             Request::Show => {
                 if let Some(w) = &self.window {
                     w.set_visible(true);

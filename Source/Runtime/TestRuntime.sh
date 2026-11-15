@@ -24,7 +24,7 @@ rm -rf "$out/Saves"
 
 echo "== Start the program and stop when WinMain starts"
 set +e
-"$P" --trace --stop-at-winmain --saves "$out/Saves" Game/gorky17.exe > "$out/to_winmain.txt" 2>&1
+"$P" --background --trace --stop-at-winmain --saves "$out/Saves" Game/gorky17.exe > "$out/to_winmain.txt" 2>&1
 code=$?
 set -e
 L="$out/to_winmain.txt"
@@ -66,9 +66,9 @@ expect "FFmpeg bindings up to date"        "$(cmp -s "$out/ffmpeg_bindings.rs" S
 echo "== The deterministic clock (clock.rs): the same times in every run"
 times() { grep -E '^  (QueryPerformanceCounter|GetSystemTimeAsFileTime) -> ' "$1" | paste -sd, -; }
 for n in 1 2; do
-    "$P" --trace --stop-at-winmain --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_$n.txt" 2>&1 || true
+    "$P" --background --trace --stop-at-winmain --deterministic --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_$n.txt" 2>&1 || true
 done
-"$P" --trace --stop-at-winmain --saves "$out/Saves" Game/gorky17.exe > "$out/to_winmain_again.txt" 2>&1 || true
+"$P" --background --trace --stop-at-winmain --saves "$out/Saves" Game/gorky17.exe > "$out/to_winmain_again.txt" 2>&1 || true
 # Before WinMain the C runtime reads the system time once (its clock() start) and a static
 # initializer the counter once: 2000-01-01 00:00:00 as a FILETIME, then 1 ms later (STEP).
 expect "virtual times before WinMain"      "$(times "$out/deterministic_1.txt")" "  GetSystemTimeAsFileTime -> 125911584000000000,  QueryPerformanceCounter -> 1000"
@@ -76,13 +76,13 @@ expect "two deterministic runs: same log"  "$(cmp -s "$out/deterministic_1.txt" 
 expect "two real runs: different times"    "$([ "$(times "$L")" != "$(times "$out/to_winmain_again.txt")" ] && echo differ || echo same)" differ
 
 echo "== Run on: the window (R1), the device list and the driver dialog (R2), then where the stand-ins end"
-# The game thread runs the game, winit's event loop the main thread (window.rs); a window
-# opens on the screen. In real time the run depends on the Mac's focus: started from a terminal
-# the window usually isn't active, so the game pauses at its first video (WaitMessage, as on
-# Windows when it is in the background) until --quit-after ends it. So this run checks the
-# start; how far the game gets is checked in deterministic mode below, which is always active.
+# The game thread runs the game, winit's event loop the main thread (window.rs). Every run here
+# uses --background: the window is made but never shown or focused, there is no sound, and the
+# game runs as if active, so the tests never take the screen from the user. This real-time run
+# checks the start (it plays the start-up videos until --quit-after ends it); how far the game
+# gets is checked in deterministic mode below.
 set +e
-"$P" --trace --quit-after 60 --saves "$out/Saves" Game/gorky17.exe > "$out/run.txt" 2>&1
+"$P" --background --trace --quit-after 60 --saves "$out/Saves" Game/gorky17.exe > "$out/run.txt" 2>&1
 code=$?
 set -e
 R=$out/run.txt
@@ -102,9 +102,9 @@ expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetM
 # The golden run: the game's start, then the main menu used with scripted input
 # (Source/Runtime/GoldenRun.txt, input.rs); --quit-after-frames ends each run at frame 500.
 set +e
-"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$out/golden_1.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
+"$P" --background --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$out/golden_1.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
 code=$?
-"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$out/golden_2.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
+"$P" --background --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$out/golden_2.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
 set -e
 R=$out/deterministic_run_1.txt
 expect "deterministic: ends at frame 700"  "$code $(grep -c '^gorky17: quitting after 700 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
@@ -128,7 +128,7 @@ print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0
 expect "rmode saved by the game"           "$(rmode "$out/Saves/Registry.reg")" "132 Software Renderer 640 480 16 0 1 1 0"
 # Miles Sound System (miles.rs, R4): starts (no device in deterministic runs: silent, but
 # recorded with --save-sound), and the menu plays its music and an effect.
-expect "sound: Miles started"              "$(grep '^gorky17: sound: Miles started' $R)" "gorky17: sound: Miles started (44100 Hz, 16 bits, 2 channels asked); no output device (deterministic run or none found): silent"
+expect "sound: Miles started"              "$(grep '^gorky17: sound: Miles started' $R)" "gorky17: sound: Miles started (44100 Hz, 16 bits, 2 channels asked); no output device (deterministic or background run, or none found): silent"
 expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' $R | sed 's/^call MSS32.DLL!//' | sort -u | paste -sd, -)" "_AIL_quick_halt@4,_AIL_quick_load_mem@8,_AIL_quick_play@8,_AIL_quick_set_volume@12,_AIL_quick_shutdown@0,_AIL_quick_startup@20,_AIL_quick_status@4,_AIL_quick_unload@4"
 expect "sound: sounds loaded, played"      "$(grep -E '^  sound 0x[0-9a-f]+: ' $R | sed -E 's/^  sound 0x[0-9a-f]+: //' | paste -sd';' -)|$(grep -cE '^  sound 0x[0-9a-f]+ plays ' $R | tr -d ' ')" "MP3, 4845400 bytes, 302.84 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s|7"
 expect "sound: two runs, the same sound"   "$(cmp -s "$out/golden_1.wav" "$out/golden_2.wav" && echo same || echo differ),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "same,75.1 s)"
@@ -202,7 +202,7 @@ expect "two deterministic runs with the window: same log" "$(cmp -s <(grep -v '^
 # --skip-intro-videos (files.rs, INTRO_VIDEOS): the start-up videos look missing, the game skips
 # them and frame 22 is the main menu's first picture, as after the videos.
 set +e
-"$P" --trace --deterministic --skip-intro-videos --quit-after-frames 30 --saves "$out/Saves" Game/gorky17.exe > "$out/skip_intro_videos.txt" 2>&1
+"$P" --background --trace --deterministic --skip-intro-videos --quit-after-frames 30 --saves "$out/Saves" Game/gorky17.exe > "$out/skip_intro_videos.txt" 2>&1
 set -e
 R=$out/skip_intro_videos.txt
 expect "skip intro videos: hidden, none played" "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found \(hidden' $R | grep -oE '[a-z0-9]+\.asf' | paste -sd, -),$(grep -c '^gorky17: video "' $R | tr -d ' ')" "topware.asf,logo.asf,intro.asf,0"
@@ -212,7 +212,7 @@ expect "skip intro videos: frame 22 the menu" "$(frames $R | grep -E '^  frame 2
 # one thread at a time, turns at Windows calls), and from frame 212 the location shows with its
 # opening dialogue (frame 1000: Thiery Trantigne speaking).
 set +e
-"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/NewGame.txt --quit-after-frames 1000 --save-sound "$out/new_game.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/new_game.txt" 2>&1
+"$P" --background --trace --deterministic --skip-intro-videos --input Source/Runtime/NewGame.txt --quit-after-frames 1000 --save-sound "$out/new_game.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/new_game.txt" 2>&1
 code=$?
 set -e
 R=$out/new_game.txt
@@ -229,11 +229,17 @@ echo "== The first battle (Source/Runtime/BattleSave.txt, Battle.txt)"
 # A new game up to a save in slot 1 ("battle"), made where the player first gets control.
 rm -rf "$out/BattleSaves"
 set +e
-"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 --saves "$out/BattleSaves" Game/gorky17.exe > "$out/battle_save.txt" 2>&1
+"$P" --background --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 --saves "$out/BattleSaves" Game/gorky17.exe > "$out/battle_save.txt" 2>&1
 code=$?
 set -e
 R=$out/battle_save.txt
 expect "battle save: made in slot 1"       "$code $(ls "$out/BattleSaves/SaveGame" | paste -sd, -)" "4 1.bmp,1.sav,1.sav.dat"
+# The cutscene is skipped with Escape, scripted to wait for the video (input.rs, "video"): the
+# game's player stops on Escape, Space or a mouse button (play_video, f_00436ae0).
+expect "battle save: Escape skips the cutscene" "$(grep -E '^  script at frame 200, in a video: |^gorky17: video "' $R | sed -E 's/^gorky17: video "[^"]*\\([a-z]+\.asf)".*/\1/; s/^  script at frame 200, in a video: //' | paste -sd, -)" "introkon.asf,Key(Escape, true),Key(Escape, false)"
+# Skipped, the location loads at 3.5 s of game time (the loading thread's first turn), not after
+# the cutscene's 114 s (117.7 s in the new-game run).
+expect "battle save: location loads at"   "$(grep -m1 -oE '^  thread 0 -> thread 1 at [0-9]+ ms' $R | grep -oE '[0-9]+ ms'),$(grep -m1 -oE '^  thread 0 -> thread 1 at [0-9]+ ms' $out/new_game.txt | grep -oE '[0-9]+ ms')" "3516 ms,117733 ms"
 expect "battle save: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
 # Loaded from the menu (which sorts the saves with CompareFileTime and shows the save's picture),
 # then a walk south-west: the game autosaves (battle.sav), loads the battle location behind a
@@ -243,7 +249,7 @@ rm -rf "$out/BattleLoad"
 mkdir -p "$out/BattleLoad/SaveGame"
 cp "$out/BattleSaves/SaveGame/"1.* "$out/BattleLoad/SaveGame/"
 set +e
-"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/Battle.txt --quit-after-frames 1400 --saves "$out/BattleLoad" Game/gorky17.exe > "$out/battle.txt" 2>&1
+"$P" --background --trace --deterministic --skip-intro-videos --input Source/Runtime/Battle.txt --quit-after-frames 1400 --saves "$out/BattleLoad" Game/gorky17.exe > "$out/battle.txt" 2>&1
 code=$?
 set -e
 R=$out/battle.txt

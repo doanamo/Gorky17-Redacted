@@ -82,12 +82,15 @@ pub struct User32 {
     /// Mouse and keyboard as Windows keeps them (input.rs).
     pub input: crate::input::Input,
     /// Scripted input still to come (--input): actions by the frame they belong to.
-    pub script: VecDeque<(u32, crate::input::Action)>,
+    pub script: VecDeque<crate::input::Step>,
+    /// The script line and the video (its start) the last `video` step went to: a step from
+    /// another line waits for another video (a down and an up from one line share it).
+    pub script_video: Option<(usize, u64)>,
 }
 
 impl User32 {
     /// No windows yet, and the input script to play (--input).
-    pub fn with_script(script: Vec<(u32, crate::input::Action)>) -> User32 {
+    pub fn with_script(script: Vec<crate::input::Step>) -> User32 {
         User32 { script: script.into(), ..Default::default() }
     }
 
@@ -109,7 +112,8 @@ impl User32 {
     /// Moves the window's events (main thread) into the message queue.
     fn collect_events(&mut self) {
         let Some(hwnd) = self.main_window() else { return };
-        let deterministic = crate::state().clock.is_deterministic();
+        // Deterministic and background runs: no focus changes, no input from the user.
+        let deterministic = crate::state().clock.is_deterministic() || window::background();
         for e in window::take_events() {
             match e {
                 Event::Close => self.queue.push_back([hwnd, WM_CLOSE, 0, 0]),
@@ -139,13 +143,20 @@ impl User32 {
     fn apply_script(&mut self, hwnd: u32) {
         use crate::input::{Action, script_char};
         let frames = crate::state().ddraw.frames;
-        while let Some(&(frame, action)) = self.script.front() {
+        while let Some(&crate::input::Step { frame, in_video, line, action }) = self.script.front() {
             if frame > frames {
                 break;
             }
+            if in_video {
+                let Some(video) = crate::state().amstream.playing_since() else { break };
+                if self.script_video.is_some_and(|(l, v)| v == video && l != line) {
+                    break;
+                }
+                self.script_video = Some((line, video));
+            }
             self.script.pop_front();
             if crate::state().trace {
-                eprintln!("  script at frame {frame}: {action:?}");
+                eprintln!("  script at frame {frame}{}: {action:?}", if in_video { ", in a video" } else { "" });
             }
             let m = match action {
                 Action::Move(x, y) => Some(self.input.mouse_move(x, y)),
@@ -314,7 +325,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     crate::display::submit_picture(crate::display::test_picture());
                     std::thread::sleep(std::time::Duration::from_secs(15));
                 }
-                if crate::state().clock.is_deterministic() {
+                if crate::state().clock.is_deterministic() || window::background() {
                     u.post_activation(hwnd, true);
                 }
             }
@@ -405,7 +416,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 4, (message == WM_NCCREATE) as u32);
         }
         "GetForegroundWindow" => {
-            let active = crate::state().clock.is_deterministic() || window::focused();
+            let active = crate::state().clock.is_deterministic() || window::background() || window::focused();
             let result = if active { u.main_window().unwrap_or(0) } else { 0 };
             stdcall_return(c, 0, result);
         }

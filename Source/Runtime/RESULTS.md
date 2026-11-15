@@ -318,6 +318,14 @@ The videos now play their sound, through the same mixer as Miles' sounds (`amstr
 - **Checks** (`TestRuntime.sh`): the start-up videos' and the cutscene's lines with their sound's length and start.
 - **Not yet:** a video's sound at the registry volume (`vvolume`); heard on the Mac itself.
 
+### Skipping videos and background runs (2026-11-15)
+The user: repros should run in the background (no focus, no sound) and skip videos with Escape; full screen applied late during videos.
+- **The game already skips videos:** `play_video` (`f_00436ae0`) runs `game_tick` (`f_00403f60`) and then stops when key 0x0e, 0x20 or 0x80 is down in its table of keys pressed this tick (0x535724, `FUN_00404250`). The game numbers keys by scan code through a table at 0x535124 (`init_key_names`): 0x0e is **Escape** (scan code 1), 0x20 **Space** (scan code 0x39). Escape during the first start-up video skips all three.
+- **Why it seemed not to:** the player loop redraws the screen hundreds of times a second (21,126 screen updates, 905 different pictures in the 63 s of start-up videos), and each update asked the window's thread to show it. That kept the thread busy, so the window's own events (keys, Ctrl+Cmd+F) waited until the video ended. Now `display::submit_picture` drops a picture equal to the last one. Not yet checked on screen.
+- **Scripted keys during videos:** videos flip no frames, so a script line by frame could only act after them. A line `<frame> video <action>` waits, after its frame, until a video is playing (`AmStream::playing_since`); each such line goes to a video that started after the previous one's. `BattleSave.txt` skips the cutscene this way: the location loads at 3.5 s of game time instead of 117.7 s, the save and the battle are as before (same pictures).
+- **`--background`** (`window.rs`): the app is never activated (no Dock icon, winit's `ActivationPolicy::Prohibited`), the window is made but never shown, there is no sound device, the Mac's input is ignored and the game runs as if active (activated once at `ShowWindow`, as in deterministic mode). Every TestRuntime run and the repro script's save run use it, so tests and repros no longer take the screen.
+- **Checks** (`TestRuntime.sh`, 85): the cutscene skipped by the scripted Escape and the location's earlier load; the script parser's test covers `video` lines.
+
 ### Any window size and full screen (2026-11-15)
 The user's TODO item: resize the window and play in full screen, keeping the game's 640×480 pixels and 4:3 shape (`display.rs`, `window.rs`).
 - **The picture's rectangle:** `display::fit` gives the largest 4:3 rectangle that fits the window's pixels, centred, in whole pixels (e.g. 2400×1800 at x 240 on a 2880×1800 display). Metal draws the picture into it (a viewport) and clears the rest black.

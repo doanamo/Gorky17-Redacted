@@ -170,13 +170,27 @@ pub enum Action {
     Key(KeyCode, bool),
 }
 
-/// Reads an input script: one action per line, `<frame> <action>`, applied when that frame is
-/// flipped (ddraw.rs, Flip), so deterministic runs get the same input at the same point:
+/// One scripted action and when it applies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Step {
+    /// Applied once this frame has been flipped (ddraw.rs, Flip)...
+    pub frame: u32,
+    /// ...and, with `video`, only once a video plays too (videos flip no frames).
+    pub in_video: bool,
+    /// The script line it comes from (1-based).
+    pub line: usize,
+    pub action: Action,
+}
+
+/// Reads an input script: one action per line, `<frame> [video] <action>`, applied when that
+/// frame is flipped (ddraw.rs, Flip), so deterministic runs get the same input at the same point:
 ///   `move X Y`                      the mouse to X,Y of the 640x480 screen
 ///   `down|up|click left|right|middle`  a button pressed, released, or both
 ///   `keydown|keyup|key NAME`        a key (keys.rs, key_by_name) pressed, released, or both
+/// With `video` the action waits, after its frame, until a video is playing (amstream.rs):
+/// `200 video key escape` skips the video that starts after frame 200.
 /// `#` starts a comment. Frames must not go backwards.
-pub fn parse_script(text: &str) -> Result<Vec<(u32, Action)>, String> {
+pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
     let mut actions = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap().trim();
@@ -186,9 +200,11 @@ pub fn parse_script(text: &str) -> Result<Vec<(u32, Action)>, String> {
         let bad = |why: &str| format!("line {}: {why}: {line}", n + 1);
         let words: Vec<&str> = line.split_whitespace().collect();
         let frame: u32 = words[0].parse().map_err(|_| bad("no frame number"))?;
-        if actions.last().is_some_and(|&(f, _)| f > frame) {
+        if actions.last().is_some_and(|s: &Step| s.frame > frame) {
             return Err(bad("frames go backwards"));
         }
+        let in_video = words.get(1) == Some(&"video");
+        let words: Vec<&str> = if in_video { [&words[..1], &words[2..]].concat() } else { words };
         let number = |i: usize| words.get(i).and_then(|w| w.parse::<u32>().ok()).ok_or_else(|| bad("missing number"));
         let button = || match words.get(2) {
             Some(&"left") => Ok(0u8),
@@ -197,7 +213,7 @@ pub fn parse_script(text: &str) -> Result<Vec<(u32, Action)>, String> {
             _ => Err(bad("button must be left, right or middle")),
         };
         let key = || words.get(2).and_then(|w| keys::key_by_name(w)).ok_or_else(|| bad("unknown key"));
-        let mut push = |a: Action| actions.push((frame, a));
+        let mut push = |action: Action| actions.push(Step { frame, in_video, line: n + 1, action });
         match words.get(1).copied() {
             Some("move") => {
                 let (x, y) = (number(2)?, number(3)?);
@@ -270,16 +286,20 @@ mod tests {
     #[test]
     fn scripts() {
         let s = parse_script("# the menu\n100 move 320 300\n120 click left # options\n130 key escape\n").unwrap();
+        let step = |frame, line, action| Step { frame, in_video: false, line, action };
         assert_eq!(
             s,
             [
-                (100, Action::Move(320, 300)),
-                (120, Action::Button(0, true)),
-                (120, Action::Button(0, false)),
-                (130, Action::Key(KeyCode::Escape, true)),
-                (130, Action::Key(KeyCode::Escape, false)),
+                step(100, 2, Action::Move(320, 300)),
+                step(120, 3, Action::Button(0, true)),
+                step(120, 3, Action::Button(0, false)),
+                step(130, 4, Action::Key(KeyCode::Escape, true)),
+                step(130, 4, Action::Key(KeyCode::Escape, false)),
             ]
         );
+        let v = parse_script("200 video key escape").unwrap();
+        let esc = |pressed| Step { frame: 200, in_video: true, line: 1, action: Action::Key(KeyCode::Escape, pressed) };
+        assert_eq!(v, [esc(true), esc(false)]);
         assert!(parse_script("5 move 640 0").is_err());
         assert!(parse_script("9 key a\n8 key b").is_err());
         assert!(parse_script("1 jump").is_err());

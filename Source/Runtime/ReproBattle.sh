@@ -1,11 +1,12 @@
 #!/bin/bash
 # Starts the game at the first battle, for quick repros: loads the battle repro save (slot 1,
 # "battle") and walks into the battle (Source/Runtime/Battle.txt). Makes the save first if it
-# doesn't exist yet, or with --new-save: a deterministic new game up to the save
-# (Source/Runtime/BattleSave.txt, about 1900 frames).
+# doesn't exist yet, or with --new-save: a deterministic new game up to the save, in the
+# background, with the cutscene skipped (Source/Runtime/BattleSave.txt, a few seconds).
 #
 # Usage (from anywhere): Source/Runtime/ReproBattle.sh [--new-save] [game options]
-#   e.g. Source/Runtime/ReproBattle.sh --deterministic --quit-after-frames 1200 --save-screens Build/Repro/Screens
+#   e.g. Source/Runtime/ReproBattle.sh --background --deterministic --quit-after-frames 1200 --save-screens Build/Repro/Screens
+#   (--background: no window, focus or sound, for unattended repros while the user works on)
 # Game options go to the program (main.rs). Input frames are deterministic-run frames; without
 # --deterministic the game runs in real time in its window, where you can play on.
 # Needs the built program (BuildGame.sh: Build/gorky17) and the game in Game/.
@@ -26,11 +27,11 @@ missing=no
 for f in $FILES; do test -f "$KEPT/$f" || missing=yes; done
 
 if [ $new_save = yes ] || [ $missing = yes ]; then
-    echo "ReproBattle: making the battle save (a deterministic new game, about 1900 frames)"
+    echo "ReproBattle: making the battle save (a deterministic new game in the background)"
     rm -rf Build/Repro/MakeSave
     mkdir -p Build/Repro
     set +e
-    "$P" --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 \
+    "$P" --background --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 \
         --saves Build/Repro/MakeSave Game/gorky17.exe > Build/Repro/MakeSave.txt 2>&1
     code=$?
     set -e

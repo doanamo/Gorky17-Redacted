@@ -44,6 +44,8 @@ pub const HEIGHT: usize = 480;
 
 /// The newest frame from the game thread, waiting for the main thread.
 static FRAME: Mutex<Option<Vec<u16>>> = Mutex::new(None);
+/// The last picture handed to the main thread (`submit_picture` drops repeats).
+static LAST: Mutex<Option<Vec<u16>>> = Mutex::new(None);
 /// Whether a `Request::Present` is on its way (so only one is queued).
 static PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -126,8 +128,19 @@ pub fn test_picture() -> Vec<u16> {
     picture
 }
 
-/// Shows `picture` (640×480 RGB 565) as the next frame, from any thread.
+/// Shows `picture` (640×480 RGB 565) as the next frame, from any thread. A picture equal to
+/// the last one is dropped: the video player redraws the same video frame hundreds of times a
+/// second (21,126 screen updates, 905 different pictures in the start-up videos), and asking the
+/// main thread to show each one kept it too busy for the window's own events (keys, full
+/// screen) until the video ended.
 pub fn submit_picture(picture: Vec<u16>) {
+    {
+        let mut last = LAST.lock().unwrap();
+        if last.as_deref() == Some(&picture[..]) {
+            return;
+        }
+        *last = Some(picture.clone());
+    }
     *FRAME.lock().unwrap() = Some(picture);
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
