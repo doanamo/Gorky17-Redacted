@@ -887,6 +887,10 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 stdcall_return(c, 3, DDERR_NOTFOUND);
                 return true;
             };
+            // DDFLIP_WAIT (1, which the game always passes): Windows shows the new picture at the
+            // screen's next refresh, so the game draws at most 60 frames a second. Here the
+            // clock waits for it (deterministic: moves on to it).
+            let refresh = s.clock.wait_for_refresh();
             let front_pixels = dd.surface(this).expect("front").pixels;
             let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
             let Some(back_pixels) = back_pixels else {
@@ -905,7 +909,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             }
             if s.trace {
                 let hash = picture_hash(dd.surface(this).expect("front"));
-                eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}", dd.frames);
+                eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}, refresh {refresh}", dd.frames);
             }
             if s.quit_after_frames == Some(dd.frames) {
                 eprintln!("gorky17: quitting after {} frames (--quit-after-frames)", dd.frames);

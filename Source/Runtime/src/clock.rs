@@ -26,6 +26,9 @@ const FILETIME_1970: u64 = 116_444_736_000_000_000;
 const VIRTUAL_START_1970: u64 = 946_684_800;
 /// QueryPerformanceCounter counts microseconds.
 const COUNTER_FREQUENCY: u64 = 1_000_000;
+/// The screen refreshes 60 times a second: the rate the game's display mode reports (ddraw.rs),
+/// the usual one for 640x480. The refreshes fall on multiples of 1/60 s since the start.
+pub const REFRESH_HZ: u64 = 60;
 
 pub struct Clock {
     deterministic: bool,
@@ -99,6 +102,19 @@ impl Clock {
         date(wall.as_secs() as i64 + offset, wall.subsec_millis() as u16)
     }
 
+    /// Waits for the screen's next refresh (Flip with DDFLIP_WAIT, ddraw.rs): really, or by moving
+    /// the virtual clock to it. Returns the refresh's number since the start.
+    pub fn wait_for_refresh(&mut self) -> u64 {
+        let now = if self.deterministic { self.now } else { self.started.elapsed() };
+        let (number, at) = next_refresh(now);
+        if self.deterministic {
+            self.now = at;
+        } else if let Some(left) = at.checked_sub(self.started.elapsed()) {
+            std::thread::sleep(left);
+        }
+        number
+    }
+
     /// Sleep(ms): waits (real) or moves the clock on (deterministic).
     pub fn sleep(&mut self, ms: u32) {
         if self.deterministic {
@@ -109,6 +125,12 @@ impl Clock {
             std::thread::sleep(Duration::from_millis(ms as u64));
         }
     }
+}
+
+/// The first refresh after `t` (one exactly at `t` has passed): its number and time.
+fn next_refresh(t: Duration) -> (u64, Duration) {
+    let number = (t.as_nanos() * REFRESH_HZ as u128 / 1_000_000_000) as u64 + 1;
+    (number, Duration::from_nanos((number as u128 * 1_000_000_000 / REFRESH_HZ as u128) as u64))
 }
 
 /// The Mac's offset from UTC in seconds at time `t` (seconds since 1970), from the C library.
@@ -216,6 +238,22 @@ fn write64(p: u32, v: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshes() {
+        // 60 a second, on multiples of 1/60 s: from 0 the next is 16.666 ms, from 20 ms the
+        // second, from exactly the second one the third.
+        assert_eq!(next_refresh(Duration::ZERO), (1, Duration::from_nanos(16_666_666)));
+        assert_eq!(next_refresh(Duration::from_millis(20)), (2, Duration::from_nanos(33_333_333)));
+        assert_eq!(next_refresh(Duration::from_nanos(33_333_334)), (3, Duration::from_millis(50)));
+        assert_eq!(next_refresh(Duration::from_secs(1)).0, 61);
+        // Deterministic: Flip moves the virtual clock to the refresh.
+        let mut c = Clock::new(true);
+        c.sleep(5);
+        assert_eq!(c.wait_for_refresh(), 1);
+        assert_eq!(c.counter(), 16_666); // microseconds
+        assert_eq!(c.wait_for_refresh(), 2);
+    }
 
     #[test]
     fn deterministic_time_moves_only_when_read() {

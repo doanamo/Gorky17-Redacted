@@ -57,7 +57,7 @@ echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memor
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "39 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "40 passed"
 
 echo "== The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg"
 cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$out/Build" "$(cd "$out" && pwd)/ffmpeg_bindings.rs" > "$out/bindings.txt" 2>&1 || true
@@ -173,12 +173,16 @@ expect "flipped frames: the first, black"  "$(frames $R | awk '{print $NF}' | un
 # game's own Software Renderer into the locked back buffer, from frame 22 on; the lens flare
 # moves. Until the first input (frame 100) the pictures are fixed by their hashes at frames 22
 # and 99.
-expect "main menu: frames, different pictures" "$(frames $R | sed -n '22,$p' | wc -l | tr -d ' '),$(frames $R | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,125"
-expect "main menu: pictures at frames 22, 99" "$(frames $R | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)" "adca9916ffa15ce8,40efd5465c6ce4f7"
+expect "main menu: frames, different pictures" "$(frames $R | sed -n '22,$p' | wc -l | tr -d ' '),$(frames $R | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,316"
+expect "main menu: pictures at frames 22, 99" "$(frames $R | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)" "adca9916ffa15ce8,2f8ec0829a7ae818"
 # Direct3D calls the Software Renderer still makes (set_texture_wrap 0x40a400 and set_specular
 # 0x40a470, not guarded by the Software Renderer flag): per menu frame, TEXTUREADDRESSU/V (44, 45)
 # clamp (3) then wrap (1) and SPECULARENABLE (29) off, kept by ddraw.rs.
 expect "main menu: render states set"      "$(grep '^  render state ' $R | sort | uniq -c | sed 's/^ *//; s/  render state //' | paste -sd, -)" "1358 29 = 0x0,1358 44 = 0x1,1358 44 = 0x3,1358 45 = 0x1,1358 45 = 0x3"
+# Flip waits for the screen's next refresh (60 a second, clock.rs; DDFLIP_WAIT), as on Windows:
+# the menu draws one frame per refresh, so frame 22 is at refresh 3812 and frame 700 at 4490,
+# with none skipped in between.
+expect "refresh: one per menu frame"       "$(grep -oE '^  frame (22|700): .*refresh [0-9]+$' $R | awk '{print $NF}' | paste -sd, -),$(grep -oE '^  frame [0-9]+: .*refresh [0-9]+$' $R | awk '{print $NF}' | awk 'NR>=22{if(p && $1!=p+1)n++; p=$1} END{print n+0}')" "3812,4490,0"
 # The span code the Software Renderer copies and calls (copied_code.c): traced once per address.
 expect "main menu: copied span code used"  "$(grep -c '^call copied code 0x63da20 (hand-written C; first call, later ones not traced)$' $R | tr -d ' ')" 1
 # The golden run's input (GoldenRun.txt; input.rs): onto "options", click (the options menu),
@@ -191,7 +195,7 @@ expect "input: Escape, as the game gets it" "$(grep -E '^  -> window procedure 0
 # What the input does, fixed by the pictures (looked at: the flare on "options" at 150; the
 # options menu at 250; the main menu at 350; the options menu with the flare on "back" at 550;
 # the main menu at 700).
-expect "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)" "d9a6d566de1a750a,829c33dcc1274d04,692eb033c76a1dd7,bc076162e8d726cd,e396e40f9cc78760"
+expect "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)" "0a49d09e768c0e0b,c950c7147f65e1c2,963636085d7aa805,2621200172042605,7adcf0c0b2c039df"
 expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"
