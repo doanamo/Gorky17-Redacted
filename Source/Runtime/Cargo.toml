@@ -21,3 +21,5 @@ objc2-metal = { version = "0.2", features = [
 ] }
 objc2-quartz-core = { version = "0.2", features = ["CALayer", "CAMetalLayer", "objc2-metal"] }
 raw-window-handle = "0.6"
+# Sound output (audio.rs): Core Audio on its own audio thread (decision log, 2026-11-15).
+cpal = "0.18"

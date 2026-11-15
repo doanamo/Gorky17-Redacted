@@ -20,8 +20,8 @@ use bindgen::{EnumVariation, Formatter, RustEdition, RustTarget};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// What the runtime uses from FFmpeg: open an ASF file, read its packets, decode pictures and
-/// sound, convert pictures (libswscale) and sound (libswresample), and check versions.
+/// What the runtime uses from FFmpeg: open an ASF file, read its packets, cut MP3 sounds into
+/// frames, decode pictures and sound, convert pictures (libswscale) and sound (libswresample), and check versions.
 const FFMPEG_HEADERS: &[&str] = &[
     "libavformat/avformat.h",
     "libavcodec/avcodec.h",
@@ -45,6 +45,8 @@ const FFMPEG_FUNCTIONS: &[&str] = &[
     "avcodec_find_decoder", "avcodec_alloc_context3", "avcodec_parameters_to_context",
     "avcodec_open2", "avcodec_send_packet", "avcodec_receive_frame", "avcodec_flush_buffers",
     "avcodec_free_context",
+    // the game's MP3 sounds, in memory: cut into frames for the decoder (Miles, miles.rs)
+    "av_parser_init", "av_parser_parse2", "av_parser_close",
     "av_packet_alloc", "av_packet_unref", "av_packet_free",
     "av_frame_alloc", "av_frame_unref", "av_frame_free",
     // pictures into the game's pixels
@@ -65,6 +67,7 @@ const FFMPEG_CONSTANTS: &[&str] = &[
     "AVSEEK_FLAG_BACKWARD",
     "SWS_(BILINEAR|POINT|FAST_BILINEAR)",
     "AV_TIME_BASE",
+    "AV_INPUT_BUFFER_PADDING_SIZE",
 ];
 /// Structs FFmpeg allocates (av_frame_alloc, av_packet_alloc, avcodec_alloc_context3,
 /// avformat_open_input...): never made in Rust.
@@ -76,7 +79,7 @@ const FFMPEG_OPAQUE: &[&str] = &[
     "AVClass", "AVIOContext", "AVCodec", "AVCodecInternal", "AVInputFormat", "AVOutputFormat",
     "AVDictionary", "AVBufferRef", "AVFrameSideData", "AVPacketSideData", "AVProgram",
     "AVChapter", "AVStreamGroup", "AVCodecDescriptor", "AVHWAccel", "AVFilmGrainParams",
-    "SwsContext", "SwrContext", "AVIOInterruptCB",
+    "SwsContext", "SwrContext", "AVIOInterruptCB", "AVCodecParserContext", "AVCodecParser",
 ];
 
 fn project_root() -> PathBuf {

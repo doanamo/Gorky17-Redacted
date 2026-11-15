@@ -21,6 +21,7 @@ pub const AV_LOG_QUIET: i32 = -8;
 pub const AV_LOG_ERROR: u32 = 16;
 pub const AV_LOG_WARNING: u32 = 24;
 pub const AV_LOG_INFO: u32 = 32;
+pub const AV_INPUT_BUFFER_PADDING_SIZE: u32 = 64;
 pub const LIBAVCODEC_VERSION_MAJOR: u32 = 63;
 pub const LIBAVFORMAT_VERSION_MAJOR: u32 = 63;
 pub const LIBAVFORMAT_VERSION_MINOR: u32 = 1;
@@ -2804,6 +2805,47 @@ unsafe extern "C" {
         avctx: *mut AVCodecContext,
         frame: *mut AVFrame,
     ) -> ::std::os::raw::c_int;
+}
+#[repr(C)]
+#[repr(align(8))]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct AVCodecParserContext {
+    pub _bindgen_opaque_blob: __BindgenOpaqueArray8<[u8; 336usize]>,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AVCodecParserContext"][::std::mem::size_of::<AVCodecParserContext>() - 336usize];
+    ["Alignment of AVCodecParserContext"][::std::mem::align_of::<AVCodecParserContext>() - 8usize];
+};
+#[repr(C)]
+#[repr(align(4))]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct AVCodecParser {
+    pub _bindgen_opaque_blob: [u32; 7usize],
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of AVCodecParser"][::std::mem::size_of::<AVCodecParser>() - 28usize];
+    ["Alignment of AVCodecParser"][::std::mem::align_of::<AVCodecParser>() - 4usize];
+};
+unsafe extern "C" {
+    pub fn av_parser_init(codec_id: AVCodecID) -> *mut AVCodecParserContext;
+}
+unsafe extern "C" {
+    pub fn av_parser_parse2(
+        s: *mut AVCodecParserContext,
+        avctx: *mut AVCodecContext,
+        poutbuf: *mut *mut u8,
+        poutbuf_size: *mut ::std::os::raw::c_int,
+        buf: *const u8,
+        buf_size: ::std::os::raw::c_int,
+        pts: i64,
+        dts: i64,
+        pos: i64,
+    ) -> ::std::os::raw::c_int;
+}
+unsafe extern "C" {
+    pub fn av_parser_close(s: *mut AVCodecParserContext);
 }
 unsafe extern "C" {
     pub fn avcodec_flush_buffers(avctx: *mut AVCodecContext);

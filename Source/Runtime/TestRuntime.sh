@@ -57,7 +57,7 @@ echo "== Unit tests of the runtime (cargo test: free ranges, heap, virtual memor
 set +e
 GORKY_OBJECTS="$(cd "$out/Build/Objects" && pwd)" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$out/unit_tests.txt" 2>&1
 set -e
-expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "40 passed"
+expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$out/unit_tests.txt" | grep -oE '[0-9]+ passed')" "43 passed"
 
 echo "== The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg"
 cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$out/Build" "$(cd "$out" && pwd)/ffmpeg_bindings.rs" > "$out/bindings.txt" 2>&1 || true
@@ -102,9 +102,9 @@ expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetM
 # The golden run: the game's start, then the main menu used with scripted input
 # (Source/Runtime/GoldenRun.txt, input.rs); --quit-after-frames ends each run at frame 500.
 set +e
-"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
+"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$out/golden_1.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_1.txt" 2>&1
 code=$?
-"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
+"$P" --trace --deterministic --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$out/golden_2.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/deterministic_run_2.txt" 2>&1
 set -e
 R=$out/deterministic_run_1.txt
 expect "deterministic: ends at frame 700"  "$code $(grep -c '^gorky17: quitting after 700 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
@@ -126,10 +126,12 @@ t=open(sys.argv[1]).read(); m=re.search(r"\"rmode\"=hex:([0-9a-f,\\\s]+)", t)
 b=bytes(int(x, 16) for x in re.findall(r"[0-9a-f]{2}", m.group(1)))
 print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0x54), b[0x70], b[0x71])' "$1"; }
 expect "rmode saved by the game"           "$(rmode "$out/Saves/Registry.reg")" "132 Software Renderer 640 480 16 0 1 1 0"
-# Miles Sound System (miles.rs): start-up fails until R4, the game goes on silently and calls
-# no other Miles function.
-expect "sound: Miles not available"        "$(grep -c '^gorky17: sound: Miles Sound System not available yet (R4)' $R | tr -d ' ')" 1
-expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' $R | sed 's/^call //' | sort -u | paste -sd, -)" 'MSS32.DLL!_AIL_quick_startup@20'
+# Miles Sound System (miles.rs, R4): starts (no device in deterministic runs: silent, but
+# recorded with --save-sound), and the menu plays its music and an effect.
+expect "sound: Miles started"              "$(grep '^gorky17: sound: Miles started' $R)" "gorky17: sound: Miles started (44100 Hz, 16 bits, 2 channels asked); no output device (deterministic run or none found): silent"
+expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' $R | sed 's/^call MSS32.DLL!//' | sort -u | paste -sd, -)" "_AIL_quick_halt@4,_AIL_quick_load_mem@8,_AIL_quick_play@8,_AIL_quick_set_volume@12,_AIL_quick_shutdown@0,_AIL_quick_startup@20,_AIL_quick_status@4,_AIL_quick_unload@4"
+expect "sound: sounds loaded, played"      "$(grep -E '^  sound 0x[0-9a-f]+: ' $R | sed -E 's/^  sound 0x[0-9a-f]+: //' | paste -sd';' -)|$(grep -cE '^  sound 0x[0-9a-f]+ plays ' $R | tr -d ' ')" "MP3, 4845400 bytes, 302.84 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s|7"
+expect "sound: two runs, the same sound"   "$(cmp -s "$out/golden_1.wav" "$out/golden_2.wav" && echo same || echo differ),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "same,75.1 s)"
 # Next: COM, for DirectShow (the game's videos).
 # COM starts (ole32.rs). The game applies the chosen device: full screen (style WS_POPUP, the
 # screen's size: the 640x480 it already has), then its renderer's DirectDraw setup.
@@ -196,7 +198,7 @@ expect "input: Escape, as the game gets it" "$(grep -E '^  -> window procedure 0
 # options menu at 250; the main menu at 350; the options menu with the flare on "back" at 550;
 # the main menu at 700).
 expect "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)" "0a49d09e768c0e0b,c950c7147f65e1c2,963636085d7aa805,2621200172042605,7adcf0c0b2c039df"
-expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
+expect "two deterministic runs with the window: same log" "$(cmp -s <(grep -v '^gorky17: sound saved: ' "$out/deterministic_run_1.txt") <(grep -v '^gorky17: sound saved: ' "$out/deterministic_run_2.txt") && echo same || echo differ)" same
 # --skip-intro-videos (files.rs, INTRO_VIDEOS): the start-up videos look missing, the game skips
 # them and frame 22 is the main menu's first picture, as after the videos.
 set +e
@@ -210,7 +212,7 @@ expect "skip intro videos: frame 22 the menu" "$(frames $R | grep -E '^  frame 2
 # one thread at a time, turns at Windows calls), and from frame 212 the location shows with its
 # opening dialogue (frame 1000: Thiery Trantigne speaking).
 set +e
-"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/NewGame.txt --quit-after-frames 1000 --saves "$out/Saves" Game/gorky17.exe > "$out/new_game.txt" 2>&1
+"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/NewGame.txt --quit-after-frames 1000 --save-sound "$out/new_game.wav" --saves "$out/Saves" Game/gorky17.exe > "$out/new_game.txt" 2>&1
 code=$?
 set -e
 R=$out/new_game.txt
@@ -218,6 +220,9 @@ expect "new game: ends at frame 1000"      "$code $(grep -c '^gorky17: quitting 
 expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
 expect "new game: cutscene played"         "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s'
 expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: start 0x[0-9a-f]+|ended \([A-Za-z]+)' $R | sed 's/^  //' | paste -sd';' -),$(grep -c '^  thread [0-9] -> thread [0-9] at ' $R | tr -d ' ')" "thread 1 created: start 0x410f50;thread 1 ended (ExitThread,4"
+# Sound (miles.rs): what the location loads and plays by frame 1000 (music, ambient loops,
+# effects, the dialogue's speech), and the recording's length.
+expect "new game: sounds loaded by kind"   "$(grep -oE '^  sound 0x[0-9a-f]+: (MP3|WAV)' $R | awk '{print $NF}' | sort | uniq -c | awk '{print $2" "$1}' | paste -sd, -),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "MP3 6,WAV 7,144.1 s)"
 expect "new game: pictures at 212, 1000"   "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)" "f6edd44d6a93675b,8d79e2581063354a"
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"

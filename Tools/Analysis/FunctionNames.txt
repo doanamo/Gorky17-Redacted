@@ -55,6 +55,8 @@
 0x0040a470  set_specular                 sure   specular highlights on or off (SPECULARENABLE): on only if asked, blend mode not 2 and allowed (0x51c9b0); unguarded
 0x0040a690  is_software_renderer         sure   whether the Software Renderer draws (flag 0x54b150)
 0x0040c0d0  draw_sprite                  sure   draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer
+0x0040eed0  load_music                   sure   loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem)
+0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
 0x00410ef0  start_loading_animation      sure   stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack)
 0x00410f50  loading_animation_thread     sure   the loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped
@@ -62,6 +64,9 @@
 0x00413380  play_intro_video             guess  plays introkon.asf
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)
+0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
+0x004325b0  positional_sound_start       sure   starts a sound at a place: "%s.wav", volume and pan from the place (0x432a70), looping or once
+0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
 0x00436940  create_video_stream          sure   creates DirectShow's multimedia stream (CoCreateInstance) for a video
 0x00436ae0  play_video                   sure   the only video player: plays an ASF file into a DirectDraw surface until its end or a key
 0x00437640  renderer_construct           sure   the renderer's constructor (one renderer object, 0x170 bytes)
@@ -88,5 +93,12 @@
 0x0043e6e0  draw_triangle_flat           sure   the software rasterizer for flat-shaded triangles
 0x0043e780  init_surface_desc            guess  fills a DDSURFACEDESC2 for CreateSurface (size, flags, caps)
 0x0043e7b0  init_viewport_desc           guess  fills a D3DVIEWPORT2 for the renderer's size
+0x00450340  sound_create                 sure   the sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem)
+0x004503a0  sound_destroy                sure   stops the sound object (sound_stop) and unloads it (AIL_quick_unload)
+0x00450410  sound_play                   sure   sets volume and pan (0, 63 or 126) and plays the sound object, looping or once (AIL_quick_play)
+0x00450490  sound_stop                   sure   stops the sound object (AIL_quick_halt)
+0x004504b0  sound_is_playing             sure   whether the sound object still plays: AIL_quick_status is 3 (Miles' QSTAT_PLAYING)
+0x004504f0  sound_set_pan                sure   sets the sound object's pan (0, 63 or 126; AIL_quick_set_volume)
+0x00450530  sound_set_volume             sure   sets the sound object's volume (AIL_quick_set_volume)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video

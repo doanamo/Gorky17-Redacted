@@ -916,8 +916,10 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 let hash = picture_hash(dd.surface(this).expect("front"));
                 eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}, refresh {refresh}", dd.frames);
             }
+            crate::miles::frame_flipped();
             if s.quit_after_frames == Some(dd.frames) {
                 eprintln!("gorky17: quitting after {} frames (--quit-after-frames)", dd.frames);
+                crate::miles::save_recording();
                 std::process::exit(4);
             }
             stdcall_return(c, 3, DD_OK);

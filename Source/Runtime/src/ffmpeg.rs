@@ -1,4 +1,5 @@
-//! FFmpeg: decodes the game's videos (R5; PROJECT.md, decision log 2026-11-14). The runtime calls
+//! FFmpeg: decodes the game's videos (R5) and its MP3 sounds (R4, for miles.rs); PROJECT.md,
+//! decision log 2026-11-14. The runtime calls
 //! FFmpeg's libraries (BuildFFmpeg.sh: a minimal LGPL-only build, linked dynamically) from this
 //! Rust code, through the declarations in ffmpeg_bindings.rs, which Tools/Bindings generates
 //! with bindgen from that build's headers and which are committed.
@@ -279,9 +280,172 @@ impl Drop for Video {
     }
 }
 
+/// The mixer's format (audio.rs): 44.1 kHz, stereo, 16-bit samples, interleaved (left, right).
+/// Miles was started with it (`AIL_quick_startup(1, 0, 44100, 16, 2)`).
+pub const MIX_RATE: u32 = 44_100;
+/// FFmpeg's AV_NOPTS_VALUE (a C macro): "no timestamp".
+const AV_NOPTS_VALUE: i64 = i64::MIN;
+
+/// Converts sound into the mixer's format (libswresample).
+struct Resampler {
+    swr: *mut sys::SwrContext,
+    rate: u32,
+}
+
+impl Resampler {
+    fn new(rate: u32, channels: u32, format: sys::AVSampleFormat) -> Result<Resampler, String> {
+        // SAFETY: the layouts are plain values FFmpeg fills (AVChannelLayout is not one of the
+        // structs FFmpeg allocates); swr_alloc_set_opts2 makes the context, checked below.
+        unsafe {
+            let mut input: sys::AVChannelLayout = std::mem::zeroed();
+            let mut output: sys::AVChannelLayout = std::mem::zeroed();
+            sys::av_channel_layout_default(&mut input, channels as i32);
+            sys::av_channel_layout_default(&mut output, 2);
+            let mut swr = std::ptr::null_mut();
+            let r = sys::swr_alloc_set_opts2(&mut swr, &output, sys::AVSampleFormat::AV_SAMPLE_FMT_S16, MIX_RATE as i32, &input, format, rate as i32, 0, std::ptr::null_mut());
+            sys::av_channel_layout_uninit(&mut input);
+            sys::av_channel_layout_uninit(&mut output);
+            if r < 0 || swr.is_null() || sys::swr_init(swr) < 0 {
+                if !swr.is_null() {
+                    sys::swr_free(&mut swr);
+                }
+                return Err(format!("no sound converter from {rate} Hz, {channels} channels"));
+            }
+            Ok(Resampler { swr, rate })
+        }
+    }
+
+    /// Converts `count` samples per channel (`data`: FFmpeg's plane pointers, or null to flush)
+    /// and appends them to `out`.
+    ///
+    /// # Safety
+    /// `data` must hold the planes of `count` samples in the format given to `new`.
+    unsafe fn convert(&mut self, data: *const *const u8, count: usize, out: &mut Vec<i16>) {
+        let room = count * MIX_RATE as usize / self.rate as usize + 256 + unsafe { sys::swr_get_delay(self.swr, MIX_RATE as i64) } as usize;
+        let start = out.len();
+        out.resize(start + 2 * room, 0);
+        let dst = [out[start..].as_mut_ptr() as *mut u8];
+        // SAFETY: `dst` has room for `room` stereo samples; the caller vouches for `data`.
+        let got = unsafe { sys::swr_convert(self.swr, dst.as_ptr(), room as i32, data, count as i32) };
+        out.truncate(start + 2 * got.max(0) as usize);
+    }
+}
+
+impl Drop for Resampler {
+    fn drop(&mut self) {
+        // SAFETY: FFmpeg's context, freed once.
+        unsafe { sys::swr_free(&mut self.swr) };
+    }
+}
+
+/// 16-bit samples (interleaved, `channels` per frame, at `rate` Hz) in the mixer's format.
+pub fn convert_pcm16(samples: &[i16], rate: u32, channels: u32) -> Result<Vec<i16>, String> {
+    let mut r = Resampler::new(rate, channels, sys::AVSampleFormat::AV_SAMPLE_FMT_S16)?;
+    let mut out = Vec::new();
+    let planes = [samples.as_ptr() as *const u8];
+    // SAFETY: one plane of interleaved 16-bit samples, `samples.len() / channels` per channel.
+    unsafe {
+        r.convert(planes.as_ptr(), samples.len() / channels as usize, &mut out);
+        r.convert(std::ptr::null(), 0, &mut out);
+    }
+    Ok(out)
+}
+
+/// A whole MP3 file in memory (MPEG audio, any layer, rate and channels) in the mixer's format.
+pub fn decode_mp3(data: &[u8]) -> Result<Vec<i16>, String> {
+    // The parser reads up to AV_INPUT_BUFFER_PADDING_SIZE bytes past the end: a padded copy.
+    let mut input = Vec::with_capacity(data.len() + sys::AV_INPUT_BUFFER_PADDING_SIZE as usize);
+    input.extend_from_slice(data);
+    input.resize(data.len() + sys::AV_INPUT_BUFFER_PADDING_SIZE as usize, 0);
+    let mut out = Vec::new();
+    let mut resampler: Option<Resampler> = None;
+    // SAFETY: FFmpeg's calls in their documented order; every pointer comes from FFmpeg and is
+    // checked; everything made here is freed before returning (also on errors, via `free`).
+    unsafe {
+        sys::av_log_set_level(sys::AV_LOG_QUIET);
+        let decoder = sys::avcodec_find_decoder(sys::AVCodecID::AV_CODEC_ID_MP3);
+        let mut codec = if decoder.is_null() { std::ptr::null_mut() } else { sys::avcodec_alloc_context3(decoder) };
+        let parser = sys::av_parser_init(sys::AVCodecID::AV_CODEC_ID_MP3);
+        let mut packet = sys::av_packet_alloc();
+        let mut frame = sys::av_frame_alloc();
+        let free = |codec: &mut *mut sys::AVCodecContext, packet: &mut *mut sys::AVPacket, frame: &mut *mut sys::AVFrame| {
+            if !parser.is_null() {
+                sys::av_parser_close(parser);
+            }
+            sys::av_frame_free(frame);
+            sys::av_packet_free(packet);
+            sys::avcodec_free_context(codec);
+        };
+        if codec.is_null() || parser.is_null() || packet.is_null() || frame.is_null() || sys::avcodec_open2(codec, decoder, std::ptr::null_mut()) < 0 {
+            free(&mut codec, &mut packet, &mut frame);
+            return Err("no MP3 decoder".into());
+        }
+        let mut at = 0usize;
+        let mut failed = None;
+        loop {
+            // Cut the next frame; at the end, a call with no input returns the last one.
+            let mut piece: *mut u8 = std::ptr::null_mut();
+            let mut size = 0;
+            let left = data.len() - at;
+            let used = sys::av_parser_parse2(parser, codec, &mut piece, &mut size, input.as_ptr().add(at), left as i32, AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+            if used < 0 {
+                break;
+            }
+            at += used as usize;
+            let end = left == 0 && size == 0;
+            if size > 0 {
+                (*packet).data = piece;
+                (*packet).size = size;
+                sys::avcodec_send_packet(codec, packet);
+            } else if end {
+                sys::avcodec_send_packet(codec, std::ptr::null()); // drain
+            }
+            while sys::avcodec_receive_frame(codec, frame) >= 0 {
+                let f = &*frame;
+                if resampler.is_none() {
+                    match Resampler::new(f.sample_rate as u32, f.ch_layout.nb_channels as u32, sys::AVSampleFormat(f.format)) {
+                        Ok(r) => resampler = Some(r),
+                        Err(e) => failed = Some(e),
+                    }
+                }
+                if let Some(r) = resampler.as_mut() {
+                    r.convert(f.extended_data as *const *const u8, f.nb_samples as usize, &mut out);
+                }
+                sys::av_frame_unref(frame);
+            }
+            if end || failed.is_some() {
+                break;
+            }
+        }
+        if let Some(r) = resampler.as_mut() {
+            r.convert(std::ptr::null(), 0, &mut out);
+        }
+        drop(resampler);
+        free(&mut codec, &mut packet, &mut frame);
+        if let Some(e) = failed {
+            return Err(e);
+        }
+    }
+    if out.is_empty() {
+        return Err("no MP3 frames".into());
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_conversion() {
+        // One second of 22,050 Hz mono becomes one second of 44.1 kHz stereo (within the
+        // resampler's few samples of delay), both channels the same.
+        let tone: Vec<i16> = (0..22_050).map(|i| ((i as f64 * 0.05).sin() * 10_000.0) as i16).collect();
+        let out = convert_pcm16(&tone, 22_050, 1).unwrap();
+        assert!((out.len() as i64 / 2 - 44_100).abs() < 64, "{}", out.len());
+        assert!(out.chunks(2).all(|s| s[0] == s[1]));
+        assert!(decode_mp3(&[0u8; 100]).is_err());
+    }
 
     #[test]
     fn loaded_ffmpeg_matches_the_bindings() {

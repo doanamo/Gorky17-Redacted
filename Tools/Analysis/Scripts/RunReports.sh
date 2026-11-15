@@ -48,7 +48,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/VideoStream.c" 0x436940 \
     -postScript Decompile.java "out=$out/Decompiled/Menu.c" 0x405e10 0x416330 0x40a400 0x407e80 0x407f10 0x407f50 0x40c0d0 0x40a690 \
     -postScript Decompile.java "out=$out/Decompiled/Input.c" 0x404be0 0x404110 0x404c10 \
-    -postScript Decompile.java "out=$out/Decompiled/Threads.c" 0x410ef0 0x410f50 0x4110a0 0x40a330
+    -postScript Decompile.java "out=$out/Decompiled/Threads.c" 0x410ef0 0x410f50 0x4110a0 0x40a330 \
+    -postScript Decompile.java "out=$out/Decompiled/PositionalSound.c" 0x4325b0 0x432720 0x432570
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -353,11 +354,22 @@ expect "threads: start, every 20 ms, exit" "$(grep -c 'CreateThread((LPSECURITY_
 # the 512 texture slots from 0x54a6cc to 0x54aecc.
 expect "textures: evicted, slots freed"    "$(grep -c '(\*\*(code \*\*)(\*piVar3 + 0x2c))(piVar3);' "$TH" | tr -d ' '),$(grep -c 'while ((int)piVar3 < 0x54aecc);' "$TH" | tr -d ' ')" "1,1"
 
+echo "== Phase 3: sound (Miles' quick API with real sound, miles.rs)"
+SN=$out/Decompiled/Sound.c
+PS=$out/Decompiled/PositionalSound.c
+# Miles' status numbers: sound_is_playing (0x4504b0) takes 3 as playing, and
+# positional_sound_update (0x432720) stops a sound once it no longer plays; so 1 is done,
+# 2 loaded, 3 playing (miles.rs).
+expect "sound: 3 means playing"            "$(sed -n '/FUN_004504b0 @/,/^}/p' "$SN" | grep -c 'return iVar1 == 3;' | tr -d ' '),$(sed -n '/FUN_00432720 @/,/^}/p' "$PS" | grep -c 'FUN_00432570();' | tr -d ' ')" "1,1"
+# The files: effects are "%s.wav" (positional_sound_start, 0x4325b0), music "%s.mp3"
+# (load_music, 0x40eed0).
+expect "sound: effects WAV, music MP3"     "$(grep -c 's__s_wav_0051f964' "$PS" | tr -d ' '),$(sed -n '/FUN_0040eed0 @/,/^}/p' "$SN" | grep -c 's__s_mp3_0051cb28' | tr -d ' ')" "1,1"
+
 echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=80 sure=70 guess=10"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=92 sure=81 guess=11"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

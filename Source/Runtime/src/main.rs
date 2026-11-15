@@ -8,7 +8,8 @@
 //!
 //! Windows functions are stand-ins (kernel32.rs, files.rs, registry.rs, clock.rs, user32.rs,
 //! dialog.rs, ddraw.rs, miles.rs, ole32.rs; DirectDraw's COM objects too);
-//! FFmpeg (ffmpeg.rs, linked dynamically) will decode the game's videos.
+//! FFmpeg (ffmpeg.rs, linked dynamically) decodes the game's videos and MP3 sounds; audio.rs
+//! plays the sounds through cpal (Core Audio).
 //! a Windows function without a stand-in stops the program with its name.
 //!
 //! Two threads (window.rs): the main thread runs winit's event loop and the Mac window; the
@@ -29,6 +30,9 @@
 //!                      exact end for deterministic runs
 //!   --input <file>     scripted mouse and keyboard, by frame (input.rs, parse_script); with
 //!                      --deterministic the only input (the Mac's is ignored)
+//!   --save-sound <file.wav>  record the game's sound (the mix, 44.1 kHz stereo, following the
+//!                      clock) and save it when --quit-after-frames ends the run: for listening
+//!                      to a deterministic run
 //!   --skip-intro-videos  skip the start-up videos (topware, logo, intro): they look missing
 //!                      to the game, which goes straight on to the main menu; for quicker runs
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
@@ -40,6 +44,7 @@
 //! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
 
 mod amstream;
+mod audio;
 mod clock;
 mod cpu;
 mod ddraw;
@@ -114,6 +119,8 @@ pub struct State {
     pub save_screens: Option<std::path::PathBuf>,
     /// --quit-after-frames <n>: exit (code 4) at the n-th flipped frame (ddraw.rs, Flip).
     pub quit_after_frames: Option<u32>,
+    /// --save-sound <file>: the game's sound, mixed, saved as WAV at the end (miles.rs).
+    pub save_sound: Option<std::path::PathBuf>,
     stop_at_winmain: bool,
     hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
@@ -124,6 +131,7 @@ pub struct State {
     pub ddraw: ddraw::DirectDraw,
     pub ole32: ole32::Ole32,
     pub amstream: amstream::AmStream,
+    pub miles: miles::Miles,
 }
 
 static mut STATE: Option<State> = None;
@@ -157,7 +165,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--save-screens", "--quit-after", "--quit-after-frames", "--input"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--save-screens", "--save-sound", "--quit-after", "--quit-after-frames", "--input"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -206,6 +214,7 @@ fn game() {
             test_picture: flag("--test-picture"),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
+            save_sound: value("--save-sound").map(std::path::PathBuf::from),
             stop_at_winmain: flag("--stop-at-winmain"),
             hooks,
             k32: kernel32::Kernel32::new(),
@@ -222,6 +231,7 @@ fn game() {
             ddraw: ddraw::DirectDraw::default(),
             ole32: ole32::Ole32::default(),
             amstream: amstream::AmStream::default(),
+            miles: miles::Miles::default(),
         });
     }
 
