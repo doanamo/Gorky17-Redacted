@@ -506,6 +506,12 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             let ok = f.finds.get_mut(i as usize).and_then(|s| s.take()).is_some();
             stdcall_return(c, 1, ok as u32);
         }
+        "CompareFileTime" => {
+            // (FILETIME*, FILETIME*): -1, 0 or 1. The load and save menus sort the saves by time.
+            let time = |a: u32| (crate::cpu::rd32(a.wrapping_add(4)) as u64) << 32 | crate::cpu::rd32(a) as u64;
+            let order = time(arg(c, 0)).cmp(&time(arg(c, 1))) as i32;
+            stdcall_return(c, 2, order as u32);
+        }
         _ => return false,
     }
     true

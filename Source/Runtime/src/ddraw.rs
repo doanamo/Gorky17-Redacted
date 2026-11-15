@@ -764,7 +764,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                         eprintln!("  screen {}: picture {hash:016x}", dd.screen_updates);
                     }
                     if (w, h) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
-                        save_picture(s.save_screens.as_deref(), "screen", dd.screen_updates, pixels, pitch);
+                        save_picture(s.save_screens.as_deref(), s.screens_every, "screen", dd.screen_updates, pixels, pitch);
                     }
                 }
             }
@@ -910,7 +910,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             }
             if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
                 let (pixels, pitch) = (front.pixels, front.pitch);
-                save_picture(s.save_screens.as_deref(), "frame", dd.frames, pixels, pitch);
+                save_picture(s.save_screens.as_deref(), s.screens_every, "frame", dd.frames, pixels, pitch);
             }
             if s.trace {
                 let hash = picture_hash(dd.surface(this).expect("front"));
@@ -967,9 +967,9 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
 
 /// With --save-screens: saves every 500th picture of a kind ("screen": drawn straight onto the
 /// screen; "frame": flipped) as <folder>/<kind>_NNNNNN.bmp, to look at runs without a screen.
-fn save_picture(folder: Option<&std::path::Path>, kind: &str, n: u32, pixels: u32, pitch: u32) {
+fn save_picture(folder: Option<&std::path::Path>, every: u32, kind: &str, n: u32, pixels: u32, pitch: u32) {
     let Some(folder) = folder else { return };
-    if n % 500 != 0 {
+    if n % every != 0 {
         return;
     }
     let file = folder.join(format!("{kind}_{n:06}.bmp"));

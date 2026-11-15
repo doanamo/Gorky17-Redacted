@@ -93,6 +93,19 @@
 0x0043e6e0  draw_triangle_flat           sure   the software rasterizer for flat-shaded triangles
 0x0043e780  init_surface_desc            guess  fills a DDSURFACEDESC2 for CreateSurface (size, flags, caps)
 0x0043e7b0  init_viewport_desc           guess  fills a D3DVIEWPORT2 for the renderer's size
+0x0043fae0  pixel_converter_generate     sure   writes x86 code converting a row of pixels between two formats into a buffer, returns it (generated_code.c)
+0x0043fd60  converter_write_prologue     sure   pixel_converter_generate's template: argument loads, the jump over the loop (patched later)
+0x0043fdf0  converter_write_loop_end     sure   pixel_converter_generate's template: dec/jnz back, epilogue; patches both loop jumps
+0x0043fe40  converter_write_load         sure   pixel_converter_generate's template: load a 1-4 byte source pixel into ebx
+0x0043ff40  converter_write_palette_load sure   pixel_converter_generate's template: ebx = palette[source byte]
+0x0043ffb0  converter_write_store        sure   pixel_converter_generate's template: store edx as a 1-4 byte destination pixel
+0x004400b0  converter_write_start        sure   pixel_converter_generate's template: mov edx, the value the output starts from
+0x004400f0  converter_write_extract      sure   pixel_converter_generate's template: eax = ebx & source mask, shifted (or a constant)
+0x004401b0  converter_write_insert       sure   pixel_converter_generate's template: shift eax, AND destination mask, OR into edx
+0x00440346  copy_pixels_8                sure   copies a row of 1-byte pixels (pixel_converter_generate's pick for identical formats)
+0x004403ad  copy_pixels_16               sure   copies a row of 2-byte pixels (same, identical formats)
+0x00440414  copy_pixels_24               sure   copies a row of 3-byte pixels (same, identical formats)
+0x00440448  copy_pixels_32               sure   copies a row of 4-byte pixels (same, identical formats)
 0x00450340  sound_create                 sure   the sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem)
 0x004503a0  sound_destroy                sure   stops the sound object (sound_stop) and unloads it (AIL_quick_unload)
 0x00450410  sound_play                   sure   sets volume and pan (0, 63 or 126) and plays the sound object, looping or once (AIL_quick_play)
@@ -102,3 +115,4 @@
 0x00450530  sound_set_volume             sure   sets the sound object's volume (AIL_quick_set_volume)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video
+0x004ae1e0  load_jpeg_to_surface         guess  decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter

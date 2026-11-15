@@ -24,6 +24,7 @@
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
 //!                      draw there) and every 500th flipped frame as BMP, for looking
 //!                      without a screen
+//!   --screens-every <n>  with --save-screens: every n-th instead of every 500th
 //!   --quit-after <seconds>  end the program (exit code 4) if it still runs then: for
 //!                      unattended runs, e.g. a game paused because its window has no focus
 //!   --quit-after-frames <n>  end the program (exit code 4) at the n-th flipped frame: an
@@ -81,6 +82,8 @@ unsafe extern "C-unwind" {
     /// native.o (copied_code.c): code the game copied into .data and patched; runs the
     /// hand-written C for it and returns 1 if `addr` is one of the buffers.
     fn rt_copied_code(c: *mut Cpu, addr: u32) -> i32;
+    fn rt_generated_code(c: *mut Cpu, addr: u32) -> i32;
+    fn rt_generated_code_describe(addr: u32, out: *mut u8, size: i32) -> i32;
 }
 
 /// guest.h RT_NESTED_HANDLER: the handler address of Windows' own exception record.
@@ -117,6 +120,8 @@ pub struct State {
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
     /// flipped frame saved as BMP.
     pub save_screens: Option<std::path::PathBuf>,
+    /// --screens-every <n>: save every n-th instead (default 500).
+    pub screens_every: u32,
     /// --quit-after-frames <n>: exit (code 4) at the n-th flipped frame (ddraw.rs, Flip).
     pub quit_after_frames: Option<u32>,
     /// --save-sound <file>: the game's sound, mixed, saved as WAV at the end (miles.rs).
@@ -139,6 +144,8 @@ static mut STATE: Option<State> = None;
 thread_local! {
     /// Copied-code addresses already traced (rt_dispatch_external).
     static COPIED_CODE_TRACED: std::cell::RefCell<std::collections::BTreeSet<u32>> = Default::default();
+    /// Generated-code trace lines already printed (rt_dispatch_external).
+    static GENERATED_CODE_TRACED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
 }
 
 pub fn state() -> &'static mut State {
@@ -165,7 +172,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--save-screens", "--save-sound", "--quit-after", "--quit-after-frames", "--input"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -213,6 +220,7 @@ fn game() {
             trace: flag("--trace"),
             test_picture: flag("--test-picture"),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
+            screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
             quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
             save_sound: value("--save-sound").map(std::path::PathBuf::from),
             stop_at_winmain: flag("--stop-at-winmain"),
@@ -268,6 +276,22 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
     let index = addr.wrapping_sub(loader::IMPORT_BASE) as usize;
     let s = state();
     if addr < loader::IMPORT_BASE || index >= s.names.len() {
+        // Code generated at run time (pixel converters): the C reads its parameters from the bytes.
+        // Traced once per address and kind (a stack buffer may hold different converters).
+        if state().trace {
+            let mut text = [0u8; 400];
+            let n = unsafe { rt_generated_code_describe(addr, text.as_mut_ptr(), text.len() as i32) };
+            if n > 0 {
+                let text = String::from_utf8_lossy(&text[..(n as usize).min(text.len() - 1)]).to_string();
+                let line = format!("call generated code {addr:#x} ({text}; hand-written C; first call, later ones not traced)");
+                if GENERATED_CODE_TRACED.with(|t| t.borrow_mut().insert(line.clone())) {
+                    eprintln!("{line}");
+                }
+            }
+        }
+        if unsafe { rt_generated_code(c, addr) } != 0 {
+            return;
+        }
         fatal(c, addr, "call to an address that is neither game code nor a Windows function");
     }
     let name: &'static str = unsafe { &*(s.names[index].as_str() as *const str) };
@@ -336,5 +360,8 @@ fn fatal(c: &Cpu, addr: u32, what: &str) -> ! {
         "  eax={:08x} ecx={:08x} edx={:08x} ebx={:08x} esp={:08x} ebp={:08x} esi={:08x} edi={:08x}",
         c.eax, c.ecx, c.edx, c.ebx, c.esp, c.ebp, c.esi, c.edi
     );
+    // The top of the stack: for a bad call, the first word is the caller's return address.
+    let words: Vec<String> = (0..8).map(|i| format!("{:08x}", rd32(c.esp.wrapping_add(4 * i)))).collect();
+    eprintln!("  stack: {}", words.join(" "));
     std::process::exit(2);
 }

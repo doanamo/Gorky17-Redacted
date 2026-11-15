@@ -225,6 +225,53 @@ expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: s
 expect "new game: sounds loaded by kind"   "$(grep -oE '^  sound 0x[0-9a-f]+: (MP3|WAV)' $R | awk '{print $NF}' | sort | uniq -c | awk '{print $2" "$1}' | paste -sd, -),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "MP3 6,WAV 7,144.1 s)"
 expect "new game: pictures at 212, 1000"   "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)" "f6edd44d6a93675b,8d79e2581063354a"
 
+echo "== The first battle (Source/Runtime/BattleSave.txt, Battle.txt)"
+# A new game up to a save in slot 1 ("battle"), made where the player first gets control.
+rm -rf "$out/BattleSaves"
+set +e
+"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 --saves "$out/BattleSaves" Game/gorky17.exe > "$out/battle_save.txt" 2>&1
+code=$?
+set -e
+R=$out/battle_save.txt
+expect "battle save: made in slot 1"       "$code $(ls "$out/BattleSaves/SaveGame" | paste -sd, -)" "4 1.bmp,1.sav,1.sav.dat"
+expect "battle save: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
+# Loaded from the menu (which sorts the saves with CompareFileTime and shows the save's picture),
+# then a walk south-west: the game autosaves (battle.sav), loads the battle location behind a
+# JPEG loading picture, converted to the screen's format by code the game generates at run time
+# (generated_code.c), and the battle starts; at frame 1110 Cole Sullivan walks one tile.
+rm -rf "$out/BattleLoad"
+mkdir -p "$out/BattleLoad/SaveGame"
+cp "$out/BattleSaves/SaveGame/"1.* "$out/BattleLoad/SaveGame/"
+set +e
+"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/Battle.txt --quit-after-frames 1400 --saves "$out/BattleLoad" Game/gorky17.exe > "$out/battle.txt" 2>&1
+code=$?
+set -e
+R=$out/battle.txt
+expect "battle: ends at frame 1400, nothing missing" "$code $(grep -c 'not implemented yet: ' $R | tr -d ' ')" "4 0"
+expect "battle: menu sorts saves by time"  "$(grep -c '^call KERNEL32.DLL!CompareFileTime ' $R | tr -d ' ')" 1
+expect "battle: autosave, location, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' $R | paste -sd, -),$(grep -c '^  CreateFileA("C:\\GORKY17\\dat\\01__port_bulldozer\\sprite.dat") -> opened' $R | tr -d ' ')" "316:,344:,1"
+expect "battle: generated converters (save picture, JPEG)" "$(grep '^call generated code ' $R | sed -E 's/^call generated code 0x[0-9a-f]+ \(//; s/; hand-written C.*//' | sort | uniq -c | sed 's/^ *//' | paste -sd'|' -)" \
+    "1 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff0000 >> 16 >> 3) & 0x1f|2 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff0000 >> 16 << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff >> 3) & 0x1f"
+expect "battle: pictures at 1000, 1400"    "$(frames $R | grep -E '^  frame (1000|1400):' | awk '{print $NF}' | paste -sd, -)" "7394e7e6a1808289,cf25a20cc2718501"
+
+echo "== Generated pixel converters against the game's generator (Source/Native/src/generated_code.c)"
+# The generator and its template writers, translated by the recompiler from the original exe.
+T="$out/GeneratedCode"
+mkdir -p "$T"
+Tools/Recompiler/target/release/recompiler translate Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$T/ref.c" \
+    0x43fae0 0x43fd60 0x43fe40 0x43ff40 0x4400b0 0x4400f0 0x4401b0 0x43ffb0 0x43fdf0 > "$T/translate.txt" 2>&1
+CCT="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include"
+$CCT Source/Native/tests/test_generated_code.c Source/Native/src/generated_code.c "$T/ref.c" -o "$T/test"
+set +e; "$T/test" > "$T/test.txt" 2>&1; code=$?; set -e
+expect "generated code: all checks"        "$code $(grep -c '^  ok ' "$T/test.txt" | tr -d ' ') $(grep -c FAIL "$T/test.txt" | tr -d ' ')" "0 6 0"
+expect "generated code: random formats"    "$(grep 'random formats' "$T/test.txt" | sed -E 's/ +/ /g; s/^ //')" "ok random formats: C equals the reference 2000 converters, all pixels equal"
+# A deliberate mistake (the shift directions swapped) must be caught.
+sed 's/eax << ch->shifts\[s\] : eax >> -ch->shifts\[s\]/eax >> ch->shifts[s] : eax << -ch->shifts[s]/' Source/Native/src/generated_code.c > "$T/mutated.c"
+expect "generated code: mutation made"     "$(cmp -s Source/Native/src/generated_code.c "$T/mutated.c" && echo same || echo changed)" changed
+$CCT Source/Native/tests/test_generated_code.c "$T/mutated.c" "$T/ref.c" -o "$T/test_mutated"
+set +e; "$T/test_mutated" > "$T/test_mutated.txt" 2>&1; code=$?; set -e
+expect "generated code: mutation caught"   "$code $(grep -c 'FAIL random formats' "$T/test_mutated.txt" | tr -d ' ')" "1 1"
+
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"
 G="$out/test_memory_guard"
 clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include \

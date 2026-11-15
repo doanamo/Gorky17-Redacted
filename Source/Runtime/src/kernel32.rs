@@ -288,6 +288,12 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             k.unhandled_filter = arg(c, 0);
             stdcall_return(c, 1, previous)
         }
+        // The game's own debug messages: printed, so we see what it reports.
+        "OutputDebugStringA" => {
+            let text = String::from_utf8_lossy(&crate::cpu::read_cstr(arg(c, 0))).trim_end().to_string();
+            eprintln!("gorky17: game says: {text}");
+            stdcall_return(c, 1, 0)
+        }
         "GetLastError" => stdcall_return(c, 0, k.last_error),
         "SetLastError" => {
             k.last_error = arg(c, 0);
