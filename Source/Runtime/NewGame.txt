@@ -1,0 +1,6 @@
+# The new-game run's input (TestRuntime.sh; format: input.rs, parse_script): with
+# --skip-intro-videos the main menu shows from frame 22; "new game" is its first item
+# (y 207, see GoldenRun.txt). The click starts the new game's cutscene (introkon.asf), then the
+# first location loads behind the loading screen's thread (threads.rs) and its dialogue starts.
+100 move 320 207    # onto "new game"
+200 click left      # starts a new game

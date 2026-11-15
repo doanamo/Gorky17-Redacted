@@ -182,7 +182,7 @@ expect "main menu: render states set"      "$(grep '^  render state ' $R | sort 
 # Flip waits for the screen's next refresh (60 a second, clock.rs; DDFLIP_WAIT), as on Windows:
 # the menu draws one frame per refresh, so frame 22 is at refresh 3812 and frame 700 at 4490,
 # with none skipped in between.
-expect "refresh: one per menu frame"       "$(grep -oE '^  frame (22|700): .*refresh [0-9]+$' $R | awk '{print $NF}' | paste -sd, -),$(grep -oE '^  frame [0-9]+: .*refresh [0-9]+$' $R | awk '{print $NF}' | awk 'NR>=22{if(p && $1!=p+1)n++; p=$1} END{print n+0}')" "3812,4490,0"
+expect "refresh: one per menu frame"       "$(grep -oE '^  frame (22|700): .*refresh [0-9]+$' $R | awk '{print $NF}' | paste -sd, -),$(grep -oE '^  frame [0-9]+: .*refresh [0-9]+$' $R | awk '{print $NF}' | awk 'NR>=22{if(p && $1!=p+1)n++; p=$1} END{print n+0}')" "3827,4505,0"
 # The span code the Software Renderer copies and calls (copied_code.c): traced once per address.
 expect "main menu: copied span code used"  "$(grep -c '^call copied code 0x63da20 (hand-written C; first call, later ones not traced)$' $R | tr -d ' ')" 1
 # The golden run's input (GoldenRun.txt; input.rs): onto "options", click (the options menu),
@@ -197,6 +197,28 @@ expect "input: Escape, as the game gets it" "$(grep -E '^  -> window procedure 0
 # the main menu at 700).
 expect "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)" "0a49d09e768c0e0b,c950c7147f65e1c2,963636085d7aa805,2621200172042605,7adcf0c0b2c039df"
 expect "two deterministic runs with the window: same log" "$(cmp -s "$out/deterministic_run_1.txt" "$out/deterministic_run_2.txt" && echo same || echo differ)" same
+# --skip-intro-videos (files.rs, INTRO_VIDEOS): the start-up videos look missing, the game skips
+# them and frame 22 is the main menu's first picture, as after the videos.
+set +e
+"$P" --trace --deterministic --skip-intro-videos --quit-after-frames 30 --saves "$out/Saves" Game/gorky17.exe > "$out/skip_intro_videos.txt" 2>&1
+set -e
+R=$out/skip_intro_videos.txt
+expect "skip intro videos: hidden, none played" "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found \(hidden' $R | grep -oE '[a-z0-9]+\.asf' | paste -sd, -),$(grep -c '^gorky17: video "' $R | tr -d ' ')" "topware.asf,logo.asf,intro.asf,0"
+expect "skip intro videos: frame 22 the menu" "$(frames $R | grep -E '^  frame 22:' | awk '{print $NF}')" "adca9916ffa15ce8"
+# The new-game run (Source/Runtime/NewGame.txt): "new game" clicked at frame 200; the cutscene
+# (introkon.asf) plays, the first location loads behind the loading screen's thread (threads.rs:
+# one thread at a time, turns at Windows calls), and from frame 212 the location shows with its
+# opening dialogue (frame 1000: Thiery Trantigne speaking).
+set +e
+"$P" --trace --deterministic --skip-intro-videos --input Source/Runtime/NewGame.txt --quit-after-frames 1000 --saves "$out/Saves" Game/gorky17.exe > "$out/new_game.txt" 2>&1
+code=$?
+set -e
+R=$out/new_game.txt
+expect "new game: ends at frame 1000"      "$code $(grep -c '^gorky17: quitting after 1000 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
+expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
+expect "new game: cutscene played"         "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s'
+expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: start 0x[0-9a-f]+|ended \([A-Za-z]+)' $R | sed 's/^  //' | paste -sd';' -),$(grep -c '^  thread [0-9] -> thread [0-9] at ' $R | tr -d ' ')" "thread 1 created: start 0x410f50;thread 1 ended (ExitThread,4"
+expect "new game: pictures at 212, 1000"   "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)" "f6edd44d6a93675b,8d79e2581063354a"
 
 echo "== Guest null pointers crash (R0, Source/Native/src/memory_guard.c)"
 G="$out/test_memory_guard"

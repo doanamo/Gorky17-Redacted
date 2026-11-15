@@ -47,7 +47,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/RendererSetup.c" 0x437740 0x4377b0 0x437830 0x4378d0 0x437a20 0x437a60 0x437d80 0x437e40 0x437eb0 0x437680 \
     -postScript Decompile.java "out=$out/Decompiled/VideoStream.c" 0x436940 \
     -postScript Decompile.java "out=$out/Decompiled/Menu.c" 0x405e10 0x416330 0x40a400 0x407e80 0x407f10 0x407f50 0x40c0d0 0x40a690 \
-    -postScript Decompile.java "out=$out/Decompiled/Input.c" 0x404be0 0x404110 0x404c10
+    -postScript Decompile.java "out=$out/Decompiled/Input.c" 0x404be0 0x404110 0x404c10 \
+    -postScript Decompile.java "out=$out/Decompiled/Threads.c" 0x410ef0 0x410f50 0x4110a0 0x40a330
 L=$logs/Reports.out.txt
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -340,11 +341,23 @@ expect "input: keys by scan code"          "$(grep -c 'DAT_0053515f = 1;' "$IN" 
 # The only other input functions: GetAsyncKeyState (one caller) and GetCursorPos (two).
 expect "input: other input functions' callers" "$($P/ImportCallers.py "$out/CallGraph.json" GetAsyncKeyState GetCursorPos | grep -oE '^USER32.DLL![A-Za-z]+: .*' | paste -sd';' -)" "USER32.DLL!GetAsyncKeyState: 0x4205b0 (game);USER32.DLL!GetCursorPos: 0x406e10 (game), 0x493090 (game)"
 
+echo "== Phase 3: the loading screen's thread (CreateThread, ExitThread, Sleep)"
+TH=$out/Decompiled/Threads.c
+# The game's only thread functions, each used by the loading animation alone:
+# start_loading_animation (0x410ef0) starts loading_animation_thread (0x410f50), which draws a
+# picture every 20 ms until stop_loading_animation (0x4110a0) sets its flag; the threads share
+# only flags and Sleep (no locks or waits are imported).
+expect "threads: callers"                  "$($P/ImportCallers.py "$out/CallGraph.json" CreateThread ExitThread Sleep | grep -oE '^KERNEL32.DLL![A-Za-z]+: .*' | paste -sd';' -)" "KERNEL32.DLL!CreateThread: 0x410ef0 (game);KERNEL32.DLL!ExitThread: 0x410f50 (game);KERNEL32.DLL!Sleep: 0x410ef0 (game), 0x410f50 (game), 0x4110a0 (game)"
+expect "threads: start, every 20 ms, exit" "$(grep -c 'CreateThread((LPSECURITY_ATTRIBUTES)0x0,0x10000,FUN_00410f50,(LPVOID)0x0,0,&local_4);' "$TH" | tr -d ' '),$(grep -c 'Sleep(0x14);' "$TH" | tr -d ' '),$(grep -c 'ExitThread(0);' "$TH" | tr -d ' ')" "1,1,1"
+# free_all_textures (0x40a330) calls IDirect3D3::EvictManagedTextures (method 0x2c) and empties
+# the 512 texture slots from 0x54a6cc to 0x54aecc.
+expect "textures: evicted, slots freed"    "$(grep -c '(\*\*(code \*\*)(\*piVar3 + 0x2c))(piVar3);' "$TH" | tr -d ' '),$(grep -c 'while ((int)piVar3 < 0x54aecc);' "$TH" | tr -d ' ')" "1,1"
+
 echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=76 sure=66 guess=10"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=80 sure=70 guess=10"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

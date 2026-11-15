@@ -61,11 +61,19 @@ pub struct Files {
     finds: Vec<Option<(Vec<Entry>, usize)>>,
     /// File mappings: the file handle they map.
     mappings: Vec<Option<u32>>,
+    /// File names (lowercase, without folder) CreateFileA reports as not found: the start-up
+    /// videos with --skip-intro-videos (main.rs), so the game skips them the way it skips the
+    /// ones GOG's version lacks.
+    pub hidden: Vec<&'static str>,
 }
+
+/// The start-up videos (game_init, f_0040fa10), in the order they play; the new game's
+/// cutscene (introkon.asf) is not one of them.
+pub const INTRO_VIDEOS: [&str; 3] = ["topware.asf", "logo.asf", "intro.asf"];
 
 impl Files {
     pub fn new(game: PathBuf, saves: PathBuf) -> Files {
-        Files { folders: vec![saves, game], open: Vec::new(), finds: Vec::new(), mappings: Vec::new() }
+        Files { folders: vec![saves, game], open: Vec::new(), finds: Vec::new(), mappings: Vec::new(), hidden: Vec::new() }
     }
 
     /// The path relative to the install folder, as parts: `C:\GORKY17\dat\x.dat` and
@@ -210,12 +218,16 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             // (name, access, share, security, creation, flags, template)
             let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
             let (write, disposition) = (arg(c, 1) & GENERIC_WRITE != 0, arg(c, 4));
-            let result = f.open(&name, write, disposition).unwrap_or_else(|e| {
+            let file_name = name.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+            let hidden = !write && f.hidden.contains(&file_name.as_str());
+            let opened = if hidden { Err(ERROR_FILE_NOT_FOUND) } else { f.open(&name, write, disposition) };
+            let result = opened.unwrap_or_else(|e| {
                 *last_error = e;
                 INVALID_HANDLE_VALUE
             });
             if crate::state().trace {
                 let what = match (result == INVALID_HANDLE_VALUE, *last_error) {
+                    (true, ERROR_FILE_NOT_FOUND) if hidden => "not found (hidden: --skip-intro-videos)".to_string(),
                     (true, ERROR_FILE_NOT_FOUND) => "not found".to_string(),
                     (true, e) => format!("error {e}"),
                     (false, _) if write => "opened for writing".to_string(),

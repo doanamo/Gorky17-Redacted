@@ -12,7 +12,8 @@
 //! a Windows function without a stand-in stops the program with its name.
 //!
 //! Two threads (window.rs): the main thread runs winit's event loop and the Mac window; the
-//! game runs on the "game" thread, from loading the exe to the end.
+//! game runs on the "game" thread, from loading the exe to the end. Threads the game starts
+//! (CreateThread) get host threads of their own, but run one at a time (threads.rs).
 //!
 //! Usage: gorky17 [--trace] [--stop-at-winmain] [--deterministic] [--saves <folder>] [path/to/gorky17.exe]
 //!   --trace            print every Windows call with its caller and result
@@ -28,6 +29,8 @@
 //!                      exact end for deterministic runs
 //!   --input <file>     scripted mouse and keyboard, by frame (input.rs, parse_script); with
 //!                      --deterministic the only input (the Mac's is ignored)
+//!   --skip-intro-videos  skip the start-up videos (topware, logo, intro): they look missing
+//!                      to the game, which goes straight on to the main menu; for quicker runs
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -55,6 +58,7 @@ mod loader;
 mod miles;
 mod ole32;
 mod registry;
+mod threads;
 mod user32;
 mod virtual_memory;
 mod window;
@@ -206,7 +210,13 @@ fn game() {
             hooks,
             k32: kernel32::Kernel32::new(),
             registry: registry::Registry::new(saves.join("Registry.reg"), files::INSTALL_FOLDER),
-            files: files::Files::new(game, saves),
+            files: {
+                let mut files = files::Files::new(game, saves);
+                if flag("--skip-intro-videos") {
+                    files.hidden = files::INTRO_VIDEOS.to_vec();
+                }
+                files
+            },
             clock: clock::Clock::new(flag("--deterministic")),
             user32: user32::User32::with_script(script),
             ddraw: ddraw::DirectDraw::default(),
@@ -252,12 +262,20 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
     }
     let name: &'static str = unsafe { &*(s.names[index].as_str() as *const str) };
     let from = rd32(c.esp);
+    // Another game thread may run first, if its sleep is over (threads.rs).
+    threads::switch_point();
     // Exceptions: our C may longjmp from here, over this function (nothing here needs cleanup).
     match name {
         "KERNEL32.DLL!RaiseException" => {
             trace_call(name, from, None);
             unsafe { rt_RaiseException(c) };
             return;
+        }
+        // ExitThread jumps back to the thread's start (threads.c), over this function.
+        "KERNEL32.DLL!ExitThread" => {
+            trace_call(name, from, None);
+            threads::call(c, name);
+            unreachable!();
         }
         "KERNEL32.DLL!RtlUnwind" => {
             trace_call(name, from, None);
@@ -266,7 +284,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
+    if !clock::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

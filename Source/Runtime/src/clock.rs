@@ -6,7 +6,7 @@
 //!   missing, which never happens here;
 //! - `GetSystemTimeAsFileTime`: the C runtime's `clock()`;
 //! - `GetLocalTime`: time stamps in a debug log;
-//! - `GetTickCount`; `Sleep`: the loading-screen thread waits 20 ms per frame.
+//! - `GetTickCount`. (`Sleep` is in threads.rs: it lets other threads run.)
 //!
 //! **Real** (the default): the Mac's clock.
 //! **Deterministic** (`--deterministic`): a virtual clock, so two runs see exactly the same
@@ -115,14 +115,26 @@ impl Clock {
         number
     }
 
-    /// Sleep(ms): waits (real) or moves the clock on (deterministic).
+    /// Sleep(ms) of a single thread: waits (real) or moves the clock on (deterministic).
+    /// The game's Sleep goes through threads.rs, which uses `now` and `wait_until`.
+    #[cfg(test)]
     pub fn sleep(&mut self, ms: u32) {
+        let t = self.now() + Duration::from_millis(ms as u64);
+        self.wait_until(t);
+    }
+
+    /// Time since the start, without moving the virtual clock (threads.rs).
+    pub fn now(&self) -> Duration {
+        if self.deterministic { self.now } else { self.started.elapsed() }
+    }
+
+    /// Waits until time `t` since the start: really, or by moving the virtual clock there
+    /// (threads.rs: a sleeping thread's wake-up).
+    pub fn wait_until(&mut self, t: Duration) {
         if self.deterministic {
-            self.now += Duration::from_millis(ms as u64);
-        } else if ms == 0 {
-            std::thread::yield_now();
-        } else {
-            std::thread::sleep(Duration::from_millis(ms as u64));
+            self.now = self.now.max(t);
+        } else if let Some(left) = t.checked_sub(self.started.elapsed()) {
+            std::thread::sleep(left);
         }
     }
 }
@@ -130,7 +142,8 @@ impl Clock {
 /// The first refresh after `t` (one exactly at `t` has passed): its number and time.
 fn next_refresh(t: Duration) -> (u64, Duration) {
     let number = (t.as_nanos() * REFRESH_HZ as u128 / 1_000_000_000) as u64 + 1;
-    (number, Duration::from_nanos((number as u128 * 1_000_000_000 / REFRESH_HZ as u128) as u64))
+    // Rounded up to whole nanoseconds, so that from a refresh's own time the next one is next.
+    (number, Duration::from_nanos((number as u128 * 1_000_000_000).div_ceil(REFRESH_HZ as u128) as u64))
 }
 
 /// The Mac's offset from UTC in seconds at time `t` (seconds since 1970), from the C library.
@@ -221,10 +234,6 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             }
             stdcall_return(c, 1, 0)
         }
-        "KERNEL32.DLL!Sleep" => {
-            clock.sleep(arg(c, 0));
-            stdcall_return(c, 1, 0)
-        }
         _ => return false,
     }
     true
@@ -241,10 +250,10 @@ mod tests {
 
     #[test]
     fn refreshes() {
-        // 60 a second, on multiples of 1/60 s: from 0 the next is 16.666 ms, from 20 ms the
-        // second, from exactly the second one the third.
-        assert_eq!(next_refresh(Duration::ZERO), (1, Duration::from_nanos(16_666_666)));
-        assert_eq!(next_refresh(Duration::from_millis(20)), (2, Duration::from_nanos(33_333_333)));
+        // 60 a second, on multiples of 1/60 s (rounded up to the nanosecond): from 0 the next is
+        // 16.667 ms, from 20 ms the second, from exactly the second one the third.
+        assert_eq!(next_refresh(Duration::ZERO), (1, Duration::from_nanos(16_666_667)));
+        assert_eq!(next_refresh(Duration::from_millis(20)), (2, Duration::from_nanos(33_333_334)));
         assert_eq!(next_refresh(Duration::from_nanos(33_333_334)), (3, Duration::from_millis(50)));
         assert_eq!(next_refresh(Duration::from_secs(1)).0, 61);
         // Deterministic: Flip moves the virtual clock to the refresh.
@@ -253,6 +262,8 @@ mod tests {
         assert_eq!(c.wait_for_refresh(), 1);
         assert_eq!(c.counter(), 16_666); // microseconds
         assert_eq!(c.wait_for_refresh(), 2);
+        // With no time passing between flips, each still gets its own refresh.
+        assert_eq!(c.wait_for_refresh(), 3);
     }
 
     #[test]

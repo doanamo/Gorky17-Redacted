@@ -49,12 +49,16 @@
 0x00408ab0  pop_blend_mode               sure   restores the blend mode saved by push_blend_mode
 0x00408ad0  set_blend_mode               sure   sets one of six blend modes (0-5): texture blend and source/destination blend states, or the Software Renderer's own
 0x0040a250  set_texture                  sure   makes a texture current by its number (SetTexture, or the Software Renderer's own); -1 for none
+0x0040a330  free_all_textures            sure   frees the 512 texture slots (0x54a6cc) and their surfaces; first IDirect3D3::EvictManagedTextures
 0x0040a400  set_texture_wrap             sure   texture addressing: 0 clamp, 1 wrap (TEXTUREADDRESSU/V); remembers it (0x51c9a4); unguarded, also for the Software Renderer
 0x0040a460  get_texture_wrap             sure   returns the texture addressing set_texture_wrap remembered
 0x0040a470  set_specular                 sure   specular highlights on or off (SPECULARENABLE): on only if asked, blend mode not 2 and allowed (0x51c9b0); unguarded
 0x0040a690  is_software_renderer         sure   whether the Software Renderer draws (flag 0x54b150)
 0x0040c0d0  draw_sprite                  sure   draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
+0x00410ef0  start_loading_animation      sure   stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack)
+0x00410f50  loading_animation_thread     sure   the loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped
+0x004110a0  stop_loading_animation       sure   tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has
 0x00413380  play_intro_video             guess  plays introkon.asf
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)

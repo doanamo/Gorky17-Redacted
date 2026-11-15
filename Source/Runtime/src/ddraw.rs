@@ -815,6 +815,11 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             wr32(out, obj);
             stdcall_return(c, 5, DD_OK);
         }
+        "EvictManagedTextures" if interface == "IDirect3D3" => {
+            // (this): free_all_textures (f_0040a330) calls it before a level loads. Our software
+            // device keeps no managed textures, so there is nothing to evict.
+            stdcall_return(c, 1, DD_OK);
+        }
         "CreateViewport" if interface == "IDirect3D3" => {
             // (this, out, outer unknown).
             let out = arg(c, 1);
@@ -1001,8 +1006,8 @@ mod tests {
             ["SetCooperativeLevel", "SetDisplayMode", "CreateSurface", "CreateClipper"]
         );
         assert_eq!(
-            [slot(Interface::Direct3D3, 0x1c), slot(Interface::Direct3D3, 0x18), slot(Interface::Direct3D3, 0x20), slot(Interface::Direct3D3, 0x28)],
-            ["FindDevice", "CreateViewport", "CreateDevice", "EnumZBufferFormats"]
+            [slot(Interface::Direct3D3, 0x1c), slot(Interface::Direct3D3, 0x18), slot(Interface::Direct3D3, 0x20), slot(Interface::Direct3D3, 0x28), slot(Interface::Direct3D3, 0x2c)],
+            ["FindDevice", "CreateViewport", "CreateDevice", "EnumZBufferFormats", "EvictManagedTextures"]
         );
         assert_eq!(
             [slot(Interface::Surface4, 0xc), slot(Interface::Surface4, 0x30), slot(Interface::Surface4, 0x70), slot(Interface::Surface4, 0x64), slot(Interface::Surface4, 0x2c)],
