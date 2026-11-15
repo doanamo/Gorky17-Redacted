@@ -47,7 +47,7 @@ Study: `Tools/Analysis/Scripts/ThreadStudy.py` (raw bytes and the call graph), l
 - **Waiter** `f_004110a0`: disables drawing, requests the stop, then `Sleep(0)` until busy is clear and the thread is gone.
 - **Pausing the animation:** the loading functions clear "drawing enabled", call `f_0041cc00` (12 call sites in 2 functions) to make sure no frame is half drawn, do their work, and set it again.
 
-**A hang in the original game.** `f_0041cc00` reads the busy byte **once**. If it is set, it jumps to itself forever (`0x41cc09: jmp 0x41cc09`): the compiler turned `while (busy) {}` on a plain variable into an endless loop. On Windows the game freezes whenever the main thread gets there while the thread is in the middle of a frame (a short window, so it was rare). This is exactly the risk of two real threads sharing plain variables (PROJECT.md, open question on threads).
+**A hang in the original game.** `f_0041cc00` reads the busy byte **once**. If it is set, it jumps to itself forever (`0x41cc09: jmp 0x41cc09`): the compiler turned `while (busy) {}` on a plain variable into an endless loop. On Windows the game freezes whenever the main thread gets there while the thread is in the middle of a frame (a short window, so it was rare). This is exactly the risk of two real threads sharing plain variables (HISTORY.md, answered open question on threads).
 
 **Decision (2026-11-14, user):** the thread runs like on Windows, as a real second thread, and is reconsidered in the Phase 5 rewrite. It is the loading screen shown between scene changes and before combat. What the runtime needs for it: a `Cpu`, a data block (`fs:[0]`) and a 64 KB guest stack per thread (the exception C already keeps its resume points and handler chain per `Cpu`); a lock around the Rust runtime's state (`static mut STATE` is single-thread today); the window and screen updated only from the main thread. Built when the game first calls `CreateThread`.
 
@@ -197,7 +197,7 @@ GOG's installer (`Game/goggame-1207658744.script`) creates both keys and sets `s
 ### Miles Sound System, until R4 (2026-11-14)
 **What the game does** (Ghidra's `Decompiled/Sound.c`, `Video.c`, `VideoPlay.c`; 6 checks in `RunReports.sh`): it uses Miles' "quick" API only, 8 functions from 18 game functions. `f_0040fa10` starts it with `AIL_quick_startup(1, 0, 44100, 16, 2)` (digital sound, no MIDI, 44.1 kHz, 16 bits, stereo) and keeps the result in the sound flag 0x54c47c; the video player `f_0045d620` shuts Miles down before a video and starts it again afterwards, the same way. Sounds are loaded (`AIL_quick_load_mem`, the only source of sound handles) by `f_0040eed0`, `f_0040f180` and `f_00450340`, and all three check the flag first; every other Miles call takes a handle and is skipped when it's 0.
 
-**Decided: no sound until R4** (PROJECT.md, decision log). `Source/Runtime/src/miles.rs` makes `AIL_quick_startup` fail and prints `gorky17: sound: Miles Sound System not available yet (R4): the game runs silently`. The game then logs "Miles initialization failure", clears the flag and loads nothing. The other 7 functions have no stand-in on purpose: a call to one would stop the run with its name. R4's plan is in PROJECT.md (checklist).
+**Decided: no sound until R4** (DECISIONS.md). `Source/Runtime/src/miles.rs` makes `AIL_quick_startup` fail and prints `gorky17: sound: Miles Sound System not available yet (R4): the game runs silently`. The game then logs "Miles initialization failure", clears the flag and loads nothing. The other 7 functions have no stand-in on purpose: a call to one would stop the run with its name. R4's plan is in PROJECT.md (checklist).
 
 **Checks** (`TestRuntime.sh`, 35 checks): the run prints the line above, calls no Miles function but `AIL_quick_startup`, reads the rest of its options from the registry (`gamma`, `shadow`, `dialog`, `sound`, `mvolume`, `cvolume`, `vvolume`, `mp3`: none there yet, so the defaults) and stops at **`OLE32.DLL!CoInitialize`**, COM's start-up, which DirectShow (the game's videos) needs.
 
@@ -239,7 +239,7 @@ After the setup, `apply_device` (`f_00406e10`) clears and shows the screen three
 - 7 functions named (`FunctionNames.txt`: 46).
 
 ### The frames in the Mac window, through Metal (2026-11-14)
-`display.rs` shows each flipped frame in the window (decided: Metal from the start, PROJECT.md decision log).
+`display.rs` shows each flipped frame in the window (decided: Metal from the start, DECISIONS.md).
 - **Path of a frame:** `Flip` (ddraw.rs) copies the front buffer (640×480 RGB 565) and asks the main thread to show it (`Request::Present`, at most one queued; frames in between are skipped). The main thread uploads it into a Metal texture of the same format (**`B5G6R5Unorm`**: the GPU reads the game's pixels as they are, no conversion on the CPU) and draws one window-covering triangle that samples it into the window's **`CAMetalLayer`** (set as the NSView's layer). Sampling is "nearest": on a Retina screen each game pixel is a sharp 2×2 block. The drawable follows the window's pixel size.
 - **The shader** is compiled from source when the window opens (macOS's Metal compiler), so building needs no Xcode tools.
 - **Crates:** `objc2` 0.5, `objc2-foundation`, `objc2-metal`, `objc2-quartz-core` 0.2, `raw-window-handle` 0.6: the versions winit 0.30 already uses, all in Cargo's cache (built offline, nothing downloaded).
@@ -371,7 +371,7 @@ The main menu plays a video in the background (user), so the videos can't be ski
 - **15 files** in `Game/avi/`. **14: MS-MPEG-4 v3 video (`MP43`) with WMA v1 sound; 1 (`incubus.asf`): MS-MPEG-4 v1 video (`MPG4`) with MP3 sound.** All sound is 44.1 kHz stereo.
 - Frame sizes: **640×180 (13)**, 640×320 (`topware.asf`), 480×256 (`logo.asf`). Lengths from 6.7 s (`logo.asf`) to 114 s (`introkon.asf`).
 - **One player:** `f_00436ae0`, called only from `f_0045d620` (which picks the file and stops Miles around the video), which is called from the start-up sequence (`f_0040fa10`: `logo1`, `monolith`, `topware`, `logo`, `presents`, `intro`), `f_00413380` (`introkon`) and two places with names from data (`f_004763f0`, `f_004c2120`). The player runs its own loop until the video's end or a key, and copies each frame out of a DirectDraw surface that DirectShow's multimedia stream fills.
-- macOS can't decode these codecs (AVFoundation has no ASF or WMV). FFmpeg's libraries decode them (decided, PROJECT.md; built as below).
+- macOS can't decode these codecs (AVFoundation has no ASF or WMV). FFmpeg's libraries decode them (decided, DECISIONS.md; built as below).
 
 The Mac window stays a window for now (user): the game's full-screen request happens inside it.
 
@@ -388,7 +388,7 @@ The Mac window stays a window for now (user): the game's full-screen request hap
 - Linked into the runtime: next section.
 
 ### FFmpeg in the runtime: generated bindings and the version check (2026-11-14)
-The runtime calls FFmpeg from its own Rust code (decided, PROJECT.md), through declarations bindgen generates. The generator is a tool of ours, so building the game needs neither bindgen nor libclang.
+The runtime calls FFmpeg from its own Rust code (decided, DECISIONS.md), through declarations bindgen generates. The generator is a tool of ours, so building the game needs neither bindgen nor libclang.
 - **`Tools/Bindings`** (Rust, its only dependency `bindgen` =0.73.2 with the `runtime` feature, which loads the command line tools' libclang when the tool runs; built offline from crates already in Cargo's cache). `bindings ffmpeg [BuildDir [Output]]` reads `Build/FFmpeg/include` and writes **`Source/Runtime/src/ffmpeg_bindings.rs`** (committed). Its lists: 38 functions (versions and license, logging, opening an ASF file and reading packets, decoding, libswscale, libswresample), 12 types, the version constants and a few flags; 19 types bindgen hides behind opaque blobs because the runtime only passes pointers to them (they also had to be allowlisted: marking a type opaque doesn't make bindgen write it). No comments are copied from FFmpeg's headers. Enums become newtypes with constants, so an unlisted value can't be undefined behaviour. The file states the FFmpeg version it was made from (`FFMPEG_VERSION`). Run again only when FFmpeg's version changes; other binding sets can be added to the same tool.
 - **Size:** 2,944 lines, with 34 compile-time layout checks (bindgen's: size, alignment and field offsets as bindgen computed them from the headers).
 - **Linking** (`build.rs`): the five libraries, dynamically, from `<Build>/FFmpeg/lib`; the program looks for them in `@executable_path/FFmpeg/lib` (for `Build/gorky17`) and in that folder's full path (for the unit tests run from Cargo's target folder). The release will carry them in the app bundle (Phase 6).

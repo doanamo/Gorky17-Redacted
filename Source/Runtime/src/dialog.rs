@@ -6,7 +6,7 @@
 //! a list box of graphics devices (control 1000), a "Disable hardware zoom" check box (0x3e9),
 //! OK and Cancel. Cancel ends the game.
 //!
-//! **Decided** (PROJECT.md, decision log 2026-11-14): `DialogBoxParamA` sends the procedure
+//! **Decided** (DECISIONS.md 2026-11-14): `DialogBoxParamA` sends the procedure
 //! `WM_INITDIALOG` (it fills the list box and preselects), selects the item named CHOICE, and
 //! presses OK (`WM_COMMAND` with IDOK), exactly what a player clicking would cause. The game's
 //! own code then reads the selection and saves it in the registry (`rmode`). The same happens

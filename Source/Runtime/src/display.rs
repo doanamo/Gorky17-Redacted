@@ -1,4 +1,4 @@
-//! Shows the game's frames in the Mac window through Metal (PROJECT.md, decision log 2026-11-14:
+//! Shows the game's frames in the Mac window through Metal (DECISIONS.md 2026-11-14:
 //! Metal from the start, so the software picture and the later Direct3D path share this code).
 //!
 //! **How a frame gets on screen.** When the game flips (ddraw.rs, `Flip`), the game thread copies

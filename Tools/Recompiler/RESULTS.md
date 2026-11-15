@@ -1,6 +1,6 @@
 # Recompiler results (Phase 2)
 
-What each milestone built, found and tested. The plan, decisions and status are in `PROJECT.md`; the design is in `Design.md`. Moved out of `PROJECT.md` on 2026-11-14. The numbers here are checked by `TestRecompiler.sh`, `Source/Native/TestCopiedCode.sh` and `Source/Runtime/TestRuntime.sh`.
+What each milestone built, found and tested. The plan and status are in `PROJECT.md`, decisions in `DECISIONS.md`; the design is in `Design.md`. Moved out of `PROJECT.md` on 2026-11-14. The numbers here are checked by `TestRecompiler.sh`, `Source/Native/TestCopiedCode.sh` and `Source/Runtime/TestRuntime.sh`.
 
 ## M1 results (2026-11-14)
 - **Recompiler** (`Tools/Recompiler/src/main.rs`, Rust): `recompiler <exe> <Functions.json> <Out.c> <address>...` decodes each function's ranges with iced-x86 and writes one C function per x86 function, with each original instruction as a comment. Supported so far: `mov` with 32-bit registers, memory (`[base + index*scale + disp]`) and constants; `ret` and `ret n`. Anything else stops with e.g. `0x40efa0 \`fld …\`: unsupported instruction fld`.

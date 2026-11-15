@@ -8,7 +8,7 @@
  * parameters, from the copy in guest memory: `M32(copy + 0x09)` where the original has a
  * constant there.
  *
- * Study: `analyzer code-copies` (Tools/Analysis/Analyzer/src/code_copies.rs, PROJECT.md open
+ * Study: `analyzer code-copies` (Tools/Analysis/Analyzer/src/code_copies.rs, HISTORY.md, answered open
  * question "Code copied into .data"). The table below lists, per routine, where the original
  * is, where the game copies it, its size and the patch spots the study found. The
  * runtime calls rt_copied_code for every call to an address that isn't a recompiled function:
