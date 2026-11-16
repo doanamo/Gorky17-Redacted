@@ -125,6 +125,15 @@ impl User32 {
                     let m = self.input.mouse_move(x, y);
                     self.post_input(hwnd, m);
                 }
+                // Any key or mouse button pressed during a video skips it: it becomes the
+                // Escape the game's video player already understands.
+                Event::MouseButton(_, true) | Event::Key { pressed: true, .. } if crate::state().amstream.playing_since().is_some() => {
+                    for pressed in [true, false] {
+                        if let Some(m) = self.input.key(winit::keyboard::KeyCode::Escape, pressed, crate::input::script_char(winit::keyboard::KeyCode::Escape)) {
+                            self.post_input(hwnd, m);
+                        }
+                    }
+                }
                 Event::MouseButton(button, pressed) => {
                     let m = self.input.mouse_button(button, pressed, crate::state().clock.ticks());
                     self.post_input(hwnd, m);
