@@ -74,6 +74,7 @@ mod files;
 mod free_ranges;
 mod heap;
 mod item_list;
+mod item_tooltip;
 mod input;
 mod keys;
 mod kernel32;
@@ -397,6 +398,8 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x004b_0f90 => item_list::update(c),
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),
+        0x0045_c6b0 => item_tooltip::show(c),
+        0x0045_bef0 => item_tooltip::draw(c),
         0x0048_1ce0 => party::refresh(c),
         _ => false,
     };
