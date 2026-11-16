@@ -119,6 +119,13 @@ impl User32 {
         wr32(QUIT_FLAG, 1);
     }
 
+    /// The mouse now (picture pixels): the newest position given to the game's queue, the
+    /// window's waiting events taken in first (ui_mouse.rs).
+    pub fn mouse_now(&mut self) -> (u32, u32) {
+        self.collect_events();
+        self.input.mouse
+    }
+
     /// Moves the window's events (main thread) into the message queue.
     fn collect_events(&mut self) {
         let Some(hwnd) = self.main_window() else { return };

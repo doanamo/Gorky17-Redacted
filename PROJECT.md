@@ -101,28 +101,29 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Files: `Game/` read-only; reads look in `Saves/` first; writes copy on write into `Saves/`; originals never deleted (2026-11-14). Registry in `Saves/Registry.reg` (REGEDIT4), seeded with the installer's values (2026-11-14).
 - Reports Windows 98; the Windows layer is a stepping stone, replaced by Mac-native code in Phase 5 (2026-11-14).
 - Window: winit owns the main thread, the game runs on its own thread; window events queue for `PeekMessageA` (2026-11-14). Any window size locked to 4:3 (no bars; lifted in full screen), picture 640×480 sharp bilinear (2026-11-15/16); width and position are remembered in `Saves/Registry.reg`, key `…\G17\Mac` (2026-11-16).
-- Picture: the game's Software Renderer first, shown through Metal (B5G6R5 texture); Direct3D 6 on Metal is Phase 4b (2026-11-14).
+- Picture: **the game's Direct3D path on Metal is the default** (`--metal`, 2026-11-16); `--software` gives the game's own Software Renderer (the tests' pictures), shown through Metal as a B5G6R5 texture (2026-11-14).
+- The UI is drawn at the mouse as it is now, the game's ticks stay at 30 a second (`ui_mouse.rs`, `--tick-mouse` for the original) (2026-11-16).
+- Phase 4b in layers: the game's 640×480 drawing is the base, Direct3D draws on Metal at the window's size (4x MSAA, `--msaa`); Lock reads back, Unlock paints the changes in; perspective-correct (switchable); 2D upscaled by MetalFX (`--filter sharp|smooth`) (2026-11-16). Later: the background as a GPU plane (2026-11-16).
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
 - The loading spinner stays for at least 2 full turns (0.8 s) even when loading is done: hooks on `start_/stop_loading_animation`, `loading.rs` (2026-11-16).
 - Runtime tests: a smoke test by default, groups by feature, `all` side by side; the full run only at the end of a larger change or when asked; no run plays the intros, the new game's cutscene ends after 3 s (`--skip-videos-after`) (2026-11-16).
 - Deterministic clock (1 ms per reading); `Flip` waits for 60 Hz refreshes (2026-11-14/15).
 - Game threads run one at a time, switching at `Sleep` or after a 20 ms slice (2026-11-15).
 - Sound: Miles' quick API on our own mixer through `cpal` 0.18 (2026-11-15). Video: FFmpeg's libraries, unmodified, dynamic, minimal LGPL-only build; its source never enters the repo; called from our own Rust (2026-11-14).
-- The driver dialog is answered automatically ("Software Renderer") (2026-11-14).
+- The driver dialog is answered automatically: "Direct3D HAL", or "Software Renderer" with `--software` (2026-11-14/16).
 - The Mac's own cursor shows the game's cursor frames (`cursor.rs`); `--software-cursor` keeps the game's (2026-11-15).
 - A left click on the battle panel while choosing a target (attack aim, items, steps: seven modes) cancels the mode and works as a plain click, except on a hero portrait in the unit modes: replacement hooks on their updates (`aim.rs`) (2026-11-16).
-- The battle panel marks hero portraits as the inventory screen does: bars (inventory.spr frame 3, loaded by us on first use) when hero+0x24610 is set, plus grey when the points are below the limit. Hooks on `draw_portrait` (`f_0047d6e0`, state 2 to 3) and `draw_sprite_frame` (`f_0041b920`) in `portrait.rs` (2026-11-16).
-- The item list panel (second button of the battle bar) shows its items in a grid, instead of four rows and a scroll bar: up to 4 entries the original's four rows, more five rows and a column per five entries, up to 6 columns (30 items); sorting unchanged, read column by column; the background is the game's frame 0 extended with mirrored tiles, no seams: replacement hooks on its update and draw (`item_list.rs`) (2026-11-16).
-- Item tooltips show what the item does: a weapon "Pistol 15 DMG Lv.1" (damage red, level last) with a second row of the game's L/M/H shield icons and percentages (the numbers of the inventory's item box), a healing item "Name +30 HP" (cyan): replacement hooks on `item_tooltip_set` and `tooltip_draw` (`item_tooltip.rs`) (2026-11-16).
-- A hero who leaves the party (flag at hero+0x24a40 goes 0 to 1 via `HERO_EnableEnumerate`/`SETHERO`) passes the items they own to the leader (lowest id in the party, Sullivan) by re-pointing item+0x354 (owner name); items in the hero's own special list (`hero_has_special_item` `f_00481f50`, e.g. Medusa's weapons) stay. Hook on `party_refresh` (`f_00481ce0`) in `party.rs` (2026-11-16; repro with the user's save: `Source/Runtime/ReproParty.sh`, Bt leaves, 11 items to Sullivan).
-- The main menu has a "continue" button first when a numbered save exists (not in a running game's Escape menu): loads the newest `SaveGame\1-30.sav` by time (`continue_game.rs`, hook `build_main_menu` `f_004134e0`; 2026-11-16; repro `Source/Runtime/ReproContinue.sh`). With a save, "load" sits at y 296 in the repro scripts.
-- Quick save: slot 31 (`SaveGame\31.sav`), first in the load and save menus, "continue" counts it; F5/Cmd+S saves, F9/Cmd+L loads, in the game screen only (saving where the Escape menu offers save); a top-left toast in the menu font, additive, fading. Calls the slot widget's own save and the load slot's click (`quick_save.rs`, hooks `debug_keys_update` `f_004201d0` and `tooltip_draw`; 2026-11-16; repro `Source/Runtime/ReproQuickSave.sh`). Slot 1 is now one row lower in the lists (y 299).
+- Battle panel portraits marked as in the inventory (bars, grey below the point limit): hooks `draw_portrait` (`f_0047d6e0`) and `draw_sprite_frame` (`f_0041b920`), `portrait.rs` (2026-11-16).
+- The battle bar's item list in a grid (5 rows, up to 6 columns, 30 items; up to 4 entries as the original), seamless mirrored background: hooks on its update and draw, `item_list.rs` (2026-11-16).
+- Item tooltips show damage (red), level, the L/M/H shield row, or "+30 HP": hooks `item_tooltip_set`, `tooltip_draw`, `item_tooltip.rs` (2026-11-16).
+- A hero leaving the party gives their items to the leader, except their own special items (`hero_has_special_item` `f_00481f50`): hook `party_refresh` (`f_00481ce0`), `party.rs`; repro `ReproParty.sh` (2026-11-16).
+- Main menu "continue" (first, when a numbered save exists): loads the newest save; hook `build_main_menu` (`f_004134e0`), `continue_game.rs`; repro `ReproContinue.sh`; "load" at y 296 in repro scripts (2026-11-16).
+- Quick save slot 31 (first in the lists; "continue" counts it): F5/Cmd+S, F9/Cmd+L in the game screen, a fading toast; hooks `debug_keys_update` (`f_004201d0`), `tooltip_draw`, `quick_save.rs`; repro `ReproQuickSave.sh`; slot 1 at y 299 (2026-11-16).
 - The window holds the cursor while active and the game is played, free in the main and Escape menus (`trap.rs`, screen 0x53d0c8 = 3); `--free-cursor` (2026-11-15).
 
 ## Open questions
 
 Answered ones are in `HISTORY.md`.
-- [ ] Which DirectDraw/Direct3D methods does the Direct3D path use? The Software Renderer's are logged (R2); the rest comes with Phase 4b's logging.
 - [ ] What does `renderapi\3df.cpp` do (3dfx/Glide leftovers?), and what does `f_0040d810`'s other branch (`f_0043e100`, no Direct3D call) draw with? Phase 4b.
 - [ ] Does the Software Renderer path make other Direct3D calls while drawing (besides setup)?
 - [ ] Formats of `sprite.dat`, `other.dat`, `r*.dat`, `adjust.kdt`.
@@ -160,9 +161,8 @@ Bugs in `gorky17.exe` itself. **The port keeps the original behaviour** (or stop
 - [ ] Mac app bundle (the setup flow itself is Phase 6)
 
 ### Phase 4b — Direct3D 6 on Metal (after the game is playable)
-- [ ] Log what the Direct3D path calls: a Direct3D device with drawing stand-ins that only record
-- [ ] Implement that subset (`IDirect3D3`, device, textures, Z-buffer, drawing) on Metal; surfaces become textures
-- [ ] Compare with the Software Renderer's picture for the same scripted run
+- [x] Census, layers decision, `direct3d.rs`, comparison, Metal the default (2026-11-16; details in `HISTORY.md`)
+- [ ] The background and scenery as a GPU plane (smooth panning and scrolling; the software picture jitters by whole pixels); it must carry the per-pixel depth picture, which hides characters behind scenery
 - [ ] Answer the open questions on `f_0040d810`/`f_0043e100` and `renderapi\3df.cpp`
 
 ### Phase 5 — Re-implement in Rust (after the game works)
@@ -193,6 +193,7 @@ Kept possible, not planned: keep one 32-bit guest address space, platform code b
 ## Current status
 *Updated 2026-11-16.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–3. `Build/gorky17` is a native Mac program that **plays the game** (8,439 functions): videos with sound, menu, new game, dialogue, saving and loading, battles; the game's own Software Renderer in a resizable window or full screen, mouse, keyboard, sound.
-- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 179, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 98 + the new `aim` group's 4 and `items` group's 4 (all, not rerun), `BuildFFmpeg.sh` 12.
-- **Phase 4 so far:** any window size and full screen; skipping videos with any key or mouse click (made into Escape, user32.rs) and `--background` runs (used by tests and repros); replacement hooks (`hooks.txt`) and the Mac's own cursor showing the game's cursor frames; the cursor held inside the window during play; the loading spinner held for two full turns (0.8 s); a click on the battle panel cancels a target mode; the item list in columns. Not yet looked at by the user: full screen, real keys during videos, the Mac cursor, the cursor hold, the target-mode cancel (only the attack aim has a test; the six other modes are hooked the same way but never run).
-- **Next:** the user's other fixes (`TODO.md`).
+- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 182, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
+- **Phase 4 so far:** window sizes and full screen, video skipping, `--background`, replacement hooks, the Mac cursor and cursor hold, the loading spinner, the user's fixes (`TODO.md`). Not yet looked at by the user: full screen, keys during videos, the Mac cursor, the cursor hold, the six untested target-mode cancels.
+- **Phase 4b (2026-11-16):** the census, then Direct3D on Metal (`direct3d.rs`, the default since the same day; `--software` for the old picture): battle and menu drawn by the GPU at the window's size, 4x multisampling. The inventory's smear fixed; the UI follows the mouse every frame (the game's 30 ticks a second stay); characters no longer show in front of scenery at odd window sizes (the Z-buffer calibration answered exactly, `depth_calibration.rs`). `TestRuntime.sh all` 112 ok (new `direct3d` group).
+- **Next:** the user tries Metal on screen; smooth scrolling (a display camera, proposed: `Source/Runtime/RESULTS.md`, the camera); then the background as a GPU plane.

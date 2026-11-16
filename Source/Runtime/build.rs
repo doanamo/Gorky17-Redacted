@@ -33,6 +33,9 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/FFmpeg/lib");
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}", ffmpeg.display());
     println!("cargo:rerun-if-changed={}", ffmpeg.display());
+    // Apple's MetalFX (part of macOS): the spatial upscaler of `--filter metalfx` (direct3d.rs),
+    // called through the Objective-C runtime, so no binding crate.
+    println!("cargo:rustc-link-lib=framework=MetalFX");
     println!("cargo:rerun-if-env-changed=GORKY_OBJECTS");
     println!("cargo:rerun-if-changed=../Native/hooks.txt");
 }

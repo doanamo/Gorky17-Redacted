@@ -67,11 +67,13 @@ mod cpu;
 mod cursor;
 mod ddraw;
 mod dialog;
+mod direct3d;
 mod display;
 mod ffmpeg;
 #[allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, clippy::all)]
 mod ffmpeg_bindings;
 mod files;
+mod studies;
 mod free_ranges;
 mod heap;
 mod item_list;
@@ -89,6 +91,8 @@ mod quick_save;
 mod registry;
 mod threads;
 mod trap;
+mod depth_calibration;
+mod ui_mouse;
 mod user32;
 mod virtual_memory;
 mod window;
@@ -141,6 +145,27 @@ pub struct State {
     pub trace: bool,
     /// --test-picture: show display.rs's test picture when the window opens.
     pub test_picture: bool,
+    /// The game draws through Direct3D, on Metal (direct3d.rs): the default (`--metal`, accepted
+    /// for clarity). `--software`: the dialog picks the game's own Software Renderer instead.
+    pub direct3d: bool,
+    /// --affine-textures: Direct3D's textures interpolated straight, as the original asked
+    /// (direct3d.rs); by default perspective-correct.
+    pub affine_textures: bool,
+    /// --tick-mouse: the UI drawn at the mouse position of the last tick, as the original
+    /// (ui_mouse.rs; by default at the mouse as it is now).
+    pub tick_mouse: bool,
+    /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
+    /// (fractions allowed), instead of the window's (direct3d.rs).
+    pub direct3d_scale: Option<f32>,
+    /// --msaa <1|2|4|8>: multisampling of Direct3D's drawing (default 4; 1 = off).
+    pub msaa: u32,
+    /// --filter metalfx|sharp|smooth: how the game's own 2D picture is scaled on the Direct3D
+    /// path (direct3d.rs); default MetalFX (sharp bilinear where MetalFX can't).
+    pub filter: direct3d::Filter,
+    /// --find-pixels X,Y,LENGTH@FRAME: a study (studies.rs).
+    pub find_pixels: Option<(u32, u32, u32, u32)>,
+    /// --save-globals FIRST-LAST:FOLDER: a study (studies.rs).
+    pub save_globals: Option<(u32, u32, std::path::PathBuf)>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
     /// flipped frame saved as BMP.
     pub save_screens: Option<std::path::PathBuf>,
@@ -209,7 +234,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -254,11 +279,26 @@ fn game() {
     cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
     let entry = image.entry;
+    if flag("--metal") && flag("--software") {
+        eprintln!("gorky17: warning: --metal and --software both given: the Software Renderer draws");
+    }
     unsafe {
         STATE = Some(State {
             names: image.imports,
             trace: flag("--trace"),
             test_picture: flag("--test-picture"),
+            direct3d: !flag("--software"),
+            affine_textures: flag("--affine-textures"),
+            tick_mouse: flag("--tick-mouse"),
+            direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
+            msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
+            filter: match value("--filter").as_deref() {
+                Some("smooth") => direct3d::Filter::Smooth,
+                Some("sharp") => direct3d::Filter::Sharp,
+                _ => direct3d::Filter::MetalFx,
+            },
+            find_pixels: value("--find-pixels").and_then(|v| studies::parse(&v)),
+            save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
             quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
@@ -408,6 +448,8 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0048_1ce0 => party::refresh(c),
         0x0041_34e0 => continue_game::build_menu(c),
         0x0042_01d0 => quick_save::frame(c),
+        0x0040_5e10 => ui_mouse::draw_screen(c),
+        0x0040_bba0 => depth_calibration::measure(c),
         _ => false,
     };
     done as i32

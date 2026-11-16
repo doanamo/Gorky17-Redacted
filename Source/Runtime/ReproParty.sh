@@ -11,7 +11,7 @@ rm -rf Build/Repro/PartySaves Build/Repro/PartyScreens
 mkdir -p Build/Repro/PartySaves/SaveGame Build/Repro/PartyScreens
 cp Saves/SaveGame/1.sav Saves/SaveGame/1.sav.dat Saves/SaveGame/1.bmp Build/Repro/PartySaves/SaveGame/
 set +e
-Build/gorky17 --background --deterministic --skip-intro-videos --saves Build/Repro/PartySaves \
+Build/gorky17 --background --software --deterministic --skip-intro-videos --saves Build/Repro/PartySaves \
     --input Source/Runtime/PartyLeave.txt --quit-after-frames "$frames" \
     --save-screens Build/Repro/PartyScreens --screens-every 100 Game/gorky17.exe "$@" > Build/Repro/Party.txt 2>&1
 echo "exit code $?"

@@ -54,6 +54,10 @@ const IID_IDIRECT3D3: Guid = guid(0xbb223240, 0xe72b, 0x11d0, [0xa9, 0xb4, 0x00,
 const IID_IDIRECTDRAWGAMMACONTROL: Guid = guid(0x69c11c3e, 0xb46b, 0x11d1, [0xad, 0x7a, 0x00, 0xc0, 0x4f, 0xc2, 0x9b, 0x4e]);
 /// Direct3D's software rasterizer device ("RGB Emulation").
 const IID_IDIRECT3DRGBDEVICE: Guid = guid(0xa4665c60, 0x2673, 0x11cf, [0xa3, 0x1a, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56]);
+/// A hardware Direct3D device ("Direct3D HAL"): offered unless --software (Phase 4b), drawn
+/// on Metal.
+const IID_IDIRECT3DTEXTURE2: Guid = guid(0x93281502, 0x8cf8, 0x11d0, [0x89, 0xab, 0x00, 0xa0, 0xc9, 0x05, 0x41, 0x29]);
+const IID_IDIRECT3DHALDEVICE: Guid = guid(0x84e63de0, 0x46aa, 0x11cf, [0x81, 0x6f, 0x00, 0x00, 0xc0, 0x20, 0x15, 0x6e]);
 
 const DD_OK: u32 = 0;
 const E_NOINTERFACE: u32 = 0x8000_4002;
@@ -121,6 +125,8 @@ pub enum Interface {
     Clipper,
     Device3,
     Viewport3,
+    /// A surface's texture interface (QueryInterface on a texture surface; Direct3D path only).
+    Texture2,
 }
 
 const IDIRECTDRAW_METHODS: [&str; 23] = [
@@ -157,6 +163,7 @@ const IDIRECT3DDEVICE3_METHODS: [&str; 42] = [
     "DrawIndexedPrimitiveStrided", "DrawPrimitiveVB", "DrawIndexedPrimitiveVB", "ComputeSphereVisibility", "GetTexture",
     "SetTexture", "GetTextureStageState", "SetTextureStageState", "ValidateDevice",
 ];
+const IDIRECT3DTEXTURE2_METHODS: [&str; 6] = ["QueryInterface", "AddRef", "Release", "GetHandle", "PaletteChanged", "Load"];
 const IDIRECT3DVIEWPORT3_METHODS: [&str; 21] = [
     "QueryInterface", "AddRef", "Release", "Initialize", "GetViewport", "SetViewport", "TransformVertices", "LightElements",
     "SetBackground", "GetBackground", "SetBackgroundDepth", "GetBackgroundDepth", "Clear", "AddLight", "DeleteLight",
@@ -178,6 +185,7 @@ impl Interface {
             Interface::Clipper => "IDirectDrawClipper",
             Interface::Device3 => "IDirect3DDevice3",
             Interface::Viewport3 => "IDirect3DViewport3",
+            Interface::Texture2 => "IDirect3DTexture2",
         }
     }
 
@@ -200,6 +208,7 @@ impl Interface {
             Interface::Clipper => IDIRECTDRAWCLIPPER_METHODS.to_vec(),
             Interface::Device3 => IDIRECT3DDEVICE3_METHODS.to_vec(),
             Interface::Viewport3 => IDIRECT3DVIEWPORT3_METHODS.to_vec(),
+            Interface::Texture2 => IDIRECT3DTEXTURE2_METHODS.to_vec(),
         }
     }
 
@@ -256,6 +265,15 @@ pub struct DirectDraw {
     pub render_states: std::collections::BTreeMap<u32, u32>,
     /// Strings and structures handed to the game's callbacks, by name.
     blocks: Vec<(&'static str, u32)>,
+    /// Texture objects (IDirect3DTexture2) and the surface each belongs to.
+    pub textures: std::collections::BTreeMap<u32, u32>,
+    /// On the Direct3D path: every method call counted ("Interface::Method", or a draw's details), printed
+    /// at the end (print_census). Phase 4b's first step: what the Direct3D path uses.
+    pub census: std::collections::BTreeMap<String, u64>,
+    /// The surface of the texture set on stage 0 (SetTexture), 0 for none.
+    pub texture0: u32,
+    /// On the Direct3D path: Direct3D's drawing on Metal (direct3d.rs), made with the device.
+    pub metal: Option<crate::direct3d::Renderer>,
 }
 
 impl DirectDraw {
@@ -335,6 +353,19 @@ impl DirectDraw {
         if let Some(o) = self.object(addr) {
             o.refs += 1;
         }
+    }
+
+    /// A 640×480 surface's memory, for direct3d.rs.
+    fn mem(&mut self, addr: u32) -> Option<crate::direct3d::Mem> {
+        let s = self.surface(addr)?;
+        ((s.width, s.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32)).then_some(crate::direct3d::Mem { surface: addr, pixels: s.pixels, pitch: s.pitch })
+    }
+
+    /// The render target's and its Z-buffer's memory, for direct3d.rs.
+    fn target_mems(&mut self) -> Option<(crate::direct3d::Mem, Option<crate::direct3d::Mem>)> {
+        let target = self.mem(self.render_target)?;
+        let depth = self.attached_with(self.render_target, DDSCAPS_ZBUFFER).and_then(|z| self.mem(z));
+        Some((target, depth))
     }
 
     /// The first surface attached to `addr` whose caps include `caps`.
@@ -450,6 +481,38 @@ fn write_device_desc(p: u32, software: bool) {
     }
 }
 
+/// The hardware device's D3DDEVICEDESC (the Direct3D path): what a good 1999 card reported, so the game
+/// takes its full Direct3D path. Offsets: D3DDEVICEDESC of the DirectX 6 SDK.
+fn write_hardware_desc(p: u32) {
+    fill(p, DEVICE_DESC_SIZE, 0);
+    wr32(p, DEVICE_DESC_SIZE);
+    // Color model, device caps, line and triangle caps, render and Z-buffer depths, max vertex count.
+    wr32(p + 0x04, 0x1 | 0x2 | 0x20 | 0x40 | 0x80 | 0x100 | 0x400);
+    wr32(p + 0x08, D3DCOLOR_RGB);
+    // Device caps: TL vertices, DrawPrimitive, textures in video memory, hardware rasterization.
+    wr32(p + 0x0c, 0x1 | 0x10 | 0x40 | 0x200 | 0x400 | 0x800 | 0x2000 | 0x80000);
+    for caps in [p + 0x2c, p + 0x64] {
+        // D3DPRIMCAPS for lines and triangles: size, misc, raster, Z compare, source and
+        // destination blend, alpha compare, shading, texture, filter, texture blend, addressing.
+        let words = [0x38, 0x72, 0x71b1, 0xff, 0x1fff, 0x1fff, 0xff, 0xf_ffff, 0x0d, 0x0303_033f, 0xff, 0x1f, 0, 0];
+        for (i, w) in words.iter().enumerate() {
+            wr32(caps + 4 * i as u32, *w);
+        }
+    }
+    wr32(p + 0x9c, DDBD_16); // render depth
+    wr32(p + 0xa0, DDBD_16); // Z-buffer depth
+    wr32(p + 0xa8, 0xffff); // max vertex count
+    wr32(p + 0xac, 1); // texture sizes 1..2048
+    wr32(p + 0xb0, 1);
+    wr32(p + 0xb4, 2048);
+    wr32(p + 0xb8, 2048);
+    wr32(p + 0xcc, 2048); // max texture repeat and aspect ratio
+    wr32(p + 0xd0, 2048);
+    wr32(p + 0xf0, 8); // FVF caps: up to 8 texture coordinates
+    wr32(p + 0xf4, 0x00ff_ffff); // texture op caps
+    wr32(p + 0xf8, 8 | (8 << 16)); // blend stages, simultaneous textures
+}
+
 pub fn read_guid(p: u32) -> Guid {
     let mut g = [0u8; 16];
     for (i, b) in g.iter_mut().enumerate() {
@@ -508,12 +571,35 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
     let s = crate::state();
     let (dd, heap) = (&mut s.ddraw, &mut s.k32.heap);
     let this = arg(c, 0);
+    if s.direct3d {
+        *dd.census.entry(format!("{interface}::{method}")).or_default() += 1;
+    }
     let Some(obj) = dd.object(this) else {
         eprintln!("gorky17: warning: {interface}::{method} on {this:#x}, not one of our objects");
         stdcall_return(c, 1, DDERR_INVALIDOBJECT);
         return true;
     };
     match method {
+        "QueryInterface" if obj.interface == Interface::Surface4 && read_guid(arg(c, 1)) == IID_IDIRECT3DTEXTURE2 => {
+            // (this, interface id, out): the surface as a texture (Direct3D path).
+            let out = arg(c, 2);
+            let texture = dd.create(heap, Interface::Texture2);
+            dd.textures.insert(texture, this);
+            wr32(out, texture);
+            stdcall_return(c, 3, DD_OK);
+        }
+        "GetDDInterface" if interface == "IDirectDrawSurface4" => {
+            // (this, out): the DirectDraw object that made the surface: the live IDirectDraw4,
+            // with a reference for the caller.
+            let out = arg(c, 1);
+            let owner = dd.objects.iter_mut().rev().find(|o| o.interface == Interface::DirectDraw4 && o.refs > 0);
+            let addr = owner.map(|o| {
+                o.refs += 1;
+                o.addr
+            });
+            wr32(out, addr.unwrap_or(0));
+            stdcall_return(c, 2, if addr.is_some() { DD_OK } else { DDERR_INVALIDOBJECT });
+        }
         "QueryInterface" => {
             // (this, interface id, out). The DirectDraw objects and Direct3D are one object on
             // Windows, so each gives the others.
@@ -552,6 +638,11 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if refs == 0 && s.trace {
                 eprintln!("  {} object at {this:#x} released", obj.interface.name());
             }
+            if refs == 0 {
+                if let Some(r) = dd.metal.as_mut() {
+                    r.forget_texture(this); // a texture's surface: its GPU copy goes too
+                }
+            }
             stdcall_return(c, 1, refs);
         }
         "GetCaps" if interface == "IDirectDraw4" => {
@@ -589,8 +680,21 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
         }
         "EnumDevices" if interface == "IDirect3D3" => {
             // (this, callback, context): callback(GUID, description, name, hardware desc,
-            // software desc, context) for the one device.
+            // software desc, context) per device, until it returns 0. Unless --software, first a
+            // hardware device (Phase 4b, drawn on Metal); always Microsoft's software device,
+            // which the game copies into its Software Renderer entry.
             let (cb, context) = (arg(c, 1), arg(c, 2));
+            let mut devices = Vec::new();
+            if s.direct3d {
+                let device = dd.block(heap, "HAL device GUID", 16, |p| write_bytes(p, &IID_IDIRECT3DHALDEVICE));
+                let description = dd.string(heap, "Metal");
+                let name = dd.string(heap, "Direct3D HAL");
+                let hal = dd.block(heap, "HAL device hardware desc", DEVICE_DESC_SIZE, |_| {});
+                let hel = dd.block(heap, "HAL device software desc", DEVICE_DESC_SIZE, |_| {});
+                write_hardware_desc(hal);
+                write_device_desc(hel, false);
+                devices.push([device, description, name, hal, hel, context]);
+            }
             let device = dd.block(heap, "RGB device GUID", 16, |p| write_bytes(p, &IID_IDIRECT3DRGBDEVICE));
             let description = dd.string(heap, "Microsoft Direct3D RGB Software Emulation");
             let name = dd.string(heap, "RGB Emulation");
@@ -598,7 +702,12 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             let hel = dd.block(heap, "RGB device software desc", DEVICE_DESC_SIZE, |_| {});
             write_device_desc(hal, false);
             write_device_desc(hel, true);
-            callback(c, cb, &[device, description, name, hal, hel, context]);
+            devices.push([device, description, name, hal, hel, context]);
+            for d in devices {
+                if callback(c, cb, &d) == 0 {
+                    break;
+                }
+            }
             stdcall_return(c, 3, DD_OK);
         }
         "SetCooperativeLevel" if interface == "IDirectDraw4" => {
@@ -730,6 +839,12 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             // rectangle's top-left corner if one is given; the game then reads and writes them
             // directly. Nothing else uses the memory meanwhile, so no waiting (DDLOCK_WAIT).
             let (rect, p) = (arg(c, 1), arg(c, 2));
+            // Direct3D on Metal: the GPU's picture into guest memory first (direct3d.rs).
+            if let (Some(m), Some((_, d))) = (dd.mem(this), dd.target_mems()) {
+                if let Some(r) = dd.metal.as_mut() {
+                    r.lock(m, d);
+                }
+            }
             let Some(surface) = dd.surface(this) else {
                 stdcall_return(c, 5, DDERR_INVALIDOBJECT);
                 return true;
@@ -751,6 +866,19 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             // surface): the videos (play_video, f_00436ae0, locks it through f_004080c0). On
             // Windows that shows at once; here the window gets the picture when the primary is
             // unlocked.
+            // Direct3D on Metal: what the game drew goes into the GPU's picture (direct3d.rs);
+            // a texture's surface is uploaded again.
+            if dd.metal.is_some() {
+                let mem = dd.mem(this).unwrap_or(crate::direct3d::Mem { surface: this, pixels: 0, pitch: 0 });
+                if let Some((t, d)) = dd.target_mems() {
+                    let r = dd.metal.as_mut().expect("metal");
+                    if mem.pixels != 0 {
+                        r.unlock(mem, t, d);
+                    } else {
+                        r.forget_texture(this);
+                    }
+                }
+            }
             if let Some(surface) = dd.surface(this) {
                 surface.locks = surface.locks.saturating_sub(1);
                 if surface.caps & DDSCAPS_PRIMARYSURFACE != 0 && surface.locks == 0 {
@@ -788,9 +916,16 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 stdcall_return(c, 3, DDERR_INVALIDPARAMS);
                 return true;
             }
-            write_bytes(result + 4, &IID_IDIRECT3DRGBDEVICE);
-            write_device_desc(result + 0x14, false);
-            write_device_desc(result + 0x14 + DEVICE_DESC_SIZE, true);
+            if s.direct3d {
+                // The hardware device: the game then keeps textures in video memory.
+                write_bytes(result + 4, &IID_IDIRECT3DHALDEVICE);
+                write_hardware_desc(result + 0x14);
+                write_device_desc(result + 0x14 + DEVICE_DESC_SIZE, false);
+            } else {
+                write_bytes(result + 4, &IID_IDIRECT3DRGBDEVICE);
+                write_device_desc(result + 0x14, false);
+                write_device_desc(result + 0x14 + DEVICE_DESC_SIZE, true);
+            }
             stdcall_return(c, 3, DD_OK);
         }
         "EnumZBufferFormats" if interface == "IDirect3D3" => {
@@ -806,13 +941,22 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
         "CreateDevice" if interface == "IDirect3D3" => {
             // (this, device GUID, render target, out, outer unknown).
             let (device, target, out) = (read_guid(arg(c, 1)), arg(c, 2), arg(c, 3));
-            if device != IID_IDIRECT3DRGBDEVICE || dd.surface(target).is_none() {
+            if ![IID_IDIRECT3DRGBDEVICE, IID_IDIRECT3DHALDEVICE].contains(&device) || dd.surface(target).is_none() {
                 eprintln!("gorky17: warning: CreateDevice {} on {target:#x}: not our device or surface", guid_text(&device));
                 stdcall_return(c, 5, DDERR_INVALIDPARAMS);
                 return true;
             }
             let obj = dd.create(heap, Interface::Device3);
             dd.render_target = target;
+            if s.direct3d && dd.metal.is_none() {
+                match crate::direct3d::Renderer::new(s.affine_textures, s.direct3d_scale, s.msaa, s.filter) {
+                    Ok(r) => dd.metal = Some(r),
+                    Err(e) => {
+                        eprintln!("gorky17: fatal: Direct3D on Metal: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
             wr32(out, obj);
             stdcall_return(c, 5, DD_OK);
         }
@@ -867,6 +1011,9 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             // (texture addressing, f_0040a400), which then draws with its own code.
             let (state, value) = (arg(c, 1), arg(c, 2));
             dd.render_states.insert(state, value);
+            if s.direct3d {
+                *dd.census.entry(format!("  SetRenderState {state} = {value:#x}")).or_default() += 1;
+            }
             if s.trace {
                 eprintln!("  render state {state} = {value:#x}");
             }
@@ -907,8 +1054,37 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             };
             dd.surface(this).expect("front").pixels = back_pixels;
             dd.frames += 1;
+            if dd.metal.is_some() {
+                // Direct3D on Metal: the GPU's pictures swap too; the front one is shown.
+                if let (Some(f), Some(b), Some((_, d))) = (dd.mem(this), dd.mem(back), dd.target_mems()) {
+                    let r = dd.metal.as_mut().expect("metal");
+                    r.flip(f, b, d);
+                    if s.trace {
+                        r.sync(f); // the trace's picture hash reads guest memory
+                    }
+                    if let Some(folder) = s.save_screens.as_deref().filter(|_| dd.frames % s.screens_every == 0) {
+                        r.sync(f);
+                        // The GPU's picture at full resolution too, next to the 640×480 one.
+                        let path = folder.join(format!("frame_{:06}_full.bmp", dd.frames));
+                        if let Err(e) = r.save_twin(this, &path) {
+                            eprintln!("gorky17: warning: {}: {e}", path.display());
+                        }
+                    }
+                }
+            }
+            if let Some((x, y, length, frame)) = s.find_pixels.filter(|f| f.3 == dd.frames) {
+                let _ = frame;
+                let screens: Vec<(u32, u32)> = dd.surfaces.iter().filter(|t| t.caps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER) != 0).map(|t| (t.pixels, t.pixels + t.pitch * t.height)).collect();
+                let f = dd.surface(this).expect("front");
+                crate::studies::search(f.pixels, f.pitch, (x, y, length), &screens);
+            }
+            if let Some((first, last, folder)) = s.save_globals.as_ref().filter(|g| (g.0..=g.1).contains(&dd.frames)) {
+                let _ = (first, last);
+                crate::studies::save_globals(folder, dd.frames);
+            }
+            let software = dd.metal.is_none();
             let front = dd.surface(this).expect("front");
-            if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+            if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) && software {
                 crate::display::submit(front.pixels, front.pitch);
             }
             if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
@@ -922,6 +1098,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             crate::miles::frame_flipped();
             if s.quit_after_frames == Some(dd.frames) {
                 eprintln!("gorky17: quitting after {} frames (--quit-after-frames)", dd.frames);
+                print_census();
                 crate::cursor::print_check();
                 crate::miles::save_recording();
                 std::process::exit(4);
@@ -951,6 +1128,10 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     eprintln!("  clear {x1},{y1}-{x2},{y2} flags {flags:#x} color {color:#010x} z {z}");
                 }
             }
+            if let (Some((t, d)), true) = (dd.target_mems(), dd.metal.is_some()) {
+                let rects: Vec<[i32; 4]> = (0..count).map(|i| read_words::<4>(rects + 16 * i).map(|v| v as i32)).collect();
+                dd.metal.as_mut().expect("metal").clear(t, d, &rects, flags, color, z);
+            }
             stdcall_return(c, 7, DD_OK);
         }
         "SetViewport2" if interface == "IDirect3DViewport3" => {
@@ -963,10 +1144,113 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             }
             stdcall_return(c, 2, DD_OK);
         }
+        _ if s.direct3d && record_only_args(interface, method).is_some() => {
+            // Phase 4b, first step: Direct3D's drawing only recorded (census), nothing drawn.
+            let n = record_only_args(interface, method).expect("checked");
+            if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" {
+                // (this, type, vertex format, vertices, count, [indices, index count,] flags):
+                // drawn on Metal (direct3d.rs).
+                let (kind, fvf, vertices, count) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
+                let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| (0..arg(c, 6)).map(|i| crate::cpu::rd16(arg(c, 5) + 2 * i)).collect());
+                let texture = dd.surface(dd.texture0).map(|t| crate::direct3d::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format });
+                match (read_vertices(fvf, vertices, count), dd.target_mems()) {
+                    (Some(v), Some((t, d))) => {
+                        let states = dd.render_states.clone();
+                        if let Some(m) = dd.metal.as_mut() {
+                            m.draw(t, d, kind, &v, indices.as_deref(), &states, texture);
+                        }
+                    }
+                    (None, _) => *dd.census.entry(format!("  {method}: vertex format {fvf:#x} not drawn")).or_default() += 1,
+                    _ => {}
+                }
+            }
+            if method.starts_with("Draw") {
+                // (this, primitive type, vertex format, ...): counted by type and format.
+                let (kind, fvf) = (arg(c, 1), arg(c, 2));
+                let vertices = if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" { arg(c, 4) } else { 0 };
+                *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: calls")).or_default() += 1;
+                *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: vertices")).or_default() += vertices as u64;
+                if method == "DrawIndexedPrimitive" {
+                    *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: indices")).or_default() += arg(c, 6) as u64;
+                }
+            } else if method == "SetTextureStageState" {
+                let (stage, state, value) = (arg(c, 1), arg(c, 2), arg(c, 3));
+                *dd.census.entry(format!("  SetTextureStageState stage {stage} state {state} = {value:#x}")).or_default() += 1;
+            } else if method == "SetTexture" {
+                let texture = arg(c, 2);
+                if arg(c, 1) == 0 {
+                    dd.texture0 = dd.textures.get(&texture).copied().unwrap_or(0);
+                }
+                let size = dd.textures.get(&texture).copied().and_then(|t| dd.surface(t)).map(|t| format!("{}x{} format {:#x}/{:#x}", t.width, t.height, t.format[1], t.format[3]));
+                *dd.census.entry(format!("  SetTexture stage {} {}", arg(c, 1), size.unwrap_or_else(|| if texture == 0 { "none".into() } else { "unknown".into() }))).or_default() += 1;
+            }
+            stdcall_return(c, n, DD_OK);
+        }
         // Not yet: rt_dispatch_external stops with "not implemented yet: DDRAW.DLL!I…::Method".
         _ => return false,
     }
     true
+}
+
+/// The number of arguments (with `this`) of the Direct3D methods the first Phase 4b step only
+/// records (DirectX 6 SDK). None: not a record-only method.
+fn record_only_args(interface: &str, method: &str) -> Option<u32> {
+    let n = match (interface, method) {
+        ("IDirect3DDevice3", "BeginScene" | "EndScene") => 1,
+        ("IDirect3DDevice3", "SetClipStatus" | "GetClipStatus" | "ValidateDevice" | "Vertex" | "Index" | "End") => 2,
+        ("IDirect3DDevice3", "SetTexture" | "GetTexture" | "SetLightState" | "GetLightState" | "SetTransform" | "GetTransform" | "MultiplyTransform") => 3,
+        ("IDirect3DDevice3", "SetTextureStageState" | "GetTextureStageState" | "Begin") => 4,
+        ("IDirect3DDevice3", "DrawPrimitive" | "DrawPrimitiveStrided" | "DrawPrimitiveVB" | "DrawIndexedPrimitiveVB" | "BeginIndexed") => 6,
+        ("IDirect3DDevice3", "DrawIndexedPrimitive" | "DrawIndexedPrimitiveStrided") => 8,
+        ("IDirect3DTexture2", "Load") => 2,
+        ("IDirect3DTexture2", "GetHandle" | "PaletteChanged") => 3,
+        ("IDirect3DViewport3", "Clear") => 4,
+        _ => return None,
+    };
+    Some(n)
+}
+
+/// The game's vertices (flexible vertex format `fvf`) as direct3d.rs takes them; None for
+/// vertices that aren't pretransformed (D3DFVF_XYZRHW), which the game never sends.
+fn read_vertices(fvf: u32, vertices: u32, count: u32) -> Option<Vec<crate::direct3d::Vertex>> {
+    if fvf & 0xe != 0x4 {
+        return None;
+    }
+    let (diffuse, specular, coordinates) = (fvf & 0x40 != 0, fvf & 0x80 != 0, (fvf >> 8) & 0xf);
+    let stride = 16 + 4 * diffuse as u32 + 4 * specular as u32 + 8 * coordinates;
+    let f = |a: u32| f32::from_bits(rd32(a));
+    Some(
+        (0..count)
+            .map(|i| {
+                let v = vertices + i * stride;
+                let mut at = v + 16;
+                let mut next = |present: bool, default: u32| {
+                    if present {
+                        at += 4;
+                        rd32(at - 4)
+                    } else {
+                        default
+                    }
+                };
+                let d = next(diffuse, 0xffff_ffff);
+                let s = next(specular, 0);
+                let (u, tv) = if coordinates > 0 { (f(at), f(at + 4)) } else { (0.0, 0.0) };
+                crate::direct3d::Vertex { x: f(v), y: f(v + 4), z: f(v + 8), rhw: f(v + 12), diffuse: d, specular: s, u, v: tv }
+            })
+            .collect(),
+    )
+}
+
+/// On the Direct3D path: the census of its calls, printed at the end of a run.
+pub fn print_census() {
+    let s = crate::state();
+    if !s.direct3d {
+        return;
+    }
+    eprintln!("gorky17: Direct3D census ({} frames):", s.ddraw.frames);
+    for (k, n) in &s.ddraw.census {
+        eprintln!("  {k}: {n}");
+    }
 }
 
 /// With --save-screens: saves every 500th picture of a kind ("screen": drawn straight onto the

@@ -24,7 +24,7 @@
 # Logs/StartupPath.txt) and the game in Game/.
 #
 # Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
-# once per call). `battle`, `cursor`, `aim`, `items` and `smoke` start from the battle save kept for repros
+# once per call). `battle`, `cursor`, `aim`, `items`, `direct3d` and `smoke` start from the battle save kept for repros
 # (Saves/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
 # `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
 # the game (about 8.5 ms per frame, mostly the Software Renderer): fewer frames is the only way
@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
-ALL_GROUPS="build start golden newgame save battle cursor aim items native"
+ALL_GROUPS="build start golden newgame save battle cursor aim items direct3d native"
 for g in "${groups[@]}"; do
     case " smoke all $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
@@ -61,7 +61,10 @@ messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[
 run() {
     local log="$1"; shift
     set +e
-    "$P" --background "$@" Game/gorky17.exe > "$log" 2>&1
+    # The Software Renderer unless a group asks for Metal (the program's default) with --metal.
+    local renderer=--software
+    case " $* " in *" --metal "*) renderer= ;; esac
+    "$P" --background $renderer "$@" Game/gorky17.exe > "$log" 2>&1
     code=$?
     set -e
 }
@@ -91,7 +94,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "57 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "61 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -119,7 +122,7 @@ group_build() {
     expect "FFmpeg bindings up to date"        "$(cmp -s "$d/ffmpeg_bindings.rs" Source/Runtime/src/ffmpeg_bindings.rs && echo same || echo differ)" same
     # Replacement hooks (Source/Native/hooks.txt): the recompiler writes the call to rt_replaced
     # at the start of each (cursor.rs: draw_sprite_frame; loading.rs: the loading animation).
-    expect "replacement hooks generated"       "$(grep -h 'rt_replaced(c, ' "$B/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x410ef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4110a0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x450770u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x450af0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452520u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452ac0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452ec0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4536e0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x453ce0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x45bef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x45c6b0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x47d6e0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4b0f90u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4b12f0u)) return; /* replacement hook (hooks.txt) */"
+    expect "replacement hooks generated"       "$(grep -h 'rt_replaced(c, ' "$B/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x405e10u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x40bba0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x410ef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4110a0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4134e0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4201d0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x450770u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x450af0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452520u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452ac0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452ec0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4536e0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x453ce0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x45bef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x45c6b0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x47d6e0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x481ce0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4b0f90u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4b12f0u)) return; /* replacement hook (hooks.txt) */"
 }
 
 group_start() {
@@ -180,7 +183,7 @@ group_start() {
     expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
     # A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
     set +e
-    "$P" --background --quit-after 60 Source/Runtime/BattleCursors.txt > "$d/panic.txt" 2>&1
+    "$P" --background --software --quit-after 60 Source/Runtime/BattleCursors.txt > "$d/panic.txt" 2>&1
     code=$?
     set -e
     expect "a panic ends the program"          "$code $(grep -c "^thread 'game' .* panicked at " "$d/panic.txt" | tr -d ' ')" "101 1"
@@ -369,12 +372,12 @@ group_cursor() {
     set +e; wait $hardware; local code_hardware=$?; set -e
     expect "cursor: the ways the game draws it" "$code_software|$(grep '^gorky17: cursor: ' "$C" | sed 's/^gorky17: cursor: //' | paste -sd'|' -)" \
         "4|frame 0 (32x26) at mouse +0,+0 from 0x451390|frame 0 (32x26) at mouse +0,+0 from 0x4556e1|frame 7 (45x45) at mouse -22,-22 from 0x4527bd|frame 16 (45x45) at mouse -22,-22 from 0x4527bd"
-    expect "cursor: decoding checked"          "$(grep '^gorky17: cursor check: [0-9]* draws' $C | sed 's/^gorky17: cursor check: //')" "531 draws, 668462 pixels, 4053 differ from the game's drawing"
+    expect "cursor: decoding checked"          "$(grep '^gorky17: cursor check: [0-9]* draws' $C | sed 's/^gorky17: cursor check: //')" "531 draws, 668462 pixels, 4070 differ from the game's drawing"
     expect "cursor: differences only in the fade" "$(grep -oE '^gorky17: cursor check: frame [0-9]+' $C | awk '{print $NF}' | paste -sd, -)|$(grep -oE '^gorky17: cursor check: frame [0-9]+: [0-9]+ of' $C | awk '{s+=$(NF-1)} END{print s}')" \
-        "119,120,121,122,123,124,125,126,127,128|4053"
+        "119,120,121,122,123,124,125,126,127,128|4070"
     # (The hardware run went in the background: its subshell exits with the game's exit code.)
     expect "hardware cursor: changes shown"    "$code_hardware|$(grep -E '^gorky17: cursor (shown|hidden)' $H | sed 's/^gorky17: cursor //' | paste -sd'|' -)" \
-        "4|shown at frame 119: 32x26, hotspot 0,0|hidden at frame 317|shown at frame 868: 32x26, hotspot 0,0|shown at frame 1011: 45x45, hotspot 22,22|shown at frame 1162: 45x45, hotspot 22,22"
+        "4|shown at frame 119: 32x26, hotspot 0,0|hidden at frame 317|shown at frame 868: 32x26, hotspot 0,0|shown at frame 1011: 45x45, hotspot 22,22|shown at frame 1161: 45x45, hotspot 22,22"
     expect "hardware cursor: not in the picture" "$(for f in 100 1100; do a=$(frames $C | grep -E "^  frame $f:" | awk '{print $NF}'); b=$(frames $H | grep -E "^  frame $f:" | awk '{print $NF}'); [ -n "$a" ] && [ "$a" = "$b" ] && echo -n "$f same," || echo -n "$f differ,"; done)" "100 same,1100 differ,"
 }
 
@@ -392,7 +395,7 @@ group_aim() {
     expect "aim: ends at frame 1200"          "$code" 4
     expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' $R | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "mode 0x452520 is running|click on the battle panel in mode 0x452520, cancelled"
     expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' $R | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
-        "1011: 45x45, hotspot 22,22|1042: 45x45, hotspot 22,22|1102: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
+        "1011: 45x45, hotspot 22,22|1041: 45x45, hotspot 22,22|1101: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
 }
 
 group_items() {
@@ -409,6 +412,30 @@ group_items() {
     expect "items: 9 entries in 3 columns"     "$(grep -E '^gorky17: item list: ' $R | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
     expect "items: picture with the list open" "$(frames $R | grep -E '^  frame 1100:' | awk '{print $NF}')" "5543fca40ad7973e"
     expect "items: picture after the pick"     "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "d65abcf094fe43e8"
+}
+
+group_direct3d() {
+    local d="$out/direct3d"; rm -rf "$d"; mkdir -p "$d/Screens"
+    # Phase 4b: the battle drawn through Direct3D on Metal (the default, --metal; direct3d.rs) at a fixed
+    # 2x (1280x960). The game calibrates its Z-buffer on the way (measure_zbuffer_depths, gives up
+    # with "DirectX initialization failure" on a uniform read-back), loads the battle and draws
+    # its characters through Direct3D. Pictures: the 640x480 copy in guest memory (trace hash,
+    # read back at every flip with --trace) and the full-size frame saved at 1200.
+    use_battle_save "$d/BattleLoad"
+    run "$d/direct3d.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --save-screens "$d/Screens" --screens-every 1200 --saves "$d/BattleLoad"
+    local R="$d/direct3d.txt"
+    expect "direct3d: ends at frame 1200, nothing missing" "$code $(grep -c 'not implemented yet: ' $R | tr -d ' ')" "4 0"
+    expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' $R | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
+    expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' $R | tr -d ' ')" 0
+    expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
+    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "e00303fba9a5fc3d"
+    # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
+    # between whole multiples).
+    use_battle_save "$d/BattleLoad32"
+    run "$d/direct3d_32.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 3.2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad32"
+    R="$d/direct3d_32.txt"
+    expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' $R | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' $R | tr -d ' ')" "4 2048x1536 0"
+    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "8d0133a760694c09"
 }
 
 group_native() {
@@ -472,7 +499,7 @@ if [ "${groups[*]}" = all ]; then
     done
     wait $save_pid || true
     export BATTLE_SAVE="$root/$out/save/BattleSaves/SaveGame"
-    for g in battle cursor aim items; do
+    for g in battle cursor aim items direct3d; do
         "$self" "$g" --no-build --out "$out" > "$out/$g.log" 2>&1 & pids+=($!)
     done
     for p in "${pids[@]}"; do wait $p || true; done

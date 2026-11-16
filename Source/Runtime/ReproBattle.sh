@@ -31,7 +31,7 @@ if [ $new_save = yes ] || [ $missing = yes ]; then
     rm -rf Build/Repro/MakeSave
     mkdir -p Build/Repro
     set +e
-    "$P" --background --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 \
+    "$P" --background --software --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 \
         --saves Build/Repro/MakeSave Game/gorky17.exe > Build/Repro/MakeSave.txt 2>&1
     code=$?
     set -e

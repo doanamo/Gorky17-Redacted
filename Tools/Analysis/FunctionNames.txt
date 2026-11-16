@@ -16,14 +16,18 @@
 0x00401c60  pump_messages                guess  handles the window messages waiting (called by game_tick, also while paused)
 0x00401f20  exit_with_message            guess  ends the game, with an error message if given ("brak trybu graficznego 640x480")
 0x00403c60  add_message_handler          sure   adds a function to the window procedure's handler list (0x535780, count 0x535884); each sees every message first
+0x00403e80  start_ticks                  sure   starts the game's clock: the tick rate (ticks a second; 0 = one tick per drawn frame) and an input queue of N messages
 0x00403f60  game_tick                    sure   the game's timer tick: while paused (inactive) waits with WaitMessage; returns which tick it is
 0x00404110  input_message_handler        sure   copies keyboard (0x100-0x105) and mouse (0x200-0x209) messages into the game's input queue while active; WM_ACTIVATEAPP pauses it
 0x00404810  mouse_button_pressed         guess  true if one of the mask's mouse buttons (1 left, 2 right; 0 any) was pressed since the last frame (0x5358d8)
 0x00404be0  init_input                   sure   sets up input: the key table (init_key_names), the message loop and input_message_handler
 0x00404c10  init_key_names               sure   fills the key tables: names ("lshift", "kenter"...) and key numbers by scan code (+0x100 extended)
+0x00405410  read_tick_rate               guess  reads the tick rate (0x51c7c0) from a setting's text and restarts the clock
 0x00405470  apply_saved_device           sure   reads rmode back from the registry and applies the chosen device
 0x00405850  apply_device_mode            guess  between apply_saved_device and apply_device: applies the chosen mode
+0x00405ca0  main_loop                    sure   the game's main loop: screen_update on each tick (30 a second, 0x51c7c0), draw_screen in between with the fraction since the tick (0x535958)
 0x00405e10  draw_screen                  sure   draws the current screen (0x53d0c8: 3 = the main menu), saves a screenshot if asked (scr%05d.bmp), shows the frame
+0x00406040  screen_update                sure   one tick of the current screen (0x53d0c8: 1 location, 2 inventory, 3 main menu, 5, 6); debug keys 8/7 set the tick rate to 0/30
 0x00406700  build_device_list            sure   builds the list of graphics devices (640x480, 9-16 bits) and adds "Software Renderer" first
 0x00406b40  pick_device                  sure   picks a device entry from the list (0x406b40(0,1): 640x480, can run in a window, not hardware)
 0x00406e10  apply_device                 sure   applies the chosen device: sets the Software Renderer flag 0x54b150, opens the renderer (twice if needed)
@@ -55,6 +59,7 @@
 0x0040a460  get_texture_wrap             sure   returns the texture addressing set_texture_wrap remembered
 0x0040a470  set_specular                 sure   specular highlights on or off (SPECULARENABLE): on only if asked, blend mode not 2 and allowed (0x51c9b0); unguarded
 0x0040a690  is_software_renderer         sure   whether the Software Renderer draws (flag 0x54b150)
+0x0040bba0  measure_zbuffer_depths       sure   Direct3D only: draws 256x256 one-pixel triangles at known depths with the Z-buffer on, reads the Z-buffer back into the table 0x571764 (65536 16-bit values) that turns background depths into Z values; callers retry 10 times, then "DirectX initialization failure"; hooked (depth_calibration.rs) to answer as a 640x480 Z-buffer
 0x0040c0d0  draw_sprite                  sure   draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer
 0x0040eed0  load_music                   sure   loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem)
 0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
@@ -75,8 +80,15 @@
 0x0041c5a0  draw_sprite_row_mmx          sure   draw_sprite_row for CPUs with MMX (0x659114): the same pixels, copied by copy_pixels_mmx
 0x0041c8a0  draw_sprite_row              sure   draws one row of a compressed sprite frame: skip n pixels (< 0x8000), n times one color (0x8000), n pixels as they are (0xc000), 0 ends
 0x004201d0  debug_keys_update            sure   every frame: with the debug flag 0x54c466 (command-line switch), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav; other debug keys; hooked (quick_save.rs) to carry out F5/F9 requests first
+0x004205b0  location_frame               guess  a location frame: screen shake (saves the camera, adds rand()%6 or %4 while 0x59286c runs), camera set-up, actors, drawing
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
+0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
+0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to
+0x0042dec0  inventory_update             sure   the inventory screen's tick (screen 2): its widgets, the dragged item, tooltips
 0x0042e790  item_description_draw      sure   the inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item
+0x00430070  camera_update_view           guess  camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c)
+0x00430200  camera_move_to               sure   camera object 0x54c100 (this): sets its position (+0x58 x, +0x5c y, whole pixels) clamped to the map, then camera_build_projection
+0x004302b0  camera_set_scale             guess  sets the camera's scale (+0x54, float: the zoom) and calls camera_update_view
 0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
 0x004325b0  positional_sound_start       sure   starts a sound at a place: "%s.wav", volume and pan from the place (0x432a70), looping or once
 0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
@@ -120,6 +132,7 @@
 0x00440414  copy_pixels_24               sure   copies a row of 3-byte pixels (same, identical formats)
 0x00440448  copy_pixels_32               sure   copies a row of 4-byte pixels (same, identical formats)
 0x0044048c  copy_pixels_keyed            sure   copies 16-bit pixels except those of the key color (plain sprite frames with a transparent color)
+0x0044fdc0  animation_blend              guess  sets a model's pose between two keyframes by the fraction since the tick: 3D animation is smooth at any frame rate
 0x00450340  sound_create                 sure   the sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem)
 0x004503a0  sound_destroy                sure   stops the sound object (sound_stop) and unloads it (AIL_quick_unload)
 0x00450410  sound_play                   sure   sets volume and pan (0, 63 or 126) and plays the sound object, looping or once (AIL_quick_play)
@@ -141,6 +154,8 @@
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
 0x0045bf90  game_state_blocks_save       guess  true while something forbids saving (0x68b154 set, or the current mode object is one of three at 0x651ad0, 0x64ef40, 0x64fdc0); the Escape menu's save item needs it false
+0x0045c540  edge_scroll_jump             guess  moves the camera 25 pixels when the mouse (0x5358b4/b8) is within 15-20 pixels of a screen edge
+0x0045c5f0  edge_scroll_smooth           guess  scrolls the camera by the mouse's depth into the screen edge, in floating point, truncated to whole pixels (_ftol) for camera_move_to
 0x0045c6b0  item_tooltip_set             sure   writes an item's tooltip into the buffer: healing item (kind 0x14) "Name +N HP", weapon with a level "Name Lv.N", else the name; replaced (item_tooltip.rs)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video

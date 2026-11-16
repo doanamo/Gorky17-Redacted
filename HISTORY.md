@@ -82,8 +82,16 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
   - **Checks:** decoded frames saved as images and looked at, their hashes fixed in the tests once right, the frame count and timing matched to the file's duration
 - [x] **R6 Into the game:** new game, the first location and the first battle with the software 3D path; extend the golden run. **Measure speed here** (frame time in the menu and in battle); only if it's too slow do the recompiler's speed items (registers in locals) come up
 
+### Phase 4b — finished items (moved from PROJECT.md, 2026-11-16)
+- [x] Log what the Direct3D path calls (2026-11-16): `--direct3d`, a "Direct3D HAL" device, record-only stand-ins and a census. Pretransformed vertices (FVF 0x2c4) only; 3D = characters and effects, the rest is CPU-drawn; ~5 Locks per frame; the Z-buffer is written by the CPU and read back (`measure_zbuffer_depths`). `Source/Runtime/RESULTS.md`
+- [x] Decide how CPU drawing and high-resolution Metal drawing combine (2026-11-16, layers; decision log)
+- [x] Implement that subset on Metal (2026-11-16, `direct3d.rs`): high-resolution twins of the back buffer and Z-buffer, read back on Lock, the game's pixels painted in on Unlock; perspective-correct; scale follows the window. `Source/Runtime/RESULTS.md`
+- [x] Compare with the Software Renderer's picture (2026-11-16): battle the same (sharper, smooth translucency); main menu darker (its multiply blend: the Software Renderer's own routine is ~1.7× brighter; Metal follows Direct3D)
+- [x] Metal the default, `--software` for the Software Renderer, `--metal-scale` (was `--direct3d-scale`) (2026-11-16; the user hasn't looked at it on screen yet)
+
 ## Answered open questions
 
+- [x] ~~Which DirectDraw/Direct3D methods does the Direct3D path use?~~ (2026-11-16, Phase 4b step 1, `--direct3d` census): `DrawIndexedPrimitive`/`DrawPrimitive` with pretransformed vertices (FVF 0x2c4) only, `SetTexture`, `SetRenderState` (D3D5-style states), `BeginScene`/`EndScene`, `Clear2`, surface `Lock`/`Unlock`, `GetDDInterface`, `IDirect3DTexture2`. No vertex buffers, transforms, lights or texture stage states. Details in `Source/Runtime/RESULTS.md`.
 - [x] ~~What does `CoCreateInstance` create?~~ `CLSID_AMMultiMediaStream` / `IAMMultiMediaStream`: DirectShow multimedia streaming, which plays the 15 `.asf` cutscenes into DirectDraw surfaces (Step 11)
 - [x] **Code copied into `.data` and run there** (found 2026-11-14, done: hand-written C, see "Pointer-only code and copied code results"; corrects Step 10's "no self-modifying code"): `.text` is never written, but the game copies **20 routines** out of it into fixed, 32-byte-aligned buffers in `.data` (which Windows 98 executes), **patches** them and calls the copies through pointers. Study: `analyzer code-copies` (`Tools/Analysis/Analyzer/src/code_copies.rs`, log `Logs/CodeCopies.txt`, 14 checks in `RunReports.sh`).
   - **Who copies:** `f_0043b500` 16 routines (0x43b6c0…0x43c780, 190–526 bytes, pointers in 0x63e0a4…0x63e0e0); `f_0040cba0` one of 3 by color depth (0x40ca20 / 0x40caa0 / 0x40cb20, pointer in 0x53d0e0, buffer 0x53d100, set up once by `f_0040cc30`); `f_00481090` the MMX routine 0x480f90 (249 bytes, pointer in 0x6b4c60, buffer 0x6b4b40).

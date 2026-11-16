@@ -1,0 +1,1450 @@
+//! Direct3D 6 on Metal (Phase 4b): the game's triangles drawn by the GPU at a higher resolution.
+//!
+//! **What the game sends** (Source/Runtime/RESULTS.md, "Phase 4b, step 1"): pretransformed
+//! vertices only (screen x and y in 640×480 pixels, z, 1/w, two colours, texture coordinates),
+//! triangle lists and fans and some lines, 16-bit textures, and D3D5-style render states. So the
+//! GPU only rasterizes; scaling the picture means scaling x and y, which are floats.
+//!
+//! **Layers** (DECISIONS.md 2026-11-16). The game also draws with its own code into the same
+//! back buffer and Z-buffer (about 5 `Lock`s a frame), and reads them back (the Z-buffer, in
+//! `measure_zbuffer_depths`). So each 640×480 surface the GPU draws into has a high-resolution
+//! twin here, as large as the picture's rectangle in the window (the Z-buffer one in 32-bit
+//! floats):
+//! - Direct3D's drawing goes into the twin only, which is then newer than guest memory.
+//! - `lock`: if the twin is newer, a GPU pass shrinks it to 640×480 (colour: the average of the
+//!   twin pixels a game pixel covers; depth: the one at its middle) into guest memory; then a
+//!   copy of the memory is kept.
+//! - `unlock`: the pixels that differ from the copy are what the game drew; only they are
+//!   painted into the twin, scaled as the window scales the software picture (sharp bilinear).
+//!   (Shrunk colours carry a mark, `MARK`, so even a write of the same colour counts; depths
+//!   use "mixed" pixels instead, `paint_depths`.)
+//!   Everything else keeps the high-resolution picture.
+//! - `flip`: the twins swap with the surfaces' memory (as ddraw.rs swaps it), and the front
+//!   twin goes to the window (display.rs, `submit_texture`).
+//!
+//! **Resolution:** the twins are exactly the picture's rectangle in the window (display.rs,
+//! `fit`), so the GPU's pixels are the screen's, with no scaling afterwards; or 640×480 times
+//! `--metal-scale`. Checked at every flip.
+//!
+//! **Pixel centres:** Direct3D 6 puts a pixel's centre at whole coordinates, Metal at .5: every
+//! vertex moves half a pixel. **Perspective:** textures and colours are interpolated
+//! perspective-correctly (the original turns that off); `--affine-textures` gives the original's
+//! straight interpolation.
+//!
+//! All Metal work goes to the queue the window also uses (display.rs, `metal`), so it runs in
+//! the order it was sent. The only waits are the reads back into guest memory.
+
+use crate::display::{HEIGHT, WIDTH};
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::NSString;
+use objc2_metal::*;
+use std::collections::{BTreeMap, HashMap};
+use std::ptr::NonNull;
+
+const W: usize = WIDTH;
+const H: usize = HEIGHT;
+
+/// A vertex as our shader reads it (32 bytes): the game's vertex in any format is converted to
+/// this (ddraw.rs). Colours are Direct3D's 0xAARRGGBB.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Vertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub rhw: f32,
+    pub diffuse: u32,
+    pub specular: u32,
+    pub u: f32,
+    pub v: f32,
+}
+
+/// A 640×480 surface in guest memory: its object, pixels and row length.
+#[derive(Clone, Copy, Debug)]
+pub struct Mem {
+    pub surface: u32,
+    pub pixels: u32,
+    pub pitch: u32,
+}
+
+/// A texture's surface as the game filled it, for uploading.
+pub struct TextureSource {
+    pub surface: u32,
+    pub pixels: u32,
+    pub pitch: u32,
+    pub width: u32,
+    pub height: u32,
+    /// DDPIXELFORMAT: size, flags, FourCC, bits, then the red, green, blue and alpha masks.
+    pub format: [u32; 8],
+}
+
+type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
+type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
+type Encoder = Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>;
+
+/// A surface's high-resolution twin.
+struct Target {
+    surface: u32,
+    /// The picture (with multisampling: resolved from `samples` at the end of every pass).
+    color: Texture,
+    /// With multisampling: the picture with all its samples, which the GPU draws into.
+    samples: Option<Texture>,
+    /// Drawn by the GPU since guest memory last got its picture.
+    newer: bool,
+    /// The guest pixels that still hold a shrunk colour (with `MARK`), not one the game wrote.
+    marked: Vec<bool>,
+}
+
+/// An open render pass into one target (and the depth twin).
+struct Pass {
+    surface: u32,
+    commands: CommandBuffer,
+    encoder: Encoder,
+}
+
+/// Flipped in every colour shrunk into guest memory: the lowest bit of red, green and blue
+/// (`shrink_into_memory`).
+const MARK: u16 = 0x0821;
+
+/// Render states the drawing reads (D3DRENDERSTATETYPE).
+const ZENABLE: u32 = 7;
+const FILLMODE: u32 = 8;
+const ZWRITEENABLE: u32 = 14;
+const TEXTUREMAG: u32 = 17;
+const TEXTUREMIN: u32 = 18;
+const SRCBLEND: u32 = 19;
+const DESTBLEND: u32 = 20;
+const TEXTUREMAPBLEND: u32 = 21;
+const ZFUNC: u32 = 23;
+const ALPHABLENDENABLE: u32 = 27;
+const SPECULARENABLE: u32 = 29;
+const TEXTUREADDRESSU: u32 = 44;
+const TEXTUREADDRESSV: u32 = 45;
+
+const SHADER: &str = r#"
+#include <metal_stdlib>
+using namespace metal;
+
+// --- The game's triangles ---
+struct InVertex { float4 p; uint diffuse; uint specular; float2 uv; };
+struct Out {
+    float4 position [[position]];
+    float4 diffuse INTERPOLATION;
+    float4 specular INTERPOLATION;
+    float2 uv INTERPOLATION;
+    float point_size [[point_size]];
+};
+
+vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[buffer(0)]],
+                     constant float &point_size [[buffer(1)]]) {
+    InVertex v = vertices[id];
+    // Direct3D's pixel centres are at whole coordinates, Metal's at .5.
+    float2 ndc = float2((v.p.x + 0.5) / 320.0 - 1.0, 1.0 - (v.p.y + 0.5) / 240.0);
+    float w = v.p.w > 0.0 ? 1.0 / v.p.w : 1.0;
+    Out o;
+    o.position = float4(ndc * w, v.p.z * w, w);
+    o.diffuse = unpack_unorm4x8_to_float(v.diffuse).zyxw;   // 0xAARRGGBB
+    o.specular = unpack_unorm4x8_to_float(v.specular).zyxw;
+    o.uv = v.uv;
+    o.point_size = point_size;
+    return o;
+}
+
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; };
+
+struct Shaded { float4 color [[color(0)]]; float depth [[depth(any)]]; };
+
+fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(0)]],
+                            sampler smp [[sampler(0)]], constant Shading &s [[buffer(0)]]) {
+    float4 c = in.diffuse;
+    if (s.textured != 0) {
+        float4 t = tex.sample(smp, in.uv);
+        switch (s.blend) {                                  // D3DTEXTUREBLEND
+            case 1: case 7: c = t; break;                   // decal, copy
+            case 3: c = float4(mix(c.rgb, t.rgb, t.a), c.a); break; // decal alpha
+            case 4: c = c * t; break;                       // modulate alpha
+            case 8: c = float4(c.rgb + t.rgb, c.a); break;  // add
+            default: c = float4(c.rgb * t.rgb, s.texture_alpha != 0 ? t.a : c.a); // modulate
+        }
+    }
+    if (s.specular != 0) c.rgb += in.specular.rgb;
+    Shaded o;
+    o.color = saturate(c);
+    // The game's Z-buffer has 16 bits, and the game writes the backgrounds' depths into it: a
+    // triangle lying on the ground (the battle grid) passes the test only if its depth is
+    // rounded to 16 bits as well, as the hardware did.
+    o.depth = round(saturate(in.position.z) * 65535.0) / 65535.0;
+    return o;
+}
+
+// --- Clearing rectangles (Clear2): x1, y1, x2, y2 in game pixels ---
+struct Clear { float4 rect; float4 color; float z; };
+struct Plain { float4 position [[position]]; };
+
+vertex Plain vertex_clear(uint id [[vertex_id]], constant Clear &c [[buffer(0)]]) {
+    const float2 corners[6] = { {0,0}, {1,0}, {0,1}, {1,0}, {1,1}, {0,1} };
+    float2 p = mix(c.rect.xy, c.rect.zw, corners[id]);
+    Plain o;
+    o.position = float4(p.x / 320.0 - 1.0, 1.0 - p.y / 240.0, c.z, 1.0);
+    return o;
+}
+fragment float4 fragment_clear(Plain in [[stage_in]], constant Clear &c [[buffer(0)]]) { return c.color; }
+
+// --- Whole-picture passes: one triangle over everything ---
+vertex Plain vertex_full(uint id [[vertex_id]]) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    Plain o;
+    o.position = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    return o;
+}
+
+// Where a twin pixel lies in the game's 640x480 picture: the twin's size, and the whole
+// number each game pixel is first blown up by in sharp bilinear scaling (display.rs).
+struct Fit { float2 size; float prescale; float smooth; };
+
+float2 game_position(float2 twin_position, constant Fit &f) {
+    return twin_position * float2(640.0, 480.0) / f.size;
+}
+
+uint2 game_pixel(float2 p) {
+    return min(uint2(p), uint2(639, 479));
+}
+
+float4 game_color(const device uint *pixels, int2 p) {
+    p = clamp(p, int2(0), int2(639, 479));
+    return unpack_unorm4x8_to_float(pixels[p.y * 640 + p.x]).zyxw;
+}
+
+// The game's own drawing into the twin: one 32-bit value per game pixel, 0xAARRGGBB, alpha 0 =
+// not drawn by the game (keep the twin's pixels). Scaled like the window's software picture:
+// sharp bilinear (flat inside a game pixel, a narrow smooth band at its edges).
+fragment float4 fragment_paint(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
+                               constant Fit &f [[buffer(1)]]) {
+    float2 texel = game_position(in.position.xy, f);
+    uint2 n = game_pixel(texel);
+    if ((pixels[n.y * 640 + n.x] >> 24) == 0) discard_fragment();
+    if (f.smooth != 0.0) {
+        // --filter smooth: Catmull-Rom bicubic over the 4x4 game pixels around.
+        float2 t = texel - 0.5;
+        int2 i = int2(floor(t));
+        float2 g = t - floor(t);
+        float2 w[4] = { g * (-0.5 + g * (1.0 - 0.5 * g)), 1.0 + g * g * (-2.5 + 1.5 * g),
+                        g * (0.5 + g * (2.0 - 1.5 * g)), g * g * (-0.5 + 0.5 * g) };
+        float3 sum = 0.0;
+        for (int y = 0; y < 4; y++)
+            for (int x = 0; x < 4; x++)
+                sum += game_color(pixels, i + int2(x - 1, y - 1)).rgb * w[x].x * w[y].y;
+        return float4(saturate(sum), 1.0);
+    }
+    float2 d = fract(texel) - 0.5;
+    float range = 0.5 - 0.5 / f.prescale;
+    float2 t = floor(texel) + (d - clamp(d, -range, range)) * f.prescale + 0.5 - 0.5;
+    int2 i = int2(floor(t));
+    float2 w = t - floor(t);
+    float4 top = mix(game_color(pixels, i), game_color(pixels, i + int2(1, 0)), w.x);
+    float4 bottom = mix(game_color(pixels, i + int2(0, 1)), game_color(pixels, i + int2(1, 1)), w.x);
+    return float4(mix(top, bottom, w.y).rgb, 1.0);
+}
+
+// --filter metalfx: the same, with each pixel taken from MetalFX's upscaled picture of the
+// whole 640x480 picture (`upscaled`, the twin's size).
+fragment float4 fragment_paint_upscaled(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
+                                        constant Fit &f [[buffer(1)]], texture2d<float> upscaled [[texture(0)]]) {
+    uint2 n = game_pixel(game_position(in.position.xy, f));
+    if ((pixels[n.y * 640 + n.x] >> 24) == 0) discard_fragment();
+    return float4(upscaled.read(uint2(in.position.xy)).rgb, 1.0);
+}
+
+// The game's depths into the depth twin: negative = not written by the game. Nearest.
+struct Depth { float depth [[depth(any)]]; };
+fragment Depth fragment_paint_depth(Plain in [[stage_in]], const device float *depths [[buffer(0)]],
+                                    constant Fit &f [[buffer(1)]]) {
+    uint2 p = game_pixel(game_position(in.position.xy, f));
+    float z = depths[p.y * 640 + p.x];
+    if (z < 0.0) discard_fragment();
+    Depth o;
+    o.depth = z;
+    return o;
+}
+
+// The twins shrunk to 640x480 for guest memory: the average colour of the twin pixels each game
+// pixel covers, the depth at its middle, and whether those depths differ (a "mixed" pixel: see
+// `paint_depths`).
+struct Shrunk { float4 color [[color(0)]]; float2 depth [[color(1)]]; };
+fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[texture(0)]],
+                                DEPTH_TEXTURE depth [[texture(1)]], constant Fit &f [[buffer(0)]]) {
+    float2 game = floor(in.position.xy);
+    float2 per = f.size / float2(640.0, 480.0);
+    uint2 from = uint2(game * per);
+    uint2 to = max(uint2((game + 1.0) * per), from + 1);
+    to = min(to, uint2(f.size));
+    float4 sum = 0.0;
+    float low = 1.0, high = 0.0;
+    for (uint y = from.y; y < to.y; y++)
+        for (uint x = from.x; x < to.x; x++) {
+            sum += color.read(uint2(x, y));
+            for (uint s = 0; s < SAMPLES; s++) {
+                float z = DEPTH_READ(uint2(x, y), s);
+                low = min(low, z);
+                high = max(high, z);
+            }
+        }
+    Shrunk o;
+    o.color = sum / float((to.x - from.x) * (to.y - from.y));
+    uint2 middle = min(uint2((game + 0.5) * per), uint2(f.size) - 1);
+    o.depth = float2(DEPTH_READ(middle, 0), high - low);
+    return o;
+}
+"#;
+
+/// How the game's own 640×480 picture is scaled into the twins (`--filter`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Filter {
+    /// Sharp bilinear (flat game pixels, a narrow smooth band at their edges); also where
+    /// MetalFX can't.
+    Sharp,
+    /// Catmull-Rom bicubic.
+    Smooth,
+    /// Apple's MetalFX spatial upscaler (edge-adaptive, sharpening): the default.
+    MetalFx,
+}
+
+/// MetalFX's spatial scaler for one output size (an Objective-C object: MetalFX has no Rust
+/// binding in our crates, so it is called through the Objective-C runtime).
+struct Upscaler {
+    scaler: Retained<objc2::runtime::AnyObject>,
+    size: (u32, u32),
+    input_usage: MTLTextureUsage,
+    output_usage: MTLTextureUsage,
+}
+
+impl Upscaler {
+    /// A spatial scaler from 640×480 BGRA 8 to `size`, or why not.
+    fn new(device: &ProtocolObject<dyn MTLDevice>, size: (u32, u32)) -> Result<Upscaler, String> {
+        use objc2::{class, msg_send, msg_send_id};
+        // SAFETY: MTLFXSpatialScalerDescriptor's documented properties (MetalFX headers,
+        // macOS 13); MTLPixelFormat and NSUInteger values; a perceptual colour mode (0).
+        unsafe {
+            let supported: bool = msg_send![class!(MTLFXSpatialScalerDescriptor), supportsDevice: device];
+            if !supported {
+                return Err("this GPU has no MetalFX spatial scaler".into());
+            }
+            let d: Retained<objc2::runtime::AnyObject> = msg_send_id![class!(MTLFXSpatialScalerDescriptor), new];
+            let _: () = msg_send![&d, setColorTextureFormat: MTLPixelFormat::BGRA8Unorm];
+            let _: () = msg_send![&d, setOutputTextureFormat: MTLPixelFormat::BGRA8Unorm];
+            let _: () = msg_send![&d, setInputWidth: W];
+            let _: () = msg_send![&d, setInputHeight: H];
+            let _: () = msg_send![&d, setOutputWidth: size.0 as usize];
+            let _: () = msg_send![&d, setOutputHeight: size.1 as usize];
+            let _: () = msg_send![&d, setColorProcessingMode: 0isize];
+            let scaler: Option<Retained<objc2::runtime::AnyObject>> = msg_send_id![&d, newSpatialScalerWithDevice: device];
+            let scaler = scaler.ok_or_else(|| format!("MetalFX made no spatial scaler 640x480 -> {}x{}", size.0, size.1))?;
+            let input_usage: MTLTextureUsage = msg_send![&scaler, colorTextureUsage];
+            let output_usage: MTLTextureUsage = msg_send![&scaler, outputTextureUsage];
+            Ok(Upscaler { scaler, size, input_usage, output_usage })
+        }
+    }
+
+    /// Commits a command buffer that upscales `input` (640×480) into `output` (the scaler's size).
+    fn encode(&self, queue: &ProtocolObject<dyn MTLCommandQueue>, input: &Texture, output: &Texture) {
+        use objc2::msg_send;
+        let commands = queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        // SAFETY: the scaler's documented properties and its encode method; textures of the sizes,
+        // format and usages it asked for.
+        unsafe {
+            let _: () = msg_send![&self.scaler, setColorTexture: &**input];
+            let _: () = msg_send![&self.scaler, setOutputTexture: &**output];
+            let _: () = msg_send![&self.scaler, setInputContentWidth: W];
+            let _: () = msg_send![&self.scaler, setInputContentHeight: H];
+            let _: () = msg_send![&self.scaler, encodeToCommandBuffer: &*commands];
+        }
+        commands.commit();
+    }
+}
+
+/// Blending, depth and sampling choices that need their own Metal state objects.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct BlendKey {
+    enabled: bool,
+    source: u32,
+    destination: u32,
+}
+
+pub struct Renderer {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    /// The twins' size in pixels.
+    size: (u32, u32),
+    /// `--metal-scale`: a fixed size, 640×480 times it (fractions allowed: 3.2 is 2048×1536).
+    fixed_scale: Option<f32>,
+    /// Samples per pixel (multisampling, `--msaa`); 1 = off.
+    samples: usize,
+    /// How the game's own pixels are scaled into the twins (`--filter`).
+    filter: Filter,
+    /// --filter metalfx: the scaler for the twins' size (made when first needed).
+    upscaler: Option<Upscaler>,
+    paint_upscaled: Pipeline,
+    targets: Vec<Target>,
+    depth: Texture,
+    /// The depth twin has been filled from guest memory (or cleared) at least once.
+    depth_ready: bool,
+    /// The GPU drew depths since guest memory last got them.
+    depth_newer: bool,
+    /// Per game pixel: the depth twin's block holds different depths (seen at the last
+    /// shrink, until painted over).
+    depth_mixed: Vec<bool>,
+    /// While the game measures its Z-buffer (`measure_zbuffer_depths`): a 640×480 Z-buffer
+    /// rasterized on the CPU with Direct3D 6's own rules, which the Z-buffer's `Lock` returns
+    /// (`exact_depth_triangle`).
+    exact_depth: Option<Vec<u16>>,
+    /// Uploaded textures, by surface; dropped when the game unlocks the surface (rewritten).
+    textures: HashMap<u32, (Texture, bool)>,
+    pipelines: HashMap<BlendKey, Pipeline>,
+    depth_states: HashMap<(u32, bool), Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
+    samplers: HashMap<(u32, u32, u32, u32), Retained<ProtocolObject<dyn MTLSamplerState>>>,
+    clear_pipelines: [Pipeline; 3],
+    paint: Pipeline,
+    paint_depth: Pipeline,
+    shrink: Pipeline,
+    pass: Option<Pass>,
+    /// Guest memory as it was at Lock, by surface.
+    locked: HashMap<u32, Vec<u16>>,
+    /// The picture handed to the window: a copy of the front twin.
+    shown: Option<Texture>,
+    shrunk_color: Texture,
+    shrunk_depth: Texture,
+    /// White 1×1, for drawing without a texture.
+    white: Texture,
+}
+
+fn function(library: &ProtocolObject<dyn MTLLibrary>, name: &str) -> Result<Retained<ProtocolObject<dyn MTLFunction>>, String> {
+    library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| format!("no {name} in the shader"))
+}
+
+impl Renderer {
+    /// Sets up the GPU side. `affine`: the original's straight (not perspective-correct)
+    /// interpolation; `fixed_scale`: a fixed resolution (1-8); `samples`: multisampling (1 = off;
+    /// the largest the GPU supports up to it).
+    pub fn new(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter) -> Result<Renderer, String> {
+        let metal = crate::display::metal()?;
+        let (device, queue) = (metal.device.clone(), metal.queue.clone());
+        let samples = [8, 4, 2, 1].into_iter().find(|&n| n <= samples.max(1) as usize && device.supportsTextureSampleCount(n)).unwrap_or(1);
+        let (depth_texture_type, depth_read) = if samples > 1 { ("depth2d_ms<float>", "depth.read(p, s)") } else { ("depth2d<float>", "depth.read(p)") };
+        let source = SHADER
+            .replace("INTERPOLATION", if affine { "[[center_no_perspective]]" } else { "" })
+            .replace("DEPTH_TEXTURE", depth_texture_type)
+            .replace("SAMPLES", &samples.to_string());
+        let source = format!("#define DEPTH_READ(p, s) {depth_read}\n{source}");
+        let library = device
+            .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
+            .map_err(|e| format!("the Direct3D shader doesn't compile: {e}"))?;
+        let size = wanted_size(fixed_scale);
+        let depth = depth_texture(&device, size, samples)?;
+        let pipeline = |vertex: &str, fragment: &str, colors: &[MTLPixelFormat], depth: bool, mask: MTLColorWriteMask| -> Result<Pipeline, String> {
+            let d = MTLRenderPipelineDescriptor::new();
+            if depth {
+                d.setRasterSampleCount(samples); // the passes into the twins
+            }
+            d.setVertexFunction(Some(&*function(&library, vertex)?));
+            d.setFragmentFunction(Some(&*function(&library, fragment)?));
+            for (i, f) in colors.iter().enumerate() {
+                // SAFETY: indexes below 8 exist.
+                let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
+                a.setPixelFormat(*f);
+                a.setWriteMask(mask);
+            }
+            if depth {
+                d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            }
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
+        };
+        let bgra = [MTLPixelFormat::BGRA8Unorm];
+        let clear_pipelines = [
+            pipeline("vertex_clear", "fragment_clear", &bgra, true, MTLColorWriteMask::All),
+            pipeline("vertex_clear", "fragment_clear", &bgra, true, MTLColorWriteMask::None),
+            pipeline("vertex_clear", "fragment_clear", &bgra, true, MTLColorWriteMask::All),
+        ];
+        let paint = pipeline("vertex_full", "fragment_paint", &bgra, true, MTLColorWriteMask::All)?;
+        let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
+        let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
+        let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let [a, b, c] = clear_pipelines;
+        let clear_pipelines = [a?, b?, c?];
+        let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, W, H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
+        let shrunk_depth = texture(&device, MTLPixelFormat::RG32Float, W, H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
+        let white = texture(&device, MTLPixelFormat::BGRA8Unorm, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared)?;
+        replace(&white, 1, 1, &[0xffff_ffffu32]);
+        eprintln!("gorky17: Direct3D on Metal: {}x{}, {} textures, {}{}", size.0, size.1, if affine { "affine" } else { "perspective-correct" }, if samples > 1 { format!("{samples}x multisampling") } else { "no multisampling".into() }, match filter { Filter::Sharp => "", Filter::Smooth => ", smooth filter", Filter::MetalFx => ", MetalFX upscaling" });
+        Ok(Renderer {
+            device,
+            queue,
+            library,
+            size,
+            fixed_scale,
+            samples,
+            filter,
+            upscaler: None,
+            paint_upscaled,
+            targets: Vec::new(),
+            depth,
+            depth_ready: false,
+            depth_newer: false,
+            depth_mixed: vec![false; W * H],
+            exact_depth: None,
+            textures: HashMap::new(),
+            pipelines: HashMap::new(),
+            depth_states: HashMap::new(),
+            samplers: HashMap::new(),
+            clear_pipelines,
+            paint,
+            paint_depth,
+            shrink,
+            pass: None,
+            locked: HashMap::new(),
+            shown: None,
+            shrunk_color,
+            shrunk_depth,
+            white,
+        })
+    }
+
+    /// Where twin pixels lie in the game's picture, and the filter (the shaders' `Fit`).
+    fn fit(&self) -> [f32; 4] {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        [w, h, (w / W as f32).min(h / H as f32).floor().max(1.0), (self.filter == Filter::Smooth) as u32 as f32]
+    }
+
+    fn target_index(&self, surface: u32) -> Option<usize> {
+        self.targets.iter().position(|t| t.surface == surface)
+    }
+
+    /// The render pass into `target`'s twin (and the depth twin), opened if needed. A new twin
+    /// is filled from guest memory first, the depth twin too the first time.
+    fn encoder(&mut self, target: Mem, depth: Option<Mem>) -> Encoder {
+        if let Some(p) = &self.pass {
+            if p.surface == target.surface {
+                return p.encoder.clone();
+            }
+            self.end_pass();
+        }
+        let new = self.target_index(target.surface).is_none();
+        if new {
+            let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+            let color = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private)
+                .expect("Direct3D on Metal: no texture for a render target");
+            let samples = (self.samples > 1).then(|| {
+                multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
+            });
+            self.targets.push(Target { surface: target.surface, color, samples, newer: false, marked: vec![false; W * H] });
+        }
+        let index = self.target_index(target.surface).expect("target");
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachment 0 exists; the textures are live.
+        unsafe {
+            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+            let t = &self.targets[index];
+            match &t.samples {
+                // Multisampled: drawn with all samples (kept for the next pass), resolved into
+                // the picture at the end of the pass.
+                Some(m) => {
+                    c.setTexture(Some(m));
+                    c.setResolveTexture(Some(&t.color));
+                    c.setStoreAction(MTLStoreAction::StoreAndMultisampleResolve);
+                }
+                None => {
+                    c.setTexture(Some(&t.color));
+                    c.setStoreAction(MTLStoreAction::Store);
+                }
+            }
+            c.setLoadAction(if new { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+            c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+            let d = pass.depthAttachment();
+            d.setTexture(Some(&self.depth));
+            d.setLoadAction(if self.depth_ready { MTLLoadAction::Load } else { MTLLoadAction::Clear });
+            d.setClearDepth(1.0);
+            d.setStoreAction(MTLStoreAction::Store);
+        }
+        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: self.size.0 as f64, height: self.size.1 as f64, znear: 0.0, zfar: 1.0 });
+        // Pretransformed vertices aren't clipped in depth by Direct3D: clamp instead.
+        encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
+        self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone() });
+        if new {
+            let all = crate::display::read_picture(target.pixels, target.pitch);
+            self.paint_pixels(&encoder, index, &all, None);
+        }
+        if !self.depth_ready {
+            if let Some(d) = depth {
+                let all = crate::display::read_picture(d.pixels, d.pitch);
+                self.paint_depths(&encoder, &all, None);
+            }
+            self.depth_ready = true;
+        }
+        encoder
+    }
+
+    fn end_pass(&mut self) {
+        if let Some(p) = self.pass.take() {
+            p.encoder.endEncoding();
+            p.commands.commit();
+        }
+    }
+
+    /// Paints game pixels (RGB 565) into the open pass's twin (target `index`): all, or those
+    /// that differ from `before` and their neighbours as far as the filter reads (`reach`).
+    /// Returns how many changed. Every pixel goes to the GPU with its colour, alpha marking the
+    /// painted ones.
+    ///
+    /// The neighbours: the filter blends each game pixel into the twin pixels around it, so a
+    /// painted pixel leaves a faint fringe of its colour beside it. When it changes again (a
+    /// tooltip or a dragged item drawn over the background, then the background back), the
+    /// fringe must go too, or a ghost of the old picture stays (the inventory's smear). A
+    /// neighbour that still holds a shrunk colour is painted with the mark taken off.
+    fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>) -> usize {
+        let changed: Vec<bool> = match before {
+            Some(b) => pixels.iter().zip(b).map(|(p, q)| p != q).collect(),
+            None => vec![true; W * H],
+        };
+        let n = changed.iter().filter(|&&c| c).count();
+        let painted = if before.is_some() { grow(&changed, self.reach()) } else { changed.clone() };
+        let marked = &mut self.targets[index].marked;
+        let values: Vec<u32> = pixels
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let p = if changed[i] {
+                    marked[i] = false;
+                    p
+                } else if marked[i] {
+                    p ^ MARK
+                } else {
+                    p
+                };
+                if painted[i] { 0xff00_0000 | widen565(p) } else { widen565(p) }
+            })
+            .collect();
+        if n > 0 {
+            match self.upscaled(&values) {
+                Some(upscaled) => {
+                    // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
+                    unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
+                    self.full_pass(encoder, &self.paint_upscaled, &values, self.depth_state(8, false));
+                }
+                None => self.full_pass(encoder, &self.paint, &values, self.depth_state(8, false)),
+            }
+        }
+        n
+    }
+
+    /// How far (in game pixels) the filter reads around a pixel: bilinear 1, Catmull-Rom 2;
+    /// MetalFX doesn't say, so a safe 4.
+    fn reach(&self) -> usize {
+        match self.filter {
+            Filter::Sharp => 1,
+            Filter::Smooth => 2,
+            Filter::MetalFx => 4,
+        }
+    }
+
+    /// --filter metalfx: the whole 640×480 picture (`values`, 0xAARRGGBB) upscaled by MetalFX
+    /// to the twins' size, in a command buffer committed now, so before the open pass that reads
+    /// it. A new output each time (a pass may paint more than once). None: other filters, or
+    /// MetalFX can't (said once; then sharp bilinear).
+    fn upscaled(&mut self, values: &[u32]) -> Option<Texture> {
+        if self.filter != Filter::MetalFx {
+            return None;
+        }
+        if self.upscaler.as_ref().is_none_or(|u| u.size != self.size) {
+            match Upscaler::new(&self.device, self.size) {
+                Ok(u) => self.upscaler = Some(u),
+                Err(e) => {
+                    eprintln!("gorky17: warning: {e}; sharp bilinear instead");
+                    self.filter = Filter::Sharp;
+                    return None;
+                }
+            }
+        }
+        let u = self.upscaler.as_ref().expect("upscaler");
+        let opaque: Vec<u32> = values.iter().map(|v| v | 0xff00_0000).collect();
+        let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, W, H, u.input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+        replace(&input, W, H, &opaque);
+        let output = texture(&self.device, MTLPixelFormat::BGRA8Unorm, self.size.0 as usize, self.size.1 as usize, u.output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?;
+        u.encode(&self.queue, &input, &output);
+        Some(output)
+    }
+
+    /// The same for depths (16-bit, 0..65535 = 0..1). A mixed block (`depth_mixed`) is
+    /// painted even if its value didn't change: guest memory has only its middle depth, so the
+    /// game may have written exactly that, and the block's other depths (left from an earlier
+    /// frame, a step nearer or farther) would make the next triangles on the ground fail the
+    /// depth test in streaks.
+    fn paint_depths(&mut self, encoder: &Encoder, depths: &[u16], before: Option<&[u16]>) -> usize {
+        let mut n = 0;
+        let mixed = &mut self.depth_mixed;
+        let values: Vec<f32> = depths
+            .iter()
+            .enumerate()
+            .map(|(i, &z)| {
+                if before.is_some_and(|b| b[i] == z) && !mixed[i] {
+                    -1.0
+                } else {
+                    n += 1;
+                    mixed[i] = false;
+                    z as f32 / 65535.0
+                }
+            })
+            .collect();
+        if n > 0 {
+            self.full_pass(encoder, &self.paint_depth, &values, self.depth_state(8, true));
+        }
+        n
+    }
+
+    fn full_pass<T>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
+        let buffer = buffer(&self.device, values);
+        encoder.setRenderPipelineState(pipeline);
+        encoder.setDepthStencilState(Some(&depth));
+        encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
+        let fit = self.fit();
+        // SAFETY: buffer 0 is the shader's per-pixel values (640x480), buffer 1 its `Fit`.
+        unsafe {
+            encoder.setFragmentBuffer_offset_atIndex(Some(&buffer), 0, 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+    }
+
+    /// A depth state: D3DCMPFUNC (1 never … 8 always) and depth writing.
+    fn depth_state(&self, function: u32, write: bool) -> Retained<ProtocolObject<dyn MTLDepthStencilState>> {
+        let make = || {
+            // SAFETY: plain descriptor setters.
+            let d = unsafe { MTLDepthStencilDescriptor::new() };
+            d.setDepthCompareFunction(MTLCompareFunction(function.clamp(1, 8) as usize - 1));
+            d.setDepthWriteEnabled(write);
+            self.device.newDepthStencilStateWithDescriptor(&d).expect("Direct3D on Metal: no depth state")
+        };
+        // The cache needs &mut; states are cheap to look up, so cache through a cell-free path.
+        match self.depth_states.get(&(function, write)) {
+            Some(s) => s.clone(),
+            None => make(),
+        }
+    }
+
+    fn cached_depth_state(&mut self, function: u32, write: bool) -> Retained<ProtocolObject<dyn MTLDepthStencilState>> {
+        if let Some(s) = self.depth_states.get(&(function, write)) {
+            return s.clone();
+        }
+        let s = self.depth_state(function, write);
+        self.depth_states.insert((function, write), s.clone());
+        s
+    }
+
+    /// Clear2: fills rectangles (game pixels) of the target's twin with a colour (flags 1)
+    /// and of the depth twin with a depth (flags 2). Guest memory is cleared by ddraw.rs.
+    pub fn clear(&mut self, target: Mem, depth: Option<Mem>, rects: &[[i32; 4]], flags: u32, color: u32, z: f32) {
+        let pipeline = match flags & 3 {
+            0 => return,
+            1 => 0,
+            2 => 1,
+            _ => 2,
+        };
+        if let Some(exact) = self.exact_depth.as_mut().filter(|_| flags & 2 != 0) {
+            let value = (z.clamp(0.0, 1.0) * 65535.0).round() as u16;
+            for r in rects {
+                for y in r[1].clamp(0, H as i32)..r[3].clamp(0, H as i32) {
+                    for x in r[0].clamp(0, W as i32)..r[2].clamp(0, W as i32) {
+                        exact[y as usize * W + x as usize] = value;
+                    }
+                }
+            }
+        }
+        let encoder = self.encoder(target, depth);
+        let state = self.cached_depth_state(8, flags & 2 != 0);
+        encoder.setRenderPipelineState(&self.clear_pipelines[pipeline]);
+        encoder.setDepthStencilState(Some(&state));
+        encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
+        let c = [(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff].map(|v| v as f32 / 255.0);
+        for r in rects {
+            #[repr(C)]
+            struct Clear([f32; 4], [f32; 4], f32, [f32; 3]);
+            let u = Clear(r.map(|v| v as f32), [c[0], c[1], c[2], 1.0], z.clamp(0.0, 1.0), [0.0; 3]);
+            // SAFETY: buffer 0 is the shader's `Clear` (48 bytes with padding).
+            unsafe {
+                encoder.setVertexBytes_length_atIndex(NonNull::from(&u).cast(), std::mem::size_of::<Clear>(), 0);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&u).cast(), std::mem::size_of::<Clear>(), 0);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 6);
+            }
+        }
+        // Guest memory got the same values: nothing newer there.
+    }
+
+    /// Draws one DrawPrimitive/DrawIndexedPrimitive call: `kind` is D3DPRIMITIVETYPE (1 points,
+    /// 2 lines, 3 line strip, 4 triangles, 5 strip, 6 fan), `states` the render states.
+    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>) {
+        let state = |s: u32, default: u32| states.get(&s).copied().unwrap_or(default);
+        let (primitive, indices) = match primitive(kind, vertices.len(), indices) {
+            Some(p) => p,
+            None => return,
+        };
+        if vertices.is_empty() || indices.as_ref().is_some_and(|i| i.is_empty()) {
+            return;
+        }
+        let texture = texture.map(|t| self.texture(t));
+        let blend = BlendKey {
+            enabled: state(ALPHABLENDENABLE, 0) != 0,
+            source: state(SRCBLEND, 2),
+            destination: state(DESTBLEND, 1),
+        };
+        let pipeline = self.pipeline(blend);
+        let (function, write) = if state(ZENABLE, 1) != 0 { (state(ZFUNC, 4), state(ZWRITEENABLE, 1) != 0) } else { (8, false) };
+        let depth_state = self.cached_depth_state(function, write);
+        if self.exact_depth.is_some() && primitive == MTLPrimitiveType::Triangle {
+            let order: Vec<usize> = match &indices {
+                Some(i) => i.iter().map(|&v| v as usize).collect(),
+                None => (0..vertices.len()).collect(),
+            };
+            for t in order.chunks_exact(3) {
+                self.exact_depth_triangle([vertices[t[0]], vertices[t[1]], vertices[t[2]]], function, write);
+            }
+        }
+        let sampler = self.sampler(state(TEXTUREMAG, 2), state(TEXTUREMIN, 2), state(TEXTUREADDRESSU, 1), state(TEXTUREADDRESSV, 1));
+        let encoder = self.encoder(target, depth);
+        encoder.setRenderPipelineState(&pipeline);
+        encoder.setDepthStencilState(Some(&depth_state));
+        encoder.setCullMode(MTLCullMode::None);
+        encoder.setTriangleFillMode(if state(FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
+        #[repr(C)]
+        struct Shading(u32, u32, u32, u32);
+        let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture.as_ref().is_some_and(|t| t.1) as u32);
+        let point_size = (self.size.0 as f32 / W as f32).max(1.0);
+        let vertex_buffer = buffer(&self.device, vertices);
+        // SAFETY: buffers and textures as the shader declares them; indices below the vertex count
+        // (checked in `primitive`).
+        unsafe {
+            encoder.setVertexBuffer_offset_atIndex(Some(&vertex_buffer), 0, 0);
+            encoder.setVertexBytes_length_atIndex(NonNull::from(&point_size).cast(), 4, 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&shading).cast(), 16, 0);
+            encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
+            encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
+            match indices {
+                Some(i) => {
+                    let index_buffer = buffer(&self.device, &i);
+                    encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(primitive, i.len(), MTLIndexType::UInt16, &index_buffer, 0);
+                }
+                None => encoder.drawPrimitives_vertexStart_vertexCount(primitive, 0, vertices.len()),
+            }
+        }
+        self.mark_newer(target.surface);
+        if write {
+            self.depth_newer = true;
+        }
+    }
+
+    fn mark_newer(&mut self, surface: u32) {
+        if let Some(i) = self.target_index(surface) {
+            self.targets[i].newer = true;
+        }
+    }
+
+    /// The pipeline for a blend (D3DBLEND factors) and our one vertex format.
+    fn pipeline(&mut self, key: BlendKey) -> Pipeline {
+        if let Some(p) = self.pipelines.get(&key) {
+            return p.clone();
+        }
+        let d = MTLRenderPipelineDescriptor::new();
+        d.setVertexFunction(Some(&*function(&self.library, "vertex_3d").expect("vertex_3d")));
+        d.setFragmentFunction(Some(&*function(&self.library, "fragment_3d").expect("fragment_3d")));
+        d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+        d.setRasterSampleCount(self.samples);
+        // SAFETY: attachment 0 exists.
+        let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+        a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        // The back buffer has no alpha (RGB 565): ours stays 1, so DESTALPHA reads 1 as on Windows.
+        a.setWriteMask(MTLColorWriteMask::Red | MTLColorWriteMask::Green | MTLColorWriteMask::Blue);
+        if key.enabled {
+            let (source, destination) = match (key.source, key.destination) {
+                (12, _) => (5, 6), // BOTHSRCALPHA
+                (13, _) => (6, 5), // BOTHINVSRCALPHA
+                (s, d) => (s, d),
+            };
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(blend_factor(source));
+            a.setSourceAlphaBlendFactor(blend_factor(source));
+            a.setDestinationRGBBlendFactor(blend_factor(destination));
+            a.setDestinationAlphaBlendFactor(blend_factor(destination));
+        }
+        let p = self.device.newRenderPipelineStateWithDescriptor_error(&d).expect("Direct3D on Metal: no pipeline");
+        self.pipelines.insert(key, p.clone());
+        p
+    }
+
+    /// A sampler: D3DFILTER for magnification and minification (1 nearest, else linear),
+    /// D3DTEXTUREADDRESS per axis (1 wrap, 2 mirror, 3 clamp, 4 border).
+    fn sampler(&mut self, mag: u32, min: u32, u: u32, v: u32) -> Retained<ProtocolObject<dyn MTLSamplerState>> {
+        if let Some(s) = self.samplers.get(&(mag, min, u, v)) {
+            return s.clone();
+        }
+        let filter = |f| if f == 1 { MTLSamplerMinMagFilter::Nearest } else { MTLSamplerMinMagFilter::Linear };
+        let address = |a| match a {
+            2 => MTLSamplerAddressMode::MirrorRepeat,
+            3 => MTLSamplerAddressMode::ClampToEdge,
+            4 => MTLSamplerAddressMode::ClampToZero,
+            _ => MTLSamplerAddressMode::Repeat,
+        };
+        let d = MTLSamplerDescriptor::new();
+        d.setMagFilter(filter(mag));
+        d.setMinFilter(filter(min));
+        d.setSAddressMode(address(u));
+        d.setTAddressMode(address(v));
+        let s = self.device.newSamplerStateWithDescriptor(&d).expect("Direct3D on Metal: no sampler");
+        self.samplers.insert((mag, min, u, v), s.clone());
+        s
+    }
+
+    /// The texture of a surface, uploaded (converted to BGRA 8) unless already there; and
+    /// whether its format has alpha.
+    fn texture(&mut self, t: TextureSource) -> (Texture, bool) {
+        if let Some((texture, alpha)) = self.textures.get(&t.surface) {
+            return (texture.clone(), *alpha);
+        }
+        let (w, h) = (t.width.max(1) as usize, t.height.max(1) as usize);
+        let masks = [t.format[4], t.format[5], t.format[6], t.format[7]];
+        let alpha = masks[3] != 0;
+        let mut texels = vec![0u32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let p = crate::cpu::rd16(t.pixels + y as u32 * t.pitch + 2 * x as u32) as u32;
+                texels[y * w + x] = convert_texel(p, masks);
+            }
+        }
+        let texture = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).expect("Direct3D on Metal: no texture");
+        replace(&texture, w, h, &texels);
+        self.textures.insert(t.surface, (texture.clone(), alpha));
+        (texture, alpha)
+    }
+
+    /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,
+    /// guest memory gets the shrunk picture first; then its memory is kept, for `unlock`.
+    pub fn lock(&mut self, surface: Mem, depth: Option<Mem>) {
+        let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
+        let index = self.target_index(surface.surface);
+        if index.is_none() && !is_depth {
+            return;
+        }
+        let color_newer = index.is_some_and(|i| self.targets[i].newer);
+        if color_newer || (is_depth && self.depth_newer) {
+            // Shrink the locked twin's colour (or any twin, for the Z-buffer) and the depths.
+            let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
+            self.shrink_into_memory(color.map(|i| (i, if is_depth { None } else { Some(surface) })), depth);
+        }
+        if let Some(exact) = self.exact_depth.as_ref().filter(|_| is_depth) {
+            write_picture(surface.pixels, surface.pitch, exact);
+        }
+        self.locked.insert(surface.surface, crate::display::read_picture(surface.pixels, surface.pitch));
+    }
+
+    /// `measure_zbuffer_depths` (f_0040bba0) starts or ends (depth_calibration.rs). It draws
+    /// 256×256 triangles of one pixel, each with a corner exactly on a pixel's centre, and
+    /// reads the Z-buffer back into the table that turns the backgrounds' depths into Z values.
+    /// The shrink takes each game pixel's depth from the twin pixel nearest its centre, which
+    /// at most window sizes lies just outside such a tiny triangle: the table got a neighbour's
+    /// or the cleared depth, the backgrounds were written too far away, and the characters
+    /// showed in front of scenery that should hide them (seen at 2.84 times 640×480). So while
+    /// it runs, its triangles also go into a 640×480 Z-buffer on the CPU, rasterized as
+    /// Direct3D 6 does, and its `Lock` reads that one. Afterwards every depth is painted again
+    /// at the next `Unlock` of the Z-buffer (`depth_mixed`), so the twin follows guest memory.
+    pub fn exact_depth(&mut self, on: bool) {
+        self.exact_depth = on.then(|| vec![u16::MAX; W * H]);
+        if !on {
+            self.depth_mixed.fill(true);
+        }
+    }
+
+    /// One triangle into `exact_depth`, as Direct3D 6 rasterizes it: pixel centres at whole
+    /// coordinates, the top-left fill rule (a centre exactly on an edge belongs to the
+    /// triangle if the edge is a top or a left one), depth interpolated linearly in screen
+    /// space and stored as the GPU stores it (16 bits), with the depth test `function`.
+    fn exact_depth_triangle(&mut self, v: [Vertex; 3], function: u32, write: bool) {
+        if let Some(exact) = self.exact_depth.as_mut() {
+            exact_triangle(exact, v, function, write);
+        }
+    }
+
+    /// Unlock of a surface that isn't 640×480: a texture, uploaded again when next used.
+    pub fn forget_texture(&mut self, surface: u32) {
+        self.textures.remove(&surface);
+    }
+
+    /// Unlock: what the game changed goes into the twin. A texture's surface is uploaded again
+    /// the next time it is used.
+    pub fn unlock(&mut self, surface: Mem, target: Mem, depth: Option<Mem>) {
+        self.textures.remove(&surface.surface);
+        let Some(before) = self.locked.remove(&surface.surface) else { return };
+        let after = crate::display::read_picture(surface.pixels, surface.pitch);
+        if after == before {
+            return;
+        }
+        if depth.is_some_and(|d| d.surface == surface.surface) {
+            let encoder = self.encoder(target, depth);
+            self.paint_depths(&encoder, &after, Some(&before));
+        } else if self.target_index(surface.surface).is_some() {
+            let encoder = self.encoder(surface, depth);
+            let index = self.target_index(surface.surface).expect("target");
+            self.paint_pixels(&encoder, index, &after, Some(&before));
+        }
+    }
+
+    /// Shrinks twins into guest memory: target `index`'s colour (into `color`'s memory, if
+    /// given) and the depths (into `depth`, if the GPU drew depths since). Waits for the GPU.
+    fn shrink_into_memory(&mut self, index: Option<(usize, Option<Mem>)>, depth: Option<Mem>) {
+        let Some((index, color)) = index else { return };
+        self.end_pass();
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachments 0 and 1 exist; the textures are live.
+        unsafe {
+            for (i, t) in [&self.shrunk_color, &self.shrunk_depth].into_iter().enumerate() {
+                let a = pass.colorAttachments().objectAtIndexedSubscript(i);
+                a.setTexture(Some(t));
+                a.setLoadAction(MTLLoadAction::DontCare);
+                a.setStoreAction(MTLStoreAction::Store);
+            }
+        }
+        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        encoder.setRenderPipelineState(&self.shrink);
+        // SAFETY: textures 0 and 1 and buffer 0 as the shader declares them.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&self.targets[index].color), 0);
+            encoder.setFragmentTexture_atIndex(Some(&self.depth), 1);
+            let fit = self.fit();
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
+        commands.commit();
+        // SAFETY: waits until the GPU is done; then the shared textures hold the result.
+        unsafe { commands.waitUntilCompleted() };
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: W, height: H, depth: 1 } };
+        if let Some(m) = color {
+            let mut bgra = vec![0u32; W * H];
+            // SAFETY: a 640x480 BGRA 8 texture into 640x480 words.
+            unsafe { self.shrunk_color.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), W * 4, region, 0) };
+            // Each value with its lowest red, green and blue bits flipped (MARK), so that any
+            // write by the game shows at Unlock, even of the very colour the shrink gave: a
+            // game pixel covers several twin pixels, and a leftover of an earlier frame among them
+            // (a character's edge) moves their average by less than one RGB 565 step. Without
+            // the mark, the background drawn over it compared equal and the leftover stayed
+            // (dark lines, orange specks). The game sees colours one step off at most.
+            let pixels: Vec<u16> = bgra.iter().map(|&v| narrow565(v) ^ MARK).collect();
+            write_picture(m.pixels, m.pitch, &pixels);
+            self.targets[index].newer = false;
+            self.targets[index].marked.fill(true);
+        }
+        if let Some(d) = depth.filter(|_| self.depth_newer) {
+            let mut z = vec![[0f32; 2]; W * H];
+            // SAFETY: a 640x480 RG32Float texture into 640x480 pairs of floats.
+            unsafe { self.shrunk_depth.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(z.as_mut_ptr().cast()).unwrap(), W * 8, region, 0) };
+            let depths: Vec<u16> = z.iter().map(|&[v, _]| (v.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
+            for (m, [_, spread]) in self.depth_mixed.iter_mut().zip(&z) {
+                *m = *spread > 0.0;
+            }
+            write_picture(d.pixels, d.pitch, &depths);
+            self.depth_newer = false;
+        }
+    }
+
+    /// Guest memory of `surface` gets its twin's picture if the GPU drew since (for saving
+    /// screens and hashes).
+    pub fn sync(&mut self, surface: Mem) {
+        if let Some(i) = self.target_index(surface.surface).filter(|&i| self.targets[i].newer) {
+            self.shrink_into_memory(Some((i, Some(surface))), None);
+        }
+    }
+
+    /// Saves `surface`'s twin, at full resolution, as a 24-bit BMP (`--save-screens`).
+    pub fn save_twin(&mut self, surface: u32, path: &std::path::Path) -> std::io::Result<()> {
+        self.end_pass();
+        let Some(i) = self.target_index(surface) else { return Ok(()) };
+        let source = self.targets[i].color.clone();
+        let (w, h) = (source.width(), source.height());
+        let copy = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).map_err(std::io::Error::other)?;
+        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
+        // SAFETY: same size and format; then wait and read the shared copy (rows of w*4 bytes).
+        let mut bgra = vec![0u8; w * h * 4];
+        unsafe {
+            blit.copyFromTexture_toTexture(&source, &copy);
+            blit.endEncoding();
+            commands.commit();
+            commands.waitUntilCompleted();
+            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+            copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0);
+        }
+        let row = (w * 3 + 3) & !3;
+        let mut out = Vec::with_capacity(54 + row * h);
+        out.extend_from_slice(b"BM");
+        for v in [54 + row * h, 0, 54, 40, w, h] {
+            out.extend_from_slice(&(v as u32).to_le_bytes());
+        }
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&24u16.to_le_bytes());
+        for v in [0u32, (row * h) as u32, 2835, 2835, 0, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for y in (0..h).rev() {
+            let start = out.len();
+            for x in 0..w {
+                out.extend_from_slice(&bgra[(y * w + x) * 4..(y * w + x) * 4 + 3]);
+            }
+            out.resize(start + row, 0);
+        }
+        std::fs::write(path, out)
+    }
+
+    /// Flip: ddraw.rs has swapped the front and back surfaces' memory; the twins swap the same
+    /// way, and the front one goes to the window. Then the resolution follows the window.
+    pub fn flip(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
+        self.end_pass();
+        let (f, b) = (self.target_index(front.surface), self.target_index(back.surface));
+        match (f, b) {
+            (Some(f), Some(b)) => {
+                self.targets[f].surface = back.surface;
+                self.targets[b].surface = front.surface;
+            }
+            (None, Some(b)) => self.targets[b].surface = front.surface,
+            (Some(f), None) => self.targets[f].surface = back.surface,
+            (None, None) => {}
+        }
+        // The front twin (made from memory if the GPU never drew into it: the game's own picture).
+        if self.target_index(front.surface).is_none() {
+            let _ = self.encoder(front, depth);
+            self.end_pass();
+        }
+        let i = self.target_index(front.surface).expect("front twin");
+        let source = self.targets[i].color.clone();
+        let (w, h) = (source.width(), source.height());
+        if self.shown.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
+            self.shown = Some(texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no texture"));
+        }
+        let shown = self.shown.clone().expect("shown");
+        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
+        // SAFETY: same size and format.
+        unsafe { blit.copyFromTexture_toTexture(&source, &shown) };
+        blit.endEncoding();
+        commands.commit();
+        crate::display::submit_texture(shown);
+        self.follow_window(front, back, depth);
+    }
+
+    /// A new size if the window's picture has one: twins are shrunk into memory where the GPU
+    /// drew, then dropped and made again from memory at the new size.
+    fn follow_window(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
+        let wanted = wanted_size(self.fixed_scale);
+        if wanted == self.size {
+            return;
+        }
+        for m in [front, back] {
+            if let Some(i) = self.target_index(m.surface) {
+                let d = if self.depth_newer { depth } else { None };
+                if self.targets[i].newer || d.is_some() {
+                    self.shrink_into_memory(Some((i, Some(m))), d);
+                }
+            }
+        }
+        self.targets.clear();
+        self.size = wanted;
+        self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");
+        self.depth_ready = false;
+        self.depth_mixed.fill(false);
+        eprintln!("gorky17: Direct3D on Metal: now {}x{}", wanted.0, wanted.1);
+    }
+}
+
+/// The twins' size: the window's picture rectangle (at least 640×480, at most 8 times it), or
+/// 640×480 times a fixed scale.
+fn wanted_size(fixed_scale: Option<f32>) -> (u32, u32) {
+    if let Some(s) = fixed_scale {
+        let s = s.clamp(1.0, 8.0);
+        return ((W as f32 * s).round() as u32, (H as f32 * s).round() as u32);
+    }
+    let w = crate::display::PICTURE_WIDTH.load(std::sync::atomic::Ordering::Relaxed);
+    let h = crate::display::PICTURE_HEIGHT.load(std::sync::atomic::Ordering::Relaxed);
+    (w.clamp(W as u32, 8 * W as u32), h.clamp(H as u32, 8 * H as u32))
+}
+
+/// Metal's primitive and the index list for a Direct3D primitive type; fans (which Metal
+/// doesn't have) become triangle lists. None: a type we don't draw, or an index out of range.
+fn primitive(kind: u32, vertices: usize, indices: Option<&[u16]>) -> Option<(MTLPrimitiveType, Option<Vec<u16>>)> {
+    if indices.is_some_and(|i| i.iter().any(|&v| v as usize >= vertices)) {
+        return None;
+    }
+    let p = match kind {
+        1 => MTLPrimitiveType::Point,
+        2 => MTLPrimitiveType::Line,
+        3 => MTLPrimitiveType::LineStrip,
+        4 => MTLPrimitiveType::Triangle,
+        5 => MTLPrimitiveType::TriangleStrip,
+        6 => {
+            let at = |n: usize| indices.map_or(n as u16, |i| i[n]);
+            let n = indices.map_or(vertices, |i| i.len());
+            let list = (1..n.saturating_sub(1)).flat_map(|k| [at(0), at(k), at(k + 1)]).collect();
+            return Some((MTLPrimitiveType::Triangle, Some(list)));
+        }
+        _ => return None,
+    };
+    Some((p, indices.map(|i| i.to_vec())))
+}
+
+fn blend_factor(f: u32) -> MTLBlendFactor {
+    match f {
+        1 => MTLBlendFactor::Zero,
+        3 => MTLBlendFactor::SourceColor,
+        4 => MTLBlendFactor::OneMinusSourceColor,
+        5 => MTLBlendFactor::SourceAlpha,
+        6 => MTLBlendFactor::OneMinusSourceAlpha,
+        7 => MTLBlendFactor::DestinationAlpha,
+        8 => MTLBlendFactor::OneMinusDestinationAlpha,
+        9 => MTLBlendFactor::DestinationColor,
+        10 => MTLBlendFactor::OneMinusDestinationColor,
+        11 => MTLBlendFactor::SourceAlphaSaturated,
+        _ => MTLBlendFactor::One,
+    }
+}
+
+/// RGB 565 to 0x00RRGGBB.
+/// A 640×480 mask grown by `r` pixels in every direction (a square around each set pixel).
+fn grow(mask: &[bool], r: usize) -> Vec<bool> {
+    let spread = |line: &[bool]| -> Vec<bool> {
+        // Set where a set pixel is at most r away: a running count over a window of 2r + 1.
+        let len = line.len();
+        let mut out = vec![false; len];
+        let mut count = 0usize;
+        for i in 0..len + r {
+            if i < len && line[i] {
+                count += 1;
+            }
+            if i >= 2 * r + 1 && line[i - 2 * r - 1] {
+                count -= 1;
+            }
+            if i >= r && count > 0 {
+                out[i - r] = true;
+            }
+        }
+        out
+    };
+    let mut rows = Vec::with_capacity(W * H);
+    for y in 0..H {
+        rows.extend(spread(&mask[y * W..(y + 1) * W]));
+    }
+    let mut out = vec![false; W * H];
+    for x in 0..W {
+        let column: Vec<bool> = (0..H).map(|y| rows[y * W + x]).collect();
+        for (y, v) in spread(&column).into_iter().enumerate() {
+            out[y * W + x] = v;
+        }
+    }
+    out
+}
+
+fn widen565(p: u16) -> u32 {
+    let (r, g, b) = ((p >> 11) as u32 & 31, (p >> 5) as u32 & 63, p as u32 & 31);
+    (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2)
+}
+
+/// 0xAARRGGBB (a BGRA 8 texel read as a word) to RGB 565, rounded.
+fn narrow565(v: u32) -> u16 {
+    let (r, g, b) = ((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
+    (((r * 31 + 127) / 255) << 11 | ((g * 63 + 127) / 255) << 5 | ((b * 31 + 127) / 255)) as u16
+}
+
+/// A 16-bit texel with channel masks (red, green, blue, alpha) to 0xAARRGGBB; no alpha mask:
+/// opaque.
+fn convert_texel(p: u32, masks: [u32; 4]) -> u32 {
+    let channel = |mask: u32, missing: u32| {
+        if mask == 0 {
+            return missing;
+        }
+        let max = mask >> mask.trailing_zeros();
+        ((p & mask) >> mask.trailing_zeros()) * 255 / max
+    };
+    channel(masks[3], 255) << 24 | channel(masks[0], 0) << 16 | channel(masks[1], 0) << 8 | channel(masks[2], 0)
+}
+
+fn texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: usize, h: usize, usage: MTLTextureUsage, storage: MTLStorageMode) -> Result<Texture, String> {
+    // SAFETY: plain descriptor setters.
+    unsafe {
+        let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false);
+        d.setUsage(usage);
+        d.setStorageMode(storage);
+        device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {w}x{h} texture"))
+    }
+}
+
+fn depth_texture(device: &ProtocolObject<dyn MTLDevice>, size: (u32, u32), samples: usize) -> Result<Texture, String> {
+    if samples > 1 {
+        return multisampled(device, MTLPixelFormat::Depth32Float, size, samples);
+    }
+    let (w, h) = (size.0 as usize, size.1 as usize);
+    texture(device, MTLPixelFormat::Depth32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private)
+}
+
+/// A multisampled texture the GPU draws into and reads (`samples` per pixel), in GPU memory.
+fn multisampled(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, size: (u32, u32), samples: usize) -> Result<Texture, String> {
+    // SAFETY: plain descriptor setters.
+    unsafe {
+        let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, size.0 as usize, size.1 as usize, false);
+        d.setTextureType(MTLTextureType::MTLTextureType2DMultisample);
+        d.setSampleCount(samples);
+        d.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+        d.setStorageMode(MTLStorageMode::Private);
+        device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {}x{} texture with {samples} samples", size.0, size.1))
+    }
+}
+
+fn replace(texture: &ProtocolObject<dyn MTLTexture>, w: usize, h: usize, texels: &[u32]) {
+    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+    // SAFETY: `texels` holds w*h words, rows of w*4 bytes.
+    unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(texels.as_ptr() as *mut _).unwrap(), w * 4) };
+}
+
+/// A GPU buffer holding a copy of `values` (the GPU reads the copy later, the caller's data
+/// may change).
+fn buffer<T>(device: &ProtocolObject<dyn MTLDevice>, values: &[T]) -> Retained<ProtocolObject<dyn MTLBuffer>> {
+    let bytes = std::mem::size_of_val(values).max(4);
+    let dummy = 0u32;
+    let pointer = if values.is_empty() { NonNull::from(&dummy).cast() } else { NonNull::new(values.as_ptr() as *mut std::ffi::c_void).unwrap() };
+    // SAFETY: `bytes` readable bytes at `pointer`; shared storage.
+    unsafe { device.newBufferWithBytes_length_options(pointer, bytes, MTLResourceOptions::MTLResourceStorageModeShared) }.expect("Direct3D on Metal: no buffer")
+}
+
+/// Writes a 640×480 16-bit picture into guest memory at `pixels`, `pitch` bytes per row.
+fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
+    for (y, row) in picture.chunks_exact(W).enumerate() {
+        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
+        let dst = unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add((pixels + y as u32 * pitch) as usize), W * 2) };
+        for (x, p) in row.iter().enumerate() {
+            dst[2 * x..2 * x + 2].copy_from_slice(&p.to_le_bytes());
+        }
+    }
+}
+
+/// `Renderer::exact_depth_triangle`'s work, on a 640×480 Z-buffer.
+fn exact_triangle(exact: &mut [u16], v: [Vertex; 3], function: u32, write: bool) {
+    let p = v.map(|v| (v.x as f64, v.y as f64, v.z as f64));
+    let edge = |a: (f64, f64, f64), b: (f64, f64, f64), x: f64, y: f64| (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0);
+    let mut p = p;
+    let mut area = edge(p[0], p[1], p[2].0, p[2].1);
+    if area == 0.0 {
+        return;
+    }
+    if area < 0.0 {
+        p.swap(1, 2);
+        area = -area;
+    }
+    // Interior where all three edge values are positive; an edge's own centres count if
+    // the interior is below a horizontal edge (top) or right of the edge (left).
+    let edges = [(p[1], p[2]), (p[2], p[0]), (p[0], p[1])];
+    let top_left = edges.map(|(a, b)| (b.1 == a.1 && b.0 > a.0) || b.1 < a.1);
+    let x0 = p.iter().map(|q| q.0).fold(f64::MAX, f64::min).ceil().max(0.0) as i32;
+    let x1 = p.iter().map(|q| q.0).fold(f64::MIN, f64::max).floor().min(W as f64 - 1.0) as i32;
+    let y0 = p.iter().map(|q| q.1).fold(f64::MAX, f64::min).ceil().max(0.0) as i32;
+    let y1 = p.iter().map(|q| q.1).fold(f64::MIN, f64::max).floor().min(H as f64 - 1.0) as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (fx, fy) = (x as f64, y as f64);
+            let w = edges.map(|(a, b)| edge(a, b, fx, fy));
+            if (0..3).any(|i| w[i] < 0.0 || (w[i] == 0.0 && !top_left[i])) {
+                continue;
+            }
+            let z = (w[0] * p[0].2 + w[1] * p[1].2 + w[2] * p[2].2) / area;
+            let value = (z.clamp(0.0, 1.0) * 65535.0).round() as u16;
+            let i = y as usize * W + x as usize;
+            let old = exact[i];
+            let pass = match function {
+                1 => false,
+                2 => value < old,
+                3 => value == old,
+                4 => value <= old,
+                5 => value > old,
+                6 => value != old,
+                7 => value >= old,
+                _ => true,
+            };
+            if pass && write {
+                exact[i] = value;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calibration_triangles_cover_their_corner_pixel() {
+        // measure_zbuffer_depths's triangle: (x, y), (x+1, y), (x+1, y+1). Direct3D 6 fills only
+        // pixel (x, y): its centre is the corner, on the top and the left edge.
+        let mut z = vec![u16::MAX; W * H];
+        let at = |x: f32, y: f32| Vertex { x, y, z: 0.5, rhw: 1.0, ..Default::default() };
+        for (x, y) in [(10.0, 20.0), (0.0, 0.0), (255.0, 255.0)] {
+            exact_triangle(&mut z, [at(x, y), at(x + 1.0, y), at(x + 1.0, y + 1.0)], 4, true);
+        }
+        let written: Vec<usize> = (0..W * H).filter(|&i| z[i] != u16::MAX).collect();
+        assert_eq!(written, vec![0, 20 * W + 10, 255 * W + 255]);
+        assert_eq!(z[20 * W + 10], 32768);
+        // Two triangles sharing an edge fill each pixel once (the other order too).
+        let mut z = vec![u16::MAX; W * H];
+        exact_triangle(&mut z, [at(0.0, 0.0), at(4.0, 0.0), at(0.0, 4.0)], 8, true);
+        let mut count = vec![0u8; W * H];
+        for (i, v) in z.iter().enumerate() { count[i] += (*v != u16::MAX) as u8; }
+        let mut z2 = vec![u16::MAX; W * H];
+        exact_triangle(&mut z2, [at(4.0, 0.0), at(4.0, 4.0), at(0.0, 4.0)], 8, true);
+        for (i, v) in z2.iter().enumerate() { count[i] += (*v != u16::MAX) as u8; }
+        assert!(count.iter().all(|&c| c <= 1));
+        assert_eq!(count.iter().filter(|&&c| c == 1).count(), 16);
+    }
+
+    #[test]
+    fn masks_grow_into_squares() {
+        let mut mask = vec![false; W * H];
+        mask[100 * W + 200] = true; // one pixel
+        mask[W - 1] = true; // the top-right corner: the square is cut at the edges
+        let grown = grow(&mask, 2);
+        let set: Vec<(usize, usize)> = (0..W * H).filter(|&i| grown[i]).map(|i| (i % W, i / W)).collect();
+        let square: Vec<(usize, usize)> = (98..=102).flat_map(|y| (198..=202).map(move |x| (x, y))).collect();
+        let corner: Vec<(usize, usize)> = (0..=2).flat_map(|y| (W - 3..W).map(move |x| (x, y))).collect();
+        assert_eq!(set.len(), square.len() + corner.len());
+        assert!(square.iter().chain(&corner).all(|p| set.contains(p)));
+        assert_eq!(grow(&mask, 0), mask);
+    }
+
+    #[test]
+    fn fans_become_triangle_lists() {
+        let (p, i) = primitive(6, 4, None).unwrap();
+        assert_eq!(p, MTLPrimitiveType::Triangle);
+        assert_eq!(i.unwrap(), vec![0, 1, 2, 0, 2, 3]);
+        let (_, i) = primitive(6, 5, Some(&[4, 3, 2, 1])).unwrap();
+        assert_eq!(i.unwrap(), vec![4, 3, 2, 4, 2, 1]);
+        assert!(primitive(4, 3, Some(&[0, 1, 3])).is_none(), "index out of range");
+        assert_eq!(primitive(4, 3, None).unwrap().1, None);
+    }
+
+    #[test]
+    fn colors_convert_both_ways() {
+        assert_eq!(widen565(0xffff), 0xffffff);
+        assert_eq!(widen565(0xf800), 0xff0000);
+        for p in [0u16, 0x1234, 0xf800, 0x07e0, 0x001f, 0xffff, 0x8410] {
+            assert_eq!(narrow565(widen565(p)), p, "{p:#x}");
+        }
+        // ARGB 4444 and 1555 texels, and 565 (no alpha: opaque).
+        assert_eq!(convert_texel(0xf00f, [0x0f00, 0x00f0, 0x000f, 0xf000]), 0xff0000ff);
+        assert_eq!(convert_texel(0x7c00, [0x7c00, 0x03e0, 0x001f, 0x8000]), 0x00ff0000);
+        assert_eq!(convert_texel(0x07e0, [0xf800, 0x07e0, 0x001f, 0]), 0xff00ff00);
+    }
+}

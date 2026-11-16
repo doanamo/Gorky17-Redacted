@@ -18,7 +18,8 @@
 
 use crate::cpu::{Cpu, arg, read_cstr, stdcall_return};
 
-/// The list item the runtime selects: the game's own rasterizer (Phase 3 renders in software).
+/// The game's own rasterizer's list item: selected with --software; otherwise the first other
+/// item, the Direct3D device (drawn on Metal, Phase 4b).
 pub const CHOICE: &str = "Software Renderer";
 /// The open dialog's handle (one at a time: dialog boxes are modal).
 const DIALOG_HANDLE: u32 = 0x0009_0000;
@@ -68,6 +69,15 @@ impl ListBox {
             self.selected = found;
         }
         found
+    }
+
+    /// Selects the first item whose text isn't `text`; returns its index and text.
+    pub fn select_other(&mut self, text: &str) -> Option<(usize, String)> {
+        let found = self.items.iter().position(|(_, t)| t != text);
+        if found.is_some() {
+            self.selected = found;
+        }
+        found.map(|i| (i, self.items[i].1.clone()))
     }
 
     pub fn selected(&self) -> Option<usize> {
@@ -129,12 +139,18 @@ pub fn call(c: &mut Cpu, function: &str) -> bool {
             }
             *open = Some(Dialog::default());
             call_dialog_proc(c, dialog_proc, WM_INITDIALOG, 0, param);
-            let d = crate::state().user32.dialog.as_mut().expect("dialog state");
             // The player's choice: CHOICE in the dialog's list box, if there is one.
-            let chosen = d.list_boxes.iter_mut().find_map(|(_, l)| l.select_exact(CHOICE).map(|i| (i, l.len())));
+            // The first other item, the Direct3D device (drawn on Metal; with --software the
+            // Software Renderer).
+            let direct3d = crate::state().direct3d;
+            let d = crate::state().user32.dialog.as_mut().expect("dialog state");
+            let chosen = d.list_boxes.iter_mut().find_map(|(_, l)| {
+                let n = l.len();
+                if direct3d { l.select_other(CHOICE).map(|(i, t)| (i, n, t)) } else { l.select_exact(CHOICE).map(|i| (i, n, CHOICE.to_string())) }
+            });
             match chosen {
-                Some((i, n)) => eprintln!("gorky17: dialog {template:#x}: chose \"{CHOICE}\" (item {i} of {n})"),
-                None => eprintln!("gorky17: warning: dialog {template:#x}: no \"{CHOICE}\" in its list; keeping the game's preselection"),
+                Some((i, n, t)) => eprintln!("gorky17: dialog {template:#x}: chose \"{t}\" (item {i} of {n})"),
+                None => eprintln!("gorky17: warning: dialog {template:#x}: no choice in its list; keeping the game's preselection"),
             }
             if d.result.is_none() {
                 call_dialog_proc(c, dialog_proc, WM_COMMAND, IDOK, 0);

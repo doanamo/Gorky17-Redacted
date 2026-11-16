@@ -1,0 +1,57 @@
+# The inventory screen (the smear fix and the UI's tick rate, Source/Runtime/RESULTS.md): loads
+# the battle repro save, opens the inventory with the backpack button, hovers two items, then
+# drags the pistol towards the hero with the mouse moving every frame.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu: onto "load"
+60 click left
+100 move 320 299    # slot 1 ("battle")
+110 click left      # loads it
+200 move 20 450     # the backpack button
+210 click left      # the inventory opens (screen 2)
+250 move 45 90      # onto the bayonet (tooltip)
+270 move 50 135     # onto the rifle
+290 move 200 300    # off the items
+300 move 50 230     # onto the pistol
+310 down left       # picks it up
+311 move 50 230
+312 move 55 228
+313 move 60 226
+314 move 65 224
+315 move 70 222
+316 move 75 220
+317 move 80 218
+318 move 85 216
+319 move 90 214
+320 move 95 212
+321 move 100 210
+322 move 105 208
+323 move 110 206
+324 move 115 204
+325 move 120 202
+326 move 125 200
+327 move 130 198
+328 move 135 196
+329 move 140 194
+330 move 145 192
+331 move 150 190
+332 move 155 188
+333 move 160 186
+334 move 165 184
+335 move 170 182
+336 move 175 180
+337 move 180 178
+338 move 185 176
+339 move 190 174
+340 move 195 172
+341 move 200 170
+342 move 205 168
+343 move 210 166
+344 move 215 164
+345 move 220 162
+346 move 225 160
+347 move 230 158
+348 move 235 156
+349 move 240 154
+350 move 245 152
+351 move 250 150
+360 up left

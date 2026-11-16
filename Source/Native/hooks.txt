@@ -25,3 +25,5 @@
 0x00481ce0 replace party_refresh
 0x004134e0 replace build_main_menu
 0x004201d0 replace debug_keys_update
+0x00405e10 replace draw_screen
+0x0040bba0 replace measure_zbuffer_depths

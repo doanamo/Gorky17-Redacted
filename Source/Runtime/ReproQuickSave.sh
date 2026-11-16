@@ -11,7 +11,7 @@ rm -rf Build/Repro/QuickSaves Build/Repro/QuickSaveScreens
 mkdir -p Build/Repro/QuickSaves/SaveGame Build/Repro/QuickSaveScreens
 cp Saves/SaveGame/1.sav Saves/SaveGame/1.sav.dat Saves/SaveGame/1.bmp Build/Repro/QuickSaves/SaveGame/
 set +e
-Build/gorky17 --background --deterministic --skip-intro-videos --saves Build/Repro/QuickSaves \
+Build/gorky17 --background --software --deterministic --skip-intro-videos --saves Build/Repro/QuickSaves \
     --input "Source/Runtime/$script.txt" --quit-after-frames "$frames" \
     --save-screens Build/Repro/QuickSaveScreens --screens-every "${QUICK_EVERY:-100}" Game/gorky17.exe "$@" > Build/Repro/QuickSave.txt 2>&1
 echo "exit code $?"

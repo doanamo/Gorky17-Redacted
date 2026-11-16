@@ -49,8 +49,17 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Menu.c" 0x405e10 0x416330 0x40a400 0x407e80 0x407f10 0x407f50 0x40c0d0 0x40a690 \
     -postScript Decompile.java "out=$out/Decompiled/Input.c" 0x404be0 0x404110 0x404c10 \
     -postScript Decompile.java "out=$out/Decompiled/Threads.c" 0x410ef0 0x410f50 0x4110a0 0x40a330 \
-    -postScript Decompile.java "out=$out/Decompiled/PositionalSound.c" 0x4325b0 0x432720 0x432570
+    -postScript Decompile.java "out=$out/Decompiled/PositionalSound.c" 0x4325b0 0x432720 0x432570 \
+    -postScript Decompile.java "out=$out/Decompiled/Ticks.c" 0x405ca0 0x403f60 0x403e80 0x406040 0x405410 0x44fdc0
 L=$logs/Reports.out.txt
+# The game's clock (Source/Runtime/RESULTS.md, "The UI's 30 ticks a second"): main_loop starts
+# the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
+# drawn frame, and 30 again), runs screen_update when game_tick returns 0 and draws otherwise,
+# with the fraction since the last tick in 0x535958, which only animation_blend reads.
+T=$out/Decompiled/Ticks.c
+expect "ticks: main_loop starts the clock at the rate" "$(grep -c 'FUN_00403e80((double)_DAT_0051c7c0,1000)' "$T" | tr -d ' ')" 1
+expect "ticks: screen_update sets 30 and 0" "$(grep -c '_DAT_0051c7c0 = 0x41f00000;\|_DAT_0051c7c0 = 0;' "$T" | tr -d ' ')" 2
+expect "ticks: the fraction, written and read" "$(grep -c 'DAT_00535958' "$T" | tr -d ' ')" 4
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
 expect "video: .avi -> .asf swap in FUN_0045d620" "$(grep -c 's__asf_\|DAT_005252e8' "$out/Decompiled/VideoPlay.c" | tr -d ' ')" 1
@@ -369,7 +378,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=155 sure=126 guess=29"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=170 sure=132 guess=38"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
