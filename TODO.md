@@ -77,6 +77,9 @@ _(none yet)_
 - [ ] Show remaining move and attack points on character cards; grey out a character's portrait once both are used up [Medium] (the bars and grey-out are in the battle panel since 2026-11-16, `portrait.rs`, same tests as the inventory screen; waiting for the user to try it; the numbers are not done)
 - [ ] Rebalance weapon armor penetration: many weapons have similar values. Low-caliber weapons should still do good damage to lightly armored enemies, and large calibers should be saved for armored ones [Medium]
 - [ ] Loading a location should not wait for a fake minimum time; it should finish as quickly as possible. The minimum time from the spinner task above applies to the launch loading screen only [Medium]
+- [ ] Redesign stat distribution: players dump every point into Luck, because it is unclear what each stat does and why there is a choice. Make each stat's effect clear and give the choice a real trade-off [Medium]
+- [ ] Balancing: tranquilizers should stun for one round only [Medium]
+- [ ] Balancing: increase enemy health in hard mode (depends on the difficulty levels task above) [Medium]
 
 ## Bindings
 
@@ -89,3 +92,4 @@ _(none yet)_
 ## Process
 
 _(none yet)_
+- [ ] Item tooltips: second row with weapon damage and armor percentages, healing amount on the second row (implemented 2026-11-16; waiting for the user to try it and settle the wording and layout) [Medium]
