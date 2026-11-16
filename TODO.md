@@ -67,14 +67,14 @@ _(none yet)_
 - [ ] Add a smooth fade in and out between music tracks to hide jarring transitions [Medium]
 - [ ] Add quick save and quick load keybinds [Medium]
 - [ ] Render text at high resolution, even when upscaled [Medium]
-- [ ] Make the item selection popup larger, so no scrolling is needed [Medium]
+- [ ] Make the item selection popup larger, so no scrolling is needed [Medium] (implemented 2026-11-16 as columns; waiting for the user to try it)
 - [ ] Allow panning all scroll panels with two-finger trackpad motion [Medium]
 - [ ] Add difficulty levels beyond the default Normal, including a harder one [Medium]
 - [ ] Support a widescreen aspect ratio [Medium]
 - [ ] Add two active weapon slots that can be switched between quickly [Medium]
 - [ ] Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - [ ] Allow reusing an item stack multiple times without reselecting it [Medium]
-- [ ] Show remaining move and attack points on character cards; grey out a character's portrait once both are used up [Medium]
+- [ ] Show remaining move and attack points on character cards; grey out a character's portrait once both are used up [Medium] (the bars and grey-out are in the battle panel since 2026-11-16, `portrait.rs`, same tests as the inventory screen; waiting for the user to try it; the numbers are not done)
 - [ ] Rebalance weapon armor penetration: many weapons have similar values. Low-caliber weapons should still do good damage to lightly armored enemies, and large calibers should be saved for armored ones [Medium]
 - [ ] Loading a location should not wait for a fake minimum time; it should finish as quickly as possible. The minimum time from the spinner task above applies to the launch loading screen only [Medium]
 

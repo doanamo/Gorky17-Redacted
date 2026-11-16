@@ -1,0 +1,15 @@
+# The item list panel (item_list.rs, --trace; TestRuntime.sh): loads the battle repro save, walks
+# into the first battle as Battle.txt does and opens the item list.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 250     # main menu: onto "load"
+60 click left
+100 move 320 254    # onto slot 1 ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1000 move 57 452    # the item list button
+1010 click left     # the item list opens
+1100 move 100 300   # onto an item
+1110 move 200 165   # onto the second column's first item (the hover shows its tooltip)
+1150 click left     # picks it

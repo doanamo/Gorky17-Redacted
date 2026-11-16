@@ -125,7 +125,7 @@ pub fn decode_frame(dims: u32, data: u32, rd: impl Fn(u32) -> u16) -> Frame {
 
 /// A frame of a sprite set in guest memory: its table (set + 0xc) has 8 bytes per frame, where
 /// its pixels start (from set + 0x10) and its dims. None for a frame it doesn't have.
-fn guest_frame(set: u32, frame: u32) -> Option<Frame> {
+pub fn guest_frame(set: u32, frame: u32) -> Option<Frame> {
     if frame >= rd32(set + 8) {
         return None;
     }

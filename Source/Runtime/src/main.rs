@@ -73,6 +73,7 @@ mod ffmpeg_bindings;
 mod files;
 mod free_ranges;
 mod heap;
+mod item_list;
 mod input;
 mod keys;
 mod kernel32;
@@ -80,6 +81,7 @@ mod loader;
 mod loading;
 mod miles;
 mod ole32;
+mod portrait;
 mod registry;
 mod threads;
 mod trap;
@@ -387,10 +389,13 @@ pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
 pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
     let c = unsafe { &mut *c };
     let done = match function {
-        0x0041_b920 => cursor::draw_sprite_frame(c),
+        0x0041_b920 => portrait::bars(c) || cursor::draw_sprite_frame(c),
         0x0041_0ef0 => loading::start(),
         0x0041_10a0 => loading::stop(),
         0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_0af0 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
+        0x004b_0f90 => item_list::update(c),
+        0x004b_12f0 => item_list::draw(c),
+        0x0047_d6e0 => portrait::draw(c),
         _ => false,
     };
     done as i32
