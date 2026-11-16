@@ -29,7 +29,7 @@
 1600 key escape     # control by now: the in-game menu
 1650 move 320 348   # onto "save"
 1660 click left
-1720 move 320 254   # onto slot 1 ("empty 1"): a click starts typing its name
+1720 move 320 299   # onto slot 1 (the quick slot is first, y 254) ("empty 1"): a click starts typing its name
 1730 click left
 1760 key b
 1770 key a

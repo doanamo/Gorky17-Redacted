@@ -435,6 +435,9 @@ impl ApplicationHandler<Request> for App {
                         }
                         return;
                     }
+                    if crate::quick_save::key(code, event.state == ElementState::Pressed, event.repeat, self.modifiers.super_key()) {
+                        return;
+                    }
                     let text = event.text.as_ref().and_then(|t| {
                         let mut chars = t.chars();
                         match (chars.next(), chars.next()) {

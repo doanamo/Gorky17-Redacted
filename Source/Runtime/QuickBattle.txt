@@ -1,0 +1,19 @@
+# F5 in the first battle (ReproQuickSave.sh QuickBattle uses the battle repro save): Battle.txt, then F5 and F9.
+# Loads the battle repro save and walks into the first battle (ReproBattle.sh, TestRuntime.sh;
+# format: input.rs, parse_script). Needs SaveGame\1.sav from BattleSave.txt. Frames are
+# deterministic-run frames (--deterministic --skip-intro-videos).
+# Two paths lead on from the first location: north-east to a weapon, south-west straight to a
+# battle. The second walk click reaches it: the game autosaves (SaveGame\battle.sav, frame 316),
+# loads the battle location behind a JPEG loading picture (frame 344), a short dialogue plays by
+# itself, and the battle grid is up by frame 1000.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left
+1100 move 250 330   # in the battle: a tile in reach (green)
+1110 click left     # Cole Sullivan walks there
+1300 key f5          # quick save in the battle
+1400 key f9          # quick load in the battle

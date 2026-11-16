@@ -62,8 +62,11 @@
 0x00410ef0  start_loading_animation      sure   stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack)
 0x00410f50  loading_animation_thread     sure   the loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped
 0x004110a0  stop_loading_animation       sure   tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has
+0x004129e0  release_menu_thumbnail       guess  releases the two thumbnail surfaces (0x54c880, the screen captured on entering the menu, and 0x54c7a0, the one loaded for the hovered slot); the menu's teardown calls it
 0x00413380  play_intro_video             guess  plays introkon.asf
+0x004133c0  capture_menu_thumbnail       sure   entering the menu in a running game: shrinks the screen into a 213x160 buffer (0x55d3a0) and wraps it as the surface 0x54c880, the picture a save writes
 0x004134e0  build_main_menu              sure   builds the menu screen's root menu (0x56e204) and its submenus (load 0x56e20c, save 0x56e208, options 0x56e210); items: text, callback or submenu
+0x00415830  save_slot_save               sure   a save slot widget's save (thiscall): save_game(slot's path, the widget's text), the picture SaveGame\<slot>.bmp from 0x54c880, then closes the menu; quick_save.rs repeats it without closing
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
 0x004169e0  load_sprite_set              sure   returns the sprite set (.spr) of that name, loading it the first time; later calls count references
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)
@@ -71,6 +74,7 @@
 0x0041c3a0  copy_pixels_mmx              sure   copies 16-bit pixels with MMX (8 bytes at a time); draw_sprite_row_mmx's copy
 0x0041c5a0  draw_sprite_row_mmx          sure   draw_sprite_row for CPUs with MMX (0x659114): the same pixels, copied by copy_pixels_mmx
 0x0041c8a0  draw_sprite_row              sure   draws one row of a compressed sprite frame: skip n pixels (< 0x8000), n times one color (0x8000), n pixels as they are (0xc000), 0 ends
+0x004201d0  debug_keys_update            sure   every frame: with the debug flag 0x54c466 (command-line switch), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav; other debug keys; hooked (quick_save.rs) to carry out F5/F9 requests first
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
 0x0042e790  item_description_draw      sure   the inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item
 0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
@@ -136,9 +140,15 @@
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
+0x0045bf90  game_state_blocks_save       guess  true while something forbids saving (0x68b154 set, or the current mode object is one of three at 0x651ad0, 0x64ef40, 0x64fdc0); the Escape menu's save item needs it false
 0x0045c6b0  item_tooltip_set             sure   writes an item's tooltip into the buffer: healing item (kind 0x14) "Name +N HP", weapon with a level "Name Lv.N", else the name; replaced (item_tooltip.rs)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video
+0x00472020  save_game                    sure   writes a save: (path, name) to SaveGame\<n>.sav and its .dat
+0x00472400  load_game                    sure   loads the save at the path (the load slot's click, continue_game.rs, quick_save.rs); fades and changes location
+0x0047ab90  menu_text_width              sure   the width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances
+0x0047ad40  menu_font_new                guess  the menu font object's constructor (thiscall; name 0x51db34, 256, 256, -6): a 0x1418-byte object, made in build_main_menu
+0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
 0x0047d6e0  draw_portrait  guess  draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed (args: rect, sprite, state); hooked (portrait.rs) so the battle panel greys heroes out of attacks
 0x00481ce0  party_refresh                sure   rebuilds the party array (0x6b4e78, count 0x6b4e90) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader)
 0x00481f50  hero_has_special_item        sure   true if the item (by id) is in the hero's own list of special items (table 0x5270a0, 2 heroes; their own weapons)

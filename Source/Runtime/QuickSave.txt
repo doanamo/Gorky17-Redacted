@@ -1,0 +1,8 @@
+# F5 and F9 in the game (ReproQuickSave.sh QuickSave): continue loads slot 1, F5 saves the quick
+# slot, the party is sent on, F9 loads the quick slot.
+100 move 320 207    # onto "continue"
+200 click left      # loads slot 1
+700 key f5          # quick save
+750 move 300 300    # somewhere else on the ground
+760 click left      # the party walks there
+900 key f9          # quick load: back where F5 saved

@@ -85,6 +85,7 @@ mod miles;
 mod ole32;
 mod party;
 mod portrait;
+mod quick_save;
 mod registry;
 mod threads;
 mod trap;
@@ -400,9 +401,13 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),
         0x0045_c6b0 => item_tooltip::show(c),
-        0x0045_bef0 => item_tooltip::draw(c),
+        0x0045_bef0 => {
+            quick_save::draw_toast(c);
+            item_tooltip::draw(c)
+        }
         0x0048_1ce0 => party::refresh(c),
         0x0041_34e0 => continue_game::build_menu(c),
+        0x0042_01d0 => quick_save::frame(c),
         _ => false,
     };
     done as i32

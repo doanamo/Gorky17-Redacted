@@ -180,6 +180,7 @@ impl User32 {
             let m = match action {
                 Action::Move(x, y) => Some(self.input.mouse_move(x, y)),
                 Action::Button(b, pressed) => Some(self.input.mouse_button(b, pressed, crate::state().clock.ticks())),
+                Action::Key(code, pressed) if crate::quick_save::key(code, pressed, false, false) => None,
                 Action::Key(code, pressed) => self.input.key(code, pressed, script_char(code)),
                 Action::Close => {
                     self.request_close();

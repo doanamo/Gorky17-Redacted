@@ -24,3 +24,4 @@
 0x0045bef0 replace tooltip_draw
 0x00481ce0 replace party_refresh
 0x004134e0 replace build_main_menu
+0x004201d0 replace debug_keys_update

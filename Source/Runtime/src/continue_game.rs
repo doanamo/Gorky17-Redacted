@@ -25,7 +25,7 @@ const ROOT_MENU: u32 = 0x0056_e204;
 /// Non-zero while a game is running (the menu then has "resume").
 const GAME_RUNNING: u32 = 0x0059_2840;
 /// The load menu's slots.
-const SLOTS: u32 = 30;
+const SLOTS: u32 = crate::quick_save::SLOT;
 /// The callback's name for the placeholder address (main.rs dispatch).
 pub const CALLBACK: &str = "GORKY17!continue_game";
 /// The button's text, in the style of the menu's others.
@@ -82,6 +82,7 @@ pub fn build_menu(c: &mut Cpu) -> bool {
     }
     call_guest(c, BUILD_MENU, &[]);
     BUILDING.store(false, Ordering::Relaxed);
+    crate::quick_save::add_slots(c);
     if rd32(GAME_RUNNING) == 0 {
         if let Some(slot) = newest_slot() {
             add_button(c);
@@ -123,30 +124,42 @@ fn add_button(c: &mut Cpu) {
     wr32(array, item);
 }
 
-/// The button was clicked (the callback, cdecl, one argument): does what a click on the newest
-/// save's slot in the load menu does (`f_00415470`).
+/// Whether the slot's save file exists (as the load menu checks: it opens).
+pub fn slot_exists(slot: u32) -> bool {
+    crate::state().files.host_path(&format!("SaveGame\\{slot}.sav")).is_some_and(|p| p.is_file())
+}
+
+/// Does what a click on the slot in the load menu does (`f_00415470`): sound, fade, load, and
+/// (`leave_menu`, from a menu) leave the menu.
+pub fn load_slot(c: &mut Cpu, slot: u32, leave_menu: bool) {
+    let saved = c.esp;
+    let buf = c.esp - 0x40;
+    c.esp = buf;
+    call_guest(c, SPRINTF, &[buf, FMT_D, slot]);
+    let path = call_guest(c, SAVE_PATH, &[9, buf]);
+    let file = call_guest(c, FOPEN, &[path, MODE_RB]);
+    if file != 0 {
+        call_guest(c, PLAY_SOUND, &[SND_KEYACCEPT, SND_DATA, ONE]);
+        call_guest(c, FCLOSE, &[file]);
+        wr32(FADE_FLAG, ONE);
+        call_guest(c, FADE, &[0, FADE_STEP]);
+        let path = call_guest(c, SAVE_PATH, &[9, buf]);
+        eprintln!("gorky17: loading slot {slot}");
+        call_guest(c, LOAD_SAVE, &[path]);
+        if leave_menu {
+            call_guest(c, LEAVE_MENU, &[]);
+        }
+    }
+    c.esp = saved;
+}
+
+/// The button was clicked (the callback, cdecl, one argument): loads the newest save.
 pub fn call(c: &mut Cpu, name: &str) -> bool {
     if name != CALLBACK {
         return false;
     }
     if let Some(slot) = newest_slot() {
-        let saved = c.esp;
-        let buf = c.esp - 0x40;
-        c.esp = buf;
-        call_guest(c, SPRINTF, &[buf, FMT_D, slot]);
-        let path = call_guest(c, SAVE_PATH, &[9, buf]);
-        let file = call_guest(c, FOPEN, &[path, MODE_RB]);
-        if file != 0 {
-            call_guest(c, PLAY_SOUND, &[SND_KEYACCEPT, SND_DATA, ONE]);
-            call_guest(c, FCLOSE, &[file]);
-            wr32(FADE_FLAG, ONE);
-            call_guest(c, FADE, &[0, FADE_STEP]);
-            let path = call_guest(c, SAVE_PATH, &[9, buf]);
-            eprintln!("gorky17: continue: loading slot {slot}");
-            call_guest(c, LOAD_SAVE, &[path]);
-            call_guest(c, LEAVE_MENU, &[]);
-        }
-        c.esp = saved;
+        load_slot(c, slot, true);
     }
     c.esp += 4; // ret
     true

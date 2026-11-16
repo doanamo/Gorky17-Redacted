@@ -7,7 +7,7 @@
 # itself, and the battle grid is up by frame 1000.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 254    # onto slot 1 ("battle")
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

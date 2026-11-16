@@ -1,0 +1,11 @@
+# The Escape menu of a running game with the quick slot (ReproQuickSave.sh QuickEscape): continue
+# loads slot 1, Escape opens the menu.
+100 move 320 207
+200 click left
+700 key escape
+750 move 320 348    # onto "save"
+800 click left      # the save list, the quick slot first
+900 move 320 252    # onto the quick slot (the first slot under the title)
+1000 click left     # saves into it, as any slot
+1100 key a          # the save list asks for a name (as for any slot): "a"
+1150 key enter       # saves the slot
