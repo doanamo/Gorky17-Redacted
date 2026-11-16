@@ -74,6 +74,7 @@ _(none yet)_
 - [ ] Add two active weapon slots that can be switched between quickly [Medium]
 - [ ] Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - [ ] Allow reusing an item stack multiple times without reselecting it [Medium]
+- [ ] Show remaining move and attack points on character cards; grey out a character's portrait once both are used up [Medium]
 
 ## Bindings
 

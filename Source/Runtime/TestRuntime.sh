@@ -12,6 +12,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
+#   aim      a click on the battle panel while aiming cancels the aim (~15 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   all      every group (smoke too), side by side (~45 s)
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
@@ -22,7 +23,7 @@
 # Logs/StartupPath.txt) and the game in Game/.
 #
 # Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
-# once per call). `battle`, `cursor` and `smoke` start from the battle save kept for repros
+# once per call). `battle`, `cursor`, `aim` and `smoke` start from the battle save kept for repros
 # (Saves/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
 # `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
 # the game (about 8.5 ms per frame, mostly the Software Renderer): fewer frames is the only way
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
-ALL_GROUPS="build start golden newgame save battle cursor native"
+ALL_GROUPS="build start golden newgame save battle cursor aim native"
 for g in "${groups[@]}"; do
     case " smoke all $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
@@ -117,7 +118,7 @@ group_build() {
     expect "FFmpeg bindings up to date"        "$(cmp -s "$d/ffmpeg_bindings.rs" Source/Runtime/src/ffmpeg_bindings.rs && echo same || echo differ)" same
     # Replacement hooks (Source/Native/hooks.txt): the recompiler writes the call to rt_replaced
     # at the start of each (cursor.rs: draw_sprite_frame; loading.rs: the loading animation).
-    expect "replacement hooks generated"       "$(grep -h 'rt_replaced(c, ' "$B/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x410ef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4110a0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */"
+    expect "replacement hooks generated"       "$(grep -h 'rt_replaced(c, ' "$B/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x410ef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4110a0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452520u)) return; /* replacement hook (hooks.txt) */"
 }
 
 group_start() {
@@ -376,6 +377,23 @@ group_cursor() {
     expect "hardware cursor: not in the picture" "$(for f in 100 1100; do a=$(frames $C | grep -E "^  frame $f:" | awk '{print $NF}'); b=$(frames $H | grep -E "^  frame $f:" | awk '{print $NF}'); [ -n "$a" ] && [ "$a" = "$b" ] && echo -n "$f same," || echo -n "$f differ,"; done)" "100 same,1100 differ,"
 }
 
+group_aim() {
+    local d="$out/aim"; rm -rf "$d"; mkdir -p "$d"
+    # aim_mode_update (f_00452520) is a replacement hook (aim.rs). In the attack aiming mode the
+    # game sent every left click to the tile under the mouse, the battle panel's too (a tile
+    # hidden behind it); now a click on the panel is first given to battle_panel_update
+    # (f_004b2440), as the normal mode does, and cancels the aim. BattleAimPanel.txt aims (frame
+    # 1010) and clicks on the panel (1110): the Mac's cursor is the crosshair from 1011, the pointer
+    # again at 1111. (A right click still cancels, a click on the ground still attacks: the original.)
+    use_battle_save "$d/AimLoad"
+    run "$d/aim.txt" --trace --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Runtime/BattleAimPanel.txt --quit-after-frames 1200 --saves "$d/AimLoad"
+    local R="$d/aim.txt"
+    expect "aim: ends at frame 1200"          "$code" 4
+    expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' $R | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "click on the battle panel, aim cancelled"
+    expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' $R | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
+        "1011: 45x45, hotspot 22,22|1042: 45x45, hotspot 22,22|1102: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
+}
+
 group_native() {
     local d="$out/native"; mkdir -p "$d"
     # Generated pixel converters against the game's generator (Source/Native/src/generated_code.c):
@@ -427,7 +445,7 @@ game_unchanged() {
 
 if [ "${groups[*]}" = all ]; then
     build_program
-    # Every group in a process of its own, side by side; `battle` and `cursor` wait for `save`
+    # Every group in a process of its own, side by side; `battle`, `cursor` and `aim` wait for `save`
     # and start from its fresh save. Then the outputs in order and one total.
     self="$root/Source/Runtime/TestRuntime.sh"
     pids=()
@@ -437,7 +455,7 @@ if [ "${groups[*]}" = all ]; then
     done
     wait $save_pid || true
     export BATTLE_SAVE="$root/$out/save/BattleSaves/SaveGame"
-    for g in battle cursor; do
+    for g in battle cursor aim; do
         "$self" "$g" --no-build --out "$out" > "$out/$g.log" 2>&1 & pids+=($!)
     done
     for p in "${pids[@]}"; do wait $p || true; done

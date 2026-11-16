@@ -58,6 +58,7 @@
 //! `extern "C-unwind"`, and while they call into C that may longjmp (game code, exceptions)
 //! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
 
+mod aim;
 mod amstream;
 mod audio;
 mod clock;
@@ -389,6 +390,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0041_b920 => cursor::draw_sprite_frame(c),
         0x0041_0ef0 => loading::start(),
         0x0041_10a0 => loading::stop(),
+        0x0045_2520 => aim::update(c),
         _ => false,
     };
     done as i32
