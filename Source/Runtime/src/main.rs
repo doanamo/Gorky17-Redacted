@@ -39,6 +39,10 @@
 //!                      to a deterministic run
 //!   --skip-intro-videos  skip the start-up videos (topware, logo, intro): they look missing
 //!                      to the game, which goes straight on to the main menu; for quicker runs
+//!   --skip-videos-after <seconds>  every video ends after that long, as if it ended there
+//!                      (its duration is reported shorter): the game plays every video and goes
+//!                      on as after its end; for quicker test runs (amstream.rs). (Escape would
+//!                      skip the rest of a chain: the start-up videos stop at the first.)
 //!   --software-cursor  the game draws its cursor into the picture, as on Windows (always so
 //!                      with --deterministic or --background); otherwise the Mac's own
 //!                      cursor shows the game's picture, without lag (cursor.rs)
@@ -139,6 +143,8 @@ pub struct State {
     pub quit_after_frames: Option<u32>,
     /// --save-sound <file>: the game's sound, mixed, saved as WAV at the end (miles.rs).
     pub save_sound: Option<std::path::PathBuf>,
+    /// --skip-videos-after <seconds>: every video ends after that long (amstream.rs).
+    pub skip_videos_after: Option<std::time::Duration>,
     stop_at_winmain: bool,
     hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
@@ -196,7 +202,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -250,6 +256,7 @@ fn game() {
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
             quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
             save_sound: value("--save-sound").map(std::path::PathBuf::from),
+            skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
             stop_at_winmain: flag("--stop-at-winmain"),
             hooks,
             k32: kernel32::Kernel32::new(),

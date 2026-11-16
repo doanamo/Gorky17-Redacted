@@ -25,6 +25,7 @@ Save anything worth remembering right away, in one of these places:
 
 ## Working style
 - Small steps. Report back after each one; don't run ahead. **Routine steps** (doc updates, renames, adding a check, a rebuild and test run) may be batched in one turn and reported together; stop for the user at decisions, surprises and anything new to learn.
+- **Quick checks for small changes:** `Source/Runtime/TestRuntime.sh` (the smoke test, ~15 s), plus at most the one group that tests what changed; the user checks gameplay on screen. **`TestRuntime.sh all` only at the end of a larger change or when the user asks** (e.g. they can't check something on screen). If a change shifts deterministic timing, say which group's values will need updating.
 - **Keep big output out of the conversation:** send game runs, builds, test runs, Ghidra and logs to a file (`Build/Logs/` or `Tools/Analysis/Output/Logs/`), then show only what matters (`tail`, `grep`, the `DIFF` lines, a count). Never print a whole log or a large file when a search answers the question. Use a subagent for wide searches through logs or code when only the conclusion is needed.
 - Explain what you're doing and why. The user is learning. After a success, explain exactly what was done and why it worked.
 - Use subagents for less demanding tasks: Sonnet for moderate tasks, Haiku for very simple ones. **Never use Fable.**
