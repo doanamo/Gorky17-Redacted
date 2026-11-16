@@ -12,7 +12,8 @@
 //!
 //! The game never runs inside a winit callback and winit never waits for the game.
 //!
-//! The window can be resized; the picture keeps its 640×480 pixels and 4:3 shape inside it
+//! The window can be resized, locked to 4:3 (`set_aspect`), so the picture fills it without bars;
+//! in full screen the lock is lifted and the picture keeps its 640×480 pixels and 4:3 shape inside it
 //! (display.rs, `fit`). **Full screen:** the window's green button, Ctrl+Cmd+F (the Mac's usual
 //! keys, handled here and not passed to the game), or `--fullscreen` at start.
 //!
@@ -38,6 +39,9 @@ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 use objc2::rc::Retained;
 use objc2::ClassType;
+use objc2::msg_send;
+use objc2::runtime::AnyObject;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use objc2_app_kit::{NSBitmapImageRep, NSCursor, NSDeviceRGBColorSpace, NSImage};
 use objc2_foundation::{NSPoint, NSSize};
 
@@ -209,8 +213,43 @@ impl App {
         EVENTS.lock().unwrap().push(e);
     }
 
+    /// Keeps the window at the picture's 4:3 while it is dragged (the Mac's own aspect-ratio
+    /// lock on the content area), so a windowed game never has bars. `full` lifts the lock for
+    /// full screen (the picture then sits centred, black around it, display.rs `fit`).
+    fn set_aspect(&self, full: bool) {
+        let Some(w) = &self.window else { return };
+        let Ok(handle) = w.window_handle() else { return };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return };
+        let view = appkit.ns_view.as_ptr() as *mut AnyObject;
+        // SAFETY: the view is the window's live NSView, on the main thread. Setting the content
+        // resize increments to 1×1 is how AppKit lifts an aspect ratio (the two exclude each other).
+        unsafe {
+            let window: *mut AnyObject = msg_send![view, window];
+            if window.is_null() {
+                return;
+            }
+            if full {
+                let _: () = msg_send![window, setContentResizeIncrements: NSSize::new(1.0, 1.0)];
+            } else {
+                let _: () = msg_send![window, setContentAspectRatio: NSSize::new(crate::display::WIDTH as f64, crate::display::HEIGHT as f64)];
+            }
+        }
+    }
+
+    /// Sets the lock for the window's present state (windowed: on).
+    fn update_aspect(&self) {
+        if let Some(w) = &self.window {
+            self.set_aspect(w.fullscreen().is_some());
+        }
+    }
+
     fn toggle_fullscreen(&self) {
         if let Some(w) = &self.window {
+            // Entering: lift the lock first (AppKit would fit the full-screen window to it);
+            // leaving: the Resized event puts it back.
+            if w.fullscreen().is_none() {
+                self.set_aspect(true);
+            }
             // Borderless on the window's own display: on macOS a full-screen space of its own.
             w.set_fullscreen(if w.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) });
         }
@@ -237,6 +276,7 @@ impl ApplicationHandler<Request> for App {
                         }
                         self.display = crate::display::Display::new(&w);
                         self.window = Some(w);
+                        self.update_aspect();
                         self.publish_bounds();
                         true
                     }
@@ -254,6 +294,7 @@ impl ApplicationHandler<Request> for App {
                     w.set_visible(true);
                     w.focus_window();
                     if START_FULLSCREEN.swap(false, Ordering::Relaxed) {
+                        self.set_aspect(true);
                         w.set_fullscreen(Some(Fullscreen::Borderless(None)));
                     }
                 }
@@ -289,6 +330,7 @@ impl ApplicationHandler<Request> for App {
                 if let (Some(d), Some(w)) = (&self.display, &self.window) {
                     d.resize(w);
                 }
+                self.update_aspect();
                 self.make_cursor();
                 self.publish_bounds();
             }
