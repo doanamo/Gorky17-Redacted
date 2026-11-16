@@ -53,6 +53,7 @@ Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and la
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Runtime/TestRuntime.sh [group|all]     # runtime smoke test (~15 s); a group for what changed; all (~1 min)
 ```
+**Playing while building:** `./BuildGame.sh` may run while a game is open. It copies the new program to `Build/gorky17.new` and renames it over `Build/gorky17` (atomic); the open game keeps the old file until it quits, and the next `Build/gorky17` starts the new one. Never overwrite the file in place (macOS kills the running game).
 All checking scripts print `ok`/`DIFF` (or `skip`) per documented number (helper `Expect.sh`) and exit 1 on any difference. To re-test the analysis in a separate folder: both analysis scripts with `Tools/Analysis/Backup/RebuildTest`.
 
 ## Known facts

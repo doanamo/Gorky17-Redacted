@@ -59,8 +59,9 @@ echo "== FFmpeg (for the videos)"
 
 echo "== The program: the Rust runtime linked with game.o, native.o and FFmpeg"
 GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml
-# Removed first: overwriting the file of a running program gets it killed by macOS; a removed
-# file stays with the running game until it quits.
-rm -f "$build/gorky17"
-cp Source/Runtime/target/release/gorky17 "$build/gorky17"
+# Never overwrite the file of a running program in place: macOS kills it. Copy to a new file and
+# rename it over the old one: the rename is atomic (a relaunch at any moment finds a whole program),
+# the old file stays with the running game until it quits, and the next start gets the new one.
+cp Source/Runtime/target/release/gorky17 "$build/gorky17.new"
+mv -f "$build/gorky17.new" "$build/gorky17"
 echo "program: $build/gorky17"
