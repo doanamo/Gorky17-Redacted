@@ -11,3 +11,9 @@
 0x00410ef0 replace start_loading_animation
 0x004110a0 replace stop_loading_animation
 0x00452520 replace aim_mode_update
+0x00452ac0 replace target_ground_mode_update
+0x00452ec0 replace step_mode_update
+0x00450770 replace target_unit_mode_update_1
+0x00450af0 replace target_unit_mode_update_2
+0x004536e0 replace target_unit_mode_update_3
+0x00453ce0 replace target_unit_mode_update_4

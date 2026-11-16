@@ -120,12 +120,19 @@
 0x004504b0  sound_is_playing             sure   whether the sound object still plays: AIL_quick_status is 3 (Miles' QSTAT_PLAYING)
 0x004504f0  sound_set_pan                sure   sets the sound object's pan (0, 63 or 126; AIL_quick_set_volume)
 0x00450530  sound_set_volume             sure   sets the sound object's volume (AIL_quick_set_volume)
+0x00450770  target_unit_mode_update_1   guess  per-frame update of a unit-target mode (item or the like on a unit, tooltip 0x1f7/0x20a; this+0x68 the hero): right click cancels, left click acts on the unit under the mouse; hooked (aim.rs)
+0x00450af0  target_unit_mode_update_2   guess  per-frame update of a unit-target mode (tooltip 0x20b; this+0x68 the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
 0x00451240  battle_mode_update           guess  the normal battle mode's per-frame update: gives the mouse to battle_panel_update first, then the ground
 0x00452520  aim_mode_update              sure   the attack aiming mode's per-frame update: right click cancels, left click attacks the tile under the mouse; hooked (aim.rs) so a click on the battle panel cancels
 0x004526a0  aim_mode_draw                sure   draws the aiming mode's panel and the crosshair at the mouse (frame 6 + hit chance / 10)
 0x00452a00  aim_mode_cancel              sure   leaves the aiming mode: back to the previous mode (and the defend animation if a defend was on)
+0x00452ac0  target_ground_mode_update   guess  per-frame update of a ground-click mode (cursor frame 5, tooltip 0x1fa): right click cancels; hooked (aim.rs)
+0x00452ec0  step_mode_update            guess  per-frame update of the mode entered by clicking the active hero: a click on a tile next to it acts; calls the panel but does not stop for it; hooked (aim.rs)
+0x004536e0  target_unit_mode_update_3   guess  per-frame update of a unit-target mode (tooltip 0x1f7/0x20a; this+0x6c the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
+0x00453ce0  target_unit_mode_update_4   guess  per-frame update of a unit-target mode (tooltip 0x4 or 0x12, 0x20b; this+0x6c the hero): same pattern; hooked (aim.rs)
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video
 0x004ae1e0  load_jpeg_to_surface         guess  decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter
+0x004b1a20  panel_portrait_at_mouse     sure   the hero whose portrait on the battle panel is under the mouse (0 if none or the panel is hidden)
 0x004b2440  battle_panel_update          sure   the battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel

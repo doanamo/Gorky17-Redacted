@@ -75,6 +75,8 @@ _(none yet)_
 - [ ] Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - [ ] Allow reusing an item stack multiple times without reselecting it [Medium]
 - [ ] Show remaining move and attack points on character cards; grey out a character's portrait once both are used up [Medium]
+- [ ] Rebalance weapon armor penetration: many weapons have similar values. Low-caliber weapons should still do good damage to lightly armored enemies, and large calibers should be saved for armored ones [Medium]
+- [ ] Loading a location should not wait for a fake minimum time; it should finish as quickly as possible. The minimum time from the spinner task above applies to the launch loading screen only [Medium]
 
 ## Bindings
 

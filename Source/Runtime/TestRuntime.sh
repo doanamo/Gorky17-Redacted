@@ -118,7 +118,7 @@ group_build() {
     expect "FFmpeg bindings up to date"        "$(cmp -s "$d/ffmpeg_bindings.rs" Source/Runtime/src/ffmpeg_bindings.rs && echo same || echo differ)" same
     # Replacement hooks (Source/Native/hooks.txt): the recompiler writes the call to rt_replaced
     # at the start of each (cursor.rs: draw_sprite_frame; loading.rs: the loading animation).
-    expect "replacement hooks generated"       "$(grep -h 'rt_replaced(c, ' "$B/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x410ef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4110a0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452520u)) return; /* replacement hook (hooks.txt) */"
+    expect "replacement hooks generated"       "$(grep -h 'rt_replaced(c, ' "$B/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x410ef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4110a0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x450770u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x450af0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452520u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452ac0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x452ec0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4536e0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x453ce0u)) return; /* replacement hook (hooks.txt) */"
 }
 
 group_start() {
@@ -389,7 +389,7 @@ group_aim() {
     run "$d/aim.txt" --trace --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Runtime/BattleAimPanel.txt --quit-after-frames 1200 --saves "$d/AimLoad"
     local R="$d/aim.txt"
     expect "aim: ends at frame 1200"          "$code" 4
-    expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' $R | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "click on the battle panel, aim cancelled"
+    expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' $R | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "mode 0x452520 is running|click on the battle panel in mode 0x452520, cancelled"
     expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' $R | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
         "1011: 45x45, hotspot 22,22|1042: 45x45, hotspot 22,22|1102: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
 }

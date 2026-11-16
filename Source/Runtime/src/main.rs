@@ -390,7 +390,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0041_b920 => cursor::draw_sprite_frame(c),
         0x0041_0ef0 => loading::start(),
         0x0041_10a0 => loading::stop(),
-        0x0045_2520 => aim::update(c),
+        0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_0af0 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
         _ => false,
     };
     done as i32
