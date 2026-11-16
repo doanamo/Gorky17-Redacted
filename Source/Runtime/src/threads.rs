@@ -123,7 +123,7 @@ pub fn switch_point() {
 }
 
 /// Sleep(ms).
-fn sleep(ms: u32) {
+pub fn sleep(ms: u32) {
     let clock = &mut crate::state().clock;
     let pause = if ms == 0 && clock.is_deterministic() { crate::clock::STEP } else { Duration::from_millis(ms as u64) };
     let mut s = scheduler();

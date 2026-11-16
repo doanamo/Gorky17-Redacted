@@ -72,6 +72,7 @@ mod input;
 mod keys;
 mod kernel32;
 mod loader;
+mod loading;
 mod miles;
 mod ole32;
 mod registry;
@@ -379,6 +380,8 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
     let c = unsafe { &mut *c };
     let done = match function {
         0x0041_b920 => cursor::draw_sprite_frame(c),
+        0x0041_0ef0 => loading::start(),
+        0x0041_10a0 => loading::stop(),
         _ => false,
     };
     done as i32

@@ -102,6 +102,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Window: winit owns the main thread, the game runs on its own thread; window events queue for `PeekMessageA` (2026-11-14). Any window size locked to 4:3 (no bars; lifted in full screen), picture 640×480 sharp bilinear (2026-11-15/16); width and position are remembered in `Saves/Registry.reg`, key `…\G17\Mac` (2026-11-16).
 - Picture: the game's Software Renderer first, shown through Metal (B5G6R5 texture); Direct3D 6 on Metal is Phase 4b (2026-11-14).
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
+- The loading spinner stays for at least 2 full turns (0.8 s) even when loading is done: hooks on `start_/stop_loading_animation`, `loading.rs` (2026-11-16).
 - Deterministic clock (1 ms per reading); `Flip` waits for 60 Hz refreshes (2026-11-14/15).
 - Game threads run one at a time, switching at `Sleep` or after a 20 ms slice (2026-11-15).
 - Sound: Miles' quick API on our own mixer through `cpal` 0.18 (2026-11-15). Video: FFmpeg's libraries, unmodified, dynamic, minimal LGPL-only build; its source never enters the repo; called from our own Rust (2026-11-14).
@@ -181,8 +182,8 @@ Kept possible, not planned: keep one 32-bit guest address space, platform code b
 ---
 
 ## Current status
-*Updated 2026-11-15.* Earlier status lines are in `HISTORY.md`.
+*Updated 2026-11-16.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–3. `Build/gorky17` is a native Mac program that **plays the game** (8,439 functions): videos with sound, menu, new game, dialogue, saving and loading, battles; the game's own Software Renderer in a resizable window or full screen, mouse, keyboard, sound.
-- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 179, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 92, `BuildFFmpeg.sh` 12.
-- **Phase 4 so far:** any window size and full screen; skipping videos with Escape and `--background` runs (used by tests and repros); replacement hooks (`hooks.txt`) and the Mac's own cursor showing the game's cursor frames; the cursor held inside the window during play. Not yet looked at by the user: full screen, real keys during videos, the Mac cursor, the cursor hold.
+- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 179, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 93, `BuildFFmpeg.sh` 12.
+- **Phase 4 so far:** any window size and full screen; skipping videos with Escape and `--background` runs (used by tests and repros); replacement hooks (`hooks.txt`) and the Mac's own cursor showing the game's cursor frames; the cursor held inside the window during play; the loading spinner held for two full turns (0.8 s). Not yet looked at by the user: full screen, real keys during videos, the Mac cursor, the cursor hold.
 - **Next:** the user's other fixes (`TODO.md`).

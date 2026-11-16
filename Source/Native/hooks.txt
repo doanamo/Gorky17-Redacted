@@ -8,3 +8,5 @@
 #            arguments, set eax). When it returns 0 the original runs as usual.
 0x004012a0 entry   WinMain
 0x0041b920 replace draw_sprite_frame
+0x00410ef0 replace start_loading_animation
+0x004110a0 replace stop_loading_animation

@@ -219,11 +219,14 @@ R=$out/new_game.txt
 expect "new game: ends at frame 1000"      "$code $(grep -c '^gorky17: quitting after 1000 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
 expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
 expect "new game: cutscene played"         "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s, sound 114.0 s from 0.200 s'
-expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: start 0x[0-9a-f]+|ended \([A-Za-z]+)' $R | sed 's/^  //' | paste -sd';' -),$(grep -c '^  thread [0-9] -> thread [0-9] at ' $R | tr -d ' ')" "thread 1 created: start 0x410f50;thread 1 ended (ExitThread,4"
+expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: start 0x[0-9a-f]+|ended \([A-Za-z]+)' $R | sed 's/^  //' | paste -sd';' -),$(grep -c '^  thread [0-9] -> thread [0-9] at ' $R | tr -d ' ')" "thread 1 created: start 0x410f50;thread 1 ended (ExitThread,84"
+# The spinner stays for two full turns of its 20 frames (loading.rs): the counter must reach 40, and the
+# thread runs from the first to the last turn change for at least 800 ms (20 ms per frame, 2 x 20 frames).
+expect "new game: spinner shows 2 full turns" "$(grep -oE '^  loading animation: [0-9]+ frames, counter [0-9]+ -> [0-9]+' $R | sed 's/^  //'),$(grep -E '^  thread [0-9] -> thread [0-9] at ' $R | awk '{t=$(NF-1)+0; if (!f) f=t; l=t} END {print (l-f >= 800 ? "800+" : "short")}')" "loading animation: 20 frames, counter 0 -> 40,800+"
 # Sound (miles.rs): what the location loads and plays by frame 1000 (music, ambient loops,
 # effects, the dialogue's speech), and the recording's length.
-expect "new game: sounds loaded by kind"   "$(grep -oE '^  sound 0x[0-9a-f]+: (MP3|WAV)' $R | awk '{print $NF}' | sort | uniq -c | awk '{print $2" "$1}' | paste -sd, -),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "MP3 6,WAV 7,144.1 s)"
-expect "new game: pictures at 212, 1000"   "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)" "f6edd44d6a93675b,8d79e2581063354a"
+expect "new game: sounds loaded by kind"   "$(grep -oE '^  sound 0x[0-9a-f]+: (MP3|WAV)' $R | awk '{print $NF}' | sort | uniq -c | awk '{print $2" "$1}' | paste -sd, -),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "MP3 6,WAV 7,144.9 s)"
+expect "new game: pictures at 212, 1000"   "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)" "f6edd44d6a93675b,603e50654d10a137"
 
 echo "== The first battle (Source/Runtime/BattleSave.txt, Battle.txt)"
 # A new game up to a save in slot 1 ("battle"), made where the player first gets control.
@@ -268,7 +271,7 @@ echo "== The cursor (Source/Runtime/src/cursor.rs, Source/Native/hooks.txt)"
 # Deterministic runs keep the game's own (software) cursor; --check-cursor compares cursor.rs'
 # decoding with what the game draws: equal, except in the fade to black after loading the save
 # (frames 119-128), which darkens the finished picture, cursor and all.
-expect "cursor: replacement hook generated" "$(grep -h 'rt_replaced(c, ' "$out/Build/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */"
+expect "cursor: replacement hook generated" "$(grep -h 'rt_replaced(c, ' "$out/Build/Generated/"code_*.c | sed 's/^ *//' | paste -sd'|' -)" "if (rt_replaced(c, 0x410ef0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x4110a0u)) return; /* replacement hook (hooks.txt) */|if (rt_replaced(c, 0x41b920u)) return; /* replacement hook (hooks.txt) */"
 rm -rf "$out/CursorLoad"
 mkdir -p "$out/CursorLoad/SaveGame"
 cp "$out/BattleSaves/SaveGame/"1.* "$out/CursorLoad/SaveGame/"

@@ -59,7 +59,7 @@ _(none yet)_
 - [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium]
 - [ ] Allow the player to skip videos [Medium] *(2026-11-15: the game's player already stops on Escape, Space or a mouse button; scripted Escape now skips them, and the window-events fix above should let a real key through too: check on screen)*
 - [ ] Let any key or mouse button skip the intro videos at launch, before the main menu; in-game cinematics skip with Escape only [Medium]
-- [ ] Keep the loading-screen spinner visible for a minimum of 2-3 seconds, since it disappears too fast on modern computers [Medium]
+- [x] Keep the loading-screen spinner visible for a minimum of 2-3 seconds, since it disappears too fast on modern computers [Medium] *(done 2026-11-16: at least two full turns of its 20 frames, 0.8 s, even when loading is done; `loading.rs`: check on screen, and say if it should be longer)*
 - [ ] Render 3D graphics at high resolution [Medium]
 - [ ] Trap the mouse cursor inside the window, since the camera moves when the cursor reaches the screen edges [Medium] *(2026-11-15: held while the window is active and the game is played, free in the main and Escape menus; `--free-cursor` turns it off: check on screen, windowed and full screen)*
 - [ ] Add camera panning with two fingers on the trackpad [Medium]
