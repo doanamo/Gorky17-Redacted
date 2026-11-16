@@ -40,7 +40,8 @@ const FIRST_ATOM: u32 = 0xc000;
 const WM_CREATE: u32 = 0x0001;
 const WM_SIZE: u32 = 0x0005;
 const WM_ACTIVATE: u32 = 0x0006;
-const WM_CLOSE: u32 = 0x0010;
+/// The game's quit flag (0 running, 1 close asked, 2 ending): set by its window procedure for WM_CLOSE.
+const QUIT_FLAG: u32 = 0x535888;
 const WM_SHOWWINDOW: u32 = 0x0018;
 const WM_ACTIVATEAPP: u32 = 0x001c;
 const WM_NCCREATE: u32 = 0x0081;
@@ -109,6 +110,15 @@ impl User32 {
         self.windows.iter().position(|w| w.is_some()).map(|i| WINDOW_HANDLES + 4 * i as u32)
     }
 
+    /// The window's close button. Windows would post WM_CLOSE, but once the game has started its
+    /// main handler (`f_004011b0`) swallows it: the original had no close button (a borderless
+    /// window). So the quit flag its window procedure would set for WM_CLOSE is set directly; the
+    /// message pump (`f_00403d00`) sees it and ends the game the way the game's own exit does
+    /// (`f_00401f20`, `exit_with_message`).
+    fn request_close(&mut self) {
+        wr32(QUIT_FLAG, 1);
+    }
+
     /// Moves the window's events (main thread) into the message queue.
     fn collect_events(&mut self) {
         let Some(hwnd) = self.main_window() else { return };
@@ -116,7 +126,7 @@ impl User32 {
         let deterministic = crate::state().clock.is_deterministic() || window::background();
         for e in window::take_events() {
             match e {
-                Event::Close => self.queue.push_back([hwnd, WM_CLOSE, 0, 0]),
+                Event::Close => self.request_close(),
                 Event::Focus(_) if deterministic => {}
                 Event::Focus(active) => self.post_activation(hwnd, active),
                 // Deterministic runs take their input from a script, never from the user.
@@ -171,6 +181,10 @@ impl User32 {
                 Action::Move(x, y) => Some(self.input.mouse_move(x, y)),
                 Action::Button(b, pressed) => Some(self.input.mouse_button(b, pressed, crate::state().clock.ticks())),
                 Action::Key(code, pressed) => self.input.key(code, pressed, script_char(code)),
+                Action::Close => {
+                    self.request_close();
+                    None
+                }
             };
             if let Some(m) = m {
                 self.post_input(hwnd, m);

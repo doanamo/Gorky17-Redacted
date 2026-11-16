@@ -42,7 +42,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 - [ ] During videos, window events wait until the video ends: Ctrl+Cmd+F, the green button and keys apply late, so full screen looks broken at first. Probable cause fixed 2026-11-15 (the video player redrew the same picture hundreds of times a second and every redraw went to the window's thread; repeats are now dropped): check on screen [Runtime · Medium]
 - [ ] After alt-tabbing, a double cursor often appears: the game does not always hide the system cursor [Runtime · Medium] *(2026-11-15: with the hardware cursor the game's show and hide requests are ignored and only one cursor exists: check on screen)*
 - [ ] Aim/attack mode does not block interaction with the interface; it should be cancelled, as if the right mouse button was pressed [Runtime · Medium]
-- [ ] The window's close button does nothing; only Cmd+Q closes the app [Runtime · Medium]
+- [x] The window's close button does nothing; only Cmd+Q closes the app [Runtime · Medium] *(2026-11-16: the game's main handler swallows WM_CLOSE, so user32.rs sets the game's quit flag 0x535888 directly; the game ends through its own exit; repro: `Source/Runtime/CloseTest.txt` (script `close`); check on screen)*
 
 ## Analysis
 

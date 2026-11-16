@@ -1,0 +1,2 @@
+# Repro: the window's close button during the main menu (frame 300).
+300 close

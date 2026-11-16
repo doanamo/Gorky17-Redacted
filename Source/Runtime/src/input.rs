@@ -168,6 +168,8 @@ pub enum Action {
     Move(u32, u32),
     Button(u8, bool),
     Key(KeyCode, bool),
+    /// The window's close button.
+    Close,
 }
 
 /// One scripted action and when it applies.
@@ -187,6 +189,7 @@ pub struct Step {
 ///   `move X Y`                      the mouse to X,Y of the 640x480 screen
 ///   `down|up|click left|right|middle`  a button pressed, released, or both
 ///   `keydown|keyup|key NAME`        a key (keys.rs, key_by_name) pressed, released, or both
+///   `close`                         the window's close button (WM_CLOSE)
 /// With `video` the action waits, after its frame, until a video is playing (amstream.rs):
 /// `200 video key escape` skips the video that starts after frame 200.
 /// `#` starts a comment. Frames must not go backwards.
@@ -229,6 +232,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
                 push(Action::Button(b, true));
                 push(Action::Button(b, false));
             }
+            Some("close") => push(Action::Close),
             Some("keydown") => push(Action::Key(key()?, true)),
             Some("keyup") => push(Action::Key(key()?, false)),
             Some("key") => {

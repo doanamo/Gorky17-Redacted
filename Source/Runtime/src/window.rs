@@ -382,7 +382,7 @@ impl ApplicationHandler<Request> for App {
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            // Closing is the game's decision (it gets WM_CLOSE); the window stays until then.
+            // Closing is the game's decision: user32.rs sets its quit flag; the window stays until it ends.
             WindowEvent::CloseRequested => self.post(Event::Close),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let (Some(d), Some(w)) = (&self.display, &self.window) {
