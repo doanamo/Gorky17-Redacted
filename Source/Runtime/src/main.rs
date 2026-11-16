@@ -142,7 +142,6 @@ pub struct State {
     hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
     pub files: files::Files,
-    pub registry: registry::Registry,
     pub clock: clock::Clock,
     pub user32: user32::User32,
     pub ddraw: ddraw::DirectDraw,
@@ -206,6 +205,7 @@ fn game() {
         .unwrap_or_else(|| "Game/gorky17.exe".to_string());
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
+    registry::start(saves.join("Registry.reg"), files::INSTALL_FOLDER);
     let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
         None => Vec::new(),
         Some(Ok(actions)) => actions,
@@ -252,7 +252,6 @@ fn game() {
             stop_at_winmain: flag("--stop-at-winmain"),
             hooks,
             k32: kernel32::Kernel32::new(),
-            registry: registry::Registry::new(saves.join("Registry.reg"), files::INSTALL_FOLDER),
             files: {
                 let mut files = files::Files::new(game, saves);
                 if flag("--skip-intro-videos") {

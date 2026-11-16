@@ -97,7 +97,7 @@ Study: `Tools/Analysis/Scripts/ThreadStudy.py` (raw bytes and the call graph), l
 
 GOG's installer (`Game/goggame-1207658744.script`) creates both keys and sets `src` and `dst` to the install folder.
 
-**Now:** `Source/Runtime/src/registry.rs`.
+**Now:** `Source/Runtime/src/registry.rs`. **Our own setting (2026-11-16):** `HKEY_CURRENT_USER\SOFTWARE\Metropolis\G17\Mac`, values `width`, `x`, `y` (numbers; `x` and `y` are signed): the window's width and top-left corner in points, remembered between runs (`window.rs`, `remember_geometry`; the position is used only if its title bar is on one of the screens present). It is a key of its own below the game's, which the game never reads. The registry is one object behind a lock (`registry::start`, `port_setting`, `set_port_settings`), so the game thread's calls and the window's thread write the same file without losing each other's values; one unit test checks it.
 - Until the game writes anything, the registry holds what GOG's installer writes: both keys, with `src` = `dst` = `C:\GORKY17` (the install folder as Windows paths name it, `files.rs`).
 - It's kept in **`Saves/Registry.reg`**, in Windows' own `.reg` text format (REGEDIT4: `"shadow"=dword:00000001`, `"gamma"="…"`, `"rmode"=hex:…`), readable and editable by hand. The file is written when the game closes a key it changed (written as a new file, then renamed over the old one, so a crash never leaves half a file); nothing is written until then.
 - Key and value names ignore case; `RegQueryValueExA` without a buffer reports the size, with a too-small one `ERROR_MORE_DATA`, as on Windows.

@@ -13,7 +13,7 @@
 //! The game never runs inside a winit callback and winit never waits for the game.
 //!
 //! The window can be resized, locked to 4:3 (`set_aspect`), so the picture fills it without bars;
-//! in full screen the lock is lifted and the picture keeps its 640×480 pixels and 4:3 shape inside it
+//! the windowed width and position are remembered in `Saves/Registry.reg` (`remember_geometry`); in full screen the lock is lifted and the picture keeps its 640×480 pixels and 4:3 shape inside it
 //! (display.rs, `fit`). **Full screen:** the window's green button, Ctrl+Cmd+F (the Mac's usual
 //! keys, handled here and not passed to the game), or `--fullscreen` at start.
 //!
@@ -32,7 +32,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
@@ -98,6 +98,18 @@ pub fn background() -> bool {
     BACKGROUND.load(Ordering::Relaxed)
 }
 
+/// The remembered window width in points (registry.rs, our `width` setting), if it is sensible.
+fn saved_width() -> Option<u32> {
+    crate::registry::port_setting("width").filter(|w| (320..=10000).contains(w))
+}
+
+/// The remembered window position in points (our `x` and `y` settings, whole numbers that may be
+/// negative on a screen left of or above the main one).
+fn saved_position() -> Option<(i32, i32)> {
+    let (x, y) = (crate::registry::port_setting("x")?, crate::registry::port_setting("y")?);
+    Some((x as i32, y as i32))
+}
+
 static PROXY: OnceLock<EventLoopProxy<Request>> = OnceLock::new();
 /// Events not yet read by the game thread. Locked only for a moment on either side.
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
@@ -153,7 +165,7 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
             std::process::exit(0);
         })
         .expect("cannot start the game thread");
-    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None };
+    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None, saved_width: None, saved_position: None };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("gorky17: the window's event loop failed: {e}");
     }
@@ -170,6 +182,10 @@ struct App {
     /// window's present size; an empty one while the game draws no cursor.
     cursor: Option<crate::cursor::Picture>,
     ns_cursor: Option<Retained<NSCursor>>,
+    /// The windowed width last written to the registry (points).
+    saved_width: Option<u32>,
+    /// The same for the window's top-left corner.
+    saved_position: Option<(i32, i32)>,
 }
 
 impl App {
@@ -243,6 +259,29 @@ impl App {
         }
     }
 
+    /// Writes the windowed width and position to `Saves/Registry.reg` (key `...\\G17\\Mac`) when
+    /// they changed, so the next start opens the same way. Not in full screen (that is the
+    /// screen's own size and place) and not in background runs.
+    fn remember_geometry(&mut self) {
+        let Some(w) = &self.window else { return };
+        if background() || w.fullscreen().is_some() || !w.is_visible().unwrap_or(false) {
+            return;
+        }
+        let scale = w.scale_factor();
+        let width = (w.inner_size().width as f64 / scale).round() as u32;
+        let position = w.outer_position().ok().map(|p| ((p.x as f64 / scale).round() as i32, (p.y as f64 / scale).round() as i32));
+        let position = position.or(self.saved_position);
+        if Some(width) == self.saved_width && position == self.saved_position {
+            return;
+        }
+        let mut settings = vec![("width", width)];
+        if let Some((x, y)) = position {
+            settings.extend([("x", x as u32), ("y", y as u32)]);
+        }
+        crate::registry::set_port_settings(&settings);
+        (self.saved_width, self.saved_position) = (Some(width), position);
+    }
+
     fn toggle_fullscreen(&self) {
         if let Some(w) = &self.window {
             // Entering: lift the lock first (AppKit would fit the full-screen window to it);
@@ -262,13 +301,32 @@ impl ApplicationHandler<Request> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, request: Request) {
         match request {
             Request::Create { title, width, height, reply } => {
-                // Hidden until the game shows it (ShowWindow). Resizable, at least half size.
-                let attributes = Window::default_attributes()
+                // Hidden until the game shows it (ShowWindow). Resizable, at least half size. The
+                // size the user last chose (Registry.reg) wins over the game's 640×480; the lock
+                // keeps it 4:3. Not in background runs (they never show it, and tests stay the same).
+                let remembered = if background() { None } else { saved_width() };
+                self.saved_width = remembered;
+                let (width, height) = remembered.map_or((width, height), |w| (w, w * 3 / 4));
+                let min = LogicalSize::new(320, 240);
+                // The position too, if its title bar is still on a screen (a monitor may be gone).
+                let position = if background() { None } else { saved_position() }.filter(|&(x, y)| {
+                    event_loop.available_monitors().any(|m| {
+                        let s = m.scale_factor();
+                        let (mx, my, mw, mh) = (m.position().x as f64 / s, m.position().y as f64 / s, m.size().width as f64 / s, m.size().height as f64 / s);
+                        let (x, y) = (x as f64 + 100.0, y as f64 + 10.0);
+                        x >= mx && x < mx + mw && y >= my && y < my + mh
+                    })
+                });
+                self.saved_position = position;
+                let mut attributes = Window::default_attributes()
                     .with_title(title)
                     .with_inner_size(LogicalSize::new(width, height))
-                    .with_min_inner_size(LogicalSize::new(width / 2, height / 2))
+                    .with_min_inner_size(min)
                     .with_resizable(true)
                     .with_visible(false);
+                if let Some((x, y)) = position {
+                    attributes = attributes.with_position(LogicalPosition::new(x as f64, y as f64));
+                }
                 let ok = match event_loop.create_window(attributes) {
                     Ok(w) => {
                         if crate::cursor::hardware() {
@@ -331,10 +389,14 @@ impl ApplicationHandler<Request> for App {
                     d.resize(w);
                 }
                 self.update_aspect();
+                self.remember_geometry();
                 self.make_cursor();
                 self.publish_bounds();
             }
-            WindowEvent::Moved(_) => self.publish_bounds(),
+            WindowEvent::Moved(_) => {
+                self.remember_geometry();
+                self.publish_bounds();
+            }
             WindowEvent::Focused(f) => {
                 FOCUSED.store(f, Ordering::Relaxed);
                 self.publish_bounds();

@@ -19,6 +19,7 @@
 
 use crate::cpu::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32, write_bytes};
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 const HKEY_CURRENT_USER: u32 = 0x8000_0001;
 const HKEY_LOCAL_MACHINE: u32 = 0x8000_0002;
@@ -38,6 +39,47 @@ pub const REG_DWORD: u32 = 4;
 
 /// The game's key, as GOG's installer names it.
 const GAME_KEY: &str = "SOFTWARE\\Metropolis\\G17";
+
+/// Our own settings (not the game's): the window's size, kept in the same file under a key of
+/// its own in the game's, which the game never touches (it uses only the four functions above,
+/// by name).
+const PORT_KEY: &str = "HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17\\Mac";
+
+/// The one registry, shared by the game thread (the ADVAPI32 calls) and the window's thread
+/// (our settings), so each writes the whole file with the other's values in it.
+static SHARED: OnceLock<Mutex<Registry>> = OnceLock::new();
+
+/// Starts the registry kept in `file` (see `Registry::new`); before the game runs.
+pub fn start(file: PathBuf, install_folder: &str) {
+    SHARED.set(Mutex::new(Registry::new(file, install_folder))).ok();
+}
+
+fn shared() -> MutexGuard<'static, Registry> {
+    SHARED.get().expect("registry not started").lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Our setting `name` (a number), if it is there.
+pub fn port_setting(name: &str) -> Option<u32> {
+    let r = SHARED.get()?.lock().ok()?;
+    let key = r.keys.iter().find(|k| k.name.eq_ignore_ascii_case(PORT_KEY))?;
+    let (_, kind, data) = key.values.iter().find(|v| v.0.eq_ignore_ascii_case(name))?;
+    (*kind == REG_DWORD && data.len() == 4).then(|| u32::from_le_bytes(data[..4].try_into().unwrap()))
+}
+
+/// Sets our settings (name, number) and writes the file once.
+pub fn set_port_settings(settings: &[(&str, u32)]) {
+    let Some(shared) = SHARED.get() else { return };
+    let mut r = shared.lock().unwrap_or_else(|e| e.into_inner());
+    let k = r.key_index(PORT_KEY, true).unwrap();
+    for &(name, value) in settings {
+        let data = value.to_le_bytes().to_vec();
+        match r.keys[k].values.iter_mut().find(|v| v.0.eq_ignore_ascii_case(name)) {
+            Some(v) => (v.1, v.2) = (REG_DWORD, data),
+            None => r.keys[k].values.push((name.to_string(), REG_DWORD, data)),
+        }
+    }
+    r.save();
+}
 
 struct Key {
     /// The full name as first written: `HKEY_CURRENT_USER\Software\Metropolis\G17`.
@@ -276,7 +318,8 @@ fn parse_value(line: &[u8]) -> Option<(String, u32, Vec<u8>)> {
 /// Runs the registry function `name` ("ADVAPI32.DLL!RegCloseKey"). False if it isn't one.
 pub fn call(c: &mut Cpu, name: &str) -> bool {
     let Some(function) = name.strip_prefix("ADVAPI32.DLL!") else { return false };
-    let r = &mut crate::state().registry;
+    let mut guard = shared();
+    let r = &mut *guard;
     let text = |a: u32| if a == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(a)).into_owned() };
     match function {
         "RegCreateKeyExA" => {
@@ -355,6 +398,28 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gorky17_registry_test_{}_{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("Registry.reg")
+    }
+
+    #[test]
+    fn our_own_setting_shares_the_file_with_the_games() {
+        let f = file("port");
+        start(f.clone(), "C:\\GORKY17\\");
+        assert_eq!(port_setting("width"), None);
+        set_port_settings(&[("width", 960), ("x", (-30i32) as u32)]);
+        set_port_settings(&[("width", 1280)]); // replaced, not added
+        assert_eq!(port_setting("Width"), Some(1280));
+        assert_eq!(port_setting("x").map(|v| v as i32), Some(-30));
+        // The game's own calls see and write the same registry; the file holds both.
+        {
+            let mut r = shared();
+            let (k, _) = r.create_key(HKEY_CURRENT_USER, "Software\\Metropolis\\G17").unwrap();
+            r.set_value(k, "shadow", REG_DWORD, &1u32.to_le_bytes());
+            r.close_key(k);
+        }
+        let text = String::from_utf8(std::fs::read(&f).unwrap()).unwrap();
+        assert!(text.contains("[HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17\\Mac]\r\n\"width\"=dword:00000500\r\n"), "{text}");
+        assert!(text.contains("\"shadow\"=dword:00000001"), "{text}");
+        assert_eq!(text.matches("dword:00000500").count(), 1);
     }
 
     #[test]
