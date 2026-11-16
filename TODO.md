@@ -42,6 +42,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 - [ ] During videos, window events wait until the video ends: Ctrl+Cmd+F, the green button and keys apply late, so full screen looks broken at first. Probable cause fixed 2026-11-15 (the video player redrew the same picture hundreds of times a second and every redraw went to the window's thread; repeats are now dropped): check on screen [Runtime · Medium]
 - [ ] After alt-tabbing, a double cursor often appears: the game does not always hide the system cursor [Runtime · Medium] *(2026-11-15: with the hardware cursor the game's show and hide requests are ignored and only one cursor exists: check on screen)*
 - [ ] Aim/attack mode does not block interaction with the interface; it should be cancelled, as if the right mouse button was pressed [Runtime · Medium]
+- [ ] The window's close button does nothing; only Cmd+Q closes the app [Runtime · Medium]
 
 ## Analysis
 
@@ -57,6 +58,7 @@ _(none yet)_
 - [x] Uncap the cursor's update rate, or use the hardware cursor, before uncapping the frame rate [Medium] *(done 2026-11-15: the Mac's own cursor with the game's pictures, all cursor kinds; the main menu's cursor is a 3D lens flare and stays the game's; `--software-cursor` for the old one)*
 - [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium]
 - [ ] Allow the player to skip videos [Medium] *(2026-11-15: the game's player already stops on Escape, Space or a mouse button; scripted Escape now skips them, and the window-events fix above should let a real key through too: check on screen)*
+- [ ] Let any key or mouse button skip the intro videos at launch, before the main menu; in-game cinematics skip with Escape only [Medium]
 - [ ] Keep the loading-screen spinner visible for a minimum of 2-3 seconds, since it disappears too fast on modern computers [Medium]
 - [ ] Render 3D graphics at high resolution [Medium]
 - [ ] Trap the mouse cursor inside the window, since the camera moves when the cursor reaches the screen edges [Medium] *(2026-11-15: held while the window is active and the game is played, free in the main and Escape menus; `--free-cursor` turns it off: check on screen, windowed and full screen)*

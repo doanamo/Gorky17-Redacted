@@ -99,10 +99,20 @@ pub fn read_picture(pixels: u32, pitch: u32) -> Vec<u16> {
 
 /// Where the 640×480 picture goes in a target of `width` × `height` pixels: the largest 4:3
 /// rectangle that fits, centred, in whole pixels: (x, y, w, h). Also used for the mouse.
+/// A gap of up to `SNAP` pixels on an axis is closed (the picture is stretched that little):
+/// the Mac's 4:3 window lock works in whole points, so a window such as 1029×771 points is a
+/// pixel or two off 4:3, and an exact fit would leave a black line along its edge.
 pub fn fit(width: u32, height: u32) -> (u32, u32, u32, u32) {
+    const SNAP: u32 = 2;
     let scale = (width as f64 / WIDTH as f64).min(height as f64 / HEIGHT as f64);
-    let w = ((WIDTH as f64 * scale).round() as u32).clamp(1, width.max(1));
-    let h = ((HEIGHT as f64 * scale).round() as u32).clamp(1, height.max(1));
+    let mut w = ((WIDTH as f64 * scale).round() as u32).clamp(1, width.max(1));
+    let mut h = ((HEIGHT as f64 * scale).round() as u32).clamp(1, height.max(1));
+    if width.abs_diff(w) <= SNAP {
+        w = width.max(1);
+    }
+    if height.abs_diff(h) <= SNAP {
+        h = height.max(1);
+    }
     ((width.saturating_sub(w)) / 2, (height.saturating_sub(h)) / 2, w, h)
 }
 
@@ -398,6 +408,17 @@ mod tests {
         assert_eq!(fit(2880, 1800), (240, 0, 2400, 1800)); // a 16:10 Retina display, full screen
         assert_eq!(fit(3456, 2234), (238, 0, 2979, 2234)); // a 16" MacBook Pro
         assert_eq!(fit(800, 1000), (0, 200, 800, 600));
+    }
+
+    /// A window a pixel or two off 4:3 (1029×771 points at 2x: the Mac's aspect lock works in
+    /// whole points) is filled to the edge, no black line; a real letterbox stays.
+    #[test]
+    fn picture_fills_a_window_a_pixel_off_four_to_three() {
+        assert_eq!(fit(2058, 1542), (0, 0, 2058, 1542)); // was 2056 wide, a line at each side
+        assert_eq!(fit(1280, 961), (0, 0, 1280, 961));
+        assert_eq!(fit(1282, 960), (0, 0, 1282, 960)); // 2 px gap: closed
+        assert_eq!(fit(1283, 960), (1, 0, 1280, 960)); // 3 px gap: bars
+        assert_eq!(fit(1290, 960), (5, 0, 1280, 960));
     }
 
     /// The test picture in a wide window, twice the size: black bars on both sides, every game
