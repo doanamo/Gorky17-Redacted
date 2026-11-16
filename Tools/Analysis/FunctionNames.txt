@@ -63,6 +63,7 @@
 0x00410f50  loading_animation_thread     sure   the loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped
 0x004110a0  stop_loading_animation       sure   tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has
 0x00413380  play_intro_video             guess  plays introkon.asf
+0x004134e0  build_main_menu              sure   builds the menu screen's root menu (0x56e204) and its submenus (load 0x56e20c, save 0x56e208, options 0x56e210); items: text, callback or submenu
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
 0x004169e0  load_sprite_set              sure   returns the sprite set (.spr) of that name, loading it the first time; later calls count references
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)

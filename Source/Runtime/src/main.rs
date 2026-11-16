@@ -62,6 +62,7 @@ mod aim;
 mod amstream;
 mod audio;
 mod clock;
+mod continue_game;
 mod cpu;
 mod cursor;
 mod ddraw;
@@ -356,7 +357,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
+    if !clock::call(c, name) && !continue_game::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));
@@ -401,6 +402,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0045_c6b0 => item_tooltip::show(c),
         0x0045_bef0 => item_tooltip::draw(c),
         0x0048_1ce0 => party::refresh(c),
+        0x0041_34e0 => continue_game::build_menu(c),
         _ => false,
     };
     done as i32

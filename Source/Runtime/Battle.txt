@@ -5,7 +5,7 @@
 # battle. The second walk click reaches it: the game autosaves (SaveGame\battle.sav, frame 316),
 # loads the battle location behind a JPEG loading picture (frame 344), a short dialogue plays by
 # itself, and the battle grid is up by frame 1000.
-50 move 320 250     # main menu: onto "load"
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 254    # onto slot 1 ("battle")
 110 click left      # loads it
