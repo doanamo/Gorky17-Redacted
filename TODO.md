@@ -59,7 +59,7 @@ _(none yet)_
 - [ ] Allow the player to skip videos [Medium] *(2026-11-15: the game's player already stops on Escape, Space or a mouse button; scripted Escape now skips them, and the window-events fix above should let a real key through too: check on screen)*
 - [ ] Keep the loading-screen spinner visible for a minimum of 2-3 seconds, since it disappears too fast on modern computers [Medium]
 - [ ] Render 3D graphics at high resolution [Medium]
-- [ ] Trap the mouse cursor inside the window, since the camera moves when the cursor reaches the screen edges [Medium]
+- [ ] Trap the mouse cursor inside the window, since the camera moves when the cursor reaches the screen edges [Medium] *(2026-11-15: held while the window is active and the game is played, free in the main and Escape menus; `--free-cursor` turns it off: check on screen, windowed and full screen)*
 - [ ] Add camera panning with two fingers on the trackpad [Medium]
 - [ ] On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - [ ] Add a smooth fade in and out between music tracks to hide jarring transitions [Medium]

@@ -107,6 +107,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Sound: Miles' quick API on our own mixer through `cpal` 0.18 (2026-11-15). Video: FFmpeg's libraries, unmodified, dynamic, minimal LGPL-only build; its source never enters the repo; called from our own Rust (2026-11-14).
 - The driver dialog is answered automatically ("Software Renderer") (2026-11-14).
 - The Mac's own cursor shows the game's cursor frames (`cursor.rs`); `--software-cursor` keeps the game's (2026-11-15).
+- The window holds the cursor while active and the game is played, free in the main and Escape menus (`trap.rs`, screen 0x53d0c8 = 3); `--free-cursor` (2026-11-15).
 
 ## Open questions
 
@@ -182,5 +183,5 @@ Kept possible, not planned: keep one 32-bit guest address space, platform code b
 *Updated 2026-11-15.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–3. `Build/gorky17` is a native Mac program that **plays the game** (8,439 functions): videos with sound, menu, new game, dialogue, saving and loading, battles; the game's own Software Renderer in a resizable window or full screen, mouse, keyboard, sound.
 - **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 179, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 92, `BuildFFmpeg.sh` 12.
-- **Phase 4 so far:** any window size and full screen; skipping videos with Escape and `--background` runs (used by tests and repros); replacement hooks (`hooks.txt`) and the Mac's own cursor showing the game's cursor frames. Not yet looked at by the user: full screen, real keys during videos, the Mac cursor.
+- **Phase 4 so far:** any window size and full screen; skipping videos with Escape and `--background` runs (used by tests and repros); replacement hooks (`hooks.txt`) and the Mac's own cursor showing the game's cursor frames; the cursor held inside the window during play. Not yet looked at by the user: full screen, real keys during videos, the Mac cursor, the cursor hold.
 - **Next:** the user's other fixes (`TODO.md`).

@@ -898,6 +898,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             // clock waits for it (deterministic: moves on to it).
             let refresh = s.clock.wait_for_refresh();
             crate::cursor::frame_finished();
+            crate::trap::game_frame();
             let front_pixels = dd.surface(this).expect("front").pixels;
             let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
             let Some(back_pixels) = back_pixels else {

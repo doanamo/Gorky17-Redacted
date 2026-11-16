@@ -76,6 +76,7 @@ mod miles;
 mod ole32;
 mod registry;
 mod threads;
+mod trap;
 mod user32;
 mod virtual_memory;
 mod window;
@@ -170,6 +171,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--background") {
         window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--free-cursor") {
+        trap::DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let software_cursor = std::env::args().any(|a| ["--deterministic", "--background", "--software-cursor"].contains(&a.as_str()));
     let hardware_cursor = std::env::args().any(|a| a == "--hardware-cursor") || !software_cursor;

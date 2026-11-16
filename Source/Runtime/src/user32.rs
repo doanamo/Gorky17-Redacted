@@ -449,8 +449,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 2, 1);
         }
         "ClipCursor" => {
-            // Keeps the cursor inside a rectangle; on the Mac the window will grab the cursor
-            // when the game takes input (later). For now: accepted, no effect.
+            // Keeps the cursor inside a rectangle; accepted, no effect: the window holds the
+            // cursor by itself while the game is played, not in its menus (trap.rs).
             stdcall_return(c, 1, 1);
         }
         "GetClientRect" | "GetWindowRect" => {

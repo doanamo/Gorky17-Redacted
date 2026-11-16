@@ -20,6 +20,10 @@
 //! picture (`set_cursor`); the game's requests to show or hide the system cursor are then
 //! ignored, winit's cursor stays hidden and ours is set over it on every mouse move.
 //!
+//! **Holding the cursor** (trap.rs): while the window is active and the game is not in a menu
+//! the Mac's cursor cannot leave the window, so the camera scrolls at the picture's edges; this
+//! file tells it where the window's content area is (`publish_bounds`). `--free-cursor` turns it off.
+//!
 //! **`--background`** (for repros and tests): the program never takes focus or shows its
 //! window (no Dock icon either); the game runs as if its window were active, without the Mac's
 //! input and without sound (user32.rs, miles.rs), so the user can go on working meanwhile.
@@ -190,6 +194,17 @@ impl App {
         }
     }
 
+    /// Tells the cursor trap (trap.rs) where the window's content area is, in screen points.
+    fn publish_bounds(&self) {
+        if let Some(w) = &self.window {
+            crate::trap::set_refresh(w.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
+            if let Ok(p) = w.inner_position() {
+                let (size, scale) = (w.inner_size(), w.scale_factor());
+                crate::trap::set_bounds(p.x as f64 / scale, p.y as f64 / scale, size.width as f64 / scale, size.height as f64 / scale);
+            }
+        }
+    }
+
     fn post(&self, e: Event) {
         EVENTS.lock().unwrap().push(e);
     }
@@ -222,6 +237,7 @@ impl ApplicationHandler<Request> for App {
                         }
                         self.display = crate::display::Display::new(&w);
                         self.window = Some(w);
+                        self.publish_bounds();
                         true
                     }
                     Err(e) => {
@@ -274,9 +290,12 @@ impl ApplicationHandler<Request> for App {
                     d.resize(w);
                 }
                 self.make_cursor();
+                self.publish_bounds();
             }
+            WindowEvent::Moved(_) => self.publish_bounds(),
             WindowEvent::Focused(f) => {
                 FOCUSED.store(f, Ordering::Relaxed);
+                self.publish_bounds();
                 self.post(Event::Focus(f));
                 self.set_cursor();
             }
@@ -285,7 +304,10 @@ impl ApplicationHandler<Request> for App {
                 self.set_cursor();
                 if let Some(w) = &self.window {
                     let size = w.inner_size();
-                    let (x, y) = to_picture(position.x, position.y, size.width, size.height);
+                    // Within the trap's margin (trap.rs, INSET) of an edge counts as the edge.
+                    let snap = (crate::trap::INSET + 1.0) * w.scale_factor();
+                    let edge = |v: f64, len: u32| if !crate::trap::holding() { v } else if v <= snap { 0.0 } else if v >= len as f64 - snap { len as f64 } else { v };
+                    let (x, y) = to_picture(edge(position.x, size.width), edge(position.y, size.height), size.width, size.height);
                     self.post(Event::MouseMove(x, y));
                 }
             }
