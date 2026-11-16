@@ -20,3 +20,4 @@
 0x004b0f90 replace item_list_update
 0x004b12f0 replace item_list_draw
 0x0047d6e0 replace draw_portrait
+0x00481ce0 replace party_refresh

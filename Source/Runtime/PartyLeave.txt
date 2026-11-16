@@ -1,0 +1,16 @@
+# Loads the user's playthrough save (slot 1, copied by ReproParty.sh) and walks south, where a
+# hero leaves the party in a cutscene (party.rs). Format: input.rs, parse_script. Frames are
+# deterministic-run frames.
+50 move 320 250     # main menu: onto "load"
+60 click left
+100 move 320 254    # onto slot 1
+110 click left      # loads it
+300 move 330 370    # south of the party (the panel starts at y 415)
+310 click left
+400 click left
+1000 move 420 340   # the party is stuck at the helicopter: past its nose, to the ground
+1010 click left
+1400 move 330 390
+1410 click left
+1800 move 330 390
+1810 click left
