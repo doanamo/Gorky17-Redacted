@@ -101,6 +101,7 @@ mod facing_arrows;
 mod ui_mouse;
 mod user32;
 mod virtual_memory;
+mod vsync;
 mod window;
 mod zoom;
 
@@ -170,6 +171,9 @@ pub struct State {
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
+    /// --timer-flip: `Flip` waits for a 60 Hz timer, as before 2026-11-17, instead of the
+    /// display's own refreshes (vsync.rs).
+    pub timer_flip: bool,
     /// --frame-arrows: the arrows around a hero being turned pulse once per drawn frame, as the
     /// original (facing_arrows.rs; by default once per tick, blended between ticks).
     pub frame_arrows: bool,
@@ -333,6 +337,7 @@ fn game() {
             tick_characters: flag("--tick-characters"),
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
+            timer_flip: flag("--timer-flip"),
             log_camera: flag("--log-camera"),
             log_shadow: flag("--log-shadow"),
             log_bridge: flag("--log-bridge"),

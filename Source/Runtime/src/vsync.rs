@@ -1,0 +1,193 @@
+//! vsync.rs: the game's `Flip` paced by the display's own refreshes.
+//!
+//! On Windows the game's `Flip` (with `DDFLIP_WAIT`) waited for the monitor's next refresh, so it
+//! drew one frame per refresh. Until 2026-11-17 the runtime copied that with a 60 Hz timer
+//! (clock.rs, `wait_for_refresh`), which knows nothing of the real display: a 120 Hz display
+//! showed every frame twice, and the timer drifted against the display's own refreshes, so a
+//! frame now and then came a refresh late (a small hitch).
+//!
+//! **Now** a display link (`CADisplayLink`, from the window's view: macOS 14 and later) calls us
+//! on the main thread at every refresh of the display the window is on, at its own rate, and
+//! follows the window to another display. Each call counts one refresh and wakes the game
+//! thread, whose `Flip` waits for the next one (`wait`).
+//!
+//! **Fallback to the timer:** when no refreshes come (no display link, a hidden or minimised
+//! window, `--background`), `wait` returns None and `Flip` uses the timer as before. That is
+//! decided at once if the last refresh is older than `QUIET`, and a wait that gets no refresh
+//! within `QUIET` gives up too, so the game never hangs on the display. Deterministic runs
+//! always use the timer's virtual clock (the tests' frames), and `--timer-flip` keeps the timer
+//! (the 60 frames a second of before).
+
+use objc2::rc::{Allocated, Retained};
+use objc2::runtime::{AnyObject, NSObject};
+use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+use objc2_foundation::NSRunLoopCommonModes;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// No refresh for this long: the display isn't pacing us; use the timer.
+const QUIET: Duration = Duration::from_millis(50);
+
+struct Refreshes {
+    /// Refreshes counted since the start.
+    count: u64,
+    /// When the last one was counted.
+    last: Option<Instant>,
+    /// The display's time between refreshes, as the display link reported it last.
+    interval: Duration,
+}
+
+static REFRESHES: Mutex<Refreshes> = Mutex::new(Refreshes { count: 0, last: None, interval: Duration::ZERO });
+static WAKE: Condvar = Condvar::new();
+
+/// A refresh (main thread, from the display link): counted, and the game thread woken.
+fn refresh(interval: Duration) {
+    let mut r = REFRESHES.lock().unwrap();
+    if r.count == 0 {
+        eprintln!("gorky17: display link: first refresh ({:.0} Hz)", if interval.is_zero() { 0.0 } else { 1.0 / interval.as_secs_f64() });
+    }
+    r.count += 1;
+    r.last = Some(Instant::now());
+    if !interval.is_zero() {
+        r.interval = interval;
+    }
+    WAKE.notify_all();
+}
+
+/// Flip (the game thread): waits for the display's next refresh and returns its number, or
+/// None if the display isn't pacing us (the caller uses the timer then). Says when that changes.
+pub fn wait() -> Option<u64> {
+    let got = wait_quietly();
+    if PACED.swap(got.is_some(), Ordering::Relaxed) != got.is_some() {
+        match got {
+            Some(_) => eprintln!("gorky17: frames paced by the display ({:.0} Hz)", rate()),
+            None => eprintln!("gorky17: frames paced by a 60 Hz timer (no refreshes from the display)"),
+        }
+    }
+    got
+}
+
+/// Whether the last `wait` was paced by the display.
+static PACED: AtomicBool = AtomicBool::new(false);
+
+fn wait_quietly() -> Option<u64> {
+    let r = REFRESHES.lock().unwrap();
+    if r.last.is_none_or(|t| t.elapsed() > QUIET) {
+        return None;
+    }
+    let start = r.count;
+    let (r, timeout) = WAKE.wait_timeout_while(r, QUIET, |r| r.count == start).unwrap();
+    if timeout.timed_out() { None } else { Some(r.count) }
+}
+
+/// The display's refresh rate in hertz as last seen (0 if not known), for messages.
+pub fn rate() -> f64 {
+    let r = REFRESHES.lock().unwrap();
+    if r.interval.is_zero() { 0.0 } else { 1.0 / r.interval.as_secs_f64() }
+}
+
+declare_class!(
+    /// The display link's target: an Objective-C object whose `refresh:` it calls.
+    struct Target;
+
+    // SAFETY: NSObject has no subclassing requirements; no ivars to mutate; no Drop.
+    unsafe impl ClassType for Target {
+        type Super = NSObject;
+        type Mutability = mutability::InteriorMutable;
+        const NAME: &'static str = "Gorky17RefreshTarget";
+    }
+
+    impl DeclaredClass for Target {}
+
+    unsafe impl Target {
+        #[method(refresh:)]
+        fn refresh(&self, link: &AnyObject) {
+            // SAFETY: CADisplayLink's documented properties (seconds, host time).
+            let (now, next): (f64, f64) = unsafe { (msg_send![link, timestamp], msg_send![link, targetTimestamp]) };
+            refresh(Duration::try_from_secs_f64(next - now).unwrap_or_default());
+        }
+    }
+);
+
+impl Target {
+    fn new() -> Retained<Target> {
+        let this: Allocated<Target> = Target::alloc();
+        // SAFETY: NSObject's init on a freshly allocated object of our class.
+        unsafe { msg_send_id![super(this.set_ivars(())), init] }
+    }
+}
+
+/// The running display link and its target, kept as long as the window (display.rs).
+pub struct Link {
+    link: Retained<AnyObject>,
+    _target: Retained<Target>,
+}
+
+impl Link {
+    /// A display link for `view` (the window's NSView; main thread), running on the main run
+    /// loop in all its common modes (so it also runs while the window is resized). None (with a
+    /// message) where macOS has no view display links (before macOS 14): `Flip` uses the timer.
+    pub fn start(view: *mut AnyObject) -> Option<Link> {
+        let target = Target::new();
+        // SAFETY: the view is the window's live NSView, on the main thread; NSView's
+        // displayLinkWithTarget:selector: (macOS 14) and CADisplayLink's addToRunLoop:forMode:.
+        // The mode must be Foundation's own NSRunLoopCommonModes object: CoreFoundation knows the
+        // common modes by that object, not by its text, and a string with the same text is a
+        // mode of its own that never runs (no refreshes at all; checked 2026-11-17).
+        unsafe {
+            let can: bool = msg_send![view, respondsToSelector: sel!(displayLinkWithTarget:selector:)];
+            if !can {
+                eprintln!("gorky17: no display link on this macOS; frames paced by a 60 Hz timer");
+                return None;
+            }
+            let link: Option<Retained<AnyObject>> = msg_send_id![view, displayLinkWithTarget: &*target, selector: sel!(refresh:)];
+            let Some(link) = link else {
+                eprintln!("gorky17: the window gave no display link; frames paced by a 60 Hz timer");
+                return None;
+            };
+            let run_loop: Retained<AnyObject> = msg_send_id![class!(NSRunLoop), mainRunLoop];
+            let _: () = msg_send![&link, addToRunLoop: &*run_loop, forMode: NSRunLoopCommonModes];
+            eprintln!("gorky17: display link started");
+            Some(Link { link, _target: target })
+        }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        // SAFETY: CADisplayLink's invalidate, on the main thread that owns the window.
+        unsafe {
+            let _: () = msg_send![&self.link, invalidate];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_for_the_next_refresh_or_gives_up() {
+        // No refresh yet: the timer at once.
+        let start = Instant::now();
+        assert_eq!(wait(), None);
+        assert!(start.elapsed() < QUIET);
+        // Refreshes every 8 ms on another thread: the wait ends at the next one.
+        refresh(Duration::from_micros(8333));
+        let ticker = std::thread::spawn(|| {
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(8));
+                refresh(Duration::from_micros(8333));
+            }
+        });
+        let before = REFRESHES.lock().unwrap().count;
+        let got = wait().expect("a refresh");
+        assert!(got > before);
+        assert!((rate() - 120.0).abs() < 0.1);
+        ticker.join().unwrap();
+        // The refreshes stopped: after QUIET, the timer again.
+        std::thread::sleep(QUIET + Duration::from_millis(10));
+        assert_eq!(wait(), None);
+    }
+}

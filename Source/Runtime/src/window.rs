@@ -351,6 +351,10 @@ impl ApplicationHandler<Request> for App {
                 if let Some(w) = &self.window {
                     w.set_visible(true);
                     w.focus_window();
+                    // The display link once the view is on screen (vsync.rs).
+                    if let Some(d) = self.display.as_mut() {
+                        d.start_refreshes(w);
+                    }
                     if START_FULLSCREEN.swap(false, Ordering::Relaxed) {
                         self.set_aspect(true);
                         w.set_fullscreen(Some(Fullscreen::Borderless(None)));

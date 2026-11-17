@@ -411,6 +411,9 @@ impl Gpu {
 pub struct Display {
     gpu: Gpu,
     layer: Retained<CAMetalLayer>,
+    /// The display link that paces the game's `Flip` (vsync.rs), started when the window is
+    /// first shown (`start_refreshes`); None before, and where there is none.
+    refreshes: Option<crate::vsync::Link>,
 }
 
 impl Display {
@@ -438,9 +441,20 @@ impl Display {
             let _: () = msg_send![view, setLayer: &*layer];
             let _: () = msg_send![view, setWantsLayer: true];
         }
-        let display = Display { gpu, layer };
+        let display = Display { gpu, layer, refreshes: None };
         display.resize(window);
         Some(display)
+    }
+
+    /// Starts the display link that paces `Flip` (vsync.rs), once the window is on screen (a
+    /// hidden window's view gets no refreshes). Once only.
+    pub fn start_refreshes(&mut self, window: &Window) {
+        if self.refreshes.is_some() {
+            return;
+        }
+        let Ok(handle) = window.window_handle() else { return };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return };
+        self.refreshes = crate::vsync::Link::start(appkit.ns_view.as_ptr() as *mut objc2::runtime::AnyObject);
     }
 
     /// Matches the drawable to the window's size in pixels (Retina: twice the points).

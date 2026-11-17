@@ -114,7 +114,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
 - The loading spinner stays for at least 2 full turns (0.8 s) even when loading is done: hooks on `start_/stop_loading_animation`, `loading.rs` (2026-11-16).
 - Runtime tests: a smoke test by default, groups by feature, `all` side by side; the full run only at the end of a larger change or when asked; no run plays the intros, the new game's cutscene ends after 3 s (`--skip-videos-after`) (2026-11-16).
-- Deterministic clock (1 ms per reading); `Flip` waits for 60 Hz refreshes (2026-11-14/15).
+- Deterministic clock (1 ms per reading); `Flip` waits for 60 Hz refreshes (2026-11-14/15); in real time for the display's own refreshes through a display link (`vsync.rs`; the 60 Hz timer when the display isn't pacing, deterministic runs and `--timer-flip`) (2026-11-17).
 - Game threads run one at a time, switching at `Sleep` or after a 20 ms slice (2026-11-15).
 - Sound: Miles' quick API on our own mixer through `cpal` 0.18 (2026-11-15). Video: FFmpeg's libraries, unmodified, dynamic, minimal LGPL-only build; its source never enters the repo; called from our own Rust (2026-11-14).
 - The driver dialog is answered automatically: "Direct3D HAL", or "Software Renderer" with `--software` (2026-11-14/16).
