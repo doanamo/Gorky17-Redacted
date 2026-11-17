@@ -23,6 +23,11 @@
 //! outside a tick, and every screen but the location. The screen shake (`location_frame` adds
 //! rand() to the position while it draws and puts it back) works on top of the blended
 //! position.
+//! **The zoom** (zoom.rs, 0x51eccc, moved once per tick by `zoom_step`) is blended the same way,
+//! in fractions: `location_frame` gives it to the camera's scale every frame and the projection
+//! divides by it, so while the game draws, the zoom is the value between the last two ticks;
+//! afterwards the tick's is put back, into the camera's scale too. A change of more than
+//! ZOOM_JUMP in one tick is a cut.
 //! `--tick-camera` turns this off (the original). `--log-camera` (a study) prints a line per
 //! drawing: tick count, fraction, the camera and the position shown.
 
@@ -35,8 +40,12 @@ const FRACTION: u32 = 0x0053_5958; // float: time since the last tick, in ticks 
 const CAMERA_X: u32 = 0x0054_c158;
 const CAMERA_Y: u32 = 0x0054_c15c;
 const BUILD_PROJECTION: u32 = 0x0042_cf60; // camera_build_projection
+const SET_SCALE: u32 = 0x0043_02b0; // camera_set_scale (thiscall: scale, clamp the position)
+const CAMERA: u32 = 0x0054_c100;
 /// A larger move in one tick is a cut, not scrolling (the fastest edge scroll moves about 15).
 const JUMP: i32 = 64;
+/// A larger zoom change in one tick is a cut too (the whole range is 1.0 to 2.0).
+const ZOOM_JUMP: f32 = 0.5;
 
 #[derive(Clone, Copy, Default)]
 struct Track {
@@ -47,6 +56,10 @@ struct Track {
     current: (i32, i32),
     /// The position shown by the drawing in progress (to put the tick's back afterwards).
     shown: Option<(i32, i32)>,
+    /// The zoom (zoom.rs) the same way: after the last two ticks, and as shown.
+    zoom_previous: f32,
+    zoom_current: f32,
+    zoom_shown: Option<f32>,
     draws: u64,
 }
 
@@ -73,6 +86,22 @@ pub fn before_draw() {
     t.shown = None;
     let tick = rd32(TICKS);
     let now = camera();
+    let zoom = f32::from_bits(rd32(crate::zoom::ZOOM));
+    t.zoom_shown = None;
+    match t.tick {
+        Some(last) if tick == last.wrapping_add(1) => {
+            t.zoom_previous = t.zoom_current;
+            t.zoom_current = zoom;
+        }
+        Some(last) if tick == last && zoom == t.zoom_current => {}
+        _ => {
+            t.zoom_previous = zoom;
+            t.zoom_current = zoom;
+        }
+    }
+    if (t.zoom_current - t.zoom_previous).abs() > ZOOM_JUMP {
+        t.zoom_previous = t.zoom_current;
+    }
     match t.tick {
         Some(last) if tick == last.wrapping_add(1) => {
             t.previous = t.current;
@@ -99,6 +128,14 @@ pub fn before_draw() {
             wr32(CAMERA_Y, shown.1 as u32);
             t.shown = Some(shown);
         }
+        // The zoom: `location_frame` gives it to the camera's scale and the projection divides
+        // by it, so the background and the characters follow.
+        let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 1.0 };
+        let zoom_shown = t.zoom_previous + (t.zoom_current - t.zoom_previous) * f;
+        if zoom_shown != zoom {
+            wr32(crate::zoom::ZOOM, zoom_shown.to_bits());
+            t.zoom_shown = Some(zoom_shown);
+        }
     }
     if let Some((first, last)) = s.log_objects.filter(|_| screen == 1) {
         if (first..=last).contains(&t.draws) {
@@ -108,8 +145,8 @@ pub fn before_draw() {
     if s.log_camera {
         let ms = START.with(|s| s.elapsed().as_secs_f64() * 1000.0);
         eprintln!(
-            "gorky17: camera: draw {} ms {ms:.1} screen {screen} tick {tick} fraction {fraction:.3} camera {},{} shown {},{}",
-            t.draws, now.0, now.1, shown.0, shown.1
+            "gorky17: camera: draw {} ms {ms:.1} screen {screen} tick {tick} fraction {fraction:.3} camera {},{} shown {},{} zoom {zoom:.4} shown {:.4}",
+            t.draws, now.0, now.1, shown.0, shown.1, t.zoom_shown.unwrap_or(zoom)
         );
     }
     if screen == 1 {
@@ -127,16 +164,32 @@ pub fn before_draw() {
 pub fn after_draw(c: &mut Cpu) {
     crate::characters::after_draw();
     let mut t = TRACK.with(Cell::get);
+    let mut rebuild = false;
+    if let Some(shown) = t.zoom_shown.take() {
+        if f32::from_bits(rd32(crate::zoom::ZOOM)) == shown {
+            // The tick's zoom back, into the camera's scale too (without clamping its position).
+            wr32(crate::zoom::ZOOM, t.zoom_current.to_bits());
+            c.ecx = CAMERA;
+            crate::call_guest(c, SET_SCALE, &[t.zoom_current.to_bits(), 0]);
+            rebuild = true;
+        } else {
+            t.zoom_previous = f32::from_bits(rd32(crate::zoom::ZOOM));
+            t.zoom_current = t.zoom_previous;
+        }
+    }
     if let Some(shown) = t.shown.take() {
         if camera() == shown {
             wr32(CAMERA_X, t.current.0 as u32);
             wr32(CAMERA_Y, t.current.1 as u32);
-            crate::call_guest(c, BUILD_PROJECTION, &[]);
+            rebuild = true;
         } else {
             // The drawing moved the camera itself: keep that, and start again from it.
             t.previous = camera();
             t.current = t.previous;
         }
+    }
+    if rebuild {
+        crate::call_guest(c, BUILD_PROJECTION, &[]);
     }
     TRACK.with(|c| c.set(t));
 }

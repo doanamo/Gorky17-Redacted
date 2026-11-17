@@ -220,12 +220,20 @@ float4 game_color(const device uint *pixels, int2 p) {
 // The game's own drawing into the twin: one 32-bit value per game pixel, 0xAARRGGBB, alpha 0 =
 // not drawn by the game (keep the twin's pixels). Scaled like the window's software picture:
 // sharp bilinear (flat inside a game pixel, a narrow smooth band at its edges).
+float4 filtered(const device uint *pixels, float2 texel, float prescale, float smooth);
 fragment float4 fragment_paint(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
                                constant Fit &f [[buffer(1)]]) {
     float2 texel = game_position(in.position.xy, f);
     uint2 n = game_pixel(texel);
     if ((pixels[n.y * 640 + n.x] >> 24) == 0) discard_fragment();
-    if (f.smooth != 0.0) {
+    return filtered(pixels, texel, f.prescale, f.smooth);
+}
+
+// The game's colour at `texel` (game pixels, centres at .5): sharp bilinear (flat inside a game
+// pixel, a narrow smooth band at its edges, `prescale` twin pixels per game pixel), or with
+// `smooth` Catmull-Rom bicubic.
+float4 filtered(const device uint *pixels, float2 texel, float prescale, float smooth) {
+    if (smooth != 0.0) {
         // --filter smooth: Catmull-Rom bicubic over the 4x4 game pixels around.
         float2 t = texel - 0.5;
         int2 i = int2(floor(t));
@@ -239,8 +247,8 @@ fragment float4 fragment_paint(Plain in [[stage_in]], const device uint *pixels 
         return float4(saturate(sum), 1.0);
     }
     float2 d = fract(texel) - 0.5;
-    float range = 0.5 - 0.5 / f.prescale;
-    float2 t = floor(texel) + (d - clamp(d, -range, range)) * f.prescale + 0.5 - 0.5;
+    float range = 0.5 - 0.5 / prescale;
+    float2 t = floor(texel) + (d - clamp(d, -range, range)) * prescale + 0.5 - 0.5;
     int2 i = int2(floor(t));
     float2 w = t - floor(t);
     float4 top = mix(game_color(pixels, i), game_color(pixels, i + int2(1, 0)), w.x);
@@ -255,6 +263,27 @@ fragment float4 fragment_paint_upscaled(Plain in [[stage_in]], const device uint
     uint2 n = game_pixel(game_position(in.position.xy, f));
     if ((pixels[n.y * 640 + n.x] >> 24) == 0) discard_fragment();
     return float4(upscaled.read(uint2(in.position.xy)).rgb, 1.0);
+}
+
+// The hardware zoom (ddraw.rs, Blt): the rectangle `rect` (x1, y1, x2, y2 in game pixels,
+// fractions allowed) of a 640x480 picture stretched over the whole twin, with the same filters
+// as the painting. The picture's pixels outside the rectangle repeat its edge (`stretch`).
+struct Stretch { float2 size; float prescale; float smooth; float4 rect; };
+
+float2 stretch_position(float2 twin_position, constant Stretch &s) {
+    return s.rect.xy + twin_position / s.size * (s.rect.zw - s.rect.xy);
+}
+
+fragment float4 fragment_stretch(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
+                                 constant Stretch &s [[buffer(1)]]) {
+    return filtered(pixels, stretch_position(in.position.xy, s), s.prescale, s.smooth);
+}
+
+// --filter metalfx: from MetalFX's upscaled picture of the whole 640x480 picture, bilinear.
+fragment float4 fragment_stretch_upscaled(Plain in [[stage_in]], constant Stretch &s [[buffer(1)]],
+                                          texture2d<float> upscaled [[texture(0)]]) {
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
+    return float4(upscaled.sample(linear, stretch_position(in.position.xy, s) / float2(640.0, 480.0)).rgb, 1.0);
 }
 
 // The game's depths into the depth twin: negative = not written by the game. Nearest.
@@ -409,6 +438,9 @@ pub struct Renderer {
     paint: Pipeline,
     paint_depth: Pipeline,
     shrink: Pipeline,
+    /// The hardware zoom's stretch (`stretch`), and the same from MetalFX's picture.
+    stretch: Pipeline,
+    stretch_upscaled: Pipeline,
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
     locked: HashMap<u32, Vec<u16>>,
@@ -471,6 +503,8 @@ impl Renderer {
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let stretch = pipeline("vertex_full", "fragment_stretch", &bgra, true, MTLColorWriteMask::All)?;
+        let stretch_upscaled = pipeline("vertex_full", "fragment_stretch_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let [a, b, c] = clear_pipelines;
         let clear_pipelines = [a?, b?, c?];
         let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, W, H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
@@ -502,6 +536,8 @@ impl Renderer {
             paint,
             paint_depth,
             shrink,
+            stretch,
+            stretch_upscaled,
             pass: None,
             locked: HashMap::new(),
             shown: None,
@@ -705,17 +741,53 @@ impl Renderer {
     }
 
     fn full_pass<T>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
+        self.full_pass_with(encoder, pipeline, values, &self.fit(), depth);
+    }
+
+    /// A pass over the whole twin: `values` (640×480) as buffer 0, `params` (the shader's
+    /// `Fit` or `Stretch`) as buffer 1.
+    fn full_pass_with<T, P>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
         let buffer = buffer(&self.device, values);
         encoder.setRenderPipelineState(pipeline);
         encoder.setDepthStencilState(Some(&depth));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
-        let fit = self.fit();
-        // SAFETY: buffer 0 is the shader's per-pixel values (640x480), buffer 1 its `Fit`.
+        // SAFETY: buffer 0 is the shader's per-pixel values (640x480), buffer 1 its parameters.
         unsafe {
             encoder.setFragmentBuffer_offset_atIndex(Some(&buffer), 0, 0);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of::<P>(), 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
+    }
+
+    /// The hardware zoom (ddraw.rs, `Blt` with stretching): the rectangle `rect` of `source`
+    /// (x1, y1, x2, y2 in game pixels, fractions allowed: the zoom's exact view) stretched over
+    /// the whole of `target`'s twin, at the twin's resolution and with the painting's filter. The
+    /// game drew only the pixels inside `bounds` (whole pixels, right and bottom excluded), so the
+    /// ones outside repeat its edge, for the filters that read beyond it.
+    pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>) {
+        let picture = crate::display::read_picture(source.pixels, source.pitch);
+        let [x1, y1, x2, y2] = bounds.map(|v| v as usize);
+        let (x2, y2) = (x2.clamp(x1 + 1, W), y2.clamp(y1 + 1, H));
+        let values: Vec<u32> = (0..W * H)
+            .map(|i| {
+                let (x, y) = ((i % W).clamp(x1, x2 - 1), (i / W).clamp(y1, y2 - 1));
+                0xff00_0000 | widen565(picture[y * W + x])
+            })
+            .collect();
+        let encoder = self.encoder(target, depth);
+        let fit = self.fit();
+        let magnified = (fit[0] / (rect[2] - rect[0]).max(1.0)).min(fit[1] / (rect[3] - rect[1]).max(1.0));
+        let params = [fit[0], fit[1], magnified.floor().max(1.0), fit[3], rect[0], rect[1], rect[2], rect[3]];
+        let depth_state = self.depth_state(8, false);
+        match self.upscaled(&values) {
+            Some(upscaled) => {
+                // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
+                unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
+                self.full_pass_with(&encoder, &self.stretch_upscaled, &values, &params, depth_state);
+            }
+            None => self.full_pass_with(&encoder, &self.stretch, &values, &params, depth_state),
+        }
+        self.mark_newer(target.surface);
     }
 
     /// A depth state: D3DCMPFUNC (1 never … 8 always) and depth writing.

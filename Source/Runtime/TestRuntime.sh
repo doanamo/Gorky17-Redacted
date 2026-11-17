@@ -94,7 +94,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "65 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "66 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -428,14 +428,14 @@ group_direct3d() {
     expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' $R | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
     expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' $R | tr -d ' ')" 0
     expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
-    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "e00303fba9a5fc3d"
+    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "c976b0e8c8df8885"
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"
     run "$d/direct3d_32.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 3.2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad32"
     R="$d/direct3d_32.txt"
     expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' $R | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' $R | tr -d ' ')" "4 2048x1536 0"
-    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "8d0133a760694c09"
+    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "42ba02c857206dcf"
 }
 
 group_native() {

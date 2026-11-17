@@ -20,6 +20,7 @@
 0x00403e80  start_ticks                  sure   starts the game's clock: the tick rate (ticks a second; 0 = one tick per drawn frame) and an input queue of N messages
 0x00403f60  game_tick                    sure   the game's timer tick: while paused (inactive) waits with WaitMessage; returns which tick it is
 0x00404110  input_message_handler        sure   copies keyboard (0x100-0x105) and mouse (0x200-0x209) messages into the game's input queue while active; WM_ACTIVATEAPP pauses it
+0x00404250  key_pressed                  guess  true if the key with this virtual-key code (0x20 Space) is set in the key bitmap at 0x535724
 0x00404810  mouse_button_pressed         guess  true if one of the mask's mouse buttons (1 left, 2 right; 0 any) was pressed since the last frame (0x5358d8)
 0x00404be0  init_input                   sure   sets up input: the key table (init_key_names), the message loop and input_message_handler
 0x00404c10  init_key_names               sure   fills the key tables: names ("lshift", "kenter"...) and key numbers by scan code (+0x100 extended)
@@ -43,7 +44,10 @@
 0x004080c0  lock_screen                  sure   locks the primary surface (the screen) for drawing straight onto it; sets the screen pointer and pitch
 0x004081c0  unlock_screen                sure   unlocks the primary surface locked by lock_screen
 0x004081e0  unlock_render_target         sure   Unlock and Release of the render target locked by lock_render_target
-0x00408650  clear_target                 sure   clears the render target to a color (IDirect3DViewport3::Clear2, target only)
+0x00408500  create_zoom_surface          sure   the hardware zoom: if the driver can stretch-blit (0x54b17c, DDCAPS_BLTSTRETCH, set in apply_device unless "Disable hardware zoom") creates a 640x480 video-memory surface (0x54b1a0) that location_frame draws into while zoomed
+0x00408590  release_zoom_surface         sure   releases the hardware zoom's surface (0x54b1a0) and clears 0x54b170
+0x004085c0  zoom_present                 sure   the hardware zoom's end of frame: Blt of a rectangle of the zoom surface (the visible part, 0x54c170..) stretched over the whole render target
+0x00408650  clear_target                sure   clears the render target to a color (IDirect3DViewport3::Clear2, target only)
 0x00408710  clear_screen                 sure   clears the back buffer and Z-buffer to a color: Direct3D's Clear2, or its own code for the Software Renderer
 0x00408820  push_depth_test              sure   saves the depth test setting (ZFUNC) on a stack of 8
 0x00408890  pop_depth_test               sure   restores the depth test setting saved by push_depth_test
@@ -81,7 +85,9 @@
 0x0041c3a0  copy_pixels_mmx              sure   copies 16-bit pixels with MMX (8 bytes at a time); draw_sprite_row_mmx's copy
 0x0041c5a0  draw_sprite_row_mmx          sure   draw_sprite_row for CPUs with MMX (0x659114): the same pixels, copied by copy_pixels_mmx
 0x0041c8a0  draw_sprite_row              sure   draws one row of a compressed sprite frame: skip n pixels (< 0x8000), n times one color (0x8000), n pixels as they are (0xc000), 0 ends
-0x004201d0  debug_keys_update            sure   every frame: with the debug flag 0x54c466 (command-line switch), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav; other debug keys; hooked (quick_save.rs) to carry out F5/F9 requests first
+0x0041fe80  zoom_step                    sure   per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also a blended camera move between two points (0x59276c, whole pixels)
+0x00420030  zoom_to                      sure   starts a zoom: target clamped to 1.0-2.0 (0x51dff0) and step per tick (0x592848); the scriptlet command ZOOM (percent 100-200) and debug keys call it
+0x004201d0  debug_keys_update            sure   every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first
 0x004205b0  location_frame               sure   draws a location frame (draw_screen's screen 1, battles too): screen shake (saves the camera, adds rand()%6 or %4 while 0x59286c runs), camera set-up, actors, drawing
 0x0042a080  character_draw_model         sure   draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks
 0x0042a2e0  character_draw               sure   a character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model
@@ -92,7 +98,9 @@
 0x0042dd70  inventory_close            sure   closes the inventory screen (Exit, Escape); does not put back an item held on the mouse (0x5a5c18, known bug 6); hooked (inventory_close.rs)
 0x0042dec0  inventory_update             sure   the inventory screen's tick (screen 2): its widgets, the dragged item, tooltips
 0x0042e790  item_description_draw      sure   the inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item
-0x00430070  camera_update_view           guess  camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c)
+0x0042fd10  stretch_row                  sure   stretches one row of 16-bit pixels, nearest neighbour, with a 16.16 fixed-point step (draw_background_scaled's rows)
+0x0042ff30  draw_background_scaled       sure   draws the location's background into the locked target stretched by the camera's scale (+0x54), row by row with stretch_row: the zoom on the CPU at 640x480 (whenever the hardware zoom is not drawing)
+0x00430070  camera_update_view          guess  camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c)
 0x00430200  camera_move_to               sure   camera object 0x54c100 (this): sets its position (+0x58 x, +0x5c y, whole pixels) clamped to the map, then camera_build_projection
 0x004302b0  camera_set_scale             guess  sets the camera's scale (+0x54, float: the zoom) and calls camera_update_view
 0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
@@ -161,6 +169,7 @@
 0x00453ce0  target_unit_mode_update_4   guess  per-frame update of a unit-target mode (tooltip 0x4 or 0x12, 0x20b; this+0x6c the hero): same pattern; hooked (aim.rs)
 0x004570c0  chest_take_items            sure   the chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner)
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
+0x0045a870  game_keys_update             guess  per-frame key handling: Space flips the interface panel's shown flag (0x5247d0) unless game_state_blocks_save, also keys 0x0e and 0x63
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
 0x0045bf90  game_state_blocks_save       guess  true while something forbids saving (0x68b154 set, or the current mode object is one of three at 0x651ad0, 0x64ef40, 0x64fdc0); the Escape menu's save item needs it false
@@ -171,7 +180,8 @@
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video
 0x00472020  save_game                    sure   writes a save: (path, name) to SaveGame\<n>.sav and its .dat
 0x00472400  load_game                    sure   loads the save at the path (the load slot's click, continue_game.rs, quick_save.rs); fades and changes location
-0x0047ab90  menu_text_width              sure   the width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances
+0x004763f0  run_scriptlet_command        guess  runs one scriptlet command by name (WALKAREA, SETHERO, SOUND, DOLLY, ZOOM, FADE_OUT...; "Unknown scriptlet command: %s")
+0x0047ab90  menu_text_width             sure   the width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances
 0x0047ad40  menu_font_new                guess  the menu font object's constructor (thiscall; name 0x51db34, 256, 256, -6): a 0x1418-byte object, made in build_main_menu
 0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
 0x0047d6e0  draw_portrait  guess  draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed (args: rect, sprite, state); hooked (portrait.rs) so the battle panel greys heroes out of attacks

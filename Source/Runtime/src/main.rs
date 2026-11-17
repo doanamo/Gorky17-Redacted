@@ -102,6 +102,7 @@ mod ui_mouse;
 mod user32;
 mod virtual_memory;
 mod window;
+mod zoom;
 
 use cpu::{Cpu, push32, rd32};
 use std::ffi::{CStr, c_char};
@@ -166,6 +167,9 @@ pub struct State {
     /// --tick-characters: the characters drawn where the last tick left them, as the original
     /// (characters.rs; by default blended between the last two ticks).
     pub tick_characters: bool,
+    /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
+    /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
+    pub software_zoom: bool,
     /// --frame-arrows: the arrows around a hero being turned pulse once per drawn frame, as the
     /// original (facing_arrows.rs; by default once per tick, blended between ticks).
     pub frame_arrows: bool,
@@ -324,6 +328,7 @@ fn game() {
             tick_mouse: flag("--tick-mouse"),
             tick_camera: flag("--tick-camera"),
             tick_characters: flag("--tick-characters"),
+            software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
             log_camera: flag("--log-camera"),
             log_shadow: flag("--log-shadow"),

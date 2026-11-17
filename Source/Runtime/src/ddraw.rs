@@ -100,6 +100,10 @@ const GREEN_MASK: u32 = 0x07e0;
 const BLUE_MASK: u32 = 0x001f;
 
 const DDCAPS2_CANRENDERWINDOWED: u32 = 0x0008_0000;
+/// DDCAPS: the driver's blits can stretch (the game's hardware zoom, zoom.rs).
+const DDCAPS_BLTSTRETCH: u32 = 0x200;
+/// Blt flags: wait until the blit can be done (nothing to wait for here).
+const DDBLT_WAIT: u32 = 0x0100_0000;
 /// DDSURFACEDESC and DDSURFACEDESC2: sizes; flags (width, height, pitch, pixel format,
 /// refresh rate).
 const SURFACE_DESC_SIZE: u32 = 0x6c;
@@ -655,6 +659,11 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 fill(p + 4, size.saturating_sub(4), 0);
                 if hardware {
                     wr32(p + 8, DDCAPS2_CANRENDERWINDOWED); // dwCaps2
+                    // The Direct3D path: stretching blits, so the game zooms with a `Blt` that
+                    // Metal draws at the window's resolution (zoom.rs).
+                    if s.direct3d && !s.software_zoom {
+                        wr32(p + 4, DDCAPS_BLTSTRETCH); // dwCaps
+                    }
                 }
             }
             stdcall_return(c, 3, DD_OK);
@@ -898,6 +907,57 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 }
             }
             stdcall_return(c, 2, DD_OK);
+        }
+        "IsLost" | "Restore" if interface == "IDirectDrawSurface4" => {
+            // (this): our surfaces live in guest memory and are never lost. `present_frame`
+            // (f_00407e40) asks the hardware zoom's surface every frame.
+            stdcall_return(c, 1, DD_OK);
+        }
+        "Blt" if interface == "IDirectDrawSurface4" => {
+            // (this, destination rect, source surface, source rect, flags, DDBLTFX): only what
+            // the game's hardware zoom does (`zoom_present`, zoom.rs): a rectangle of a surface
+            // stretched over the whole of this one, no effects.
+            let (dest_rect, source, source_rect, flags, fx) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
+            let sizes = (dd.surface(this).map(|s| (s.width, s.height)), dd.surface(source).map(|s| (s.width, s.height)));
+            let (Some((dw, dh)), Some((sw, sh))) = sizes else {
+                stdcall_return(c, 6, DDERR_INVALIDOBJECT);
+                return true;
+            };
+            if dest_rect != 0 || flags & !DDBLT_WAIT != 0 || fx != 0 {
+                eprintln!("gorky17: warning: Blt with a destination rectangle, flags {flags:#x} or effects: not supported");
+                stdcall_return(c, 6, DDERR_UNSUPPORTED);
+                return true;
+            }
+            let rect = if source_rect != 0 { read_words::<4>(source_rect) } else { [0, 0, sw, sh] };
+            let [x1, y1, x2, y2] = [rect[0].min(sw), rect[1].min(sh), rect[2].min(sw), rect[3].min(sh)];
+            if x2 <= x1 || y2 <= y1 {
+                stdcall_return(c, 6, DDERR_INVALIDPARAMS);
+                return true;
+            }
+            match (dd.metal.is_some(), dd.mem(source), dd.mem(this), dd.target_mems()) {
+                (true, Some(from), Some(to), Some((_, depth))) => {
+                    // On Metal, into the destination's twin at full resolution.
+                    let exact = crate::zoom::exact_rect([x1, y1, x2, y2]).unwrap_or([x1, y1, x2, y2].map(|v| v as f32));
+                    let r = dd.metal.as_mut().expect("metal");
+                    r.sync(from);
+                    r.stretch(from, exact, [x1, y1, x2, y2], to, depth);
+                }
+                _ => {
+                    // In guest memory: nearest neighbour.
+                    let (from, to) = (dd.surface(source).map(|s| (s.pixels, s.pitch)).expect("source"), dd.surface(this).map(|s| (s.pixels, s.pitch)).expect("this"));
+                    let row: Vec<u32> = (0..dw).map(|x| x1 + x * (x2 - x1) / dw).collect();
+                    let lines: Vec<Vec<u16>> = (0..dh).map(|y| {
+                        let sy = y1 + y * (y2 - y1) / dh;
+                        row.iter().map(|&sx| crate::cpu::rd16(from.0 + sy * from.1 + 2 * sx)).collect()
+                    }).collect();
+                    for (y, line) in lines.iter().enumerate() {
+                        for (x, &p) in line.iter().enumerate() {
+                            wr16(to.0 + y as u32 * to.1 + 2 * x as u32, p);
+                        }
+                    }
+                }
+            }
+            stdcall_return(c, 6, DD_OK);
         }
         "SetClipper" if interface == "IDirectDrawSurface4" => {
             // (this, clipper).
