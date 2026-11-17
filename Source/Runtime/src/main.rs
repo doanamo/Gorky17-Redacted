@@ -253,6 +253,9 @@ fn main() {
     if std::env::args().any(|a| a == "--background") {
         window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    if std::env::args().any(|a| a == "--low-power") {
+        vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if std::env::args().any(|a| a == "--free-cursor") {
         trap::DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
