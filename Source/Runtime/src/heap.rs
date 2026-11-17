@@ -10,7 +10,7 @@
 //! - **Each block has slack after it**: its size rounded up to 16, plus 16 bytes (about what a
 //!   Windows block header takes). The slack is filled with a marker byte; if the marker has
 //!   changed when the block is freed or resized, the game wrote past the end: a warning, since
-//!   Windows wouldn't notice either (a find for PROJECT.md's known bugs).
+//!   Windows wouldn't notice either (a find for TODO.md's original-game bugs).
 //! - Blocks are 16-byte aligned (Windows guarantees 8). A reused block keeps its old contents
 //!   unless HEAP_ZERO_MEMORY asks for zeros, as on Windows; never-used guest memory is zero.
 //!

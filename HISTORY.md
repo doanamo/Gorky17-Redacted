@@ -89,6 +89,18 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
 - [x] Compare with the Software Renderer's picture (2026-11-16): battle the same (sharper, smooth translucency); main menu darker (its multiply blend: the Software Renderer's own routine is ~1.7× brighter; Metal follows Direct3D)
 - [x] Metal the default, `--software` for the Software Renderer, `--metal-scale` (was `--direct3d-scale`) (2026-11-16; the user hasn't looked at it on screen yet)
 
+## Roadmap summary (moved from PROJECT.md, 2026-11-17, when the roadmap section was removed)
+
+- **Phase 0 — Setup** (2026-11-12/13)
+- **Phase 1 — Static analysis** (done 2026-11-13, verdict go): 8,351 functions, every byte of `.text` classified. `Tools/Analysis/RESULTS.md`; summary below
+- **Phase 2 — Recompiler** (done 2026-11-14): M1–M5, M7 (M6 dropped); every instruction translates. `Tools/Recompiler/RESULTS.md`
+- **Phase 3 — Runtime in Rust** (done 2026-11-15): R0–R6, the game is playable. `Source/Runtime/RESULTS.md`
+- **Phase 4 — Playable** (done 2026-11-17): Mac window, cursor, menus, quick save, the user's fixes; the open items about the game moved to `TODO.md`, the rest dropped
+- **Phase 4b — Direct3D 6 on Metal** (done 2026-11-17): Metal the default, 4x MSAA, MetalFX, camera and characters drawn between ticks
+- **Phase 5 (re-implement in Rust) and 5b (modding):** dropped 2026-11-17, progressive hooking instead (`DECISIONS.md`)
+- **Phase 6 — Release:** its items moved to `TODO.md` (Release), 2026-11-17
+- **Option (undecided), web version via WebAssembly:** moved to `TODO.md` (Release)
+
 ## Answered open questions
 
 - [x] ~~Which DirectDraw/Direct3D methods does the Direct3D path use?~~ (2026-11-16, Phase 4b step 1, `--direct3d` census): `DrawIndexedPrimitive`/`DrawPrimitive` with pretransformed vertices (FVF 0x2c4) only, `SetTexture`, `SetRenderState` (D3D5-style states), `BeginScene`/`EndScene`, `Clear2`, surface `Lock`/`Unlock`, `GetDDInterface`, `IDirect3DTexture2`. No vertex buffers, transforms, lights or texture stage states. Details in `Source/Runtime/RESULTS.md`.
@@ -191,6 +203,14 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
 - **Phase 4: skipping videos, background runs** (`Source/Runtime/RESULTS.md`, "Skipping videos and background runs"): the game's player stops on Escape; input scripts can press a key during a video (`video`), so repros skip the cutscene; repeated pictures no longer go to the window (the video player's redraws flooded the window's thread, delaying keys and full screen); `--background` runs without window, focus or sound, used by every TestRuntime run and for repros. Real keys during videos not yet checked on screen.
 - **Phase 4: the cursor, step 1** (`Source/Runtime/RESULTS.md`, "The cursor and replacement hooks"): the cursor is `mouse.spr` (17 frames) drawn into the picture by `draw_sprite_frame` (`f_0041b920`); replacement hooks (`Source/Native/hooks.txt`, decision log) let the runtime take that over; `--trace-cursor` shows the pointer and the battle's crosshairs. A panic now ends the program instead of hanging it.
 - **Phase 4: the Mac's cursor** (`Source/Runtime/RESULTS.md`, "The Mac's cursor with the game's pictures"): the game's cursor frames become the Mac's own cursor, sharp at any size, hidden in videos; decoding checked against the game's drawing; the main menu's lens flare stays the game's. Not yet looked at by the user.
+
+## Status lines 2026-11-16/17 (moved from PROJECT.md, 2026-11-17)
+
+- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 191, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
+- **Phase 4 so far:** window sizes and full screen, video skipping, `--background`, replacement hooks, the Mac cursor and cursor hold, the loading spinner, the user's fixes (`TODO.md`). Not yet looked at by the user: full screen, keys during videos, the Mac cursor, the cursor hold, the six untested target-mode cancels.
+- **Phase 4b (2026-11-16):** the census, then Direct3D on Metal (`direct3d.rs`, the default since the same day; `--software` for the old picture): battle and menu drawn by the GPU at the window's size, 4x multisampling. The inventory's smear fixed; the UI follows the mouse every frame (the game's 30 ticks a second stay); characters no longer show in front of scenery at odd window sizes (the Z-buffer calibration answered exactly, `depth_calibration.rs`). `TestRuntime.sh all` 112 ok (new `direct3d` group).
+- **2026-11-17:** the camera and the characters drawn between ticks (`camera.rs`, `characters.rs`): scenery and characters move on every frame instead of every other one (`Source/Runtime/RESULTS.md`, "The camera between ticks", "The characters between ticks"); the characters not yet seen by the user.
+- **Next:** the user tries the camera and Metal on screen; then the background as a GPU plane (fractional camera positions).
 
 ## Notes on reproducing the analysis
 

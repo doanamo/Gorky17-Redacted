@@ -26,6 +26,7 @@ Bugs add their category before the priority:
 - **Bindings**: the generated library bindings (`Tools/Bindings/`)
 - **Native**: hand-written C (`Source/Native/`)
 - **Process**: docs, scripts, and how we work
+- **Release**: packaging and publishing the port (moved from `PROJECT.md`'s Phase 6, 2026-11-17)
 
 **Priorities:**
 
@@ -44,7 +45,18 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 - [x] Aim/attack mode does not block interaction with the interface; it should be cancelled, as if the right mouse button was pressed [Runtime · Medium]
 - [x] The window's close button does nothing; only Cmd+Q closes the app [Runtime · Medium] *(2026-11-16: the game's main handler swallows WM_CLOSE, so user32.rs sets the game's quit flag 0x535888 directly; the game ends through its own exit; repro: `Source/Runtime/CloseTest.txt` (script `close`); check on screen)*
 - [ ] High GPU usage, even in the main menu. The game's Flip waits for the 60 Hz refresh (ddraw.rs, `wait_for_refresh`), so a cap exists on that path; check where the GPU load actually comes from before changing anything [Runtime · Medium]
-- [ ] The mouse stays trapped when the game is not in focus, e.g. when Mission Control opens [Runtime · Medium]
+- [x] The mouse stays trapped when the game is not in focus, e.g. when Mission Control opens [Runtime · Medium] *(2026-11-17: fixed, per the user)*
+
+### In the original game
+
+Bugs in `gorky17.exe` itself (moved from `PROJECT.md`, 2026-11-17). The port keeps the original behaviour (or stops with a clear message) until a fix is made; every fix keeps a switch for the original (`--original-…`). Numbers stay as they were, since code and `RESULTS.md` refer to them. Add every new find here.
+
+- [ ] **1. Possible freeze during loading** (`f_0041cc00`, the jump at 0x41cc09): the main thread reads the loading thread's "busy drawing" byte (0x54c78c) once; if set, it jumps to itself forever (`while (busy) {}` on a plain variable). Hangs if a loading-screen frame is half drawn: rare. Found 2026-11-14 (`ThreadStudy.py`, `Source/Runtime/RESULTS.md`). Kept: threads take turns, so it stays possible [Runtime · Low]
+- [ ] **2. Wrong routine patched** (0x43d506, copied code): the patcher of 0x43bd00 (`f_0043d880`) is applied to the copy of 0x43be40, which then runs (`f_0043a550`); four patches land on opcodes. Probably never runs (unconfirmed). Found 2026-11-14 (`analyzer code-copies`). The port stops with a fatal message if it ever runs (`rt_copied_code`) [Native · Low]
+- [ ] **3. Thread handle leaked** (`f_00410ef0`, minor): one per loading screen, never closed. Kept (our handles cost nothing) [Runtime · Low]
+- [ ] **4. A 1-pixel black frame around the 640×480 picture** (the game's own drawing, menu and some in-game screens): on the load/menu screen rows 0 and 479 and columns 0 and 639 are black; some screens have only a dark bottom row. The game writes it (an experiment with every untouched pixel magenta still gave black there). Seen as a thin dark line at the window's edge. Found 2026-11-16, frames in `Source/Runtime/RESULTS.md`. Kept as drawn [Runtime · Low]
+- [x] **5. Ammo can vanish when taken from a chest** (`chest_take_items` `f_004570c0`, Take All / Take Selected): for ammo (item kind 10) the code adds the count to the active hero's own stack of that id (`find_owner_item_stack` `f_0047d880`) if there is one, and flags the chest's item deleted either way, so a hero without such a stack loses it (Cole Sullivan's 5 darts, quick save slot 31; how his zero-count stack went is not determined). Fixed 2026-11-17 (`chest_take.rs`, `--original-chests` for the original). Not changed: the count dialog (`f_004b3630`) still needs a stack on both sides [Runtime · Medium]
+- [x] **6. An item held on the mouse vanishes when the inventory is closed** (`inventory_update` `f_0042dec0`): picking an item up sets its place to 0 (0x42e33a; held item at 0x5a5c18); Escape closes the screen (`inventory_close` `f_0042dd70`) without looking at the held item, which keeps its owner in place 0 and is gone at the next location change. Fixed 2026-11-17 (`inventory_close.rs`, `--original-inventory` for the original). Probably also how the Napalm Launcher, a Tranquilizer and Matches went (`PROJECT.md`, open questions) [Runtime · Medium]
 
 ## Analysis
 
@@ -58,11 +70,11 @@ _(none yet)_
 
 - [x] Allow the window to be resized while keeping the internal game resolution and aspect ratio [Medium] *(done 2026-11-15: also full screen with Ctrl+Cmd+F, the green button or `--fullscreen`)*
 - [x] Uncap the cursor's update rate, or use the hardware cursor, before uncapping the frame rate [Medium] *(done 2026-11-15: the Mac's own cursor with the game's pictures, all cursor kinds; the main menu's cursor is a 3D lens flare and stays the game's; `--software-cursor` for the old one)*
-- [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium]
+- [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium] *(partly, 2026-11-16/17: the game stays at 30 ticks a second, drawn at 60; the UI at the mouse (`ui_mouse.rs`), the camera and characters blended between ticks (`camera.rs`, `characters.rs`); not yet: the background in fractions of a pixel, projectiles and effects, and rates above 60 Hz)*
 - [x] Allow the player to skip videos [Medium] *(2026-11-15: the game's player already stops on Escape, Space or a mouse button; scripted Escape now skips them, and the window-events fix above should let a real key through too: check on screen)*
 - [x] Let any key or mouse button skip the intro videos at launch, before the main menu; in-game cinematics skip with Escape only [Medium]
 - [x] Keep the loading-screen spinner visible for a minimum of 2-3 seconds, since it disappears too fast on modern computers [Medium] *(done 2026-11-16: at least two full turns of its 20 frames, 0.8 s, even when loading is done; `loading.rs`: check on screen, and say if it should be longer)*
-- [ ] Render 3D graphics at high resolution [Medium]
+- [x] Render 3D graphics at high resolution [Medium] *(2026-11-16: Direct3D on Metal draws at the window's own size with 4x MSAA, the default since 2026-11-16, `direct3d.rs`)*
 - [x] Trap the mouse cursor inside the window, since the camera moves when the cursor reaches the screen edges [Medium] *(2026-11-15: held while the window is active and the game is played, free in the main and Escape menus; `--free-cursor` turns it off: check on screen, windowed and full screen)*
 - [ ] Add camera panning with two fingers on the trackpad [Medium]
 - [ ] On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
@@ -81,6 +93,12 @@ _(none yet)_
 - [ ] Balancing: increase enemy health in hard mode (depends on the difficulty levels task above) [Medium]
 - [x] Return items held by other characters to the player when those characters leave the party at story points [Medium] *(2026-11-16: done in `party.rs` (hook on `party_refresh`), builds and starts fine, seen with the user's save, moving south: Bt leaves, 11 items go to Sullivan, no crash, the dialogue starts (`ReproParty.sh`); the other departures and Medusa's special items are not seen)* *(2026-11-17: now hands items over the way the game's give does: ammo added to the leader's stacks, owner through `set_item_owner`, equipped items back to the bag; the user's quick save repaired with `--repair-items`, bt left there before the fix)*
 - [ ] Deinterlace videos [Medium]
+- [ ] Apply the game's volume settings (registry `mvolume`, `cvolume`, `vvolume`, `sound`) to our mixer (from the Phase 3/4 roadmap) [Medium]
+- [ ] Check that every option the game offers is kept between runs (`Saves/Registry.reg`) (from the Phase 4 roadmap) [Low]
+- [ ] Draw the background and scenery as a GPU plane, so panning and scrolling move in fractions of a pixel (the camera's blended position is already there, `camera.rs`); it must carry the per-pixel depth picture that hides characters behind scenery (from the Phase 4b roadmap) [Medium]
+- [ ] Shadows on the GPU: redraw the game's blocky shadows from the characters' real geometry and the scenery's depth mask. Study in progress (`--log-shadow`, `FitProjection.py`; `Source/Runtime/RESULTS.md`, "Shadows on the GPU"): the projection is fitted for the battle, height not yet confirmed; first check whether the Metal path shows the game's own shadows at all (none seen in the battle repro's frame 700) [Medium]
+- [ ] Draw projectiles and effects between ticks too, like the camera and the characters (`characters.rs` covers characters only) [Low]
+- [ ] Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
 
 ## Bindings
 
@@ -94,3 +112,15 @@ _(none yet)_
 
 _(none yet)_
 - [x] Item tooltips: second row with weapon damage and armor percentages, healing amount on the second row (implemented 2026-11-16; waiting for the user to try it and settle the wording and layout) [Medium]
+
+## Release
+
+Moved from `PROJECT.md`'s roadmap (Phase 6), 2026-11-17. Recompiled binaries are published only at release, never during development.
+
+- [ ] Settle the two release questions first (`PROJECT.md`, open questions: which exe versions; prebuilt binaries vs. "the game's code in another form") [Low]
+- [ ] Setup and launcher app in Rust: provide the game (GOG installer or folder), verify it by checksum, run it with the prebuilt binaries, offer the start-up choices (device and options) [Low]
+- [ ] Packaging: Mac app bundle + prebuilt binaries + runtime; never game files or the exe [Low]
+- [ ] FFmpeg: ship its license and credit, link to the exact upstream tarball and our build script; libraries stay dynamic [Low]
+- [ ] Final check of what's distributed and how it's presented (credit the original developers, link to GOG) [Low]
+- [ ] Signing and notarization (Developer ID); Apple Silicon only [Low]
+- [ ] Option (undecided, not planned): a web version via WebAssembly. Keep it possible: one 32-bit guest address space, platform code behind one runtime layer, no reliance on real OS threads in the core, exception unwinding in our own runtime [Low]

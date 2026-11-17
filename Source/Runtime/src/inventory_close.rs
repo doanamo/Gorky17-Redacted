@@ -1,5 +1,5 @@
 //! inventory_close.rs: an item held on the mouse goes back to the bag when the inventory screen
-//! closes, instead of vanishing (known bug 6 in PROJECT.md; a fix ahead of Phase 5b, the user
+//! closes, instead of vanishing (original-game bug 6 in TODO.md; the user
 //! asked for it).
 //!
 //! **The original:** `inventory_update` (`f_0042dec0`) picks an item up by remembering it at
