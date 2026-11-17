@@ -1,0 +1,14 @@
+# The darts bug (Source/Runtime/RESULTS.md): quick save slot 31 (use ReproSave.sh 31 with SAVE_INPUT=this file),
+# click the Box at the left, let the party walk there, right-click it, Open, Take All, open the inventory.
+# Format: input.rs, parse_script.
+100 move 320 207
+200 click left
+300 move 30 200
+310 click left
+700 click right
+760 move 200 211     # "Open"
+780 click left
+1000 move 200 326   # "Take All"
+1020 click left
+1100 move 20 450    # backpack
+1110 click left     # Cole's inventory

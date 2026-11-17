@@ -150,6 +150,7 @@
 0x00452ec0  step_mode_update            guess  per-frame update of the mode entered by clicking the active hero: a click on a tile next to it acts; calls the panel but does not stop for it; hooked (aim.rs)
 0x004536e0  target_unit_mode_update_3   guess  per-frame update of a unit-target mode (tooltip 0x1f7/0x20a; this+0x6c the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
 0x00453ce0  target_unit_mode_update_4   guess  per-frame update of a unit-target mode (tooltip 0x4 or 0x12, 0x20b; this+0x6c the hero): same pattern; hooked (aim.rs)
+0x004570c0  chest_take_items            sure   the chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner)
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
@@ -165,9 +166,11 @@
 0x0047ad40  menu_font_new                guess  the menu font object's constructor (thiscall; name 0x51db34, 256, 256, -6): a 0x1418-byte object, made in build_main_menu
 0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
 0x0047d6e0  draw_portrait  guess  draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed (args: rect, sprite, state); hooked (portrait.rs) so the battle panel greys heroes out of attacks
+0x0047d880  find_owner_item_stack     sure   the item object with a given item id (+0x58) owned by a given hero name (+0x354), searching the global item list 0x63bcb8; null if none
 0x00481ce0  party_refresh                sure   rebuilds the party array (0x6b4e78, count 0x6b4e90) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader)
 0x00481f50  hero_has_special_item        sure   true if the item (by id) is in the hero's own list of special items (table 0x5270a0, 2 heroes; their own weapons)
 0x0048fdb0  item_level_for_hero          guess  the level of an item (by name id) for the hero in ecx; 0 if none
+0x004adad0  set_item_owner             guess  runs the script command "SetOwner" (arg: the new owner hero) for the current item
 0x004ae1e0  load_jpeg_to_surface         guess  decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter
 0x004ae970  scroll_widget_position       guess  a scroll bar widget's position (this+0x34): the first item shown
 0x004aea50  scroll_widget_update         guess  a scroll bar widget's per-frame update (mouse on the track, handle drag, wheel and keys); used by the item list (this+0x28)
@@ -177,6 +180,7 @@
 0x004b1510  item_list_fill_and_sort      guess  fills the item list with the items the active hero owns (stacks counted), then orders them (usable weapons first, ...)
 0x004b1a20  panel_portrait_at_mouse     sure   the hero whose portrait on the battle panel is under the mouse (0 if none or the panel is hidden)
 0x004b2440  battle_panel_update          sure   the battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel
+0x004b3630  item_count_transfer        guess  the count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner
 0x004c1900  enable_heroes_command        sure   script command EnableHeroes: heroes present again (f_00481e20)
 0x004c1920  disable_heroes_command       sure   script command DisableHeroes: every party hero but the active one set to not present (hero+0x5c = 0), then party_refresh
 0x004c1970  hero_enable_enumerate_command sure  script command HERO_EnableEnumerate(name, on): the hero's party flag (pointer at hero+0x24a40) = not on, then party_refresh; SETHERO does the same in the script parser

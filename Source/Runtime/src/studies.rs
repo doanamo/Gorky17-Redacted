@@ -79,3 +79,40 @@ pub fn save_globals(folder: &std::path::Path, frame: u32) {
         eprintln!("gorky17: warning: {}: {e}", path.display());
     }
 }
+
+/// The parsed `--dump-items FRAME[,FRAME...]`.
+pub fn parse_frames(text: &str) -> Vec<u32> {
+    text.split(',').filter_map(|f| f.trim().parse().ok()).collect()
+}
+
+/// `--dump-items`: lists the game's item objects (the global list at 0x63bcb8, next pointer at
+/// +0x2c0): address, item id (+0x58), owner name (+0x354, a string pointer; empty for loot in a
+/// chest or on the ground), kind (+0x368, a pointer to the number; 10 = ammo with a count),
+/// count (+0x36c, a pointer), where it is kept (+0x344, a pointer: 1 in the bag, 0xb the ammo
+/// slot, 0xd the armour slot, from `inventory_update`), the deleted flag (+0x60) and, for
+/// weapons, the id of the ammo they use (+0x1a7c, a pointer; -1 = the weapon is thrown itself).
+/// Prints `gorky17: items frame N:` lines and goes on.
+pub fn dump_items(frame: u32) {
+    use crate::cpu::rd32;
+    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
+    let number = |p: u32| if ok(p) { rd32(p) } else { 0xffff_ffff };
+    let cstr = |p: u32| -> String {
+        if !ok(p) { return format!("<{p:#x}>"); }
+        let b = guest(p, 40);
+        let n = b.iter().position(|&c| c == 0).unwrap_or(40);
+        String::from_utf8_lossy(&b[..n]).into_owned()
+    };
+    eprintln!("gorky17: items frame {frame}:");
+    let mut it = rd32(0x0063_bcb8);
+    let mut n = 0;
+    while ok(it) && n < 5000 {
+        eprintln!(
+            "  item {it:#x} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x}",
+            rd32(it + 0x58), cstr(rd32(it + 0x354)), number(rd32(it + 0x368)), number(rd32(it + 0x36c)),
+            number(rd32(it + 0x344)), rd32(it + 0x60), number(rd32(it + 0x1a7c)),
+        );
+        it = rd32(it + 0x2c0);
+        n += 1;
+    }
+    eprintln!("gorky17: items frame {frame}: {n} objects");
+}

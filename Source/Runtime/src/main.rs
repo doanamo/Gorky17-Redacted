@@ -62,6 +62,7 @@ mod aim;
 mod amstream;
 mod audio;
 mod clock;
+mod chest_take;
 mod continue_game;
 mod cpu;
 mod cursor;
@@ -154,6 +155,9 @@ pub struct State {
     /// --tick-mouse: the UI drawn at the mouse position of the last tick, as the original
     /// (ui_mouse.rs; by default at the mouse as it is now).
     pub tick_mouse: bool,
+    /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
+    /// the original (chest_take.rs).
+    pub original_chests: bool,
     /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
     /// (fractions allowed), instead of the window's (direct3d.rs).
     pub direct3d_scale: Option<f32>,
@@ -166,6 +170,8 @@ pub struct State {
     pub find_pixels: Option<(u32, u32, u32, u32)>,
     /// --save-globals FIRST-LAST:FOLDER: a study (studies.rs).
     pub save_globals: Option<(u32, u32, std::path::PathBuf)>,
+    /// --dump-items FRAME[,FRAME...]: the game's item objects listed at those frames (studies.rs).
+    pub dump_items: Vec<u32>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
     /// flipped frame saved as BMP.
     pub save_screens: Option<std::path::PathBuf>,
@@ -234,7 +240,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--dump-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -290,6 +296,7 @@ fn game() {
             direct3d: !flag("--software"),
             affine_textures: flag("--affine-textures"),
             tick_mouse: flag("--tick-mouse"),
+            original_chests: flag("--original-chests"),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
             filter: match value("--filter").as_deref() {
@@ -299,6 +306,7 @@ fn game() {
             },
             find_pixels: value("--find-pixels").and_then(|v| studies::parse(&v)),
             save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
+            dump_items: value("--dump-items").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
             quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
@@ -450,6 +458,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0042_01d0 => quick_save::frame(c),
         0x0040_5e10 => ui_mouse::draw_screen(c),
         0x0040_bba0 => depth_calibration::measure(c),
+        0x0045_70c0 => chest_take::take(c),
         _ => false,
     };
     done as i32

@@ -27,3 +27,4 @@
 0x004201d0 replace debug_keys_update
 0x00405e10 replace draw_screen
 0x0040bba0 replace measure_zbuffer_depths
+0x004570c0 replace chest_take_items
