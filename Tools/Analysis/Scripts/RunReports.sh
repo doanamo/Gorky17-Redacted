@@ -52,7 +52,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/PositionalSound.c" 0x4325b0 0x432720 0x432570 \
     -postScript Decompile.java "out=$out/Decompiled/Ticks.c" 0x405ca0 0x403f60 0x403e80 0x406040 0x405410 0x44fdc0 \
     -postScript Decompile.java "out=$out/Decompiled/Camera.c" 0x405e10 0x4205b0 0x430200 0x42cf60 0x430070 0x4302b0 0x45c5f0 0x45c540 0x42d870 \
-    -postScript Decompile.java "out=$out/Decompiled/Characters.c" 0x42a2e0 0x42a080 0x44f260 0x4adb20 0x44d310
+    -postScript Decompile.java "out=$out/Decompiled/Characters.c" 0x42a2e0 0x42a080 0x44f260 0x4adb20 0x44d310 \
+    -postScript Decompile.java "out=$out/Decompiled/FacingArrow.c" 0x453380 0x453040
 L=$logs/Reports.out.txt
 # The game's clock (Source/Runtime/RESULTS.md, "The UI's 30 ticks a second"): main_loop starts
 # the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
@@ -84,6 +85,15 @@ expect "characters: draw entry of class 0x50868c" "$(vt50 0x50868c)" "+0x50 0x42
 expect "characters: character_draw calls the model draw" "$(sed -n '/FUN_0042a2e0 @/,/FUN_0042a080 @/p' "$CH" | grep -c 'FUN_0042a080(0);' | tr -d ' ')" 5
 expect "characters: the model's position and angle pointers" "$(dm | grep -o 'param_1 + 0x2457[04c]\|param_1 + 0x2456c' | sort -u | paste -sd, -)" "param_1 + 0x2456c,param_1 + 0x24570,param_1 + 0x24574,param_1 + 0x2457c"
 expect "characters: the transform set from them" "$(dm | grep -c 'FUN_0044f260(&local_30' | tr -d ' ')" 1
+# The facing arrows (Source/Runtime/RESULTS.md, "The facing arrows", facing_arrows.rs):
+# facing_arrows_draw loads facingArrow.3df and adds the step 0x5247a0 (1.0) to the phase
+# 0x651c9c on every call (every drawn frame); facing_arrow_draw sizes each arrow by its sine.
+FA=$out/Decompiled/FacingArrow.c
+expect "facing arrows: the model's name, used by" "$($P/FindString.py "$EXE" "$out/Functions.json" facingArrow.3df | grep -oE 'function 0x[0-9a-f]+|^facingArrow.3df: 0x[0-9a-f]+' | paste -sd, -)" "function 0x00453380,facingArrow.3df: 0x0052492c"
+expect "facing arrows: the step" "$($P/ReadValue.py "$EXE" 0x5247a0 | grep -oE 'float .*')" "float 1"
+expect "facing arrows: the phase, used by" "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x651c9c 0x5247a0 | grep -oE 'function 0x[0-9a-f]+' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 function 0x00453040,3 function 0x00453380"
+expect "facing arrows: phase += step per drawing" "$(grep -c '_DAT_00651c9c = _DAT_005247a0 + _DAT_00651c9c;' "$FA" | tr -d ' ')" 1
+expect "facing arrows: size from the phase's sine" "$(grep -c 'fsin((float10)_DAT_00651c9c)' "$FA" | tr -d ' ')" 1
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
 expect "video: .avi -> .asf swap in FUN_0045d620" "$(grep -c 's__asf_\|DAT_005252e8' "$out/Decompiled/VideoPlay.c" | tr -d ' ')" 1
@@ -402,7 +412,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=188 sure=145 guess=43"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=190 sure=146 guess=44"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

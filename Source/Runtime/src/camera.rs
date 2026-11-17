@@ -115,6 +115,10 @@ pub fn before_draw() {
     if screen == 1 {
         // The characters between ticks too (characters.rs), after the study saw the game's values.
         crate::characters::before_draw(tick, fraction, !s.tick_characters);
+        // The facing arrows' pulse by game time, not by frame (facing_arrows.rs).
+        if !s.frame_arrows {
+            crate::facing_arrows::before_draw(tick, fraction);
+        }
     }
     TRACK.with(|c| c.set(t));
 }

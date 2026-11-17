@@ -106,6 +106,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - The UI is drawn at the mouse as it is now, the game's ticks stay at 30 a second (`ui_mouse.rs`, `--tick-mouse` for the original) (2026-11-16).
 - The location's camera (battles too) is drawn between ticks: blended from the last two ticks' positions by the game's fraction, whole pixels, cuts not blended (`camera.rs`, `--tick-camera` for the original) (2026-11-17).
 - Characters are drawn between ticks the same way: position and angle blended (`characters.rs`, `--tick-characters` for the original) (2026-11-17).
+- The facing arrows (turning a hero) pulse by game time, one step per tick blended between ticks, not per drawn frame (`facing_arrows.rs`, `--frame-arrows` for the original) (2026-11-17).
 - Ammo taken from a chest is given to the hero even when the hero has no stack of it, instead of being lost (`chest_take.rs`, `--original-chests` for the original; original-game bug 5 in `TODO.md`) (2026-11-17).
 - Phase 4b in layers: the game's 640×480 drawing is the base, Direct3D draws on Metal at the window's size (4x MSAA, `--msaa`); Lock reads back, Unlock paints the changes in; perspective-correct (switchable); 2D upscaled by MetalFX (`--filter sharp|smooth`) (2026-11-16). Later: the background as a GPU plane (2026-11-16).
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
@@ -143,5 +144,5 @@ Answered ones are in `HISTORY.md`.
 ## Current status
 *Updated 2026-11-17.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–4 and 4b. `Build/gorky17` plays the game natively: Direct3D on Metal by default (`--software` for the game's own renderer), resizable window and full screen, Mac cursor, sound and video, smooth camera and characters, quick save, "continue", and the user's fixes.
-- **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 191, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
-- **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, full screen, keys during videos, the six untested target-mode cancels.
+- **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
+- **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, the facing arrows' speed, full screen, keys during videos, the six untested target-mode cancels.

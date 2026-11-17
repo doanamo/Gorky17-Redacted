@@ -602,6 +602,12 @@ The user's report: load the quick save (slot 31), open Cole's inventory, open th
 - **Seen** (real time, battle repro; logs `Build/Logs/Characters-*.txt`): the walk, 130 drawings while the hero walks: still on screen 65 → 1, jerk (mean change of the screen step per drawing) 3.42 → 0.53. In the battle (Cole's walk, 4 characters drawn): still 100 → 2 of 201, jerk 3.60 → 0.69. The rest of the jerk is the camera's whole pixels against the characters' fractions (step 2 removes it). Frames looked at: the selection frame stays around the hero.
 - **Tests:** smoke and `battle` ok (12); no picture hash changed: the deterministic test runs don't exercise the blending (camera or characters), so only the real-time measurements above cover it. `RunReports.sh` 191 ok (5 new checks), also in `Tools/Analysis/Backup/RebuildTest`.
 
+## The facing arrows (2026-11-17)
+
+The user: the arrows shown while turning a hero animate too fast; their speed must not depend on the frame rate.
+- **How the game draws them** (`Tools/Analysis/Output/Decompiled/FacingArrow.c`; checks in `RunReports.sh`): `facing_arrows_draw` (`f_00453380`, the only user of the model name `facingArrow.3df` at 0x52492c, found with `FindString.py`) draws an arrow on each free field next to the hero (`facing_arrow_draw`, `f_00453040`, sides 0–3). Every call adds the step at 0x5247a0 (**1.0**, `ReadValue.py`) to the phase at 0x651c9c; each arrow's size is `0.15 + (sin(phase) + …) × … × 0.1` (0x5247a4, 0x5247a8). So the pulse moves one radian per **drawn frame**: about 4.8 pulses a second at 30 frames, 9.5 at the 60 the game draws here (Flip waits for the 60 Hz refresh, as on a fast Windows PC).
+- **The change** (`facing_arrows.rs`, called from `camera.rs` before each drawing of the location): the phase is set to `(tick + fraction) × step` (within one turn, in f64), minus one step for the game's own `+=`. One radian per **tick**, 30 a second, smooth between ticks: the speed of the original at 30 frames a second, at any frame rate. `--frame-arrows`: the original. A unit test (65). Smoke test ok; not yet seen on screen.
+
 ## Missing weapons (2026-11-17)
 
 **Seen** (the user): the Napalm Launcher, a second Tranquilizer and a second Uzi gone. Looked at with `--dump-items` (studies.rs; it now prints each item's name, `get_string` `f_0045ba60`, its position, and the party with positions) on the user's saves 2 (09:48), 1 (10:17) and 31 (11:13) through `ReproSave.sh`, compared with `Tools/Analysis/Scripts/ItemsByOwner.py`:

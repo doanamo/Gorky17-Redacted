@@ -46,6 +46,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 - [x] The window's close button does nothing; only Cmd+Q closes the app [Runtime · Medium] *(2026-11-16: the game's main handler swallows WM_CLOSE, so user32.rs sets the game's quit flag 0x535888 directly; the game ends through its own exit; repro: `Source/Runtime/CloseTest.txt` (script `close`); check on screen)*
 - [ ] High GPU usage, even in the main menu. The game's Flip waits for the 60 Hz refresh (ddraw.rs, `wait_for_refresh`), so a cap exists on that path; check where the GPU load actually comes from before changing anything [Runtime · Medium]
 - [x] The mouse stays trapped when the game is not in focus, e.g. when Mission Control opens [Runtime · Medium] *(2026-11-17: fixed, per the user)*
+- [x] The arrows shown while turning a hero pulse too fast: their speed depends on the frame rate [Runtime · Medium] *(2026-11-17: the game adds 1 radian to their pulse on every drawn frame (`facing_arrows_draw` `f_00453380`), so at 60 frames a second twice as fast as at 30; now one step per tick (30 a second), blended between ticks (`facing_arrows.rs`, `--frame-arrows` for the original). Not yet seen on screen)*
 
 ### In the original game
 
