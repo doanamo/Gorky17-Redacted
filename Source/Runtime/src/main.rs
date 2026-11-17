@@ -455,6 +455,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         }
         0x0048_1ce0 => party::refresh(c),
         0x0041_34e0 => continue_game::build_menu(c),
+        0x0041_2f70 => quick_save::refresh_menu(c),
         0x0042_01d0 => quick_save::frame(c),
         0x0040_5e10 => ui_mouse::draw_screen(c),
         0x0040_bba0 => depth_calibration::measure(c),

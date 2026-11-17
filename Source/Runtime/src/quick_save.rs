@@ -192,6 +192,57 @@ pub fn add_slots(c: &mut Cpu) {
     }
 }
 
+static REFRESHING: AtomicU8 = AtomicU8::new(0);
+
+/// Hook on `f_00412f70` (replace; thiscall, this = a menu): the load/save menu's refresh looks for
+/// the newest save by array position (item i = file i+1), selects it and scrolls to it. With our
+/// slot first every index is one off, and the quick save (file 31) lands at the last index, which
+/// scrolled the list to the bottom. So the original runs without our slot (it is taken out of the
+/// array for the call, with the "back" item after the slots), and the selection it made is shifted by one when the slot is put back.
+pub fn refresh_menu(c: &mut Cpu) -> bool {
+    let menu = c.ecx;
+    if (menu != rd32(ROOT_MENU_LOAD) && menu != rd32(ROOT_MENU_SAVE))
+        || REFRESHING.swap(1, Ordering::Relaxed) != 0
+    {
+        return false;
+    }
+    let array = rd32(menu + 0x28);
+    let count = rd32(menu + 0x18);
+    let ours = count > 0 && rd32(rd32(array)) == VTABLE_SLOT && rd32(rd32(array) + 0x74) == SLOT;
+    if !ours {
+        REFRESHING.store(0, Ordering::Relaxed);
+        return false;
+    }
+    let item = rd32(array);
+    let selected = rd32(menu + 0x1c);
+    for i in 1..count {
+        wr32(array + 4 * (i - 1), rd32(array + 4 * i));
+    }
+    // Only the original's 30 slots are looked at: file 31 would be the "back" item's.
+    wr32(menu + 0x18, (count - 1).min(30));
+    c.ecx = menu;
+    call_guest(c, 0x0041_2f70, &[]);
+    for i in (1..count).rev() {
+        wr32(array + 4 * i, rd32(array + 4 * (i - 1)));
+    }
+    wr32(array, item);
+    wr32(menu + 0x18, count);
+    // The original selects the newest save (index 0 stays selected when there is none); our slot
+    // is index 0, so a selection it made moves down one.
+    let now = rd32(menu + 0x1c);
+    let index = if now != selected { now + 1 } else { now };
+    wr32(menu + 0x1c, index);
+    // It scrolls so the newest save is the first row. If that save is in view from the top anyway
+    // (or there is no save at all), start at the top so our slot shows too.
+    let list = rd32(0x0056_dde0);
+    if index < rd32(list + 0x38) {
+        wr32(list + 0x14, 0);
+    }
+    REFRESHING.store(0, Ordering::Relaxed);
+    c.esp += 4;
+    true
+}
+
 /// Where the Escape menu offers "save".
 fn can_save(c: &mut Cpu) -> bool {
     rd32(GAME_RUNNING) != 0 && rd32(SAVE_BLOCKED) == 0 && call_guest(c, NOT_SAVEABLE, &[]) & 0xff == 0
