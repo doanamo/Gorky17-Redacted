@@ -94,7 +94,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "62 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "63 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).

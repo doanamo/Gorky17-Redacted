@@ -51,7 +51,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Threads.c" 0x410ef0 0x410f50 0x4110a0 0x40a330 \
     -postScript Decompile.java "out=$out/Decompiled/PositionalSound.c" 0x4325b0 0x432720 0x432570 \
     -postScript Decompile.java "out=$out/Decompiled/Ticks.c" 0x405ca0 0x403f60 0x403e80 0x406040 0x405410 0x44fdc0 \
-    -postScript Decompile.java "out=$out/Decompiled/Camera.c" 0x405e10 0x4205b0 0x430200 0x42cf60 0x430070 0x4302b0 0x45c5f0 0x45c540 0x42d870
+    -postScript Decompile.java "out=$out/Decompiled/Camera.c" 0x405e10 0x4205b0 0x430200 0x42cf60 0x430070 0x4302b0 0x45c5f0 0x45c540 0x42d870 \
+    -postScript Decompile.java "out=$out/Decompiled/Characters.c" 0x42a2e0 0x42a080 0x44f260 0x4adb20 0x44d310
 L=$logs/Reports.out.txt
 # The game's clock (Source/Runtime/RESULTS.md, "The UI's 30 ticks a second"): main_loop starts
 # the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
@@ -71,6 +72,18 @@ lf() { sed -n '/FUN_004205b0 @/,/FUN_00430200 @/p' "$C"; }
 expect "camera: draw_screen's screen 1 is location_frame" "$(grep -c 'thunk_FUN_004205b0();' "$C" | tr -d ' ')" 1
 expect "camera: location_frame rebuilds the projection" "$(lf | grep -c 'FUN_0042cf60();' | tr -d ' ')" 1
 expect "camera: location_frame's shake saves and restores" "$(lf | grep -c 'DAT_00591770 = DAT_0054c158;\|DAT_0054c158 = DAT_00591770;' | tr -d ' ')" 2
+# The characters between ticks (Source/Runtime/RESULTS.md, "The characters between ticks",
+# characters.rs): the character classes' draw entry (vtable +0x50) is character_draw, which
+# draws through character_draw_model; that reads x, y, z and the angle through the pointers at
+# +0x2456c/+0x24570/+0x24574/+0x2457c and sets the model's transform from them.
+CH=$out/Decompiled/Characters.c
+dm() { sed -n '/FUN_0042a080 @/,/FUN_0044f260 @/p' "$CH"; }
+vt50() { $P/ReadVtable.py "$1" 21 | sed -n '21p'; }
+expect "characters: draw entry of class 0x50a244" "$(vt50 0x50a244)" "+0x50 0x42a2e0"
+expect "characters: draw entry of class 0x50868c" "$(vt50 0x50868c)" "+0x50 0x42a2e0"
+expect "characters: character_draw calls the model draw" "$(sed -n '/FUN_0042a2e0 @/,/FUN_0042a080 @/p' "$CH" | grep -c 'FUN_0042a080(0);' | tr -d ' ')" 5
+expect "characters: the model's position and angle pointers" "$(dm | grep -o 'param_1 + 0x2457[04c]\|param_1 + 0x2456c' | sort -u | paste -sd, -)" "param_1 + 0x2456c,param_1 + 0x24570,param_1 + 0x24574,param_1 + 0x2457c"
+expect "characters: the transform set from them" "$(dm | grep -c 'FUN_0044f260(&local_30' | tr -d ' ')" 1
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
 expect "video: .avi -> .asf swap in FUN_0045d620" "$(grep -c 's__asf_\|DAT_005252e8' "$out/Decompiled/VideoPlay.c" | tr -d ' ')" 1
@@ -389,7 +402,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=175 sure=136 guess=39"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=179 sure=138 guess=41"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

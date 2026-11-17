@@ -100,6 +100,11 @@ pub fn before_draw() {
             t.shown = Some(shown);
         }
     }
+    if let Some((first, last)) = s.log_objects.filter(|_| screen == 1) {
+        if (first..=last).contains(&t.draws) {
+            crate::studies::log_objects(t.draws, tick);
+        }
+    }
     if s.log_camera {
         let ms = START.with(|s| s.elapsed().as_secs_f64() * 1000.0);
         eprintln!(
@@ -107,11 +112,16 @@ pub fn before_draw() {
             t.draws, now.0, now.1, shown.0, shown.1
         );
     }
+    if screen == 1 {
+        // The characters between ticks too (characters.rs), after the study saw the game's values.
+        crate::characters::before_draw(tick, fraction, !s.tick_characters);
+    }
     TRACK.with(|c| c.set(t));
 }
 
 /// After `draw_screen`'s original: the tick's position back, with its projection.
 pub fn after_draw(c: &mut Cpu) {
+    crate::characters::after_draw();
     let mut t = TRACK.with(Cell::get);
     if let Some(shown) = t.shown.take() {
         if camera() == shown {

@@ -116,3 +116,63 @@ pub fn dump_items(frame: u32) {
     }
     eprintln!("gorky17: items frame {frame}: {n} objects");
 }
+
+/// `--log-objects FIRST-LAST`: for the location's drawings FIRST to LAST (camera.rs counts
+/// them, as `--log-camera` prints), every object of the game's list (0x63bcb8, next pointer at
+/// +0x2c0) that the drawing handles (+0x5c not 0): its address, vtable and the 32-bit fields
+/// of its first OBJECT_BYTES that changed since the drawing before (also as floats), for
+/// finding what moves a character and when (Tools/Analysis/Scripts/ObjectLog.py).
+/// Prints `gorky17: objects:` lines and goes on.
+pub fn parse_range(text: &str) -> Option<(u64, u64)> {
+    let (first, last) = text.split_once('-')?;
+    Some((first.trim().parse().ok()?, last.trim().parse().ok()?))
+}
+
+const OBJECT_BYTES: usize = 0x2000;
+
+thread_local! {
+    static OBJECTS: std::cell::RefCell<std::collections::HashMap<u32, Vec<u8>>> = Default::default();
+}
+
+pub fn log_objects(draw: u64, tick: u32) {
+    use crate::cpu::rd32;
+    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
+    let mut it = rd32(0x0063_bcb8);
+    let mut n = 0;
+    eprintln!("gorky17: objects: draw {draw} tick {tick}");
+    OBJECTS.with(|o| {
+        let mut o = o.borrow_mut();
+        while ok(it) && n < 5000 {
+            if rd32(it + 0x5c) != 0 {
+                let now = guest(it, OBJECT_BYTES).to_vec();
+                let mut line = format!("gorky17: objects: draw {draw} obj {it:#x} vt {:#x}", rd32(it));
+                // The position the draw reads (x, y, z and the angle, through pointers): items
+                // at +0x330/+0x334/+0x338/+0x340, characters at +0x2456c/70/74/7c (camera.rs).
+                // Characters (draw entry 0x42a2e0) keep theirs at +0x2456c..+0x2457c.
+                let character = rd32(rd32(it) + 0x50) == 0x0042_a2e0;
+                let at = if character { 0x2_456c } else { 0x330 };
+                let p = [rd32(it + at), rd32(it + at + 4), rd32(it + at + 8), rd32(it + at + 0x10)];
+                if p.iter().all(|&q| ok(q)) {
+                    let v = p.map(|q| f32::from_bits(rd32(q)));
+                    line += &format!(" pos {},{},{} angle {}", v[0], v[1], v[2], v[3]);
+                }
+                match o.get(&it) {
+                    Some(before) => {
+                        for i in (0..OBJECT_BYTES).step_by(4) {
+                            let a = u32::from_le_bytes(before[i..i + 4].try_into().unwrap());
+                            let b = u32::from_le_bytes(now[i..i + 4].try_into().unwrap());
+                            if a != b {
+                                line += &format!(" {i:#x}={a:#x}>{b:#x}({}>{})", f32::from_bits(a), f32::from_bits(b));
+                            }
+                        }
+                    }
+                    None => line += " new",
+                }
+                eprintln!("{line}");
+                o.insert(it, now);
+            }
+            it = rd32(it + 0x2c0);
+            n += 1;
+        }
+    });
+}

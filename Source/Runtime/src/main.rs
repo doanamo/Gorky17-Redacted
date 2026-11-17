@@ -94,6 +94,7 @@ mod threads;
 mod trap;
 mod depth_calibration;
 mod camera;
+mod characters;
 mod ui_mouse;
 mod user32;
 mod virtual_memory;
@@ -159,8 +160,13 @@ pub struct State {
     /// --tick-camera: the location's camera drawn where the last tick left it, as the original
     /// (camera.rs; by default blended between the last two ticks).
     pub tick_camera: bool,
+    /// --tick-characters: the characters drawn where the last tick left them, as the original
+    /// (characters.rs; by default blended between the last two ticks).
+    pub tick_characters: bool,
     /// --log-camera: a study, a line per drawing with the camera and the tick (camera.rs).
     pub log_camera: bool,
+    /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (studies.rs).
+    pub log_objects: Option<(u64, u64)>,
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
@@ -246,7 +252,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--dump-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -303,7 +309,9 @@ fn game() {
             affine_textures: flag("--affine-textures"),
             tick_mouse: flag("--tick-mouse"),
             tick_camera: flag("--tick-camera"),
+            tick_characters: flag("--tick-characters"),
             log_camera: flag("--log-camera"),
+            log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),

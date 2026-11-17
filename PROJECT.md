@@ -104,6 +104,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Picture: **the game's Direct3D path on Metal is the default** (`--metal`, 2026-11-16); `--software` gives the game's own Software Renderer (the tests' pictures), shown through Metal as a B5G6R5 texture (2026-11-14).
 - The UI is drawn at the mouse as it is now, the game's ticks stay at 30 a second (`ui_mouse.rs`, `--tick-mouse` for the original) (2026-11-16).
 - The location's camera (battles too) is drawn between ticks: blended from the last two ticks' positions by the game's fraction, whole pixels, cuts not blended (`camera.rs`, `--tick-camera` for the original) (2026-11-17).
+- Characters are drawn between ticks the same way: position and angle blended (`characters.rs`, `--tick-characters` for the original) (2026-11-17).
 - Ammo taken from a chest is given to the hero even when the hero has no stack of it, instead of being lost (`chest_take.rs`, `--original-chests` for the original; known bug 5) (2026-11-17).
 - Phase 4b in layers: the game's 640×480 drawing is the base, Direct3D draws on Metal at the window's size (4x MSAA, `--msaa`); Lock reads back, Unlock paints the changes in; perspective-correct (switchable); 2D upscaled by MetalFX (`--filter sharp|smooth`) (2026-11-16). Later: the background as a GPU plane (2026-11-16).
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
@@ -165,7 +166,7 @@ Bugs in `gorky17.exe` itself. **The port keeps the original behaviour** (or stop
 
 ### Phase 4b — Direct3D 6 on Metal (after the game is playable)
 - [x] Census, layers decision, `direct3d.rs`, comparison, Metal the default (2026-11-16; details in `HISTORY.md`)
-- [x] The camera drawn between ticks (step 1 of smooth scrolling; `camera.rs`, 2026-11-17)
+- [x] The camera and the characters drawn between ticks (step 1 of smooth scrolling; `camera.rs`, `characters.rs`, 2026-11-17)
 - [ ] The background and scenery as a GPU plane (smooth panning and scrolling; the software picture jitters by whole pixels); it must carry the per-pixel depth picture, which hides characters behind scenery
 - [ ] Answer the open questions on `f_0040d810`/`f_0043e100` and `renderapi\3df.cpp`
 
@@ -197,8 +198,8 @@ Kept possible, not planned: keep one 32-bit guest address space, platform code b
 ## Current status
 *Updated 2026-11-16.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–3. `Build/gorky17` is a native Mac program that **plays the game** (8,439 functions): videos with sound, menu, new game, dialogue, saving and loading, battles; the game's own Software Renderer in a resizable window or full screen, mouse, keyboard, sound.
-- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 186, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
+- **Checks, all ok:** `RebuildAnalysis.sh` 29, `RunReports.sh` 191, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
 - **Phase 4 so far:** window sizes and full screen, video skipping, `--background`, replacement hooks, the Mac cursor and cursor hold, the loading spinner, the user's fixes (`TODO.md`). Not yet looked at by the user: full screen, keys during videos, the Mac cursor, the cursor hold, the six untested target-mode cancels.
 - **Phase 4b (2026-11-16):** the census, then Direct3D on Metal (`direct3d.rs`, the default since the same day; `--software` for the old picture): battle and menu drawn by the GPU at the window's size, 4x multisampling. The inventory's smear fixed; the UI follows the mouse every frame (the game's 30 ticks a second stay); characters no longer show in front of scenery at odd window sizes (the Z-buffer calibration answered exactly, `depth_calibration.rs`). `TestRuntime.sh all` 112 ok (new `direct3d` group).
-- **2026-11-17:** the camera drawn between ticks (`camera.rs`): the scenery moves on every frame instead of every other one (`Source/Runtime/RESULTS.md`, "The camera between ticks"); not yet seen by the user.
+- **2026-11-17:** the camera and the characters drawn between ticks (`camera.rs`, `characters.rs`): scenery and characters move on every frame instead of every other one (`Source/Runtime/RESULTS.md`, "The camera between ticks", "The characters between ticks"); the characters not yet seen by the user.
 - **Next:** the user tries the camera and Metal on screen; then the background as a GPU plane (fractional camera positions).

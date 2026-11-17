@@ -82,6 +82,8 @@
 0x0041c8a0  draw_sprite_row              sure   draws one row of a compressed sprite frame: skip n pixels (< 0x8000), n times one color (0x8000), n pixels as they are (0xc000), 0 ends
 0x004201d0  debug_keys_update            sure   every frame: with the debug flag 0x54c466 (command-line switch), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav; other debug keys; hooked (quick_save.rs) to carry out F5/F9 requests first
 0x004205b0  location_frame               sure   draws a location frame (draw_screen's screen 1, battles too): screen shake (saves the camera, adds rand()%6 or %4 while 0x59286c runs), camera set-up, actors, drawing
+0x0042a080  character_draw_model         sure   draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks
+0x0042a2e0  character_draw               sure   a character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
 0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
 0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to
@@ -133,6 +135,7 @@
 0x00440414  copy_pixels_24               sure   copies a row of 3-byte pixels (same, identical formats)
 0x00440448  copy_pixels_32               sure   copies a row of 4-byte pixels (same, identical formats)
 0x0044048c  copy_pixels_keyed            sure   copies 16-bit pixels except those of the key color (plain sprite frames with a transparent color)
+0x0044f260  set_model_transform          guess  sets the world transform for the next model from a position (float[3]), an angle and a scale, through the camera's rotation (0x6b6b18) and offset
 0x0044fdc0  animation_blend              guess  sets a model's pose between two keyframes by the fraction since the tick: 3D animation is smooth at any frame rate
 0x00450340  sound_create                 sure   the sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem)
 0x004503a0  sound_destroy                sure   stops the sound object (sound_stop) and unloads it (AIL_quick_unload)
@@ -172,6 +175,7 @@
 0x00481f50  hero_has_special_item        sure   true if the item (by id) is in the hero's own list of special items (table 0x5270a0, 2 heroes; their own weapons)
 0x0048fdb0  item_level_for_hero          guess  the level of an item (by name id) for the hero in ecx; 0 if none
 0x004adad0  set_item_owner             guess  runs the script command "SetOwner" (arg: the new owner hero) for the current item
+0x004adb20  item_draw                    guess  draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c
 0x004ae1e0  load_jpeg_to_surface         guess  decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter
 0x004ae970  scroll_widget_position       guess  a scroll bar widget's position (this+0x34): the first item shown
 0x004aea50  scroll_widget_update         guess  a scroll bar widget's per-frame update (mouse on the track, handle drag, wheel and keys); used by the item list (this+0x28)
