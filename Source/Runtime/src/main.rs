@@ -77,6 +77,7 @@ mod files;
 mod studies;
 mod free_ranges;
 mod heap;
+mod inventory_close;
 mod item_list;
 mod item_tooltip;
 mod input;
@@ -171,6 +172,9 @@ pub struct State {
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
+    /// --original-inventory: an item held on the mouse vanishes when the inventory screen is
+    /// closed with Escape, as in the original (inventory_close.rs).
+    pub original_inventory: bool,
     /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
     /// (fractions allowed), instead of the window's (direct3d.rs).
     pub direct3d_scale: Option<f32>,
@@ -316,6 +320,7 @@ fn game() {
             log_camera: flag("--log-camera"),
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
+            original_inventory: flag("--original-inventory"),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
             filter: match value("--filter").as_deref() {
@@ -480,6 +485,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0040_5e10 => ui_mouse::draw_screen(c),
         0x0040_bba0 => depth_calibration::measure(c),
         0x0045_70c0 => chest_take::take(c),
+        0x0042_dd70 => inventory_close::close(c),
         _ => false,
     };
     done as i32

@@ -89,6 +89,7 @@
 0x0042b300  hero_update_held           guess  updates what a hero holds after its equipped item (hero+0x3250) changed (item_list_update and the give call it on the hero)
 0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
 0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to
+0x0042dd70  inventory_close            sure   closes the inventory screen (Exit, Escape); does not put back an item held on the mouse (0x5a5c18, known bug 6); hooked (inventory_close.rs)
 0x0042dec0  inventory_update             sure   the inventory screen's tick (screen 2): its widgets, the dragged item, tooltips
 0x0042e790  item_description_draw      sure   the inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item
 0x00430070  camera_update_view           guess  camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c)

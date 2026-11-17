@@ -80,6 +80,7 @@ _(none yet)_
 - [ ] Balancing: tranquilizers should stun for one round only [Medium]
 - [ ] Balancing: increase enemy health in hard mode (depends on the difficulty levels task above) [Medium]
 - [x] Return items held by other characters to the player when those characters leave the party at story points [Medium] *(2026-11-16: done in `party.rs` (hook on `party_refresh`), builds and starts fine, seen with the user's save, moving south: Bt leaves, 11 items go to Sullivan, no crash, the dialogue starts (`ReproParty.sh`); the other departures and Medusa's special items are not seen)* *(2026-11-17: now hands items over the way the game's give does: ammo added to the leader's stacks, owner through `set_item_owner`, equipped items back to the bag; the user's quick save repaired with `--repair-items`, bt left there before the fix)*
+- [ ] Deinterlace videos [Medium]
 
 ## Bindings
 

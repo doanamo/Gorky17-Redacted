@@ -29,3 +29,4 @@
 0x00405e10 replace draw_screen
 0x0040bba0 replace measure_zbuffer_depths
 0x004570c0 replace chest_take_items
+0x0042dd70 replace inventory_close

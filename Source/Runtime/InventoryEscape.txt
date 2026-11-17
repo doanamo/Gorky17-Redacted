@@ -1,0 +1,15 @@
+# Known bug 6 (inventory_close.rs): the user's quick save (slot 31, 2026-11-17 12:33; use
+# ReproSave.sh 31 700 --software --dump-items 690 with SAVE_INPUT=this file, and once more with
+# --original-inventory). Opens the inventory, switches to MacFadden, picks up his Uzi and presses
+# Escape with it on the mouse. Fixed: the Uzi is back in the bag (place 1); original: place 0.
+# Format: input.rs, parse_script.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+300 move 20 450     # the backpack button
+310 click left      # the inventory opens
+400 move 375 40     # MacFadden's portrait
+410 click left
+500 move 45 230     # his Uzi
+510 click left      # picked up: on the mouse
+550 move 300 300
+560 key escape      # closes the inventory with the Uzi held
