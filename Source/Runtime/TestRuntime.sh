@@ -428,14 +428,19 @@ group_direct3d() {
     expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' $R | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
     expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' $R | tr -d ' ')" 0
     expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
-    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "c976b0e8c8df8885"
+    # 2026-11-17: pixels the twin already shows are no longer painted again (direct3d.rs,
+    # Target::painted); with MetalFX that leaves an older upscale there, a few thousand pixels
+    # slightly different (ComparePaint.sh). With --paint-all the old hashes c976b0e8c8df8885 and
+    # 42ba02c857206dcf come back; with the sharp filter both ways are identical. Also 2026-11-17:
+    # the interface over the 3D scene is painted with the sharp filter (direct3d.rs paint_filter).
+    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "301e5f2968d705e3"
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"
     run "$d/direct3d_32.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 3.2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad32"
     R="$d/direct3d_32.txt"
     expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' $R | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' $R | tr -d ' ')" "4 2048x1536 0"
-    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "42ba02c857206dcf"
+    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "8df4cb10a98d2325"
 }
 
 group_native() {

@@ -102,6 +102,12 @@ static SINCE_LOOK: AtomicU32 = AtomicU32::new(0);
 /// Refreshes between two looks at the power mode (about a second at 60 to 120 Hz).
 const LOOK_EVERY: u32 = 90;
 
+/// Whether Low Power Mode is in force for the game (the display link asked for 60 a second, or
+/// `--low-power`): direct3d.rs then also draws without multisampling and with the sharp filter.
+pub fn low_power_active() -> bool {
+    FORCE_LOW_POWER.load(Ordering::Relaxed) || CAPPED.load(Ordering::Relaxed)
+}
+
 /// Whether the game should draw at most 60 frames a second: the Mac's Low Power Mode is on (or
 /// `--low-power`).
 fn low_power() -> bool {

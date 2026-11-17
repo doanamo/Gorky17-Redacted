@@ -126,6 +126,17 @@ struct Target {
     newer: bool,
     /// The guest pixels that still hold a shrunk colour (with `MARK`), not one the game wrote.
     marked: Vec<bool>,
+    /// Per game pixel: the colour last painted into the twin there (`paint_pixels`), and
+    /// whether the GPU drew over it since (a draw, clear or stretch whose screen rectangle
+    /// covers it: `drawn_over`). A pixel the game writes with the colour already painted and not
+    /// drawn over since is not painted again: the game redraws its whole background every
+    /// frame, so otherwise the whole twin was painted (and upscaled) every frame even with the
+    /// camera standing still (`Source/Runtime/RESULTS.md`, "Power: what stays busy").
+    painted: Vec<u16>,
+    drawn: Vec<bool>,
+    /// The GPU's picture was shrunk into guest memory since this twin became the back buffer:
+    /// what the game paints now is its interface over the 3D scene (`paint_filter`).
+    interface: bool,
 }
 
 /// An open render pass into one target (and the depth twin).
@@ -133,6 +144,22 @@ struct Pass {
     surface: u32,
     commands: CommandBuffer,
     encoder: Encoder,
+}
+
+/// The game's current screen (`draw_screen`, `f_00405e10`): 1 a location (battles too), 3 the
+/// main menu (and the in-game menu).
+const SCREEN: u32 = 0x0053_d0c8;
+const LOCATION_SCREEN: u32 = 1;
+const MENU_SCREEN: u32 = 3;
+
+/// How far (in game pixels) a filter reads around a pixel: bilinear 1, Catmull-Rom 2; MetalFX
+/// doesn't say, so a safe 4.
+fn reach(filter: Filter) -> usize {
+    match filter {
+        Filter::Sharp => 1,
+        Filter::Smooth => 2,
+        Filter::MetalFx => 4,
+    }
 }
 
 /// Flipped in every colour shrunk into guest memory: the lowest bit of red, green and blue
@@ -443,6 +470,10 @@ pub struct Renderer {
     fixed_scale: Option<f32>,
     /// Samples per pixel (multisampling, `--msaa`); 1 = off.
     samples: usize,
+    /// What `new` was asked for (`--affine-textures`, `--msaa`, `--filter`), and whether the
+    /// renderer was made for Low Power Mode (no multisampling, sharp filter: `low_power`).
+    asked: (bool, u32, Filter),
+    low_power: bool,
     /// How the game's own pixels are scaled into the twins (`--filter`).
     filter: Filter,
     /// --filter metalfx: the scaler for the twins' size (made when first needed).
@@ -488,6 +519,11 @@ pub struct Renderer {
     white: Texture,
     /// `--log-bridge`: a study, a line per Lock, Unlock, draw and Flip of the twins.
     log: bool,
+    /// `--paint-all`: no skipping of pixels the twin already shows (`Target::painted`).
+    paint_all: bool,
+    /// The game pixels a full pass may touch (x1, y1, x2, y2; the right and bottom excluded):
+    /// the paint's painted pixels, so the GPU runs the shader only there (`full_pass_with`).
+    scissor: std::cell::Cell<Option<[usize; 4]>>,
     /// `--log-bridge`: the committed command buffers not yet counted, the last Flip, and the
     /// time waited for the GPU since (`timing`).
     timing: (Vec<(&'static str, CommandBuffer)>, Option<std::time::Instant>, std::time::Duration),
@@ -506,6 +542,7 @@ impl Renderer {
     /// interpolation; `fixed_scale`: a fixed resolution (1-8); `samples`: multisampling (1 = off;
     /// the largest the GPU supports up to it).
     pub fn new(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter) -> Result<Renderer, String> {
+        let samples_asked = samples;
         let metal = crate::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let samples = [8, 4, 2, 1].into_iter().find(|&n| n <= samples.max(1) as usize && device.supportsTextureSampleCount(n)).unwrap_or(1);
@@ -564,6 +601,8 @@ impl Renderer {
             size,
             fixed_scale,
             samples,
+            asked: (affine, samples_asked, filter),
+            low_power: false,
             filter,
             upscaler: None,
             paint_upscaled,
@@ -592,6 +631,8 @@ impl Renderer {
             shrunk_depth,
             white,
             log: crate::state().log_bridge,
+            paint_all: crate::state().paint_all,
+            scissor: std::cell::Cell::new(None),
             timing: (Vec::new(), None, std::time::Duration::ZERO),
             value_buffers: std::cell::RefCell::new(Reuse::new()),
             upscale_textures: Reuse::new(),
@@ -625,7 +666,7 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, newer: false, marked: vec![false; W * H] });
+            self.targets.push(Target { surface: target.surface, color, samples, newer: false, marked: vec![false; W * H], painted: vec![0; W * H], drawn: vec![true; W * H], interface: false });
         }
         let index = self.target_index(target.surface).expect("target");
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -742,28 +783,53 @@ impl Renderer {
             },
             None => (0, H),
         };
+        // `changed`: the game wrote the pixel; `needed`: and the twin doesn't show that colour
+        // already (painted with it and not drawn over since).
         let mut changed = vec![0u8; W * H];
+        let mut needed = vec![0u8; W * H];
         let mut n = 0;
+        let t = &self.targets[index];
         match before {
             Some(b) => {
-                for ((c, p), q) in changed[y0 * W..y1 * W].iter_mut().zip(&pixels[y0 * W..y1 * W]).zip(&b[y0 * W..y1 * W]) {
-                    *c = (p != q) as u8;
-                    n += *c as usize;
+                for i in y0 * W..y1 * W {
+                    if pixels[i] != b[i] {
+                        changed[i] = 1;
+                        if self.paint_all || pixels[i] != t.painted[i] || t.drawn[i] {
+                            needed[i] = 1;
+                            n += 1;
+                        }
+                    }
                 }
             }
             None => {
                 changed.fill(1);
+                needed.fill(1);
                 n = W * H;
             }
         }
-        let painted = if before.is_some() { grow(&changed, self.reach(), (y0, y1)) } else { changed.clone() };
-        let marked = &mut self.targets[index].marked;
+        if n == 0 {
+            // Only `marked` changes: the game wrote what the twin already shows.
+            for (m, &c) in self.targets[index].marked.iter_mut().zip(&changed) {
+                if c != 0 {
+                    *m = false;
+                }
+            }
+            return 0;
+        }
+        let filter = self.paint_filter(index);
+        let painted = if before.is_some() { grow(&needed, reach(filter), (y0, y1)) } else { needed.clone() };
+        let t = &mut self.targets[index];
+        let marked = &mut t.marked;
+        let (painted_colors, drawn) = (&mut t.painted, &mut t.drawn);
+        let mut bounds = [W, H, 0, 0];
         let values: Vec<u32> = pixels
             .iter()
             .zip(&changed)
             .zip(&painted)
             .zip(marked.iter_mut())
-            .map(|(((&p, &c), &painted), marked)| {
+            .zip(painted_colors.iter_mut().zip(drawn.iter_mut()))
+            .enumerate()
+            .map(|(i, ((((&p, &c), &painted), marked), (painted_color, drawn)))| {
                 let p = if c != 0 {
                     *marked = false;
                     p
@@ -772,11 +838,20 @@ impl Renderer {
                 } else {
                     p
                 };
-                if painted != 0 { 0xff00_0000 | widen565(p) } else { widen565(p) }
+                if painted != 0 {
+                    *painted_color = p;
+                    *drawn = false;
+                    let (x, y) = (i % W, i / W);
+                    bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x + 1), bounds[3].max(y + 1)];
+                    0xff00_0000 | widen565(p)
+                } else {
+                    widen565(p)
+                }
             })
             .collect();
         if n > 0 {
-            match self.upscaled(&values) {
+            self.scissor.set(Some(bounds));
+            match if filter == Filter::MetalFx { self.upscaled(&values) } else { None } {
                 Some(upscaled) => {
                     // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
                     unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
@@ -784,17 +859,25 @@ impl Renderer {
                 }
                 None => self.full_pass(encoder, &self.paint, &values, self.depth_state(8, false)),
             }
+            self.scissor.set(None);
         }
         n
     }
 
-    /// How far (in game pixels) the filter reads around a pixel: bilinear 1, Catmull-Rom 2;
-    /// MetalFX doesn't say, so a safe 4.
-    fn reach(&self) -> usize {
-        match self.filter {
-            Filter::Sharp => 1,
-            Filter::Smooth => 2,
-            Filter::MetalFx => 4,
+    /// The filter a paint into target `index` uses. With `--filter metalfx` (the default) MetalFX
+    /// only for the location's background (screen 1, battles too, before the 3D picture is
+    /// shrunk for the interface over it) and the main menu (screen 3, which is also the in-game
+    /// menu); the interface (over the 3D scene, and every other screen: inventory, map,
+    /// dialogues, load and save) is pixel art, which the sharp filter shows truer (the user's
+    /// choice, 2026-11-17; it also saves MetalFX's second upscale of a battle frame).
+    fn paint_filter(&self, index: usize) -> Filter {
+        if self.filter != Filter::MetalFx {
+            return self.filter;
+        }
+        match crate::cpu::rd32(SCREEN) {
+            MENU_SCREEN => Filter::MetalFx,
+            LOCATION_SCREEN if !self.targets[index].interface => Filter::MetalFx,
+            _ => Filter::Sharp,
         }
     }
 
@@ -886,12 +969,25 @@ impl Renderer {
         }
         encoder.setRenderPipelineState(pipeline);
         encoder.setDepthStencilState(Some(&depth));
+        // Only the twin pixels of the game pixels in `scissor` (one game pixel more on every
+        // side for the filter's edges), put back to the whole twin afterwards.
+        let scissor = self.scissor.get().filter(|b| b[0] < b[2] && b[1] < b[3]);
+        if let Some([x1, y1, x2, y2]) = scissor {
+            let (sx, sy) = (self.size.0 as f32 / W as f32, self.size.1 as f32 / H as f32);
+            let (tx1, ty1) = ((x1.saturating_sub(1) as f32 * sx).floor() as usize, (y1.saturating_sub(1) as f32 * sy).floor() as usize);
+            let (tx2, ty2) = ((((x2 + 1).min(W)) as f32 * sx).ceil() as usize, (((y2 + 1).min(H)) as f32 * sy).ceil() as usize);
+            let (tx2, ty2) = (tx2.min(self.size.0 as usize), ty2.min(self.size.1 as usize));
+            encoder.setScissorRect(MTLScissorRect { x: tx1, y: ty1, width: tx2 - tx1, height: ty2 - ty1 });
+        }
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         // SAFETY: buffer 0 is the shader's per-pixel values (640x480), buffer 1 its parameters.
         unsafe {
             encoder.setFragmentBuffer_offset_atIndex(Some(&buffer), 0, 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of::<P>(), 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        if scissor.is_some() {
+            encoder.setScissorRect(MTLScissorRect { x: 0, y: 0, width: self.size.0 as usize, height: self.size.1 as usize });
         }
     }
 
@@ -924,6 +1020,7 @@ impl Renderer {
             None => self.full_pass_with(&encoder, &self.stretch, &values, &params, depth_state),
         }
         self.mark_newer(target.surface);
+        self.drawn_over(target.surface, [0.0, 0.0, W as f32, H as f32]);
     }
 
     /// A depth state: D3DCMPFUNC (1 never … 8 always) and depth writing.
@@ -990,7 +1087,13 @@ impl Renderer {
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 6);
             }
         }
-        // Guest memory got the same values: nothing newer there.
+        // Guest memory got the same values: nothing newer there. The twin's painted colours
+        // are gone there, though.
+        if flags & 1 != 0 {
+            for r in rects {
+                self.drawn_over(target.surface, r.map(|v| v as f32));
+            }
+        }
     }
 
     /// Draws one DrawPrimitive/DrawIndexedPrimitive call: `kind` is D3DPRIMITIVETYPE (1 points,
@@ -1044,15 +1147,50 @@ impl Renderer {
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&shading).cast(), 16, 0);
             encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
-            match indices {
+            match &indices {
                 Some(i) => {
-                    let index_buffer = buffer(&self.device, &i);
+                    let index_buffer = buffer(&self.device, i);
                     encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(primitive, i.len(), MTLIndexType::UInt16, &index_buffer, 0);
                 }
                 None => encoder.drawPrimitives_vertexStart_vertexCount(primitive, 0, vertices.len()),
             }
         }
         self.mark_newer(target.surface);
+        // Where it drew: each triangle's (line's, point's) rectangle, not the whole draw's (the
+        // battle grid's tiles are one draw over half the screen). Two game pixels more on every
+        // side: a point is as large as a twin pixel per game pixel, lines have width.
+        let order: Vec<usize> = match &indices {
+            Some(i) => i.iter().map(|&v| v as usize).collect(),
+            None => (0..vertices.len()).collect(),
+        };
+        let groups: Vec<&[usize]> = match primitive {
+            MTLPrimitiveType::Triangle => order.chunks(3).collect(),
+            MTLPrimitiveType::TriangleStrip => order.windows(3).collect(),
+            MTLPrimitiveType::Line => order.chunks(2).collect(),
+            MTLPrimitiveType::LineStrip => order.windows(2).collect(),
+            _ => order.chunks(1).collect(),
+        };
+        let (mut area, mut largest, count) = (0f32, [0f32; 4], groups.len());
+        for g in groups {
+            let r = g.iter().filter_map(|&i| vertices.get(i)).fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |r, v| [r[0].min(v.x), r[1].min(v.y), r[2].max(v.x), r[3].max(v.y)]);
+            let r = [r[0] - 2.0, r[1] - 2.0, r[2] + 2.0, r[3] + 2.0];
+            if self.log {
+                let a = (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+                area += a;
+                if a > (largest[2] - largest[0]) * (largest[3] - largest[1]) {
+                    largest = r;
+                }
+            }
+            match g.iter().filter_map(|&i| vertices.get(i)).collect::<Vec<_>>()[..] {
+                [a, b, c] if primitive == MTLPrimitiveType::Triangle || primitive == MTLPrimitiveType::TriangleStrip => {
+                    self.drawn_over_triangle(target.surface, [[a.x, a.y], [b.x, b.y], [c.x, c.y]], r)
+                }
+                _ => self.drawn_over(target.surface, r),
+            }
+        }
+        if self.log {
+            eprintln!("bridge: drawn over {area:.0} pixels in {count} rectangles, largest {:.0},{:.0} to {:.0},{:.0}, blend {}", largest[0], largest[1], largest[2], largest[3], blend.enabled);
+        }
         if write {
             self.depth_newer = true;
         }
@@ -1061,6 +1199,53 @@ impl Renderer {
     fn mark_newer(&mut self, surface: u32) {
         if let Some(i) = self.target_index(surface) {
             self.targets[i].newer = true;
+        }
+    }
+
+    /// The GPU drew a triangle (corners in game pixels) into `surface`'s twin: the game pixels
+    /// whose centre lies within 2 pixels of it are marked (`drawn_over`), not its whole
+    /// rectangle `rect` (the battle grid's diamond tiles cover half of theirs). A triangle too
+    /// thin to measure marks its rectangle.
+    fn drawn_over_triangle(&mut self, surface: u32, v: [[f32; 2]; 3], rect: [f32; 4]) {
+        const MARGIN: f32 = 2.0;
+        let area = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]);
+        let edges: Vec<(f32, f32, f32)> = (0..3)
+            .map(|k| {
+                // The edge from v[k] to v[k+1] as a line a·x + b·y + c = signed distance, positive inside.
+                let (p, q) = (v[k], v[(k + 1) % 3]);
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                let len = (dx * dx + dy * dy).sqrt() * area.signum();
+                (-dy / len, dx / len, (dy * p[0] - dx * p[1]) / len)
+            })
+            .collect();
+        if area.abs() < 1.0 || !area.is_finite() || edges.iter().any(|e| !e.0.is_finite() || !e.1.is_finite()) {
+            return self.drawn_over(surface, rect);
+        }
+        let Some(i) = self.target_index(surface) else { return };
+        let (x1, x2) = (rect[0].floor().clamp(0.0, W as f32) as usize, (rect[2].ceil() + 1.0).clamp(0.0, W as f32) as usize);
+        let (y1, y2) = (rect[1].floor().clamp(0.0, H as f32) as usize, (rect[3].ceil() + 1.0).clamp(0.0, H as f32) as usize);
+        let drawn = &mut self.targets[i].drawn;
+        for y in y1..y2 {
+            for x in x1..x2 {
+                let (px, py) = (x as f32, y as f32);
+                if edges.iter().all(|&(a, b, c)| a * px + b * py + c >= -MARGIN) {
+                    drawn[y * W + x] = true;
+                }
+            }
+        }
+    }
+
+    /// The GPU drew into `surface`'s twin within `rect` (x1, y1, x2, y2 in game pixels; one
+    /// pixel more on every side for the rasterizer's and multisampling's edges): those pixels
+    /// are painted again when the game next writes them (`Target::drawn`).
+    fn drawn_over(&mut self, surface: u32, rect: [f32; 4]) {
+        let Some(i) = self.target_index(surface) else { return };
+        let [x1, y1, x2, y2] = if rect.iter().all(|v| v.is_finite()) { rect } else { [0.0, 0.0, W as f32, H as f32] };
+        let (x1, x2) = ((x1.floor() - 1.0).clamp(0.0, W as f32) as usize, (x2.ceil() + 1.0).clamp(0.0, W as f32) as usize);
+        let (y1, y2) = ((y1.floor() - 1.0).clamp(0.0, H as f32) as usize, (y2.ceil() + 1.0).clamp(0.0, H as f32) as usize);
+        let drawn = &mut self.targets[i].drawn;
+        for y in y1..y2 {
+            drawn[y * W + x1..y * W + x2].fill(true);
         }
     }
 
@@ -1216,7 +1401,10 @@ impl Renderer {
         } else if self.target_index(surface.surface).is_some() {
             let encoder = self.encoder(surface, depth);
             let index = self.target_index(surface.surface).expect("target");
-            self.paint_pixels(&encoder, index, &after, Some(&before));
+            let needed = self.paint_pixels(&encoder, index, &after, Some(&before));
+            if self.log {
+                eprintln!("bridge: painted {needed} pixels the twin did not show yet");
+            }
         }
     }
 
@@ -1267,6 +1455,7 @@ impl Renderer {
             let pixels: Vec<u16> = bgra.iter().map(|&v| narrow565(v) ^ MARK).collect();
             write_picture(m.pixels, m.pitch, &pixels);
             self.targets[index].newer = false;
+            self.targets[index].interface = true;
             self.targets[index].marked.fill(true);
         }
         if let Some(d) = depth.filter(|_| self.depth_newer) {
@@ -1347,6 +1536,10 @@ impl Renderer {
             (Some(f), None) => self.targets[f].surface = back.surface,
             (None, None) => {}
         }
+        // The back twin starts a new frame: the location's background comes first again.
+        if let Some(b) = self.target_index(back.surface) {
+            self.targets[b].interface = false;
+        }
         // The front twin (made from memory if the GPU never drew into it: the game's own picture).
         if self.target_index(front.surface).is_none() {
             let _ = self.encoder(front, depth);
@@ -1386,6 +1579,55 @@ impl Renderer {
         self.log_timing();
         crate::display::submit_texture(shown, frame);
         self.follow_window(front, back, depth);
+        self.follow_power(front, back, depth);
+    }
+
+    /// Low Power Mode (vsync.rs) turned on or off: the renderer is made again, without
+    /// multisampling and with the sharp filter while it is on (about half the GPU's work at
+    /// 60 Hz, `Source/Runtime/RESULTS.md`, "Power: what stays busy"), as asked otherwise.
+    /// Multisampling is part of the pipelines, so everything is made again; the twins are shrunk
+    /// into guest memory first and made again from it, as for a new window size. The frame
+    /// count and the window's copies carry over (the window's events count on them).
+    fn follow_power(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
+        let low = crate::vsync::low_power_active();
+        if low == self.low_power {
+            return;
+        }
+        let (affine, samples, filter) = self.asked;
+        let (samples, filter) = if low { (1, Filter::Sharp) } else { (samples, filter) };
+        let mut next = match Renderer::new(affine, self.fixed_scale, samples, filter) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("gorky17: warning: Direct3D on Metal for Low Power Mode: {e}; unchanged");
+                self.low_power = low;
+                return;
+            }
+        };
+        self.shrink_twins(front, back, depth);
+        next.asked = self.asked;
+        next.low_power = low;
+        next.size = self.size;
+        next.depth = depth_texture(&next.device, next.size, next.samples).expect("Direct3D on Metal: no depth texture");
+        next.frames = self.frames;
+        next.shown_made = self.shown_made;
+        next.shown = std::mem::take(&mut self.shown);
+        next.timing = std::mem::replace(&mut self.timing, (Vec::new(), None, std::time::Duration::ZERO));
+        next.exact_depth = self.exact_depth.take();
+        *self = next;
+        eprintln!("gorky17: Direct3D on Metal: {}", if low { "Low Power Mode: no multisampling, sharp filter" } else { "Low Power Mode off: settings as asked" });
+    }
+
+    /// Shrinks the front and back twins (and the depths) into guest memory where the GPU drew,
+    /// before the twins are dropped and made again from memory.
+    fn shrink_twins(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
+        for m in [front, back] {
+            if let Some(i) = self.target_index(m.surface) {
+                let d = if self.depth_newer { depth } else { None };
+                if self.targets[i].newer || d.is_some() {
+                    self.shrink_into_memory(Some((i, Some(m))), d);
+                }
+            }
+        }
     }
 
     /// A new size if the window's picture has one: twins are shrunk into memory where the GPU
@@ -1395,14 +1637,7 @@ impl Renderer {
         if wanted == self.size {
             return;
         }
-        for m in [front, back] {
-            if let Some(i) = self.target_index(m.surface) {
-                let d = if self.depth_newer { depth } else { None };
-                if self.targets[i].newer || d.is_some() {
-                    self.shrink_into_memory(Some((i, Some(m))), d);
-                }
-            }
-        }
+        self.shrink_twins(front, back, depth);
         self.targets.clear();
         self.size = wanted;
         self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");

@@ -171,6 +171,9 @@ pub struct State {
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
+    /// --paint-all: every pixel the game writes is painted into the twin again, as before
+    /// 2026-11-17, even when the twin already shows its colour (direct3d.rs, `Target::painted`).
+    pub paint_all: bool,
     /// --timer-flip: `Flip` waits for a 60 Hz timer, as before 2026-11-17, instead of the
     /// display's own refreshes (vsync.rs).
     pub timer_flip: bool,
@@ -341,6 +344,7 @@ fn game() {
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
             timer_flip: flag("--timer-flip"),
+            paint_all: flag("--paint-all"),
             log_camera: flag("--log-camera"),
             log_shadow: flag("--log-shadow"),
             log_bridge: flag("--log-bridge"),
