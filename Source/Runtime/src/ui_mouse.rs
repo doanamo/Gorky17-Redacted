@@ -27,16 +27,21 @@ static DRAWING: AtomicBool = AtomicBool::new(false);
 /// `draw_screen` (f_00405e10) has been called. True: drawn here (through the original).
 pub fn draw_screen(c: &mut Cpu) -> bool {
     let s = crate::state();
-    if s.tick_mouse || DRAWING.load(Ordering::Relaxed) {
+    if (s.tick_mouse && s.tick_camera && !s.log_camera) || DRAWING.load(Ordering::Relaxed) {
         return false;
     }
-    let (x, y) = s.user32.mouse_now();
     let tick = (rd32(MOUSE_X), rd32(MOUSE_Y));
-    wr32(MOUSE_X, x);
-    wr32(MOUSE_Y, y);
+    if !s.tick_mouse {
+        let (x, y) = s.user32.mouse_now();
+        wr32(MOUSE_X, x);
+        wr32(MOUSE_Y, y);
+    }
+    // The camera between ticks (camera.rs) shares this hook.
+    crate::camera::before_draw();
     DRAWING.store(true, Ordering::Relaxed);
     let result = crate::call_guest(c, DRAW_SCREEN, &[]);
     DRAWING.store(false, Ordering::Relaxed);
+    crate::camera::after_draw(c);
     wr32(MOUSE_X, tick.0);
     wr32(MOUSE_Y, tick.1);
     c.eax = result;

@@ -25,7 +25,7 @@
 0x00405410  read_tick_rate               guess  reads the tick rate (0x51c7c0) from a setting's text and restarts the clock
 0x00405470  apply_saved_device           sure   reads rmode back from the registry and applies the chosen device
 0x00405850  apply_device_mode            guess  between apply_saved_device and apply_device: applies the chosen mode
-0x00405ca0  main_loop                    sure   the game's main loop: screen_update on each tick (30 a second, 0x51c7c0), draw_screen in between with the fraction since the tick (0x535958)
+0x00405ca0  main_loop                    sure   the game's main loop: screen_update on each tick (30 a second, 0x51c7c0), draw_screen in between with the fraction since the tick (0x535958); counts ticks in 0x54c46c
 0x00405e10  draw_screen                  sure   draws the current screen (0x53d0c8: 3 = the main menu), saves a screenshot if asked (scr%05d.bmp), shows the frame
 0x00406040  screen_update                sure   one tick of the current screen (0x53d0c8: 1 location, 2 inventory, 3 main menu, 5, 6); debug keys 8/7 set the tick rate to 0/30
 0x00406700  build_device_list            sure   builds the list of graphics devices (640x480, 9-16 bits) and adds "Software Renderer" first
@@ -81,7 +81,7 @@
 0x0041c5a0  draw_sprite_row_mmx          sure   draw_sprite_row for CPUs with MMX (0x659114): the same pixels, copied by copy_pixels_mmx
 0x0041c8a0  draw_sprite_row              sure   draws one row of a compressed sprite frame: skip n pixels (< 0x8000), n times one color (0x8000), n pixels as they are (0xc000), 0 ends
 0x004201d0  debug_keys_update            sure   every frame: with the debug flag 0x54c466 (command-line switch), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav; other debug keys; hooked (quick_save.rs) to carry out F5/F9 requests first
-0x004205b0  location_frame               guess  a location frame: screen shake (saves the camera, adds rand()%6 or %4 while 0x59286c runs), camera set-up, actors, drawing
+0x004205b0  location_frame               sure   draws a location frame (draw_screen's screen 1, battles too): screen shake (saves the camera, adds rand()%6 or %4 while 0x59286c runs), camera set-up, actors, drawing
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
 0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
 0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to

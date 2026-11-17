@@ -93,6 +93,7 @@ mod registry;
 mod threads;
 mod trap;
 mod depth_calibration;
+mod camera;
 mod ui_mouse;
 mod user32;
 mod virtual_memory;
@@ -155,6 +156,11 @@ pub struct State {
     /// --tick-mouse: the UI drawn at the mouse position of the last tick, as the original
     /// (ui_mouse.rs; by default at the mouse as it is now).
     pub tick_mouse: bool,
+    /// --tick-camera: the location's camera drawn where the last tick left it, as the original
+    /// (camera.rs; by default blended between the last two ticks).
+    pub tick_camera: bool,
+    /// --log-camera: a study, a line per drawing with the camera and the tick (camera.rs).
+    pub log_camera: bool,
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
@@ -296,6 +302,8 @@ fn game() {
             direct3d: !flag("--software"),
             affine_textures: flag("--affine-textures"),
             tick_mouse: flag("--tick-mouse"),
+            tick_camera: flag("--tick-camera"),
+            log_camera: flag("--log-camera"),
             original_chests: flag("--original-chests"),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
