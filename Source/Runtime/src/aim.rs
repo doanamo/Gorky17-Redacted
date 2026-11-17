@@ -26,15 +26,18 @@
 //! 1 of the "pressed this frame" mask at 0x5358d8, what `f_00404810(1)` tests) with the panel
 //! shown (0x5247d0), and not on a portrait in a unit mode, it calls `battle_panel_update`, as the
 //! normal mode does.
-//! - It returns false (the mouse is not over the panel): the original runs as always.
-//! - It returns true: the panel has used the click (a button pressed, a hero picked, or just the
-//!   panel's background). The mode is cancelled with its own cancel function, unless the click
-//!   has already switched to another mode (a weapon button, a hero), and the update returns 1
-//!   like the original does after a right click.
-//! The button's release is handled by the normal mode on the following frames, so the click works
-//! as it does outside target modes.
+//! The press is hidden from the panel during that call (bit 1 of the mask cleared), so the panel
+//! only looks: it presses no button and picks no hero.
+//! - It returns false (the mouse is not over the panel): the press is put back and the original
+//!   runs as always.
+//! - It returns true: the click only cancels the mode (its own cancel function, unless something
+//!   has already switched to another mode) and the update returns 1 like the original does after a
+//!   right click. The panel's buttons work from the next click, as in the normal mode. (Letting
+//!   the panel act on the same click pressed buttons that are disabled in the mode, left a button
+//!   looking pressed doing nothing, and could enter the same mode again, making it its own
+//!   previous mode: a soft lock.)
 
-use crate::cpu::{Cpu, rd8, rd32};
+use crate::cpu::{Cpu, rd8, rd32, wr32};
 use crate::{call_guest, state};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -91,9 +94,17 @@ pub fn update(c: &mut Cpu, function: u32) -> bool {
         c.ecx = this;
         return false;
     }
+    // Ask the panel whether the mouse is over it with the press hidden from it: it then only
+    // looks (hover), and presses no button, picks no hero, opens nothing. The click only cancels
+    // the mode; the panel's buttons work on the next click, as in the normal mode. (Letting the
+    // panel act on the same click pressed buttons that were disabled in the mode, or left a
+    // button looking pressed without doing anything, and could enter the mode again.)
+    let pressed = rd32(PRESSED);
+    wr32(PRESSED, pressed & !1);
     let over_panel = call_guest(c, BATTLE_PANEL_UPDATE, &[]) & 0xff != 0;
     c.ecx = this; // the original starts with it
     if !over_panel {
+        wr32(PRESSED, pressed); // the click is the original's
         return false;
     }
     let cancelled = rd32(CURRENT_MODE) == this;
@@ -104,7 +115,7 @@ pub fn update(c: &mut Cpu, function: u32) -> bool {
     if state().trace {
         eprintln!(
             "gorky17: aim: click on the battle panel in mode {function:#x}, {}",
-            if cancelled { "cancelled" } else { "replaced by the panel" }
+            if cancelled { "cancelled" } else { "mode already changed" }
         );
     }
     c.eax = 1;
