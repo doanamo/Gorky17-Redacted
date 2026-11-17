@@ -118,8 +118,15 @@ pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
         let kind = number(rd32(it + 0x368));
         // Only an item (its kind readable) has a name id at +0x58.
         let name = if kind != 0xffff_ffff { cstr(crate::call_guest(c, 0x0045_ba60, &[rd32(it + 0x58)])) } else { String::new() };
+        // Charges: only weapons (vtable 0x6c; other items' vtables are shorter) whose entry 0xd0
+        // says they have them, as item_list.rs asks.
+        let weapon = kind != 0xffff_ffff && {
+            c.ecx = it;
+            crate::call_guest(c, rd32(rd32(it) + 0x6c), &[]) != 0
+        };
+        let charges = if weapon && rd32(rd32(it) + 0xd0) != 0x004b_6310 { format!(" charges={}", rd32(it + 0x1ab4) as i32) } else { String::new() };
         eprintln!(
-            "  item {it:#x} id58={:#x} owner={} kind={kind:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={name:?} pos={}",
+            "  item {it:#x} id58={:#x} owner={} kind={kind:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={name:?} pos={}{charges}",
             rd32(it + 0x58), cstr(rd32(it + 0x354)), number(rd32(it + 0x36c)),
             number(rd32(it + 0x344)), rd32(it + 0x60), number(rd32(it + 0x1a7c)),
             if kind != 0xffff_ffff { position(it + 0x330) } else { String::new() },

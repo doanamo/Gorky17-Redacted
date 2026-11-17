@@ -28,6 +28,10 @@
 //! panel's new bottom (its track grows by a row). With more entries than the grid holds it
 //! scrolls a whole column at a time (step = rows, range = the entries that do not fit, rounded up
 //! to whole columns). With four entries or fewer the panel is the original's, pixel for pixel.
+//!
+//! **Charges** (the user asked for them, 2026-11-17): a weapon with charges (Shocker, Flame
+//! Thrower, ...) shows them in its cell the way the battle panel shows them for the weapon in hand
+//! (`draw_charges`), which the original list never did.
 
 use crate::cpu::{Cpu, rd32, wr32};
 use crate::{call_guest, state};
@@ -80,6 +84,18 @@ const SAME_OWNER: u32 = 0x0048_1f50;
 const DRAW_ITEM: u32 = 0x0047_d6e0;
 const DRAW_ITEM_2: u32 = 0x0047_d7b0;
 const DRAW_TEXT: u32 = 0x0047_b4e0;
+/// The battle panel's text routine (font, x, y, text, colour, 0), used for its charges number.
+const DRAW_TEXT_PANEL: u32 = 0x0047_b640;
+const DRAW_SPRITE_FRAME: u32 = 0x0041_b920;
+/// The item's vtable: 0x6c nonzero for a weapon, 0xd0 nonzero when it has charges, 0xd8 the
+/// charges left (all thiscall, no arguments; as `battle_panel_draw` `f_004b1d50` uses them).
+const VT_WEAPON: u32 = 0x6c;
+const VT_HAS_CHARGES: u32 = 0xd0;
+const VT_CHARGES: u32 = 0xd8;
+/// Frames of the mark sprite set (game_box.spr, 21x20): a red battery (drawn with the number when
+/// the count is above 0) and a green one (drawn alone at 0).
+const FRAME_COUNT: u32 = 0x2d;
+const FRAME_ZERO: u32 = 0x2e;
 const SPRINTF: u32 = 0x004f_7355;
 
 fn i(a: u32) -> i32 {
@@ -324,6 +340,37 @@ pub fn update(c: &mut Cpu) -> bool {
     done(c, over as u32)
 }
 
+/// Calls entry `offset` of the item's vtable (thiscall, no arguments).
+fn virtual_call(c: &mut Cpu, item: u32, offset: u32) -> i32 {
+    c.ecx = item;
+    let f = rd32(rd32(item) + offset);
+    call_guest(c, f, &[]) as i32
+}
+
+/// The charges of a weapon that has them, drawn in its cell the way the battle panel draws them
+/// for the hero's weapon slot (`battle_panel_draw` `f_004b1d50`, 0x4b21f0): the red battery and the
+/// number when the count is above 0, else the green battery alone; the battery at the cell's
+/// left + 3, top + 0x22, the number at left + 0x18, top + 0x2b in font 2. The six item classes
+/// with charges all return `max([item+0x1ab4], 0)` (Shocker, Flame Thrower, ...). The original list
+/// shows them nowhere; the panel only for the weapon in hand. `text` is room for the number on
+/// the guest stack.
+fn draw_charges(c: &mut Cpu, item: u32, r: (i32, i32, i32, i32), text: u32) {
+    if virtual_call(c, item, VT_WEAPON) == 0 || virtual_call(c, item, VT_HAS_CHARGES) == 0 {
+        return;
+    }
+    let charges = virtual_call(c, item, VT_CHARGES);
+    let frame = if charges < 1 { FRAME_ZERO } else { FRAME_COUNT };
+    c.ecx = rd32(MARK_SPRITES);
+    call_guest(c, DRAW_SPRITE_FRAME, &[(r.0 + 3) as u32, (r.1 + 0x22) as u32, frame, 0]);
+    if charges < 1 {
+        return;
+    }
+    call_guest(c, SPRINTF, &[text, 0x0051_c948, charges as u32]);
+    let shade = |value: u32, right: u32, left: u32| ((value as i32 >> (rd32(right) & 31)) << (rd32(left) & 31)) as u32;
+    let color = shade(0xd2, 0x0053_d66c, 0x0053_d670) | shade(0xd2, 0x0053_d674, 0x0053_d678) | shade(0xc0, 0x0053_d67c, 0x0053_d680);
+    call_guest(c, DRAW_TEXT_PANEL, &[2, (r.0 + 0x18) as u32, (r.1 + 0x2b) as u32, text, color, 0]);
+}
+
 /// `item_list_draw` (f_004b12f0; fastcall: ecx = the panel, nothing returned).
 pub fn draw(c: &mut Cpu) -> bool {
     let this = c.ecx;
@@ -372,6 +419,7 @@ pub fn draw(c: &mut Cpu) -> bool {
             let color = shade(0xd2, 0x0053_d66c, 0x0053_d670) | shade(0xd2, 0x0053_d674, 0x0053_d678) | shade(0xc0, 0x0053_d67c, 0x0053_d680);
             call_guest(c, DRAW_TEXT, &[3, (r.2 - 14) as u32, (r.1 + 7) as u32, text, color, 1]);
         }
+        draw_charges(c, item, r, text);
         if crate::cpu::rd8(entry + 8) != 0 {
             wr32(rect, (r.0 - 1) as u32);
             call_guest(c, DRAW_ITEM, &[rect, rd32(MARK_SPRITES), 0x2b]);

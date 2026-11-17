@@ -201,6 +201,7 @@
 0x004b12f0  item_list_draw               sure   draws the item list: background, scroll bar, the items with their counts; replaced (item_list.rs)
 0x004b1510  item_list_fill_and_sort      guess  fills the item list with the items the active hero owns (stacks counted), then orders them (usable weapons first, ...)
 0x004b1a20  panel_portrait_at_mouse     sure   the hero whose portrait on the battle panel is under the mouse (0 if none or the panel is hidden)
+0x004b1d50  battle_panel_draw            sure   draws the battle panel: open popups (item list), portraits with HP bars, the pressed button, the weapon in hand with its ammo (frame 0x2c) and charges (item vtable 0xd0 has charges, 0xd8 how many; frames 0x2d/0x2e)
 0x004b2440  battle_panel_update          sure   the battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel
 0x004b3630  item_count_transfer        guess  the count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner
 0x004c0f80  script_item_set_place      sure   script command Item_SetPlace(place): the current item's place through item_set_place

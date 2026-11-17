@@ -83,6 +83,7 @@ _(none yet)_
 - [x] Add quick save and quick load keybinds [Medium] *(2026-11-16: F5/Cmd+S and F9/Cmd+L, slot 31 first in both menus, "continue" counts it, a fading toast top left; repro shows save, load and both menus work; the real keys, Cmd, the toast's look and a quick save in battle are not seen: check on screen)*
 - [ ] Render text at high resolution, even when upscaled [Medium]
 - [x] Make the item selection popup larger, so no scrolling is needed [Medium] (implemented 2026-11-16 as columns; waiting for the user to try it)
+- [x] Show weapon charges on the item pictures in the item list, not only for the weapon in hand [Medium] *(2026-11-17: done in `item_list.rs` (`draw_charges`): a weapon whose class has charges (vtable 0xd0; six classes, e.g. Shocker, Flame Thrower: `[item+0x1ab4]`) gets the battle panel's battery in its cell, red with the number above 0, green alone at 0, as `battle_panel_draw` (`f_004b1d50`) draws it for the weapon in hand. Seen in pictures of the user's quick save (Ovitz's Shocker, Trantigne's Flame Thrower, both at 0: green battery); the red battery with a number is not seen. The inventory screen's item grid is unchanged)*
 - [ ] Allow panning all scroll panels with two-finger trackpad motion [Medium]
 - [ ] Add difficulty levels beyond the default Normal, including a harder one [Medium]
 - [ ] Support a widescreen aspect ratio [Medium]
@@ -97,6 +98,7 @@ _(none yet)_
 - [x] Return items held by other characters to the player when those characters leave the party at story points [Medium] *(2026-11-16: done in `party.rs` (hook on `party_refresh`), builds and starts fine, seen with the user's save, moving south: Bt leaves, 11 items go to Sullivan, no crash, the dialogue starts (`ReproParty.sh`); the other departures and Medusa's special items are not seen)* *(2026-11-17: now hands items over the way the game's give does: ammo added to the leader's stacks, owner through `set_item_owner`, equipped items back to the bag; the user's quick save repaired with `--repair-items`, bt left there before the fix)*
 - [ ] Deinterlace videos [Medium]
 - [ ] Balancing: the flammable status effect should last longer than one player turn [Medium]
+- [ ] Balancing: flammable has no effect on flame-resistant enemies, which also makes vodka's flammable setup useless against them. Decide whether resistance should reduce the effect rather than cancel it [Medium]
 - [ ] Apply the game's volume settings (registry `mvolume`, `cvolume`, `vvolume`, `sound`) to our mixer (from the Phase 3/4 roadmap) [Medium]
 - [ ] Check that every option the game offers is kept between runs (`Saves/Registry.reg`) (from the Phase 4 roadmap) [Low]
 - [ ] Draw the background and scenery as a GPU plane, so panning and scrolling move in fractions of a pixel (the camera's blended position is already there, `camera.rs`); it must carry the per-pixel depth picture that hides characters behind scenery (from the Phase 4b roadmap) [Medium]
