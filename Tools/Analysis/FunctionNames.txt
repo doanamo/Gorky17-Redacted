@@ -15,6 +15,7 @@
 0x00401730  driver_dialog_proc           sure   the driver dialog's procedure: fills the device list box, reads the selection on OK
 0x00401c60  pump_messages                guess  handles the window messages waiting (called by game_tick, also while paused)
 0x00401f20  exit_with_message            guess  ends the game, with an error message if given ("brak trybu graficznego 640x480")
+0x00402950  operator_new               guess  allocates a block of the game's heap (cdecl, size); objects and strings are made with it
 0x00403c60  add_message_handler          sure   adds a function to the window procedure's handler list (0x535780, count 0x535884); each sees every message first
 0x00403e80  start_ticks                  sure   starts the game's clock: the tick rate (ticks a second; 0 = one tick per drawn frame) and an input queue of N messages
 0x00403f60  game_tick                    sure   the game's timer tick: while paused (inactive) waits with WaitMessage; returns which tick it is
@@ -85,6 +86,7 @@
 0x0042a080  character_draw_model         sure   draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks
 0x0042a2e0  character_draw               sure   a character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
+0x0042b300  hero_update_held           guess  updates what a hero holds after its equipped item (hero+0x3250) changed (item_list_update and the give call it on the hero)
 0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
 0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to
 0x0042dec0  inventory_update             sure   the inventory screen's tick (screen 2): its widgets, the dragged item, tooltips
@@ -174,8 +176,10 @@
 0x00481ce0  party_refresh                sure   rebuilds the party array (0x6b4e78, count 0x6b4e90) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader)
 0x00481f50  hero_has_special_item        sure   true if the item (by id) is in the hero's own list of special items (table 0x5270a0, 2 heroes; their own weapons)
 0x0048fdb0  item_level_for_hero          guess  the level of an item (by name id) for the hero in ecx; 0 if none
-0x004adad0  set_item_owner             guess  runs the script command "SetOwner" (arg: the new owner hero) for the current item
+0x004ad240  item_owner_from_script     sure   reads the item's script variable "Owner" into +0x354 (a default name if it has none)
+0x004adad0  set_item_owner             sure   sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it
 0x004adb20  item_draw                    guess  draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c
+0x004add00  item_set_place             sure   thiscall on an item, (place): 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied)
 0x004ae1e0  load_jpeg_to_surface         guess  decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter
 0x004ae970  scroll_widget_position       guess  a scroll bar widget's position (this+0x34): the first item shown
 0x004aea50  scroll_widget_update         guess  a scroll bar widget's per-frame update (mouse on the track, handle drag, wheel and keys); used by the item list (this+0x28)
@@ -186,6 +190,10 @@
 0x004b1a20  panel_portrait_at_mouse     sure   the hero whose portrait on the battle panel is under the mouse (0 if none or the panel is hidden)
 0x004b2440  battle_panel_update          sure   the battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel
 0x004b3630  item_count_transfer        guess  the count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner
+0x004c0f80  script_item_set_place      sure   script command Item_SetPlace(place): the current item's place through item_set_place
 0x004c1900  enable_heroes_command        sure   script command EnableHeroes: heroes present again (f_00481e20)
 0x004c1920  disable_heroes_command       sure   script command DisableHeroes: every party hero but the active one set to not present (hero+0x5c = 0), then party_refresh
 0x004c1970  hero_enable_enumerate_command sure  script command HERO_EnableEnumerate(name, on): the hero's party flag (pointer at hero+0x24a40) = not on, then party_refresh; SETHERO does the same in the script parser
+0x004c1f20  script_item_new            sure   script command Item_New(name, item script[, owner][, count]): makes an item object, adds it to the level; with an owner: bag and set_item_owner
+0x004c2050  script_weapon_new          sure   script command Weapon_New(name, item script[, owner][, count]): as Item_New for a weapon; used for the heroes' weapons and by save_repair.rs
+0x004c2270  script_register_command    guess  registers a script command (name, handler); the item commands are registered in one long run of calls

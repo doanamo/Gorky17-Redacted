@@ -89,10 +89,12 @@ pub fn parse_frames(text: &str) -> Vec<u32> {
 /// +0x2c0): address, item id (+0x58), owner name (+0x354, a string pointer; empty for loot in a
 /// chest or on the ground), kind (+0x368, a pointer to the number; 10 = ammo with a count),
 /// count (+0x36c, a pointer), where it is kept (+0x344, a pointer: 1 in the bag, 0xb the ammo
-/// slot, 0xd the armour slot, from `inventory_update`), the deleted flag (+0x60) and, for
-/// weapons, the id of the ammo they use (+0x1a7c, a pointer; -1 = the weapon is thrown itself).
-/// Prints `gorky17: items frame N:` lines and goes on.
-pub fn dump_items(frame: u32) {
+/// slot, 0xd the armour slot, from `inventory_update`), the deleted flag (+0x60), for
+/// weapons the id of the ammo they use (+0x1a7c, a pointer; -1 = the weapon is thrown itself)
+/// and, for items, the name (`get_string` `f_0045ba60` of the item id, as the tooltip shows it)
+/// and the position `item_draw` (`f_004adb20`) draws it at (x, y, z through the pointers at
+/// +0x330/+0x334/+0x338). Then the party: each hero's name and position (+0x2456c..). Prints `gorky17: items frame N:` lines and goes on.
+pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
     use crate::cpu::rd32;
     let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
     let number = |p: u32| if ok(p) { rd32(p) } else { 0xffff_ffff };
@@ -102,19 +104,42 @@ pub fn dump_items(frame: u32) {
         let n = b.iter().position(|&c| c == 0).unwrap_or(40);
         String::from_utf8_lossy(&b[..n]).into_owned()
     };
+    // x,y,z through three pointers from `at`, if they are readable.
+    let position = |at: u32| -> String {
+        let p = [rd32(at), rd32(at + 4), rd32(at + 8)];
+        if !p.iter().all(|&q| ok(q)) { return "-".into(); }
+        let v = p.map(|q| f32::from_bits(rd32(q)));
+        format!("{:.0},{:.0},{:.0}", v[0], v[1], v[2])
+    };
     eprintln!("gorky17: items frame {frame}:");
     let mut it = rd32(0x0063_bcb8);
     let mut n = 0;
     while ok(it) && n < 5000 {
+        let kind = number(rd32(it + 0x368));
+        // Only an item (its kind readable) has a name id at +0x58.
+        let name = if kind != 0xffff_ffff { cstr(crate::call_guest(c, 0x0045_ba60, &[rd32(it + 0x58)])) } else { String::new() };
         eprintln!(
-            "  item {it:#x} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x}",
-            rd32(it + 0x58), cstr(rd32(it + 0x354)), number(rd32(it + 0x368)), number(rd32(it + 0x36c)),
+            "  item {it:#x} id58={:#x} owner={} kind={kind:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={name:?} pos={}",
+            rd32(it + 0x58), cstr(rd32(it + 0x354)), number(rd32(it + 0x36c)),
             number(rd32(it + 0x344)), rd32(it + 0x60), number(rd32(it + 0x1a7c)),
+            if kind != 0xffff_ffff { position(it + 0x330) } else { String::new() },
         );
         it = rd32(it + 0x2c0);
         n += 1;
     }
     eprintln!("gorky17: items frame {frame}: {n} objects");
+    // The party array (0x6b4e78, count at 0x6b4e90; party_refresh f_00481ce0): the heroes' names.
+    let count = rd32(0x006b_4e90).min(8);
+    let party: Vec<String> = (0..count)
+        .map(|i| {
+            let hero = rd32(0x006b_4e78 + 4 * i);
+            if !ok(hero) { return format!("<{hero:#x}>"); }
+            c.ecx = hero;
+            let name = cstr(crate::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
+            format!("{name} at {}", position(hero + 0x2_456c))
+        })
+        .collect();
+    eprintln!("gorky17: items frame {frame}: party {party:?}");
 }
 
 /// `--log-objects FIRST-LAST`: for the location's drawings FIRST to LAST (camera.rs counts

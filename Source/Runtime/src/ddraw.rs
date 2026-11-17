@@ -1078,8 +1078,11 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 let f = dd.surface(this).expect("front");
                 crate::studies::search(f.pixels, f.pitch, (x, y, length), &screens);
             }
+            if let Some((_, actions)) = s.repair_items.as_ref().filter(|r| r.0 == dd.frames) {
+                crate::save_repair::run(c, actions);
+            }
             if s.dump_items.contains(&dd.frames) {
-                crate::studies::dump_items(dd.frames);
+                crate::studies::dump_items(c, dd.frames);
             }
             if let Some((first, last, folder)) = s.save_globals.as_ref().filter(|g| (g.0..=g.1).contains(&dd.frames)) {
                 let _ = (first, last);

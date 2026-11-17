@@ -119,7 +119,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Battle panel portraits marked as in the inventory (bars, grey below the point limit): hooks `draw_portrait` (`f_0047d6e0`) and `draw_sprite_frame` (`f_0041b920`), `portrait.rs` (2026-11-16).
 - The battle bar's item list in a grid (5 rows, up to 6 columns, 30 items; up to 4 entries as the original), seamless mirrored background: hooks on its update and draw, `item_list.rs` (2026-11-16).
 - Item tooltips show damage (red), level, the L/M/H shield row, or "+30 HP": hooks `item_tooltip_set`, `tooltip_draw`, `item_tooltip.rs` (2026-11-16).
-- A hero leaving the party gives their items to the leader, except their own special items (`hero_has_special_item` `f_00481f50`): hook `party_refresh` (`f_00481ce0`), `party.rs`; repro `ReproParty.sh` (2026-11-16).
+- A hero leaving the party gives their items to the leader, except their own special items (`hero_has_special_item` `f_00481f50`), the way the game's give does (ammo added to the leader's stack, `set_item_owner`, back to the bag): hook `party_refresh` (`f_00481ce0`), `party.rs`; repro `ReproParty.sh` (2026-11-16, give path 2026-11-17).
 - Main menu "continue" (first, when a numbered save exists): loads the newest save; hook `build_main_menu` (`f_004134e0`), `continue_game.rs`; repro `ReproContinue.sh`; "load" at y 296 in repro scripts (2026-11-16).
 - Quick save slot 31 (first in the lists; "continue" counts it): F5/Cmd+S, F9/Cmd+L in the game screen, a fading toast; hooks `debug_keys_update` (`f_004201d0`), `tooltip_draw`, `quick_save.rs`; repro `ReproQuickSave.sh`; slot 1 at y 299 (2026-11-16).
 - The window holds the cursor while active and the game is played, free in the main and Escape menus (`trap.rs`, screen 0x53d0c8 = 3); `--free-cursor` (2026-11-15).
@@ -131,6 +131,7 @@ Answered ones are in `HISTORY.md`.
 - [ ] Does the Software Renderer path make other Direct3D calls while drawing (besides setup)?
 - [ ] Formats of `sprite.dat`, `other.dat`, `r*.dat`, `adjust.kdt`.
 - [ ] Does the game rely on x87 behaviour we don't emulate (24-bit precision set by Direct3D, `_statusfp`/`_clearfp`, NaN sign)? Watch control word and status reads.
+- [ ] **Items stuck in place 0 with an owner** (Napalm Launcher, a Tranquilizer, Matches in the user's saves; not in any list, position 0,0,0, gone after a location change): what puts them there? The user used the launcher in a battle; lead: the script command `Item_SetPlace` (`Source/Runtime/RESULTS.md`, "Missing weapons"). The user's slot 31 was repaired with `--repair-items` (`save_repair.rs`).
 - [ ] **Reference for comparing behaviour:** Wine or a Windows PC, and when? Until then the golden run only catches *changes*.
 - [ ] **Which exe versions do the prebuilt binaries support?** Today one GOG English `gorky17.exe`.
 - [ ] **Prebuilt binaries vs. "the game's code in another form":** decide before Phase 6. Fallback: build on the user's Mac (needs clang and `Functions.json`, today from Ghidra).

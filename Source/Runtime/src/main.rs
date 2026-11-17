@@ -89,6 +89,7 @@ mod ole32;
 mod party;
 mod portrait;
 mod quick_save;
+mod save_repair;
 mod registry;
 mod threads;
 mod trap;
@@ -184,6 +185,8 @@ pub struct State {
     pub save_globals: Option<(u32, u32, std::path::PathBuf)>,
     /// --dump-items FRAME[,FRAME...]: the game's item objects listed at those frames (studies.rs).
     pub dump_items: Vec<u32>,
+    /// --repair-items "FRAME;ACTION;...": the items repaired at that frame (save_repair.rs).
+    pub repair_items: Option<(u32, Vec<save_repair::Action>)>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
     /// flipped frame saved as BMP.
     pub save_screens: Option<std::path::PathBuf>,
@@ -252,7 +255,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -323,6 +326,7 @@ fn game() {
             find_pixels: value("--find-pixels").and_then(|v| studies::parse(&v)),
             save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
             dump_items: value("--dump-items").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+            repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
             quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
