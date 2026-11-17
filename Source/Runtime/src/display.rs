@@ -24,16 +24,25 @@
 //!
 //! **The Direct3D path (Phase 4b, `--direct3d`)** draws its frames on the GPU itself
 //! (direct3d.rs) and hands over a finished texture instead (`submit_texture`), larger than
-//! 640×480: it is drawn smoothly scaled into the same 4:3 rectangle. Both threads use one Metal
-//! device and one command queue (`metal`), so the GPU runs their work in the order it was sent.
+//! 640×480: it is drawn smoothly scaled into the same 4:3 rectangle.
+//!
+//! **Two command queues** on one Metal device (`metal`): the game's (direct3d.rs) and the
+//! window's (here). With one shared queue the GPU ran the window's present in between the game's
+//! work, the present waited for the display, and the game's next read-back (`shrink`) waited
+//! behind it: every frame was paced by the screen, the CPU waiting up to 6 ms (profile
+//! 2026-11-17, `Source/Runtime/RESULTS.md`, "What a frame costs"). Two shared events keep the
+//! queues in step without the game ever waiting for the window: `ready` (the game's queue has
+//! copied frame n into its texture; the window's queue waits for it before drawing it) and
+//! `done` (the window's queue has finished with every frame up to n, also signalled for frames
+//! it skips; the game reuses a frame's texture only then, and makes a new one otherwise).
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::msg_send;
 use objc2_foundation::{CGSize, NSString};
 use objc2_metal::{
-    MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice,
-    MTLDrawable, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
+    MTLSharedEvent, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice,
+    MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
     MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLViewport, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSize,
     MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
@@ -51,7 +60,8 @@ pub const HEIGHT: usize = 480;
 /// Direct3D path (direct3d.rs).
 enum Frame {
     Picture(Vec<u16>),
-    Texture(SharedTexture),
+    /// The texture and its frame number (`ready` and `done` in `Metal`).
+    Texture(SharedTexture, u64),
 }
 
 /// A Metal texture handed between threads. Metal objects may be used from any thread (Apple's
@@ -66,11 +76,20 @@ static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 pub static PICTURE_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
 pub static PICTURE_HEIGHT: AtomicU32 = AtomicU32::new(HEIGHT as u32);
 
-/// The one Metal device and command queue, shared by the window (main thread) and the
-/// Direct3D path (game thread).
+/// A Metal event both queues signal and wait for.
+pub type Event = Retained<ProtocolObject<dyn MTLSharedEvent>>;
+
+/// The one Metal device, the game's command queue (the Direct3D path, game thread) and the
+/// window's (main thread), and the events that keep them in step (the module's comment).
 pub struct Metal {
     pub device: Retained<ProtocolObject<dyn MTLDevice>>,
     pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pub window_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    /// Signalled by the game's queue with frame n when its texture holds the frame.
+    pub ready: Event,
+    /// Signalled by the window's queue with frame n when it no longer reads any texture of a
+    /// frame up to n.
+    pub done: Event,
 }
 // SAFETY: Metal devices and command queues are thread-safe (Apple's documentation).
 unsafe impl Send for Metal {}
@@ -84,7 +103,10 @@ pub fn metal() -> Result<&'static Metal, String> {
             // SAFETY: the system's default GPU; null if there is none.
             let device = unsafe { Retained::from_raw(MTLCreateSystemDefaultDevice()) }.ok_or("no Metal GPU")?;
             let queue = device.newCommandQueue().ok_or("no command queue")?;
-            Ok(Metal { device, queue })
+            let window_queue = device.newCommandQueue().ok_or("no command queue")?;
+            let ready = device.newSharedEvent().ok_or("no Metal event")?;
+            let done = device.newSharedEvent().ok_or("no Metal event")?;
+            Ok(Metal { device, queue, window_queue, ready, done })
         })
         .as_ref()
         .map_err(|e| e.clone())
@@ -210,10 +232,10 @@ pub fn submit_picture(picture: Vec<u16>) {
 }
 
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
-/// The GPU work that drew it must already be committed to the shared queue (`metal`).
-pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>) {
+/// The game's queue signals `ready` with `frame` once the texture holds it (`Metal`).
+pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64) {
     *LAST.lock().unwrap() = None;
-    *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture)));
+    *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture), frame));
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
     }
@@ -258,7 +280,7 @@ pub struct Gpu {
 impl Gpu {
     pub fn new() -> Result<Gpu, String> {
         let shared = metal()?;
-        let (device, queue) = (shared.device.clone(), shared.queue.clone());
+        let (device, queue) = (shared.device.clone(), shared.window_queue.clone());
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(SHADER), None)
             .map_err(|e| format!("the shader doesn't compile: {e}"))?;
@@ -316,8 +338,9 @@ impl Gpu {
 
     /// Records drawing the texture into `target` (BGRA, any size; the picture where `fit` puts
     /// it, black around it) into a new command buffer, not yet committed. With `finished`: that
-    /// texture (the Direct3D path's) instead, smoothly scaled.
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<&ProtocolObject<dyn MTLTexture>>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    /// texture (the Direct3D path's, frame n) instead, smoothly scaled, once the game's queue
+    /// has signalled `ready` with n.
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         let (x, y, w, h) = fit(target.width() as u32, target.height() as u32);
         // The whole number each game pixel is blown up by before the edges are smoothed.
         let prescale = ((w as f32 / WIDTH as f32).min(h as f32 / HEIGHT as f32)).floor().max(1.0);
@@ -331,6 +354,10 @@ impl Gpu {
             color.setStoreAction(MTLStoreAction::Store);
         }
         let commands = self.queue.commandBuffer()?;
+        if let (Some((_, frame)), Ok(metal)) = (finished, metal()) {
+            commands.encodeWaitForEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
+        }
+        let finished = finished.map(|(t, _)| t);
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
         encoder.setRenderPipelineState(if finished.is_some() { &self.smooth } else { &self.pipeline });
         encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
@@ -438,16 +465,30 @@ impl Display {
                 self.gpu.upload(&picture);
                 None
             }
-            Frame::Texture(t) => Some(t.0),
+            Frame::Texture(t, n) => Some((t.0, n)),
         };
+        let number = finished.as_ref().map(|(_, n)| *n);
         // SAFETY: nextDrawable may return None (window hidden or busy): skip the frame then.
-        let Some(drawable) = (unsafe { self.layer.nextDrawable() }) else { return };
-        // SAFETY: the drawable's texture is valid for this frame.
-        let target = unsafe { drawable.texture() };
-        let Some(commands) = self.gpu.draw(&target, finished.as_deref()) else { return };
-        let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*drawable);
-        commands.presentDrawable(drawable);
-        commands.commit();
+        let commands = unsafe { self.layer.nextDrawable() }.and_then(|drawable| {
+            // SAFETY: the drawable's texture is valid for this frame.
+            let target = unsafe { drawable.texture() };
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)))?;
+            commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
+            Some(commands)
+        });
+        // The game may reuse this frame's texture (and every earlier one's) once the window's
+        // queue gets here, drawn or skipped.
+        let commands = match (commands, number) {
+            (Some(c), _) => Some(c),
+            (None, Some(_)) => self.gpu.queue.commandBuffer(),
+            (None, None) => None,
+        };
+        if let Some(commands) = commands {
+            if let (Some(n), Ok(metal)) = (number, metal()) {
+                commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.done), n);
+            }
+            commands.commit();
+        }
     }
 }
 

@@ -178,6 +178,9 @@ pub struct State {
     /// --log-shadow: a study, a line per Direct3D draw with its vertices' ranges, and the
     /// shadow object's light and the projection constants per frame (studies.rs).
     pub log_shadow: bool,
+    /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
+    /// (direct3d.rs; `Source/Runtime/RESULTS.md`, "What a frame costs").
+    pub log_bridge: bool,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -332,6 +335,7 @@ fn game() {
             frame_arrows: flag("--frame-arrows"),
             log_camera: flag("--log-camera"),
             log_shadow: flag("--log-shadow"),
+            log_bridge: flag("--log-bridge"),
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
             original_inventory: flag("--original-inventory"),

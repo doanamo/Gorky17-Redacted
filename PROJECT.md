@@ -110,6 +110,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - The facing arrows (turning a hero) pulse by game time, one step per tick blended between ticks, not per drawn frame (`facing_arrows.rs`, `--frame-arrows` for the original) (2026-11-17).
 - Ammo taken from a chest is given to the hero even when the hero has no stack of it, instead of being lost (`chest_take.rs`, `--original-chests` for the original; original-game bug 5 in `TODO.md`) (2026-11-17).
 - Phase 4b in layers: the game's 640×480 drawing is the base, Direct3D draws on Metal at the window's size (4x MSAA, `--msaa`); Lock reads back, Unlock paints the changes in; perspective-correct (switchable); 2D upscaled by MetalFX (`--filter sharp|smooth`) (2026-11-16). Later: the background as a GPU plane (2026-11-16).
+- The window has its own Metal queue, in step with the game's through two shared events (`ready`, `done`); the game never waits for the window (`display.rs`, direct3d.rs `flip`) (2026-11-17).
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
 - The loading spinner stays for at least 2 full turns (0.8 s) even when loading is done: hooks on `start_/stop_loading_animation`, `loading.rs` (2026-11-16).
 - Runtime tests: a smoke test by default, groups by feature, `all` side by side; the full run only at the end of a larger change or when asked; no run plays the intros, the new game's cutscene ends after 3 s (`--skip-videos-after`) (2026-11-16).

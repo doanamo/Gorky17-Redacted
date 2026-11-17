@@ -83,6 +83,37 @@ type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 type Encoder = Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>;
+type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
+
+/// Metal objects made again and again for a frame (the paints' 640×480 values, MetalFX's input
+/// and output): each is kept with the command buffer that last used it and given out again
+/// once the GPU has finished that command buffer, instead of being made new (profile
+/// 2026-11-17: making them was about a tenth of a frame).
+struct Reuse<T> {
+    items: Vec<(T, CommandBuffer)>,
+}
+
+impl<T> Reuse<T> {
+    const KEPT: usize = 16;
+
+    fn new() -> Reuse<T> {
+        Reuse { items: Vec::new() }
+    }
+
+    /// One the GPU no longer uses, if any.
+    fn take(&mut self) -> Option<T> {
+        let i = self.items.iter().position(|(_, c)| matches!(c.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))?;
+        Some(self.items.swap_remove(i).0)
+    }
+
+    /// `item` is used by `commands` (committed, or to be).
+    fn keep(&mut self, item: T, commands: CommandBuffer) {
+        if self.items.len() >= Self::KEPT {
+            self.items.remove(0);
+        }
+        self.items.push((item, commands));
+    }
+}
 
 /// A surface's high-resolution twin.
 struct Target {
@@ -377,7 +408,7 @@ impl Upscaler {
     }
 
     /// Commits a command buffer that upscales `input` (640×480) into `output` (the scaler's size).
-    fn encode(&self, queue: &ProtocolObject<dyn MTLCommandQueue>, input: &Texture, output: &Texture) {
+    fn encode(&self, queue: &ProtocolObject<dyn MTLCommandQueue>, input: &Texture, output: &Texture) -> CommandBuffer {
         use objc2::msg_send;
         let commands = queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
         // SAFETY: the scaler's documented properties and its encode method; textures of the sizes,
@@ -390,6 +421,7 @@ impl Upscaler {
             let _: () = msg_send![&self.scaler, encodeToCommandBuffer: &*commands];
         }
         commands.commit();
+        commands
     }
 }
 
@@ -444,12 +476,25 @@ pub struct Renderer {
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
     locked: HashMap<u32, Vec<u16>>,
-    /// The picture handed to the window: a copy of the front twin.
-    shown: Option<Texture>,
+    /// The pictures handed to the window, copies of the front twin, each with the frame it last
+    /// held: reused once the window's queue is done with that frame (display.rs, `Metal`).
+    shown: Vec<(Texture, u64)>,
+    /// The frames handed to the window so far, and the copies made for them (`--log-bridge`).
+    frames: u64,
+    shown_made: u64,
     shrunk_color: Texture,
     shrunk_depth: Texture,
     /// White 1×1, for drawing without a texture.
     white: Texture,
+    /// `--log-bridge`: a study, a line per Lock, Unlock, draw and Flip of the twins.
+    log: bool,
+    /// `--log-bridge`: the committed command buffers not yet counted, the last Flip, and the
+    /// time waited for the GPU since (`timing`).
+    timing: (Vec<(&'static str, CommandBuffer)>, Option<std::time::Instant>, std::time::Duration),
+    /// The full passes' 640×480 value buffers (`full_pass_with`), for reuse.
+    value_buffers: std::cell::RefCell<Reuse<Buffer>>,
+    /// MetalFX's input (640×480) and output (the twins' size) textures (`upscaled`), for reuse.
+    upscale_textures: Reuse<(Texture, Texture)>,
 }
 
 fn function(library: &ProtocolObject<dyn MTLLibrary>, name: &str) -> Result<Retained<ProtocolObject<dyn MTLFunction>>, String> {
@@ -540,10 +585,16 @@ impl Renderer {
             stretch_upscaled,
             pass: None,
             locked: HashMap::new(),
-            shown: None,
+            shown: Vec::new(),
+            frames: 0,
+            shown_made: 0,
             shrunk_color,
             shrunk_depth,
             white,
+            log: crate::state().log_bridge,
+            timing: (Vec::new(), None, std::time::Duration::ZERO),
+            value_buffers: std::cell::RefCell::new(Reuse::new()),
+            upscale_textures: Reuse::new(),
         })
     }
 
@@ -623,10 +674,52 @@ impl Renderer {
         encoder
     }
 
+    /// `--log-bridge`: `commands` was committed; its GPU time is counted at a Flip once done.
+    fn committed(&mut self, what: &'static str, commands: &CommandBuffer) {
+        if self.log {
+            self.timing.0.push((what, commands.clone()));
+        }
+    }
+
+    /// `--log-bridge`, at a Flip: the time since the last Flip, the time the CPU waited for the
+    /// GPU in it, and the GPU's busy time of the command buffers finished since (summed, and
+    /// from the first one's start to the last one's end).
+    fn log_timing(&mut self) {
+        if !self.log {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let frame = self.timing.1.map(|t| now - t).unwrap_or_default();
+        let (done, waiting): (Vec<_>, Vec<_>) = self.timing.0.drain(..).partition(|(_, c)| c.status() == MTLCommandBufferStatus::Completed);
+        self.timing.0 = waiting;
+        // SAFETY: GPU times of completed command buffers (seconds).
+        let spans: Vec<(f64, f64)> = done.iter().map(|(_, c)| unsafe { (c.GPUStartTime(), c.GPUEndTime()) }).collect();
+        let each: Vec<String> = done.iter().zip(&spans).map(|((what, _), (a, b))| format!("{what} {:.3}", (b - a) * 1e3)).collect();
+        let busy: f64 = spans.iter().map(|(a, b)| b - a).sum();
+        let first = spans.iter().map(|s| s.0).fold(f64::MAX, f64::min);
+        let last = spans.iter().map(|s| s.1).fold(0.0, f64::max);
+        eprintln!(
+            "bridge: timing frame {:.3} ms, cpu waited {:.3} ms, gpu busy {:.3} ms in {} buffers, span {:.3} ms ({}); window done {} of {}, {} copies made",
+            frame.as_secs_f64() * 1e3,
+            self.timing.2.as_secs_f64() * 1e3,
+            busy * 1e3,
+            spans.len(),
+            if spans.is_empty() { 0.0 } else { (last - first) * 1e3 },
+            each.join(", "),
+            // SAFETY: reading a shared event's value.
+            crate::display::metal().map(|m| unsafe { m.done.signaledValue() }).unwrap_or(0),
+            self.frames,
+            self.shown_made
+        );
+        self.timing.1 = Some(now);
+        self.timing.2 = std::time::Duration::ZERO;
+    }
+
     fn end_pass(&mut self) {
         if let Some(p) = self.pass.take() {
             p.encoder.endEncoding();
             p.commands.commit();
+            self.committed("pass", &p.commands);
         }
     }
 
@@ -641,26 +734,45 @@ impl Renderer {
     /// fringe must go too, or a ghost of the old picture stays (the inventory's smear). A
     /// neighbour that still holds a shrunk colour is painted with the mark taken off.
     fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>) -> usize {
-        let changed: Vec<bool> = match before {
-            Some(b) => pixels.iter().zip(b).map(|(p, q)| p != q).collect(),
-            None => vec![true; W * H],
+        // Only the rows between the first and the last changed one are compared and grown.
+        let (y0, y1) = match before {
+            Some(b) => match changed_rows(pixels, b) {
+                Some(rows) => rows,
+                None => return 0,
+            },
+            None => (0, H),
         };
-        let n = changed.iter().filter(|&&c| c).count();
-        let painted = if before.is_some() { grow(&changed, self.reach()) } else { changed.clone() };
+        let mut changed = vec![0u8; W * H];
+        let mut n = 0;
+        match before {
+            Some(b) => {
+                for ((c, p), q) in changed[y0 * W..y1 * W].iter_mut().zip(&pixels[y0 * W..y1 * W]).zip(&b[y0 * W..y1 * W]) {
+                    *c = (p != q) as u8;
+                    n += *c as usize;
+                }
+            }
+            None => {
+                changed.fill(1);
+                n = W * H;
+            }
+        }
+        let painted = if before.is_some() { grow(&changed, self.reach(), (y0, y1)) } else { changed.clone() };
         let marked = &mut self.targets[index].marked;
         let values: Vec<u32> = pixels
             .iter()
-            .enumerate()
-            .map(|(i, &p)| {
-                let p = if changed[i] {
-                    marked[i] = false;
+            .zip(&changed)
+            .zip(&painted)
+            .zip(marked.iter_mut())
+            .map(|(((&p, &c), &painted), marked)| {
+                let p = if c != 0 {
+                    *marked = false;
                     p
-                } else if marked[i] {
+                } else if *marked {
                     p ^ MARK
                 } else {
                     p
                 };
-                if painted[i] { 0xff00_0000 | widen565(p) } else { widen565(p) }
+                if painted != 0 { 0xff00_0000 | widen565(p) } else { widen565(p) }
             })
             .collect();
         if n > 0 {
@@ -706,10 +818,21 @@ impl Renderer {
         }
         let u = self.upscaler.as_ref().expect("upscaler");
         let opaque: Vec<u32> = values.iter().map(|v| v | 0xff00_0000).collect();
-        let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, W, H, u.input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+        let size = (self.size.0 as usize, self.size.1 as usize);
+        let (input, output) = match self.upscale_textures.take().filter(|(_, o)| (o.width(), o.height()) == size) {
+            Some(pair) => pair,
+            None => (
+                texture(&self.device, MTLPixelFormat::BGRA8Unorm, W, H, u.input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?,
+                texture(&self.device, MTLPixelFormat::BGRA8Unorm, size.0, size.1, u.output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?,
+            ),
+        };
         replace(&input, W, H, &opaque);
-        let output = texture(&self.device, MTLPixelFormat::BGRA8Unorm, self.size.0 as usize, self.size.1 as usize, u.output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?;
-        u.encode(&self.queue, &input, &output);
+        let commands = u.encode(&self.queue, &input, &output);
+        self.committed("upscale", &commands);
+        // Free again when the open pass that reads the output is done (it runs after the upscale).
+        if let Some(p) = &self.pass {
+            self.upscale_textures.keep((input, output.clone()), p.commands.clone());
+        }
         Some(output)
     }
 
@@ -747,7 +870,20 @@ impl Renderer {
     /// A pass over the whole twin: `values` (640×480) as buffer 0, `params` (the shader's
     /// `Fit` or `Stretch`) as buffer 1.
     fn full_pass_with<T, P>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
-        let buffer = buffer(&self.device, values);
+        let bytes = std::mem::size_of_val(values);
+        let commands = self.pass.as_ref().map(|p| p.commands.clone());
+        let reused = commands.as_ref().and_then(|_| self.value_buffers.borrow_mut().take()).filter(|b| b.length() == bytes);
+        let buffer = match reused {
+            Some(b) => {
+                // SAFETY: the buffer has `bytes` bytes (checked) and the GPU is done with it.
+                unsafe { std::ptr::copy_nonoverlapping(values.as_ptr() as *const u8, b.contents().as_ptr() as *mut u8, bytes) };
+                b
+            }
+            None => buffer(&self.device, values),
+        };
+        if let Some(c) = commands {
+            self.value_buffers.borrow_mut().keep(buffer.clone(), c);
+        }
         encoder.setRenderPipelineState(pipeline);
         encoder.setDepthStencilState(Some(&depth));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
@@ -818,6 +954,9 @@ impl Renderer {
     /// Clear2: fills rectangles (game pixels) of the target's twin with a colour (flags 1)
     /// and of the depth twin with a depth (flags 2). Guest memory is cleared by ddraw.rs.
     pub fn clear(&mut self, target: Mem, depth: Option<Mem>, rects: &[[i32; 4]], flags: u32, color: u32, z: f32) {
+        if self.log {
+            eprintln!("bridge: clear {:#x} flags {flags:#x}", target.surface);
+        }
         let pipeline = match flags & 3 {
             0 => return,
             1 => 0,
@@ -857,6 +996,9 @@ impl Renderer {
     /// Draws one DrawPrimitive/DrawIndexedPrimitive call: `kind` is D3DPRIMITIVETYPE (1 points,
     /// 2 lines, 3 line strip, 4 triangles, 5 strip, 6 fan), `states` the render states.
     pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>) {
+        if self.log {
+            eprintln!("bridge: draw {:#x}", target.surface);
+        }
         let state = |s: u32, default: u32| states.get(&s).copied().unwrap_or(default);
         let (primitive, indices) = match primitive(kind, vertices.len(), indices) {
             Some(p) => p,
@@ -1008,6 +1150,9 @@ impl Renderer {
             return;
         }
         let color_newer = index.is_some_and(|i| self.targets[i].newer);
+        if self.log {
+            eprintln!("bridge: lock {:#x}{} newer {} depth_newer {}", surface.surface, if is_depth { " (Z)" } else { "" }, color_newer, self.depth_newer);
+        }
         if color_newer || (is_depth && self.depth_newer) {
             // Shrink the locked twin's colour (or any twin, for the Z-buffer) and the depths.
             let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
@@ -1057,6 +1202,11 @@ impl Renderer {
         self.textures.remove(&surface.surface);
         let Some(before) = self.locked.remove(&surface.surface) else { return };
         let after = crate::display::read_picture(surface.pixels, surface.pitch);
+        if self.log {
+            let changed = after.iter().zip(&before).filter(|(a, b)| a != b).count();
+            let rows = after.chunks_exact(W).zip(before.chunks_exact(W)).filter(|(a, b)| a != b).count();
+            eprintln!("bridge: unlock {:#x} changed {changed} rows {rows}", surface.surface);
+        }
         if after == before {
             return;
         }
@@ -1098,8 +1248,11 @@ impl Renderer {
         }
         encoder.endEncoding();
         commands.commit();
+        self.committed("shrink", &commands);
+        let waiting = std::time::Instant::now();
         // SAFETY: waits until the GPU is done; then the shared textures hold the result.
         unsafe { commands.waitUntilCompleted() };
+        self.timing.2 += waiting.elapsed();
         let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: W, height: H, depth: 1 } };
         if let Some(m) = color {
             let mut bgra = vec![0u32; W * H];
@@ -1180,6 +1333,9 @@ impl Renderer {
     /// Flip: ddraw.rs has swapped the front and back surfaces' memory; the twins swap the same
     /// way, and the front one goes to the window. Then the resolution follows the window.
     pub fn flip(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
+        if self.log {
+            eprintln!("bridge: flip front {:#x} back {:#x}", front.surface, back.surface);
+        }
         self.end_pass();
         let (f, b) = (self.target_index(front.surface), self.target_index(back.surface));
         match (f, b) {
@@ -1199,17 +1355,36 @@ impl Renderer {
         let i = self.target_index(front.surface).expect("front twin");
         let source = self.targets[i].color.clone();
         let (w, h) = (source.width(), source.height());
-        if self.shown.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
-            self.shown = Some(texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no texture"));
-        }
-        let shown = self.shown.clone().expect("shown");
+        // A copy the window no longer reads (all its frames done), or a new one: the game never
+        // waits for the window. At most 4 are kept; a dropped one lives on while the window's
+        // command buffers still hold it.
+        let metal = crate::display::metal().expect("Metal");
+        // SAFETY: reading a shared event's value.
+        let done = unsafe { metal.done.signaledValue() };
+        self.shown.retain(|(t, _)| (t.width(), t.height()) == (w, h));
+        let shown = match self.shown.iter().position(|&(_, frame)| frame <= done) {
+            Some(i) => self.shown.swap_remove(i).0,
+            None => {
+                self.shown_made += 1;
+                if self.shown.len() >= 4 {
+                    self.shown.remove(0);
+                }
+                texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no texture")
+            }
+        };
+        self.frames += 1;
+        let frame = self.frames;
+        self.shown.push((shown.clone(), frame));
         let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
         let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
         // SAFETY: same size and format.
         unsafe { blit.copyFromTexture_toTexture(&source, &shown) };
         blit.endEncoding();
+        commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         commands.commit();
-        crate::display::submit_texture(shown);
+        self.committed("flip", &commands);
+        self.log_timing();
+        crate::display::submit_texture(shown, frame);
         self.follow_window(front, back, depth);
     }
 
@@ -1289,35 +1464,43 @@ fn blend_factor(f: u32) -> MTLBlendFactor {
 }
 
 /// RGB 565 to 0x00RRGGBB.
-/// A 640×480 mask grown by `r` pixels in every direction (a square around each set pixel).
-fn grow(mask: &[bool], r: usize) -> Vec<bool> {
-    let spread = |line: &[bool]| -> Vec<bool> {
-        // Set where a set pixel is at most r away: a running count over a window of 2r + 1.
-        let len = line.len();
-        let mut out = vec![false; len];
+/// The first changed row and the one after the last, or None if none changed.
+fn changed_rows(after: &[u16], before: &[u16]) -> Option<(usize, usize)> {
+    let differs = |y: &usize| after[y * W..(y + 1) * W] != before[y * W..(y + 1) * W];
+    let y0 = (0..H).find(differs)?;
+    let y1 = (y0..H).rev().find(differs).expect("a changed row") + 1;
+    Some((y0, y1))
+}
+
+/// A 640×480 mask (0 or 1 per pixel) grown by `r` pixels in every direction (a square around
+/// each set pixel). Only rows `y0..y1` may be set; the result is set at most `r` rows beyond.
+fn grow(mask: &[u8], r: usize, (y0, y1): (usize, usize)) -> Vec<u8> {
+    // Across: each row's set pixels spread r to the left and right (a running count over a
+    // window of 2r + 1).
+    let mut across = vec![0u8; W * H];
+    for y in y0..y1 {
+        let (line, out) = (&mask[y * W..(y + 1) * W], &mut across[y * W..(y + 1) * W]);
         let mut count = 0usize;
-        for i in 0..len + r {
-            if i < len && line[i] {
-                count += 1;
+        for i in 0..W + r {
+            if i < W {
+                count += line[i] as usize;
             }
-            if i >= 2 * r + 1 && line[i - 2 * r - 1] {
-                count -= 1;
+            if i >= 2 * r + 1 {
+                count -= line[i - 2 * r - 1] as usize;
             }
-            if i >= r && count > 0 {
-                out[i - r] = true;
+            if i >= r {
+                out[i - r] = (count > 0) as u8;
             }
         }
-        out
-    };
-    let mut rows = Vec::with_capacity(W * H);
-    for y in 0..H {
-        rows.extend(spread(&mask[y * W..(y + 1) * W]));
     }
-    let mut out = vec![false; W * H];
-    for x in 0..W {
-        let column: Vec<bool> = (0..H).map(|y| rows[y * W + x]).collect();
-        for (y, v) in spread(&column).into_iter().enumerate() {
-            out[y * W + x] = v;
+    // Down: each output row is the OR of the rows within r above and below.
+    let mut out = vec![0u8; W * H];
+    for y in y0.saturating_sub(r)..(y1 + r).min(H) {
+        let row = &mut out[y * W..(y + 1) * W];
+        for source in y.saturating_sub(r).max(y0)..(y + r + 1).min(y1) {
+            for (o, a) in row.iter_mut().zip(&across[source * W..(source + 1) * W]) {
+                *o |= a;
+            }
         }
     }
     out
@@ -1353,6 +1536,12 @@ fn texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: us
         let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false);
         d.setUsage(usage);
         d.setStorageMode(storage);
+        if storage == MTLStorageMode::Shared {
+            // Written or read by the CPU (uploads, MetalFX's input, the shrinks): without the GPU's
+            // lossless compression, which the driver otherwise does on the CPU at every write and
+            // read (profile 2026-11-17: about a tenth of a frame).
+            d.setAllowGPUOptimizedContents(false);
+        }
         device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {w}x{h} texture"))
     }
 }
@@ -1484,16 +1673,26 @@ mod tests {
 
     #[test]
     fn masks_grow_into_squares() {
-        let mut mask = vec![false; W * H];
-        mask[100 * W + 200] = true; // one pixel
-        mask[W - 1] = true; // the top-right corner: the square is cut at the edges
-        let grown = grow(&mask, 2);
-        let set: Vec<(usize, usize)> = (0..W * H).filter(|&i| grown[i]).map(|i| (i % W, i / W)).collect();
+        let mut mask = vec![0u8; W * H];
+        mask[100 * W + 200] = 1; // one pixel
+        mask[W - 1] = 1; // the top-right corner: the square is cut at the edges
+        let grown = grow(&mask, 2, (0, H));
+        let set: Vec<(usize, usize)> = (0..W * H).filter(|&i| grown[i] != 0).map(|i| (i % W, i / W)).collect();
         let square: Vec<(usize, usize)> = (98..=102).flat_map(|y| (198..=202).map(move |x| (x, y))).collect();
         let corner: Vec<(usize, usize)> = (0..=2).flat_map(|y| (W - 3..W).map(move |x| (x, y))).collect();
         assert_eq!(set.len(), square.len() + corner.len());
         assert!(square.iter().chain(&corner).all(|p| set.contains(p)));
-        assert_eq!(grow(&mask, 0), mask);
+        assert_eq!(grow(&mask, 0, (0, H)), mask);
+        // Only the changed rows given: the same result.
+        assert_eq!(grow(&mask, 2, (0, 101)), grown);
+        assert_eq!(grow(&mask, 4, changed_rows_of(&mask)), grow(&mask, 4, (0, H)));
+    }
+
+    /// The rows `grow` needs for a mask: first and one after the last with a set pixel.
+    fn changed_rows_of(mask: &[u8]) -> (usize, usize) {
+        let zero = vec![0u16; W * H];
+        let as_pixels: Vec<u16> = mask.iter().map(|&m| m as u16).collect();
+        changed_rows(&as_pixels, &zero).unwrap()
     }
 
     #[test]

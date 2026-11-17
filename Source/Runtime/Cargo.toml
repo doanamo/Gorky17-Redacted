@@ -20,6 +20,8 @@ objc2-metal = { version = "0.2", features = [
     "MTLResource", "MTLDrawable",
     # The Direct3D path (direct3d.rs): depth, samplers, vertex buffers, copies between textures.
     "MTLDepthStencil", "MTLSampler", "MTLBuffer", "MTLBlitCommandEncoder", "MTLStageInputOutputDescriptor",
+    # The window's own queue, kept in step with the game's by shared events (display.rs, `Metal`).
+    "MTLEvent",
 ] }
 objc2-quartz-core = { version = "0.2", features = ["CALayer", "CAMetalLayer", "objc2-metal"] }
 raw-window-handle = "0.6"
