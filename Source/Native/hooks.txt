@@ -30,3 +30,4 @@
 0x0040bba0 replace measure_zbuffer_depths
 0x004570c0 replace chest_take_items
 0x0042dd70 replace inventory_close
+0x00419970 replace shadow_project_caster

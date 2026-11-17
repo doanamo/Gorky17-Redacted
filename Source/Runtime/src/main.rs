@@ -167,6 +167,9 @@ pub struct State {
     pub tick_characters: bool,
     /// --log-camera: a study, a line per drawing with the camera and the tick (camera.rs).
     pub log_camera: bool,
+    /// --log-shadow: a study, a line per Direct3D draw with its vertices' ranges, and the
+    /// shadow object's light and the projection constants per frame (studies.rs).
+    pub log_shadow: bool,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -318,6 +321,7 @@ fn game() {
             tick_camera: flag("--tick-camera"),
             tick_characters: flag("--tick-characters"),
             log_camera: flag("--log-camera"),
+            log_shadow: flag("--log-shadow"),
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
             original_inventory: flag("--original-inventory"),
@@ -484,6 +488,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0042_01d0 => quick_save::frame(c),
         0x0040_5e10 => ui_mouse::draw_screen(c),
         0x0040_bba0 => depth_calibration::measure(c),
+        0x0041_9970 => studies::log_shadow_caster(c),
         0x0045_70c0 => chest_take::take(c),
         0x0042_dd70 => inventory_close::close(c),
         _ => false,

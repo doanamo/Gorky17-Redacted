@@ -201,3 +201,121 @@ pub fn log_objects(draw: u64, tick: u32) {
         }
     });
 }
+
+/// `--log-shadow`: one line per Direct3D draw (kind, vertex and index counts, the ranges of
+/// x, y, z and rhw, the Z-test states) and, when the draw count passes a multiple of 50, the
+/// shadow object's light position (object 0x56f2e8, +0x240c..+0x2414, set by f_00418dc0 from
+/// the camera matrix) and its caster count (+0x2000), the projection scale (0x508558) and the
+/// perspective flag (0x5a5b80). Prints `gorky17: shadow:` lines and goes on.
+pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option<&[u16]>, states: &std::collections::BTreeMap<u32, u32>) {
+    use crate::cpu::rd32;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static DRAWS: AtomicU64 = AtomicU64::new(0);
+    let n = DRAWS.fetch_add(1, Ordering::Relaxed);
+    let range = |f: &dyn Fn(&crate::direct3d::Vertex) -> f32| v.iter().map(f).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+    let (x, y, z, w) = (range(&|p| p.x), range(&|p| p.y), range(&|p| p.z), range(&|p| p.rhw));
+    // The plane z = a x + b y + c through all the vertices (least squares): the depth gradient
+    // across the screen, a and b per pixel.
+    let grad = {
+        let n = v.len() as f64;
+        let (mx, my, mz) = (v.iter().map(|p| p.x as f64).sum::<f64>() / n, v.iter().map(|p| p.y as f64).sum::<f64>() / n, v.iter().map(|p| p.z as f64).sum::<f64>() / n);
+        let (mut sxx, mut sxy, mut syy, mut sxz, mut syz) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for p in v {
+            let (dx, dy, dz) = (p.x as f64 - mx, p.y as f64 - my, p.z as f64 - mz);
+            sxx += dx * dx;
+            sxy += dx * dy;
+            syy += dy * dy;
+            sxz += dx * dz;
+            syz += dy * dz;
+        }
+        let det = sxx * syy - sxy * sxy;
+        if det.abs() > 1e-9 { ((sxz * syy - syz * sxy) / det, (syz * sxx - sxz * sxy) / det) } else { (0.0, 0.0) }
+    };
+    let o = rd32(0x59_2868);
+    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
+    let mut at = String::new();
+    if ok(o) && ok(rd32(o)) && rd32(rd32(o) + 0x50) == 0x0042_a2e0 {
+        let p = [rd32(o + 0x2_456c), rd32(o + 0x2_4570), rd32(o + 0x2_4574)];
+        if p.iter().all(|&q| ok(q)) {
+            let w = p.map(|q| f32::from_bits(rd32(q)));
+            at = format!(" pos {},{},{} cam {},{}", w[0], w[1], w[2], rd32(0x54_c158) as i32, rd32(0x54_c15c) as i32);
+        }
+    }
+    eprintln!(
+        "gorky17: shadow: draw {n} obj {:#x} kind {kind} v {} i {} x {:.1}..{:.1} y {:.1}..{:.1} z {:.5}..{:.5} rhw {:.6}..{:.6} zenable {:?} zwrite {:?} grad {:.6},{:.6}{at}",
+        rd32(0x59_2868), v.len(), indices.map_or(0, |i| i.len()), x.0, x.1, y.0, y.1, z.0, z.1, w.0, w.1, states.get(&7), states.get(&14), grad.0, grad.1
+    );
+    if n % 50 == 0 {
+        log_shadow_camera(n);
+        let f = |a: u32| f32::from_bits(rd32(a));
+        eprintln!(
+            "gorky17: shadow: globals draw {n}: light {:.2} {:.2} {:.2} casters {} projection scale {:.3} perspective {} shadow-option {}",
+            f(0x56f2e8 + 0x240c), f(0x56f2e8 + 0x2410), f(0x56f2e8 + 0x2414), rd32(0x56f2e8 + 0x2000), f(0x50_8558), rd32(0x5a_5b80) & 0xff, rd32(0x59_178c)
+        );
+    }
+}
+
+/// `--log-shadow`, with the globals: the camera pipeline's state as words (hex, then float)
+/// and every character's world position, for fitting the projection offline
+/// (Tools/Analysis/Scripts/FitProjection.py).
+pub fn log_shadow_camera(draw: u64) {
+    use crate::cpu::rd32;
+    let block = |name: &str, from: u32, to: u32| {
+        let mut line = format!("gorky17: shadow: block {name} draw {draw}");
+        for a in (from..to).step_by(4) {
+            let w = rd32(a);
+            line += &format!(" {a:x}={w:x}({})", f32::from_bits(w));
+        }
+        eprintln!("{line}");
+    };
+    block("view", 0x64_8b40, 0x64_8bf0);
+    block("frustum", 0x64_2600, 0x64_2630);
+    block("camera", 0x5a_5b50, 0x5a_5b90);
+    block("matrix", 0x6b_6ad0, 0x6b_6b40);
+    block("screen", 0x51_cbc0, 0x51_cbd0);
+    block("scroll", 0x54_c158, 0x54_c170);
+    block("scales", 0x50_8550, 0x50_8570);
+    block("ecc", 0x51_ecc0, 0x51_ecd0);
+    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
+    let mut it = rd32(0x0063_bcb8);
+    let mut n = 0;
+    while ok(it) && n < 5000 {
+        if rd32(it + 0x5c) != 0 && rd32(rd32(it) + 0x50) == 0x0042_a2e0 {
+            let p = [rd32(it + 0x2_456c), rd32(it + 0x2_4570), rd32(it + 0x2_4574)];
+            if p.iter().all(|&q| ok(q)) {
+                let v = p.map(|q| f32::from_bits(rd32(q)));
+                eprintln!("gorky17: shadow: char draw {draw} obj {it:#x} pos {},{},{}", v[0], v[1], v[2]);
+            }
+        }
+        it = rd32(it + 0x2c0);
+        n += 1;
+    }
+}
+
+/// `--log-shadow`: the game's caster registration (`f_00419970`, thiscall; stack: return
+/// address, ground height, two mesh words, the caster's bounding box min and max (pointers to
+/// 3 floats each), the object being drawn, the model). Logs the box in model units with the
+/// object's world position and the camera scroll, then lets the original run (returns false).
+pub fn log_shadow_caster(c: &crate::cpu::Cpu) -> bool {
+    use crate::cpu::rd32;
+    if !crate::state().log_shadow {
+        return false;
+    }
+    let f = |a: u32| f32::from_bits(rd32(a));
+    let arg = |i: u32| rd32(c.esp + 4 * i);
+    let (min, max, obj) = (arg(4), arg(5), arg(6));
+    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
+    let mut at = String::new();
+    if ok(obj) && ok(rd32(obj)) && rd32(rd32(obj) + 0x50) == 0x0042_a2e0 {
+        let p = [rd32(obj + 0x2_456c), rd32(obj + 0x2_4570), rd32(obj + 0x2_4574)];
+        if p.iter().all(|&q| ok(q)) {
+            let w = p.map(|q| f32::from_bits(rd32(q)));
+            at = format!(" pos {},{},{} cam {},{}", w[0], w[1], w[2], rd32(0x54_c158) as i32, rd32(0x54_c15c) as i32);
+        }
+    }
+    eprintln!(
+        "gorky17: shadow: caster obj {obj:#x} ground {} min {},{},{} max {},{},{}{at}",
+        f(c.esp + 4), f(min), f(min + 4), f(min + 8), f(max), f(max + 4), f(max + 8)
+    );
+    false
+}

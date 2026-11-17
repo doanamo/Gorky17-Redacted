@@ -1161,6 +1161,9 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 let texture = dd.surface(dd.texture0).map(|t| crate::direct3d::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format });
                 match (read_vertices(fvf, vertices, count), dd.target_mems()) {
                     (Some(v), Some((t, d))) => {
+                        if s.log_shadow {
+                            crate::studies::log_shadow_draw(kind, &v, indices.as_deref(), &dd.render_states);
+                        }
                         let states = dd.render_states.clone();
                         if let Some(m) = dd.metal.as_mut() {
                             m.draw(t, d, kind, &v, indices.as_deref(), &states, texture);
