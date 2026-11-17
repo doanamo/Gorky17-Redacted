@@ -43,6 +43,8 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 - [x] After alt-tabbing, a double cursor often appears: the game does not always hide the system cursor [Runtime · Medium] *(2026-11-15: with the hardware cursor the game's show and hide requests are ignored and only one cursor exists: check on screen)*
 - [x] Aim/attack mode does not block interaction with the interface; it should be cancelled, as if the right mouse button was pressed [Runtime · Medium]
 - [x] The window's close button does nothing; only Cmd+Q closes the app [Runtime · Medium] *(2026-11-16: the game's main handler swallows WM_CLOSE, so user32.rs sets the game's quit flag 0x535888 directly; the game ends through its own exit; repro: `Source/Runtime/CloseTest.txt` (script `close`); check on screen)*
+- [ ] High GPU usage, even in the main menu. The game's Flip waits for the 60 Hz refresh (ddraw.rs, `wait_for_refresh`), so a cap exists on that path; check where the GPU load actually comes from before changing anything [Runtime · Medium]
+- [ ] The mouse stays trapped when the game is not in focus, e.g. when Mission Control opens [Runtime · Medium]
 
 ## Analysis
 

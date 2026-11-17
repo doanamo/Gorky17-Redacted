@@ -10,7 +10,8 @@
 //! menu and the in-game menu** (Escape: resume, load, save, options, exit), so the cursor is free
 //! there: the window can be moved, resized, left, and the menu's own entries are all inside it
 //! anyway. 0 is the start-up before the first menu. Everything else (the game, loading) holds it.
-//! Leaving the window with Cmd+Tab (or any focus change) releases it at once.
+//! Leaving the window with Cmd+Tab (or any focus change) releases it at once; so does Mission Control
+//! (`mission_control_showing`), which does not change the window's focus.
 //!
 //! **How:** a winit window gets no events once the mouse has left it, and macOS has no "confine"
 //! mode (winit's `Confined` is not supported there), so a thread looks at the mouse once per
@@ -122,9 +123,87 @@ unsafe extern "C" {
     fn CGWarpMouseCursorPosition(point: CGPoint) -> i32;
     fn CGSetLocalEventsSuppressionInterval(seconds: f64) -> i32;
 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const std::ffi::c_void;
+    fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> CGRect;
+    static kCGWindowOwnerName: *const std::ffi::c_void;
+    static kCGWindowLayer: *const std::ffi::c_void;
+    static kCGWindowBounds: *const std::ffi::c_void;
+}
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(object: *const std::ffi::c_void);
+    fn CFArrayGetCount(array: *const std::ffi::c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const std::ffi::c_void, index: isize) -> *const std::ffi::c_void;
+    fn CFDictionaryGetValue(dict: *const std::ffi::c_void, key: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn CFStringCreateWithCString(alloc: *const std::ffi::c_void, s: *const std::ffi::c_char, encoding: u32) -> *const std::ffi::c_void;
+    fn CFStringGetCString(s: *const std::ffi::c_void, buf: *mut std::ffi::c_char, size: isize, encoding: u32) -> u8;
+    fn CFNumberGetValue(number: *const std::ffi::c_void, kind: i32, out: *mut std::ffi::c_void) -> u8;
+}
+
+const UTF8: u32 = 0x0800_0100;
+const ON_SCREEN_ONLY: u32 = 1;
+
+/// Whether Mission Control (or App Exposé) is showing. Our window keeps its focus then, so no
+/// focus event releases the cursor; but the system draws a full-width window of the Dock or the
+/// WindowManager above all normal windows (layer > 0), e.g. the "Spaces Bar", which no ordinary
+/// state of the desktop has (the Dock bar itself is much narrower).
+fn mission_control_showing() -> bool {
+    unsafe {
+        // The narrowest display: a full-width window must be at least 90 % of it.
+        let mut ids = [0u32; 16];
+        let mut n = 0u32;
+        CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut n);
+        let narrowest = ids[..n as usize].iter().map(|&d| CGDisplayBounds(d).width).fold(f64::MAX, f64::min);
+        if narrowest == f64::MAX {
+            return false;
+        }
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0);
+        if list.is_null() {
+            return false;
+        }
+        let width_key = CFStringCreateWithCString(std::ptr::null(), c"Width".as_ptr(), UTF8);
+        let mut found = false;
+        for i in 0..CFArrayGetCount(list) {
+            let w = CFArrayGetValueAtIndex(list, i);
+            let (mut layer, mut width) = (0i32, 0f64);
+            let l = CFDictionaryGetValue(w, kCGWindowLayer);
+            let b = CFDictionaryGetValue(w, kCGWindowBounds);
+            let o = CFDictionaryGetValue(w, kCGWindowOwnerName);
+            if l.is_null() || b.is_null() || o.is_null() {
+                continue;
+            }
+            CFNumberGetValue(l, 3, &mut layer as *mut i32 as *mut _); // kCFNumberSInt32Type
+            let wv = CFDictionaryGetValue(b, width_key);
+            if wv.is_null() {
+                continue;
+            }
+            CFNumberGetValue(wv, 6, &mut width as *mut f64 as *mut _); // kCFNumberFloat64Type
+            let mut name = [0 as std::ffi::c_char; 32];
+            if CFStringGetCString(o, name.as_mut_ptr(), 32, UTF8) == 0 {
+                continue;
+            }
+            let name = std::ffi::CStr::from_ptr(name.as_ptr());
+            if layer > 0 && width >= narrowest * 0.9 && (name == c"Dock" || name == c"WindowManager") {
+                found = true;
+                break;
+            }
+        }
+        CFRelease(width_key);
+        CFRelease(list);
+        found
+    }
 }
 
 /// The mouse's point on the screen (points, top left origin).
@@ -154,7 +233,8 @@ fn start() {
                 loop {
                     if WANTED.load(Ordering::Relaxed) && crate::window::focused() {
                         if let (Some(rect), Some((x, y))) = (bounds(), mouse()) {
-                            if let Some((nx, ny)) = clamp(x, y, rect) {
+                            // Only looked up when a warp is due, so the system's window list is not read every refresh.
+                            if let Some((nx, ny)) = clamp(x, y, rect).filter(|_| !mission_control_showing()) {
                                 unsafe { CGWarpMouseCursorPosition(CGPoint { x: nx, y: ny }) };
                             }
                         }
