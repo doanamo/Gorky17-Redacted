@@ -94,6 +94,17 @@ pub fn parse_frames(text: &str) -> Vec<u32> {
 /// and, for items, the name (`get_string` `f_0045ba60` of the item id, as the tooltip shows it)
 /// and the position `item_draw` (`f_004adb20`) draws it at (x, y, z through the pointers at
 /// +0x330/+0x334/+0x338). Then the party: each hero's name and position (+0x2456c..). Prints `gorky17: items frame N:` lines and goes on.
+/// `--victory FRAME`: a battle won, as the game's debug key F7 does (0x45535a: the victory mode
+/// 0x64fd68's start, `f_00454890`): the heroes' victory animation and music, then the battle
+/// summary (the mode 0x650460, `f_00451d70`), to see them in repros.
+pub fn victory(c: &mut crate::cpu::Cpu) {
+    let saved = (c.eax, c.ecx, c.edx);
+    c.ecx = 0x0064_fd68;
+    crate::call_guest(c, 0x0045_4890, &[]);
+    (c.eax, c.ecx, c.edx) = saved;
+    eprintln!("gorky17: victory: started");
+}
+
 /// `--game-over FRAME`: the game over screen started as the game's debug key does (0x45537f:
 /// `game_over_start`, `f_00454350`, on the mode object 0x64fdc0), to see it in repros.
 pub fn game_over(c: &mut crate::cpu::Cpu) {

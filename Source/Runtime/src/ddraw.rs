@@ -1165,6 +1165,9 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if s.panorama.contains(&dd.frames) {
                 crate::studies::panorama();
             }
+            if s.victory.contains(&dd.frames) {
+                crate::studies::victory(c);
+            }
             if s.game_over.contains(&dd.frames) {
                 crate::studies::game_over(c);
             }

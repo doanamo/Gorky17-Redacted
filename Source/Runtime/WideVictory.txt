@@ -1,0 +1,15 @@
+# Widescreen: the battle summary and the way back to the location (ReproBattle.sh with
+# --victory 1100 --widescreen 854). Loads the battle repro save and walks into the first battle
+# as Battle.txt does; --victory wins it at frame 1100 (the victory animation and music, then the
+# summary, up by frame 1600), then a click on the summary's Close button (420,413 in the 854
+# frame: the box centred; 313,413 with --original-battle-summary or at 640), and the cross-fade
+# back to the location. Format: input.rs, parse_script.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1800 move 420 413   # Close
+1810 click left

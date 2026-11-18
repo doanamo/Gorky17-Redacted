@@ -71,7 +71,8 @@
 # Widescreen: the fades between locations copy and darken the whole wide frame (widescreen.rs):
 # the screen copies (f_00481280, f_00481360, f_004815a0) and the fade (f_00481810, its rows
 # f_00480e40 and f_00480f90) cap the width at 640, step 1280 bytes a row through the copy buffer
-# (0x258040 bytes, room for two 960-wide pictures) and keep the second picture 614400 bytes in.
+# (0x258040 bytes: four 640 pictures; grown with the frame, below) and keep the second picture
+# 614400 bytes in.
 0x004812b4 width 0x280 screen_copy_1_width
 0x004812bc width 0x280 screen_copy_1_width_cap
 0x004812f5 width 0x500 x2 screen_copy_1_row
@@ -142,3 +143,19 @@
 # the extra width first.
 0x004c8f40 replace camera_move_to_point
 0x00430200 replace camera_move_to
+# The battle summary (after a won battle) puts its box at x 10 (mov eax,0Ah), from which it places
+# its scroll bar and Close button: + half the extra width centres it. Its start's hook undoes an
+# earlier summary's move of the button and keeps --original-battle-summary (widescreen.rs).
+0x00451d8a width 0xa x1/2 battle_summary_x
+0x00451d70 replace battle_summary_start
+# The cross-fade after it (change_location: screen_copy_for_fade's mode 2, fade_draw's mode 1)
+# keeps four pictures in the copy buffer: the old one, its prepared copy, the new one two pictures
+# in (12C000h) and its copy. In a wide frame the pictures are 960 bytes longer per extra column, so
+# the buffer (4 pictures + 64) and the step to the third grow with them (the earlier patches only
+# had the first two pictures: the third was read and written at 640 sizes, past the buffer's end).
+0x00481235 width 0x258040 x3840 screen_copy_alloc_size
+0x00481465 width 0x12c000 x1920 screen_copy_2_third
+0x0048152a width 0x12c000 x1920 screen_copy_2_third_b
+0x004816a5 width 0x12c000 x1920 screen_copy_3_third
+0x0048176a width 0x12c000 x1920 screen_copy_3_third_b
+0x00481866 width 0x12c000 x1920 fade_third

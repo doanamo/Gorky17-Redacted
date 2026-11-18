@@ -412,7 +412,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=250 sure=174 guess=76"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=258 sure=176 guess=82"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
@@ -497,6 +497,12 @@ if [ -d Build/Generated ]; then
 else
     skip "screen size and interface" 8 "no Build/Generated (run ./BuildGame.sh)"
 fi
+# The battle summary (Source/Runtime/RESULTS.md, "Widescreen: the battle summary and the cross-fade
+# after it"): the victory mode's vtable (its update plays "victory") and the summary's (its start).
+$P/FindVTable.py 0x004548f0 > "$logs/VictoryVTable.txt"
+expect "battle summary: the victory mode's vtable" "$(grep -oE '^vtable 0x[0-9a-f]+' "$logs/VictoryVTable.txt" | paste -sd, -)" "vtable 0x00508d34"
+$P/FindVTable.py 0x00451d70 > "$logs/SummaryVTable.txt"
+expect "battle summary: the summary mode's vtable" "$(grep -oE '^vtable 0x[0-9a-f]+' "$logs/SummaryVTable.txt" | paste -sd, -)" "vtable 0x00508c40"
 # The location's modes: vtables (+4 update, +8 draw) holding the draws that call the panel.
 $P/FindPointers.py 4526a0 450900 456c60 457970 459b40 4b3330 4585c0 > "$logs/ModeDraws.txt"
 expect "interface: mode draws found in vtables" "$(num "$logs/ModeDraws.txt" 'RESULT' 'found=[0-9]+' | grep -oE '[0-9]+')" 7

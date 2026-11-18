@@ -34,6 +34,8 @@
 //!                      half width (sounds right of x 640 play quieter and panned)
 //!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
 //!                      frame (left of the middle), also in moves the scripts start
+//!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
+//!                      (left of the middle), as on a 640 screen
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -234,6 +236,8 @@ pub struct State {
     pub panorama: Vec<u32>,
     /// --game-over FRAME[,FRAME...]: the game over screen started at those frames (studies.rs).
     pub game_over: Vec<u32>,
+    /// --victory FRAME[,FRAME...]: a battle won (the victory, then the summary) at those frames (studies.rs).
+    pub victory: Vec<u32>,
     /// --repair-items "FRAME;ACTION;...": the items repaired at that frame (save_repair.rs).
     pub repair_items: Option<(u32, Vec<save_repair::Action>)>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
@@ -304,6 +308,9 @@ fn main() {
     if std::env::args().any(|a| a == "--original-camera-centre") {
         widescreen::ORIGINAL_CAMERA_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    if std::env::args().any(|a| a == "--original-battle-summary") {
+        widescreen::ORIGINAL_BATTLE_SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if std::env::args().any(|a| a == "--centred-hud") {
         widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -334,7 +341,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -417,6 +424,7 @@ fn game() {
             level_up: value("--level-up").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
             panorama: value("--panorama").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
             game_over: value("--game-over").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+            victory: value("--victory").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
             repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
@@ -593,6 +601,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             quick_save::draw_toast(c);
             item_tooltip::draw(c)
         }),
+        widescreen::BATTLE_SUMMARY_START => widescreen::battle_summary_start(c),
         widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
         0x0048_1ce0 => party::refresh(c),
         0x0041_34e0 => continue_game::build_menu(c),

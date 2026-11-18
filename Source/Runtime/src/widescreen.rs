@@ -390,9 +390,9 @@ pub const CAMERA_EASE_TO_POINT: u32 = 0x0045_c160;
 pub const CAMERA_EASE_BETWEEN: u32 = 0x0045_c270;
 /// `--original-camera-centre`: the camera puts the character at x 320 of a wide frame.
 pub static ORIGINAL_CAMERA_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Inside our call of a camera ease's original with `--original-camera-centre`: `frame_extra` is
-/// 0, so its patched 140h stays 320.
-static IN_ORIGINAL_CAMERA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Inside our call of an original with an `--original-…` switch (a camera ease, the battle
+/// summary's start): `frame_extra` is 0, so its width patches keep the 640 values.
+static IN_ORIGINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The camera's x that puts a point in the middle of a frame `extra` pixels wider than 640.
 fn camera_centre(extra: u32) -> f32 {
@@ -414,13 +414,13 @@ fn camera_centre_sync() {
 /// with `--original-camera-centre`, the original runs with `frame_extra` 0 (its patched 140h is
 /// 320, as the float). False (the original as is) otherwise.
 pub fn camera_ease(c: &mut Cpu, function: u32) -> bool {
-    if !ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) || IN_ORIGINAL_CAMERA.load(Ordering::Relaxed) {
+    if !ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) || IN_ORIGINAL.load(Ordering::Relaxed) {
         return false;
     }
     let args: Vec<u32> = (1..=if function == CAMERA_EASE_TO_POINT { 2 } else { 1 }).map(|i| rd32(c.esp + 4 * i)).collect();
-    IN_ORIGINAL_CAMERA.store(true, Ordering::Relaxed);
+    IN_ORIGINAL.store(true, Ordering::Relaxed);
     let r = crate::call_guest(c, function, &args);
-    IN_ORIGINAL_CAMERA.store(false, Ordering::Relaxed);
+    IN_ORIGINAL.store(false, Ordering::Relaxed);
     c.eax = r;
     c.esp += 4; // only the return address
     true
@@ -458,6 +458,48 @@ pub fn camera_move(c: &mut Cpu, function: u32) -> bool {
     false
 }
 
+/// The battle summary (the mode 0x650460, vtable 0x508c40; after the victory mode 0x64fd68): its
+/// start `battle_summary_start` (`f_00451d70`, thiscall, plain `ret`) puts the box at x 10
+/// (`mov eax,0Ah`, a width patch now: + half the extra width, `battle_summary_x`), y 50 (+0x260,
+/// +0x264), places the scroll bar from them, and the first time (the flag 0x52479c set) moves the
+/// Close button's rectangle (0x524788: left, top, right, bottom) by the box's x and y.
+pub const BATTLE_SUMMARY_START: u32 = 0x0045_1d70;
+const SUMMARY_RECT_UNMOVED: u32 = 0x0052_479c;
+const SUMMARY_RECT: u32 = 0x0052_4788;
+/// `--original-battle-summary`: the summary box at x 10 of a wide frame (left of the middle).
+pub static ORIGINAL_BATTLE_SUMMARY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for `battle_summary_start`: the box's x now depends on the frame's width, so
+/// a rectangle moved by an earlier summary (its x and y still in the object) is moved back and
+/// the flag set again: the start then moves it by this summary's place. Then the original runs
+/// as is (false), or with `--original-battle-summary` with `frame_extra` 0 (x 10).
+pub fn battle_summary_start(c: &mut Cpu) -> bool {
+    if IN_ORIGINAL.load(Ordering::Relaxed) {
+        return false;
+    }
+    let this = c.ecx;
+    if rd32(SUMMARY_RECT_UNMOVED) == 0 {
+        let (x, y) = (rd32(this + 0x260), rd32(this + 0x264));
+        for (i, d) in [x, y, x, y].into_iter().enumerate() {
+            let at = SUMMARY_RECT + 4 * i as u32;
+            wr32(at, rd32(at).wrapping_sub(d));
+        }
+        wr32(SUMMARY_RECT_UNMOVED, 1);
+    }
+    if !ORIGINAL_BATTLE_SUMMARY.load(Ordering::Relaxed) {
+        if crate::state().log_camera {
+            eprintln!("gorky17: widescreen: battle summary at x {}", 10 + frame_extra() / 2);
+        }
+        return false;
+    }
+    IN_ORIGINAL.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, BATTLE_SUMMARY_START, &[]);
+    IN_ORIGINAL.store(false, Ordering::Relaxed);
+    c.eax = r;
+    c.esp += 4; // only the return address
+    true
+}
+
 /// `--original-mouse-bounds`: the game's fixed 640s for the mouse stay (frame_extra is 0).
 pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -466,7 +508,7 @@ pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::ato
 /// file's `width` lines: the right edge of `edge_scroll_jump`, `ground_point_act`'s bound,
 /// `cursor_text_draw`'s edge) get it added, as `edge_scroll_smooth` already reads 0x51cbc0.
 pub fn frame_extra() -> u32 {
-    if !enabled() || ORIGINAL_MOUSE_BOUNDS.load(Ordering::Relaxed) || IN_ORIGINAL_CAMERA.load(Ordering::Relaxed) {
+    if !enabled() || ORIGINAL_MOUSE_BOUNDS.load(Ordering::Relaxed) || IN_ORIGINAL.load(Ordering::Relaxed) {
         return 0;
     }
     rd32(PROJECTION_WIDTH).clamp(NARROW, width()) - NARROW
@@ -1126,6 +1168,12 @@ static WITHOUT_MMX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// runs with the MMX flag cleared, then it is set back. False (the original as is) otherwise: in
 /// 4:3 and at 768 nothing changes.
 pub fn without_mmx(c: &mut Cpu, function: u32) -> bool {
+    if crate::state().log_camera && !WITHOUT_MMX.load(Ordering::Relaxed) {
+        eprintln!(
+            "gorky17: widescreen: screen copy/fade {function:#x}: extra {} active {} locked {:#x} pitch {} args {:#x} {:#x}",
+            frame_extra(), active(), rd32(LOCKED_PIXELS), rd32(LOCKED_PITCH), rd32(c.esp + 4), rd32(c.esp + 8)
+        );
+    }
     if (NARROW + frame_extra()) % 4 == 0 || rd8(MMX) == 0 || WITHOUT_MMX.load(Ordering::Relaxed) {
         return false;
     }

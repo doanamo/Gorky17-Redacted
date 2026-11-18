@@ -179,6 +179,9 @@
 0x00450af0  target_unit_mode_update_2   guess  per-frame update of a unit-target mode (tooltip 0x20b; this+0x68 the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
 0x00451240  battle_mode_update           guess  the normal battle mode's per-frame update: gives the mouse to battle_panel_update first, then the ground
 0x00451630  ground_point_act             guess  stdcall (x, y): the screen point (only x < 640, y < 480) to a 3D pick (f_00496640) and a map point, then acts on it (f_00427780) with a sound for yes or no; its 640 is fixed (widescreen: clicks right of 640 ignored)
+0x00451d70  battle_summary_start         sure   starts the battle summary (mode 0x650460, vtable 0x508c40): box at x 10 (a width patch: centred), y 50, the heroes' rows, the scroll bar, the Close rectangle 0x524788 moved once; hooked (widescreen.rs)
+0x00451f60  battle_summary_update        guess  the battle summary's per-frame update (its rows, scroll bar, the Close button at 0x524788)
+0x00452120  battle_summary_draw          guess  draws the battle summary from its x, y (+0x260, +0x264): frame, each hero's row (portrait, name, results), Close
 0x00452520  aim_mode_update              sure   the attack aiming mode's per-frame update: right click cancels, left click attacks the tile under the mouse; hooked (aim.rs) so a click on the battle panel cancels
 0x004526a0  aim_mode_draw                sure   draws the aiming mode's panel and the crosshair at the mouse (frame 6 + hit chance / 10)
 0x00452a00  aim_mode_cancel              sure   leaves the aiming mode: back to the previous mode (and the defend animation if a defend was on)
@@ -191,6 +194,10 @@
 0x00454350  game_over_start              sure   makes the game over screen (object 0x64fdc0, vtable 0x508d10) the current mode, 90 ticks to wait, and allocates its picture buffer (0x96064 bytes, 640 x 480); also the debug key 0x67; hooked (widescreen.rs: a buffer for the widest frame)
 0x00454380  game_over_update             sure   the game over mode's update: after the wait fades the location out, copies the screen's 640 x 480 into the buffer (screen_rect_copy; widened by a width patch), then the YES/NO choice by the mouse's y (above 340: yes) and keys
 0x004546d0  game_over_draw               sure   the game over mode's draw: the copied still (screen_rect_draw at 0, 0); its texts (f_00454620, f_00454700) are centred on x 320.0 with draw_menu_text
+0x00454890  victory_start                sure   a battle won: the heroes play their victory animation (kind 0x12), the victory mode 0x64fd68 becomes current (90 and 150 ticks); --victory calls it
+0x004548f0  victory_update               guess  the victory mode's update: counts down, plays the music 'victory', then (or on a click) victory_end
+0x00454a70  victory_end                  guess  leaves the victory mode for the battle summary (battle_summary_start on 0x650460)
+0x00455340  debug_keys                   guess  the developer keys (flag 0x54c466): F7 wins the battle (victory_start), numpad 7 the game over (game_over_start)
 0x00455490  unit_select                  guess  makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action
 0x00455d90  cursor_text_draw             guess  draws the text buffer 0x651b50 beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen)
 0x004570c0  chest_take_items            sure   the chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner)
@@ -199,6 +206,7 @@
 0x0045aad0  timed_bar_draw               guess  a translucent bar at y 440 (draw_rect_quad), fading by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame
 0x0045ac10  location_mode_draw           sure   location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches
 0x0045b1b0  battle_message_glide         guess  shows a battle message (string 0x205) and glides the camera to a point (f_004c9100); from f_00498310, f_00498550
+0x0045b3c0  victory_begin                guess  victory_start on the victory mode 0x64fd68 (from the battle's end f_00498200 and a script command)
 0x0045b920  selection_brackets_draw      guess  the four corner brackets around a unit (frames 0-3 of set 0x4000305c in the trace); scene-bound, called by mode draws
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
@@ -219,7 +227,7 @@
 0x0047d6e0  draw_portrait  guess  draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed (args: rect, sprite, state); hooked (portrait.rs) so the battle panel greys heroes out of attacks
 0x0047d880  find_owner_item_stack     sure   the item object with a given item id (+0x58) owned by a given hero name (+0x354), searching the global item list 0x63bcb8; null if none
 0x00480e40  fade_row                     guess  one row of the fade: the copy's row darkened by the level, with the second picture 614400 bytes in
-0x00481220  screen_copy_alloc            sure   allocates the screen copy buffer 0x6b4c64 (0x258040 bytes, aligned to 32)
+0x00481220  screen_copy_alloc            sure   allocates the screen copy buffer 0x6b4c64 (0x258040 bytes: four 640 pictures and 64; grows with the frame, a width patch), aligned to 32
 0x00481260  screen_copy_free             sure   frees the screen copy buffer 0x6b4c64
 0x00481280  screen_copy                  guess  copies the locked screen (at most 640 x 480, rows of 1280 bytes) into the copy buffer (the squeeze transition's picture)
 0x00481360  screen_copy_for_fade         guess  copies the screen into the copy buffer and prepares the second picture 614400 bytes in (f_00480c70), for fading (change_location)
