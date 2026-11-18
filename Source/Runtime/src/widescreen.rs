@@ -426,6 +426,38 @@ pub fn camera_ease(c: &mut Cpu, function: u32) -> bool {
     true
 }
 
+/// The script camera move's constructor (`f_004c8f40`, thiscall, `ret 8`): its arguments are a
+/// screen point (x, y), and the move's goal is the camera at x - 320 (`add eax,-140h`), y - 240.
+pub const CAMERA_MOVE_TO_POINT: u32 = 0x004c_8f40;
+/// `camera_move_to` (`f_00430200`, thiscall: x, y). The scriptlet runner (`f_00478980`) jumps the
+/// camera with it to an object's middle - 320 (`lea edx,[ecx+eax-140h]`), returning to 0x478cfb.
+pub const CAMERA_MOVE_TO: u32 = 0x0043_0200;
+const SCRIPTLET_CAMERA_JUMP_RETURN: u32 = 0x0047_8cfb;
+
+/// The x (a map position) a script's camera move or jump is given, moved left by half the extra
+/// width: the game puts the camera at x - 320, so the point would be at 320 of the frame; now the
+/// camera goes to x - (320 + extra / 2) and the point is in the middle (427 at 854).
+fn script_camera_x(x: u32, extra: u32) -> u32 {
+    x.wrapping_sub(extra / 2)
+}
+
+/// Replacement hook for `f_004c8f40` and `camera_move_to` (from the scriptlet runner only): in a
+/// wide frame, moves the x argument left by half the extra width; the original then runs as is
+/// (false), its distance check included. Not with `--original-camera-centre`.
+pub fn camera_move(c: &mut Cpu, function: u32) -> bool {
+    if function == CAMERA_MOVE_TO && rd32(c.esp) != SCRIPTLET_CAMERA_JUMP_RETURN {
+        return false;
+    }
+    let extra = if ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) { 0 } else { frame_extra() };
+    let x = rd32(c.esp + 4);
+    if crate::state().log_camera {
+        let what = if function == CAMERA_MOVE_TO { "jump" } else { "move" };
+        eprintln!("camera: script {what} to {} {} (extra {extra})", x as i32, rd32(c.esp + 8) as i32);
+    }
+    wr32(c.esp + 4, script_camera_x(x, extra));
+    false
+}
+
 /// `--original-mouse-bounds`: the game's fixed 640s for the mouse stay (frame_extra is 0).
 pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1231,7 +1263,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, camera_centre, centred_box, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, camera_centre, centred_box, script_camera_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1296,6 +1328,16 @@ mod tests {
         assert_eq!(camera_centre(0), 320.0);
         assert_eq!(camera_centre(214), 427.0);
         assert_eq!(camera_centre(128), 384.0);
+    }
+
+    #[test]
+    fn a_scripts_camera_move_ends_in_the_middle_of_a_wide_frame() {
+        // The game takes 320 off the point (as -140h) for the camera's x; the point is then at
+        // its map x minus the camera's x in the frame.
+        let goal = |x: u32, extra: u32| script_camera_x(x, extra).wrapping_add(0xffff_fec0) as i32;
+        assert_eq!(371 - goal(371, 0), 320);
+        assert_eq!(371 - goal(371, 214), 427);
+        assert_eq!(goal(371, 214), -56);
     }
 
     #[test]

@@ -191,12 +191,14 @@
 0x00454350  game_over_start              sure   makes the game over screen (object 0x64fdc0, vtable 0x508d10) the current mode, 90 ticks to wait, and allocates its picture buffer (0x96064 bytes, 640 x 480); also the debug key 0x67; hooked (widescreen.rs: a buffer for the widest frame)
 0x00454380  game_over_update             sure   the game over mode's update: after the wait fades the location out, copies the screen's 640 x 480 into the buffer (screen_rect_copy; widened by a width patch), then the YES/NO choice by the mouse's y (above 340: yes) and keys
 0x004546d0  game_over_draw               sure   the game over mode's draw: the copied still (screen_rect_draw at 0, 0); its texts (f_00454620, f_00454700) are centred on x 320.0 with draw_menu_text
+0x00455490  unit_select                  guess  makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action
 0x00455d90  cursor_text_draw             guess  draws the text buffer 0x651b50 beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen)
 0x004570c0  chest_take_items            sure   the chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner)
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045a870  game_keys_update             guess  per-frame key handling: Space flips the interface panel's shown flag (0x5247d0) unless game_state_blocks_save, also keys 0x0e and 0x63
 0x0045aad0  timed_bar_draw               guess  a translucent bar at y 440 (draw_rect_quad), fading by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame
 0x0045ac10  location_mode_draw           sure   location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches
+0x0045b1b0  battle_message_glide         guess  shows a battle message (string 0x205) and glides the camera to a point (f_004c9100); from f_00498310, f_00498550
 0x0045b920  selection_brackets_draw      guess  the four corner brackets around a unit (frames 0-3 of set 0x4000305c in the trace); scene-bound, called by mode draws
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
@@ -256,3 +258,5 @@
 0x004c1f20  script_item_new            sure   script command Item_New(name, item script[, owner][, count]): makes an item object, adds it to the level; with an owner: bag and set_item_owner
 0x004c2050  script_weapon_new          sure   script command Weapon_New(name, item script[, owner][, count]): as Item_New for a weapon; used for the heroes' weapons and by save_repair.rs
 0x004c2270  script_register_command    guess  registers a script command (name, handler); the item commands are registered in one long run of calls
+0x004c8f40  camera_glide_init            guess  constructor of a camera glide (this, x, y: a map point): goal x - 320 (as -140h), y - 240, done at once if near; widescreen.rs moves x by half the extra width
+0x004c9100  camera_glide_start           guess  allocates a camera glide (0x2e8 bytes) and constructs it (camera_glide_init) for a map point (x, y)

@@ -136,3 +136,8 @@
 0x0045c313 width 0x140 x1/2 camera_ease_between_centre
 0x0045c160 replace camera_ease_to_point
 0x0045c270 replace camera_ease_between
+# The script camera move (f_004c8f40) and the scriptlet runner's camera jump (f_00478980, through
+# camera_move_to) aim at a point minus 320 (as -140h): widescreen.rs moves the point left by half
+# the extra width first.
+0x004c8f40 replace camera_move_to_point
+0x00430200 replace camera_move_to

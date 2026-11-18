@@ -1,0 +1,16 @@
+# Widescreen: the camera move a battle starts after a step (widescreen.rs, camera_move;
+# ReproBattle.sh --widescreen 854). Loads the battle repro save and walks into the first battle as
+# Battle.txt does, then makes Cole Sullivan step: a click on him enters step mode, a click on the
+# tile next to him steps there, and the game moves the camera to him (f_004c8f40). Coordinates are
+# in the 854 frame. Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1100 move 490 320   # Cole Sullivan (the brackets)
+1110 click left     # step mode
+1200 move 430 340   # the tile to his left
+1210 click left     # he steps there; the camera moves to him

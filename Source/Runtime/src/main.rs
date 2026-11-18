@@ -33,7 +33,7 @@
 //!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
 //!                      half width (sounds right of x 640 play quieter and panned)
 //!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
-//!                      frame (left of the middle)
+//!                      frame (left of the middle), also in moves the scripts start
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -581,6 +581,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         widescreen::DRAW_MENU_TEXT => widescreen::game_over_text(c),
         widescreen::SOUND_PLACE_VOLUME_PAN => widescreen::sound_centre(c),
         widescreen::CAMERA_EASE_TO_POINT | widescreen::CAMERA_EASE_BETWEEN => widescreen::camera_ease(c, function),
+        widescreen::CAMERA_MOVE_TO_POINT | widescreen::CAMERA_MOVE_TO => widescreen::camera_move(c, function),
         0x0048_1280 | 0x0048_1360 | 0x0048_15a0 | 0x0048_1810 => widescreen::without_mmx(c, function),
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),

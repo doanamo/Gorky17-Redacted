@@ -9,6 +9,7 @@
 #   (--background: no window, focus or sound, for unattended repros while the user works on)
 # Game options go to the program (main.rs). Input frames are deterministic-run frames; without
 # --deterministic the game runs in real time in its window, where you can play on.
+# INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
 # Needs the built program (BuildGame.sh: Build/gorky17) and the game in Game/.
 # The save is kept in Saves/Repro/Battle (git-ignored, like everything the game writes); every
 # run starts from a fresh copy in Build/Repro/Saves, so the kept save never changes.
@@ -46,4 +47,4 @@ fi
 rm -rf Build/Repro/Saves
 mkdir -p Build/Repro/Saves/SaveGame
 for f in $FILES; do cp "$KEPT/$f" Build/Repro/Saves/SaveGame/; done
-exec "$P" --skip-intro-videos --saves Build/Repro/Saves --input Source/Runtime/Battle.txt "$@" Game/gorky17.exe
+exec "$P" --skip-intro-videos --saves Build/Repro/Saves --input "${INPUT:-Source/Runtime/Battle.txt}" "$@" Game/gorky17.exe
