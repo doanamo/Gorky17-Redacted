@@ -223,6 +223,10 @@ pub struct State {
     pub dump_items: Vec<u32>,
     /// --level-up FRAME[,FRAME...]: the active hero gains a level at those frames (studies.rs).
     pub level_up: Vec<u32>,
+    /// --panorama FRAME[,FRAME...]: the cutscene letterbox turned on at those frames (studies.rs).
+    pub panorama: Vec<u32>,
+    /// --game-over FRAME[,FRAME...]: the game over screen started at those frames (studies.rs).
+    pub game_over: Vec<u32>,
     /// --repair-items "FRAME;ACTION;...": the items repaired at that frame (save_repair.rs).
     pub repair_items: Option<(u32, Vec<save_repair::Action>)>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
@@ -314,7 +318,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -395,6 +399,8 @@ fn game() {
             save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
             dump_items: value("--dump-items").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
             level_up: value("--level-up").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+            panorama: value("--panorama").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+            game_over: value("--game-over").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
             repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
@@ -555,6 +561,9 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         widescreen::PANEL_DRAW | widescreen::PANEL_UPDATE | widescreen::PANEL_PORTRAIT_AT_MOUSE => widescreen::interface(c, function),
         widescreen::STATS_POPUP_UPDATE | widescreen::WEAPON_SKILLS_UPDATE => widescreen::popup_update(c, function),
         widescreen::STATS_POPUP_DRAW => widescreen::level_up_draw(c),
+        widescreen::GAME_OVER_START => widescreen::game_over_start(c),
+        widescreen::DRAW_MENU_TEXT => widescreen::game_over_text(c),
+        0x0048_1280 | 0x0048_1360 | 0x0048_15a0 | 0x0048_1810 => widescreen::without_mmx(c, function),
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),
         0x0045_c6b0 => item_tooltip::show(c),

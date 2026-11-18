@@ -1162,6 +1162,12 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if s.level_up.contains(&dd.frames) {
                 crate::studies::level_up(c);
             }
+            if s.panorama.contains(&dd.frames) {
+                crate::studies::panorama();
+            }
+            if s.game_over.contains(&dd.frames) {
+                crate::studies::game_over(c);
+            }
             if let Some((first, last, folder)) = s.save_globals.as_ref().filter(|g| (g.0..=g.1).contains(&dd.frames)) {
                 let _ = (first, last);
                 crate::studies::save_globals(folder, dd.frames);

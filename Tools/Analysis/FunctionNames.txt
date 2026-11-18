@@ -15,6 +15,7 @@
 0x00401730  driver_dialog_proc           sure   the driver dialog's procedure: fills the device list box, reads the selection on OK
 0x00401c60  pump_messages                guess  handles the window messages waiting (called by game_tick, also while paused)
 0x00401f20  exit_with_message            guess  ends the game, with an error message if given ("brak trybu graficznego 640x480")
+0x004028c0  operator_delete              guess  frees a block of operator_new (cdecl, pointer); the game over mode's exits free its picture buffer with it
 0x00402950  operator_new               guess  allocates a block of the game's heap (cdecl, size); objects and strings are made with it
 0x00403c60  add_message_handler          sure   adds a function to the window procedure's handler list (0x535780, count 0x535884); each sees every message first
 0x00403e80  start_ticks                  sure   starts the game's clock: the tick rate (ticks a second; 0 = one tick per drawn frame) and an input queue of N messages
@@ -123,6 +124,8 @@
 0x004325b0  positional_sound_start       sure   starts a sound at a place: "%s.wav", volume and pan from the place (0x432a70), looping or once
 0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
 0x00432a70  sound_place_volume_pan       guess  a positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0)
+0x00434740  screen_rect_copy             guess  thiscall on the text canvas: copies a rectangle (x, y, width, height) of it into a buffer whose header keeps the size; the game over screen's still
+0x00434930  screen_rect_draw             guess  thiscall on the text canvas: draws a screen_rect_copy buffer back at x, y with its own size
 0x00436940  create_video_stream          sure   creates DirectShow's multimedia stream (CoCreateInstance) for a video
 0x00436ae0  play_video                   sure   the only video player: plays an ASF file into a DirectDraw surface until its end or a key
 0x00437640  renderer_construct           sure   the renderer's constructor (one renderer object, 0x170 bytes)
@@ -185,12 +188,15 @@
 0x00453380  facing_arrows_draw          sure   draws facingArrow.3df on the free fields around the hero being turned; adds 1.0 (0x5247a0) to the pulse phase 0x651c9c per call (facing_arrows.rs)
 0x004536e0  target_unit_mode_update_3   guess  per-frame update of a unit-target mode (tooltip 0x1f7/0x20a; this+0x6c the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
 0x00453ce0  target_unit_mode_update_4   guess  per-frame update of a unit-target mode (tooltip 0x4 or 0x12, 0x20b; this+0x6c the hero): same pattern; hooked (aim.rs)
+0x00454350  game_over_start              sure   makes the game over screen (object 0x64fdc0, vtable 0x508d10) the current mode, 90 ticks to wait, and allocates its picture buffer (0x96064 bytes, 640 x 480); also the debug key 0x67; hooked (widescreen.rs: a buffer for the widest frame)
+0x00454380  game_over_update             sure   the game over mode's update: after the wait fades the location out, copies the screen's 640 x 480 into the buffer (screen_rect_copy; widened by a width patch), then the YES/NO choice by the mouse's y (above 340: yes) and keys
+0x004546d0  game_over_draw               sure   the game over mode's draw: the copied still (screen_rect_draw at 0, 0); its texts (f_00454620, f_00454700) are centred on x 320.0 with draw_menu_text
 0x00455d90  cursor_text_draw             guess  draws the text buffer 0x651b50 beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen)
 0x004570c0  chest_take_items            sure   the chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner)
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045a870  game_keys_update             guess  per-frame key handling: Space flips the interface panel's shown flag (0x5247d0) unless game_state_blocks_save, also keys 0x0e and 0x63
 0x0045aad0  timed_bar_draw               guess  a translucent bar at y 440 (draw_rect_quad), fading by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame
-0x0045ac10  location_mode_draw           guess  location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set, black bars 640 wide at the top and bottom (0x64eafc rows: cutscene letterbox?)
+0x0045ac10  location_mode_draw           sure   location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches
 0x0045b920  selection_brackets_draw      guess  the four corner brackets around a unit (frames 0-3 of set 0x4000305c in the trace); scene-bound, called by mode draws
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)

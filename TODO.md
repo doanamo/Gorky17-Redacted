@@ -52,11 +52,11 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 - [ ] In widescreen, the enemy turn and player turn text appears offset to the left [Runtime · Medium]
 - [ ] Positional audio is not working correctly in widescreen [Runtime · Medium]
 - [ ] In widescreen, tooltips appear behind the HUD [Runtime · Medium]
-- [ ] In widescreen, the game over screen covers only the 4:3 part of the left side [Runtime · Medium]
+- [x] In widescreen, the game over screen covers only the 4:3 part of the left side [Runtime · Medium] *(2026-11-18: the screen is a darkened still the game copies from the screen, 640 × 480, into a buffer of that size (`game_over_start`, `game_over_update`). Now the copy's width is a width patch, the buffer is made for the widest frame (hook on `game_over_start`), and the texts are centred in the wide frame (hook on `draw_menu_text` while the game over is the mode). Seen in saved frames with `--game-over` (854 software and Metal, 640 as before; "NO" goes to the main menu, `WideGameOver.txt`), not yet on screen or after a real defeat. The user then saw the last column not red: the fade's MMX rows do 4 pixels a step and missed the last 2 of 854; now the screen copies and the fade run without MMX when the width isn't a multiple of 4 (`without_mmx`), which also fixes the same 2 columns in the fades between locations; seen in saved frames (software and Metal: only the texts aren't red))*
 - [ ] When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Runtime · Medium]
 - [x] In widescreen, the weapon skills and character stats popups (the panel's lower right buttons) slide in from the 4:3 edges, not the screen's [Runtime · Medium] *(2026-11-18: the panel drew them into its scaled picture, clipped to its 640 columns (and scaled, their tops off the frame). Now drawn apart, unscaled, at the frame's left (weapon skills) and right (stats) edges, their mouse moved with them (`widescreen.rs` `draw_popups`, `popup_update`); seen in saved frames (`WideScaledStats.txt`, `WideScaledSkills.txt`: the scroll arrow works), not yet on screen. The item list stays in the scaled panel)*
 - [x] In widescreen, the level-up screen shows past the 4:3 edge before it should, then slides to the 4:3 middle [Runtime · Medium] *(2026-11-18: it is the stats popup as the current mode (`hero_add_experience` opens it at 250,40), drawn straight into the wide frame from x 700. Now its x is moved while it draws, so it starts past the frame's right edge and ends centred, and the mouse is moved back while it updates (`widescreen.rs` `level_up_draw`, `level_up_update`); seen in saved frames with `--level-up` (`WideLevelUp.txt`: + and Accept work), not yet on screen)*
-- [ ] In widescreen, black bars 640 wide? `location_mode_draw` (`f_0045ac10`) draws two black bars 640 wide at the top and bottom while 0x64eb14 is set (cutscenes?): in a wide frame they would stop at x 640. Found in the code (2026-11-18), not yet seen [Runtime · Medium]
+- [x] In widescreen, the cutscene letterbox bars (PANORAMA_ON) stop at x 640 [Runtime · Medium] *(2026-11-18: `location_mode_draw` (`f_0045ac10`) draws them 640 wide; now two recompiler width patches (hooks.txt), so they span the frame, 640 in 4:3; the scaled panel's window layer leaves out the rows under the bottom bar, which the original draws over the panel. Seen in saved frames with `--panorama` (854 software and the Metal window picture, and 640), not yet in a real cutscene or on screen)*
 - [x] The arrows shown while turning a hero pulse too fast: their speed depends on the frame rate [Runtime · Medium] *(2026-11-17: the game adds 1 radian to their pulse on every drawn frame (`facing_arrows_draw` `f_00453380`), so at 60 frames a second twice as fast as at 30; now one step per tick (30 a second), blended between ticks (`facing_arrows.rs`, `--frame-arrows` for the original). Not yet seen on screen)*
 
 ### In the original game
@@ -126,6 +126,8 @@ _(none yet)_
 - [ ] Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
 - [ ] gfx: run character and object textures through MetalFX [Medium]
 - [ ] Use a high-resolution soundtrack when it is downloaded from GOG [Medium]
+- [ ] Make the main menu prettier in widescreen, e.g. with a fade on the left and right sides [Medium]
+- [ ] Double the shadow resolution [Medium]
 
 ## Bindings
 

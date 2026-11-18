@@ -94,6 +94,24 @@ pub fn parse_frames(text: &str) -> Vec<u32> {
 /// and, for items, the name (`get_string` `f_0045ba60` of the item id, as the tooltip shows it)
 /// and the position `item_draw` (`f_004adb20`) draws it at (x, y, z through the pointers at
 /// +0x330/+0x334/+0x338). Then the party: each hero's name and position (+0x2456c..). Prints `gorky17: items frame N:` lines and goes on.
+/// `--game-over FRAME`: the game over screen started as the game's debug key does (0x45537f:
+/// `game_over_start`, `f_00454350`, on the mode object 0x64fdc0), to see it in repros.
+pub fn game_over(c: &mut crate::cpu::Cpu) {
+    let saved = (c.eax, c.ecx, c.edx);
+    c.ecx = 0x0064_fdc0;
+    crate::call_guest(c, 0x0045_4350, &[]);
+    (c.eax, c.ecx, c.edx) = saved;
+    eprintln!("gorky17: game over: started");
+}
+
+/// `--panorama FRAME`: the cutscene letterbox (the scriptlet command PANORAMA_ON) turned on, to
+/// see its bars in repros: the flag 0x64eb14 set; the bars' height (0x64eafc, the setting
+/// gui_panorama_height, read at start by `f_0045a130`) left as it is.
+pub fn panorama() {
+    crate::cpu::wr32(0x0064_eb14, 1);
+    eprintln!("gorky17: panorama: on, bars {} rows", crate::cpu::rd32(0x0064_eafc));
+}
+
 /// `--level-up FRAME`: the active hero (0x651cb0) gains a level the game's own way, to see the
 /// level-up screen in repros: just enough pending experience (+0x245d4) for the next level (the
 /// experience a level needs: `hero_level_experience`, `f_0048f9c0`, of the level at [+0x248cc];

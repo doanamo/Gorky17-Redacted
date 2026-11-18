@@ -729,7 +729,10 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
     // The window draws the panel again from its own pixels, scaled once to the screen's
     // (`display::Layer`): sharp there, where the frame's copy would be scaled twice.
     let mut pixels = vec![0u32; (pw * HEIGHT) as usize];
-    for y in top..HEIGHT {
+    // The cutscene letterbox's bottom bar (`location_mode_draw`, after the panel) covers the panel
+    // in the frame: its rows are left out of the layer, which the window draws over the frame.
+    let bar_rows = panorama_bar_rows(w, pw);
+    for y in top..HEIGHT - bar_rows {
         for x in 0..pw {
             let p = crate::cpu::rd16(room + y * pitch + 2 * x);
             if p != KEY {
@@ -739,6 +742,115 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
     }
     crate::display::set_layer(crate::display::Layer { pixels, width: pw as usize, frame_width: w as usize });
     r
+}
+
+/// The game over screen: a mode (0x64fdc0, vtable 0x508d10). `game_over_start` (`f_00454350`)
+/// makes it the current mode and allocates a picture buffer (+0x10) of 0x96064 bytes: a 640 × 480
+/// copy of the screen (2 bytes a pixel) and a header. After 90 ticks its update
+/// (`game_over_update`, `f_00454380`) fades the location out and copies the locked screen's
+/// 640 × 480 into it (`screen_rect_copy`, `f_00434740`, which keeps the size in the header); its
+/// draw (`game_over_draw`, `f_004546d0`) puts the copy back at 0, 0 every frame (`screen_rect_draw`,
+/// `f_00434930`), and its texts (`f_00454620`, `f_00454700`) are centred on x 320.0
+/// (`draw_menu_text`). In a wide frame the copy took only the left 640 columns. Here the copy's
+/// width is a width patch (hooks.txt: 640 + the frame's extra), the buffer is made big enough for
+/// the widest frame (the surfaces' width: the frame can widen during the wait, full screen), and
+/// the texts move right by half the extra width. The choices are picked by y alone.
+pub const GAME_OVER_START: u32 = 0x0045_4350;
+pub const DRAW_MENU_TEXT: u32 = 0x0047_b160;
+const GAME_OVER: u32 = 0x0064_fdc0;
+const OPERATOR_NEW: u32 = 0x0040_2950;
+const OPERATOR_DELETE: u32 = 0x0040_28c0;
+/// Inside our call of `game_over_start`'s original.
+static IN_GAME_OVER_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for `game_over_start` (thiscall, plain `ret`): the original, then, with wide
+/// surfaces, its picture buffer replaced by one for `width()` × 480 (the game's own allocator;
+/// the old block freed with its `operator delete`, as the mode's exits free the buffer).
+pub fn game_over_start(c: &mut Cpu) -> bool {
+    if width() <= NARROW || IN_GAME_OVER_START.load(Ordering::Relaxed) || c.ecx != GAME_OVER {
+        return false;
+    }
+    IN_GAME_OVER_START.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, GAME_OVER_START, &[]);
+    IN_GAME_OVER_START.store(false, Ordering::Relaxed);
+    let old = rd32(GAME_OVER + 0x10);
+    let bytes = 0x96064 + (width() - NARROW) * HEIGHT * 2;
+    let saved = (c.eax, c.ecx, c.edx);
+    let block = crate::call_guest(c, OPERATOR_NEW, &[bytes]);
+    if block != 0 {
+        crate::call_guest(c, OPERATOR_DELETE, &[old]);
+        wr32(GAME_OVER + 0x10, block);
+    }
+    (c.eax, c.ecx, c.edx) = saved;
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: game over buffer {bytes} bytes at {block:#x}");
+    }
+    c.eax = r;
+    c.esp += 4;
+    true
+}
+
+/// Replacement hook for `draw_menu_text` (thiscall; x, y floats first): while the game over is
+/// the mode in a wide location frame, its x moves right by half the extra width (the texts are
+/// centred on 320.0), then the original runs. Always false.
+pub fn game_over_text(c: &mut Cpu) -> bool {
+    let w = active();
+    if rd32(MODE) == GAME_OVER && w > NARROW && rd32(SCREEN) == 1 {
+        let x = f32::from_bits(rd32(c.esp + 4));
+        wr32(c.esp + 4, (x + (w - NARROW) as f32 / 2.0).to_bits());
+    }
+    false
+}
+
+/// Whether the game may use MMX (a byte set at start from the CPU's features). The screen copies
+/// (`screen_copy` `f_00481280`, `screen_copy_for_fade` `f_00481360`, `screen_copy_for_fade_2`
+/// `f_004815a0`) and the fade (`fade_draw` `f_00481810`, its rows through the copied MMX code at
+/// 0x6b4b20, from 0x480f90: `width >> 2` steps of 4 pixels) have an MMX path and a plain one
+/// (`fade_row` `f_00480e40`: `width >> 1` steps of 2 pixels). A width not a multiple of 4 (854)
+/// left the last 2 pixels of each row to the MMX path undone (the game over screen's last 2
+/// columns not red, the fades' not darkened); the plain path does them all.
+const MMX: u32 = 0x0065_9114;
+/// Inside our call of one of those functions.
+static WITHOUT_MMX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for the screen copies and the fade (cdecl, plain `ret`): when the width they
+/// work with (640 + the frame's extra, as their width patches) isn't a multiple of 4, the original
+/// runs with the MMX flag cleared, then it is set back. False (the original as is) otherwise: in
+/// 4:3 and at 768 nothing changes.
+pub fn without_mmx(c: &mut Cpu, function: u32) -> bool {
+    if (NARROW + frame_extra()) % 4 == 0 || rd8(MMX) == 0 || WITHOUT_MMX.load(Ordering::Relaxed) {
+        return false;
+    }
+    // Stack arguments passed through as they are (the callee doesn't pop them).
+    let args = [rd32(c.esp + 4), rd32(c.esp + 8), rd32(c.esp + 12), rd32(c.esp + 16)];
+    let mmx = rd8(MMX);
+    wr8(MMX, 0);
+    WITHOUT_MMX.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, function, &args);
+    WITHOUT_MMX.store(false, Ordering::Relaxed);
+    wr8(MMX, mmx);
+    c.eax = r;
+    c.esp += 4;
+    true
+}
+
+/// The cutscene letterbox (PANORAMA_ON): its flag and its bars' height (the bottom bar covers
+/// frame rows 479 − height to 479; `location_mode_draw` draws both bars last).
+const PANORAMA: u32 = 0x0064_eb14;
+const PANORAMA_HEIGHT: u32 = 0x0064_eafc;
+
+/// How many of the scaled panel picture's bottom rows (`pw` wide, scaled onto a frame `w` wide,
+/// bottom edges together) lie wholly under the letterbox's bottom bar: 0 when it is off.
+fn panorama_bar_rows(w: u32, pw: u32) -> u32 {
+    if rd32(PANORAMA) == 0 {
+        return 0;
+    }
+    bar_rows(rd32(PANORAMA_HEIGHT), w, pw)
+}
+
+/// The picture rows (scale w / pw) wholly inside the bottom `height + 1` frame rows.
+fn bar_rows(height: u32, w: u32, pw: u32) -> u32 {
+    (((height.min(HEIGHT - 1) + 1) * pw) / w).min(HEIGHT)
 }
 
 /// Scales the scratch picture's drawn pixels (rows `top`..480, columns 0..640) onto the frame
@@ -954,7 +1066,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, cover, fit_scale, level_up_shift, near, to_panel};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1012,5 +1124,15 @@ mod tests {
         // At the start (700) all of it: 914, past the frame's right edge as 700 is past 640.
         assert_eq!(level_up_shift(700.0, 700.0, 250.0, 214.0), 214.0);
         assert_eq!(level_up_shift(475.0, 700.0, 250.0, 214.0), 160.5);
+    }
+
+    #[test]
+    fn the_letterbox_hides_only_panel_rows_wholly_under_its_bar() {
+        // 42-row bars (the game's setting) at 854, the panel picture 718 wide: frame rows 437-479.
+        assert_eq!(bar_rows(42, 854, 718), 36);
+        // Picture row 444 (480 - 36) starts at frame row 480 - 36 x 854/718 = 437.2: under the bar.
+        assert!(480.0 - 36.0 * 854.0 / 718.0 >= 437.0);
+        // Row 443 starts above it: kept.
+        assert!(480.0 - 37.0 * 854.0 / 718.0 < 437.0);
     }
 }

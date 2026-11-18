@@ -52,6 +52,19 @@
 0x0045c573 width 0x26c edge_scroll_jump_right_edge
 0x0045165a width 0x280 ground_point_act_right_bound
 0x00455dbd width 0x27e cursor_text_draw_right_edge
+# Widescreen: the cutscene letterbox bars (PANORAMA_ON) as wide as the frame (location_mode_draw).
+0x0045ac39 width 0x280 panorama_top_bar_width
+0x0045ac5b width 0x280 panorama_bottom_bar_width
+# Widescreen: the game over screen as wide as the frame (widescreen.rs, game_over_start).
+0x004543e4 width 0x280 game_over_copy_width
+0x00454350 replace game_over_start
+0x0047b160 replace draw_menu_text
+# Widescreen: the screen copies and the fade without MMX when the width isn't a multiple of 4
+# (widescreen.rs, without_mmx: their MMX rows do 4 pixels a step and missed the last 2 at 854).
+0x00481280 replace screen_copy
+0x00481360 replace screen_copy_for_fade
+0x004815a0 replace screen_copy_for_fade_2
+0x00481810 replace fade_draw
 0x00455dc5 width 0x27e cursor_text_draw_right_edge_set
 # Widescreen: the fades between locations copy and darken the whole wide frame (widescreen.rs):
 # the screen copies (f_00481280, f_00481360, f_004815a0) and the fade (f_00481810, its rows
