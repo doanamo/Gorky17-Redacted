@@ -32,6 +32,8 @@
 //!                      stays under the loading screen, its right part beside the spinner
 //!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
 //!                      half width (sounds right of x 640 play quieter and panned)
+//!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
+//!                      frame (left of the middle)
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -297,6 +299,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-sound-centre") {
         widescreen::ORIGINAL_SOUND_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-camera-centre") {
+        widescreen::ORIGINAL_CAMERA_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--centred-hud") {
         widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -575,6 +580,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         widescreen::GAME_OVER_START => widescreen::game_over_start(c),
         widescreen::DRAW_MENU_TEXT => widescreen::game_over_text(c),
         widescreen::SOUND_PLACE_VOLUME_PAN => widescreen::sound_centre(c),
+        widescreen::CAMERA_EASE_TO_POINT | widescreen::CAMERA_EASE_BETWEEN => widescreen::camera_ease(c, function),
         0x0048_1280 | 0x0048_1360 | 0x0048_15a0 | 0x0048_1810 => widescreen::without_mmx(c, function),
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),

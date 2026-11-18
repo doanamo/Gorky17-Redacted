@@ -239,6 +239,7 @@ pub fn before_draw() {
     let w = if rd32(SCREEN) == 1 { location_width() } else { NARROW };
     ACTIVE.store(w, Ordering::Relaxed);
     wr32(PROJECTION_WIDTH, w);
+    camera_centre_sync();
     // The renderer object's width (+8, the display mode's 640): the render APIs' view set-ups
     // (four copies: `f_0040a4c0`, `f_0040b300`, `f_0040d610`, `f_0040e0b0`, run while drawing)
     // work the 3D picture's centre and scale out from it, and a clip (`f_0040be60`) and a row
@@ -382,6 +383,49 @@ pub fn after_draw() {
     }
 }
 
+/// The float the camera's follow code subtracts from a point to put it in the screen's middle
+/// (320.0; read only by the five places below).
+const CAMERA_CENTRE_X: u32 = 0x0050_8e34;
+pub const CAMERA_EASE_TO_POINT: u32 = 0x0045_c160;
+pub const CAMERA_EASE_BETWEEN: u32 = 0x0045_c270;
+/// `--original-camera-centre`: the camera puts the character at x 320 of a wide frame.
+pub static ORIGINAL_CAMERA_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Inside our call of a camera ease's original with `--original-camera-centre`: `frame_extra` is
+/// 0, so its patched 140h stays 320.
+static IN_ORIGINAL_CAMERA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The camera's x that puts a point in the middle of a frame `extra` pixels wider than 640.
+fn camera_centre(extra: u32) -> f32 {
+    320.0 + (extra / 2) as f32
+}
+
+/// Every frame (`before_draw`): the camera's follow code puts the character (or a point) at
+/// x 320.0 of the screen: the camera follows the walking party, `f_0045bfc0` (per tick, a sixth of
+/// the way), centres on a unit (`f_0045ba90`) or the party (`f_0045bb50`), eases to a point
+/// (`f_0045c160`) or between two (`f_0045c270`). In a wide frame the middle is half its width
+/// in: 0x508e34 gets that (the last two also take the centre as the camera + 140h: the width
+/// patches `camera_ease_centre`, `camera_ease_between_centre`, the same half width).
+fn camera_centre_sync() {
+    let extra = if ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) { 0 } else { frame_extra() };
+    wr32(CAMERA_CENTRE_X, camera_centre(extra).to_bits());
+}
+
+/// Replacement hooks for `f_0045c160` and `f_0045c270` (cdecl, plain `ret`; 2 and 1 arguments):
+/// with `--original-camera-centre`, the original runs with `frame_extra` 0 (its patched 140h is
+/// 320, as the float). False (the original as is) otherwise.
+pub fn camera_ease(c: &mut Cpu, function: u32) -> bool {
+    if !ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) || IN_ORIGINAL_CAMERA.load(Ordering::Relaxed) {
+        return false;
+    }
+    let args: Vec<u32> = (1..=if function == CAMERA_EASE_TO_POINT { 2 } else { 1 }).map(|i| rd32(c.esp + 4 * i)).collect();
+    IN_ORIGINAL_CAMERA.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, function, &args);
+    IN_ORIGINAL_CAMERA.store(false, Ordering::Relaxed);
+    c.eax = r;
+    c.esp += 4; // only the return address
+    true
+}
+
 /// `--original-mouse-bounds`: the game's fixed 640s for the mouse stay (frame_extra is 0).
 pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -390,7 +434,7 @@ pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::ato
 /// file's `width` lines: the right edge of `edge_scroll_jump`, `ground_point_act`'s bound,
 /// `cursor_text_draw`'s edge) get it added, as `edge_scroll_smooth` already reads 0x51cbc0.
 pub fn frame_extra() -> u32 {
-    if !enabled() || ORIGINAL_MOUSE_BOUNDS.load(Ordering::Relaxed) {
+    if !enabled() || ORIGINAL_MOUSE_BOUNDS.load(Ordering::Relaxed) || IN_ORIGINAL_CAMERA.load(Ordering::Relaxed) {
         return 0;
     }
     rd32(PROJECTION_WIDTH).clamp(NARROW, width()) - NARROW
@@ -1187,7 +1231,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, centred_box, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, camera_centre, centred_box, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1245,6 +1289,13 @@ mod tests {
         // At the start (700) all of it: 914, past the frame's right edge as 700 is past 640.
         assert_eq!(level_up_shift(700.0, 700.0, 250.0, 214.0), 214.0);
         assert_eq!(level_up_shift(475.0, 700.0, 250.0, 214.0), 160.5);
+    }
+
+    #[test]
+    fn the_camera_puts_the_character_in_the_middle_of_a_wide_frame() {
+        assert_eq!(camera_centre(0), 320.0);
+        assert_eq!(camera_centre(214), 427.0);
+        assert_eq!(camera_centre(128), 384.0);
     }
 
     #[test]

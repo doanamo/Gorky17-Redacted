@@ -129,3 +129,10 @@
 0x0041f3c2 width 0x240 x1/2 squeeze_right_far
 0x0041f3d0 width 0x180 x1/2 squeeze_right_mid
 0x0041f3dc width 0x150 x1/2 squeeze_right_near
+# The camera's moves toward a point (f_0045c160, f_0045c270) take the screen's centre as the
+# camera + 140h (320) before easing toward the point minus 320.0 (0x508e34, which widescreen.rs
+# sets to the wide frame's centre): both centres move with the frame.
+0x0045c16e width 0x140 x1/2 camera_ease_centre
+0x0045c313 width 0x140 x1/2 camera_ease_between_centre
+0x0045c160 replace camera_ease_to_point
+0x0045c270 replace camera_ease_between

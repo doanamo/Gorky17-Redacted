@@ -1,0 +1,12 @@
+# Input for ReproWidescreen.sh: the party walks left, away from the map's right edge, so the camera
+# follows it freely (widescreen.rs, camera_centre_sync: the character should end in the frame's
+# middle, x 427 at 854). Loads the newest save (as Continue.txt), then three clicks on the metal
+# floor, each further left (the left of the frame is a pit).
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 470 320    # the floor, left of the party
+650 click left
+1000 move 380 350
+1050 click left
+1400 move 330 380
+1450 click left
