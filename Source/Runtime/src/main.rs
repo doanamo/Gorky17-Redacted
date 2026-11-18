@@ -21,7 +21,9 @@
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
-//!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it)
+//!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it);
+//!                      without it the game starts as the last run ended (Saves/Registry.reg)
+//!   --windowed         start in a window even if the last run ended in full screen
 //!   --no-widescreen    full screen shows 640×480 with black bars, as the original
 //!   --widescreen <w>   the screen's width in game pixels (640-960, widescreen.rs), in a
 //!                      window too (tests); without it full screen takes the display's shape
@@ -297,6 +299,9 @@ fn main() {
     // The main thread belongs to the window system; the game gets its own (window.rs).
     if std::env::args().any(|a| a == "--fullscreen") {
         window::START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--windowed") {
+        window::START_WINDOWED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--background") {
         window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);

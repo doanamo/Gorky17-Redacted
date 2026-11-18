@@ -15,7 +15,9 @@
 //! The window can be resized, locked to 4:3 (`set_aspect`), so the picture fills it without bars;
 //! the windowed width and position are remembered in `Saves/Registry.reg` (`remember_geometry`); in full screen the lock is lifted and the picture keeps its 640×480 pixels and 4:3 shape inside it
 //! (display.rs, `fit`). **Full screen:** the window's green button, Ctrl+Cmd+F (the Mac's usual
-//! keys, handled here and not passed to the game), or `--fullscreen` at start.
+//! keys, handled here and not passed to the game), or `--fullscreen` at start. Whether the window
+//! was in full screen is remembered too (`remember_fullscreen`, our `fullscreen` setting), so the
+//! next start opens the same way; `--windowed` starts in a window anyway.
 //!
 //! **The cursor** (cursor.rs): normally the Mac's own, with the game's picture, scaled like the
 //! picture (`set_cursor`); the game's requests to show or hide the system cursor are then
@@ -129,6 +131,8 @@ pub fn widest_display() -> u32 {
 
 /// `--fullscreen`: start in full screen (set before the window opens).
 pub static START_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+/// `--windowed`: start in a window even if the last run ended in full screen.
+pub static START_WINDOWED: AtomicBool = AtomicBool::new(false);
 /// `--background`: never focus or show the window (set before the event loop starts).
 pub static BACKGROUND: AtomicBool = AtomicBool::new(false);
 
@@ -140,6 +144,11 @@ pub fn background() -> bool {
 /// The remembered window width in points (registry.rs, our `width` setting), if it is sensible.
 fn saved_width() -> Option<u32> {
     crate::registry::port_setting("width").filter(|w| (320..=10000).contains(w))
+}
+
+/// Whether the last run was in full screen when it ended (our `fullscreen` setting: 1 or 0).
+fn saved_fullscreen() -> bool {
+    crate::registry::port_setting("fullscreen") == Some(1)
 }
 
 /// The remembered window position in points (our `x` and `y` settings, whole numbers that may be
@@ -204,7 +213,7 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
             std::process::exit(0);
         })
         .expect("cannot start the game thread");
-    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None, saved_width: None, saved_position: None };
+    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None, saved_width: None, saved_position: None, saved_fullscreen: None };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("gorky17: the window's event loop failed: {e}");
     }
@@ -225,6 +234,8 @@ struct App {
     saved_width: Option<u32>,
     /// The same for the window's top-left corner.
     saved_position: Option<(i32, i32)>,
+    /// The full-screen state last written to the registry.
+    saved_fullscreen: Option<bool>,
 }
 
 impl App {
@@ -321,6 +332,21 @@ impl App {
         (self.saved_width, self.saved_position) = (Some(width), position);
     }
 
+    /// Writes whether the window is in full screen (our `fullscreen` setting) when that changed,
+    /// so the next start opens the same way. Only while the window is shown (it opens in a window
+    /// and goes full screen just after), and not in background runs.
+    fn remember_fullscreen(&mut self) {
+        let Some(w) = &self.window else { return };
+        if background() || !w.is_visible().unwrap_or(false) {
+            return;
+        }
+        let full = w.fullscreen().is_some();
+        if self.saved_fullscreen != Some(full) {
+            crate::registry::set_port_settings(&[("fullscreen", full as u32)]);
+            self.saved_fullscreen = Some(full);
+        }
+    }
+
     fn toggle_fullscreen(&self) {
         if let Some(w) = &self.window {
             // Entering: lift the lock first (AppKit would fit the full-screen window to it);
@@ -394,7 +420,10 @@ impl ApplicationHandler<Request> for App {
                     if let Some(d) = self.display.as_mut() {
                         d.start_refreshes(w);
                     }
-                    if START_FULLSCREEN.swap(false, Ordering::Relaxed) {
+                    // Full screen if asked (--fullscreen) or if the last run ended in it.
+                    let remembered = !START_WINDOWED.load(Ordering::Relaxed) && saved_fullscreen();
+                    self.saved_fullscreen = Some(remembered);
+                    if START_FULLSCREEN.swap(false, Ordering::Relaxed) || remembered {
                         self.set_aspect(true);
                         w.set_fullscreen(Some(Fullscreen::Borderless(None)));
                     }
@@ -438,6 +467,7 @@ impl ApplicationHandler<Request> for App {
                 }
                 self.update_aspect();
                 self.remember_geometry();
+                self.remember_fullscreen();
                 self.make_cursor();
                 self.publish_bounds();
             }
