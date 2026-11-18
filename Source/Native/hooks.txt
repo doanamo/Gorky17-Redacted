@@ -59,6 +59,7 @@
 0x004543e4 width 0x280 game_over_copy_width
 0x00454350 replace game_over_start
 0x0047b160 replace draw_menu_text
+0x00432a70 replace sound_place_volume_pan
 # Widescreen: the screen copies and the fade without MMX when the width isn't a multiple of 4
 # (widescreen.rs, without_mmx: their MMX rows do 4 pixels a step and missed the last 2 at 854).
 0x00481280 replace screen_copy

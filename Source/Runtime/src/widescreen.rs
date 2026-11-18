@@ -845,6 +845,72 @@ pub fn game_over_start(c: &mut Cpu) -> bool {
     true
 }
 
+pub const SOUND_PLACE_VOLUME_PAN: u32 = 0x0043_2a70;
+/// The double `sound_place_volume_pan` adds to the camera's x for the screen's centre (320.0;
+/// read by that function only).
+const SOUND_CENTRE_X: u32 = 0x0050_8a30;
+/// Sound settings it reads (floats, read there only): the distance from the centre heard at full
+/// volume (320) and the pan's dead zone around the centre (320): half the 640 screen, so a sound
+/// on screen plays at full volume and unpanned. (Its others: the volume's fall per pixel past the
+/// first, 0.004, and the pan's rise per pixel past the second, 0.0008.)
+const SOUND_NEAR: u32 = 0x0063_bd0c;
+const SOUND_DEAD_ZONE: u32 = 0x0063_bcdc;
+/// `--original-sound-centre`: sounds keep the 640 screen's centre and half width.
+pub static ORIGINAL_SOUND_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Inside our call of `sound_place_volume_pan`'s original.
+static IN_SOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The sound centre's x and the near distance and dead zone for a frame `extra` pixels wider than
+/// 640, from the settings' values: all move out by half the extra width.
+fn sound_widths(extra: u32, near: f32, dead: f32) -> (f64, f32, f32) {
+    let half = (extra / 2) as f32;
+    (320.0 + half as f64, near + half, dead + half)
+}
+
+/// Replacement hook for `sound_place_volume_pan` (`f_00432a70`; cdecl: the place, volume out, pan
+/// out; plain `ret`): a positional sound's volume and pan come from its distance to the screen's
+/// centre, the camera's x + 320.0, with full volume and no pan within half the screen's width.
+/// In a wide frame (the last one's width, `frame_extra`: sounds are updated between frames) the
+/// centre, the near distance and the dead zone move out by half the extra width while the
+/// original runs, so what is on screen still sounds as in 4:3. False (the original as is) at 640.
+pub fn sound_centre(c: &mut Cpu) -> bool {
+    let extra = frame_extra();
+    if IN_SOUND.load(Ordering::Relaxed) || extra == 0 || ORIGINAL_SOUND_CENTRE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let args = [rd32(c.esp + 4), rd32(c.esp + 8), rd32(c.esp + 12)];
+    let (near, dead) = (rd32(SOUND_NEAR), rd32(SOUND_DEAD_ZONE));
+    let log = crate::state().log_camera;
+    // With the camera log: what the original gives (the function only writes the two outputs).
+    let original = if log {
+        IN_SOUND.store(true, Ordering::Relaxed);
+        crate::call_guest(c, SOUND_PLACE_VOLUME_PAN, &args);
+        IN_SOUND.store(false, Ordering::Relaxed);
+        Some((f32::from_bits(rd32(args[1])), f32::from_bits(rd32(args[2]))))
+    } else {
+        None
+    };
+    let (centre, wide_near, wide_dead) = sound_widths(extra, f32::from_bits(near), f32::from_bits(dead));
+    crate::cpu::write_bytes(SOUND_CENTRE_X, &centre.to_le_bytes());
+    wr32(SOUND_NEAR, wide_near.to_bits());
+    wr32(SOUND_DEAD_ZONE, wide_dead.to_bits());
+    IN_SOUND.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, SOUND_PLACE_VOLUME_PAN, &args);
+    IN_SOUND.store(false, Ordering::Relaxed);
+    crate::cpu::write_bytes(SOUND_CENTRE_X, &320.0f64.to_le_bytes());
+    wr32(SOUND_NEAR, near);
+    wr32(SOUND_DEAD_ZONE, dead);
+    if let Some((volume, pan)) = original {
+        eprintln!(
+            "gorky17: widescreen: sound at {:.0},{:.0}: volume {:.3} pan {:.3} (original: {volume:.3} {pan:.3}; centre x {centre}, near {wide_near}, dead zone {wide_dead})",
+            f32::from_bits(rd32(args[0])), f32::from_bits(rd32(args[0] + 4)), f32::from_bits(rd32(args[1])), f32::from_bits(rd32(args[2]))
+        );
+    }
+    c.eax = r;
+    c.esp += 4; // only the return address
+    true
+}
+
 /// Replacement hook for `draw_menu_text` (thiscall; x, y floats first): while the game over is
 /// the mode in a wide location frame, its x moves right by half the extra width (the texts are
 /// centred on 320.0), then the original runs. Always false.
@@ -1121,7 +1187,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, centred_box, cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, centred_box, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1179,6 +1245,15 @@ mod tests {
         // At the start (700) all of it: 914, past the frame's right edge as 700 is past 640.
         assert_eq!(level_up_shift(700.0, 700.0, 250.0, 214.0), 214.0);
         assert_eq!(level_up_shift(475.0, 700.0, 250.0, 214.0), 160.5);
+    }
+
+    #[test]
+    fn sounds_on_a_wide_screen_are_heard_as_on_screen() {
+        // 640: the original's centre and half width.
+        assert_eq!(sound_widths(0, 320.0, 320.0), (320.0, 320.0, 320.0));
+        // 854: the centre and both half widths 107 further out.
+        assert_eq!(sound_widths(214, 320.0, 320.0), (427.0, 427.0, 427.0));
+        assert_eq!(sound_widths(128, 320.0, 300.0), (384.0, 384.0, 364.0));
     }
 
     #[test]

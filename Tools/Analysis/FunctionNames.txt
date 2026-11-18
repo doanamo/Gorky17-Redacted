@@ -123,7 +123,7 @@
 0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
 0x004325b0  positional_sound_start       sure   starts a sound at a place: "%s.wav", volume and pan from the place (0x432a70), looping or once
 0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
-0x00432a70  sound_place_volume_pan       guess  a positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0)
+0x00432a70  sound_place_volume_pan       sure   a positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0); full volume within 320 px, no pan within 320 px across
 0x00434740  screen_rect_copy             guess  thiscall on the text canvas: copies a rectangle (x, y, width, height) of it into a buffer whose header keeps the size; the game over screen's still
 0x00434930  screen_rect_draw             guess  thiscall on the text canvas: draws a screen_rect_copy buffer back at x, y with its own size
 0x00436940  create_video_stream          sure   creates DirectShow's multimedia stream (CoCreateInstance) for a video
