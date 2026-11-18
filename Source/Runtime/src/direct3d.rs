@@ -829,6 +829,14 @@ impl Renderer {
         let marked = &mut t.marked;
         let (painted_colors, drawn) = (&mut t.painted, &mut t.drawn);
         let mut bounds = [cols(), H, 0, 0];
+        // Right of the frame's width (a 640 screen such as the menu over a wide location), the
+        // game's pixels are not part of the picture: neither painted (their bookkeeping stays, so
+        // a wider frame later paints them as before) nor read by the filter beside the frame's
+        // last column, which gets black there instead. The menu's flare writes up to column 643
+        // (clipped to the surface, not the screen), and the location stays in those columns:
+        // both showed as a thin light line at the menu's right edge. `--original-picture-edges`
+        // keeps them.
+        let active = if crate::state().original_picture_edges { cols() } else { (crate::widescreen::active() as usize).min(cols()) };
         let values: Vec<u32> = pixels
             .iter()
             .zip(&changed)
@@ -837,6 +845,12 @@ impl Renderer {
             .zip(painted_colors.iter_mut().zip(drawn.iter_mut()))
             .enumerate()
             .map(|(i, ((((&p, &c), &painted), marked), (painted_color, drawn)))| {
+                if i % cols() >= active {
+                    if c != 0 {
+                        *marked = false;
+                    }
+                    return 0;
+                }
                 let p = if c != 0 {
                     *marked = false;
                     p
@@ -1113,6 +1127,9 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
+        if crate::state().log_slivers {
+            log_sliver(kind, vertices, indices, states, texture.is_some());
+        }
         let state = |s: u32, default: u32| states.get(&s).copied().unwrap_or(default);
         let (primitive, indices) = match primitive(kind, vertices.len(), indices) {
             Some(p) => p,
@@ -1149,6 +1166,20 @@ impl Renderer {
         struct Shading(u32, u32, u32, u32);
         let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture.as_ref().is_some_and(|t| t.1) as u32);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
+        // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
+        let mut indices = indices;
+        let expanded: Vec<Vertex>;
+        let vertices: &[Vertex] = match primitive == MTLPrimitiveType::Triangle && !crate::state().original_picture_edges {
+            true => match snap_triangles(vertices, indices.as_deref(), crate::widescreen::active() as f32, H as f32, self.asked.0) {
+                Some(e) => {
+                    expanded = e;
+                    indices = None;
+                    &expanded
+                }
+                None => vertices,
+            },
+            false => vertices,
+        };
         let vertex_buffer = buffer(&self.device, vertices);
         // SAFETY: buffers and textures as the shader declares them; indices below the vertex count
         // (checked in `primitive`).
@@ -1903,6 +1934,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_snapped_vertex_keeps_its_triangles_plane() {
+        let v = |x: f32, y: f32, u: f32, rhw: f32, diffuse: u32| Vertex { x, y, z: 0.5, rhw, diffuse, u, ..Default::default() };
+        // The menu's left edge at 0.64: u 0 there, 1 at x 100.64; grey 0x80 to 0xff.
+        let t = [v(0.64, 0.0, 0.0, 1.0, 0xff80_8080), v(100.64, 0.0, 1.0, 1.0, 0xffff_ffff), v(0.64, 100.0, 0.0, 1.0, 0xff80_8080)];
+        let out = snap_triangles(&t, None, 640.0, 480.0, false).unwrap();
+        assert_eq!(out[0].x, -0.5625);
+        assert!((out[0].u + 1.2025 / 100.0).abs() < 1e-6, "{}", out[0].u);
+        assert_eq!(out[1], t[1]);
+        assert_eq!(out[0].diffuse, 0xff7e_7e7e); // 0x80 less 1.2 % of the way to 0xff
+        // Perspective: 1/w stays linear, u is weighted by it.
+        let p = [v(0.5, 0.0, 0.0, 1.0, 0), v(2.5, 0.0, 1.0, 0.5, 0), v(0.5, 10.0, 0.0, 1.0, 0)];
+        let q = on_plane(&p, 1.5, 0.0, false).unwrap();
+        assert!((q.rhw - 0.75).abs() < 1e-6 && (q.u - 0.25 / 0.75).abs() < 1e-6, "{q:?}");
+        // Nothing near the edges: no copy.
+        assert!(snap_triangles(&[v(10.0, 10.0, 0.0, 1.0, 0), v(20.0, 10.0, 0.0, 1.0, 0), v(10.0, 20.0, 0.0, 1.0, 0)], None, 640.0, 480.0, false).is_none());
+    }
+
+    #[test]
+    fn geometry_ending_inside_the_edge_pixels_reaches_the_picture_border() {
+        let at = |x: f32, y: f32| {
+            let v = snap_to_picture_edge(Vertex { x, y, ..Default::default() }, 640.0, 480.0);
+            (v.x, v.y)
+        };
+        // The menu meshes' corners (0.64, 0.48) and (639.36, 479.52) go just past the outer border.
+        assert_eq!(at(0.64, 0.48), (-0.5625, -0.5625));
+        assert_eq!(at(639.36, 479.52), (639.5625, 479.5625));
+        assert_eq!(at(638.7, -0.3), (639.5625, -0.5625));
+        // Whole coordinates (on a centre), and anything further in, stay.
+        assert_eq!(at(0.0, 240.0), (0.0, 240.0));
+        assert_eq!(at(1.58, 2.5), (1.58, 2.5));
+        assert_eq!(at(639.0, 480.0), (639.0, 480.0));
+        // A wide frame's edge.
+        assert_eq!(snap_to_picture_edge(Vertex { x: 853.4, ..Default::default() }, 854.0, 480.0).x, 853.5625);
+    }
+
+    #[test]
     fn calibration_triangles_cover_their_corner_pixel() {
         // measure_zbuffer_depths's triangle: (x, y), (x+1, y), (x+1, y+1). Direct3D 6 fills only
         // pixel (x, y): its centre is the corner, on the top and the left edge.
@@ -1972,5 +2039,136 @@ mod tests {
         assert_eq!(convert_texel(0xf00f, [0x0f00, 0x00f0, 0x000f, 0xf000]), 0xff0000ff);
         assert_eq!(convert_texel(0x7c00, [0x7c00, 0x03e0, 0x001f, 0x8000]), 0x00ff0000);
         assert_eq!(convert_texel(0x07e0, [0xf800, 0x07e0, 0x001f, 0]), 0xff00ff00);
+    }
+}
+
+/// Direct3D 6 fills a pixel when its centre (whole coordinates) is inside a triangle, so geometry
+/// that ends inside the picture's first or last pixel row or column covers that pixel or not, as
+/// a whole. The main menu's background meshes end at x 0.64 and y 0.48 (and 639.36, 479.52): on a
+/// 640 screen pixel 0 stays uncovered (the game paints it black) and pixel 1 is covered. Finer
+/// sampling (multisampling, a twin larger than 640 × 480, MetalFX after it) also sees the strip
+/// 0.5-0.64 of pixel 1 uncovered, where the meshes, which darken what is under them, leave it
+/// bright: a light line along the picture's left and top edges.
+///
+/// So a coordinate inside the outermost pixel or the one next to it (-1..1 at the start,
+/// last-1..last+1 at the end, not on a centre) moves to just outside the picture's outer border
+/// (-0.5 or last + 0.5, `EDGE_MARGIN` further): the shape then covers both those pixels whole.
+/// Moving it only to the border between them (keeping which centres are inside) was tried first:
+/// at 3.5x a twin pixel straddling the two game pixels stayed uncovered and bright, and its
+/// brightness got into the shrunk colour of game pixel 1. The outermost pixel is now covered
+/// where the original left it uncovered; on the menu the game paints it black anyway (its
+/// 1-pixel frame), and the 640 picture differs in scattered single pixels (rounding).
+/// `--original-picture-edges` leaves them.
+const EDGE_MARGIN: f32 = 1.0 / 16.0;
+
+fn snap_to_picture_edge(mut v: Vertex, w: f32, h: f32) -> Vertex {
+    let snap = |a: f32, last: f32| {
+        if a.fract() == 0.0 {
+            a
+        } else if a > -1.0 && a < 1.0 {
+            -0.5 - EDGE_MARGIN
+        } else if a > last - 1.0 && a < last + 1.0 {
+            last + 0.5 + EDGE_MARGIN
+        } else {
+            a
+        }
+    };
+    v.x = snap(v.x, w - 1.0);
+    v.y = snap(v.y, h - 1.0);
+    v
+}
+
+/// A triangle list with every vertex near the picture's edge snapped (`snap_to_picture_edge`), as
+/// a list of its own (no indices), each moved vertex taking what its triangle had at its new place
+/// (depth, 1/w, colours, texture coordinates: from the triangle's plane, perspective-correct like
+/// the shader unless `affine`), so the triangle's inside is drawn exactly as before and only its
+/// edge moves. None when no vertex moves (the usual case).
+fn snap_triangles(vertices: &[Vertex], indices: Option<&[u16]>, w: f32, h: f32, affine: bool) -> Option<Vec<Vertex>> {
+    let moves = |v: &Vertex| {
+        let s = snap_to_picture_edge(*v, w, h);
+        s.x != v.x || s.y != v.y
+    };
+    if !vertices.iter().any(moves) {
+        return None;
+    }
+    let snapped: Vec<Vertex> = vertices.iter().map(|v| snap_to_picture_edge(*v, w, h)).collect();
+    let order: Vec<usize> = match indices {
+        Some(i) => i.iter().map(|&k| k as usize).collect(),
+        None => (0..vertices.len()).collect(),
+    };
+    let mut out = Vec::with_capacity(order.len());
+    for t in order.chunks_exact(3) {
+        let triangle = [vertices[t[0]], vertices[t[1]], vertices[t[2]]];
+        for (k, &i) in t.iter().enumerate() {
+            let s = snapped[i];
+            out.push(if s.x == triangle[k].x && s.y == triangle[k].y { triangle[k] } else { on_plane(&triangle, s.x, s.y, affine).unwrap_or(s) });
+        }
+    }
+    Some(out)
+}
+
+/// The vertex a triangle has at (x, y) on its plane (outside it too): depth and 1/w linear in
+/// screen space, colours and texture coordinates linear after weighting by 1/w (perspective-correct,
+/// as the GPU interpolates them) or straight when `affine`. None for a triangle with no area.
+fn on_plane(t: &[Vertex; 3], x: f32, y: f32, affine: bool) -> Option<Vertex> {
+    // In double precision: the triangle's inside must come out as before.
+    let p = |v: &Vertex| (v.x as f64, v.y as f64);
+    let ((ax, ay), (bx, by), (cx, cy)) = (p(&t[0]), p(&t[1]), p(&t[2]));
+    let (x64, y64) = (x as f64, y as f64);
+    let d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let l1 = ((x64 - ax) * (cy - ay) - (cx - ax) * (y64 - ay)) / d;
+    let l2 = ((bx - ax) * (y64 - ay) - (x64 - ax) * (by - ay)) / d;
+    let l = [1.0 - l1 - l2, l1, l2];
+    let q: Vec<f64> = t.iter().map(|v| if affine || v.rhw <= 0.0 { 1.0 } else { v.rhw as f64 }).collect();
+    let weight: f64 = (0..3).map(|k| l[k] * q[k]).sum();
+    let attribute = |f: &dyn Fn(&Vertex) -> f64| (0..3).map(|k| l[k] * q[k] * f(&t[k])).sum::<f64>() / weight;
+    let colour = |f: fn(&Vertex) -> u32| {
+        (0..4).fold(0u32, |acc, byte| {
+            let value = attribute(&|v: &Vertex| ((f(v) >> (8 * byte)) & 0xff) as f64);
+            acc | ((value.round().clamp(0.0, 255.0) as u32) << (8 * byte))
+        })
+    };
+    let linear = |f: fn(&Vertex) -> f32| (0..3).map(|k| l[k] * f(&t[k]) as f64).sum::<f64>() as f32;
+    Some(Vertex {
+        x,
+        y,
+        z: linear(|v| v.z),
+        rhw: linear(|v| v.rhw),
+        diffuse: colour(|v| v.diffuse),
+        specular: colour(|v| v.specular),
+        u: attribute(&|v: &Vertex| v.u as f64) as f32,
+        v: attribute(&|v: &Vertex| v.v as f64) as f32,
+    })
+}
+
+/// `--log-slivers` (a study): every draw that reaches within 2 pixels of the 640 x 480 picture's
+/// edge (or past it), with its bounds and its vertices nearest the edges, for finding geometry that
+/// covers no pixel centre on a 640 screen without multisampling (so the original never showed it)
+/// but shows with finer sampling.
+fn log_sliver(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, textured: bool) {
+    if vertices.is_empty() {
+        return;
+    }
+    let bound = |f: fn(&Vertex) -> f32| vertices.iter().map(f).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let (x0, x1) = bound(|v| v.x);
+    let (y0, y1) = bound(|v| v.y);
+    if x0 >= 2.0 && y0 >= 2.0 && x1 <= 638.0 && y1 <= 478.0 {
+        return;
+    }
+    let near: Vec<String> = vertices
+        .iter()
+        .filter(|v| v.x < 2.0 || v.y < 2.0 || v.x > 638.0 || v.y > 478.0)
+        .take(6)
+        .map(|v| format!("({:.2},{:.2} {:#010x} {:.3},{:.3})", v.x, v.y, v.diffuse, v.u, v.v))
+        .collect();
+    eprintln!("gorky17: sliver: type {kind}{} {} vertices, x {x0:.2}-{x1:.2} y {y0:.2}-{y1:.2}: {}", if textured { " textured" } else { "" }, vertices.len(), near.join(" "));
+    if x0 < 1.0 && y0 < 1.0 && indices.is_some() {
+        let all: Vec<String> = vertices.iter().enumerate().map(|(i, v)| format!("{i}:({:.2},{:.2} {:.3},{:.3})", v.x, v.y, v.u, v.v)).collect();
+        eprintln!("gorky17: sliver mesh: {}", all.join(" "));
+        eprintln!("gorky17: sliver mesh indices: {:?}", indices.unwrap_or(&[]));
+        eprintln!("gorky17: sliver mesh states: {:?}", states.iter().filter(|(k, _)| matches!(**k, 19 | 20 | 27 | 44 | 45 | 21 | 17 | 18)).collect::<Vec<_>>());
     }
 }

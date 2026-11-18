@@ -94,7 +94,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "80 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "82 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -433,7 +433,9 @@ group_direct3d() {
     # slightly different (ComparePaint.sh). With --paint-all the old hashes c976b0e8c8df8885 and
     # 42ba02c857206dcf come back; with the sharp filter both ways are identical. Also 2026-11-17:
     # the interface over the 3D scene is painted with the sharp filter (direct3d.rs paint_filter).
-    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "301e5f2968d705e3"
+    # 2026-11-18: geometry ending inside the edge pixels snapped to the border (direct3d.rs,
+    # snap_to_picture_edge): 3 pixels at x 8, y 187-189 differ by at most 12 (rounding).
+    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "ef91331343ffefee"
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"

@@ -40,6 +40,10 @@
 //!                      640 screen (left of the middle of a wide frame)
 //!   --original-level-up  widescreen: the level-up screen placed as on a 640 screen (seen at
 //!                      x 700 before it slides in, stopping left of the middle)
+//!   --original-picture-edges  Metal: Direct3D geometry ending inside the picture's first or last
+//!                      pixel drawn as given (with multisampling or above 2x a light line along
+//!                      the main menu's left and top edges)
+//!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
 //!   --original-turn-text  widescreen: the "Enemy Turn" and "Player Turn" texts centred on x 320
 //!                      of a wide frame (left of the middle), as on a 640 screen
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
@@ -214,6 +218,11 @@ pub struct State {
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
     /// (direct3d.rs; `Source/Runtime/RESULTS.md`, "What a frame costs").
     pub log_bridge: bool,
+    /// --log-slivers: a study (direct3d.rs): every Direct3D draw less than 2 pixels wide or tall.
+    pub log_slivers: bool,
+    /// --original-picture-edges: Direct3D geometry ending inside the picture's edge pixels is drawn
+    /// as given (direct3d.rs, `snap_to_picture_edge`).
+    pub original_picture_edges: bool,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -423,6 +432,8 @@ fn game() {
             trace_sprites: flag("--trace-sprites"),
             log_shadow: flag("--log-shadow"),
             log_bridge: flag("--log-bridge"),
+            log_slivers: flag("--log-slivers"),
+            original_picture_edges: flag("--original-picture-edges"),
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
             original_inventory: flag("--original-inventory"),
