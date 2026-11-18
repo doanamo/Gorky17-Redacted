@@ -95,6 +95,9 @@ fn to_picture_of(picture: u32, x: f64, y: f64, width: u32, height: u32) -> (u32,
 
 /// The widest shape among the Mac's displays, as a widescreen width (widescreen.rs,
 /// `width_for`): 854 for 16:9, 768 for 16:10, 640 for none. Main thread, before the game starts.
+/// On a display with a camera notch, full screen gets only the area below it (the frame less
+/// `safeAreaInsets`, macOS 12+), which is wider in shape (1512 × 949 points: 764, not 738 for the
+/// whole 1512 × 982); both shapes count, so the surfaces fit whichever the window gets.
 pub fn widest_display() -> u32 {
     let mut widest = crate::widescreen::NARROW;
     // SAFETY: NSScreen's class methods on the main thread; `frame` is an NSRect in points.
@@ -110,6 +113,15 @@ pub fn widest_display() -> u32 {
             let frame: objc2_foundation::NSRect = msg_send![screen, frame];
             let w = crate::widescreen::width_for(frame.size.width as u32, frame.size.height as u32);
             widest = widest.max(w);
+            let safe_area = objc2::sel!(safeAreaInsets);
+            let answers: bool = msg_send![screen, respondsToSelector: safe_area];
+            if answers {
+                let insets: objc2_foundation::NSEdgeInsets = msg_send![screen, safeAreaInsets];
+                let (width, height) = (frame.size.width - insets.left - insets.right, frame.size.height - insets.top - insets.bottom);
+                if width > 0.0 && height > 0.0 {
+                    widest = widest.max(crate::widescreen::width_for(width as u32, height as u32));
+                }
+            }
         }
     }
     widest
