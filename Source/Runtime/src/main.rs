@@ -28,6 +28,8 @@
 //!   --widescreen-surfaces <w>  surfaces that wide but frames 640, as in a window (tests)
 //!   --original-mouse-bounds  widescreen: the game's fixed 640 edges for the mouse stay (edge
 //!                      scrolling at x > 620, no ground clicks right of 640)
+//!   --original-tooltip-edge  a tooltip past the right edge moves back to it, over the cursor
+//!                      (without it: left of the cursor)
 //!   --original-loading-spinner  widescreen: the squeeze's sprite (centred in the wide frame)
 //!                      stays under the loading screen, its right part beside the spinner
 //!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
@@ -313,6 +315,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-mouse-bounds") {
         widescreen::ORIGINAL_MOUSE_BOUNDS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-tooltip-edge") {
+        item_tooltip::ORIGINAL_TOOLTIP_EDGE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-loading-spinner") {
         widescreen::ORIGINAL_LOADING_SPINNER.store(true, std::sync::atomic::Ordering::Relaxed);

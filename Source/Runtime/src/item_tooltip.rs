@@ -52,6 +52,13 @@ const LOADER: u32 = 0x0057_1708;
 /// Our own copy of fighterinfo.spr (0 until first needed).
 static ICONS: AtomicU32 = AtomicU32::new(0);
 
+/// `--original-tooltip-edge`: a tooltip that would run past the right edge moves back to end at
+/// it, over the cursor, as in the original; without it the tooltip goes left of the cursor.
+pub static ORIGINAL_TOOLTIP_EDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The pixels between a tooltip put left of the cursor and the mouse's point.
+const CURSOR_GAP: i32 = 8;
+
 enum Extra {
     /// Damage and the percentages of the damage that light, medium and heavy armor let through.
     Weapon { damage: i32, light: i32, medium: i32, heavy: i32 },
@@ -213,8 +220,12 @@ pub fn draw(c: &mut Cpu) -> bool {
     let width = widths.iter().sum::<i32>().max(armor_width);
     let below = if armor_texts.is_empty() { 0 } else { ROW + (ICON_ROW - ROW).max(0) };
     y = y.min(MAX_Y - below);
-    if x + width > MAX_X {
-        x = MAX_X - width;
+    // The game keeps the tooltip left of x 638 (the 640 screen's edge); a wide frame moves that edge
+    // with it, as for `cursor_text_draw` (0 extra in a 640 frame or with `--original-mouse-bounds`).
+    let max_x = MAX_X + crate::widescreen::frame_extra() as i32;
+    if x + width > max_x {
+        // The game moves it back to the edge, over the cursor; we put it left of the cursor.
+        x = if ORIGINAL_TOOLTIP_EDGE.load(Ordering::Relaxed) { max_x - width } else { (i(MOUSE_X) - CURSOR_GAP - width).max(0) };
     }
     let mut left = x;
     for ((drawn, _, shade), w) in pieces.iter().zip(&widths) {
