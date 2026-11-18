@@ -794,20 +794,39 @@ const STATS_POPUP_START_X: u32 = 0x0052_ab88;
 const STATS_POPUP_TARGET_X: u32 = 0x0052_ab90;
 pub const STATS_POPUP_DRAW: u32 = 0x004a_fe00;
 
-/// How far right the level-up popup is drawn in a frame `extra` pixels wider than 640, for its
-/// place `x` sliding from `start` to `target`: half the extra at the target, all of it at the start.
-fn level_up_shift(x: f32, start: f32, target: f32, extra: f32) -> f32 {
-    let half = extra / 2.0;
-    if start > target { half + (x - target).max(0.0) * half / (start - target) } else { half }
+/// The level-up popup: its card is 180 wide from its x (the stats rows, with their - and + buttons
+/// either side), its level number box 60 wide left of x.
+const LEVEL_UP_CARD_HALF: f32 = 90.0;
+const LEVEL_UP_NUMBER_BOX: f32 = 60.0;
+/// The game eases the slide: its last steps toward the start (700) are tiny, and on a 640 screen
+/// the number box lingers at the edge (x 580-640) until the end. The wide slide is off the frame
+/// this many game pixels before the start: once the card reaches x 640, where it leaves a 640
+/// screen, so that slow tail is never seen.
+const LEVEL_UP_TAIL: f32 = 60.0;
+
+/// How far right the level-up popup is drawn in a frame `w` wide, for its place `x` sliding from
+/// `start` to `target`: at the target its card is centred (the level number box left of it is
+/// left out), and from `LEVEL_UP_TAIL` before the start on all of it (the number box too) is past
+/// the frame's right edge; linear between.
+fn level_up_shift(x: f32, start: f32, target: f32, w: f32) -> f32 {
+    let centred = w / 2.0 - LEVEL_UP_CARD_HALF;
+    let gone = w + LEVEL_UP_NUMBER_BOX;
+    let span = start - LEVEL_UP_TAIL - target;
+    let drawn = if span > 0.0 { centred + (x - target).max(0.0) * (gone - centred) / span } else { centred };
+    drawn - x
 }
+
+/// `--original-level-up`: the level-up screen as on a 640 screen (it shows at x 700 before it
+/// slides in and stops left of the middle).
+pub static ORIGINAL_LEVEL_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The level-up popup's shift now (0 unless it is the mode in a wide location frame `w` wide).
 fn level_up_now(w: u32) -> f32 {
-    if rd32(MODE) != STATS_POPUP || w <= NARROW || rd32(SCREEN) != 1 {
+    if ORIGINAL_LEVEL_UP.load(Ordering::Relaxed) || rd32(MODE) != STATS_POPUP || w <= NARROW || rd32(SCREEN) != 1 {
         return 0.0;
     }
     let x = f32::from_bits(rd32(STATS_POPUP + 4));
-    level_up_shift(x, rd32(STATS_POPUP_START_X) as i32 as f32, rd32(STATS_POPUP_TARGET_X) as i32 as f32, (w - NARROW) as f32)
+    level_up_shift(x, rd32(STATS_POPUP_START_X) as i32 as f32, rd32(STATS_POPUP_TARGET_X) as i32 as f32, w as f32)
 }
 
 /// Replacement hook for `stats_popup_draw` (thiscall, plain `ret`): as the mode (the level-up), the
@@ -822,6 +841,9 @@ pub fn level_up_draw(c: &mut Cpu) -> bool {
         return false;
     }
     let x = rd32(STATS_POPUP + 4);
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: level-up popup x {:.1} drawn at {:.1}", f32::from_bits(x), f32::from_bits(x) + shift);
+    }
     wr32(STATS_POPUP + 4, (f32::from_bits(x) + shift).to_bits());
     IN_POPUP.store(true, Ordering::Relaxed);
     let r = crate::call_guest(c, STATS_POPUP_DRAW, &[]);
@@ -1531,11 +1553,15 @@ mod tests {
 
     #[test]
     fn the_level_up_popup_ends_centred_and_starts_past_the_edge() {
-        // 854: 214 extra. At the target (250) half of it: 357, the popup (180 wide) centred.
-        assert_eq!(level_up_shift(250.0, 700.0, 250.0, 214.0), 107.0);
-        // At the start (700) all of it: 914, past the frame's right edge as 700 is past 640.
-        assert_eq!(level_up_shift(700.0, 700.0, 250.0, 214.0), 214.0);
-        assert_eq!(level_up_shift(475.0, 700.0, 250.0, 214.0), 160.5);
+        // 854: at the target (250) the card (180 wide) is centred: drawn at 337, 427 - 90.
+        assert_eq!(level_up_shift(250.0, 700.0, 250.0, 854.0), 87.0);
+        // 60 before the start (640, where the card leaves a 640 screen) the number box (60 left
+        // of x) is just past the right edge.
+        assert_eq!(640.0 + level_up_shift(640.0, 700.0, 250.0, 854.0), 914.0);
+        // The slow tail and the start are further out still.
+        assert!(700.0 + level_up_shift(700.0, 700.0, 250.0, 854.0) > 914.0);
+        // Halfway between the target and that point.
+        assert_eq!(445.0 + level_up_shift(445.0, 700.0, 250.0, 854.0), 625.5);
     }
 
     #[test]

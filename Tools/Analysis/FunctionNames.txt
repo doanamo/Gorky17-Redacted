@@ -206,7 +206,9 @@
 0x00459b40  dialogue_draw                guess  the dialogue mode's draw (vtable 0x508df8): the battle panel, then the box, the speaker's portrait, name and wrapped lines (395 wide) from x, y at +0x2b0, +0x2b4
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045a870  game_keys_update             guess  per-frame key handling: Space flips the interface panel's shown flag (0x5247d0) unless game_state_blocks_save, also keys 0x0e and 0x63
-0x0045aad0  timed_bar_draw               guess  a translucent bar at y 440 (draw_rect_quad), fading by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame
+0x0045a960  signature_show               guess  shows the location caption (the Signature command): frame n of intro.spr (loaded once into 0x651cd4) at 0x651cdc, sets 0x651cd8 and the start time
+0x0045a9b0  signature_hide               guess  ends the location caption: clears 0x651cb4 and 0x651cd8 and releases intro.spr when its count reaches 0
+0x0045aad0  signature_draw               guess  the location caption's translucent rectangle (draw_rect_quad) at x 0, y 440, the size of intro.spr's frame n, fading in and out by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame (was timed_bar_draw)
 0x0045ac10  location_mode_draw           sure   location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches
 0x0045b1b0  player_turn_start            guess  starts the player's turn display: the "Player Turn" screen message (string 0x205, x 320, y 250, pinned to the screen) and a camera glide to a point (f_004c9100); from f_00498310, f_00498550 (was battle_message_glide)
 0x0045b3c0  victory_begin                guess  victory_start on the victory mode 0x64fd68 (from the battle's end f_00498200 and a script command)
@@ -268,6 +270,7 @@
 0x004c1970  hero_enable_enumerate_command sure  script command HERO_EnableEnumerate(name, on): the hero's party flag (pointer at hero+0x24a40) = not on, then party_refresh; SETHERO does the same in the script parser
 0x004c1f20  script_item_new            sure   script command Item_New(name, item script[, owner][, count]): makes an item object, adds it to the level; with an owner: bag and set_item_owner
 0x004c2050  script_weapon_new          sure   script command Weapon_New(name, item script[, owner][, count]): as Item_New for a weapon; used for the heroes' weapons and by save_repair.rs
+0x004c2200  signature_command            sure   script command Signature(n): signature_show(n), or signature_hide with -1; also run by the scriptlet runner f_004763f0
 0x004c2270  script_register_command    guess  registers a script command (name, handler); the item commands are registered in one long run of calls
 0x004c8ac0  screen_message_init          sure   constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init); widescreen.rs moves x by half the extra width
 0x004c8b50  message_init                 guess  the battle message's common setup: copies the text (+0x2d4, 32 bytes), colour, scale 1.0 (+0x318), state 1, x and y from a map point (+0x304 = 0: moves with the camera)

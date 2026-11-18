@@ -38,6 +38,8 @@
 //!                      (left of the middle), as on a 640 screen
 //!   --original-dialogue-box  widescreen: the dialogue box (portrait and lines) centred on the
 //!                      640 screen (left of the middle of a wide frame)
+//!   --original-level-up  widescreen: the level-up screen placed as on a 640 screen (seen at
+//!                      x 700 before it slides in, stopping left of the middle)
 //!   --original-turn-text  widescreen: the "Enemy Turn" and "Player Turn" texts centred on x 320
 //!                      of a wide frame (left of the middle), as on a 640 screen
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
@@ -317,6 +319,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-dialogue-box") {
         widescreen::ORIGINAL_DIALOGUE_BOX.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-level-up") {
+        widescreen::ORIGINAL_LEVEL_UP.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-turn-text") {
         widescreen::ORIGINAL_TURN_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
