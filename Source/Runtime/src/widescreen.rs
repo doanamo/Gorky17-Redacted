@@ -500,6 +500,62 @@ pub fn battle_summary_start(c: &mut Cpu) -> bool {
     true
 }
 
+/// The turn texts ("Enemy Turn", "Player Turn") are screen messages: `screen_message_init`
+/// (`f_004c8ac0`, thiscall; x, y, text, a fourth argument; `ret 10h`) keeps x and y (+0x2fc,
+/// +0x300) and the message's draw (`f_004c8d50`) centres the text on them in the menu font. Its
+/// only two callers (`f_00454b10`, `f_0045b1b0`) pass x 320 (`push 140h`), the middle of a 640
+/// screen, and pin the message to the screen (+0x304 = 1).
+pub const SCREEN_MESSAGE_INIT: u32 = 0x004c_8ac0;
+
+/// `--original-turn-text`: the turn texts centred on x 320 of a wide frame (left of the middle).
+pub static ORIGINAL_TURN_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The x a screen message made for a 640 screen gets in a frame `extra` pixels wider.
+fn screen_message_x(x: u32, extra: u32) -> u32 {
+    x.wrapping_add(extra / 2)
+}
+
+/// Replacement hook for `screen_message_init`: moves the x argument right by half the extra
+/// width, then the original runs as is (false). `--original-turn-text` leaves it.
+pub fn screen_message_init(c: &mut Cpu) -> bool {
+    let extra = frame_extra();
+    if extra == 0 || ORIGINAL_TURN_TEXT.load(Ordering::Relaxed) {
+        return false;
+    }
+    let at = c.esp + 4;
+    let x = screen_message_x(rd32(at), extra);
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: screen message at x {x}");
+    }
+    wr32(at, x);
+    false
+}
+
+/// The dialogue box (portrait and lines, e.g. before a battle): `dialogue_load` (`f_00458910`,
+/// thiscall, six arguments, `ret 18h`) reads a dialogue and centres its box on the 640 screen,
+/// x = (280h - the box's width) / 2 (0x458dfa, a width patch now: + the extra width, so the box
+/// is centred in the wide frame), y from 0x64f27c; `dialogue_draw` (`f_00459b40`) draws the box,
+/// portrait and text from that x and y (+0x2b0, +0x2b4).
+pub const DIALOGUE_LOAD: u32 = 0x0045_8910;
+
+/// `--original-dialogue-box`: the dialogue box centred on the 640 screen (left of the middle).
+pub static ORIGINAL_DIALOGUE_BOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for `dialogue_load`: runs as is (false), or with `--original-dialogue-box`
+/// with `frame_extra` 0, so the box keeps the 640 screen's middle.
+pub fn dialogue_load(c: &mut Cpu) -> bool {
+    if IN_ORIGINAL.load(Ordering::Relaxed) || !ORIGINAL_DIALOGUE_BOX.load(Ordering::Relaxed) {
+        return false;
+    }
+    let args: Vec<u32> = (1..=6).map(|i| rd32(c.esp + 4 * i)).collect();
+    IN_ORIGINAL.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, DIALOGUE_LOAD, &args);
+    IN_ORIGINAL.store(false, Ordering::Relaxed);
+    c.eax = r;
+    c.esp += 4 + 0x18; // the return address and the six arguments (ret 18h)
+    true
+}
+
 /// `--original-mouse-bounds`: the game's fixed 640s for the mouse stay (frame_extra is 0).
 pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1422,7 +1478,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, camera_centre, centred_box, layer_cover, script_camera_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, camera_centre, centred_box, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1506,6 +1562,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_turn_text_is_centred_in_a_wide_frame() {
+        assert_eq!(screen_message_x(320, 0), 320);
+        assert_eq!(screen_message_x(320, 214), 427); // 854: the middle
+        assert_eq!(screen_message_x(320, 640), 640); // 1280
     }
 
     #[test]

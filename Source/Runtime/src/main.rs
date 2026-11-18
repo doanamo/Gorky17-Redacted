@@ -36,6 +36,10 @@
 //!                      frame (left of the middle), also in moves the scripts start
 //!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
 //!                      (left of the middle), as on a 640 screen
+//!   --original-dialogue-box  widescreen: the dialogue box (portrait and lines) centred on the
+//!                      640 screen (left of the middle of a wide frame)
+//!   --original-turn-text  widescreen: the "Enemy Turn" and "Player Turn" texts centred on x 320
+//!                      of a wide frame (left of the middle), as on a 640 screen
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -310,6 +314,12 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-battle-summary") {
         widescreen::ORIGINAL_BATTLE_SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-dialogue-box") {
+        widescreen::ORIGINAL_DIALOGUE_BOX.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-turn-text") {
+        widescreen::ORIGINAL_TURN_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--centred-hud") {
         widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -602,6 +612,8 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             item_tooltip::draw(c)
         }),
         widescreen::BATTLE_SUMMARY_START => widescreen::battle_summary_start(c),
+        widescreen::SCREEN_MESSAGE_INIT => widescreen::screen_message_init(c),
+        widescreen::DIALOGUE_LOAD => widescreen::dialogue_load(c),
         widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
         0x0048_1ce0 => party::refresh(c),
         0x0041_34e0 => continue_game::build_menu(c),

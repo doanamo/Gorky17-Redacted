@@ -197,15 +197,18 @@
 0x00454890  victory_start                sure   a battle won: the heroes play their victory animation (kind 0x12), the victory mode 0x64fd68 becomes current (90 and 150 ticks); --victory calls it
 0x004548f0  victory_update               guess  the victory mode's update: counts down, plays the music 'victory', then (or on a click) victory_end
 0x00454a70  victory_end                  guess  leaves the victory mode for the battle summary (battle_summary_start on 0x650460)
+0x00454b10  enemy_turn_text              guess  starts the enemy's turn display: makes the "Enemy Turn" screen message (string 0x206) at x 320 (push 140h), y 250, scale 1.5, pinned to the screen
 0x00455340  debug_keys                   guess  the developer keys (flag 0x54c466): F7 wins the battle (victory_start), numpad 7 the game over (game_over_start)
 0x00455490  unit_select                  guess  makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action
 0x00455d90  cursor_text_draw             guess  draws the text buffer 0x651b50 beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen)
 0x004570c0  chest_take_items            sure   the chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner)
+0x00458910  dialogue_load                guess  reads a dialogue (thiscall, six arguments, ret 18h): its lines, speakers and speech; centres the box on the 640 screen, x = (280h - width) / 2 (+0x2b0; width patch), y from 0x64f27c (+0x2b4)
+0x00459b40  dialogue_draw                guess  the dialogue mode's draw (vtable 0x508df8): the battle panel, then the box, the speaker's portrait, name and wrapped lines (395 wide) from x, y at +0x2b0, +0x2b4
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045a870  game_keys_update             guess  per-frame key handling: Space flips the interface panel's shown flag (0x5247d0) unless game_state_blocks_save, also keys 0x0e and 0x63
 0x0045aad0  timed_bar_draw               guess  a translucent bar at y 440 (draw_rect_quad), fading by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame
 0x0045ac10  location_mode_draw           sure   location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches
-0x0045b1b0  battle_message_glide         guess  shows a battle message (string 0x205) and glides the camera to a point (f_004c9100); from f_00498310, f_00498550
+0x0045b1b0  player_turn_start            guess  starts the player's turn display: the "Player Turn" screen message (string 0x205, x 320, y 250, pinned to the screen) and a camera glide to a point (f_004c9100); from f_00498310, f_00498550 (was battle_message_glide)
 0x0045b3c0  victory_begin                guess  victory_start on the victory mode 0x64fd68 (from the battle's end f_00498200 and a script command)
 0x0045b920  selection_brackets_draw      guess  the four corner brackets around a unit (frames 0-3 of set 0x4000305c in the trace); scene-bound, called by mode draws
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
@@ -266,5 +269,8 @@
 0x004c1f20  script_item_new            sure   script command Item_New(name, item script[, owner][, count]): makes an item object, adds it to the level; with an owner: bag and set_item_owner
 0x004c2050  script_weapon_new          sure   script command Weapon_New(name, item script[, owner][, count]): as Item_New for a weapon; used for the heroes' weapons and by save_repair.rs
 0x004c2270  script_register_command    guess  registers a script command (name, handler); the item commands are registered in one long run of calls
+0x004c8ac0  screen_message_init          sure   constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init); widescreen.rs moves x by half the extra width
+0x004c8b50  message_init                 guess  the battle message's common setup: copies the text (+0x2d4, 32 bytes), colour, scale 1.0 (+0x318), state 1, x and y from a map point (+0x304 = 0: moves with the camera)
+0x004c8d50  message_draw                 guess  draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set, faded by its state
 0x004c8f40  camera_glide_init            guess  constructor of a camera glide (this, x, y: a map point): goal x - 320 (as -140h), y - 240, done at once if near; widescreen.rs moves x by half the extra width
 0x004c9100  camera_glide_start           guess  allocates a camera glide (0x2e8 bytes) and constructs it (camera_glide_init) for a map point (x, y)
