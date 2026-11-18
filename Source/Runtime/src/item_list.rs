@@ -53,6 +53,15 @@ const PITCH: i32 = 75;
 /// and bottom kept as they are (the rest of the height is the part that grows).
 const AREA_LEFT: i32 = 6;
 const AREA_RIGHT: i32 = 81;
+/// The dark area's first columns (x 6-10) hold the corners of the borders above and below it
+/// (rows 0-7 and from row 219: the bottom's gold strip starts at x 11 after a black and brown
+/// bevel; a brown dot at the top). Mirroring put them at the end of every second tile: a notch
+/// in the bottom strip (next to the scroll bar with two columns). Away from the left edge those
+/// rows take column 11 instead, where the strips run on unchanged (they are horizontal, so a
+/// repeated column doesn't show).
+const CORNER_END: i32 = 11;
+const AREA_TOP: i32 = 8;
+const AREA_BOTTOM: i32 = 219;
 const FRAME_H: i32 = 227;
 const KEEP_TOP: i32 = 40;
 const KEEP_BOTTOM: i32 = 40;
@@ -193,16 +202,27 @@ fn mirror(t: i32, n: i32) -> i32 {
 }
 
 /// The source pixel (x, y) of frame 0 for the panel's pixel (dx, dy).
+#[cfg(test)]
 fn source(l: &Layout, dx: i32, dy: i32) -> (i32, i32) {
-    let sx = if dx < AREA_LEFT {
+    let sy = source_y(l, dy);
+    (corner(dx, source_x(l, dx), sy), sy)
+}
+
+/// The source column for the panel's column `dx`, before `corner`.
+fn source_x(l: &Layout, dx: i32) -> i32 {
+    if dx < AREA_LEFT {
         dx
     } else if dx < AREA_LEFT + PITCH * l.cols {
         AREA_LEFT + mirror(dx - AREA_LEFT, AREA_RIGHT - AREA_LEFT)
     } else {
         AREA_RIGHT + dx - (AREA_LEFT + PITCH * l.cols)
-    };
+    }
+}
+
+/// The source row for the panel's row `dy`.
+fn source_y(l: &Layout, dy: i32) -> i32 {
     let h = l.height();
-    let sy = if dy < KEEP_TOP {
+    if dy < KEEP_TOP {
         dy
     } else if dy >= h - KEEP_BOTTOM {
         FRAME_H - (h - dy)
@@ -221,8 +241,14 @@ fn source(l: &Layout, dx: i32, dy: i32) -> (i32, i32) {
             t - 2 * back
         };
         KEEP_TOP + s.min(mid - 1)
-    };
-    (sx, sy)
+    }
+}
+
+/// Source column `sx` for the panel's column `dx` in source row `sy`, with the border corner's
+/// columns (see `CORNER_END`) replaced by column 11 away from the panel's left edge.
+fn corner(dx: i32, sx: i32, sy: i32) -> i32 {
+    let border_row = sy < AREA_TOP || sy >= AREA_BOTTOM;
+    if border_row && dx >= CORNER_END && (AREA_LEFT..CORNER_END).contains(&sx) { CORNER_END } else { sx }
 }
 
 /// Draws the panel's background (frame 0 of the item list's sprite set) into the game's picture,
@@ -233,19 +259,20 @@ fn draw_background(l: &Layout, set: u32) {
     };
     let (pixels, pitch) = (rd32(TARGET_PIXELS), rd32(TARGET_PITCH));
     let (cl, ct, cr, cb) = (i(CLIP), i(CLIP + 4), i(CLIP + 8), i(CLIP + 12));
-    let sx: Vec<i32> = (0..l.width()).map(|dx| source(l, dx, 0).0).collect();
+    let sx: Vec<i32> = (0..l.width()).map(|dx| source_x(l, dx)).collect();
     for dy in 0..l.height() {
         let py = l.y + dy;
         if py < ct || py > cb {
             continue;
         }
-        let row = source(l, 0, dy).1 as usize * f.width;
+        let sy = source_y(l, dy);
+        let row = sy as usize * f.width;
         for (dx, &x) in sx.iter().enumerate() {
             let px = l.x + dx as i32;
             if px < cl || px > cr {
                 continue;
             }
-            if let Some(v) = f.pixels[row + x as usize] {
+            if let Some(v) = f.pixels[row + corner(dx as i32, x, sy) as usize] {
                 crate::cpu::wr16(pixels.wrapping_add(py as u32 * pitch + 2 * px as u32), v);
             }
         }
@@ -431,7 +458,7 @@ pub fn draw(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{columns, rows};
+    use super::{AREA_LEFT, CORNER_END, Layout, MAX_COLS, PITCH, columns, rows, source};
 
     #[test]
     fn columns_follow_the_entries() {
@@ -439,5 +466,22 @@ mod tests {
         let got: Vec<i32> = [0, 1, 4, 5, 6, 10, 11, 30, 31, 99].iter().map(|&n| columns(n)).collect();
         assert_eq!(got, [1, 1, 1, 1, 2, 2, 3, 6, 6, 6]);
         assert_eq!([4, 5].map(rows), [4, 5]);
+    }
+
+    #[test]
+    fn corner_columns_stay_left() {
+        // One column: frame 0's own columns in every row. More: in the border rows the corner's
+        // columns (x 6-10) only at the left edge; the dark area's rows keep the mirrored tiles.
+        let one = Layout { rows: 4, cols: 1, x: 0, y: 0 };
+        assert!((0..one.width()).all(|dx| [0, 100, 220].iter().all(|&dy| source(&one, dx, dy).0 == dx)));
+        for cols in 2..=MAX_COLS {
+            let l = Layout { rows: 5, cols, x: 0, y: 0 };
+            let bottom = l.height() - 3;
+            for dx in CORNER_END..l.width() {
+                assert!(!(AREA_LEFT..CORNER_END).contains(&source(&l, dx, bottom).0), "{cols} {dx}");
+                assert!(!(AREA_LEFT..CORNER_END).contains(&source(&l, dx, 2).0), "{cols} {dx}");
+            }
+            assert_eq!(source(&l, AREA_LEFT + PITCH * 2 - 1, 100).0, AREA_LEFT);
+        }
     }
 }

@@ -94,7 +94,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "82 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "83 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -410,7 +410,7 @@ group_items() {
     local R="$d/items.txt"
     expect "items: ends at frame 1250"         "$code" 4
     expect "items: 9 entries in 3 columns"     "$(grep -E '^gorky17: item list: ' $R | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
-    expect "items: picture with the list open" "$(frames $R | grep -E '^  frame 1100:' | awk '{print $NF}')" "5543fca40ad7973e"
+    expect "items: picture with the list open" "$(frames $R | grep -E '^  frame 1100:' | awk '{print $NF}')" "8fbdcc18c354057c"
     expect "items: picture after the pick"     "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "d65abcf094fe43e8"
 }
 
