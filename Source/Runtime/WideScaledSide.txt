@@ -1,0 +1,8 @@
+# Input for ReproWidescreen.sh: a click on the closed button left of the scaled panel (854: the
+# picture 718 wide scaled by 854/718; the button spans x 0-45 of the frame from y 418) must do
+# nothing (it is panel, not ground). Loads the newest save (as Continue.txt), then clicks at
+# 20,450; compare with WideScaledSideNone.txt, the same without the click.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 20 450     # the closed button on the left
+650 click left

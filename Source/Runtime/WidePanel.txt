@@ -1,0 +1,7 @@
+# Input for ReproWidescreen.sh: a click on the centred battle panel in a wide frame (854: the
+# panel starts at x 107). Loads the newest save (as Continue.txt), then clicks the panel's first
+# button (the inventory: x 25 in the 640 panel, so 132 here); the game should open the inventory.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 132 445    # the inventory button of the centred panel
+650 click left

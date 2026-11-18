@@ -29,26 +29,35 @@ pub const ZOOM: u32 = 0x0051_eccc;
 /// The visible rectangle at `scale` as `camera_update_view` (f_00430070) works it out: for each
 /// axis, half the screen minus half the screen divided by the scale, truncated (`_ftol`), at
 /// least 0; the far edge the same distance from the other side, at most the last pixel.
+#[cfg(test)]
 fn game_rect(scale: f32) -> [u32; 4] {
+    game_rect_of(640, scale)
+}
+
+/// The same for a frame `width` pixels wide (widescreen.rs).
+fn game_rect_of(width: u32, scale: f32) -> [u32; 4] {
     let near = |half: f64| (half - half / scale as f64).max(0.0) as u32;
-    let (x, y) = (near(320.0), near(240.0));
-    [x, y, (640 - x).min(639), (480 - y).min(479)]
+    let (x, y) = (near((width / 2) as f64), near(240.0));
+    [x, y, (width - x).min(width - 1), (480 - y).min(479)]
 }
 
 /// The exact rectangle (fractions of a pixel) for a `Blt`'s source rectangle `rect`, if it is the
 /// zoom's view at the camera's scale; None for any other rectangle.
 pub fn exact_rect(rect: [u32; 4]) -> Option<[f32; 4]> {
     let scale = f32::from_bits(rd32(CAMERA_SCALE));
-    if !(scale > 1.0 && scale <= 4.0) || game_rect(scale) != rect {
+    // The frame's width: 640, or wider (widescreen.rs; a narrow battle is zoomed beyond 2).
+    let width = crate::widescreen::active();
+    if !(scale > 1.0 && scale <= 4.0) || game_rect_of(width, scale) != rect {
         return None;
     }
-    let (w, h) = (320.0 / scale, 240.0 / scale);
-    Some([320.0 - w, 240.0 - h, 320.0 + w, 240.0 + h])
+    let half = (width / 2) as f32;
+    let (w, h) = (half / scale, 240.0 / scale);
+    Some([half - w, 240.0 - h, half + w, 240.0 + h])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::game_rect;
+    use super::{game_rect, game_rect_of};
 
     #[test]
     fn zoom_rectangles_as_the_game_truncates_them() {
@@ -56,5 +65,7 @@ mod tests {
         assert_eq!(game_rect(1.5), [106, 80, 534, 400]);
         // Just above 1: the near edge truncates to 0, the far one stops at the last pixel.
         assert_eq!(game_rect(1.001), [0, 0, 639, 479]);
+        // 854 wide, a 640 battle zoomed to fit (widescreen.rs): 107 pixels off each side.
+        assert_eq!(game_rect_of(854, 1.334375), [107, 60, 747, 420]);
     }
 }

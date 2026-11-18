@@ -1,0 +1,12 @@
+# Input for ReproWidescreen.sh with --level-up 600 (studies.rs: the active hero gains a level
+# then): the level-up screen in a wide frame (854). Loads the newest save (as Continue.txt); the
+# level-up popup slides in from the frame's right edge at about frame 900 and stops centred
+# (widescreen.rs, level_up_draw). Then a click on Luck's "+" (553,258: the popup moved by half the
+# extra width, level_up_update moves the mouse back) gives Luck +1 (points 5 -> 4), and a click on
+# Accept (447,402) closes it.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+1000 move 553 258   # Luck's "+"
+1020 click left
+1060 move 447 402   # Accept
+1080 click left

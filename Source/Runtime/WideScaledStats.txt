@@ -1,0 +1,8 @@
+# Input for ReproWidescreen.sh: the character stats panel in a wide frame (854, the scaled panel).
+# Loads the newest save (as Continue.txt), then clicks the stats button (the chart, at the
+# scaled panel's lower right: 787,456 here); the stats panel slides in. In 4:3 it slides in
+# from the 640 frame's edge; in a wide frame it should come from the frame's edge.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 787 456    # the stats button of the scaled panel
+650 click left

@@ -1,0 +1,4 @@
+# WideSide.txt without the click (its comparison run).
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 50 450     # the left strip

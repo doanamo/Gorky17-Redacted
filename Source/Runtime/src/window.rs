@@ -69,7 +69,7 @@ pub enum Event {
     Close,
     /// The window became the active one (true) or stopped being it (false).
     Focus(bool),
-    /// The mouse moved to this point of the game's picture (640x480, whatever the window's size).
+    /// The mouse moved to this point of the game's picture (640x480, wider in widescreen; whatever the window's size).
     MouseMove(u32, u32),
     /// A mouse button (0 left, 1 right, 2 middle) went down (true) or up.
     MouseButton(u8, bool),
@@ -81,11 +81,38 @@ pub enum Event {
 /// which sits where `display::fit` puts it. Points on the black bars or outside the window are
 /// clamped to the picture's nearest edge.
 pub fn to_picture(x: f64, y: f64, width: u32, height: u32) -> (u32, u32) {
-    let (fx, fy, fw, fh) = crate::display::fit(width, height);
+    to_picture_of(crate::display::shown_width(), x, y, width, height)
+}
+
+/// The same for a picture `picture` game pixels wide (widescreen: wider in full screen).
+fn to_picture_of(picture: u32, x: f64, y: f64, width: u32, height: u32) -> (u32, u32) {
+    let (fx, fy, fw, fh) = crate::display::fit_picture(picture, width, height);
     let scale = |v: f64, start: u32, size: u32, picture: usize| -> u32 {
         (((v - start as f64) * picture as f64 / size as f64).floor().max(0.0) as u32).min(picture as u32 - 1)
     };
-    (scale(x, fx, fw, crate::display::WIDTH), scale(y, fy, fh, crate::display::HEIGHT))
+    (scale(x, fx, fw, picture as usize), scale(y, fy, fh, crate::display::HEIGHT))
+}
+
+/// The widest shape among the Mac's displays, as a widescreen width (widescreen.rs,
+/// `width_for`): 854 for 16:9, 768 for 16:10, 640 for none. Main thread, before the game starts.
+pub fn widest_display() -> u32 {
+    let mut widest = crate::widescreen::NARROW;
+    // SAFETY: NSScreen's class methods on the main thread; `frame` is an NSRect in points.
+    unsafe {
+        let Some(class) = objc2::runtime::AnyClass::get("NSScreen") else { return widest };
+        let screens: *mut AnyObject = msg_send![class, screens];
+        if screens.is_null() {
+            return widest;
+        }
+        let count: usize = msg_send![screens, count];
+        for i in 0..count {
+            let screen: *mut AnyObject = msg_send![screens, objectAtIndex: i];
+            let frame: objc2_foundation::NSRect = msg_send![screen, frame];
+            let w = crate::widescreen::width_for(frame.size.width as u32, frame.size.height as u32);
+            widest = widest.max(w);
+        }
+    }
+    widest
 }
 
 /// `--fullscreen`: start in full screen (set before the window opens).
@@ -199,7 +226,7 @@ impl App {
         }
         let size = w.inner_size();
         let pixels_per_point = w.scale_factor();
-        let scale = crate::display::fit(size.width, size.height).2 as f64 / crate::display::WIDTH as f64;
+        let scale = crate::display::fit(size.width, size.height).3 as f64 / crate::display::HEIGHT as f64;
         let empty = crate::cursor::Picture { width: 1, height: 1, hot_x: 0, hot_y: 0, pixels: vec![None] };
         let picture = self.cursor.as_ref().unwrap_or(&empty);
         let (pw, ph, rgba) = crate::cursor::scale(picture, scale);
@@ -373,8 +400,10 @@ impl ApplicationHandler<Request> for App {
                 self.make_cursor();
             }
             Request::Present => {
-                if let Some(d) = &self.display {
-                    d.present();
+                // A frame of another width (widescreen.rs: the location in full screen) sits
+                // elsewhere in the window, at another scale: the cursor follows.
+                if self.display.as_ref().is_some_and(|d| d.present()) {
+                    self.make_cursor();
                 }
             }
             Request::Destroy => {
@@ -390,6 +419,9 @@ impl ApplicationHandler<Request> for App {
             WindowEvent::CloseRequested => self.post(Event::Close),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let (Some(d), Some(w)) = (&self.display, &self.window) {
+                    // Widescreen in full screen only: frames take the screen's shape (widescreen.rs).
+                    let size = w.inner_size();
+                    crate::widescreen::set_wanted(w.fullscreen().is_some(), size.width, size.height);
                     d.resize(w);
                 }
                 self.update_aspect();
@@ -516,5 +548,18 @@ mod tests {
         // On the black bars: the nearest edge.
         assert_eq!(to_picture(100.0, 900.0, 2880, 1800), (0, 240));
         assert_eq!(to_picture(2800.0, 900.0, 2880, 1800), (639, 240));
+    }
+
+    #[test]
+    fn window_points_to_wide_picture_points() {
+        // Full screen on a 2880x1800 display with a 768-wide frame (16:10): the whole screen.
+        assert_eq!(to_picture_of(768, 0.0, 0.0, 2880, 1800), (0, 0));
+        assert_eq!(to_picture_of(768, 1440.0, 900.0, 2880, 1800), (384, 240));
+        assert_eq!(to_picture_of(768, 2879.0, 1799.0, 2880, 1800), (767, 479));
+        // 854 wide on a 3456x2234 display (a little narrower than 16:9): bars above and below.
+        let (x, y, w, h) = crate::display::fit_picture(854, 3456, 2234);
+        assert_eq!((x, w), (0, 3456));
+        assert!(y > 0 && h < 2234);
+        assert_eq!(to_picture_of(854, 3455.0, 1117.0, 3456, 2234).0, 853);
     }
 }

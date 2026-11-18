@@ -359,10 +359,10 @@ impl DirectDraw {
         }
     }
 
-    /// A 640×480 surface's memory, for direct3d.rs.
+    /// A screen-sized surface's memory (640×480, or wider with widescreen), for direct3d.rs.
     fn mem(&mut self, addr: u32) -> Option<crate::direct3d::Mem> {
         let s = self.surface(addr)?;
-        ((s.width, s.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32)).then_some(crate::direct3d::Mem { surface: addr, pixels: s.pixels, pitch: s.pitch })
+        ((s.width, s.height) == (crate::widescreen::width(), crate::display::HEIGHT as u32)).then_some(crate::direct3d::Mem { surface: addr, pixels: s.pixels, pitch: s.pitch })
     }
 
     /// The render target's and its Z-buffer's memory, for direct3d.rs.
@@ -760,9 +760,14 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 (false, false) => RGB565,
             };
             let (width, height) = if caps & DDSCAPS_PRIMARYSURFACE != 0 {
-                (MODE_WIDTH, MODE_HEIGHT) // the primary is the screen
+                (crate::widescreen::width(), MODE_HEIGHT) // the primary is the screen
             } else if flags & (DDSD_WIDTH | DDSD_HEIGHT) == DDSD_WIDTH | DDSD_HEIGHT {
-                (rd32(desc + 0x0c), rd32(desc + 0x08))
+                // A screen-sized surface (the windowed back buffer, the Z-buffer) gets the
+                // widescreen width too (widescreen.rs); Lock reports the frame's width.
+                match (rd32(desc + 0x0c), rd32(desc + 0x08)) {
+                    (MODE_WIDTH, MODE_HEIGHT) => (crate::widescreen::width(), MODE_HEIGHT),
+                    size => size,
+                }
             } else {
                 eprintln!("gorky17: warning: CreateSurface without a size (flags {flags:#x}, caps {caps:#x})");
                 stdcall_return(c, 4, DDERR_INVALIDPARAMS);
@@ -867,6 +872,10 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             let bytes = surface.format[3] / 8;
             let address = surface.pixels + y * surface.pitch + x * bytes;
             write_surface_desc(p, size, surface, address);
+            if surface.width == crate::widescreen::width() && surface.height == MODE_HEIGHT && crate::widescreen::enabled() {
+                // The screen's surfaces: the game draws the frame's width (widescreen.rs).
+                wr32(p + 0x0c, crate::widescreen::active());
+            }
             surface.locks += 1;
             stdcall_return(c, 5, DD_OK);
         }
@@ -894,14 +903,14 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     let (pixels, pitch, w, h) = (surface.pixels, surface.pitch, surface.width, surface.height);
                     dd.screen_updates += 1;
                     crate::cursor::screen_shown();
-                    if (w, h) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+                    if (w, h) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
                         crate::display::submit(pixels, pitch);
                     }
                     if s.trace {
                         let hash = picture_hash(dd.surface(this).expect("primary"));
                         eprintln!("  screen {}: picture {hash:016x}", dd.screen_updates);
                     }
-                    if (w, h) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+                    if (w, h) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
                         save_picture(s.save_screens.as_deref(), s.screens_every, "screen", dd.screen_updates, pixels, pitch);
                     }
                 }
@@ -928,7 +937,11 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 stdcall_return(c, 6, DDERR_UNSUPPORTED);
                 return true;
             }
-            let rect = if source_rect != 0 { read_words::<4>(source_rect) } else { [0, 0, sw, sh] };
+            // A screen surface is stretched over the frame's width only (widescreen.rs: the
+            // first `active()` columns; the source rectangle is the camera's view of that frame).
+            let wide = |w: u32, h: u32| (w, h) == (crate::widescreen::width(), MODE_HEIGHT);
+            let dw = if wide(dw, dh) { crate::widescreen::active().min(dw) } else { dw };
+            let rect = if source_rect != 0 { read_words::<4>(source_rect) } else { [0, 0, if wide(sw, sh) { crate::widescreen::active().min(sw) } else { sw }, sh] };
             let [x1, y1, x2, y2] = [rect[0].min(sw), rect[1].min(sh), rect[2].min(sw), rect[3].min(sh)];
             if x2 <= x1 || y2 <= y1 {
                 stdcall_return(c, 6, DDERR_INVALIDPARAMS);
@@ -940,7 +953,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     let exact = crate::zoom::exact_rect([x1, y1, x2, y2]).unwrap_or([x1, y1, x2, y2].map(|v| v as f32));
                     let r = dd.metal.as_mut().expect("metal");
                     r.sync(from);
-                    r.stretch(from, exact, [x1, y1, x2, y2], to, depth);
+                    r.stretch(from, exact, [x1, y1, x2, y2], to, depth, dw);
                 }
                 _ => {
                     // In guest memory: nearest neighbour.
@@ -1146,16 +1159,19 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if s.dump_items.contains(&dd.frames) {
                 crate::studies::dump_items(c, dd.frames);
             }
+            if s.level_up.contains(&dd.frames) {
+                crate::studies::level_up(c);
+            }
             if let Some((first, last, folder)) = s.save_globals.as_ref().filter(|g| (g.0..=g.1).contains(&dd.frames)) {
                 let _ = (first, last);
                 crate::studies::save_globals(folder, dd.frames);
             }
             let software = dd.metal.is_none();
             let front = dd.surface(this).expect("front");
-            if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) && software {
+            if (front.width, front.height) == (crate::widescreen::width(), crate::display::HEIGHT as u32) && software {
                 crate::display::submit(front.pixels, front.pitch);
             }
-            if (front.width, front.height) == (crate::display::WIDTH as u32, crate::display::HEIGHT as u32) {
+            if (front.width, front.height) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
                 let (pixels, pitch) = (front.pixels, front.pitch);
                 save_picture(s.save_screens.as_deref(), s.screens_every, "frame", dd.frames, pixels, pitch);
             }
@@ -1332,7 +1348,8 @@ fn save_picture(folder: Option<&std::path::Path>, every: u32, kind: &str, n: u32
         return;
     }
     let file = folder.join(format!("{kind}_{n:06}.bmp"));
-    if let Err(e) = crate::display::save_bmp(&file, &crate::display::read_picture(pixels, pitch)) {
+    let w = (crate::widescreen::active() as usize).min(pitch as usize / 2);
+    if let Err(e) = crate::display::save_bmp_sized(&file, &crate::display::read_picture_sized(pixels, pitch, w), w) {
         eprintln!("gorky17: warning: can't save {}: {e}", file.display());
     }
 }

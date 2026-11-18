@@ -10,6 +10,11 @@
 //!       the hooks file ("0x004012a0 entry WinMain" per line, # for comments) start with a call
 //!       to the runtime: `entry` rt_entered(c, address), so the runtime knows when they run;
 //!       `replace` if (rt_replaced(c, address)) return;, so our code can do their work instead.
+//!       A `width` line ("0x0045165a width 0x280 name") names an instruction whose immediate or
+//!       displacement is a fixed screen width or edge: it is emitted as `(0x280u + rt_frame_extra())`,
+//!       the frame's width beyond 640 added (widescreen); with a multiplier ("0x004812f5 width 0x500
+//!       x2 name": a row's bytes) `(0x500u + 2u * rt_frame_extra())`, or a fraction ("x1/2": a
+//!       centre) `(0x134u + rt_frame_extra() / 2u)`. An error if the instruction has no such value.
 //!   recompiler report <gorky17.exe> <Functions.json> <Exceptions.json>
 //!       Translates every function in memory and reports what's missing: which instructions
 //!       are not supported yet, in how many functions, and which functions pass flags to
@@ -123,6 +128,10 @@ fn generate(p: &Program, img: &Image, out_dir: &str) {
         for &fi in chunk {
             let t = translate_function(p, img, fi);
             untranslated += t.errors.len();
+            for (addr, e) in t.errors.iter().filter(|(_, e)| e.starts_with("width patch")) {
+                eprintln!("hooks file: {e} at 0x{addr:x}");
+                std::process::exit(2);
+            }
             out.push('\n');
             out.push_str(&t.code);
         }
@@ -309,7 +318,32 @@ fn main() {
                 for line in text.lines().map(|l| l.split('#').next().unwrap().trim()).filter(|l| !l.is_empty()) {
                     let mut parts = line.split_whitespace();
                     let addr = hex(parts.next().unwrap());
-                    let known = match parts.next() {
+                    let kind = parts.next();
+                    if kind == Some("width") {
+                        // An instruction's address, then its immediate (hex).
+                        let Some(value) = parts.next().filter(|v| v.starts_with("0x")).map(hex) else {
+                            eprintln!("hooks file: bad width line (instruction address, width, immediate): {line}");
+                            std::process::exit(2);
+                        };
+                        // An optional multiplier: x2 (a row's bytes), x960 (a picture's), x1/2 (a
+                        // centre), else 1.
+                        let (times, divisor) = match parts.next() {
+                            Some(t) if t.starts_with('x') => {
+                                let (n, d) = t[1..].split_once('/').unwrap_or((&t[1..], "1"));
+                                match (n.parse::<u64>(), d.parse::<u64>()) {
+                                    (Ok(n), Ok(d)) if n > 0 && d > 0 => (n, d),
+                                    _ => {
+                                        eprintln!("hooks file: bad width multiplier: {line}");
+                                        std::process::exit(2);
+                                    }
+                                }
+                            }
+                            _ => (1, 1),
+                        };
+                        p.width_patches.insert(addr, (value, times, divisor));
+                        continue;
+                    }
+                    let known = match kind {
                         Some("entry") => { p.entry_hooks.insert(addr); true }
                         Some("replace") => { p.replace_hooks.insert(addr); true }
                         _ => false,
@@ -319,6 +353,16 @@ fn main() {
                         std::process::exit(2);
                     }
                 }
+            }
+            // Every width patch must name an instruction of some function.
+            for addr in p.width_patches.keys() {
+                if !p.decoded.iter().any(|d| d.index.contains_key(addr)) {
+                    eprintln!("hooks file: width patch 0x{addr:x} is not an instruction of any function");
+                    std::process::exit(2);
+                }
+            }
+            if !p.width_patches.is_empty() {
+                println!("width patches: {}", p.width_patches.len());
             }
             generate(&p, &img, &args[5]);
         }

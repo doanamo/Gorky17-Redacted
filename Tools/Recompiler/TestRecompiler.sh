@@ -177,7 +177,18 @@ B=$out/Build
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 30
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0
 expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8439
-expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" _setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_replaced,rt_resume_pop,rt_resume_push,sin,tan
+expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" _setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_frame_extra,rt_replaced,rt_resume_pop,rt_resume_push,sin,tan
+# Width patches (hooks.txt `width`, widescreen): each named immediate becomes
+# (value + rt_frame_extra()); a patch on an instruction without that immediate, or on an
+# address that is no instruction, stops the build.
+expect "build: width patches"             "$(grep -oE 'width patches: [0-9]+' "$B/Objects/generate.txt" | grep -oE '[0-9]+')" 57
+expect "build: patched, x1 x2 x960 x1/2"  "$(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 2u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 960u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra() / 2u)' | tr -d ' ')" "17 21 12 7"
+printf '0x0045165a width 0x123 wrong_value\n' > "$out/bad_width.txt"
+code=0; $RC generate Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$out/BadWidth" "$out/bad_width.txt" > "$out/bad_width_out.txt" 2>&1 || code=$?
+expect "build: a wrong width patch stops" "$code $(grep -c 'no immediate 0x123u' "$out/bad_width_out.txt" | tr -d ' ')" "2 1"
+printf '0x0045165b width 0x280 not_an_instruction\n' > "$out/bad_width.txt"
+code=0; $RC generate Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$out/BadWidth" "$out/bad_width.txt" > "$out/bad_width_out.txt" 2>&1 || code=$?
+expect "build: a width patch off an instruction stops" "$code $(grep -c 'not an instruction' "$out/bad_width_out.txt" | tr -d ' ')" "2 1"
 expect "build: native.o provides"         "$(nm "$B/Objects/native.o" | grep ' T ' | sed 's/.* _//' | paste -sd, -)" rt_RaiseException,rt_RtlUnwind,rt_continue,rt_copied_code,rt_copied_code_print,rt_cpu_layout,rt_exit_thread,rt_generated_code,rt_generated_code_describe,rt_guard_low_memory,rt_nested_handler,rt_resume_pop,rt_resume_push,rt_run_thread,span_additive,span_additive_ztest,span_darken_ztest,span_keyed_ztest,span_keyed_ztest_stipple,span_lit,span_lit_stipple,span_lit_ztest,span_lit_ztest_stipple,span_lit_zwrite,span_lit_zwrite_stipple,span_shaded_ztest,span_shaded_ztest_stipple,span_shaded_zwrite,span_shaded_zwrite_stipple,span_translucent_ztest
 
 echo "== Switch tables, shared code and dispatch, linked against the whole game (milestone M3)"

@@ -412,7 +412,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=201 sure=154 guess=47"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=240 sure=169 guess=71"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
@@ -478,5 +478,33 @@ expect "code copies: opcode patches"     "$(num $L 'RESULT patches' 'opcode-patc
 expect "code copies: jumps leaving a routine" "$(num $L 'RESULT patches' 'leaving-jumps=[0-9]+' | grep -oE '[0-9]+')" 0
 expect "code copies: immediate patches"  "$(grep -c 'immediate of' $L | tr -d ' ')" 58
 expect "code copies: displacement patches" "$(grep -c 'displacement of' $L | tr -d ' ')" 73
+
+echo "== Widescreen: where the code assumes a 640x480 screen (FindScreenSize.py, on the recompiler's output)"
+if [ -d Build/Generated ]; then
+    $P/FindScreenSize.py Build/Generated "$logs/ScreenSize.txt" > "$logs/ScreenSize.out"
+    L=$logs/ScreenSize.out
+    expect "screen size: functions"          "$(num $L 'RESULT' 'functions=[0-9]+' | grep -oE '[0-9]+')" 72
+    expect "screen size: instructions"       "$(num $L 'RESULT' 'instructions=[0-9]+' | grep -oE '[0-9]+')" 271
+    expect "screen size: view centre writers" "$(num $L 'RESULT' 'view-centre-writers=[0-9]+' | grep -oE '[0-9]+')" 4
+    expect "screen size: renderer size reads" "$(num $L 'RESULT' 'renderer-size-reads=[0-9]+' | grep -oE '[0-9]+')" 12
+    expect "screen size: renderer size functions" "$(num $L 'RESULT' 'renderer-size-functions=[0-9]+' | grep -oE '[0-9]+')" 9
+    expect "screen size: camera code with 320/240" "$(num $L 'RESULT' 'camera-centring=[0-9]+' | grep -oE '[0-9]+')" 5
+    # The interface (Source/Runtime/RESULTS.md, "Widescreen: the interface centred").
+    $P/ListCalls.py 004b1d50 > "$logs/PanelDrawCalls.txt"
+    expect "interface: battle_panel_draw's calls" "$(num "$logs/PanelDrawCalls.txt" 'RESULT' 'calls=[0-9]+' | grep -oE '[0-9]+')" 34
+    $P/FindCallers.py 004b1d50 > "$logs/PanelDrawCallers.txt"
+    expect "interface: callers of battle_panel_draw" "$(grep -c 'called by' "$logs/PanelDrawCallers.txt" | tr -d ' ')" 14
+else
+    skip "screen size and interface" 8 "no Build/Generated (run ./BuildGame.sh)"
+fi
+# The location's modes: vtables (+4 update, +8 draw) holding the draws that call the panel.
+$P/FindPointers.py 4526a0 450900 456c60 457970 459b40 4b3330 4585c0 > "$logs/ModeDraws.txt"
+expect "interface: mode draws found in vtables" "$(num "$logs/ModeDraws.txt" 'RESULT' 'found=[0-9]+' | grep -oE '[0-9]+')" 7
+$P/BattleImages.py > "$logs/BattleImages.txt"
+L=$logs/BattleImages.txt
+expect "battles: background pictures"     "$(num $L 'RESULT' 'battles=[0-9]+' | grep -oE '[0-9]+')" 44
+expect "battles: wider than 640"          "$(num $L 'RESULT' 'wider-than-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 34
+expect "battles: exactly 640 wide"        "$(num $L 'RESULT' 'exactly-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 10
+expect "battles: size not read"           "$(num $L 'RESULT' 'unknown=[0-9]+' | grep -oE '[0-9]+')" 0
 
 expect_summary "RunReports"

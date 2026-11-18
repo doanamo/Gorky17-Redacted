@@ -78,6 +78,8 @@ static inline void stdcall_return(Cpu *c, int args, uint32_t value) { c->eax = v
  * its own. */
 __attribute__((weak)) void rt_entered(Cpu *c, uint32_t function) { (void)c; (void)function; }
 __attribute__((weak)) int rt_replaced(Cpu *c, uint32_t function) { (void)c; (void)function; return 0; }
+/* Width patches (hooks.txt `width`): no widescreen, the original 640. */
+__attribute__((weak)) uint32_t rt_frame_extra(void) { return 0; }
 
 static Cpu cpu;
 static const uint32_t STACK = 0x00200000; /* guest stack top */

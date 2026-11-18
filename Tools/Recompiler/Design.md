@@ -158,7 +158,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 - `Tools/Recompiler/`: the tool, a Cargo project (Rust). It shares code with `Tools/Analysis/Analyzer/` through the analyzer's library (`src/lib.rs`: the PE reader so far; decoding walk and switch resolution move there when needed).
 - `Source/Native/`: hand-written C that generated code compiles against: `include/guest.h` (CPU struct, memory macros), later C helpers (exception resume points, flag and x87 helpers), and C tests of the recompiler's output (`tests/`). Standard C naming (lowercase with underscores).
 - `BuildGame.sh` (project root): runs the recompiler and compiles its output. `Build/Generated/` (git-ignored, **never committed**: it's the game's code in another form): `functions.h` and the C files, 300 functions each by address (`code_000.c`… 28 files), later `dispatch.c`; `Build/Objects/`: compiled files combined into `game.o`.
-- Custom code never goes into generated files. Overrides (our function instead of the original, kept as `orig_f_…`), hooks and readable names come from committed files the recompiler reads (DECISIONS.md, 2026-11-14).
+- Custom code never goes into generated files. Overrides (our function instead of the original, kept as `orig_f_…`), hooks and readable names come from committed files the recompiler reads (DECISIONS.md, 2026-11-14). Width patches (an instruction's fixed screen width plus `rt_frame_extra()`, hooks file `width` lines) too (2026-11-18).
 - Inputs: `Game/gorky17.exe`, `Tools/Analysis/Output/Functions.json` (entries, ranges, noReturn), Ghidra's switch targets (a new export), the startup table, the imports.
 
 ## 13. Milestones (small steps, each reported and checked)

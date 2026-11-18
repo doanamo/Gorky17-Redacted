@@ -44,10 +44,12 @@
 0x004080c0  lock_screen                  sure   locks the primary surface (the screen) for drawing straight onto it; sets the screen pointer and pitch
 0x004081c0  unlock_screen                sure   unlocks the primary surface locked by lock_screen
 0x004081e0  unlock_render_target         sure   Unlock and Release of the render target locked by lock_render_target
+0x004084c0  text_canvas                  guess  the text canvas (0x53d438) made from the target's pixels 0x54b1e4, width 0x53d52c, height, pitch; every text drawing gets it
 0x00408500  create_zoom_surface          sure   the hardware zoom: if the driver can stretch-blit (0x54b17c, DDCAPS_BLTSTRETCH, set in apply_device unless "Disable hardware zoom") creates a 640x480 video-memory surface (0x54b1a0) that location_frame draws into while zoomed
 0x00408590  release_zoom_surface         sure   releases the hardware zoom's surface (0x54b1a0) and clears 0x54b170
 0x004085c0  zoom_present                 sure   the hardware zoom's end of frame: Blt of a rectangle of the zoom surface (the visible part, 0x54c170..) stretched over the whole render target
 0x00408650  clear_target                sure   clears the render target to a color (IDirect3DViewport3::Clear2, target only)
+0x00408680  clear_depth_mirror           guess  clears the Software Renderer's depth copy (0x54b154, rows of 0x54b158 bytes) row by row, at most the renderer's width (+8) times 2 bytes
 0x00408710  clear_screen                 sure   clears the back buffer and Z-buffer to a color: Direct3D's Clear2, or its own code for the Software Renderer
 0x00408820  push_depth_test              sure   saves the depth test setting (ZFUNC) on a stack of 8
 0x00408890  pop_depth_test               sure   restores the depth test setting saved by push_depth_test
@@ -63,9 +65,17 @@
 0x0040a400  set_texture_wrap             sure   texture addressing: 0 clamp, 1 wrap (TEXTUREADDRESSU/V); remembers it (0x51c9a4); unguarded, also for the Software Renderer
 0x0040a460  get_texture_wrap             sure   returns the texture addressing set_texture_wrap remembered
 0x0040a470  set_specular                 sure   specular highlights on or off (SPECULARENABLE): on only if asked, blend mode not 2 and allowed (0x51c9b0); unguarded
+0x0040a4c0  view_setup_a                 sure   a render API's view set-up (through the table at 0x64261c): the 3D picture's centre (0x545688/0x545684 = renderer width/height x 0.5) and scale (0x545690/0x54568c, x 0.996 or 0.998)
 0x0040a690  is_software_renderer         sure   whether the Software Renderer draws (flag 0x54b150)
+0x0040b300  view_setup_b                 sure   another copy of view_setup_a's centre and scale set-up (from the renderer's width and height)
 0x0040bba0  measure_zbuffer_depths       sure   Direct3D only: draws 256x256 one-pixel triangles at known depths with the Z-buffer on, reads the Z-buffer back into the table 0x571764 (65536 16-bit values) that turns background depths into Z values; callers retry 10 times, then "DirectX initialization failure"; hooked (depth_calibration.rs) to answer as a 640x480 Z-buffer
+0x0040be60  clip_to_renderer_width       guess  clips a horizontal run (start, length) to the renderer's width (+8)
 0x0040c0d0  draw_sprite                  sure   draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer
+0x0040c8e0  draw_rect_quad               guess  a filled, translucent rectangle (x, y, w, h, alpha) as a Direct3D quad (the location's fade at 0x420b55; the timed bar of f_0045aad0 at y 440)
+0x0040cc30  shadow_texture_create        guess  (Direct3D path) makes the shadow texture and its 8 x 8 screen cells (shadow_cells_make)
+0x0040cf70  shadow_cells_make            guess  the 64 shadow cells at 0x54b200 (0x34 bytes: used, ..., screen x0 y0 x1 y1 at +0x14, texture u0 v0 u1 v1): 80 x 60 pixels each, a 640 x 480 screen (widescreen spreads them)
+0x0040d610  view_setup_c                 sure   another copy of view_setup_a's centre and scale set-up (from the renderer's width and height)
+0x0040e0b0  view_setup_d                 sure   another copy of view_setup_a's centre and scale set-up; runs while the location's characters are drawn (Software Renderer)
 0x0040eed0  load_music                   sure   loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem)
 0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
@@ -81,10 +91,14 @@
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
 0x004169e0  load_sprite_set              sure   returns the sprite set (.spr) of that name, loading it the first time; later calls count references
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)
+0x00417f40  console_lines_draw           guess  20 text lines at x 0, y 16-336 (this + 0xa4), when this + 0x76dc is set; drawn by draw_screen over every screen (a debug console?)
+0x00418d50  shadow_frame_reset           guess  per frame: the casters' count and the cells' used flags to 0, each caster rectangle to 642 x 482 .. 0
 0x0041b920  draw_sprite_frame            sure   draws one frame of a sprite set (this) at x, y (frame, part rectangle or 0) into the target at 0x54c150, clipped to 0x54c170; the cursor is mouse.spr drawn at the mouse
 0x0041c3a0  copy_pixels_mmx              sure   copies 16-bit pixels with MMX (8 bytes at a time); draw_sprite_row_mmx's copy
 0x0041c5a0  draw_sprite_row_mmx          sure   draw_sprite_row for CPUs with MMX (0x659114): the same pixels, copied by copy_pixels_mmx
 0x0041c8a0  draw_sprite_row              sure   draws one row of a compressed sprite frame: skip n pixels (< 0x8000), n times one color (0x8000), n pixels as they are (0xc000), 0 ends
+0x0041ef60  fade_out_location            guess  draws the location once, copies it (f_004815a0) and presents darker copies (f_00481810) for a given time, until a key or click
+0x0041f090  change_location              guess  leaves the location (autosave, a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in
 0x0041fe80  zoom_step                    sure   per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also a blended camera move between two points (0x59276c, whole pixels)
 0x00420030  zoom_to                      sure   starts a zoom: target clamped to 1.0-2.0 (0x51dff0) and step per tick (0x592848); the scriptlet command ZOOM (percent 100-200) and debug keys call it
 0x004201d0  debug_keys_update            sure   every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first
@@ -95,6 +109,7 @@
 0x0042b300  hero_update_held           guess  updates what a hero holds after its equipped item (hero+0x3250) changed (item_list_update and the give call it on the hero)
 0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
 0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to
+0x0042da80  location_frame_thunk         sure   jumps to location_frame (draw_screen's screen 1; the fades call it too); hooked (widescreen.rs)
 0x0042dd70  inventory_close            sure   closes the inventory screen (Exit, Escape); does not put back an item held on the mouse (0x5a5c18, known bug 6); hooked (inventory_close.rs)
 0x0042dec0  inventory_update             sure   the inventory screen's tick (screen 2): its widgets, the dragged item, tooltips
 0x0042e790  item_description_draw      sure   the inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item
@@ -103,9 +118,11 @@
 0x00430070  camera_update_view          guess  camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c)
 0x00430200  camera_move_to               sure   camera object 0x54c100 (this): sets its position (+0x58 x, +0x5c y, whole pixels) clamped to the map, then camera_build_projection
 0x004302b0  camera_set_scale             guess  sets the camera's scale (+0x54, float: the zoom) and calls camera_update_view
+0x00431c10  world_object_add             guess  puts an object at the head of the list 0x63bcb8 (prev +0x2bc, next +0x2c0), then calls its vtable +0x20 and +0x34; sounds and effects (ground_point_act)
 0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
 0x004325b0  positional_sound_start       sure   starts a sound at a place: "%s.wav", volume and pan from the place (0x432a70), looping or once
 0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
+0x00432a70  sound_place_volume_pan       guess  a positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0)
 0x00436940  create_video_stream          sure   creates DirectShow's multimedia stream (CoCreateInstance) for a video
 0x00436ae0  play_video                   sure   the only video player: plays an ASF file into a DirectDraw surface until its end or a key
 0x00437640  renderer_construct           sure   the renderer's constructor (one renderer object, 0x170 bytes)
@@ -158,6 +175,7 @@
 0x00450770  target_unit_mode_update_1   guess  per-frame update of a unit-target mode (item or the like on a unit, tooltip 0x1f7/0x20a; this+0x68 the hero): right click cancels, left click acts on the unit under the mouse; hooked (aim.rs)
 0x00450af0  target_unit_mode_update_2   guess  per-frame update of a unit-target mode (tooltip 0x20b; this+0x68 the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
 0x00451240  battle_mode_update           guess  the normal battle mode's per-frame update: gives the mouse to battle_panel_update first, then the ground
+0x00451630  ground_point_act             guess  stdcall (x, y): the screen point (only x < 640, y < 480) to a 3D pick (f_00496640) and a map point, then acts on it (f_00427780) with a sound for yes or no; its 640 is fixed (widescreen: clicks right of 640 ignored)
 0x00452520  aim_mode_update              sure   the attack aiming mode's per-frame update: right click cancels, left click attacks the tile under the mouse; hooked (aim.rs) so a click on the battle panel cancels
 0x004526a0  aim_mode_draw                sure   draws the aiming mode's panel and the crosshair at the mouse (frame 6 + hit chance / 10)
 0x00452a00  aim_mode_cancel              sure   leaves the aiming mode: back to the previous mode (and the defend animation if a defend was on)
@@ -167,13 +185,17 @@
 0x00453380  facing_arrows_draw          sure   draws facingArrow.3df on the free fields around the hero being turned; adds 1.0 (0x5247a0) to the pulse phase 0x651c9c per call (facing_arrows.rs)
 0x004536e0  target_unit_mode_update_3   guess  per-frame update of a unit-target mode (tooltip 0x1f7/0x20a; this+0x6c the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
 0x00453ce0  target_unit_mode_update_4   guess  per-frame update of a unit-target mode (tooltip 0x4 or 0x12, 0x20b; this+0x6c the hero): same pattern; hooked (aim.rs)
+0x00455d90  cursor_text_draw             guess  draws the text buffer 0x651b50 beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen)
 0x004570c0  chest_take_items            sure   the chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner)
 0x0045a190  load_interface_sprites       guess  loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c)
 0x0045a870  game_keys_update             guess  per-frame key handling: Space flips the interface panel's shown flag (0x5247d0) unless game_state_blocks_save, also keys 0x0e and 0x63
+0x0045aad0  timed_bar_draw               guess  a translucent bar at y 440 (draw_rect_quad), fading by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame
+0x0045ac10  location_mode_draw           guess  location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set, black bars 640 wide at the top and bottom (0x64eafc rows: cutscene letterbox?)
+0x0045b920  selection_brackets_draw      guess  the four corner brackets around a unit (frames 0-3 of set 0x4000305c in the trace); scene-bound, called by mode draws
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
 0x0045bf90  game_state_blocks_save       guess  true while something forbids saving (0x68b154 set, or the current mode object is one of three at 0x651ad0, 0x64ef40, 0x64fdc0); the Escape menu's save item needs it false
-0x0045c540  edge_scroll_jump             guess  moves the camera 25 pixels when the mouse (0x5358b4/b8) is within 15-20 pixels of a screen edge
+0x0045c540  edge_scroll_jump             guess  moves the camera 25 pixels when the mouse (0x5358b4/b8) is within 15-20 pixels of a screen edge; the right edge is a fixed x > 620 (widescreen: fires in the middle of a wide frame), the smooth one uses 0x51cbc0
 0x0045c5f0  edge_scroll_smooth           guess  scrolls the camera by the mouse's depth into the screen edge, in floating point, truncated to whole pixels (_ftol) for camera_move_to
 0x0045c6b0  item_tooltip_set             sure   writes an item's tooltip into the buffer: healing item (kind 0x14) "Name +N HP", weapon with a level "Name Lv.N", else the name; replaced (item_tooltip.rs)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
@@ -184,10 +206,21 @@
 0x0047ab90  menu_text_width             sure   the width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances
 0x0047ad40  menu_font_new                guess  the menu font object's constructor (thiscall; name 0x51db34, 256, 256, -6): a 0x1418-byte object, made in build_main_menu
 0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
+0x0047b4e0  draw_text                    guess  draws a text on the text canvas (text_canvas) at x, y in a colour, with a shadow when asked (f_00435820 twice)
+0x0047b640  draw_text_centred            guess  draws a text centred on x (its width from f_0047b5e0), via draw_text; the battle panel's HP numbers
 0x0047d6e0  draw_portrait  guess  draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed (args: rect, sprite, state); hooked (portrait.rs) so the battle panel greys heroes out of attacks
 0x0047d880  find_owner_item_stack     sure   the item object with a given item id (+0x58) owned by a given hero name (+0x354), searching the global item list 0x63bcb8; null if none
+0x00480e40  fade_row                     guess  one row of the fade: the copy's row darkened by the level, with the second picture 614400 bytes in
+0x00481220  screen_copy_alloc            sure   allocates the screen copy buffer 0x6b4c64 (0x258040 bytes, aligned to 32)
+0x00481260  screen_copy_free             sure   frees the screen copy buffer 0x6b4c64
+0x00481280  screen_copy                  guess  copies the locked screen (at most 640 x 480, rows of 1280 bytes) into the copy buffer (the squeeze transition's picture)
+0x00481360  screen_copy_for_fade         guess  copies the screen into the copy buffer and prepares the second picture 614400 bytes in (f_00480c70), for fading (change_location)
+0x004815a0  screen_copy_for_fade_2       guess  the same as screen_copy_for_fade (fade_out_location's)
+0x00481810  fade_draw                    guess  (level, ...) draws the copy darkened by the level into the locked screen, at most 640 x 480 (fade_row; with MMX the row code at 0x480f90 through the pointer 0x6b4c60)
 0x00481ce0  party_refresh                sure   rebuilds the party array (0x6b4e78, count 0x6b4e90) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader)
 0x00481f50  hero_has_special_item        sure   true if the item (by id) is in the hero's own list of special items (table 0x5270a0, 2 heroes; their own weapons)
+0x0048f9c0  hero_level_experience        sure   the experience a level (0-19) needs, from a table; 0 otherwise
+0x0048fa30  hero_add_experience          sure   thiscall on a hero: adds the pending experience (+0x245d4) to the experience ([+0x248c8]), raises the level ([+0x248cc]) while it exceeds hero_level_experience, 5 points a level; then the level-up screen: stats_popup_open at 250,40 as the mode with the points
 0x0048fdb0  item_level_for_hero          guess  the level of an item (by name id) for the hero in ecx; 0 if none
 0x004ad240  item_owner_from_script     sure   reads the item's script variable "Owner" into +0x354 (a default name if it has none)
 0x004adad0  set_item_owner             sure   sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it
@@ -196,6 +229,12 @@
 0x004ae1e0  load_jpeg_to_surface         guess  decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter
 0x004ae970  scroll_widget_position       guess  a scroll bar widget's position (this+0x34): the first item shown
 0x004aea50  scroll_widget_update         guess  a scroll bar widget's per-frame update (mouse on the track, handle drag, wheel and keys); used by the item list (this+0x28)
+0x004af020  weapon_skills_open           sure   opens the battle panel's weapon skills popup (thiscall on 0x6c5b58; x 5, y 0x28): it slides in from the left edge; battle_panel_update calls it for the pistol button, flag 0x6c6249
+0x004af110  weapon_skills_update         sure   the weapon skills popup's per-frame update (slide, scroll bar, mouse; 2 when closed); replaced (widescreen.rs: the frame's mouse in a wide frame)
+0x004af450  weapon_skills_draw           sure   draws the weapon skills popup (the hero's portrait and name, the weapons with their levels, a scroll bar); battle_panel_draw calls it first when 0x6c6249 is set
+0x004af780  stats_popup_open             sure   opens the battle panel's character stats popup (thiscall on 0x6c5fd0; x 450, y 60): it slides in from the right edge; battle_panel_update calls it for the chart button, flag 0x6c624a
+0x004af890  stats_popup_update           sure   the character stats popup's per-frame update (slide, mouse; 2 when closed); replaced (widescreen.rs: the frame's mouse in a wide frame)
+0x004afe00  stats_popup_draw             sure   draws the character stats popup (portrait, name, level, experience, HP, walk range, luck, accuracy, counter attack, calmness bars); battle_panel_draw calls it when 0x6c624a is set
 0x004b0ed0  item_list_open               sure   opens the item list panel (item_list.spr at 83,185; sorts the entries, sets the scroll bar); vtable 0x50b698 entry 0
 0x004b0f90  item_list_update             sure   the item list's per-frame update: tooltip, a click uses or picks the item, right click closes, true when the mouse is over it; replaced (item_list.rs)
 0x004b12f0  item_list_draw               sure   draws the item list: background, scroll bar, the items with their counts; replaced (item_list.rs)

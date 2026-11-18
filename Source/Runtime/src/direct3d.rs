@@ -34,7 +34,7 @@
 //! All Metal work goes to the queue the window also uses (display.rs, `metal`), so it runs in
 //! the order it was sent. The only waits are the reads back into guest memory.
 
-use crate::display::{HEIGHT, WIDTH};
+use crate::display::HEIGHT;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
@@ -42,8 +42,13 @@ use objc2_metal::*;
 use std::collections::{BTreeMap, HashMap};
 use std::ptr::NonNull;
 
-const W: usize = WIDTH;
 const H: usize = HEIGHT;
+
+/// The game's surfaces' width in pixels: 640, or wider with widescreen (widescreen.rs, fixed for
+/// the run). The twins cover all of it; a frame uses its first `widescreen::active()` columns.
+fn cols() -> usize {
+    crate::widescreen::width() as usize
+}
 
 /// A vertex as our shader reads it (32 bytes): the game's vertex in any format is converted to
 /// this (ddraw.rs). Colours are Direct3D's 0xAARRGGBB.
@@ -199,7 +204,7 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
                      constant float &point_size [[buffer(1)]]) {
     InVertex v = vertices[id];
     // Direct3D's pixel centres are at whole coordinates, Metal's at .5.
-    float2 ndc = float2((v.p.x + 0.5) / 320.0 - 1.0, 1.0 - (v.p.y + 0.5) / 240.0);
+    float2 ndc = float2((v.p.x + 0.5) / GAME_HALF_W - 1.0, 1.0 - (v.p.y + 0.5) / 240.0);
     float w = v.p.w > 0.0 ? 1.0 / v.p.w : 1.0;
     Out o;
     o.position = float4(ndc * w, v.p.z * w, w);
@@ -245,7 +250,7 @@ vertex Plain vertex_clear(uint id [[vertex_id]], constant Clear &c [[buffer(0)]]
     const float2 corners[6] = { {0,0}, {1,0}, {0,1}, {1,0}, {1,1}, {0,1} };
     float2 p = mix(c.rect.xy, c.rect.zw, corners[id]);
     Plain o;
-    o.position = float4(p.x / 320.0 - 1.0, 1.0 - p.y / 240.0, c.z, 1.0);
+    o.position = float4(p.x / GAME_HALF_W - 1.0, 1.0 - p.y / 240.0, c.z, 1.0);
     return o;
 }
 fragment float4 fragment_clear(Plain in [[stage_in]], constant Clear &c [[buffer(0)]]) { return c.color; }
@@ -263,16 +268,16 @@ vertex Plain vertex_full(uint id [[vertex_id]]) {
 struct Fit { float2 size; float prescale; float smooth; };
 
 float2 game_position(float2 twin_position, constant Fit &f) {
-    return twin_position * float2(640.0, 480.0) / f.size;
+    return twin_position * float2(GAME_W, 480.0) / f.size;
 }
 
 uint2 game_pixel(float2 p) {
-    return min(uint2(p), uint2(639, 479));
+    return min(uint2(p), uint2(GAME_LAST, 479));
 }
 
 float4 game_color(const device uint *pixels, int2 p) {
-    p = clamp(p, int2(0), int2(639, 479));
-    return unpack_unorm4x8_to_float(pixels[p.y * 640 + p.x]).zyxw;
+    p = clamp(p, int2(0), int2(GAME_LAST, 479));
+    return unpack_unorm4x8_to_float(pixels[p.y * GAME_COLS + p.x]).zyxw;
 }
 
 // The game's own drawing into the twin: one 32-bit value per game pixel, 0xAARRGGBB, alpha 0 =
@@ -283,7 +288,7 @@ fragment float4 fragment_paint(Plain in [[stage_in]], const device uint *pixels 
                                constant Fit &f [[buffer(1)]]) {
     float2 texel = game_position(in.position.xy, f);
     uint2 n = game_pixel(texel);
-    if ((pixels[n.y * 640 + n.x] >> 24) == 0) discard_fragment();
+    if ((pixels[n.y * GAME_COLS + n.x] >> 24) == 0) discard_fragment();
     return filtered(pixels, texel, f.prescale, f.smooth);
 }
 
@@ -319,7 +324,7 @@ float4 filtered(const device uint *pixels, float2 texel, float prescale, float s
 fragment float4 fragment_paint_upscaled(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
                                         constant Fit &f [[buffer(1)]], texture2d<float> upscaled [[texture(0)]]) {
     uint2 n = game_pixel(game_position(in.position.xy, f));
-    if ((pixels[n.y * 640 + n.x] >> 24) == 0) discard_fragment();
+    if ((pixels[n.y * GAME_COLS + n.x] >> 24) == 0) discard_fragment();
     return float4(upscaled.read(uint2(in.position.xy)).rgb, 1.0);
 }
 
@@ -341,7 +346,7 @@ fragment float4 fragment_stretch(Plain in [[stage_in]], const device uint *pixel
 fragment float4 fragment_stretch_upscaled(Plain in [[stage_in]], constant Stretch &s [[buffer(1)]],
                                           texture2d<float> upscaled [[texture(0)]]) {
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
-    return float4(upscaled.sample(linear, stretch_position(in.position.xy, s) / float2(640.0, 480.0)).rgb, 1.0);
+    return float4(upscaled.sample(linear, stretch_position(in.position.xy, s) / float2(GAME_W, 480.0)).rgb, 1.0);
 }
 
 // The game's depths into the depth twin: negative = not written by the game. Nearest.
@@ -349,7 +354,7 @@ struct Depth { float depth [[depth(any)]]; };
 fragment Depth fragment_paint_depth(Plain in [[stage_in]], const device float *depths [[buffer(0)]],
                                     constant Fit &f [[buffer(1)]]) {
     uint2 p = game_pixel(game_position(in.position.xy, f));
-    float z = depths[p.y * 640 + p.x];
+    float z = depths[p.y * GAME_COLS + p.x];
     if (z < 0.0) discard_fragment();
     Depth o;
     o.depth = z;
@@ -363,7 +368,7 @@ struct Shrunk { float4 color [[color(0)]]; float2 depth [[color(1)]]; };
 fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[texture(0)]],
                                 DEPTH_TEXTURE depth [[texture(1)]], constant Fit &f [[buffer(0)]]) {
     float2 game = floor(in.position.xy);
-    float2 per = f.size / float2(640.0, 480.0);
+    float2 per = f.size / float2(GAME_W, 480.0);
     uint2 from = uint2(game * per);
     uint2 to = max(uint2((game + 1.0) * per), from + 1);
     to = min(to, uint2(f.size));
@@ -421,7 +426,7 @@ impl Upscaler {
             let d: Retained<objc2::runtime::AnyObject> = msg_send_id![class!(MTLFXSpatialScalerDescriptor), new];
             let _: () = msg_send![&d, setColorTextureFormat: MTLPixelFormat::BGRA8Unorm];
             let _: () = msg_send![&d, setOutputTextureFormat: MTLPixelFormat::BGRA8Unorm];
-            let _: () = msg_send![&d, setInputWidth: W];
+            let _: () = msg_send![&d, setInputWidth: cols()];
             let _: () = msg_send![&d, setInputHeight: H];
             let _: () = msg_send![&d, setOutputWidth: size.0 as usize];
             let _: () = msg_send![&d, setOutputHeight: size.1 as usize];
@@ -443,7 +448,7 @@ impl Upscaler {
         unsafe {
             let _: () = msg_send![&self.scaler, setColorTexture: &**input];
             let _: () = msg_send![&self.scaler, setOutputTexture: &**output];
-            let _: () = msg_send![&self.scaler, setInputContentWidth: W];
+            let _: () = msg_send![&self.scaler, setInputContentWidth: cols()];
             let _: () = msg_send![&self.scaler, setInputContentHeight: H];
             let _: () = msg_send![&self.scaler, encodeToCommandBuffer: &*commands];
         }
@@ -551,7 +556,9 @@ impl Renderer {
             .replace("INTERPOLATION", if affine { "[[center_no_perspective]]" } else { "" })
             .replace("DEPTH_TEXTURE", depth_texture_type)
             .replace("SAMPLES", &samples.to_string());
-        let source = format!("#define DEPTH_READ(p, s) {depth_read}\n{source}");
+        // The surfaces' width (widescreen.rs): GAME_W game pixels across.
+        let w = cols();
+        let source = format!("#define DEPTH_READ(p, s) {depth_read}\n#define GAME_W {w}.0\n#define GAME_HALF_W {}.0\n#define GAME_LAST {}\n#define GAME_COLS {w}\n{source}", w / 2, w - 1);
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .map_err(|e| format!("the Direct3D shader doesn't compile: {e}"))?;
@@ -589,8 +596,8 @@ impl Renderer {
         let stretch_upscaled = pipeline("vertex_full", "fragment_stretch_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let [a, b, c] = clear_pipelines;
         let clear_pipelines = [a?, b?, c?];
-        let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, W, H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
-        let shrunk_depth = texture(&device, MTLPixelFormat::RG32Float, W, H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
+        let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
+        let shrunk_depth = texture(&device, MTLPixelFormat::RG32Float, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
         let white = texture(&device, MTLPixelFormat::BGRA8Unorm, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared)?;
         replace(&white, 1, 1, &[0xffff_ffffu32]);
         eprintln!("gorky17: Direct3D on Metal: {}x{}, {} textures, {}{}", size.0, size.1, if affine { "affine" } else { "perspective-correct" }, if samples > 1 { format!("{samples}x multisampling") } else { "no multisampling".into() }, match filter { Filter::Sharp => "", Filter::Smooth => ", smooth filter", Filter::MetalFx => ", MetalFX upscaling" });
@@ -610,7 +617,7 @@ impl Renderer {
             depth,
             depth_ready: false,
             depth_newer: false,
-            depth_mixed: vec![false; W * H],
+            depth_mixed: vec![false; cols() * H],
             exact_depth: None,
             textures: HashMap::new(),
             pipelines: HashMap::new(),
@@ -642,7 +649,7 @@ impl Renderer {
     /// Where twin pixels lie in the game's picture, and the filter (the shaders' `Fit`).
     fn fit(&self) -> [f32; 4] {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        [w, h, (w / W as f32).min(h / H as f32).floor().max(1.0), (self.filter == Filter::Smooth) as u32 as f32]
+        [w, h, (w / cols() as f32).min(h / H as f32).floor().max(1.0), (self.filter == Filter::Smooth) as u32 as f32]
     }
 
     fn target_index(&self, surface: u32) -> Option<usize> {
@@ -666,7 +673,7 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, newer: false, marked: vec![false; W * H], painted: vec![0; W * H], drawn: vec![true; W * H], interface: false });
+            self.targets.push(Target { surface: target.surface, color, samples, newer: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], interface: false });
         }
         let index = self.target_index(target.surface).expect("target");
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -702,12 +709,12 @@ impl Renderer {
         encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
         self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone() });
         if new {
-            let all = crate::display::read_picture(target.pixels, target.pitch);
+            let all = read_surface(target.pixels, target.pitch);
             self.paint_pixels(&encoder, index, &all, None);
         }
         if !self.depth_ready {
             if let Some(d) = depth {
-                let all = crate::display::read_picture(d.pixels, d.pitch);
+                let all = read_surface(d.pixels, d.pitch);
                 self.paint_depths(&encoder, &all, None);
             }
             self.depth_ready = true;
@@ -785,13 +792,13 @@ impl Renderer {
         };
         // `changed`: the game wrote the pixel; `needed`: and the twin doesn't show that colour
         // already (painted with it and not drawn over since).
-        let mut changed = vec![0u8; W * H];
-        let mut needed = vec![0u8; W * H];
+        let mut changed = vec![0u8; cols() * H];
+        let mut needed = vec![0u8; cols() * H];
         let mut n = 0;
         let t = &self.targets[index];
         match before {
             Some(b) => {
-                for i in y0 * W..y1 * W {
+                for i in y0 * cols()..y1 * cols() {
                     if pixels[i] != b[i] {
                         changed[i] = 1;
                         if self.paint_all || pixels[i] != t.painted[i] || t.drawn[i] {
@@ -804,7 +811,7 @@ impl Renderer {
             None => {
                 changed.fill(1);
                 needed.fill(1);
-                n = W * H;
+                n = cols() * H;
             }
         }
         if n == 0 {
@@ -821,7 +828,7 @@ impl Renderer {
         let t = &mut self.targets[index];
         let marked = &mut t.marked;
         let (painted_colors, drawn) = (&mut t.painted, &mut t.drawn);
-        let mut bounds = [W, H, 0, 0];
+        let mut bounds = [cols(), H, 0, 0];
         let values: Vec<u32> = pixels
             .iter()
             .zip(&changed)
@@ -841,7 +848,7 @@ impl Renderer {
                 if painted != 0 {
                     *painted_color = p;
                     *drawn = false;
-                    let (x, y) = (i % W, i / W);
+                    let (x, y) = (i % cols(), i / cols());
                     bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x + 1), bounds[3].max(y + 1)];
                     0xff00_0000 | widen565(p)
                 } else {
@@ -905,11 +912,11 @@ impl Renderer {
         let (input, output) = match self.upscale_textures.take().filter(|(_, o)| (o.width(), o.height()) == size) {
             Some(pair) => pair,
             None => (
-                texture(&self.device, MTLPixelFormat::BGRA8Unorm, W, H, u.input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?,
+                texture(&self.device, MTLPixelFormat::BGRA8Unorm, cols(), H, u.input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?,
                 texture(&self.device, MTLPixelFormat::BGRA8Unorm, size.0, size.1, u.output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?,
             ),
         };
-        replace(&input, W, H, &opaque);
+        replace(&input, cols(), H, &opaque);
         let commands = u.encode(&self.queue, &input, &output);
         self.committed("upscale", &commands);
         // Free again when the open pass that reads the output is done (it runs after the upscale).
@@ -973,9 +980,9 @@ impl Renderer {
         // side for the filter's edges), put back to the whole twin afterwards.
         let scissor = self.scissor.get().filter(|b| b[0] < b[2] && b[1] < b[3]);
         if let Some([x1, y1, x2, y2]) = scissor {
-            let (sx, sy) = (self.size.0 as f32 / W as f32, self.size.1 as f32 / H as f32);
+            let (sx, sy) = (self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32);
             let (tx1, ty1) = ((x1.saturating_sub(1) as f32 * sx).floor() as usize, (y1.saturating_sub(1) as f32 * sy).floor() as usize);
-            let (tx2, ty2) = ((((x2 + 1).min(W)) as f32 * sx).ceil() as usize, (((y2 + 1).min(H)) as f32 * sy).ceil() as usize);
+            let (tx2, ty2) = ((((x2 + 1).min(cols())) as f32 * sx).ceil() as usize, (((y2 + 1).min(H)) as f32 * sy).ceil() as usize);
             let (tx2, ty2) = (tx2.min(self.size.0 as usize), ty2.min(self.size.1 as usize));
             encoder.setScissorRect(MTLScissorRect { x: tx1, y: ty1, width: tx2 - tx1, height: ty2 - ty1 });
         }
@@ -996,18 +1003,22 @@ impl Renderer {
     /// the whole of `target`'s twin, at the twin's resolution and with the painting's filter. The
     /// game drew only the pixels inside `bounds` (whole pixels, right and bottom excluded), so the
     /// ones outside repeat its edge, for the filters that read beyond it.
-    pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>) {
-        let picture = crate::display::read_picture(source.pixels, source.pitch);
+    /// `width`: the game pixels across it covers (the frame's width, widescreen.rs; the twin's
+    /// columns past it are not shown).
+    pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>, width: u32) {
+        let picture = read_surface(source.pixels, source.pitch);
         let [x1, y1, x2, y2] = bounds.map(|v| v as usize);
-        let (x2, y2) = (x2.clamp(x1 + 1, W), y2.clamp(y1 + 1, H));
-        let values: Vec<u32> = (0..W * H)
+        let (x2, y2) = (x2.clamp(x1 + 1, cols()), y2.clamp(y1 + 1, H));
+        let values: Vec<u32> = (0..cols() * H)
             .map(|i| {
-                let (x, y) = ((i % W).clamp(x1, x2 - 1), (i / W).clamp(y1, y2 - 1));
-                0xff00_0000 | widen565(picture[y * W + x])
+                let (x, y) = ((i % cols()).clamp(x1, x2 - 1), (i / cols()).clamp(y1, y2 - 1));
+                0xff00_0000 | widen565(picture[y * cols() + x])
             })
             .collect();
         let encoder = self.encoder(target, depth);
-        let fit = self.fit();
+        let mut fit = self.fit();
+        // The stretch covers the frame's first `width` game pixels of the twin.
+        fit[0] *= width.clamp(1, cols() as u32) as f32 / cols() as f32;
         let magnified = (fit[0] / (rect[2] - rect[0]).max(1.0)).min(fit[1] / (rect[3] - rect[1]).max(1.0));
         let params = [fit[0], fit[1], magnified.floor().max(1.0), fit[3], rect[0], rect[1], rect[2], rect[3]];
         let depth_state = self.depth_state(8, false);
@@ -1020,7 +1031,7 @@ impl Renderer {
             None => self.full_pass_with(&encoder, &self.stretch, &values, &params, depth_state),
         }
         self.mark_newer(target.surface);
-        self.drawn_over(target.surface, [0.0, 0.0, W as f32, H as f32]);
+        self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);
     }
 
     /// A depth state: D3DCMPFUNC (1 never … 8 always) and depth writing.
@@ -1064,8 +1075,8 @@ impl Renderer {
             let value = (z.clamp(0.0, 1.0) * 65535.0).round() as u16;
             for r in rects {
                 for y in r[1].clamp(0, H as i32)..r[3].clamp(0, H as i32) {
-                    for x in r[0].clamp(0, W as i32)..r[2].clamp(0, W as i32) {
-                        exact[y as usize * W + x as usize] = value;
+                    for x in r[0].clamp(0, cols() as i32)..r[2].clamp(0, cols() as i32) {
+                        exact[y as usize * cols() + x as usize] = value;
                     }
                 }
             }
@@ -1137,7 +1148,7 @@ impl Renderer {
         #[repr(C)]
         struct Shading(u32, u32, u32, u32);
         let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture.as_ref().is_some_and(|t| t.1) as u32);
-        let point_size = (self.size.0 as f32 / W as f32).max(1.0);
+        let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         let vertex_buffer = buffer(&self.device, vertices);
         // SAFETY: buffers and textures as the shader declares them; indices below the vertex count
         // (checked in `primitive`).
@@ -1222,14 +1233,14 @@ impl Renderer {
             return self.drawn_over(surface, rect);
         }
         let Some(i) = self.target_index(surface) else { return };
-        let (x1, x2) = (rect[0].floor().clamp(0.0, W as f32) as usize, (rect[2].ceil() + 1.0).clamp(0.0, W as f32) as usize);
+        let (x1, x2) = (rect[0].floor().clamp(0.0, cols() as f32) as usize, (rect[2].ceil() + 1.0).clamp(0.0, cols() as f32) as usize);
         let (y1, y2) = (rect[1].floor().clamp(0.0, H as f32) as usize, (rect[3].ceil() + 1.0).clamp(0.0, H as f32) as usize);
         let drawn = &mut self.targets[i].drawn;
         for y in y1..y2 {
             for x in x1..x2 {
                 let (px, py) = (x as f32, y as f32);
                 if edges.iter().all(|&(a, b, c)| a * px + b * py + c >= -MARGIN) {
-                    drawn[y * W + x] = true;
+                    drawn[y * cols() + x] = true;
                 }
             }
         }
@@ -1240,12 +1251,12 @@ impl Renderer {
     /// are painted again when the game next writes them (`Target::drawn`).
     fn drawn_over(&mut self, surface: u32, rect: [f32; 4]) {
         let Some(i) = self.target_index(surface) else { return };
-        let [x1, y1, x2, y2] = if rect.iter().all(|v| v.is_finite()) { rect } else { [0.0, 0.0, W as f32, H as f32] };
-        let (x1, x2) = ((x1.floor() - 1.0).clamp(0.0, W as f32) as usize, (x2.ceil() + 1.0).clamp(0.0, W as f32) as usize);
+        let [x1, y1, x2, y2] = if rect.iter().all(|v| v.is_finite()) { rect } else { [0.0, 0.0, cols() as f32, H as f32] };
+        let (x1, x2) = ((x1.floor() - 1.0).clamp(0.0, cols() as f32) as usize, (x2.ceil() + 1.0).clamp(0.0, cols() as f32) as usize);
         let (y1, y2) = ((y1.floor() - 1.0).clamp(0.0, H as f32) as usize, (y2.ceil() + 1.0).clamp(0.0, H as f32) as usize);
         let drawn = &mut self.targets[i].drawn;
         for y in y1..y2 {
-            drawn[y * W + x1..y * W + x2].fill(true);
+            drawn[y * cols() + x1..y * cols() + x2].fill(true);
         }
     }
 
@@ -1346,7 +1357,7 @@ impl Renderer {
         if let Some(exact) = self.exact_depth.as_ref().filter(|_| is_depth) {
             write_picture(surface.pixels, surface.pitch, exact);
         }
-        self.locked.insert(surface.surface, crate::display::read_picture(surface.pixels, surface.pitch));
+        self.locked.insert(surface.surface, read_surface(surface.pixels, surface.pitch));
     }
 
     /// `measure_zbuffer_depths` (f_0040bba0) starts or ends (depth_calibration.rs). It draws
@@ -1360,7 +1371,7 @@ impl Renderer {
     /// Direct3D 6 does, and its `Lock` reads that one. Afterwards every depth is painted again
     /// at the next `Unlock` of the Z-buffer (`depth_mixed`), so the twin follows guest memory.
     pub fn exact_depth(&mut self, on: bool) {
-        self.exact_depth = on.then(|| vec![u16::MAX; W * H]);
+        self.exact_depth = on.then(|| vec![u16::MAX; cols() * H]);
         if !on {
             self.depth_mixed.fill(true);
         }
@@ -1386,10 +1397,10 @@ impl Renderer {
     pub fn unlock(&mut self, surface: Mem, target: Mem, depth: Option<Mem>) {
         self.textures.remove(&surface.surface);
         let Some(before) = self.locked.remove(&surface.surface) else { return };
-        let after = crate::display::read_picture(surface.pixels, surface.pitch);
+        let after = read_surface(surface.pixels, surface.pitch);
         if self.log {
             let changed = after.iter().zip(&before).filter(|(a, b)| a != b).count();
-            let rows = after.chunks_exact(W).zip(before.chunks_exact(W)).filter(|(a, b)| a != b).count();
+            let rows = after.chunks_exact(cols()).zip(before.chunks_exact(cols())).filter(|(a, b)| a != b).count();
             eprintln!("bridge: unlock {:#x} changed {changed} rows {rows}", surface.surface);
         }
         if after == before {
@@ -1441,11 +1452,11 @@ impl Renderer {
         // SAFETY: waits until the GPU is done; then the shared textures hold the result.
         unsafe { commands.waitUntilCompleted() };
         self.timing.2 += waiting.elapsed();
-        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: W, height: H, depth: 1 } };
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: cols(), height: H, depth: 1 } };
         if let Some(m) = color {
-            let mut bgra = vec![0u32; W * H];
+            let mut bgra = vec![0u32; cols() * H];
             // SAFETY: a 640x480 BGRA 8 texture into 640x480 words.
-            unsafe { self.shrunk_color.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), W * 4, region, 0) };
+            unsafe { self.shrunk_color.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), cols() * 4, region, 0) };
             // Each value with its lowest red, green and blue bits flipped (MARK), so that any
             // write by the game shows at Unlock, even of the very colour the shrink gave: a
             // game pixel covers several twin pixels, and a leftover of an earlier frame among them
@@ -1459,9 +1470,9 @@ impl Renderer {
             self.targets[index].marked.fill(true);
         }
         if let Some(d) = depth.filter(|_| self.depth_newer) {
-            let mut z = vec![[0f32; 2]; W * H];
+            let mut z = vec![[0f32; 2]; cols() * H];
             // SAFETY: a 640x480 RG32Float texture into 640x480 pairs of floats.
-            unsafe { self.shrunk_depth.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(z.as_mut_ptr().cast()).unwrap(), W * 8, region, 0) };
+            unsafe { self.shrunk_depth.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(z.as_mut_ptr().cast()).unwrap(), cols() * 8, region, 0) };
             let depths: Vec<u16> = z.iter().map(|&[v, _]| (v.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
             for (m, [_, spread]) in self.depth_mixed.iter_mut().zip(&z) {
                 *m = *spread > 0.0;
@@ -1577,7 +1588,9 @@ impl Renderer {
         commands.commit();
         self.committed("flip", &commands);
         self.log_timing();
-        crate::display::submit_texture(shown, frame);
+        // The frame uses the first `active()` of the twin's columns (widescreen.rs).
+        let columns = crate::display::Columns { width: (crate::widescreen::active() as usize).min(cols()), of: cols() };
+        crate::display::submit_texture(shown, frame, columns);
         self.follow_window(front, back, depth);
         self.follow_power(front, back, depth);
     }
@@ -1652,11 +1665,13 @@ impl Renderer {
 fn wanted_size(fixed_scale: Option<f32>) -> (u32, u32) {
     if let Some(s) = fixed_scale {
         let s = s.clamp(1.0, 8.0);
-        return ((W as f32 * s).round() as u32, (H as f32 * s).round() as u32);
+        return ((cols() as f32 * s).round() as u32, (H as f32 * s).round() as u32);
     }
-    let w = crate::display::PICTURE_WIDTH.load(std::sync::atomic::Ordering::Relaxed);
-    let h = crate::display::PICTURE_HEIGHT.load(std::sync::atomic::Ordering::Relaxed);
-    (w.clamp(W as u32, 8 * W as u32), h.clamp(H as u32, 8 * H as u32))
+    // The window's picture shows the frame's width (640 in a window); the twins cover all the
+    // surfaces' columns at the same scale (widescreen.rs).
+    let h = crate::display::PICTURE_HEIGHT.load(std::sync::atomic::Ordering::Relaxed).clamp(H as u32, 8 * H as u32);
+    let w = (cols() as f64 * h as f64 / H as f64).round() as u32;
+    (w, h)
 }
 
 /// Metal's primitive and the index list for a Direct3D primitive type; fans (which Metal
@@ -1701,7 +1716,7 @@ fn blend_factor(f: u32) -> MTLBlendFactor {
 /// RGB 565 to 0x00RRGGBB.
 /// The first changed row and the one after the last, or None if none changed.
 fn changed_rows(after: &[u16], before: &[u16]) -> Option<(usize, usize)> {
-    let differs = |y: &usize| after[y * W..(y + 1) * W] != before[y * W..(y + 1) * W];
+    let differs = |y: &usize| after[y * cols()..(y + 1) * cols()] != before[y * cols()..(y + 1) * cols()];
     let y0 = (0..H).find(differs)?;
     let y1 = (y0..H).rev().find(differs).expect("a changed row") + 1;
     Some((y0, y1))
@@ -1712,12 +1727,12 @@ fn changed_rows(after: &[u16], before: &[u16]) -> Option<(usize, usize)> {
 fn grow(mask: &[u8], r: usize, (y0, y1): (usize, usize)) -> Vec<u8> {
     // Across: each row's set pixels spread r to the left and right (a running count over a
     // window of 2r + 1).
-    let mut across = vec![0u8; W * H];
+    let mut across = vec![0u8; cols() * H];
     for y in y0..y1 {
-        let (line, out) = (&mask[y * W..(y + 1) * W], &mut across[y * W..(y + 1) * W]);
+        let (line, out) = (&mask[y * cols()..(y + 1) * cols()], &mut across[y * cols()..(y + 1) * cols()]);
         let mut count = 0usize;
-        for i in 0..W + r {
-            if i < W {
+        for i in 0..cols() + r {
+            if i < cols() {
                 count += line[i] as usize;
             }
             if i >= 2 * r + 1 {
@@ -1729,11 +1744,11 @@ fn grow(mask: &[u8], r: usize, (y0, y1): (usize, usize)) -> Vec<u8> {
         }
     }
     // Down: each output row is the OR of the rows within r above and below.
-    let mut out = vec![0u8; W * H];
+    let mut out = vec![0u8; cols() * H];
     for y in y0.saturating_sub(r)..(y1 + r).min(H) {
-        let row = &mut out[y * W..(y + 1) * W];
+        let row = &mut out[y * cols()..(y + 1) * cols()];
         for source in y.saturating_sub(r).max(y0)..(y + r + 1).min(y1) {
-            for (o, a) in row.iter_mut().zip(&across[source * W..(source + 1) * W]) {
+            for (o, a) in row.iter_mut().zip(&across[source * cols()..(source + 1) * cols()]) {
                 *o |= a;
             }
         }
@@ -1741,7 +1756,7 @@ fn grow(mask: &[u8], r: usize, (y0, y1): (usize, usize)) -> Vec<u8> {
     out
 }
 
-fn widen565(p: u16) -> u32 {
+pub fn widen565(p: u16) -> u32 {
     let (r, g, b) = ((p >> 11) as u32 & 31, (p >> 5) as u32 & 63, p as u32 & 31);
     (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2)
 }
@@ -1818,11 +1833,16 @@ fn buffer<T>(device: &ProtocolObject<dyn MTLDevice>, values: &[T]) -> Retained<P
     unsafe { device.newBufferWithBytes_length_options(pointer, bytes, MTLResourceOptions::MTLResourceStorageModeShared) }.expect("Direct3D on Metal: no buffer")
 }
 
+/// A surface's picture from guest memory, all `cols()` × 480 of it.
+fn read_surface(pixels: u32, pitch: u32) -> Vec<u16> {
+    crate::display::read_picture_sized(pixels, pitch, cols())
+}
+
 /// Writes a 640×480 16-bit picture into guest memory at `pixels`, `pitch` bytes per row.
 fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
-    for (y, row) in picture.chunks_exact(W).enumerate() {
+    for (y, row) in picture.chunks_exact(cols()).enumerate() {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
-        let dst = unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add((pixels + y as u32 * pitch) as usize), W * 2) };
+        let dst = unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
         for (x, p) in row.iter().enumerate() {
             dst[2 * x..2 * x + 2].copy_from_slice(&p.to_le_bytes());
         }
@@ -1847,7 +1867,7 @@ fn exact_triangle(exact: &mut [u16], v: [Vertex; 3], function: u32, write: bool)
     let edges = [(p[1], p[2]), (p[2], p[0]), (p[0], p[1])];
     let top_left = edges.map(|(a, b)| (b.1 == a.1 && b.0 > a.0) || b.1 < a.1);
     let x0 = p.iter().map(|q| q.0).fold(f64::MAX, f64::min).ceil().max(0.0) as i32;
-    let x1 = p.iter().map(|q| q.0).fold(f64::MIN, f64::max).floor().min(W as f64 - 1.0) as i32;
+    let x1 = p.iter().map(|q| q.0).fold(f64::MIN, f64::max).floor().min(cols() as f64 - 1.0) as i32;
     let y0 = p.iter().map(|q| q.1).fold(f64::MAX, f64::min).ceil().max(0.0) as i32;
     let y1 = p.iter().map(|q| q.1).fold(f64::MIN, f64::max).floor().min(H as f64 - 1.0) as i32;
     for y in y0..=y1 {
@@ -1859,7 +1879,7 @@ fn exact_triangle(exact: &mut [u16], v: [Vertex; 3], function: u32, write: bool)
             }
             let z = (w[0] * p[0].2 + w[1] * p[1].2 + w[2] * p[2].2) / area;
             let value = (z.clamp(0.0, 1.0) * 65535.0).round() as u16;
-            let i = y as usize * W + x as usize;
+            let i = y as usize * cols() + x as usize;
             let old = exact[i];
             let pass = match function {
                 1 => false,
@@ -1886,20 +1906,20 @@ mod tests {
     fn calibration_triangles_cover_their_corner_pixel() {
         // measure_zbuffer_depths's triangle: (x, y), (x+1, y), (x+1, y+1). Direct3D 6 fills only
         // pixel (x, y): its centre is the corner, on the top and the left edge.
-        let mut z = vec![u16::MAX; W * H];
+        let mut z = vec![u16::MAX; cols() * H];
         let at = |x: f32, y: f32| Vertex { x, y, z: 0.5, rhw: 1.0, ..Default::default() };
         for (x, y) in [(10.0, 20.0), (0.0, 0.0), (255.0, 255.0)] {
             exact_triangle(&mut z, [at(x, y), at(x + 1.0, y), at(x + 1.0, y + 1.0)], 4, true);
         }
-        let written: Vec<usize> = (0..W * H).filter(|&i| z[i] != u16::MAX).collect();
-        assert_eq!(written, vec![0, 20 * W + 10, 255 * W + 255]);
-        assert_eq!(z[20 * W + 10], 32768);
+        let written: Vec<usize> = (0..cols() * H).filter(|&i| z[i] != u16::MAX).collect();
+        assert_eq!(written, vec![0, 20 * cols() + 10, 255 * cols() + 255]);
+        assert_eq!(z[20 * cols() + 10], 32768);
         // Two triangles sharing an edge fill each pixel once (the other order too).
-        let mut z = vec![u16::MAX; W * H];
+        let mut z = vec![u16::MAX; cols() * H];
         exact_triangle(&mut z, [at(0.0, 0.0), at(4.0, 0.0), at(0.0, 4.0)], 8, true);
-        let mut count = vec![0u8; W * H];
+        let mut count = vec![0u8; cols() * H];
         for (i, v) in z.iter().enumerate() { count[i] += (*v != u16::MAX) as u8; }
-        let mut z2 = vec![u16::MAX; W * H];
+        let mut z2 = vec![u16::MAX; cols() * H];
         exact_triangle(&mut z2, [at(4.0, 0.0), at(4.0, 4.0), at(0.0, 4.0)], 8, true);
         for (i, v) in z2.iter().enumerate() { count[i] += (*v != u16::MAX) as u8; }
         assert!(count.iter().all(|&c| c <= 1));
@@ -1908,13 +1928,13 @@ mod tests {
 
     #[test]
     fn masks_grow_into_squares() {
-        let mut mask = vec![0u8; W * H];
-        mask[100 * W + 200] = 1; // one pixel
-        mask[W - 1] = 1; // the top-right corner: the square is cut at the edges
+        let mut mask = vec![0u8; cols() * H];
+        mask[100 * cols() + 200] = 1; // one pixel
+        mask[cols() - 1] = 1; // the top-right corner: the square is cut at the edges
         let grown = grow(&mask, 2, (0, H));
-        let set: Vec<(usize, usize)> = (0..W * H).filter(|&i| grown[i] != 0).map(|i| (i % W, i / W)).collect();
+        let set: Vec<(usize, usize)> = (0..cols() * H).filter(|&i| grown[i] != 0).map(|i| (i % cols(), i / cols())).collect();
         let square: Vec<(usize, usize)> = (98..=102).flat_map(|y| (198..=202).map(move |x| (x, y))).collect();
-        let corner: Vec<(usize, usize)> = (0..=2).flat_map(|y| (W - 3..W).map(move |x| (x, y))).collect();
+        let corner: Vec<(usize, usize)> = (0..=2).flat_map(|y| (cols() - 3..cols()).map(move |x| (x, y))).collect();
         assert_eq!(set.len(), square.len() + corner.len());
         assert!(square.iter().chain(&corner).all(|p| set.contains(p)));
         assert_eq!(grow(&mask, 0, (0, H)), mask);
@@ -1925,7 +1945,7 @@ mod tests {
 
     /// The rows `grow` needs for a mask: first and one after the last with a set pixel.
     fn changed_rows_of(mask: &[u8]) -> (usize, usize) {
-        let zero = vec![0u16; W * H];
+        let zero = vec![0u16; cols() * H];
         let as_pixels: Vec<u16> = mask.iter().map(|&m| m as u16).collect();
         changed_rows(&as_pixels, &zero).unwrap()
     }

@@ -1,0 +1,7 @@
+# Input for ReproWidescreen.sh: a click on the strip beside the centred panel (854: x < 107,
+# y >= 412) must do nothing (the strips are panel, not ground). Loads the newest save (as
+# Continue.txt), then clicks at 50,450; compare with WideSideNone.txt, the same without the click.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 50 450     # the left strip
+650 click left

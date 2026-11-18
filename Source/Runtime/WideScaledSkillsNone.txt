@@ -1,0 +1,11 @@
+# Input for ReproWidescreen.sh: WideScaledSkills.txt without the scroll click (the popup in a wide frame alone, to compare).
+# Loads the newest save (as Continue.txt), clicks the weapon skills button (the pistol, at the
+# scaled panel's lower right: 787,434 here); the popup slides in from the frame's left edge
+# (drawn apart from the panel, unscaled: widescreen.rs, draw_popups). Then a click on its scroll
+# bar's down arrow (128,342, the popup's own 640 place at the left) scrolls the list
+# (popup_update gives its update the frame's mouse); WideScaledSkillsNone.txt: the same without.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 787 434    # the weapon skills button of the scaled panel
+650 click left
+720 move 128 342    # the popup's scroll down arrow

@@ -6,6 +6,11 @@
 #   replace  if (rt_replaced(c, address)) return; our code may do the function's work instead
 #            (it must then return as the function would: pop the return address and the
 #            arguments, set eax). When it returns 0 the original runs as usual.
+# Width patches: an instruction whose immediate is a fixed screen width or edge (the game's 640).
+#   0x0045165a width 0x280 name: the immediate 0x280 is emitted as (0x280u + rt_frame_extra()),
+#   the frame's width beyond 640 added (widescreen.rs); 0 without widescreen, so the original.
+#   An optional multiplier after the value (x2: a row's bytes; x960: a 16-bit picture's, 480 rows
+#   of 2 bytes; x1/2: a centre, the extra width being even) adds that much of the extra width.
 0x004012a0 entry   WinMain
 0x0041b920 replace draw_sprite_frame
 0x00410ef0 replace start_loading_animation
@@ -27,7 +32,86 @@
 0x004134e0 replace build_main_menu
 0x004201d0 replace debug_keys_update
 0x00405e10 replace draw_screen
+0x00430070 replace camera_update_view
+0x00420030 replace zoom_to
 0x0040bba0 replace measure_zbuffer_depths
 0x004570c0 replace chest_take_items
 0x0042dd70 replace inventory_close
 0x00419970 replace shadow_project_caster
+# Widescreen: the location drawn for a fade (outside draw_screen) gets its wide frame.
+0x0042da80 replace location_frame_thunk
+# Widescreen: the battle panel centred in a wide frame (widescreen.rs, interface).
+0x004b1d50 replace battle_panel_draw
+0x004b2440 replace battle_panel_update
+0x004b1a20 replace panel_portrait_at_mouse
+# Widescreen: the panel's side popups at the frame's edges (widescreen.rs, popup_update).
+0x004af110 replace weapon_skills_update
+0x004af890 replace stats_popup_update
+0x004afe00 replace stats_popup_draw
+# Widescreen: the mouse right of 640 (widescreen.rs, frame_extra).
+0x0045c573 width 0x26c edge_scroll_jump_right_edge
+0x0045165a width 0x280 ground_point_act_right_bound
+0x00455dbd width 0x27e cursor_text_draw_right_edge
+0x00455dc5 width 0x27e cursor_text_draw_right_edge_set
+# Widescreen: the fades between locations copy and darken the whole wide frame (widescreen.rs):
+# the screen copies (f_00481280, f_00481360, f_004815a0) and the fade (f_00481810, its rows
+# f_00480e40 and f_00480f90) cap the width at 640, step 1280 bytes a row through the copy buffer
+# (0x258040 bytes, room for two 960-wide pictures) and keep the second picture 614400 bytes in.
+0x004812b4 width 0x280 screen_copy_1_width
+0x004812bc width 0x280 screen_copy_1_width_cap
+0x004812f5 width 0x500 x2 screen_copy_1_row
+0x00481332 width 0x500 x2 screen_copy_1_row_b
+0x00481394 width 0x280 screen_copy_2_width
+0x0048139c width 0x280 screen_copy_2_width_cap
+0x004813e1 width 0x96000 x960 screen_copy_2_plane
+0x004813f9 width 0x500 x2 screen_copy_2_row
+0x00481426 width 0x96000 x960 screen_copy_2_plane_b
+0x0048143e width 0x500 x2 screen_copy_2_row_b
+0x0048147b width 0x96000 x960 screen_copy_2_plane_c
+0x004814a2 width 0x500 x2 screen_copy_2_row_c
+0x004814aa width 0x500 x2 screen_copy_2_row_c2
+0x004814d4 width 0x96000 x960 screen_copy_2_plane_d
+0x004814f9 width 0x500 x2 screen_copy_2_row_d
+0x00481501 width 0x500 x2 screen_copy_2_row_d2
+0x0048154d width 0x500 x2 screen_copy_2_row_e
+0x00481585 width 0x500 x2 screen_copy_2_row_f
+0x004815d4 width 0x280 screen_copy_3_width
+0x004815dc width 0x280 screen_copy_3_width_cap
+0x00481621 width 0x96000 x960 screen_copy_3_plane
+0x00481639 width 0x500 x2 screen_copy_3_row
+0x00481666 width 0x96000 x960 screen_copy_3_plane_b
+0x0048167e width 0x500 x2 screen_copy_3_row_b
+0x004816bb width 0x96000 x960 screen_copy_3_plane_c
+0x004816e2 width 0x500 x2 screen_copy_3_row_c
+0x004816ea width 0x500 x2 screen_copy_3_row_c2
+0x00481714 width 0x96000 x960 screen_copy_3_plane_d
+0x00481739 width 0x500 x2 screen_copy_3_row_d
+0x00481741 width 0x500 x2 screen_copy_3_row_d2
+0x0048178d width 0x500 x2 screen_copy_3_row_e
+0x004817c5 width 0x500 x2 screen_copy_3_row_f
+0x00481859 width 0x96000 x960 fade_plane
+0x00481871 width 0x280 fade_width
+0x0048187c width 0x280 fade_width_cap
+0x004818ad width 0x96000 x960 fade_plane_size
+0x004818e9 width 0x500 x2 fade_row
+0x00481967 width 0x500 x2 fade_row_b
+0x00480e7e width 0x96000 x960 fade_row_plane
+0x00480fd4 width 0x96000 x960 fade_row_mmx_plane
+# The location change's squeeze transition (f_0041f090): its width cap, the centred sprite, the
+# rows of the copy.
+0x0041f307 width 0x280 squeeze_width
+0x0041f30e width 0x280 squeeze_width_cap
+0x0041f4aa width 0x280 squeeze_sprite_centre
+0x0041f562 width 0x280 squeeze_row_width
+0x0041f569 width 0x280 squeeze_row_width_cap
+0x0041f58a width 0x500 x2 squeeze_row
+# The squeeze splits each row near the centre (308-336) and moves the halves apart, faster the
+# farther they are from it (thresholds 40h/100h/130h on the left, 150h/180h/240h on the right,
+# mirrored around 320): all move with the centre.
+0x0041f284 width 0x134 x1/2 squeeze_split
+0x0041f386 width 0x40 x1/2 squeeze_left_far
+0x0041f390 width 0x100 x1/2 squeeze_left_mid
+0x0041f39c width 0x130 x1/2 squeeze_left_near
+0x0041f3c2 width 0x240 x1/2 squeeze_right_far
+0x0041f3d0 width 0x180 x1/2 squeeze_right_mid
+0x0041f3dc width 0x150 x1/2 squeeze_right_near

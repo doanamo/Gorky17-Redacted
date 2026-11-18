@@ -154,6 +154,11 @@ pub struct Program {
     pub entry_hooks: HashSet<u64>,
     /// Functions our code may do instead (`rt_replaced`), from the hooks file.
     pub replace_hooks: HashSet<u64>,
+    /// Instructions whose immediate or displacement (the value) is a fixed screen width, edge or
+    /// size: emitted as that value plus a multiple (times / divisor: 1 for a width, 2 for a
+    /// row's bytes, 960 for a 16-bit picture's, 1/2 for a centre) of `rt_frame_extra()`, the
+    /// frame's width beyond 640 (widescreen), from the hooks file's `width` lines.
+    pub width_patches: HashMap<u64, (u64, u64, u64)>,
 }
 
 /// From Exceptions.json: functions with try blocks and their catch handlers ("funclets"),
@@ -298,7 +303,7 @@ impl Program {
             resume.insert(*entry, targets);
         }
         let continuation_jumps = exceptions.continuation_jumps.iter().copied().collect();
-        let mut p = Program { functions, added, from_pointers, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps, entry_hooks: HashSet::new(), replace_hooks: HashSet::new() };
+        let mut p = Program { functions, added, from_pointers, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps, entry_hooks: HashSet::new(), replace_hooks: HashSet::new(), width_patches: HashMap::new() };
         p.flags = p.find_flag_links();
         p
     }
@@ -562,6 +567,20 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
                 format!("rt_fatal(c, 0x{:x}u, \"unsupported: {}\");", ins.ip(), e.replace('"', "'"))
             }
         };
+        // A fixed width (hooks file, `width`): the immediate as `operand` writes it, plus the
+        // frame's extra width.
+        if let Some(&(value, times, divisor)) = p.width_patches.get(&ins.ip()) {
+            let literal = format!("0x{value:x}u");
+            if code.contains(&literal) {
+                let mut extra = if times == 1 { "rt_frame_extra()".to_string() } else { format!("{times}u * rt_frame_extra()") };
+                if divisor != 1 {
+                    extra = format!("{extra} / {divisor}u");
+                }
+                code = code.replace(&literal, &format!("({literal} + {extra})"));
+            } else {
+                errors.push((ins.ip(), format!("width patch: no immediate {literal} here")));
+            }
+        }
         // Falling into code that isn't emitted right after this instruction.
         let next = ins.next_ip();
         if falls_through(ins) && d.instrs.get(i + 1).map(|n| n.ip()) != Some(next) {

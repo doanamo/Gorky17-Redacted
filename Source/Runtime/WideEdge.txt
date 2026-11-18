@@ -1,0 +1,9 @@
+# Input for ReproWidescreen.sh: does the camera scroll when the mouse is right of x 639 in a wide
+# frame, away from the edge? Loads the newest save (as Continue.txt), then holds the mouse still
+# at the middle, right of 640, and at the right edge, 150 frames each.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 427 240    # the middle of an 854 frame
+750 move 700 240    # right of 640, far from the edge
+900 move 853 240    # the right edge
+1050 move 427 240

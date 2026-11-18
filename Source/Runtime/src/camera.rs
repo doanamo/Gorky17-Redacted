@@ -144,8 +144,12 @@ pub fn before_draw() {
     }
     if s.log_camera {
         let ms = START.with(|s| s.elapsed().as_secs_f64() * 1000.0);
+        // The camera object's visible size (+0x60/+0x64) and the map's size (+0x68/+0x6c), which
+        // camera_move_to clamps the position to (widescreen study).
+        let (view_w, view_h) = (rd32(CAMERA + 0x60) as i32, rd32(CAMERA + 0x64) as i32);
+        let (map_w, map_h) = (rd32(CAMERA + 0x68) as i32, rd32(CAMERA + 0x6c) as i32);
         eprintln!(
-            "gorky17: camera: draw {} ms {ms:.1} screen {screen} tick {tick} fraction {fraction:.3} camera {},{} shown {},{} zoom {zoom:.4} shown {:.4}",
+            "gorky17: camera: draw {} ms {ms:.1} screen {screen} tick {tick} fraction {fraction:.3} camera {},{} shown {},{} zoom {zoom:.4} shown {:.4} view {view_w}x{view_h} map {map_w}x{map_h}",
             t.draws, now.0, now.1, shown.0, shown.1, t.zoom_shown.unwrap_or(zoom)
         );
     }

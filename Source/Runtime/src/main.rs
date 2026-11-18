@@ -22,6 +22,14 @@
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
 //!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it)
+//!   --no-widescreen    full screen shows 640×480 with black bars, as the original
+//!   --widescreen <w>   the screen's width in game pixels (640-960, widescreen.rs), in a
+//!                      window too (tests); without it full screen takes the display's shape
+//!   --widescreen-surfaces <w>  surfaces that wide but frames 640, as in a window (tests)
+//!   --original-mouse-bounds  widescreen: the game's fixed 640 edges for the mouse stay (edge
+//!                      scrolling at x > 620, no ground clicks right of 640)
+//!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
+//!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
 //!                      the game runs as if active (repros and tests while the user works on)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
@@ -102,6 +110,7 @@ mod ui_mouse;
 mod user32;
 mod virtual_memory;
 mod vsync;
+mod widescreen;
 mod window;
 mod zoom;
 
@@ -182,6 +191,8 @@ pub struct State {
     pub frame_arrows: bool,
     /// --log-camera: a study, a line per drawing with the camera and the tick (camera.rs).
     pub log_camera: bool,
+    /// --trace-sprites: a study (studies.rs, `trace_sprite`).
+    pub trace_sprites: bool,
     /// --log-shadow: a study, a line per Direct3D draw with its vertices' ranges, and the
     /// shadow object's light and the projection constants per frame (studies.rs).
     pub log_shadow: bool,
@@ -210,6 +221,8 @@ pub struct State {
     pub save_globals: Option<(u32, u32, std::path::PathBuf)>,
     /// --dump-items FRAME[,FRAME...]: the game's item objects listed at those frames (studies.rs).
     pub dump_items: Vec<u32>,
+    /// --level-up FRAME[,FRAME...]: the active hero gains a level at those frames (studies.rs).
+    pub level_up: Vec<u32>,
     /// --repair-items "FRAME;ACTION;...": the items repaired at that frame (save_repair.rs).
     pub repair_items: Option<(u32, Vec<save_repair::Action>)>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
@@ -256,6 +269,24 @@ fn main() {
     if std::env::args().any(|a| a == "--background") {
         window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // The surfaces' width (widescreen.rs), before the game makes them: --widescreen WIDTH forces
+    // one (in a window too); otherwise the widest display's shape, for full screen
+    // (--no-widescreen, and runs in the background: 640, the original).
+    let number_after = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1).and_then(|v| v.parse::<u32>().ok());
+    if let Some(w) = number_after("--widescreen") {
+        widescreen::set_width(w, true);
+    } else if let Some(w) = number_after("--widescreen-surfaces") {
+        // As in a window on a wide display: wide surfaces, 640 frames (tests).
+        widescreen::set_width(w, false);
+    } else if !window::background() && !std::env::args().any(|a| a == "--no-widescreen") {
+        widescreen::set_width(window::widest_display(), false);
+    }
+    if std::env::args().any(|a| a == "--original-mouse-bounds") {
+        widescreen::ORIGINAL_MOUSE_BOUNDS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--centred-hud") {
+        widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if std::env::args().any(|a| a == "--low-power") {
         vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -283,7 +314,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -318,6 +349,7 @@ fn game() {
         .lines()
         .map(|l| l.split('#').next().unwrap().trim())
         .filter(|l| !l.is_empty())
+        .filter(|l| !l.contains(" width ")) // instruction patches, not functions
         .map(|l| {
             let mut parts = l.split_whitespace();
             let addr = u32::from_str_radix(parts.next().unwrap().trim_start_matches("0x"), 16).unwrap();
@@ -346,6 +378,7 @@ fn game() {
             timer_flip: flag("--timer-flip"),
             paint_all: flag("--paint-all"),
             log_camera: flag("--log-camera"),
+            trace_sprites: flag("--trace-sprites"),
             log_shadow: flag("--log-shadow"),
             log_bridge: flag("--log-bridge"),
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
@@ -361,6 +394,7 @@ fn game() {
             find_pixels: value("--find-pixels").and_then(|v| studies::parse(&v)),
             save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
             dump_items: value("--dump-items").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+            level_up: value("--level-up").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
             repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
@@ -476,6 +510,13 @@ fn trace_call(name: &str, from: u32, result: Option<u32>) {
     }
 }
 
+/// The frame's width beyond 640, for the instructions the hooks file's `width` lines name
+/// (widescreen.rs).
+#[unsafe(no_mangle)]
+pub extern "C" fn rt_frame_extra() -> u32 {
+    widescreen::frame_extra()
+}
+
 /// A function in Source/Native/hooks.txt (`entry`) has started.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
@@ -496,11 +537,24 @@ pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
 pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
     let c = unsafe { &mut *c };
     let done = match function {
-        0x0041_b920 => portrait::bars(c) || cursor::draw_sprite_frame(c),
-        0x0041_0ef0 => loading::start(),
+        0x0041_b920 => {
+            if state().trace_sprites {
+                studies::trace_sprite(c);
+            }
+            portrait::bars(c) || cursor::draw_sprite_frame(c)
+        }
+        0x0041_0ef0 => {
+            // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
+            widescreen::after_draw();
+            loading::start()
+        }
+        0x0042_da80 => widescreen::location_frame_outside(c),
         0x0041_10a0 => loading::stop(),
         0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_0af0 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
-        0x004b_0f90 => item_list::update(c),
+        0x004b_0f90 => widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || item_list::update(c),
+        widescreen::PANEL_DRAW | widescreen::PANEL_UPDATE | widescreen::PANEL_PORTRAIT_AT_MOUSE => widescreen::interface(c, function),
+        widescreen::STATS_POPUP_UPDATE | widescreen::WEAPON_SKILLS_UPDATE => widescreen::popup_update(c, function),
+        widescreen::STATS_POPUP_DRAW => widescreen::level_up_draw(c),
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),
         0x0045_c6b0 => item_tooltip::show(c),
@@ -511,8 +565,14 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0048_1ce0 => party::refresh(c),
         0x0041_34e0 => continue_game::build_menu(c),
         0x0041_2f70 => quick_save::refresh_menu(c),
-        0x0042_01d0 => quick_save::frame(c),
+        0x0042_01d0 => {
+            // The location's tick (zoom_step, the projection, actors): the base zoom first.
+            widescreen::sync_zoom();
+            quick_save::frame(c)
+        }
         0x0040_5e10 => ui_mouse::draw_screen(c),
+        0x0043_0070 => widescreen::update_view(c),
+        0x0042_0030 => widescreen::zoom_to(c),
         0x0040_bba0 => depth_calibration::measure(c),
         0x0041_9970 => studies::log_shadow_caster(c),
         0x0045_70c0 => chest_take::take(c),

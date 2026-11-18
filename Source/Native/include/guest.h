@@ -110,6 +110,10 @@ void rt_entered(Cpu *c, uint32_t function);
  * popped), 0 to run the original. */
 int rt_replaced(Cpu *c, uint32_t function);
 
+/* Runtime: the width of the frame the mouse is in beyond the game's 640 (widescreen; 0 without
+ * it). Added to the immediates the hooks file's `width` lines name. */
+uint32_t rt_frame_extra(void);
+
 /* Stop with a message: something the original program would crash on, or a recompiler gap. */
 _Noreturn void rt_fatal(Cpu *c, uint32_t addr, const char *what);
 

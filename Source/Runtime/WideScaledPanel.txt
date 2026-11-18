@@ -1,0 +1,9 @@
+# Input for ReproWidescreen.sh: a click on the scaled battle panel in a wide frame (854: the
+# panel with a closed button each side, 718 x 480, scaled by 854/718 from the bottom edge).
+# Loads the newest save (as Continue.txt), then clicks the panel's first button (the inventory:
+# 25,445 in the 640 panel, 64,445 in the 718 picture, so 76,438 here); the game should open the
+# inventory. With --centred-hud use WidePanel.txt.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 76 438     # the inventory button of the scaled panel
+650 click left

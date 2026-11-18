@@ -1,0 +1,6 @@
+# Input for ReproWidescreen.sh: a click on the ground right of x 640 in a wide frame (854): the
+# party should walk there. Loads the newest save (as Continue.txt), then clicks at 780,330.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 780 330    # the ground, right of 640
+650 click left

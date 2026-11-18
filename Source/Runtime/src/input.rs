@@ -186,7 +186,7 @@ pub struct Step {
 
 /// Reads an input script: one action per line, `<frame> [video] <action>`, applied when that
 /// frame is flipped (ddraw.rs, Flip), so deterministic runs get the same input at the same point:
-///   `move X Y`                      the mouse to X,Y of the 640x480 screen
+///   `move X Y`                      the mouse to X,Y of the screen (640x480; up to 960 wide)
 ///   `down|up|click left|right|middle`  a button pressed, released, or both
 ///   `keydown|keyup|key NAME`        a key (keys.rs, key_by_name) pressed, released, or both
 ///   `close`                         the window's close button (WM_CLOSE)
@@ -220,8 +220,9 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
         match words.get(1).copied() {
             Some("move") => {
                 let (x, y) = (number(2)?, number(3)?);
-                if x >= 640 || y >= 480 {
-                    return Err(bad("outside the 640x480 screen"));
+                // Up to the widest widescreen frame (widescreen.rs); the game sees what it gets.
+                if x >= crate::widescreen::WIDEST || y >= 480 {
+                    return Err(bad("outside the screen (960x480 at most)"));
                 }
                 push(Action::Move(x, y));
             }
@@ -304,7 +305,7 @@ mod tests {
         let v = parse_script("200 video key escape").unwrap();
         let esc = |pressed| Step { frame: 200, in_video: true, line: 1, action: Action::Key(KeyCode::Escape, pressed) };
         assert_eq!(v, [esc(true), esc(false)]);
-        assert!(parse_script("5 move 640 0").is_err());
+        assert!(parse_script("5 move 960 0").is_err());
         assert!(parse_script("9 key a\n8 key b").is_err());
         assert!(parse_script("1 jump").is_err());
         assert_eq!((script_char(KeyCode::KeyN), script_char(KeyCode::Enter), script_char(KeyCode::F1)), (Some('n'), Some('\r'), None));

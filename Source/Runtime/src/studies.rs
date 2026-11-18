@@ -94,6 +94,30 @@ pub fn parse_frames(text: &str) -> Vec<u32> {
 /// and, for items, the name (`get_string` `f_0045ba60` of the item id, as the tooltip shows it)
 /// and the position `item_draw` (`f_004adb20`) draws it at (x, y, z through the pointers at
 /// +0x330/+0x334/+0x338). Then the party: each hero's name and position (+0x2456c..). Prints `gorky17: items frame N:` lines and goes on.
+/// `--level-up FRAME`: the active hero (0x651cb0) gains a level the game's own way, to see the
+/// level-up screen in repros: just enough pending experience (+0x245d4) for the next level (the
+/// experience a level needs: `hero_level_experience`, `f_0048f9c0`, of the level at [+0x248cc];
+/// the experience at [+0x248c8]), then `hero_add_experience` (`f_0048fa30`), which opens the
+/// stats popup as a mode with 5 points to spend (`stats_popup_open`).
+pub fn level_up(c: &mut crate::cpu::Cpu) {
+    use crate::cpu::{rd32, wr32};
+    let hero = rd32(0x0065_1cb0);
+    if hero == 0 {
+        eprintln!("gorky17: level-up: no active hero");
+        return;
+    }
+    let saved = (c.eax, c.ecx, c.edx);
+    let (experience, level) = (rd32(hero + 0x248c8), rd32(hero + 0x248cc));
+    c.ecx = hero;
+    let needed = crate::call_guest(c, 0x0048_f9c0, &[rd32(level)]);
+    let have = rd32(experience);
+    wr32(hero + 0x245d4, needed.saturating_sub(have) + 1);
+    c.ecx = hero;
+    crate::call_guest(c, 0x0048_fa30, &[]);
+    eprintln!("gorky17: level-up: hero {hero:#x} level {} experience {have} -> {} (needed {needed})", rd32(level), rd32(experience));
+    (c.eax, c.ecx, c.edx) = saved;
+}
+
 pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
     use crate::cpu::rd32;
     let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
@@ -252,6 +276,10 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
         "gorky17: shadow: draw {n} obj {:#x} kind {kind} v {} i {} x {:.1}..{:.1} y {:.1}..{:.1} z {:.5}..{:.5} rhw {:.6}..{:.6} zenable {:?} zwrite {:?} grad {:.6},{:.6}{at}",
         rd32(0x59_2868), v.len(), indices.map_or(0, |i| i.len()), x.0, x.1, y.0, y.1, z.0, z.1, w.0, w.1, states.get(&7), states.get(&14), grad.0, grad.1
     );
+    // The texture coordinates' ranges (widescreen: the shadow receivers map screen tiles to the
+    // shadow texture).
+    let (u, tv) = (range(&|p| p.u), range(&|p| p.v));
+    eprintln!("gorky17: shadow: uv draw {n} u {:.4}..{:.4} v {:.4}..{:.4}", u.0, u.1, tv.0, tv.1);
     if n % 50 == 0 {
         log_shadow_camera(n);
         let f = |a: u32| f32::from_bits(rd32(a));
@@ -321,8 +349,27 @@ pub fn log_shadow_caster(c: &crate::cpu::Cpu) -> bool {
         }
     }
     eprintln!(
-        "gorky17: shadow: caster obj {obj:#x} ground {} min {},{},{} max {},{},{}{at}",
-        f(c.esp + 4), f(min), f(min + 4), f(min + 8), f(max), f(max + 4), f(max + 8)
+        "gorky17: shadow: caster obj {obj:#x} ground {} min {},{},{} max {},{},{}{at} screen {} centre {} scale {} renderer {} active {}",
+        f(c.esp + 4), f(min), f(min + 4), f(min + 8), f(max), f(max + 4), f(max + 8),
+        rd32(0x51_cbc0), f32::from_bits(rd32(0x54_5688)), f32::from_bits(rd32(0x54_5690)),
+        if ok(rd32(0x54_b138)) { rd32(rd32(0x54_b138) + 8) } else { 0 }, crate::widescreen::active()
     );
     false
 }
+
+/// `--trace-sprites` (widescreen: which code draws the interface): each `draw_sprite_frame`
+/// call (thiscall: the sprite set; x, y, frame, clip) from a caller not seen before with that
+/// set is printed once, with its position and the screen (0x53d0c8).
+pub fn trace_sprite(c: &crate::cpu::Cpu) {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashSet<(u32, u32)>>> = Mutex::new(None);
+    let rd = crate::cpu::rd32;
+    let (caller, set) = (rd(c.esp), c.ecx);
+    let mut seen = SEEN.lock().unwrap();
+    if seen.get_or_insert_with(HashSet::new).insert((caller, set)) {
+        let (x, y, frame) = (rd(c.esp + 4) as i32, rd(c.esp + 8) as i32, rd(c.esp + 12));
+        eprintln!("gorky17: sprite: from {caller:#x} set {set:#x} frame {frame} at {x},{y} screen {}", rd(0x0053_d0c8));
+    }
+}
+

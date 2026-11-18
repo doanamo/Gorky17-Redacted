@@ -16,6 +16,10 @@
 //! 1280×960) every game pixel is an exact block; at sizes in between (full screen on a 16:10
 //! display, 3.75×) the pixels stay even instead of some rows being one screen pixel taller.
 //!
+//! **Widescreen** (widescreen.rs): a frame may be wider than 640 (the location in full screen);
+//! it carries its width (`Columns`), the texture is as wide as the widest frame and the shader
+//! samples its first columns only; `fit` and the mouse use the shown frame's width.
+//!
 //! Only the newest frame matters: if the game flips faster than the screen shows, frames in
 //! between are skipped (one request at a time, `PENDING`).
 //!
@@ -56,12 +60,43 @@ use winit::window::Window;
 pub const WIDTH: usize = 640;
 pub const HEIGHT: usize = 480;
 
-/// A frame for the window: a 640×480 picture from guest memory, or a finished texture from the
-/// Direct3D path (direct3d.rs).
+/// A frame for the window: a picture from guest memory (`width` × 480), or a finished texture
+/// from the Direct3D path (direct3d.rs).
 enum Frame {
-    Picture(Vec<u16>),
-    /// The texture and its frame number (`ready` and `done` in `Metal`).
-    Texture(SharedTexture, u64),
+    Picture(Vec<u16>, usize, Option<Layer>),
+    /// The texture, its frame number (`ready` and `done` in `Metal`) and the game pixels it
+    /// covers across, of which the frame shows the first `width` (widescreen.rs).
+    Texture(SharedTexture, u64, Columns, Option<Layer>),
+}
+
+/// The location's panel as its own layer over a wide frame (widescreen.rs, `draw_scaled`): the
+/// panel's own picture, `width` × 480 (0xAARRGGBB, alpha 0 where the panel didn't draw; the
+/// panel and a closed button each side), which the window scales by the frame's width / `width`
+/// onto the frame, bottom edges together, in one step
+/// from the panel's pixels to the screen's (the frame holds a copy scaled to its own pixels,
+/// which a second scaling to the screen would blur).
+pub struct Layer {
+    pub pixels: Vec<u32>,
+    /// The picture's width (at most WIDEST).
+    pub width: usize,
+    /// The frame's width in game pixels the panel is scaled to.
+    pub frame_width: usize,
+}
+
+/// The layer for the frame being drawn now (game thread), handed over with it at its Flip.
+static NEXT_LAYER: Mutex<Option<Layer>> = Mutex::new(None);
+
+/// Sets the panel layer for the frame being drawn (widescreen.rs).
+pub fn set_layer(layer: Layer) {
+    *NEXT_LAYER.lock().unwrap() = Some(layer);
+}
+
+/// Of a picture `of` game pixels wide, the first `width` are this frame's (widescreen.rs: the
+/// surfaces are as wide as the widest frame; a frame in a window uses 640 of them).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Columns {
+    pub width: usize,
+    pub of: usize,
 }
 
 /// A Metal texture handed between threads. Metal objects may be used from any thread (Apple's
@@ -75,6 +110,17 @@ static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 /// path's choice of resolution (direct3d.rs).
 pub static PICTURE_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
 pub static PICTURE_HEIGHT: AtomicU32 = AtomicU32::new(HEIGHT as u32);
+/// The width in game pixels of the frame shown last (640, or wider in full screen:
+/// widescreen.rs): where `fit` puts the picture, and so the mouse (window.rs).
+static SHOWN_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
+
+/// The width in game pixels of the frame shown last.
+pub fn shown_width() -> u32 {
+    SHOWN_WIDTH.load(Ordering::Relaxed)
+}
+
+/// The window's drawable size in pixels (width << 32 | height), set by `Display::resize`.
+static DRAWABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new((640 << 32) | 480);
 
 /// A Metal event both queues signal and wait for.
 pub type Event = Retained<ProtocolObject<dyn MTLSharedEvent>>;
@@ -131,39 +177,80 @@ vertex Corner vertex_main(uint id [[vertex_id]]) {
     return c;
 }
 
+// What the fragment shaders are told: the whole number each game pixel is blown up by, and the
+// share of the texture's width this frame uses (widescreen: its first columns).
+struct Params { float prescale; float used; };
+
 // Sharp bilinear: inside each game pixel the colour is flat; only a band at its edges, as wide
 // as one screen pixel of the whole-number scale `prescale`, blends with the neighbour.
 fragment float4 fragment_main(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
-                              constant float &prescale [[buffer(0)]]) {
+                              constant Params &p [[buffer(0)]]) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
-    float2 size = float2(picture.get_width(), picture.get_height());
+    float2 full = float2(picture.get_width(), picture.get_height());
+    float2 size = float2(full.x * p.used, full.y);
     float2 texel = c.uv * size;
     float2 d = fract(texel) - 0.5;
-    float range = 0.5 - 0.5 / prescale;
-    float2 f = (d - clamp(d, -range, range)) * prescale + 0.5;
-    return picture.sample(smooth, (floor(texel) + f) / size);
+    float range = 0.5 - 0.5 / p.prescale;
+    float2 f = (d - clamp(d, -range, range)) * p.prescale + 0.5;
+    // Never past the frame's last column (the texture goes on to the right).
+    float2 at = min(floor(texel) + f, size - 0.5);
+    return picture.sample(smooth, at / full);
+}
+
+// The panel layer (display.rs, `Layer`): the panel's own picture (p.width x 480) scaled by the
+// frame's width / p.width (p.used: p.width / the frame's width), bottom edges together, over
+// the frame's rectangle. Sharp bilinear as above (p.prescale: the whole number each panel pixel
+// is blown up by), from the drawn pixels only; where the nearest panel pixel is undrawn, the
+// frame shows through.
+struct LayerParams { float prescale; float used; float width; };
+fragment float4 fragment_layer(Corner c [[stage_in]], texture2d<float> panel [[texture(0)]],
+                               constant LayerParams &p [[buffer(0)]]) {
+    float last = p.width - 1.0;
+    float2 texel = float2(c.uv.x * p.width, 480.0 - (1.0 - c.uv.y) * 480.0 * p.used);
+    if (texel.y < 0.0) discard_fragment();
+    uint2 n = uint2(min(texel, float2(last, 479.0)));
+    if (panel.read(n).a == 0.0) discard_fragment();
+    float2 d = fract(texel) - 0.5;
+    float range = 0.5 - 0.5 / p.prescale;
+    float2 t = floor(texel) + (d - clamp(d, -range, range)) * p.prescale;
+    int2 i = int2(floor(t));
+    float2 w = t - floor(t);
+    float4 sum = 0.0;
+    for (int y = 0; y < 2; y++) {
+        for (int x = 0; x < 2; x++) {
+            uint2 at = uint2(clamp(i + int2(x, y), int2(0), int2(int(last), 479)));
+            float4 v = panel.read(at);
+            float k = (x == 0 ? 1.0 - w.x : w.x) * (y == 0 ? 1.0 - w.y : w.y) * v.a;
+            sum += float4(v.rgb * k, k);
+        }
+    }
+    return float4(sum.rgb / max(sum.a, 1e-4), 1.0);
 }
 
 // The Direct3D path's finished picture: already the rectangle's size (shown 1:1), bilinear only
 // for a frame or two after the window changes size.
-fragment float4 fragment_smooth(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]]) {
+fragment float4 fragment_smooth(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
+                                constant Params &p [[buffer(0)]]) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
-    return float4(picture.sample(smooth, c.uv).rgb, 1.0);
+    float last = p.used - 0.5 / picture.get_width();
+    return float4(picture.sample(smooth, float2(min(c.uv.x * p.used, last), c.uv.y)).rgb, 1.0);
 }
 "#;
 
 /// Called on the game thread by `Flip`: copies the front buffer (guest memory at `pixels`,
 /// `pitch` bytes per row) and asks the main thread to show it.
 pub fn submit(pixels: u32, pitch: u32) {
-    submit_picture(read_picture(pixels, pitch));
+    // The frame's own width (widescreen.rs: 640, or wider on the location in full screen).
+    let width = (crate::widescreen::active() as usize).min(pitch as usize / 2).clamp(1, crate::widescreen::WIDEST as usize);
+    submit_picture_sized(read_picture_sized(pixels, pitch, width), width);
 }
 
-/// The 640×480 picture at `pixels` in guest memory, `pitch` bytes per row.
-pub fn read_picture(pixels: u32, pitch: u32) -> Vec<u16> {
-    let mut frame = vec![0u16; WIDTH * HEIGHT];
-    for (y, row) in frame.chunks_exact_mut(WIDTH).enumerate() {
-        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
-        let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((pixels + y as u32 * pitch) as usize) as *const u8, WIDTH * 2) };
+/// A `width`×480 picture at `pixels` in guest memory, `pitch` bytes per row (widescreen).
+pub fn read_picture_sized(pixels: u32, pitch: u32, width: usize) -> Vec<u16> {
+    let mut frame = vec![0u16; width * HEIGHT];
+    for (y, row) in frame.chunks_exact_mut(width).enumerate() {
+        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
+        let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((pixels + y as u32 * pitch) as usize) as *const u8, width * 2) };
         for (x, p) in row.iter_mut().enumerate() {
             *p = u16::from_le_bytes([src[2 * x], src[2 * x + 1]]);
         }
@@ -171,15 +258,22 @@ pub fn read_picture(pixels: u32, pitch: u32) -> Vec<u16> {
     frame
 }
 
-/// Where the 640×480 picture goes in a target of `width` × `height` pixels: the largest 4:3
-/// rectangle that fits, centred, in whole pixels: (x, y, w, h). Also used for the mouse.
+/// Where the frame shown now (`shown_width()` × 480) goes in a target of `width` × `height`
+/// pixels (`fit_picture`).
+pub fn fit(width: u32, height: u32) -> (u32, u32, u32, u32) {
+    fit_picture(shown_width(), width, height)
+}
+
+/// Where a picture `picture` game pixels wide (480 high) goes in a target of `width` × `height`
+/// pixels: the largest rectangle of its shape that fits, centred, in whole pixels: (x, y, w, h).
+/// Also used for the mouse.
 /// A gap of up to `SNAP` pixels on an axis is closed (the picture is stretched that little):
 /// the Mac's 4:3 window lock works in whole points, so a window such as 1029×771 points is a
 /// pixel or two off 4:3, and an exact fit would leave a black line along its edge.
-pub fn fit(width: u32, height: u32) -> (u32, u32, u32, u32) {
+pub fn fit_picture(picture: u32, width: u32, height: u32) -> (u32, u32, u32, u32) {
     const SNAP: u32 = 2;
-    let scale = (width as f64 / WIDTH as f64).min(height as f64 / HEIGHT as f64);
-    let mut w = ((WIDTH as f64 * scale).round() as u32).clamp(1, width.max(1));
+    let scale = (width as f64 / picture.max(1) as f64).min(height as f64 / HEIGHT as f64);
+    let mut w = ((picture as f64 * scale).round() as u32).clamp(1, width.max(1));
     let mut h = ((HEIGHT as f64 * scale).round() as u32).clamp(1, height.max(1));
     if width.abs_diff(w) <= SNAP {
         w = width.max(1);
@@ -218,14 +312,22 @@ pub fn test_picture() -> Vec<u16> {
 /// main thread to show each one kept it too busy for the window's own events (keys, full
 /// screen) until the video ended.
 pub fn submit_picture(picture: Vec<u16>) {
+    submit_picture_sized(picture, WIDTH);
+}
+
+/// The same for a picture `width` × 480 (widescreen).
+pub fn submit_picture_sized(picture: Vec<u16>, width: usize) {
     {
         let mut last = LAST.lock().unwrap();
         if last.as_deref() == Some(&picture[..]) {
+            // The frame's panel layer goes with it (the one shown is the same panel).
+            NEXT_LAYER.lock().unwrap().take();
             return;
         }
         *last = Some(picture.clone());
     }
-    *FRAME.lock().unwrap() = Some(Frame::Picture(picture));
+    let layer = NEXT_LAYER.lock().unwrap().take();
+    *FRAME.lock().unwrap() = Some(Frame::Picture(picture, width, layer));
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
     }
@@ -233,19 +335,21 @@ pub fn submit_picture(picture: Vec<u16>) {
 
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
 /// The game's queue signals `ready` with `frame` once the texture holds it (`Metal`).
-pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64) {
+/// `columns`: the game pixels it covers across, and the frame's share of them.
+pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns) {
     *LAST.lock().unwrap() = None;
-    *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture), frame));
+    let layer = NEXT_LAYER.lock().unwrap().take();
+    *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture), frame, columns, layer));
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
     }
 }
 
-/// Saves a 640×480 RGB 565 picture as a 24-bit BMP file (`--save-screens`, for looking at
+/// Saves a `width`×480 RGB 565 picture as a 24-bit BMP file (`--save-screens`, for looking at
 /// what the game shows without a screen; `sips -s format png` turns it into PNG).
-pub fn save_bmp(path: &std::path::Path, picture: &[u16]) -> std::io::Result<()> {
-    let (w, h) = (WIDTH as u32, HEIGHT as u32);
-    let row = w * 3; // 1920: already a multiple of 4
+pub fn save_bmp_sized(path: &std::path::Path, picture: &[u16], width: usize) -> std::io::Result<()> {
+    let (w, h) = (width as u32, HEIGHT as u32);
+    let row = (w * 3 + 3) & !3; // rows padded to 4 bytes
     let mut out = Vec::with_capacity(54 + (row * h) as usize);
     out.extend_from_slice(b"BM");
     for v in [54 + row * h, 0, 54, 40, w, h] {
@@ -258,15 +362,17 @@ pub fn save_bmp(path: &std::path::Path, picture: &[u16]) -> std::io::Result<()> 
     }
     for y in (0..HEIGHT).rev() {
         // BMP rows go bottom to top, pixels as B, G, R.
-        for &p in &picture[y * WIDTH..(y + 1) * WIDTH] {
+        for &p in &picture[y * width..(y + 1) * width] {
             let (r, g, b) = ((p >> 11) & 31, (p >> 5) & 63, p & 31);
             out.extend_from_slice(&[(b << 3 | b >> 2) as u8, (g << 2 | g >> 4) as u8, (r << 3 | r >> 2) as u8]);
         }
+        out.resize(out.len() + (row - w * 3) as usize, 0);
     }
     std::fs::write(path, out)
 }
 
-/// The GPU side: the device, the shader, and the 640×480 RGB 565 texture the frames go into.
+/// The GPU side: the device, the shader, and the RGB 565 texture the frames go into (as wide as
+/// the widest frame, widescreen.rs's WIDEST; a frame uses its first columns).
 /// Kept apart from the window so a test can draw into an off-screen picture with the same code.
 pub struct Gpu {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
@@ -275,6 +381,9 @@ pub struct Gpu {
     /// For the Direct3D path's finished textures (`fragment_smooth`).
     smooth: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    /// The panel layer (`fragment_layer`) and its 640 × 480 BGRA texture.
+    layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    layer_texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
 impl Gpu {
@@ -299,11 +408,17 @@ impl Gpu {
         let smooth = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_layer")).ok_or("no fragment_layer")?;
+        descriptor.setFragmentFunction(Some(&fragment));
+        let layer = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
-        Ok(Gpu { device, queue, pipeline, smooth, texture })
+        let layer_texture = Self::texture(&device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?;
+        Ok(Gpu { device, queue, pipeline, smooth, texture, layer, layer_texture })
     }
 
-    /// A 640×480 texture in memory the CPU can also read and write (Apple GPUs share it).
+    /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
     fn texture(
         device: &ProtocolObject<dyn MTLDevice>,
         format: MTLPixelFormat,
@@ -311,27 +426,45 @@ impl Gpu {
     ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>, String> {
         // SAFETY: plain descriptor setters.
         unsafe {
-            let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, WIDTH, HEIGHT, false);
+            let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, crate::widescreen::WIDEST as usize, HEIGHT, false);
             t.setUsage(usage);
             t.setStorageMode(MTLStorageMode::Shared);
             device.newTextureWithDescriptor(&t).ok_or_else(|| "no texture".to_string())
         }
     }
 
-    fn region() -> MTLRegion {
-        MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: WIDTH, height: HEIGHT, depth: 1 } }
+    /// Puts a frame (640×480 RGB 565) into the texture.
+    #[cfg(test)]
+    pub fn upload(&self, frame: &[u16]) {
+        self.upload_sized(frame, WIDTH);
     }
 
-    /// Puts a frame (640×480 RGB 565) into the texture.
-    pub fn upload(&self, frame: &[u16]) {
-        assert_eq!(frame.len(), WIDTH * HEIGHT);
-        // SAFETY: the texture is 640x480 RGB 565, the frame 480 rows of 1280 bytes.
+    /// Puts a frame `width` × 480 (RGB 565) into the texture's first columns.
+    pub fn upload_sized(&self, frame: &[u16], width: usize) {
+        assert!(width <= crate::widescreen::WIDEST as usize && frame.len() == width * HEIGHT);
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: HEIGHT, depth: 1 } };
+        // SAFETY: the texture is WIDEST x 480 RGB 565, the frame 480 rows of width * 2 bytes.
         unsafe {
             self.texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                Self::region(),
+                region,
                 0,
                 std::ptr::NonNull::new(frame.as_ptr() as *mut _).unwrap(),
-                WIDTH * 2,
+                width * 2,
+            );
+        }
+    }
+
+    /// Puts a panel layer (`width` × 480, 0xAARRGGBB) into the layer texture's first columns.
+    pub fn upload_layer(&self, pixels: &[u32], width: usize) {
+        assert!(width <= crate::widescreen::WIDEST as usize && pixels.len() == width * HEIGHT);
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: HEIGHT, depth: 1 } };
+        // SAFETY: the texture is WIDEST x 480 BGRA (4 bytes, the value's byte order), the layer 480 rows of width * 4 bytes.
+        unsafe {
+            self.layer_texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                region,
+                0,
+                std::ptr::NonNull::new(pixels.as_ptr() as *mut _).unwrap(),
+                width * 4,
             );
         }
     }
@@ -340,10 +473,14 @@ impl Gpu {
     /// it, black around it) into a new command buffer, not yet committed. With `finished`: that
     /// texture (the Direct3D path's, frame n) instead, smoothly scaled, once the game's queue
     /// has signalled `ready` with n.
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
-        let (x, y, w, h) = fit(target.width() as u32, target.height() as u32);
-        // The whole number each game pixel is blown up by before the edges are smoothed.
-        let prescale = ((w as f32 / WIDTH as f32).min(h as f32 / HEIGHT as f32)).floor().max(1.0);
+    /// `columns`: the frame's width in game pixels, of the texture's. `layer`: the panel layer
+    /// (`upload_layer`, that wide) goes over it.
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        let (x, y, w, h) = fit_picture(columns.width as u32, target.width() as u32, target.height() as u32);
+        // The whole number each game pixel is blown up by before the edges are smoothed, and the
+        // share of the texture's width the frame uses (the shaders' `Params`).
+        let prescale = ((w as f32 / columns.width as f32).min(h as f32 / HEIGHT as f32)).floor().max(1.0);
+        let params = [prescale, columns.width as f32 / columns.of as f32];
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: index 0 always exists; the target is a live texture.
         unsafe {
@@ -361,12 +498,24 @@ impl Gpu {
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
         encoder.setRenderPipelineState(if finished.is_some() { &self.smooth } else { &self.pipeline });
         encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
-        // SAFETY: texture index 0 is the shader's `picture`, buffer 0 its `prescale` (4 bytes);
+        // SAFETY: texture index 0 is the shader's `picture`, buffer 0 its `Params` (8 bytes);
         // 3 vertices make the triangle.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(finished.unwrap_or(&self.texture)), 0);
-            encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&prescale).cast(), 4, 0);
+            encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 8, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        if let Some(width) = layer {
+            // The panel's pixels on the screen: w / width each way, sharp bilinear from the
+            // whole number below it; `used`: width / the frame's width.
+            let params = [(w as f32 / width as f32).floor().max(1.0), width as f32 / columns.width as f32, width as f32, 0.0];
+            encoder.setRenderPipelineState(&self.layer);
+            // SAFETY: as above, with the layer's texture.
+            unsafe {
+                encoder.setFragmentTexture_atIndex(Some(&self.layer_texture), 0);
+                encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            }
         }
         encoder.endEncoding();
         Some(commands)
@@ -382,6 +531,12 @@ impl Gpu {
     /// The same into a `width` × `height` picture (a resized window).
     #[cfg(test)]
     pub fn render_offscreen_sized(&self, width: usize, height: usize) -> Result<Vec<u8>, String> {
+        self.render_offscreen_with(width, height, WIDTH, None)
+    }
+
+    /// The same for a frame `frame_width` wide, with the panel layer or not.
+    #[cfg(test)]
+    pub fn render_offscreen_with(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
             let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
@@ -389,7 +544,8 @@ impl Gpu {
             t.setStorageMode(MTLStorageMode::Shared);
             self.device.newTextureWithDescriptor(&t).ok_or("no texture")?
         };
-        let commands = self.draw(&target, None).ok_or("cannot record the drawing")?;
+        let columns = Columns { width: frame_width, of: crate::widescreen::WIDEST as usize };
+        let commands = self.draw(&target, None, columns, layer).ok_or("cannot record the drawing")?;
         commands.commit();
         let mut pixels = vec![0u8; width * height * 4];
         let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height, depth: 1 } };
@@ -463,6 +619,7 @@ impl Display {
         let (_, _, w, h) = fit(size.width, size.height);
         PICTURE_WIDTH.store(w, Ordering::Relaxed);
         PICTURE_HEIGHT.store(h, Ordering::Relaxed);
+        DRAWABLE.store(((size.width as u64) << 32 | size.height as u64) as _, Ordering::Relaxed);
         // SAFETY: plain layer setters on the main thread.
         unsafe {
             self.layer.setContentsScale(window.scale_factor());
@@ -470,23 +627,38 @@ impl Display {
         }
     }
 
-    /// Shows the newest frame, if one is waiting (main thread, on `Request::Present`).
-    pub fn present(&self) {
+    /// Shows the newest frame, if one is waiting (main thread, on `Request::Present`). Returns
+    /// whether the frame's width differs from the last one's (the cursor's scale and the mouse's
+    /// mapping change with it: window.rs).
+    pub fn present(&self) -> bool {
         PENDING.store(false, Ordering::Release);
-        let Some(frame) = FRAME.lock().unwrap().take() else { return };
-        let finished = match frame {
-            Frame::Picture(picture) => {
-                self.gpu.upload(&picture);
-                None
+        let Some(frame) = FRAME.lock().unwrap().take() else { return false };
+        let (finished, columns, layer) = match frame {
+            Frame::Picture(picture, width, layer) => {
+                self.gpu.upload_sized(&picture, width);
+                (None, Columns { width, of: crate::widescreen::WIDEST as usize }, layer)
             }
-            Frame::Texture(t, n) => Some((t.0, n)),
+            Frame::Texture(t, n, columns, layer) => (Some((t.0, n)), columns, layer),
         };
+        let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
+            self.gpu.upload_layer(&l.pixels, l.width);
+            l.width
+        });
+        let changed = SHOWN_WIDTH.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32;
+        if changed {
+            // The picture's rectangle in the window changes shape (the Direct3D path sizes its
+            // drawing from it).
+            let d = DRAWABLE.load(Ordering::Relaxed);
+            let (_, _, w, h) = fit((d >> 32) as u32, d as u32);
+            PICTURE_WIDTH.store(w, Ordering::Relaxed);
+            PICTURE_HEIGHT.store(h, Ordering::Relaxed);
+        }
         let number = finished.as_ref().map(|(_, n)| *n);
         // SAFETY: nextDrawable may return None (window hidden or busy): skip the frame then.
         let commands = unsafe { self.layer.nextDrawable() }.and_then(|drawable| {
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
-            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)))?;
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer)?;
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
             Some(commands)
         });
@@ -503,6 +675,7 @@ impl Display {
             }
             commands.commit();
         }
+        changed
     }
 }
 
@@ -556,6 +729,36 @@ mod tests {
 
     /// The test picture in a wide window, twice the size: black bars on both sides, every game
     /// pixel an exact 2x2 block (scale 2), the colours unchanged.
+    #[test]
+    fn the_panel_layer_is_scaled_once_and_sharp() {
+        // A wide frame (854, all green) on a 2560 x 1440 screen (3 screen pixels per frame
+        // pixel), the panel's pixels 0 and 1 of its last row drawn (red, blue): the window
+        // scales the panel straight to the screen, 2560 / 640 = 4 screen pixels per panel pixel,
+        // flat blocks; the undrawn rest shows the frame.
+        let gpu = Gpu::new().expect("Metal");
+        gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854);
+        let mut panel = vec![0u32; WIDTH * HEIGHT];
+        panel[479 * WIDTH] = 0xffff_0000;
+        panel[479 * WIDTH + 1] = 0xff00_00ff;
+        gpu.upload_layer(&panel, WIDTH);
+        let (w, h) = (2560usize, 1440usize);
+        let p = gpu.render_offscreen_with(w, h, 854, Some(WIDTH)).expect("render");
+        let rgb = |x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            (p[i + 2], p[i + 1], p[i])
+        };
+        for (x, y) in [(0, 1439), (3, 1439), (0, 1436), (3, 1436)] {
+            assert_eq!(rgb(x, y), (255, 0, 0), "panel pixel 0 is a 4 x 4 block at {x},{y}");
+        }
+        assert_eq!(rgb(4, 1439), (0, 0, 255), "panel pixel 1 starts right after, no blending");
+        assert_eq!(rgb(7, 1436), (0, 0, 255));
+        assert_eq!(rgb(8, 1439), (0, 255, 0), "undrawn: the frame shows");
+        assert_eq!(rgb(0, 1435), (0, 255, 0), "above the panel's last row: the frame");
+        // Without the layer the frame alone.
+        let p = gpu.render_offscreen_with(w, h, 854, None).expect("render");
+        assert_eq!((p[1439 * w * 4 + 2], p[1439 * w * 4 + 1]), (0, 255));
+    }
+
     #[test]
     fn metal_draws_into_a_resized_window() {
         let gpu = Gpu::new().expect("Metal");
