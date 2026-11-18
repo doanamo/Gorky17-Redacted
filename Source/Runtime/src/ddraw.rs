@@ -893,7 +893,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     if mem.pixels != 0 {
                         r.unlock(mem, t, d);
                     } else {
-                        r.forget_texture(this);
+                        r.texture_rewritten(this);
                     }
                 }
             }

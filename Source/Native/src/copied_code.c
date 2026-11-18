@@ -25,6 +25,7 @@
  * site), so their final values are not reproduced.
  */
 #include <stdio.h>
+#include <string.h>
 #include "copied_code.h"
 
 typedef CopiedRun Routine;
@@ -226,15 +227,35 @@ static int unchanged(const CopiedRoutine *r, uint32_t copy) {
     return 1;
 }
 
+/* The bytes each routine's buffer held when `unchanged` last passed, so a call with the same
+ * bytes (the usual case: the shadows' copy runs once per row of every used cell, thousands of
+ * times a frame at 1024 x 1024: shadow_resolution.rs) needs one memcmp instead of the byte-by-byte
+ * check. Any change (a new patch value, or anything else) falls back to that check. */
+enum { MAX_COPY = 1024 };
+static uint8_t verified[ROUTINES][MAX_COPY];
+static uint8_t verified_ok[ROUTINES];
+
 int rt_copied_code(Cpu *c, uint32_t addr) {
     int buffer = 0;
     for (int i = 0; i < ROUTINES; i++) {
         if (routines[i].buffer != addr) continue;
-        buffer = 1;
-        if (unchanged(&routines[i], addr)) {
+        if (verified_ok[i] && memcmp(verified[i], (const void *)&M8(addr), routines[i].size) == 0) {
             routines[i].run(c, addr);
             return 1;
         }
+    }
+    for (int i = 0; i < ROUTINES; i++) {
+        if (routines[i].buffer != addr) continue;
+        buffer = 1;
+        if (unchanged(&routines[i], addr)) {
+            if (routines[i].size <= MAX_COPY) {
+                memcpy(verified[i], (const void *)&M8(addr), routines[i].size);
+                verified_ok[i] = 1;
+            }
+            routines[i].run(c, addr);
+            return 1;
+        }
+        verified_ok[i] = 0;
     }
     if (buffer) rt_fatal(c, addr, "copied code changed outside its known patch spots");
     return 0;

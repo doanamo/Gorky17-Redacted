@@ -122,6 +122,7 @@ mod party;
 mod portrait;
 mod quick_save;
 mod save_repair;
+mod shadow_resolution;
 mod registry;
 mod threads;
 mod trap;
@@ -235,6 +236,9 @@ pub struct State {
     /// --original-inventory: an item held on the mouse vanishes when the inventory screen is
     /// closed with Escape, as in the original (inventory_close.rs).
     pub original_inventory: bool,
+    /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
+    /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
+    pub shadow_texture: u32,
     /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
     /// (fractions allowed), instead of the window's (direct3d.rs).
     pub direct3d_scale: Option<f32>,
@@ -375,7 +379,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -447,6 +451,7 @@ fn game() {
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
             original_inventory: flag("--original-inventory"),
+            shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
             filter: match value("--filter").as_deref() {
@@ -656,6 +661,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0041_9970 => studies::log_shadow_caster(c),
         0x0045_70c0 => chest_take::take(c),
         0x0042_dd70 => inventory_close::close(c),
+        0x0040_cc30 => shadow_resolution::create(c),
         _ => false,
     };
     done as i32

@@ -39,6 +39,7 @@
 0x004570c0 replace chest_take_items
 0x0042dd70 replace inventory_close
 0x00419970 replace shadow_project_caster
+0x0040cc30 replace shadow_texture_create
 # Widescreen: the location drawn for a fade (outside draw_screen) gets its wide frame.
 0x0042da80 replace location_frame_thunk
 # Widescreen: the battle panel centred in a wide frame (widescreen.rs, interface).

@@ -73,9 +73,11 @@
 0x0040be60  clip_to_renderer_width       guess  clips a horizontal run (start, length) to the renderer's width (+8)
 0x0040c0d0  draw_sprite                  sure   draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer
 0x0040c8e0  draw_rect_quad               guess  a filled, translucent rectangle (x, y, w, h, alpha) as a Direct3D quad (the location's fade at 0x420b55; the timed bar of f_0045aad0 at y 440)
-0x0040cc30  shadow_texture_create        guess  (Direct3D path) makes the shadow texture and its 8 x 8 screen cells (shadow_cells_make)
+0x0040cc30  shadow_texture_create        guess  (Direct3D path) makes the shadow texture (the argument's side; 0x100 from main_loop) and the N x N byte buffer its texels come from (N = 0x54bf0c, twice the side), and the 8 x 8 screen cells (shadow_cells_make)
 0x0040cf70  shadow_cells_make            guess  the 64 shadow cells at 0x54b200 (0x34 bytes: used, ..., screen x0 y0 x1 y1 at +0x14, texture u0 v0 u1 v1): 80 x 60 pixels each, a 640 x 480 screen (widescreen spreads them)
+0x0040d150  shadow_texture_upload        guess  (Direct3D path) locks the shadow texture, turns each used cell's 2 x 2 buffer blocks into texels (the copied routine at 0x53d100) and draws the used cells as textured squares
 0x0040d610  view_setup_c                 sure   another copy of view_setup_a's centre and scale set-up (from the renderer's width and height)
+0x0040d810  shadow_fill_triangle         guess  one shadow triangle, from the view's -1..1 scaled by N x 0.5, into the shadow buffer (f_0043e100; the Software Renderer: f_0043e6e0)
 0x0040e0b0  view_setup_d                 sure   another copy of view_setup_a's centre and scale set-up; runs while the location's characters are drawn (Software Renderer)
 0x0040eed0  load_music                   sure   loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem)
 0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
@@ -149,6 +151,7 @@
 0x00438940  get_desktop_mode             guess  DirectDrawCreate and GetDisplayMode: the desktop's display mode
 0x004389f2  sdk_change_device_dialog     sure   the DirectX SDK framework's "change device" dialog; never called
 0x0043ca40  draw_triangle_spans          sure   the software rasterizer: splits a triangle into lines drawn by the span routines
+0x0043e100  shadow_buffer_triangle       guess  fills a triangle into the N x N byte shadow buffer (0x54bf04, side 0x54bf0c)
 0x0043e6e0  draw_triangle_flat           sure   the software rasterizer for flat-shaded triangles
 0x0043e780  init_surface_desc            guess  fills a DDSURFACEDESC2 for CreateSurface (size, flags, caps)
 0x0043e7b0  init_viewport_desc           guess  fills a D3DVIEWPORT2 for the renderer's size

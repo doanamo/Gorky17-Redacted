@@ -120,6 +120,38 @@ impl<T> Reuse<T> {
     }
 }
 
+/// A texture's surface on the GPU (`Renderer::texture`). The game rewrites some textures every
+/// frame (the shadows: `shadow_resolution.rs`), so instead of a new Metal texture at each
+/// rewrite, a few are kept per surface: each holds a copy of the 16-bit texels it was last
+/// given, and the command buffer that last drew with it. A rewrite goes into one the GPU has
+/// finished with (never one an earlier draw of the frame still has to read), and only its
+/// changed rows are converted and uploaded.
+struct TextureCopies {
+    width: usize,
+    height: usize,
+    masks: [u32; 4],
+    alpha: bool,
+    copies: Vec<TextureCopy>,
+    /// The copy that holds guest memory as it is now.
+    current: usize,
+    /// The game has unlocked the surface since `current` was filled.
+    stale: bool,
+}
+
+struct TextureCopy {
+    texture: Texture,
+    /// Its texels as the game wrote them (width × height; empty: never filled).
+    held: Vec<u16>,
+    /// The command buffer that last drew with it (committed or not).
+    used: Option<CommandBuffer>,
+}
+
+impl TextureCopy {
+    fn free(&self) -> bool {
+        self.used.as_ref().is_none_or(|c| matches!(c.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))
+    }
+}
+
 /// A surface's high-resolution twin.
 struct Target {
     surface: u32,
@@ -497,8 +529,11 @@ pub struct Renderer {
     /// rasterized on the CPU with Direct3D 6's own rules, which the Z-buffer's `Lock` returns
     /// (`exact_depth_triangle`).
     exact_depth: Option<Vec<u16>>,
-    /// Uploaded textures, by surface; dropped when the game unlocks the surface (rewritten).
-    textures: HashMap<u32, (Texture, bool)>,
+    /// Uploaded textures, by surface (`TextureCopies`); stale when the game unlocks the surface
+    /// (rewritten), dropped when it releases it.
+    textures: HashMap<u32, TextureCopies>,
+    /// 16-bit texel to BGRA 8, all 65536 values, by channel masks (`convert_texel`).
+    texel_tables: HashMap<[u32; 4], Vec<u32>>,
     pipelines: HashMap<BlendKey, Pipeline>,
     depth_states: HashMap<(u32, bool), Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
     samplers: HashMap<(u32, u32, u32, u32), Retained<ProtocolObject<dyn MTLSamplerState>>>,
@@ -620,6 +655,7 @@ impl Renderer {
             depth_mixed: vec![false; cols() * H],
             exact_depth: None,
             textures: HashMap::new(),
+            texel_tables: HashMap::new(),
             pipelines: HashMap::new(),
             depth_states: HashMap::new(),
             samplers: HashMap::new(),
@@ -1138,6 +1174,7 @@ impl Renderer {
         if vertices.is_empty() || indices.as_ref().is_some_and(|i| i.is_empty()) {
             return;
         }
+        let texture_surface = texture.as_ref().map(|t| t.surface);
         let texture = texture.map(|t| self.texture(t));
         let blend = BlendKey {
             enabled: state(ALPHABLENDENABLE, 0) != 0,
@@ -1158,6 +1195,11 @@ impl Renderer {
         }
         let sampler = self.sampler(state(TEXTUREMAG, 2), state(TEXTUREMIN, 2), state(TEXTUREADDRESSU, 1), state(TEXTUREADDRESSV, 1));
         let encoder = self.encoder(target, depth);
+        if let (Some(surface), Some(pass)) = (texture_surface, &self.pass) {
+            if let Some(t) = self.textures.get_mut(&surface) {
+                t.copies[t.current].used = Some(pass.commands.clone());
+            }
+        }
         encoder.setRenderPipelineState(&pipeline);
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setCullMode(MTLCullMode::None);
@@ -1347,25 +1389,80 @@ impl Renderer {
     }
 
     /// The texture of a surface, uploaded (converted to BGRA 8) unless already there; and
-    /// whether its format has alpha.
+    /// whether its format has alpha. See `TextureCopies`: after a rewrite only the rows that
+    /// differ from what the chosen copy holds are converted and uploaded.
     fn texture(&mut self, t: TextureSource) -> (Texture, bool) {
-        if let Some((texture, alpha)) = self.textures.get(&t.surface) {
-            return (texture.clone(), *alpha);
-        }
         let (w, h) = (t.width.max(1) as usize, t.height.max(1) as usize);
         let masks = [t.format[4], t.format[5], t.format[6], t.format[7]];
-        let alpha = masks[3] != 0;
-        let mut texels = vec![0u32; w * h];
-        for y in 0..h {
-            for x in 0..w {
-                let p = crate::cpu::rd16(t.pixels + y as u32 * t.pitch + 2 * x as u32) as u32;
-                texels[y * w + x] = convert_texel(p, masks);
+        if let Some(e) = self.textures.get(&t.surface) {
+            if !e.stale && (e.width, e.height, e.masks) == (w, h, masks) {
+                let c = &e.copies[e.current];
+                return (c.texture.clone(), e.alpha);
             }
         }
-        let texture = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).expect("Direct3D on Metal: no texture");
-        replace(&texture, w, h, &texels);
-        self.textures.insert(t.surface, (texture.clone(), alpha));
-        (texture, alpha)
+        // Guest memory as it is now.
+        let mut now = vec![0u16; w * h];
+        for (y, row) in now.chunks_exact_mut(w).enumerate() {
+            // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
+            let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((t.pixels + y as u32 * t.pitch) as usize) as *const u8, w * 2) };
+            for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
+                *p = u16::from_le_bytes([b[0], b[1]]);
+            }
+        }
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true });
+        if (entry.width, entry.height, entry.masks) != (w, h, masks) {
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true };
+        }
+        entry.stale = false;
+        if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
+            let c = &entry.copies[entry.current];
+            return (c.texture.clone(), entry.alpha);
+        }
+        // A copy the GPU has finished with (the current one too), else a new one.
+        let index = match entry.copies.iter().position(TextureCopy::free) {
+            Some(i) => i,
+            None => {
+                let texture = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).expect("Direct3D on Metal: no texture");
+                entry.copies.push(TextureCopy { texture, held: Vec::new(), used: None });
+                entry.copies.len() - 1
+            }
+        };
+        let table = self.texel_tables.entry(masks).or_insert_with(|| (0..=u16::MAX as u32).map(|p| convert_texel(p, masks)).collect());
+        let count = entry.copies.len();
+        let copy = &mut entry.copies[index];
+        // Runs of changed rows, each uploaded as one rectangle as wide as its changed columns.
+        let changed = |y: usize| copy.held.is_empty() || copy.held[y * w..(y + 1) * w] != now[y * w..(y + 1) * w];
+        let mut texels = Vec::new();
+        let mut uploaded = 0;
+        let mut y = 0;
+        while y < h {
+            if !changed(y) {
+                y += 1;
+                continue;
+            }
+            let start = y;
+            while y < h && changed(y) {
+                y += 1;
+            }
+            let (mut x0, mut x1) = (0, w);
+            if !copy.held.is_empty() {
+                let differs = |x: usize| (start..y).any(|r| copy.held[r * w + x] != now[r * w + x]);
+                x0 = (0..w).find(|&x| differs(x)).unwrap_or(0);
+                x1 = (x0..w).rev().find(|&x| differs(x)).map_or(w, |x| x + 1);
+            }
+            texels.clear();
+            for r in start..y {
+                texels.extend(now[r * w + x0..r * w + x1].iter().map(|&p| table[p as usize]));
+            }
+            replace_rect(&copy.texture, (x0, start), (x1 - x0, y - start), &texels);
+            uploaded += texels.len();
+        }
+        if self.log {
+            eprintln!("bridge: texture {:#x} {w}x{h} copy {index} of {} uploaded {} texels", t.surface, count, uploaded);
+        }
+        copy.held = now;
+        entry.current = index;
+        (copy.texture.clone(), entry.alpha)
     }
 
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,
@@ -1418,7 +1515,15 @@ impl Renderer {
         }
     }
 
-    /// Unlock of a surface that isn't 640×480: a texture, uploaded again when next used.
+    /// Unlock of a surface that isn't a screen (a texture): uploaded again when next used, into
+    /// a copy the GPU is done with, only what changed (`TextureCopies`).
+    pub fn texture_rewritten(&mut self, surface: u32) {
+        if let Some(t) = self.textures.get_mut(&surface) {
+            t.stale = true;
+        }
+    }
+
+    /// A surface released: its textures go.
     pub fn forget_texture(&mut self, surface: u32) {
         self.textures.remove(&surface);
     }
@@ -1426,7 +1531,9 @@ impl Renderer {
     /// Unlock: what the game changed goes into the twin. A texture's surface is uploaded again
     /// the next time it is used.
     pub fn unlock(&mut self, surface: Mem, target: Mem, depth: Option<Mem>) {
-        self.textures.remove(&surface.surface);
+        if let Some(t) = self.textures.get_mut(&surface.surface) {
+            t.stale = true;
+        }
         let Some(before) = self.locked.remove(&surface.surface) else { return };
         let after = read_surface(surface.pixels, surface.pitch);
         if self.log {
@@ -1846,6 +1953,13 @@ fn multisampled(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, 
         d.setStorageMode(MTLStorageMode::Private);
         device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {}x{} texture with {samples} samples", size.0, size.1))
     }
+}
+
+/// `texels` (BGRA 8, `size.0` × `size.1`) into `texture` at `origin`.
+fn replace_rect(texture: &ProtocolObject<dyn MTLTexture>, origin: (usize, usize), size: (usize, usize), texels: &[u32]) {
+    let region = MTLRegion { origin: MTLOrigin { x: origin.0, y: origin.1, z: 0 }, size: MTLSize { width: size.0, height: size.1, depth: 1 } };
+    // SAFETY: `texels` holds size.0 × size.1 words, rows of size.0 × 4 bytes.
+    unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(texels.as_ptr() as *mut _).unwrap(), size.0 * 4) };
 }
 
 fn replace(texture: &ProtocolObject<dyn MTLTexture>, w: usize, h: usize, texels: &[u32]) {
