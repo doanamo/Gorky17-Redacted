@@ -1,0 +1,7 @@
+# Input for ReproWidescreen.sh: a tooltip over the scaled panel in a wide frame (854). Loads the
+# newest save (as Continue.txt), then rests the mouse on the panel's inventory button (as
+# WideScaledPanel.txt, without the click): its tooltip shows at the mouse, over the panel.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 move 76 438     # the inventory button of the scaled panel
+610 move 77 438     # moved a little, so the game shows the tooltip

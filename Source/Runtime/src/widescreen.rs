@@ -871,8 +871,119 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
             }
         }
     }
+    // The first frame row the layer covers (the item list may rise above the panel).
+    let first = (top..HEIGHT).find(|&y| (0..pw).any(|x| pixels[(y * pw + x) as usize] != 0)).unwrap_or(HEIGHT);
+    let first = (HEIGHT as f32 - (HEIGHT - first) as f32 * w as f32 / pw as f32).floor().max(1.0) as u32 - 1;
     crate::display::set_layer(crate::display::Layer { pixels, width: pw as usize, frame_width: w as usize });
+    *PANEL_PLACE.lock().unwrap() = Some(PanelPlace { locked, pitch, w, pw, first });
     r
+}
+
+/// Where this frame's panel layer lies over the frame (`draw_scaled`): the locked picture and its
+/// pitch then, the frame's width, the panel picture's (`pw`), the first frame row it covers.
+#[derive(Clone, Copy)]
+struct PanelPlace {
+    locked: u32,
+    pitch: u32,
+    w: u32,
+    pw: u32,
+    first: u32,
+}
+static PANEL_PLACE: std::sync::Mutex<Option<PanelPlace>> = std::sync::Mutex::new(None);
+
+/// This frame's panel place, if the picture being drawn into is still the one the panel was
+/// scaled onto (widescreen on, a panel layer this frame).
+fn panel_place() -> Option<PanelPlace> {
+    let place = *PANEL_PLACE.lock().unwrap();
+    place.filter(|p| enabled() && p.locked != 0 && rd32(LOCKED_PIXELS) == p.locked && rd32(LOCKED_PITCH) == p.pitch)
+}
+
+/// True while `draw_over_panel` calls `function`'s original (its hook should let it run).
+pub fn calling_original(function: u32) -> bool {
+    OVER_PANEL_CALL.load(Ordering::Relaxed) == function
+}
+
+/// The layer pixels (`pw` wide, rows 0..480 of the panel picture) under frame pixel `fx`, `fy`
+/// of a frame `w` wide, with one more around them for the window's smoothing.
+fn layer_cover(fx: u32, fy: u32, w: u32, pw: u32) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+    let s = pw as f32 / w as f32;
+    let h = HEIGHT as f32;
+    let x0 = (fx as f32 * s).floor() as i64 - 1;
+    let x1 = ((fx + 1) as f32 * s).ceil() as i64 + 1;
+    let y0 = (h - (h - fy as f32) * s).floor() as i64 - 1;
+    let y1 = (h - (h - (fy + 1) as f32) * s).ceil() as i64 + 1;
+    let clamp = |v: i64, max: u32| v.clamp(0, max as i64) as u32;
+    (clamp(x0, pw)..clamp(x1, pw), clamp(y0, HEIGHT)..clamp(y1, HEIGHT))
+}
+
+/// Runs a draw the game makes after the panel (`tooltip_draw`, `cursor_text_draw`): the window
+/// draws the scaled panel's layer over the frame (`draw_scaled`), which would hide it there. The
+/// frame's rows under the layer are compared before and after, and the layer gets a hole where
+/// the draw changed a pixel, so the frame's own (with the tooltip) shows. As is without a layer.
+pub fn over_panel(c: &mut Cpu, draw: impl FnOnce(&mut Cpu) -> bool) -> bool {
+    let Some(PanelPlace { locked, pitch, w, pw, first }) = panel_place() else {
+        return draw(c);
+    };
+    let start = (locked + first * pitch) as usize;
+    let len = ((HEIGHT - first) * pitch) as usize;
+    // SAFETY: the locked picture is `pitch` × 480 bytes in guest memory (`draw_scaled` checked it).
+    let before = unsafe { std::slice::from_raw_parts(crate::cpu::base().add(start), len).to_vec() };
+    let r = draw(c);
+    // SAFETY: as above.
+    let after = unsafe { std::slice::from_raw_parts(crate::cpu::base().add(start), len) };
+    if before == after {
+        return r;
+    }
+    let mut holes = 0;
+    crate::display::edit_layer(|layer| {
+        if layer.width != pw as usize || layer.frame_width != w as usize {
+            return;
+        }
+        for fy in first..HEIGHT {
+            let row = ((fy - first) * pitch) as usize;
+            for fx in 0..w {
+                let i = row + 2 * fx as usize;
+                if before[i..i + 2] != after[i..i + 2] {
+                    let (xs, ys) = layer_cover(fx, fy, w, pw);
+                    for y in ys {
+                        for x in xs.clone() {
+                            layer.pixels[(y * pw + x) as usize] = 0;
+                        }
+                    }
+                    holes += 1;
+                }
+            }
+        }
+    });
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: drawn over the panel: {holes} frame pixels");
+    }
+    r
+}
+
+/// `cursor_text_draw` (`f_00455d90`, stdcall, one argument): the text beside the mouse, drawn
+/// after the panel.
+pub const CURSOR_TEXT_DRAW: u32 = 0x0045_5d90;
+/// The function `draw_over_panel` is calling the original of (0: none).
+static OVER_PANEL_CALL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// For a replacement hook (`cursor_text_draw`; `draw_sprite_frame` for the game's own cursor,
+/// cursor.rs): runs the original (callee pops `args` arguments: stdcall or thiscall) through
+/// `over_panel`. False (the original as is) when it is that call coming back to the hook, or
+/// without a panel layer this frame.
+pub fn draw_over_panel(c: &mut Cpu, function: u32, args: u32) -> bool {
+    if calling_original(function) || panel_place().is_none() {
+        return false;
+    }
+    let values: Vec<u32> = (1..=args).map(|i| rd32(c.esp + 4 * i)).collect();
+    over_panel(c, |c| {
+        OVER_PANEL_CALL.store(function, Ordering::Relaxed);
+        let r = crate::call_guest(c, function, &values);
+        OVER_PANEL_CALL.store(0, Ordering::Relaxed);
+        c.eax = r;
+        c.esp += 4 + 4 * args; // the return address and the arguments
+        true
+    })
 }
 
 /// The game over screen: a mode (0x64fdc0, vtable 0x508d10). `game_over_start` (`f_00454350`)
@@ -1263,7 +1374,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, camera_centre, centred_box, script_camera_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, camera_centre, centred_box, layer_cover, script_camera_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1328,6 +1439,25 @@ mod tests {
         assert_eq!(camera_centre(0), 320.0);
         assert_eq!(camera_centre(214), 427.0);
         assert_eq!(camera_centre(128), 384.0);
+    }
+
+    #[test]
+    fn a_hole_in_the_panel_layer_covers_what_the_window_draws_there() {
+        // For every frame pixel the window samples the layer around (x + 0.5) × s, from the
+        // bottom; the hole holds that pixel and one more each way.
+        for (w, pw) in [(854u32, 718u32), (1024, 718), (854, 640)] {
+            let s = pw as f32 / w as f32;
+            for fy in [0u32, 200, 399, 400, 479] {
+                for fx in [0u32, 1, 426, w - 1] {
+                    let (xs, ys) = layer_cover(fx, fy, w, pw);
+                    let lx = ((fx as f32 + 0.5) * s) as u32;
+                    let ly = (480.0 - (480.0 - (fy as f32 + 0.5)) * s) as u32;
+                    for (x, y) in [(lx, ly), (lx.saturating_sub(1), ly.saturating_sub(1)), ((lx + 1).min(pw - 1), (ly + 1).min(479))] {
+                        assert!(xs.contains(&x) && ys.contains(&y), "{w} {pw}: frame {fx},{fy} -> layer {x},{y} not in {xs:?} {ys:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

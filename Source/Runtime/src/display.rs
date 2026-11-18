@@ -91,6 +91,41 @@ pub fn set_layer(layer: Layer) {
     *NEXT_LAYER.lock().unwrap() = Some(layer);
 }
 
+/// Changes the panel layer of the frame being drawn, if it has one (widescreen.rs: holes where the
+/// game drew over the panel after it).
+pub fn edit_layer(f: impl FnOnce(&mut Layer)) {
+    if let Some(layer) = NEXT_LAYER.lock().unwrap().as_mut() {
+        f(layer);
+    }
+}
+
+/// A copy of the panel layer of the frame being drawn (`--save-screens`: the picture as shown).
+pub fn layer_copy() -> Option<Layer> {
+    NEXT_LAYER.lock().unwrap().as_ref().map(|l| Layer { pixels: l.pixels.clone(), width: l.width, frame_width: l.frame_width })
+}
+
+/// `picture` (`width` × 480, RGB 565) with the panel layer drawn over it as the window does, but
+/// with the nearest layer pixel (no smoothing): what the screen shows, for saved pictures.
+pub fn with_layer(picture: &[u16], width: usize, layer: &Layer) -> Vec<u16> {
+    let mut out = picture.to_vec();
+    let s = layer.width as f32 / layer.frame_width as f32;
+    for fy in 0..HEIGHT {
+        let y = HEIGHT as f32 - (HEIGHT as f32 - (fy as f32 + 0.5)) * s;
+        if y < 0.0 {
+            continue;
+        }
+        let ly = (y as usize).min(HEIGHT - 1);
+        for fx in 0..width.min(layer.frame_width) {
+            let lx = (((fx as f32 + 0.5) * s) as usize).min(layer.width - 1);
+            let v = layer.pixels[ly * layer.width + lx];
+            if v >> 24 != 0 {
+                out[fy * width + fx] = crate::direct3d::narrow565(v);
+            }
+        }
+    }
+    out
+}
+
 /// Of a picture `of` game pixels wide, the first `width` are this frame's (widescreen.rs: the
 /// surfaces are as wide as the widest frame; a frame in a window uses 640 of them).
 #[derive(Clone, Copy, Debug, PartialEq)]

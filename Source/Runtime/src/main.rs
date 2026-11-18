@@ -40,7 +40,8 @@
 //!                      the game runs as if active (repros and tests while the user works on)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
 //!                      draw there) and every 500th flipped frame as BMP, for looking
-//!                      without a screen
+//!                      without a screen (a wide frame with the scaled panel also as
+//!                      shown: shown_NNNNNN.bmp, the window's panel layer over it)
 //!   --screens-every <n>  with --save-screens: every n-th instead of every 500th
 //!   --quit-after <seconds>  end the program (exit code 4) if it still runs then: for
 //!                      unattended runs, e.g. a game paused because its window has no focus
@@ -558,6 +559,8 @@ pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
 pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
     let c = unsafe { &mut *c };
     let done = match function {
+        // The game's own cursor drawn by our call (widescreen.rs, draw_over_panel): as is.
+        0x0041_b920 if widescreen::calling_original(function) => false,
         0x0041_b920 => {
             if state().trace_sprites {
                 studies::trace_sprite(c);
@@ -586,10 +589,11 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),
         0x0045_c6b0 => item_tooltip::show(c),
-        0x0045_bef0 => {
+        0x0045_bef0 => widescreen::over_panel(c, |c| {
             quick_save::draw_toast(c);
             item_tooltip::draw(c)
-        }
+        }),
+        widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
         0x0048_1ce0 => party::refresh(c),
         0x0041_34e0 => continue_game::build_menu(c),
         0x0041_2f70 => quick_save::refresh_menu(c),

@@ -30,6 +30,8 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// `draw_sprite_frame` (thiscall: the set; x, y, frame, source rectangle or 0).
+const DRAW_SPRITE_FRAME: u32 = 0x0041_b920;
 /// Where load_interface_sprites keeps the mouse.spr sprite set (0 before it's loaded).
 const MOUSE_SPRITES: u32 = 0x0065_1b4c;
 /// The mouse position the game draws its cursor at (picture pixels).
@@ -194,7 +196,9 @@ pub fn draw_sprite_frame(c: &mut Cpu) -> bool {
         expect_drawing(&mut s, &f, x, y);
     }
     if !hardware() {
-        return false;
+        // The game draws it; over a wide frame's scaled panel, the panel's layer gets a hole.
+        drop(s);
+        return crate::widescreen::draw_over_panel(c, DRAW_SPRITE_FRAME, 4);
     }
     s.drawn.set = set;
     s.drawn.frames.push((f, dx, dy));

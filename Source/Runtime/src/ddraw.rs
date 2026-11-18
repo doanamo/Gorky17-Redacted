@@ -1173,6 +1173,8 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 crate::studies::save_globals(folder, dd.frames);
             }
             let software = dd.metal.is_none();
+            // The panel layer (widescreen.rs), taken with the picture: a copy for the saved one.
+            let layer = s.save_screens.as_ref().filter(|_| dd.frames % s.screens_every == 0).and_then(|_| crate::display::layer_copy());
             let front = dd.surface(this).expect("front");
             if (front.width, front.height) == (crate::widescreen::width(), crate::display::HEIGHT as u32) && software {
                 crate::display::submit(front.pixels, front.pitch);
@@ -1180,6 +1182,15 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if (front.width, front.height) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
                 let (pixels, pitch) = (front.pixels, front.pitch);
                 save_picture(s.save_screens.as_deref(), s.screens_every, "frame", dd.frames, pixels, pitch);
+                if let (Some(folder), Some(layer)) = (s.save_screens.as_deref(), layer) {
+                    // As the window shows it: the panel's layer over the frame (`shown_NNNNNN.bmp`).
+                    let w = (crate::widescreen::active() as usize).min(pitch as usize / 2);
+                    let shown = crate::display::with_layer(&crate::display::read_picture_sized(pixels, pitch, w), w, &layer);
+                    let file = folder.join(format!("shown_{:06}.bmp", dd.frames));
+                    if let Err(e) = crate::display::save_bmp_sized(&file, &shown, w) {
+                        eprintln!("gorky17: warning: can't save {}: {e}", file.display());
+                    }
+                }
             }
             if s.trace {
                 let hash = picture_hash(dd.surface(this).expect("front"));

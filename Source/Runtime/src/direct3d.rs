@@ -1762,7 +1762,7 @@ pub fn widen565(p: u16) -> u32 {
 }
 
 /// 0xAARRGGBB (a BGRA 8 texel read as a word) to RGB 565, rounded.
-fn narrow565(v: u32) -> u16 {
+pub fn narrow565(v: u32) -> u16 {
     let (r, g, b) = ((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
     (((r * 31 + 127) / 255) << 11 | ((g * 63 + 127) / 255) << 5 | ((b * 31 + 127) / 255)) as u16
 }
