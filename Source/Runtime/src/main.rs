@@ -28,6 +28,8 @@
 //!   --widescreen-surfaces <w>  surfaces that wide but frames 640, as in a window (tests)
 //!   --original-mouse-bounds  widescreen: the game's fixed 640 edges for the mouse stay (edge
 //!                      scrolling at x > 620, no ground clicks right of 640)
+//!   --original-loading-spinner  widescreen: the squeeze's sprite (centred in the wide frame)
+//!                      stays under the loading screen, its right part beside the spinner
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -287,6 +289,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-mouse-bounds") {
         widescreen::ORIGINAL_MOUSE_BOUNDS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-loading-spinner") {
+        widescreen::ORIGINAL_LOADING_SPINNER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--centred-hud") {
         widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -551,6 +556,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         }
         0x0041_0ef0 => {
             // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
+            widescreen::before_loading(c);
             widescreen::after_draw();
             loading::start()
         }

@@ -320,6 +320,61 @@ pub fn location_frame_outside(c: &mut Cpu) -> bool {
     false
 }
 
+/// `--original-loading-spinner`: the squeeze's sprite stays on the screen under the loading
+/// screen (its right part shows beside the loading spinner in a wide frame).
+pub static ORIGINAL_LOADING_SPINNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The loading animation (a sprite set: `draw_sprite_frame`'s this), its frame count and its
+/// frames' table (+4 of each: width in the low 15 bits, height in the high 16).
+const LOADING_ANIMATION: u32 = 0x0054_c528;
+const LOADING_FRAMES: u32 = 0x0054_c530;
+const LOADING_FRAME_TABLE: u32 = 0x0054_c534;
+/// `lock_screen` (`f_004080c0`: pointer out, pitch out, wait) and `unlock_screen`
+/// (`f_004081c0`); where the game keeps the locked screen's pointer and pitch.
+const LOCK_SCREEN: u32 = 0x0040_80c0;
+const UNLOCK_SCREEN: u32 = 0x0040_81c0;
+const SCREEN_POINTER: u32 = 0x0053_d668;
+const SCREEN_PITCH: u32 = 0x0053_d664;
+
+/// The sprite's box centred in a frame `frame` wide: (x, y, width, height), inside the screen.
+fn centred_box(frame: u32, info: u32) -> (u32, u32, u32, u32) {
+    let (w, h) = ((info & 0x7fff).min(frame), (info >> 16).min(HEIGHT));
+    ((frame - w) / 2, (HEIGHT - h) / 2, w, h)
+}
+
+/// `start_loading_animation` called, before the frame goes back to 640 (`after_draw`). The
+/// location change's squeeze (`change_location`, `f_0041f090`) last showed its spinning sprite
+/// on black at the wide frame's centre; the loading thread draws the same animation straight
+/// onto that screen at the 640 frame's centre, one sprite box at a time, so the old sprite's
+/// right part stayed beside it (in the original both are at 320 and the new one covers the
+/// old). Here that box is painted black first, as the squeeze had cleared around it.
+pub fn before_loading(c: &mut Cpu) {
+    let w = active();
+    if !enabled() || w <= NARROW || ORIGINAL_LOADING_SPINNER.load(Ordering::Relaxed) {
+        return;
+    }
+    let (frames, table) = (rd32(LOADING_FRAMES), rd32(LOADING_FRAME_TABLE));
+    if rd32(LOADING_ANIMATION) == 0 || frames == 0 || frames > 10_000 || table == 0 {
+        return;
+    }
+    let (x, y, bw, bh) = centred_box(w, rd32(table + 4));
+    let saved = (c.eax, c.ecx, c.edx, rd32(SCREEN_POINTER), rd32(SCREEN_PITCH));
+    if crate::call_guest(c, LOCK_SCREEN, &[SCREEN_POINTER, SCREEN_PITCH, 1]) & 0xff != 0 {
+        let (pixels, pitch) = (rd32(SCREEN_POINTER), rd32(SCREEN_PITCH));
+        for row in y..y + bh {
+            for col in x..x + bw {
+                wr16(pixels + row * pitch + col * 2, 0);
+            }
+        }
+        crate::call_guest(c, UNLOCK_SCREEN, &[]);
+        if crate::state().log_camera {
+            eprintln!("gorky17: widescreen: loading starts after a {w} wide frame: cleared the squeeze's sprite at {x},{y} {bw}x{bh}");
+        }
+    }
+    (c.eax, c.ecx, c.edx) = (saved.0, saved.1, saved.2);
+    wr32(SCREEN_POINTER, saved.3);
+    wr32(SCREEN_PITCH, saved.4);
+}
+
 /// After `draw_screen`: everything else (videos, loading screens) is 640 wide.
 pub fn after_draw() {
     if enabled() {
@@ -1066,7 +1121,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, centred_box, cover, fit_scale, level_up_shift, near, to_panel};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1124,6 +1179,16 @@ mod tests {
         // At the start (700) all of it: 914, past the frame's right edge as 700 is past 640.
         assert_eq!(level_up_shift(700.0, 700.0, 250.0, 214.0), 214.0);
         assert_eq!(level_up_shift(475.0, 700.0, 250.0, 214.0), 160.5);
+    }
+
+    #[test]
+    fn the_squeeze_sprite_box_is_centred_in_the_wide_frame() {
+        // The loading animation's first frame, 172 x 177 (width in the low 15 bits, height in
+        // the high 16), as the squeeze drew it in an 854 frame: x 341-512, y 151-327.
+        assert_eq!(centred_box(854, 177 << 16 | 172), (341, 151, 172, 177));
+        assert_eq!(centred_box(640, 177 << 16 | 172), (234, 151, 172, 177));
+        // Never past the screen.
+        assert_eq!(centred_box(640, 600 << 16 | 0x7fff), (0, 0, 640, 480));
     }
 
     #[test]
