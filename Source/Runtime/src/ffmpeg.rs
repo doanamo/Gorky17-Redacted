@@ -481,6 +481,9 @@ pub struct Video {
     pub full: Vec<u32>,
     pub full_width: u32,
     pub full_height: u32,
+    /// The same before the doubling (`Decoder::source`), `width` × `height`: the layer's picture
+    /// for a video the game draws 1:1 (`display::find_video_picture`).
+    pub source: Vec<u32>,
     pictures: Option<std::sync::mpsc::Receiver<Picture>>,
     /// The next picture, received but not due yet.
     waiting: Option<Picture>,
@@ -520,6 +523,7 @@ impl Video {
             full: vec![0; full_width as usize * full_height as usize],
             full_width,
             full_height,
+            source: vec![0; width as usize * height as usize],
             pictures: Some(pictures),
             waiting: None,
             done: false,
@@ -575,6 +579,7 @@ impl Video {
             unsafe { std::ptr::copy_nonoverlapping(line.as_ptr() as *const u8, pixels.add(y * pitch), row) };
         }
         self.full = p.full;
+        self.source = p.source;
         self.shown += 1;
         true
     }

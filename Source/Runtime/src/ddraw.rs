@@ -911,11 +911,11 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                         // video layer).
                         let width = crate::display::picture_width(pitch);
                         let frame = crate::display::read_picture_sized(pixels, pitch, width);
-                        let video = s.amstream.playing_picture().and_then(|(surface, full, full_width, full_height)| {
+                        let video = s.amstream.playing_picture().and_then(|(surface, full, full_width, full_height, source)| {
                             let v = dd.surface(surface)?;
                             let (vw, vh) = (v.width as usize, v.height as usize);
                             let picture = crate::display::read_picture_sized_rows(v.pixels, v.pitch, vw, vh);
-                            crate::display::find_video_picture(&frame, width, &picture, (full, full_width, full_height), vw, vh)
+                            crate::display::find_video_picture(&frame, width, &picture, (full, full_width, full_height), source, vw, vh)
                         });
                         if s.trace && video.is_some() != dd.video_layer {
                             eprintln!("  video layer {} at screen {}", if video.is_some() { "on" } else { "off" }, dd.screen_updates);

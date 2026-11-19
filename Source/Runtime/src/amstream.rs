@@ -134,10 +134,10 @@ impl AmStream {
     /// The newest playing video, if any: its sample surface (ddraw.rs; the decoded picture in
     /// RGB 565 that the game copies to the screen) and the same picture at full precision
     /// (`ffmpeg::Video::full`) with its size, for the window's video layer (display.rs).
-    pub fn playing_picture(&self) -> Option<(u32, &[u32], usize, usize)> {
+    pub fn playing_picture(&self) -> Option<(u32, &[u32], usize, usize, &[u32])> {
         let s = self.streams.iter().filter(|s| s.started.is_some() && s.surface != 0).max_by_key(|s| s.started)?;
         let video = s.video.as_ref()?;
-        Some((s.surface, &video.full, video.full_width as usize, video.full_height as usize))
+        Some((s.surface, &video.full, video.full_width as usize, video.full_height as usize, &video.source))
     }
 
     fn create(&mut self, heap: &mut Heap, interface: Interface, owner: u32) -> u32 {

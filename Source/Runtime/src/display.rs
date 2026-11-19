@@ -825,10 +825,12 @@ impl VideoPicture {
 /// where `play_video` puts it, centred across (or at column 0): line-doubled, its rows at rows
 /// `top`, `top + 2`, ... with `top` = 2 × ((480 − 2 × height) / 4) and the rows between black;
 /// or 1:1 from row (480 − height) / 2. Checked on its first, middle and last rows (and the gaps
-/// after them); None for any other picture.
-pub fn find_video_picture(frame: &[u16], width: usize, video: &[u16], (full, full_width, full_height): (&[u32], usize, usize), video_width: usize, video_height: usize) -> Option<VideoPicture> {
+/// after them); None for any other picture. The layer's picture: `full` for a line-doubled one
+/// (its height doubled for MetalFX, `video_full_size`); for a 1:1 one `source`, the same picture
+/// before the doubling (`video_width` × `video_height`), so MetalFX scales it evenly both ways.
+pub fn find_video_picture(frame: &[u16], width: usize, video: &[u16], (full, full_width, full_height): (&[u32], usize, usize), source: &[u32], video_width: usize, video_height: usize) -> Option<VideoPicture> {
     let size = video_width * video_height;
-    if video_height == 0 || video_width > width || video_height > HEIGHT || video.len() < size || full.len() < full_width * full_height {
+    if video_height == 0 || video_width > width || video_height > HEIGHT || video.len() < size || full.len() < full_width * full_height || source.len() < size {
         return None;
     }
     let checked = [0, video_height / 2, video_height - 1];
@@ -850,7 +852,8 @@ pub fn find_video_picture(frame: &[u16], width: usize, video: &[u16], (full, ful
     if video.iter().all(|&p| p == 0) {
         return None;
     }
-    Some(VideoPicture { pixels: full[..full_width * full_height].to_vec(), full_width, full_height, width: video_width, height: video_height, rows, left, top })
+    let (pixels, full_width, full_height) = if rows == 1 { (source[..size].to_vec(), video_width, video_height) } else { (full[..full_width * full_height].to_vec(), full_width, full_height) };
+    Some(VideoPicture { pixels, full_width, full_height, width: video_width, height: video_height, rows, left, top })
 }
 
 /// A `width`×480 picture at `pixels` in guest memory, `pitch` bytes per row (widescreen).
@@ -1694,6 +1697,7 @@ mod tests {
         let (vw, vh) = (640usize, 180usize);
         let video: Vec<u16> = (0..vw * vh).map(|i| (i % 997) as u16 + 1).collect();
         let full: Vec<u32> = (0..vw * 2 * vh).map(|i| i as u32).collect();
+        let source: Vec<u32> = (0..vw * vh).map(|i| 7 * i as u32).collect();
         let draw = |width: usize, left: usize, top: usize| {
             let mut frame = vec![0u16; width * HEIGHT];
             for r in 0..vh {
@@ -1701,25 +1705,27 @@ mod tests {
             }
             frame
         };
-        let found = find_video_picture(&draw(640, 0, 60), 640, &video, (&full, vw, 2 * vh), vw, vh).expect("found");
+        let found = find_video_picture(&draw(640, 0, 60), 640, &video, (&full, vw, 2 * vh), &source, vw, vh).expect("found");
         assert_eq!((found.left, found.top, found.width, found.height, found.full_width, found.full_height), (0, 60, 640, 180, 640, 360));
         assert_eq!(found.pixels, full, "the full-precision picture goes with it");
-        let wide = find_video_picture(&draw(854, 107, 60), 854, &video, (&full, vw, 2 * vh), vw, vh).expect("centred in a wide frame");
+        let wide = find_video_picture(&draw(854, 107, 60), 854, &video, (&full, vw, 2 * vh), &source, vw, vh).expect("centred in a wide frame");
         assert_eq!(wide.left, 107);
         let mut gap = draw(640, 0, 60);
         gap[61 * 640 + 5] = 0xffff;
-        assert!(find_video_picture(&gap, 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "a gap row drawn: not line-doubled");
-        assert!(find_video_picture(&draw(640, 0, 62), 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "elsewhere: not the game's place");
+        assert!(find_video_picture(&gap, 640, &video, (&full, vw, 2 * vh), &source, vw, vh).is_none(), "a gap row drawn: not line-doubled");
+        assert!(find_video_picture(&draw(640, 0, 62), 640, &video, (&full, vw, 2 * vh), &source, vw, vh).is_none(), "elsewhere: not the game's place");
         assert_eq!(found.rows, 2);
     }
 
     /// A start-up video drawn 1:1, centred in the 4:3 screen (logo.asf, 480 × 256: column 80 of
-    /// 640, 187 of 854, row 112) is found too, covering its own height in frame rows.
+    /// 640, 187 of 854, row 112) is found too, covering its own height in frame rows, with the
+    /// decoder's picture before the doubling.
     #[test]
     fn video_drawn_one_to_one_is_found() {
         let (vw, vh) = (480usize, 256usize);
         let video: Vec<u16> = (0..vw * vh).map(|i| (i % 991) as u16 + 1).collect();
         let full: Vec<u32> = (0..vw * 2 * vh).map(|i| i as u32).collect();
+        let source: Vec<u32> = (0..vw * vh).map(|i| 7 * i as u32).collect();
         let draw = |width: usize, left: usize, top: usize| {
             let mut frame = vec![0u16; width * HEIGHT];
             for r in 0..vh {
@@ -1727,10 +1733,12 @@ mod tests {
             }
             frame
         };
-        let found = find_video_picture(&draw(640, 80, 112), 640, &video, (&full, vw, 2 * vh), vw, vh).expect("found");
+        let found = find_video_picture(&draw(640, 80, 112), 640, &video, (&full, vw, 2 * vh), &source, vw, vh).expect("found");
         assert_eq!((found.left, found.top, found.rows, found.frame_rows()), (80, 112, 1, 256));
-        assert_eq!(find_video_picture(&draw(854, 187, 112), 854, &video, (&full, vw, 2 * vh), vw, vh).expect("wide").left, 187);
-        assert!(find_video_picture(&draw(640, 80, 113), 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "elsewhere: not the game's place");
+        assert_eq!((found.full_width, found.full_height), (480, 256), "the picture before the doubling");
+        assert_eq!(found.pixels, source, "goes with it");
+        assert_eq!(find_video_picture(&draw(854, 187, 112), 854, &video, (&full, vw, 2 * vh), &source, vw, vh).expect("wide").left, 187);
+        assert!(find_video_picture(&draw(640, 80, 113), 640, &video, (&full, vw, 2 * vh), &source, vw, vh).is_none(), "elsewhere: not the game's place");
         assert_eq!(fit_video(480, 256, 3024, 1898), (0, 142, 3024, 1613), "as wide as the screen");
     }
 
