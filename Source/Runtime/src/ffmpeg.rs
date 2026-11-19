@@ -699,6 +699,65 @@ impl Drop for Resampler {
     }
 }
 
+/// The mix (stereo 32-bit float, interleaved, at MIX_RATE) converted to the output device's rate
+/// as a continuous stream (libswresample's band-limited filter; audio.rs). It keeps the filter's
+/// state between calls, so the pieces join without seams.
+pub struct OutputResampler {
+    swr: *mut sys::SwrContext,
+    rate: u32,
+}
+
+// SAFETY: the context is used by one thread at a time (moved once into the audio thread).
+unsafe impl Send for OutputResampler {}
+
+impl OutputResampler {
+    pub fn new(rate: u32) -> Result<OutputResampler, String> {
+        // SAFETY: as Resampler::new.
+        unsafe {
+            let mut layout: sys::AVChannelLayout = std::mem::zeroed();
+            sys::av_channel_layout_default(&mut layout, 2);
+            let fmt = sys::AVSampleFormat::AV_SAMPLE_FMT_FLT;
+            let mut swr = std::ptr::null_mut();
+            let r = sys::swr_alloc_set_opts2(&mut swr, &layout, fmt, rate as i32, &layout, fmt, MIX_RATE as i32, 0, std::ptr::null_mut());
+            sys::av_channel_layout_uninit(&mut layout);
+            if r < 0 || swr.is_null() || sys::swr_init(swr) < 0 {
+                if !swr.is_null() {
+                    sys::swr_free(&mut swr);
+                }
+                return Err(format!("no sound converter from {MIX_RATE} to {rate} Hz"));
+            }
+            Ok(OutputResampler { swr, rate })
+        }
+    }
+
+    /// How many output frames `frames` input frames can give at most (with what the filter holds).
+    pub fn room(&self, frames: usize) -> usize {
+        // SAFETY: a valid context.
+        let delay = unsafe { sys::swr_get_delay(self.swr, self.rate as i64) }.max(0) as usize;
+        frames * self.rate as usize / MIX_RATE as usize + delay + 32
+    }
+
+    /// Converts the stereo frames in `input` and appends the result to `out` (no allocation if
+    /// `out` has capacity for `room(input.len() / 2)` more frames).
+    pub fn convert(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        let room = self.room(input.len() / 2);
+        let start = out.len();
+        out.resize(start + 2 * room, 0.0);
+        let src = [input.as_ptr() as *const u8];
+        let dst = [out[start..].as_mut_ptr() as *mut u8];
+        // SAFETY: `dst` has room for `room` stereo float frames, `src` holds input.len() / 2.
+        let got = unsafe { sys::swr_convert(self.swr, dst.as_ptr(), room as i32, src.as_ptr(), (input.len() / 2) as i32) };
+        out.truncate(start + 2 * got.max(0) as usize);
+    }
+}
+
+impl Drop for OutputResampler {
+    fn drop(&mut self) {
+        // SAFETY: FFmpeg's context, freed once.
+        unsafe { sys::swr_free(&mut self.swr) };
+    }
+}
+
 /// 16-bit samples (interleaved, `channels` per frame, at `rate` Hz) in the mixer's format.
 pub fn convert_pcm16(samples: &[i16], rate: u32, channels: u32) -> Result<Vec<i16>, String> {
     let mut r = Resampler::new(rate, channels, sys::AVSampleFormat::AV_SAMPLE_FMT_S16)?;

@@ -59,6 +59,10 @@
 //!   --texture-scale <1|2|4>  Metal: the 3D textures upscaled by MetalFX that many times, with
 //!                      mipmaps, once they stay the same for 2 frames (default 4)
 //!   --original-textures  Metal: the 3D textures as the game made them (--texture-scale 1)
+//!   --soundtrack <folder>  where GOG's soundtrack release is looked for (default: Soundtrack
+//!                      next to the game folder); its tracks play instead of the game's music,
+//!                      at the game's loudness (soundtrack.rs)
+//!   --original-music   the game's own music even when a soundtrack is there
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -134,6 +138,7 @@ mod portrait;
 mod quick_save;
 mod save_repair;
 mod shadow_resolution;
+mod soundtrack;
 mod registry;
 mod threads;
 mod trap;
@@ -303,6 +308,8 @@ pub struct State {
     pub ole32: ole32::Ole32,
     pub amstream: amstream::AmStream,
     pub miles: miles::Miles,
+    /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --original-music).
+    pub soundtrack: soundtrack::Soundtrack,
 }
 
 static mut STATE: Option<State> = None;
@@ -463,6 +470,7 @@ fn game() {
         .unwrap_or_else(|| "Game/gorky17.exe".to_string());
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
+    let soundtrack = soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), &game);
     registry::start(saves.join("Registry.reg"), files::INSTALL_FOLDER);
     let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
         None => Vec::new(),
@@ -564,6 +572,7 @@ fn game() {
             ole32: ole32::Ole32::default(),
             amstream: amstream::AmStream::default(),
             miles: miles::Miles::default(),
+            soundtrack,
         });
     }
 
@@ -746,6 +755,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),
         video_skip::KEY_PRESSED => video_skip::key_pressed(c),
         0x0040_cc30 => shadow_resolution::create(c),
+        0x0040_eed0 => soundtrack::load_music(c),
         _ => false,
     };
     done as i32

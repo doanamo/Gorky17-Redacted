@@ -1,9 +1,12 @@
 //! Sound output: one mixer, played through `cpal` (Core Audio) on its own audio thread.
 //!
 //! Sounds come in the mixer's format (ffmpeg.rs, MIX_RATE: 44.1 kHz, stereo, 16-bit). A voice is
-//! one sound playing, with its volume for each side and how many times it plays. The audio
-//! thread asks for samples at the device's own rate (usually 48 kHz) and channel count; the mixer
-//! steps through each sound at 44.1/device-rate per sample (nearest sample) and adds the voices.
+//! one sound playing, with its volume for each side and how many times it plays. The mixer adds
+//! the voices at 44.1 kHz; the audio thread asks for samples at the device's own rate (usually
+//! 48 kHz) and channel count, so it mixes short pieces (CHUNK frames) and converts them with
+//! libswresample (`ffmpeg::OutputResampler`, a band-limited filter). Until 2026-11-19 the mixer
+//! took the nearest earlier sample instead, which added distortion only 32 dB below the music
+//! (`Source/Runtime/RESULTS.md`, "Music: GOG's soundtrack").
 //!
 //! **Deterministic runs open no device:** the voices are kept but nothing plays them (unless
 //! --save-sound records them, following the virtual clock), and
@@ -17,8 +20,8 @@ struct Voice {
     /// The game's handle for the sound playing (miles.rs).
     id: u32,
     samples: Arc<Vec<i16>>,
-    /// Position in sample frames (left and right), fractional.
-    at: f64,
+    /// Position in sample frames (left and right).
+    at: usize,
     /// Plays left, 0 = for ever.
     plays: u32,
     left: f32,
@@ -31,32 +34,25 @@ struct Mixer {
 }
 
 impl Mixer {
-    /// Adds the voices into `out` (`channels` per frame, the first two used), `step` sound
-    /// frames per output frame.
-    fn mix(&mut self, out: &mut [f32], channels: usize, step: f64) {
+    /// Adds the voices into `out`: stereo frames at the mixer's rate, one sound frame each.
+    fn mix(&mut self, out: &mut [f32]) {
         out.fill(0.0);
         self.voices.retain_mut(|v| {
             let frames = v.samples.len() / 2;
-            for frame in out.chunks_mut(channels) {
-                let mut i = v.at as usize;
-                if i >= frames {
+            for frame in out.chunks_mut(2) {
+                if v.at >= frames {
                     if v.plays == 1 || frames == 0 {
                         return false;
                     }
                     if v.plays > 1 {
                         v.plays -= 1;
                     }
-                    v.at -= frames as f64;
-                    i = v.at as usize;
+                    v.at = 0;
                 }
-                let (l, r) = (v.samples[2 * i] as f32 / 32768.0, v.samples[2 * i + 1] as f32 / 32768.0);
-                frame[0] += l * v.left;
-                if channels > 1 {
-                    frame[1] += r * v.right;
-                } else {
-                    frame[0] += r * v.right;
-                }
-                v.at += step;
+                let i = v.at;
+                frame[0] += v.samples[2 * i] as f32 / 32768.0 * v.left;
+                frame[1] += v.samples[2 * i + 1] as f32 / 32768.0 * v.right;
+                v.at += 1;
             }
             true
         });
@@ -106,7 +102,7 @@ impl Audio {
             return;
         }
         let mut out = vec![0.0f32; 2 * frames];
-        self.mixer.lock().unwrap_or_else(|e| e.into_inner()).mix(&mut out, 2, 1.0);
+        self.mixer.lock().unwrap_or_else(|e| e.into_inner()).mix(&mut out);
         samples.extend(out.iter().map(|&x| (x * 32767.0) as i16));
         *upto = now;
     }
@@ -149,7 +145,7 @@ impl Audio {
         self.record_until(now);
         let mut m = self.voices();
         m.voices.retain(|v| v.id != id);
-        m.voices.push(Voice { id, samples, at: 0.0, plays, left, right });
+        m.voices.push(Voice { id, samples, at: 0, plays, left, right });
     }
 
     pub fn set_volume(&mut self, now: std::time::Duration, id: u32, left: f32, right: f32) {
@@ -171,6 +167,54 @@ impl Audio {
     }
 }
 
+/// Frames mixed at a time for the device (5.8 ms at 44.1 kHz): what the device gets runs at most
+/// this far ahead of the mix.
+const CHUNK: usize = 256;
+
+/// The audio thread's side: the mix at 44.1 kHz converted to the device's rate, handed out in
+/// the device's channel layout. Buffers are made once, so the thread doesn't allocate.
+struct Output {
+    mixer: Arc<Mutex<Mixer>>,
+    resampler: crate::ffmpeg::OutputResampler,
+    /// One piece of the mix (stereo, CHUNK frames).
+    piece: Vec<f32>,
+    /// Converted stereo frames not yet handed out, from `ready_at` (a frame index) on.
+    ready: Vec<f32>,
+    ready_at: usize,
+}
+
+impl Output {
+    fn new(mixer: Arc<Mutex<Mixer>>, rate: u32) -> Result<Output, String> {
+        let resampler = crate::ffmpeg::OutputResampler::new(rate)?;
+        let room = resampler.room(CHUNK) * 4 + 8192;
+        Ok(Output { mixer, resampler, piece: vec![0.0; 2 * CHUNK], ready: Vec::with_capacity(2 * room), ready_at: 0 })
+    }
+
+    /// Fills `out` (`channels` per frame; the first two get left and right, a mono device both).
+    fn fill(&mut self, out: &mut [f32], channels: usize) {
+        for frame in out.chunks_mut(channels) {
+            if self.ready_at * 2 >= self.ready.len() {
+                self.ready.clear();
+                self.ready_at = 0;
+                while self.ready.is_empty() {
+                    self.mixer.lock().unwrap_or_else(|e| e.into_inner()).mix(&mut self.piece);
+                    self.resampler.convert(&self.piece, &mut self.ready);
+                }
+            }
+            // The filter can overshoot a mix at full scale slightly: clamp again.
+            let (l, r) = (self.ready[2 * self.ready_at].clamp(-1.0, 1.0), self.ready[2 * self.ready_at + 1].clamp(-1.0, 1.0));
+            self.ready_at += 1;
+            if channels > 1 {
+                frame[0] = l;
+                frame[1] = r;
+                frame[2..].fill(0.0);
+            } else {
+                frame[0] = ((l + r) * 0.5).clamp(-1.0, 1.0);
+            }
+        }
+    }
+}
+
 /// Opens the default output device and starts its stream (32-bit float samples, its own rate
 /// and channels). Returns the stream and a line describing it.
 fn open(mixer: Arc<Mutex<Mixer>>) -> Result<(cpal::Stream, String), String> {
@@ -178,17 +222,17 @@ fn open(mixer: Arc<Mutex<Mixer>>) -> Result<(cpal::Stream, String), String> {
     let device = host.default_output_device().ok_or("none found")?;
     let config = device.default_output_config().map_err(|e| e.to_string())?.config();
     let (channels, rate) = (config.channels as usize, config.sample_rate);
-    let step = crate::ffmpeg::MIX_RATE as f64 / rate as f64;
+    let mut output = Output::new(mixer, rate)?;
     let stream = device
         .build_output_stream::<f32, _, _>(
             config,
-            move |out: &mut [f32], _| mixer.lock().unwrap_or_else(|e| e.into_inner()).mix(out, channels, step),
+            move |out: &mut [f32], _| output.fill(out, channels),
             |e| eprintln!("gorky17: sound: output error: {e}"),
             None,
         )
         .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok((stream, format!("output {rate} Hz, {channels} channels (mixing at {} Hz)", crate::ffmpeg::MIX_RATE)))
+    Ok((stream, format!("output {rate} Hz, {channels} channels (mixing at {} Hz, converted by libswresample)", crate::ffmpeg::MIX_RATE)))
 }
 
 #[cfg(test)]
@@ -197,19 +241,65 @@ mod tests {
 
     #[test]
     fn mixing() {
-        // Two frames of a sound, played twice at 44.1 kHz into a 44.1 kHz stereo device: the
-        // samples appear twice, at their volumes; then the voice is gone.
+        // Two frames of a sound, played twice: the samples appear twice, at their volumes; then
+        // the voice is gone.
         let mut m = Mixer::default();
         let s = Arc::new(vec![16384i16, -16384, 8192, 0]);
-        m.voices.push(Voice { id: 1, samples: s.clone(), at: 0.0, plays: 2, left: 1.0, right: 0.5 });
+        m.voices.push(Voice { id: 1, samples: s.clone(), at: 0, plays: 2, left: 1.0, right: 0.5 });
         let mut out = [9.0f32; 10];
-        m.mix(&mut out, 2, 1.0);
+        m.mix(&mut out);
         assert_eq!(out[..8], [0.5, -0.25, 0.25, 0.0, 0.5, -0.25, 0.25, 0.0]);
         assert!(m.voices.is_empty());
         // For ever (0): still there after many rounds.
-        m.voices.push(Voice { id: 2, samples: s, at: 0.0, plays: 0, left: 1.0, right: 1.0 });
+        m.voices.push(Voice { id: 2, samples: s, at: 0, plays: 0, left: 1.0, right: 1.0 });
         let mut big = [0.0f32; 1000];
-        m.mix(&mut big, 2, 1.0);
+        m.mix(&mut big);
         assert_eq!(m.voices.len(), 1);
+    }
+
+    /// What the conversion to 48 kHz adds to a tone at -6 dBFS, in dB below the tone: the
+    /// output's left side minus the best-fitting 48 kHz sine of that frequency (any phase, so
+    /// the filter's delay doesn't count), after the filter has settled.
+    fn added_db(hz: f64, channels: usize) -> f64 {
+        let rate = 48_000u32;
+        let src = crate::ffmpeg::MIX_RATE as f64;
+        let n = 44_100;
+        let tone: Vec<i16> = (0..n).flat_map(|i| {
+            let v = (0.5 * (2.0 * std::f64::consts::PI * hz * i as f64 / src).sin() * 32768.0).round() as i16;
+            [v, v]
+        }).collect();
+        let mixer = Arc::new(Mutex::new(Mixer::default()));
+        mixer.lock().unwrap().voices.push(Voice { id: 1, samples: Arc::new(tone), at: 0, plays: 0, left: 1.0, right: 1.0 });
+        let mut o = Output::new(mixer, rate).unwrap();
+        let mut out = vec![0.0f32; 24_000 * channels];
+        o.fill(&mut out, channels);
+        let y: Vec<f64> = out.chunks(channels).skip(2_000).map(|f| f[0] as f64).collect();
+        let w = 2.0 * std::f64::consts::PI * hz / rate as f64;
+        let (mut ss, mut sc, mut cc, mut ys, mut yc) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (k, &v) in y.iter().enumerate() {
+            let (s, c) = ((w * (k + 2_000) as f64).sin(), (w * (k + 2_000) as f64).cos());
+            ss += s * s; sc += s * c; cc += c * c; ys += v * s; yc += v * c;
+        }
+        let det = ss * cc - sc * sc;
+        let (a, b) = ((ys * cc - yc * sc) / det, (yc * ss - ys * sc) / det);
+        let (mut err, mut sig) = (0.0, 0.0);
+        for (k, &v) in y.iter().enumerate() {
+            let fit = a * (w * (k + 2_000) as f64).sin() + b * (w * (k + 2_000) as f64).cos();
+            err += (v - fit) * (v - fit);
+            sig += fit * fit;
+        }
+        10.0 * (err / sig).log10()
+    }
+
+    #[test]
+    fn conversion_to_the_device_rate_is_clean() {
+        // The nearest-sample stepping before gave -21.8, -2.2 and +0.9 dB (MeasurePlayback.py).
+        for (hz, limit) in [(1_000.0, -80.0), (10_000.0, -80.0), (15_000.0, -80.0)] {
+            let db = added_db(hz, 2);
+            eprintln!("{hz} Hz: {db:.1} dB");
+            assert!(db < limit, "{hz} Hz: {db:.1} dB");
+        }
+        // A device with more channels gets the same on its first two.
+        assert!(added_db(1_000.0, 6) < -80.0);
     }
 }

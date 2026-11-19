@@ -64,7 +64,8 @@ run() {
     # The Software Renderer unless a group asks for Metal (the program's default) with --metal.
     local renderer=--software
     case " $* " in *" --metal "*) renderer= ;; esac
-    "$P" --background $renderer "$@" Game/gorky17.exe > "$log" 2>&1
+    # The game's own music, even if the user has put GOG's soundtrack in Soundtrack/.
+    "$P" --background --original-music $renderer "$@" Game/gorky17.exe > "$log" 2>&1
     code=$?
     set -e
 }
@@ -94,7 +95,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "94 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "97 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).

@@ -52,6 +52,7 @@
 0x00404250 replace key_pressed
 0x00419970 replace shadow_project_caster
 0x0040cc30 replace shadow_texture_create
+0x0040eed0 replace load_music
 # Widescreen: the location drawn for a fade (outside draw_screen) gets its wide frame.
 0x0042da80 replace location_frame_thunk
 # Widescreen: the battle panel centred in a wide frame (widescreen.rs, interface).

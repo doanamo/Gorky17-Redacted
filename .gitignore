@@ -5,6 +5,9 @@
 /Installer/*
 !/Installer/PutGogInstallerHere.txt
 !/Installer/ExtractGame.sh
+# GOG's soundtrack release (the user's, optional): only the placeholder is tracked
+/Soundtrack/*
+!/Soundtrack/PutMusicFilesHere.txt
 
 # Analysis: our scripts (Tools/Analysis/Scripts, Tools/Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
 # Everything generated from the copyrighted exe (Ghidra project, logs, exports) goes to

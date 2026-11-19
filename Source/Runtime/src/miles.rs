@@ -184,10 +184,16 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             // (data, size) -> handle, 0 = failed.
             let (p, size) = (arg(c, 0), arg(c, 1));
             let data: Vec<u8> = (0..size).map(|i| rd8(p + i)).collect();
-            let handle = match decode(&data) {
+            // A music track GOG's soundtrack has (load_music noted it): that instead.
+            let decoded = match crate::soundtrack::replacement() {
+                Some(ost) => Ok((ost, "MP3 from the soundtrack".to_string())),
+                None => decode(&data).map(|(samples, what)| (Arc::new(samples), what)),
+            };
+            let m = &mut crate::state().miles;
+            let handle = match decoded {
                 Ok((samples, what)) => {
                     let handle = SOUND_HANDLES + 4 * m.sounds.len() as u32;
-                    let snd = Sound { samples: Arc::new(samples), started: None, halted: false, volume: 127, pan: 64 };
+                    let snd = Sound { samples, started: None, halted: false, volume: 127, pan: 64 };
                     if trace {
                         eprintln!("  sound {handle:#x}: {what}, {size} bytes, {:.2} s", snd.length().as_secs_f64());
                     }

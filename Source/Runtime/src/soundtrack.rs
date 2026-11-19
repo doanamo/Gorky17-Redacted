@@ -1,0 +1,210 @@
+//! soundtrack.rs: GOG's soundtrack release (the "OST", 320 kbps MP3) played instead of the game's
+//! own music (128 kbps MP3), when the user has put it in `Soundtrack/` next to `Game/`.
+//!
+//! **The original:** the music player's `load_music` (`f_0040eed0`, thiscall: slot, name, a
+//! play-once flag) returns at once if the slot already holds that track; otherwise it reads
+//! `"<name>.mp3"` from the game's archives (`dat/common/voice.dat`: 22 tracks and `screenoff4`)
+//! and hands the bytes to `AIL_quick_load_mem` straight away, when Miles is on (0x54c47c).
+//! Nothing in the game asks a music track how long it is (the only `AIL_quick_status` caller is
+//! the positional sounds' check, `f_004504b0`), so a track of another length changes only where
+//! it ends or loops, not the game's timing.
+//!
+//! **The hook** (`replace` on `load_music`, the original always runs): when the original will
+//! load a track, its name is noted; Miles' `AIL_quick_load_mem` (miles.rs) then takes the note
+//! and, if the soundtrack has that track, decodes the OST file instead of the game's bytes.
+//! **At the OST's own levels** (the user's choice, 2026-11-19: it was mastered to sound that
+//! way), though that is 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB quieter), so
+//! the music sits louder against the effects and speech than in the original.
+//!
+//! **Which file:** in the folder, a file named like the game's track (`menu.mp3`: anyone's own
+//! replacement) or GOG's name for it (`01 Start Menu Theme.mp3`: the number and the separators
+//! before the title are ignored, as is case). `--soundtrack <folder>` reads another folder;
+//! `--original-music` plays the game's own music (the tests do, so a soundtrack present doesn't
+//! change their sound).
+
+use crate::cpu::{Cpu, rd8, rd32};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// The game's track names and GOG's titles for them (`Tools/Analysis/Scripts/CompareMusic.py`
+/// compared each pair: the same piece, aligned within 0.1 s, except `01_port`, 1 s).
+const TITLES: [(&str, &str); 23] = [
+    ("menu", "Start Menu Theme"),
+    ("01_port", "Port"),
+    ("02_serwers", "Sewers"),
+    ("03_museum", "Museum"),
+    ("03_museum_observator", "Museum Observator"),
+    ("04_city", "City"),
+    ("05_laboratory", "Laboratory"),
+    ("cutscene_orders", "Orders"),
+    ("cutscene_mistery", "Mystery 01"),
+    ("cutscene_mistery2", "Mystery 02"),
+    ("cutscene_mcfadden", "Joan McFadden"),
+    ("screenoff4", "Loading"),
+    ("battle", "Battle Theme 01 Player Turn"),
+    ("battle_enemy", "Battle Theme 01 Enemy Turn"),
+    ("battle2", "Battle Theme 02 Player Turn"),
+    ("battle2_enemy", "Battle Theme 02 Enemy Turn"),
+    ("battle3", "Battle Theme 03 Player Turn"),
+    ("battle3_enemy", "Battle Theme 03 Enemy Turn"),
+    ("victory", "Victory"),
+    ("gameover", "Game Over"),
+    ("upgradeparameters", "Level Up"),
+    ("statistics", "Statistics"),
+    ("credits", "Credits"),
+];
+
+/// The game's music flag: Miles started (load_music loads only then).
+const MILES_ON: u32 = 0x0054_c47c;
+
+#[derive(Default)]
+pub struct Soundtrack {
+    /// The folder to look in; None with --original-music.
+    folder: Option<PathBuf>,
+    /// The track load_music is about to give to AIL_quick_load_mem.
+    pending: Option<String>,
+    /// Decoded OST tracks, levelled, by game name (None: none in the folder or not decodable),
+    /// so a track the game loads again (a location visited again) is decoded once.
+    cache: HashMap<String, Option<std::sync::Arc<Vec<i16>>>>,
+}
+
+impl Soundtrack {
+    /// From the options (main.rs): `game` is the game folder.
+    pub fn new(original: bool, folder: Option<String>, game: &std::path::Path) -> Soundtrack {
+        let folder = if original { None } else { Some(folder.map(PathBuf::from).unwrap_or_else(|| game.join("../Soundtrack"))) };
+        let folder = folder.map(|f| std::fs::canonicalize(&f).unwrap_or(f));
+        Soundtrack { folder, ..Default::default() }
+    }
+}
+
+/// Hook on `load_music` (f_0040eed0; ecx = the player; stack: return, slot, name, flag):
+/// notes the name when the original will load it; returns false, so the original runs.
+pub fn load_music(c: &mut Cpu) -> bool {
+    let st = &mut crate::state().soundtrack;
+    st.pending = None;
+    if st.folder.is_none() || rd32(MILES_ON) == 0 {
+        return false;
+    }
+    let (player, slot, name) = (c.ecx, rd32(c.esp + 4), rd32(c.esp + 8));
+    if name == 0 {
+        return false;
+    }
+    let name = read_name(name);
+    // The original's own check: the slot already holds this track (its name at +0x28).
+    if read_name(player + 0x28 + slot * 0x3c).eq_ignore_ascii_case(&name) {
+        return false;
+    }
+    st.pending = Some(name);
+    false
+}
+
+fn read_name(mut at: u32) -> String {
+    let mut s = String::new();
+    while s.len() < 0x20 {
+        let b = rd8(at);
+        if b == 0 {
+            break;
+        }
+        s.push(b as char);
+        at += 1;
+    }
+    s
+}
+
+/// For AIL_quick_load_mem (miles.rs): the OST's samples instead of the game's bytes, if
+/// load_music noted a track and the soundtrack has it. Always takes the note.
+pub fn replacement() -> Option<std::sync::Arc<Vec<i16>>> {
+    let st = &mut crate::state().soundtrack;
+    let name = st.pending.take()?.to_ascii_lowercase();
+    if let Some(found) = st.cache.get(&name) {
+        return found.clone();
+    }
+    let found = st.folder.as_ref().and_then(|f| find(f, &name)).and_then(|path| match load(&path) {
+        Ok(samples) => {
+            eprintln!(
+                "gorky17: music: {name} from {} ({:.2} s)",
+                path.display(),
+                samples.len() as f64 / 2.0 / crate::ffmpeg::MIX_RATE as f64
+            );
+            Some(std::sync::Arc::new(samples))
+        }
+        Err(e) => {
+            eprintln!("gorky17: warning: music: {}: {e}; the game's own track plays", path.display());
+            None
+        }
+    });
+    st.cache.insert(name, found.clone());
+    found
+}
+
+/// The file for the game's track `name` (lowercase) in `folder`, if there is one.
+fn find(folder: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let title = TITLES.iter().find(|(n, _)| *n == name).map(|(_, t)| t.to_ascii_lowercase());
+    let mut found = None;
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let file = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let Some(stem) = file.strip_suffix(".mp3") else { continue };
+        if stem == name {
+            return Some(entry.path()); // the game's own name wins
+        }
+        let bare = stem.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ' ' | '-' | '.' | '_'));
+        if title.as_deref() == Some(bare) {
+            found = Some(entry.path());
+        }
+    }
+    found
+}
+
+/// The OST file decoded into the mixer's format, at its own levels.
+fn load(path: &std::path::Path) -> Result<Vec<i16>, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    crate::ffmpeg::decode_mp3(mpeg_frames(&data))
+}
+
+/// The MPEG audio frames of an MP3 file: without its ID3v2 tag at the start (GOG's files have
+/// one; a picture in it could look like frames) and its ID3v1 tag at the end.
+fn mpeg_frames(data: &[u8]) -> &[u8] {
+    let mut start = 0;
+    if data.len() >= 10 && &data[0..3] == b"ID3" {
+        let size = data[6..10].iter().fold(0usize, |a, &b| (a << 7) | (b & 0x7f) as usize);
+        let footer = if data[5] & 0x10 != 0 { 10 } else { 0 };
+        start = (10 + size + footer).min(data.len());
+    }
+    let mut end = data.len();
+    if end >= start + 128 && &data[end - 128..end - 125] == b"TAG" {
+        end -= 128;
+    }
+    &data[start..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_are_cut_off() {
+        let mut f = b"ID3\x03\x00\x00\x00\x00\x00\x02xy".to_vec();
+        f.extend_from_slice(&[0xff, 0xfb, 1, 2]);
+        let mut tag = b"TAG".to_vec();
+        tag.resize(128, 0);
+        f.extend_from_slice(&tag);
+        assert_eq!(mpeg_frames(&f), &[0xff, 0xfb, 1, 2]);
+        assert_eq!(mpeg_frames(&[0xff, 0xfb]), &[0xff, 0xfb]);
+    }
+
+    #[test]
+    fn files_are_found_by_game_name_or_gog_title() {
+        let dir = std::env::temp_dir().join(format!("gorky17_soundtrack_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["01 Start Menu Theme.mp3", "13 Battle Theme 01 Player Turn.mp3", "14 Battle Theme 01 Enemy Turn.mp3", "victory.mp3", "19 Victory.mp3"] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let name = |n: &str| find(&dir, n).map(|p| p.file_name().unwrap().to_string_lossy().into_owned());
+        assert_eq!(name("menu").as_deref(), Some("01 Start Menu Theme.mp3"));
+        assert_eq!(name("battle").as_deref(), Some("13 Battle Theme 01 Player Turn.mp3"));
+        assert_eq!(name("battle_enemy").as_deref(), Some("14 Battle Theme 01 Enemy Turn.mp3"));
+        assert_eq!(name("victory").as_deref(), Some("victory.mp3"));
+        assert_eq!(name("credits"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
