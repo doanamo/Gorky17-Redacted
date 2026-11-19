@@ -21,8 +21,9 @@
 0x00403e80  start_ticks                  sure   starts the game's clock: the tick rate (ticks a second; 0 = one tick per drawn frame) and an input queue of N messages
 0x00403f60  game_tick                    sure   the game's timer tick: while paused (inactive) waits with WaitMessage; returns which tick it is
 0x00404110  input_message_handler        sure   copies keyboard (0x100-0x105) and mouse (0x200-0x209) messages into the game's input queue while active; WM_ACTIVATEAPP pauses it
-0x00404250  key_pressed                  guess  true if the key with this virtual-key code (0x20 Space) is set in the key bitmap at 0x535724
+0x00404250  key_pressed                  sure   true if the key with this game key number (by scan code, init_key_names: 0x0e Escape, 0x20 Space) was pressed this tick (bitmap 0x535724, cleared by game_tick)
 0x00404810  mouse_button_pressed         guess  true if one of the mask's mouse buttons (1 left, 2 right; 0 any) was pressed since the last frame (0x5358d8)
+0x00404990  clear_mouse_presses          guess  clears the mouse buttons pressed and clicked since the last clear (0x5358d8, 0x5358dc); 0x404970 also clears those held
 0x00404be0  init_input                   sure   sets up input: the key table (init_key_names), the message loop and input_message_handler
 0x00404c10  init_key_names               sure   fills the key tables: names ("lshift", "kenter"...) and key numbers by scan code (+0x100 extended)
 0x00405410  read_tick_rate               guess  reads the tick rate (0x51c7c0) from a setting's text and restarts the clock

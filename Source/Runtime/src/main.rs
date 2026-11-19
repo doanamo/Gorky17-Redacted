@@ -50,6 +50,9 @@
 //!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
 //!   --original-turn-text  widescreen: the "Enemy Turn" and "Player Turn" texts centred on x 320
 //!                      of a wide frame (left of the middle), as on a 640 screen
+//!   --original-video-skip  the game's own video keys: Escape, Space or key 0x80 skip any video,
+//!                      and one start-up video skipped skips all the rest (without it: any key
+//!                      or mouse button skips one start-up video; in-game cinematics Escape only)
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -133,6 +136,7 @@ mod facing_arrows;
 mod ui_mouse;
 mod user32;
 mod virtual_memory;
+mod video_skip;
 mod vsync;
 mod widescreen;
 mod window;
@@ -394,6 +398,9 @@ fn main() {
             }
         }
         return;
+    }
+    if std::env::args().any(|a| a == "--original-video-skip") {
+        video_skip::ORIGINAL_VIDEO_SKIP.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-turn-text") {
         widescreen::ORIGINAL_TURN_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -710,6 +717,8 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0041_9970 => studies::log_shadow_caster(c),
         0x0045_70c0 => chest_take::take(c),
         0x0042_dd70 => inventory_close::close(c),
+        video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),
+        video_skip::KEY_PRESSED => video_skip::key_pressed(c),
         0x0040_cc30 => shadow_resolution::create(c),
         _ => false,
     };

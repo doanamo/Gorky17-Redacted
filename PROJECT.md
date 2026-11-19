@@ -116,6 +116,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - With MetalFX (the default) only the location's background and the main menu are upscaled by MetalFX; the interface (over the 3D scene, other screens) uses the sharp filter (`paint_filter`) (2026-11-17).
 - An Unlock paints only the pixels the twin doesn't show yet (`direct3d.rs`, `Target::painted`/`drawn`; `--paint-all` for the old painting) (2026-11-17).
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
+- Video skip: any key or mouse button skips one start-up video (the next still plays); in-game cinematics skip with Escape only (`video_skip.rs`; `--original-video-skip`) (2026-11-19).
 - The loading spinner stays for at least 2 full turns (0.8 s) even when loading is done: hooks on `start_/stop_loading_animation`, `loading.rs` (2026-11-16).
 - Runtime tests: a smoke test by default, groups by feature, `all` side by side; the full run only at the end of a larger change or when asked; no run plays the intros, the new game's cutscene ends after 3 s (`--skip-videos-after`) (2026-11-16).
 - Deterministic clock (1 ms per reading); `Flip` waits for 60 Hz refreshes (2026-11-14/15); in real time for the display's own refreshes through a display link (`vsync.rs`; the 60 Hz timer when the display isn't pacing, deterministic runs and `--timer-flip`); in the Mac's Low Power Mode (or `--low-power`) the link asks for 60 a second, and Direct3D draws without multisampling and with the sharp filter (2026-11-17).
@@ -151,4 +152,4 @@ Answered ones are in `HISTORY.md`.
 *Updated 2026-11-17.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–4 and 4b. `Build/gorky17` plays the game natively: Direct3D on Metal by default (`--software` for the game's own renderer), resizable window and full screen, Mac cursor, sound and video, smooth camera and characters, quick save, "continue", and the user's fixes.
 - **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
-- **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, the facing arrows' speed, full screen, keys during videos, the six untested target-mode cancels.
+- **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, the facing arrows' speed, full screen, the six untested target-mode cancels.

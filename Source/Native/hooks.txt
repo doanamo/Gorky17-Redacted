@@ -38,6 +38,9 @@
 0x0040bba0 replace measure_zbuffer_depths
 0x004570c0 replace chest_take_items
 0x0042dd70 replace inventory_close
+# Video skip keys: any input skips one start-up video; in-game cinematics Escape only (video_skip.rs).
+0x0045d620 replace play_video_file
+0x00404250 replace key_pressed
 0x00419970 replace shadow_project_caster
 0x0040cc30 replace shadow_texture_create
 # Widescreen: the location drawn for a fade (outside draw_screen) gets its wide frame.
