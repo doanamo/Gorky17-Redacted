@@ -80,11 +80,13 @@ const AVERROR_EAGAIN: i32 = -35;
 const AVERROR_EOF: i32 = -0x2046_4f45;
 
 /// One video file being decoded: the picture stream only (sound comes with R4), converted to
-/// RGB 565, the game's pixel format.
+/// RGB 565, the game's pixel format, and for the window's video layer denoised at full
+/// precision (`process`). Used on one thread at a time: the game's `Video` runs it on a worker
+/// thread; the studies (`--dump-video`) call it directly.
 ///
 /// Rules (see the top of this file): FFmpeg's structs are made and freed by FFmpeg and used
 /// through pointers only.
-pub struct Video {
+pub struct Decoder {
     format: *mut sys::AVFormatContext,
     codec: *mut sys::AVCodecContext,
     packet: *mut sys::AVPacket,
@@ -121,11 +123,11 @@ pub struct Video {
     pub duration: f64,
 }
 
-impl Video {
+impl Decoder {
     /// Opens `path` and its picture stream's decoder.
-    pub fn open(path: &std::path::Path) -> Result<Video, String> {
+    pub fn open(path: &std::path::Path) -> Result<Decoder, String> {
         let name = std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "bad path".to_string())?;
-        let mut v = Video {
+        let mut v = Decoder {
             format: std::ptr::null_mut(),
             codec: std::ptr::null_mut(),
             packet: std::ptr::null_mut(),
@@ -237,12 +239,6 @@ impl Video {
         Ok(v)
     }
 
-    /// Whether the last picture has been shown.
-    #[cfg(test)]
-    pub fn ended(&self) -> bool {
-        self.ended && self.next >= self.ahead.len()
-    }
-
     /// Decodes pictures into `ahead` until it holds `count` (or the file ends), each kept as the
     /// decoder's frame (for the game's copy) and at full precision (`full_scaler`, for the
     /// window's video layer).
@@ -331,23 +327,42 @@ impl Video {
     /// decoder's own Y values, before any conversion), or None at the end (`--dump-video`, a
     /// study of how the videos were made). Not for use together with `show`.
     pub fn next_luma(&mut self) -> Option<(f64, Vec<u8>)> {
+        self.next_planes(&[0])
+    }
+
+    /// The same for the colour planes (`--dump-video --chroma`): the U plane, then the V plane,
+    /// each half the size each way (4:2:0), the decoder's own values. None also if the decoder
+    /// doesn't give planar YUV 4:2:0.
+    pub fn next_chroma(&mut self) -> Option<(f64, Vec<u8>)> {
+        // SAFETY: `codec` is open.
+        if unsafe { (*self.codec).pix_fmt } != sys::AVPixelFormat::AV_PIX_FMT_YUV420P {
+            return None;
+        }
+        self.next_planes(&[1, 2])
+    }
+
+    /// The next picture's time and the given planes of it (0: Y at the video's size; 1, 2: U,
+    /// V at half the size each way), one after the other.
+    fn next_planes(&mut self, planes: &[usize]) -> Option<(f64, Vec<u8>)> {
         if !self.decode_next() {
             return None;
         }
-        // SAFETY: `frame` holds a decoded picture; these MPEG-4 decoders give planar YUV with
-        // the Y plane first, `linesize[0]` bytes per row, at least `width` used.
+        // SAFETY: `frame` holds a decoded picture; these MPEG-4 decoders give planar YUV, plane
+        // p `linesize[p]` bytes per row, at least its width used (`next_chroma` checks 4:2:0).
         unsafe {
             let f = &*self.frame;
             let pts = f.best_effort_timestamp;
             let first = *self.first_pts.get_or_insert(pts);
-            let (w, h, stride) = (self.width as usize, self.height as usize, f.linesize[0] as usize);
-            let mut y = vec![0u8; w * h];
-            for row in 0..h {
-                let src = std::slice::from_raw_parts(f.data[0].add(row * stride), w);
-                y[row * w..(row + 1) * w].copy_from_slice(src);
+            let mut out = Vec::new();
+            for &p in planes {
+                let (w, h) = if p == 0 { (self.width as usize, self.height as usize) } else { ((self.width as usize).div_ceil(2), (self.height as usize).div_ceil(2)) };
+                let stride = f.linesize[p] as usize;
+                for row in 0..h {
+                    out.extend_from_slice(std::slice::from_raw_parts(f.data[p].add(row * stride), w));
+                }
             }
             sys::av_frame_unref(self.frame);
-            Some(((pts - first) as f64 * self.time_base, y))
+            Some(((pts - first) as f64 * self.time_base, out))
         }
     }
 
@@ -355,7 +370,8 @@ impl Video {
     /// denoise (`display::denoise_window`, over the pictures around it, past and future), the
     /// spatial one (`display::nlmeans`, its strength from the picture's noise as decoded), then
     /// doubled in height if asked. The result before the doubling stays in `source`.
-    fn process(&mut self, k: usize, radius: usize) {
+    fn process(&mut self, k: usize) {
+        let radius = crate::display::video_lookahead();
         let (w, h) = (self.width as usize, self.height as usize);
         if radius > 0 {
             let from = k.saturating_sub(radius);
@@ -384,18 +400,135 @@ impl Video {
         }
     }
 
-    /// The next picture's time and its full-precision picture after all of the video layer's
-    /// processing (`process`, before the doubling: width × height, 0xAARRGGBB), or None at
-    /// the end (`--dump-video --processed`, the denoise study). Not for use together with `show`.
-    pub fn next_processed(&mut self) -> Option<(f64, Vec<u32>)> {
+    /// The next picture, finished: its time, the game's copy and the video layer's pictures
+    /// (`process`), or None at the end.
+    pub fn next_picture(&mut self) -> Option<Picture> {
         let radius = crate::display::video_lookahead();
         self.fill(self.next + 1 + radius);
         let k = self.next;
         let pts = self.ahead.get(k)?.pts;
         self.next += 1;
-        self.process(k, radius);
+        self.process(k);
+        let (w, h) = (self.width as usize, self.height as usize);
+        let mut game = vec![0u16; w * h];
+        // SAFETY: the converter was made for this size and format; the frame holds a decoded
+        // picture; `game` is width × height RGB 565 pixels.
+        unsafe {
+            let frame = self.ahead[k].frame;
+            let dst = [game.as_mut_ptr() as *mut u8, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
+            let dst_pitch = [2 * w as i32, 0, 0, 0];
+            sys::sws_scale(
+                self.scaler,
+                (*frame).data.as_ptr() as *const *const u8,
+                (*frame).linesize.as_ptr(),
+                0,
+                h as i32,
+                dst.as_ptr(),
+                dst_pitch.as_ptr(),
+            );
+        }
         self.trim(k, radius);
-        Some(((pts - self.first_pts.unwrap_or(pts)) as f64 * self.time_base, self.source.clone()))
+        Some(Picture {
+            time: (pts - self.first_pts.unwrap_or(pts)) as f64 * self.time_base,
+            game,
+            full: self.full.clone(),
+            source: self.source.clone(),
+        })
+    }
+
+    /// The next picture's time and its full-precision picture after all of the video layer's
+    /// processing (`process`, before the doubling: width × height, 0xAARRGGBB), or None at
+    /// the end (`--dump-video --processed`, the denoise study).
+    pub fn next_processed(&mut self) -> Option<(f64, Vec<u32>)> {
+        self.next_picture().map(|p| (p.time, p.source))
+    }
+}
+
+/// A finished video picture (`Decoder::next_picture`).
+pub struct Picture {
+    /// Seconds from the first picture.
+    pub time: f64,
+    /// The game's copy: RGB 565, width × height, no padding.
+    pub game: Vec<u16>,
+    /// The window's video layer's picture (`Decoder::full`).
+    pub full: Vec<u32>,
+    /// The same before the doubling (`Decoder::source`).
+    pub source: Vec<u32>,
+}
+
+// SAFETY: a Decoder's FFmpeg contexts and frames belong to it alone and are used by whichever
+// one thread holds it (FFmpeg allows that); it is moved to the worker once and never shared.
+unsafe impl Send for Decoder {}
+
+/// How many finished pictures the worker keeps ready (`Video`).
+const READY: usize = 4;
+
+/// A video file as the game plays it: a `Decoder` on its own thread decodes, converts and
+/// denoises the pictures ahead (up to `READY` finished), so the game's thread only copies them
+/// (the denoise costs about 14 ms a picture, RESULTS.md). `show` waits for the next picture if
+/// the worker hasn't finished it, and never skips one: the pictures and their order are the
+/// same as without the worker, so deterministic runs stay deterministic.
+pub struct Video {
+    pub width: u32,
+    pub height: u32,
+    /// The length in seconds, as the file states it.
+    pub duration: f64,
+    /// The picture shown last at full precision for the window's video layer (`Decoder::full`).
+    pub full: Vec<u32>,
+    pub full_width: u32,
+    pub full_height: u32,
+    pictures: Option<std::sync::mpsc::Receiver<Picture>>,
+    /// The next picture, received but not due yet.
+    waiting: Option<Picture>,
+    /// The worker has sent its last picture.
+    done: bool,
+    worker: Option<std::thread::JoinHandle<()>>,
+    /// How long `show` waited for the worker: in total, the longest wait, and how many times
+    /// (`--log-video-waits`; wall-clock time, so not in deterministic logs by default).
+    waited: (std::time::Duration, std::time::Duration, u32),
+    /// Pictures shown (for the same log line).
+    shown: u32,
+}
+
+/// `--log-video-waits`: when a video closes, log how long the game waited for its pictures.
+pub static LOG_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl Video {
+    /// Opens `path` (errors as `Decoder::open`) and starts the worker.
+    pub fn open(path: &std::path::Path) -> Result<Video, String> {
+        let mut decoder = Decoder::open(path)?;
+        let (width, height, duration, full_width, full_height) = (decoder.width, decoder.height, decoder.duration, decoder.full_width, decoder.full_height);
+        let (send, pictures) = std::sync::mpsc::sync_channel(READY);
+        let worker = std::thread::Builder::new()
+            .name("video".into())
+            .spawn(move || {
+                while let Some(p) = decoder.next_picture() {
+                    if send.send(p).is_err() {
+                        break; // the video was closed
+                    }
+                }
+            })
+            .map_err(|e| format!("no video thread: {e}"))?;
+        Ok(Video {
+            width,
+            height,
+            duration,
+            full: vec![0; full_width as usize * full_height as usize],
+            full_width,
+            full_height,
+            pictures: Some(pictures),
+            waiting: None,
+            done: false,
+            worker: Some(worker),
+            waited: Default::default(),
+            shown: 0,
+        })
+    }
+
+    /// Whether the last picture has been shown.
+    #[cfg(test)]
+    pub fn ended(&self) -> bool {
+        self.done && self.waiting.is_none()
     }
 
     /// Shows the video at `time` seconds: decodes every picture up to that time and converts the
@@ -405,42 +538,65 @@ impl Video {
     /// # Safety
     /// `pixels` must point to `pitch * height` writable bytes.
     pub unsafe fn show(&mut self, time: f64, pixels: *mut u8, pitch: usize) -> bool {
-        let radius = crate::display::video_lookahead();
         // The newest picture whose time has come (the ones before it are skipped).
         let mut due = None;
         loop {
-            self.fill(self.next + 1 + radius);
-            let Some(e) = self.ahead.get(self.next) else { break };
-            if (e.pts - self.first_pts.unwrap_or(e.pts)) as f64 * self.time_base > time {
-                break; // not yet: keep it for later
+            if self.waiting.is_none() && !self.done {
+                let received = match self.pictures.as_ref().map(|r| r.try_recv()) {
+                    Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
+                        let start = std::time::Instant::now();
+                        let p = self.pictures.as_ref().and_then(|r| r.recv().ok());
+                        let wait = start.elapsed();
+                        self.waited = (self.waited.0 + wait, self.waited.1.max(wait), self.waited.2 + 1);
+                        p
+                    }
+                    Some(Ok(p)) => Some(p),
+                    _ => None,
+                };
+                match received {
+                    Some(p) => self.waiting = Some(p),
+                    None => self.done = true,
+                }
             }
-            due = Some(self.next);
-            self.next += 1;
+            match &self.waiting {
+                Some(p) if p.time <= time => due = self.waiting.take(),
+                _ => break, // not yet (kept for later), or the end
+            }
         }
-        let Some(k) = due else { return false };
-        // SAFETY: the converter was made for this size and format; the frame holds a decoded
-        // picture; the caller vouches for `pixels`.
-        unsafe {
-            let frame = self.ahead[k].frame;
-            let dst = [pixels, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
-            let dst_pitch = [pitch as i32, 0, 0, 0];
-            sys::sws_scale(
-                self.scaler,
-                (*frame).data.as_ptr() as *const *const u8,
-                (*frame).linesize.as_ptr(),
-                0,
-                self.height as i32,
-                dst.as_ptr(),
-                dst_pitch.as_ptr(),
-            );
+        let Some(p) = due else { return false };
+        let row = 2 * self.width as usize;
+        for (y, line) in p.game.chunks_exact(self.width as usize).enumerate() {
+            // SAFETY: the caller vouches for `pixels`: height rows of `pitch` bytes, at least
+            // width × 2 used.
+            unsafe { std::ptr::copy_nonoverlapping(line.as_ptr() as *const u8, pixels.add(y * pitch), row) };
         }
-        self.process(k, radius);
-        self.trim(k, radius);
+        self.full = p.full;
+        self.shown += 1;
         true
     }
 }
 
-/// A decoded picture waiting in `Video::ahead`: its timestamp, the decoder's frame (freed when
+impl Drop for Video {
+    fn drop(&mut self) {
+        // Closing the channel stops the worker at its next picture; then it is waited for, so
+        // its FFmpeg contexts are freed before the file is opened again.
+        self.pictures = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        if LOG_WAITS.load(std::sync::atomic::Ordering::Relaxed) {
+            let (total, longest, times) = self.waited;
+            eprintln!(
+                "gorky17: video: {} pictures shown; waited for them {times} times, {:.1} ms in all, at most {:.1} ms",
+                self.shown,
+                total.as_secs_f64() * 1000.0,
+                longest.as_secs_f64() * 1000.0
+            );
+        }
+    }
+}
+
+/// A decoded picture waiting in `Decoder::ahead`: its timestamp, the decoder's frame (freed when
 /// it leaves the queue) and the picture at full precision (BGRA 8, the video's size).
 struct Ahead {
     pts: i64,
@@ -448,7 +604,7 @@ struct Ahead {
     rgb: Vec<u32>,
 }
 
-impl Drop for Video {
+impl Drop for Decoder {
     fn drop(&mut self) {
         // SAFETY: each pointer is null or FFmpeg's, freed once with its own function.
         unsafe {

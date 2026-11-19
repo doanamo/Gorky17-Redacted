@@ -58,6 +58,10 @@ pt() { grep "^RESULT $1.luma: $2" "$logs/VideoPattern_$1.txt" | sed "s/^RESULT $
 expect "pattern: introkon kept"            "$(pt introkon '128' | grep -oE 'kept.*')" "kept 0.35"
 expect "pattern: guard2 kept"              "$(pt guard2 '139' | grep -oE 'kept.*')"   "kept 0.17"
 expect "pattern: introkon stretches"       "$(pt introkon stretches)" "stretches alike: correlation min 0.00, mean 0.11"
+# The colour planes carry little grain of their own: no colour-specific filter needed.
+Build/gorky17 --dump-video Game/avi/introkon.asf Build/Video/introkon.chroma --chroma 2>> "$logs/Dump.txt"
+$P/VideoChroma.py Build/Video/introkon.luma Build/Video/introkon.chroma > "$logs/Chroma.txt"
+expect "colour: grain and flicker by plane" "$(grep -oE 'luma grain.*' "$logs/Chroma.txt")" "luma grain 1.37, flicker 0.89; U grain 0.24, flicker 0.17; V grain 0.26, flicker 0.18"
 $P/VideoNoiseByLevel.py Build/Repro/VideoScreens/video_008000.bmp Build/Repro/VideoScreens/video_016000.bmp > "$logs/NoiseByLevel.txt"
 nl() { grep "video_$1.bmp" "$logs/NoiseByLevel.txt" | grep -oE "$2: [0-9]+ px, high-pass [0-9.]+" | sed 's/.*high-pass //'; }
 expect "noise: dark scene, levels 0-23"    "$(nl 008000 0-23)" "2.82"

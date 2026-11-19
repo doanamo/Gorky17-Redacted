@@ -362,6 +362,9 @@ fn main() {
         };
         display::VIDEO_NLMEANS.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
+    if std::env::args().any(|a| a == "--log-video-waits") {
+        crate::ffmpeg::LOG_WAITS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if let Some(r) = number_after("--video-lookahead") {
         display::VIDEO_LOOKAHEAD.store(r.min(6), std::sync::atomic::Ordering::Relaxed);
     }
@@ -371,7 +374,7 @@ fn main() {
     if std::env::args().any(|a| a == "--original-video-lines") {
         display::ORIGINAL_VIDEO_LINES.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    // A study that needs no game: --dump-video FILE OUT [--processed] (studies.rs), after the
+    // A study that needs no game: --dump-video FILE OUT [--processed | --chroma] (studies.rs), after the
     // video layer's options above.
     if let Some(i) = std::env::args().position(|a| a == "--dump-video") {
         let a: Vec<String> = std::env::args().skip(i + 1).take(2).collect();
@@ -379,7 +382,8 @@ fn main() {
             eprintln!("gorky17: --dump-video FILE OUT");
             std::process::exit(2);
         };
-        match studies::dump_video(file, out, std::env::args().any(|a| a == "--processed")) {
+        let flag = |f: &str| std::env::args().any(|a| a == f);
+        match studies::dump_video(file, out, flag("--processed"), flag("--chroma")) {
             Ok(text) => eprintln!("gorky17: dump-video: {file}: {text}"),
             Err(e) => {
                 eprintln!("gorky17: dump-video: {e}");

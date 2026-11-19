@@ -496,12 +496,12 @@ mod tests {
     #[test]
     fn lookahead_queue_keeps_every_picture() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game/avi/logo.asf");
-        let mut plain = crate::ffmpeg::Video::open(&path).expect("logo.asf");
+        let mut plain = crate::ffmpeg::Decoder::open(&path).expect("logo.asf");
         let mut times = Vec::new();
         while let Some((t, _)) = plain.next_luma() {
             times.push(t);
         }
-        let mut processed = crate::ffmpeg::Video::open(&path).expect("logo.asf");
+        let mut processed = crate::ffmpeg::Decoder::open(&path).expect("logo.asf");
         let mut seen = Vec::new();
         while let Some((t, p)) = processed.next_processed() {
             assert_eq!(p.len(), 480 * 256);
