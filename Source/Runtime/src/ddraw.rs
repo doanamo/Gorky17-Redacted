@@ -907,7 +907,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     dd.screen_updates += 1;
                     crate::cursor::screen_shown();
                     if (w, h) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
-                        // A cinematic drawn line-doubled goes with its picture (display.rs, the
+                        // A video the game drew (line-doubled or 1:1) goes with its picture (display.rs, the
                         // video layer).
                         let width = crate::display::picture_width(pitch);
                         let frame = crate::display::read_picture_sized(pixels, pitch, width);
@@ -915,7 +915,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                             let v = dd.surface(surface)?;
                             let (vw, vh) = (v.width as usize, v.height as usize);
                             let picture = crate::display::read_picture_sized_rows(v.pixels, v.pitch, vw, vh);
-                            crate::display::find_line_doubled(&frame, width, &picture, (full, full_width, full_height), vw, vh)
+                            crate::display::find_video_picture(&frame, width, &picture, (full, full_width, full_height), vw, vh)
                         });
                         if s.trace && video.is_some() != dd.video_layer {
                             eprintln!("  video layer {} at screen {}", if video.is_some() { "on" } else { "off" }, dd.screen_updates);

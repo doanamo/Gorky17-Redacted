@@ -961,6 +961,14 @@ The user's reports on the video layer: MetalFX turns the source's grain into a z
 - **Seen:** by the user on screen (`--fullscreen`, the opening): "Looks very good" with look-ahead 3, non-local means 0.7 and grain 3; the user then chose grain 6 as the default. **Not seen:** the other 12 cinematics.
 - **Tests:** `nlmeans_removes_noise_and_keeps_edges`, `lookahead_averages_still_pixels_and_not_moving_ones`, `lookahead_queue_keeps_every_picture` (logo.asf: the processed pictures come at the decoder's times), `deblock_smooths_block_edges_and_keeps_real_ones`, and the grain in `video_layer_shows_the_picture_and_the_caption` (unit tests, 90).
 
+## Cinematics: the video layer for the start-up videos (2026-11-19)
+
+The user's report: the videos at start had double black bars. Only `intro.asf` (640×180, line-doubled) got the video layer; **`topware.asf` (640×320) and `logo.asf` (480×256) are drawn 1:1** by `play_video` (`f_00436ae0`), centred in the 4:3 screen (logo at column 80, row 112), so the window showed each letterboxed inside the pillarboxed 4:3 frame.
+
+- **`find_video_picture`** (display.rs; was `find_line_doubled`) also looks for the picture drawn 1:1 from row (480 − height) / 2, centred across or at column 0; `VideoPicture::rows` (2 or 1) says which, and `fit_video` and the frame shader use the frame rows it covers (`frame_rows`), so each video keeps its own shape: topware 2:1 (thin bars above and below on 16:10), logo 1.875:1, intro 16:9. The decoder still doubles every picture's height for MetalFX (`video_full_size`), which then scales it to the rectangle.
+- **Run** (start-up videos, `--background --software --deterministic --trace --save-screens`, `Build/Repro/StartVideos2`): the layer goes on at screen 22 (topware's first picture) and stays on through all three; window pictures at 3024×1898 show topware and logo as wide as the screen. Before: on only at screen 6,606 (intro).
+- **Tests:** `video_drawn_one_to_one_is_found` (unit tests, 91); smoke ok (7), newgame ok (15), Game/ unchanged. Not yet seen on screen.
+
 ## Video skip: one start-up video at a time, Escape for cinematics (2026-11-19)
 
 - **The game's rules:** `play_video` (`f_00436ae0`) runs `game_tick` and stops when `key_pressed` (`f_00404250`) finds key 0x0e (Escape), 0x20 (Space) or 0x80 in the keys pressed this tick (0x535724, 256 bits, cleared by `game_tick` at 0x40402e). Key 0x80 is set by `f_00404350` when either of two keys is (0x0d or 0x40 in the game's numbering): not yet identified. Mouse buttons are not checked. `game_init` (`f_0040fa10`) calls `play_video_file` (`f_0045d620`) six times (logo1, monolith, topware, logo, presents, intro; three exist) and after each `cmp eax,ebx; jne 0x40fd85`: one skip skips the rest.

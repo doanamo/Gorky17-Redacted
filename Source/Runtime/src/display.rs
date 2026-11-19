@@ -337,8 +337,8 @@ pub fn submit(pixels: u32, pitch: u32) {
     submit_with_video(pixels, pitch, None);
 }
 
-/// The same with the video picture the frame shows line-doubled (`find_line_doubled`), which
-/// the window draws instead of the frame's spaced-out rows.
+/// The same with the video picture the frame shows (`find_video_picture`), which
+/// the window draws as its own layer.
 pub fn submit_with_video(pixels: u32, pitch: u32, video: Option<VideoPicture>) {
     let width = picture_width(pitch);
     submit_frame(read_picture_sized(pixels, pitch, width), width, video);
@@ -349,8 +349,8 @@ pub fn picture_width(pitch: u32) -> usize {
     (crate::widescreen::active() as usize).min(pitch as usize / 2).clamp(1, crate::widescreen::WIDEST as usize)
 }
 
-/// `--original-video-lines`: videos as the game draws them, on every other line of the 4:3
-/// screen; no video layer.
+/// `--original-video-lines`: videos as the game draws them in the 4:3 screen (the cinematics
+/// on every other line); no video layer.
 pub static ORIGINAL_VIDEO_LINES: AtomicBool = AtomicBool::new(false);
 
 /// How the video layer is scaled (`--video-filter`).
@@ -789,12 +789,13 @@ pub fn video_full_size(width: u32, height: u32) -> (u32, u32) {
     (k * width, k * h)
 }
 
-/// A video picture the game drew line-doubled (`play_video`, `f_00436ae0`, its fourth argument:
-/// each row of the 640×180 cinematics on every other screen row, rows 60, 62, ... 418, the
-/// lines between left black). The window shows it as its own layer instead: 16:9 (the picture's
-/// width : twice its height), as wide as the screen allows, upscaled by MetalFX (`Gpu::draw`),
-/// and the rest of the frame (the opening's caption below the video) at the same scale around
-/// it.
+/// A video picture the game drew on the screen (`play_video`, `f_00436ae0`): line-doubled (its
+/// fourth argument: each row of the 640×180 cinematics on every other screen row, rows 60, 62,
+/// ... 418, the lines between left black) or 1:1 (the start-up videos topware 640×320 and logo
+/// 480×256, centred in the 4:3 screen). The window shows it as its own layer instead, at its
+/// shape (the picture's width : the frame rows it covers; 16:9 for the cinematics), as large as
+/// the screen allows, upscaled by MetalFX (`Gpu::draw`), and the rest of the frame (the
+/// opening's caption below the video) at the same scale around it.
 pub struct VideoPicture {
     /// The decoder's picture at full precision, `full_width` × `full_height` (0xAARRGGBB;
     /// `ffmpeg::Video::full`).
@@ -802,38 +803,54 @@ pub struct VideoPicture {
     pub full_width: usize,
     pub full_height: usize,
     pub width: usize,
-    /// The picture's own rows (it covers twice as many frame rows).
+    /// The picture's own rows.
     pub height: usize,
+    /// Frame rows per picture row: 2 line-doubled, 1 drawn 1:1.
+    pub rows: usize,
     /// Where the game put it in the frame: its first column, and the frame row of its first row
-    /// (it covers `2 × height` frame rows from there).
+    /// (it covers `rows × height` frame rows from there).
     pub left: usize,
     pub top: usize,
 }
 
+impl VideoPicture {
+    /// The frame rows it covers.
+    pub fn frame_rows(&self) -> usize {
+        self.rows * self.height
+    }
+}
+
 /// The video picture (`video`, `video_width` × `video_height` RGB 565, as the game got it; `full`
-/// the same at full precision, with its height) if the frame (`frame`, `width` × 480) shows it line-doubled where `play_video` puts it:
-/// its rows at rows `top`, `top + 2`, ... with `top` = 2 × ((480 − 2 × height) / 4), centred
-/// across (or at column 0), and the rows between black. Checked on its first, middle and last
-/// rows and the gaps after them; None for any other picture (the start-up videos, drawn 1:1).
-pub fn find_line_doubled(frame: &[u16], width: usize, video: &[u16], (full, full_width, full_height): (&[u32], usize, usize), video_width: usize, video_height: usize) -> Option<VideoPicture> {
+/// the same at full precision, with its height) if the frame (`frame`, `width` × 480) shows it
+/// where `play_video` puts it, centred across (or at column 0): line-doubled, its rows at rows
+/// `top`, `top + 2`, ... with `top` = 2 × ((480 − 2 × height) / 4) and the rows between black;
+/// or 1:1 from row (480 − height) / 2. Checked on its first, middle and last rows (and the gaps
+/// after them); None for any other picture.
+pub fn find_video_picture(frame: &[u16], width: usize, video: &[u16], (full, full_width, full_height): (&[u32], usize, usize), video_width: usize, video_height: usize) -> Option<VideoPicture> {
     let size = video_width * video_height;
-    if video_height == 0 || video_width > width || 2 * video_height > HEIGHT || video.len() < size || full.len() < full_width * full_height {
+    if video_height == 0 || video_width > width || video_height > HEIGHT || video.len() < size || full.len() < full_width * full_height {
         return None;
     }
-    let top = 2 * ((HEIGHT - 2 * video_height) / 4);
-    let rows = [0, video_height / 2, video_height - 1];
-    let left = [(width - video_width) / 2, 0].into_iter().find(|&left| {
-        rows.iter().all(|&r| {
-            let screen = &frame[(top + 2 * r) * width + left..][..video_width];
-            let gap = &frame[(top + 2 * r + 1) * width + left..][..video_width];
-            screen == &video[r * video_width..][..video_width] && gap.iter().all(|&p| p == 0)
+    let checked = [0, video_height / 2, video_height - 1];
+    let shows = |rows: usize, top: usize, left: usize| {
+        checked.iter().all(|&r| {
+            let y = top + rows * r;
+            let screen = &frame[y * width + left..][..video_width];
+            let gap_black = rows == 1 || frame[(y + 1) * width + left..][..video_width].iter().all(|&p| p == 0);
+            screen == &video[r * video_width..][..video_width] && gap_black
         })
-    })?;
+    };
+    let ways = [(2, 2 * ((HEIGHT.saturating_sub(2 * video_height)) / 4)), (1, (HEIGHT - video_height) / 2)];
+    let (rows, top, left) = ways
+        .into_iter()
+        .filter(|&(rows, _)| rows * video_height <= HEIGHT)
+        .flat_map(|(rows, top)| [(width - video_width) / 2, 0].map(|left| (rows, top, left)))
+        .find(|&(rows, top, left)| shows(rows, top, left))?;
     // A picture that is all black matches anywhere: no layer (the frame shows the same).
     if video.iter().all(|&p| p == 0) {
         return None;
     }
-    Some(VideoPicture { pixels: full[..full_width * full_height].to_vec(), full_width, full_height, width: video_width, height: video_height, left, top })
+    Some(VideoPicture { pixels: full[..full_width * full_height].to_vec(), full_width, full_height, width: video_width, height: video_height, rows, left, top })
 }
 
 /// A `width`×480 picture at `pixels` in guest memory, `pitch` bytes per row (widescreen).
@@ -1061,11 +1078,12 @@ struct VideoUpscale {
     failed: bool,
 }
 
-/// Where a video picture `width` × `height`, shown line-doubled (16:9 for the cinematics),
-/// goes in a target of `target_width` × `target_height` pixels: the largest rectangle of that
-/// shape that fits, centred, in whole pixels (x, y, w, h).
-pub fn fit_video(width: usize, height: usize, target_width: u32, target_height: u32) -> (u32, u32, u32, u32) {
-    let (vw, vh) = (width.max(1) as f64, 2.0 * height.max(1) as f64);
+/// Where a video picture `width` wide covering `frame_rows` frame rows (`VideoPicture::frame_rows`;
+/// 640 × 360, 16:9, for the line-doubled cinematics) goes in a target of `target_width` ×
+/// `target_height` pixels: the largest rectangle of that shape that fits, centred, in whole
+/// pixels (x, y, w, h).
+pub fn fit_video(width: usize, frame_rows: usize, target_width: u32, target_height: u32) -> (u32, u32, u32, u32) {
+    let (vw, vh) = (width.max(1) as f64, frame_rows.max(1) as f64);
     let scale = (target_width as f64 / vw).min(target_height as f64 / vh);
     let w = ((vw * scale).round() as u32).clamp(1, target_width.max(1));
     let h = ((vh * scale).round() as u32).clamp(1, target_height.max(1));
@@ -1232,7 +1250,7 @@ impl Gpu {
     /// in the texture) around it at the same scale (`fragment_video_frame`).
     fn draw_video(&self, target: &ProtocolObject<dyn MTLTexture>, columns: Columns, video: &VideoPicture) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         let (tw, th) = (target.width() as u32, target.height() as u32);
-        let (x, y, w, h) = fit_video(video.width, video.height, tw, th);
+        let (x, y, w, h) = fit_video(video.width, video.frame_rows(), tw, th);
         let commands = self.queue.commandBuffer()?;
         // The picture (BGRA 8, MetalFX's input format) in a new texture each time (the GPU may
         // still be reading the last one), opaque.
@@ -1306,7 +1324,7 @@ impl Gpu {
             video.left as f32,
             video.top as f32,
             video.width as f32,
-            2.0 * video.height as f32,
+            video.frame_rows() as f32,
             columns.width as f32 / columns.of as f32,
             lift,
             bottom,
@@ -1588,11 +1606,11 @@ mod tests {
     /// a 4:3 window, with bars above and below; a narrow tall window keeps the shape.
     #[test]
     fn video_fits_at_sixteen_to_nine() {
-        assert_eq!(fit_video(640, 180, 3024, 1898), (0, 98, 3024, 1701)); // below a camera notch
-        assert_eq!(fit_video(640, 180, 2880, 1800), (0, 90, 2880, 1620)); // 16:10
-        assert_eq!(fit_video(640, 180, 1280, 960), (0, 120, 1280, 720)); // a 4:3 window: as the game
-        assert_eq!(fit_video(640, 180, 1920, 1080), (0, 0, 1920, 1080)); // 16:9: no bars
-        assert_eq!(fit_video(640, 180, 3000, 1000), (611, 0, 1778, 1000)); // wider: bars beside
+        assert_eq!(fit_video(640, 360, 3024, 1898), (0, 98, 3024, 1701)); // below a camera notch
+        assert_eq!(fit_video(640, 360, 2880, 1800), (0, 90, 2880, 1620)); // 16:10
+        assert_eq!(fit_video(640, 360, 1280, 960), (0, 120, 1280, 720)); // a 4:3 window: as the game
+        assert_eq!(fit_video(640, 360, 1920, 1080), (0, 0, 1920, 1080)); // 16:9: no bars
+        assert_eq!(fit_video(640, 360, 3000, 1000), (611, 0, 1778, 1000)); // wider: bars beside
     }
 
     /// A grey picture with noise (a fixed pseudo-random sequence, ±`amp` levels) and, from
@@ -1683,15 +1701,37 @@ mod tests {
             }
             frame
         };
-        let found = find_line_doubled(&draw(640, 0, 60), 640, &video, (&full, vw, 2 * vh), vw, vh).expect("found");
+        let found = find_video_picture(&draw(640, 0, 60), 640, &video, (&full, vw, 2 * vh), vw, vh).expect("found");
         assert_eq!((found.left, found.top, found.width, found.height, found.full_width, found.full_height), (0, 60, 640, 180, 640, 360));
         assert_eq!(found.pixels, full, "the full-precision picture goes with it");
-        let wide = find_line_doubled(&draw(854, 107, 60), 854, &video, (&full, vw, 2 * vh), vw, vh).expect("centred in a wide frame");
+        let wide = find_video_picture(&draw(854, 107, 60), 854, &video, (&full, vw, 2 * vh), vw, vh).expect("centred in a wide frame");
         assert_eq!(wide.left, 107);
         let mut gap = draw(640, 0, 60);
         gap[61 * 640 + 5] = 0xffff;
-        assert!(find_line_doubled(&gap, 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "a gap row drawn: not line-doubled");
-        assert!(find_line_doubled(&draw(640, 0, 62), 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "elsewhere: not the game's place");
+        assert!(find_video_picture(&gap, 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "a gap row drawn: not line-doubled");
+        assert!(find_video_picture(&draw(640, 0, 62), 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "elsewhere: not the game's place");
+        assert_eq!(found.rows, 2);
+    }
+
+    /// A start-up video drawn 1:1, centred in the 4:3 screen (logo.asf, 480 × 256: column 80 of
+    /// 640, 187 of 854, row 112) is found too, covering its own height in frame rows.
+    #[test]
+    fn video_drawn_one_to_one_is_found() {
+        let (vw, vh) = (480usize, 256usize);
+        let video: Vec<u16> = (0..vw * vh).map(|i| (i % 991) as u16 + 1).collect();
+        let full: Vec<u32> = (0..vw * 2 * vh).map(|i| i as u32).collect();
+        let draw = |width: usize, left: usize, top: usize| {
+            let mut frame = vec![0u16; width * HEIGHT];
+            for r in 0..vh {
+                frame[(top + r) * width + left..][..vw].copy_from_slice(&video[r * vw..][..vw]);
+            }
+            frame
+        };
+        let found = find_video_picture(&draw(640, 80, 112), 640, &video, (&full, vw, 2 * vh), vw, vh).expect("found");
+        assert_eq!((found.left, found.top, found.rows, found.frame_rows()), (80, 112, 1, 256));
+        assert_eq!(find_video_picture(&draw(854, 187, 112), 854, &video, (&full, vw, 2 * vh), vw, vh).expect("wide").left, 187);
+        assert!(find_video_picture(&draw(640, 80, 113), 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "elsewhere: not the game's place");
+        assert_eq!(fit_video(480, 256, 3024, 1898), (0, 142, 3024, 1613), "as wide as the screen");
     }
 
     /// The video layer drawn (bilinear, so exact colours): the picture fills the rectangle, the
@@ -1711,7 +1751,7 @@ mod tests {
         }
         frame[425 * WIDTH..][..40].fill(0xf800); // the caption: red, under the video
         gpu.upload(&frame);
-        let video = VideoPicture { pixels: vec![0xff00_00ff; vw * 2 * vh], full_width: vw, full_height: 2 * vh, width: vw, height: vh, left: 0, top: 60 };
+        let video = VideoPicture { pixels: vec![0xff00_00ff; vw * 2 * vh], full_width: vw, full_height: 2 * vh, width: vw, height: vh, rows: 2, left: 0, top: 60 };
         let rgb = |p: &[u8], w: usize, x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])
