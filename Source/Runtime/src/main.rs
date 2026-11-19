@@ -49,11 +49,16 @@
 //!                      pixel drawn as given (with multisampling or above 2x a light line along
 //!                      the main menu's left and top edges)
 //!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
+//!   --dump-textures <folder>  Metal (a study): every Direct3D texture as drawn, saved with
+//!                      nearest, bilinear and MetalFX 2x and 4x side by side (texture_study.rs)
 //!   --original-turn-text  widescreen: the "Enemy Turn" and "Player Turn" texts centred on x 320
 //!                      of a wide frame (left of the middle), as on a 640 screen
 //!   --original-video-skip  the game's own video keys: Escape, Space or key 0x80 skip any video,
 //!                      and one start-up video skipped skips all the rest (without it: any key
 //!                      or mouse button skips one start-up video; in-game cinematics Escape only)
+//!   --texture-scale <1|2|4>  Metal: the 3D textures upscaled by MetalFX that many times, with
+//!                      mipmaps, once they stay the same for 2 frames (default 4)
+//!   --original-textures  Metal: the 3D textures as the game made them (--texture-scale 1)
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
@@ -110,6 +115,8 @@ mod ffmpeg;
 mod ffmpeg_bindings;
 mod files;
 mod studies;
+mod texture_study;
+mod texture_upscale;
 mod free_ranges;
 mod heap;
 mod inventory_close;
@@ -231,6 +238,9 @@ pub struct State {
     pub log_bridge: bool,
     /// --log-slivers: a study (direct3d.rs): every Direct3D draw less than 2 pixels wide or tall.
     pub log_slivers: bool,
+    /// --dump-textures FOLDER: a study (texture_study.rs): the Direct3D textures as drawn, and
+    /// upscaled by MetalFX next to nearest and bilinear.
+    pub dump_textures: Option<std::path::PathBuf>,
     /// --original-picture-edges: Direct3D geometry ending inside the picture's edge pixels is drawn
     /// as given (direct3d.rs, `snap_to_picture_edge`).
     pub original_picture_edges: bool,
@@ -245,6 +255,9 @@ pub struct State {
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
     pub shadow_texture: u32,
+    /// --texture-scale <1|2|4>: the Direct3D textures upscaled by MetalFX that many times
+    /// (default 4; 1, also --original-textures: as the game's; texture_upscale.rs).
+    pub texture_scale: u32,
     /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
     /// (fractions allowed), instead of the window's (direct3d.rs).
     pub direct3d_scale: Option<f32>,
@@ -440,7 +453,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--texture-scale"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -508,11 +521,13 @@ fn game() {
             log_shadow: flag("--log-shadow"),
             log_bridge: flag("--log-bridge"),
             log_slivers: flag("--log-slivers"),
+            dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
             original_picture_edges: flag("--original-picture-edges"),
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
             original_inventory: flag("--original-inventory"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
+            texture_scale: texture_upscale::scale(flag("--original-textures"), value("--texture-scale")),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
             filter: match value("--filter").as_deref() {

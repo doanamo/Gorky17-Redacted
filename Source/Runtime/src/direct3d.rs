@@ -136,6 +136,10 @@ struct TextureCopies {
     current: usize,
     /// The game has unlocked the surface since `current` was filled.
     stale: bool,
+    /// `current` upscaled by MetalFX, with mipmaps (texture_upscale.rs); dropped at a change.
+    upscaled: Option<Texture>,
+    /// The flip at which the content last changed.
+    changed_at: u64,
 }
 
 struct TextureCopy {
@@ -546,6 +550,10 @@ pub struct Renderer {
     pipelines: HashMap<BlendKey, Pipeline>,
     depth_states: HashMap<(u32, bool), Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
     samplers: HashMap<(u32, u32, u32, u32), Retained<ProtocolObject<dyn MTLSamplerState>>>,
+    /// `--texture-scale` above 1: textures upscaled by MetalFX (texture_upscale.rs).
+    texture_upscaler: Option<crate::texture_upscale::TextureUpscaler>,
+    /// `--dump-textures` (a study, texture_study.rs).
+    texture_dump: Option<crate::texture_study::TextureDump>,
     clear_pipelines: [Pipeline; 3],
     paint: Pipeline,
     paint_depth: Pipeline,
@@ -668,6 +676,8 @@ impl Renderer {
             pipelines: HashMap::new(),
             depth_states: HashMap::new(),
             samplers: HashMap::new(),
+            texture_dump: crate::state().dump_textures.clone().map(crate::texture_study::TextureDump::new),
+            texture_upscaler: Some(crate::state().texture_scale).filter(|&s| s > 1).map(crate::texture_upscale::TextureUpscaler::new),
             clear_pipelines,
             paint,
             paint_depth,
@@ -1184,7 +1194,24 @@ impl Renderer {
             return;
         }
         let texture_surface = texture.as_ref().map(|t| t.surface);
+        let texture_masks = texture.as_ref().map(|t| [t.format[4], t.format[5], t.format[6], t.format[7]]);
         let texture = texture.map(|t| self.texture(t));
+        let original = texture_surface.and_then(|s| self.textures.get(&s)).map(|e| e.copies[e.current].texture.clone());
+        if let (Some(dump), Some(t), Some(surface), Some(masks)) = (self.texture_dump.as_mut(), original.as_ref(), texture_surface, texture_masks) {
+            let sampling = crate::texture_study::Sampling { mag: state(TEXTUREMAG, 2), min: state(TEXTUREMIN, 2), u: state(TEXTUREADDRESSU, 1), v: state(TEXTUREADDRESSV, 1) };
+            dump.drawn(&self.device, &self.queue, surface, t, masks, sampling);
+            let order: Vec<usize> = match &indices {
+                Some(i) => i.iter().map(|&v| v as usize).collect(),
+                None => (0..vertices.len()).collect(),
+            };
+            let corner = |i: usize| (vertices[i].x, vertices[i].y, vertices[i].u, vertices[i].v);
+            let triangles: Vec<[(f32, f32, f32, f32); 3]> = match primitive {
+                MTLPrimitiveType::Triangle => order.chunks_exact(3).map(|t| [corner(t[0]), corner(t[1]), corner(t[2])]).collect(),
+                MTLPrimitiveType::TriangleStrip => order.windows(3).map(|t| [corner(t[0]), corner(t[1]), corner(t[2])]).collect(),
+                _ => Vec::new(),
+            };
+            dump.covered(surface, (t.width(), t.height()), self.size.0 as f32 / cols() as f32, &triangles);
+        }
         let blend = BlendKey {
             enabled: state(ALPHABLENDENABLE, 0) != 0,
             source: state(SRCBLEND, 2),
@@ -1390,6 +1417,8 @@ impl Renderer {
         let d = MTLSamplerDescriptor::new();
         d.setMagFilter(filter(mag));
         d.setMinFilter(filter(min));
+        // The upscaled textures' mipmaps (texture_upscale.rs); the game's own have one level.
+        d.setMipFilter(MTLSamplerMipFilter::Linear);
         d.setSAddressMode(address(u));
         d.setTAddressMode(address(v));
         let s = self.device.newSamplerStateWithDescriptor(&d).expect("Direct3D on Metal: no sampler");
@@ -1401,12 +1430,42 @@ impl Renderer {
     /// whether its format has alpha. See `TextureCopies`: after a rewrite only the rows that
     /// differ from what the chosen copy holds are converted and uploaded.
     fn texture(&mut self, t: TextureSource) -> (Texture, bool) {
+        let surface = t.surface;
+        self.upload(t);
+        self.drawn_texture(surface)
+    }
+
+    /// What a draw samples for a surface `upload` has seen: its current copy, or that copy
+    /// upscaled by MetalFX once it has stayed the same for `STABLE_FLIPS` flips
+    /// (texture_upscale.rs).
+    fn drawn_texture(&mut self, surface: u32) -> (Texture, bool) {
+        let frames = self.frames;
+        let e = self.textures.get_mut(&surface).expect("uploaded texture");
+        if let Some(u) = &e.upscaled {
+            return (u.clone(), e.alpha);
+        }
+        let copy = e.copies[e.current].texture.clone();
+        if let Some(up) = self.texture_upscaler.as_mut().filter(|_| frames >= e.changed_at + crate::texture_upscale::STABLE_FLIPS) {
+            if let Some((t, commands)) = up.upscale(&self.device, &self.queue, &copy) {
+                if self.log {
+                    eprintln!("bridge: texture {surface:#x} {}x{} upscaled {}x ({} so far)", copy.width(), copy.height(), up.scale, up.made);
+                    self.timing.0.push(("texture upscale", commands));
+                }
+                e.upscaled = Some(t.clone());
+                return (t, e.alpha);
+            }
+        }
+        (copy, e.alpha)
+    }
+
+    /// A surface's texels into its current copy, unless already there (see `texture`).
+    fn upload(&mut self, t: TextureSource) {
         let (w, h) = (t.width.max(1) as usize, t.height.max(1) as usize);
         let masks = [t.format[4], t.format[5], t.format[6], t.format[7]];
+        let frames = self.frames;
         if let Some(e) = self.textures.get(&t.surface) {
             if !e.stale && (e.width, e.height, e.masks) == (w, h, masks) {
-                let c = &e.copies[e.current];
-                return (c.texture.clone(), e.alpha);
+                return;
             }
         }
         // Guest memory as it is now.
@@ -1418,15 +1477,16 @@ impl Renderer {
                 *p = u16::from_le_bytes([b[0], b[1]]);
             }
         }
-        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true });
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames });
         if (entry.width, entry.height, entry.masks) != (w, h, masks) {
-            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true };
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames };
         }
         entry.stale = false;
         if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
-            let c = &entry.copies[entry.current];
-            return (c.texture.clone(), entry.alpha);
+            return;
         }
+        entry.upscaled = None;
+        entry.changed_at = frames;
         // A copy the GPU has finished with (the current one too), else a new one.
         let index = match entry.copies.iter().position(TextureCopy::free) {
             Some(i) => i,
@@ -1471,7 +1531,6 @@ impl Renderer {
         }
         copy.held = now;
         entry.current = index;
-        (copy.texture.clone(), entry.alpha)
     }
 
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,
@@ -1680,6 +1739,9 @@ impl Renderer {
     /// Flip: ddraw.rs has swapped the front and back surfaces' memory; the twins swap the same
     /// way, and the front one goes to the window. Then the resolution follows the window.
     pub fn flip(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
+        if let Some(dump) = self.texture_dump.as_mut() {
+            dump.flipped();
+        }
         if self.log {
             eprintln!("bridge: flip front {:#x} back {:#x}", front.surface, back.surface);
         }
@@ -1941,6 +2003,23 @@ fn texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: us
         }
         device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {w}x{h} texture"))
     }
+}
+
+/// A BGRA 8 texture in GPU memory for `usage` and sampling, with a full set of mipmaps or none
+/// (texture_upscale.rs).
+pub(crate) fn private_texture(device: &ProtocolObject<dyn MTLDevice>, w: usize, h: usize, usage: MTLTextureUsage, mipmapped: bool) -> Result<Texture, String> {
+    // SAFETY: plain descriptor setters.
+    unsafe {
+        let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, w, h, mipmapped);
+        d.setUsage(usage | MTLTextureUsage::ShaderRead);
+        d.setStorageMode(MTLStorageMode::Private);
+        device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {w}x{h} texture"))
+    }
+}
+
+/// A BGRA 8 texture the CPU writes or reads, for `usage` and sampling (texture_study.rs).
+pub(crate) fn shared_texture(device: &ProtocolObject<dyn MTLDevice>, w: usize, h: usize, usage: MTLTextureUsage) -> Result<Texture, String> {
+    texture(device, MTLPixelFormat::BGRA8Unorm, w, h, usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared)
 }
 
 fn depth_texture(device: &ProtocolObject<dyn MTLDevice>, size: (u32, u32), samples: usize) -> Result<Texture, String> {

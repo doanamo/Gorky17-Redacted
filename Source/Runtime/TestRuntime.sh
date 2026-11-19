@@ -440,14 +440,21 @@ group_direct3d() {
     # snap_to_picture_edge): 3 pixels at x 8, y 187-189 differ by at most 12 (rounding).
     # 2026-11-18: shadows at 1024 x 1024 by default (shadow_resolution.rs): with
     # --shadow-texture 256 the old hashes ef91331343ffefee and 8df4cb10a98d2325 (3.2x) come back.
-    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "6cbc5160274ab4cc"
+    # 2026-11-19: the textures upscaled 4x by MetalFX with mipmaps (texture_upscale.rs); with
+    # --texture-scale 1 the old hash 6cbc5160274ab4cc comes back (checked below), at 3.2x
+    # 1b01dcef93f90e34.
+    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "845e9ea45ce79bd1"
+    expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' $R | tr -d ' ')" 0
+    use_battle_save "$d/BattleLoad1"
+    run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
+    expect "direct3d: --texture-scale 1 as before" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "6cbc5160274ab4cc"
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"
     run "$d/direct3d_32.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 3.2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad32"
     R="$d/direct3d_32.txt"
     expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' $R | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' $R | tr -d ' ')" "4 2048x1536 0"
-    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "1b01dcef93f90e34"
+    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "106bfc9c12742990"
 }
 
 group_native() {
