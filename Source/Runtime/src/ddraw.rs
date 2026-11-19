@@ -264,6 +264,9 @@ pub struct DirectDraw {
     pub frames: u32,
     /// Pictures drawn straight onto the screen (Unlock of the primary surface).
     pub screen_updates: u32,
+    /// Whether the last of them showed a line-doubled video (display.rs, the video layer; for
+    /// `--trace`).
+    pub video_layer: bool,
     /// The device's render states (SetRenderState), by D3DRENDERSTATETYPE; unset ones read 0.
     /// The Software Renderer draws with the game's own code, so they only need to be kept.
     pub render_states: std::collections::BTreeMap<u32, u32>,
@@ -904,7 +907,26 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     dd.screen_updates += 1;
                     crate::cursor::screen_shown();
                     if (w, h) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
-                        crate::display::submit(pixels, pitch);
+                        // A cinematic drawn line-doubled goes with its picture (display.rs, the
+                        // video layer).
+                        let width = crate::display::picture_width(pitch);
+                        let frame = crate::display::read_picture_sized(pixels, pitch, width);
+                        let video = s.amstream.playing_picture().and_then(|(surface, full, full_width, full_height)| {
+                            let v = dd.surface(surface)?;
+                            let (vw, vh) = (v.width as usize, v.height as usize);
+                            let picture = crate::display::read_picture_sized_rows(v.pixels, v.pitch, vw, vh);
+                            crate::display::find_line_doubled(&frame, width, &picture, (full, full_width, full_height), vw, vh)
+                        });
+                        if s.trace && video.is_some() != dd.video_layer {
+                            eprintln!("  video layer {} at screen {}", if video.is_some() { "on" } else { "off" }, dd.screen_updates);
+                        }
+                        dd.video_layer = video.is_some();
+                        if let (Some(folder), Some(v)) = (s.save_screens.as_deref(), video.as_ref()) {
+                            if dd.screen_updates % s.screens_every == 0 {
+                                crate::display::save_video_window(&folder.join(format!("window_{:06}.bmp", dd.screen_updates)), &frame, width, v);
+                            }
+                        }
+                        crate::display::submit_frame_with_video(frame, width, video);
                     }
                     if s.trace {
                         let hash = picture_hash(dd.surface(this).expect("primary"));

@@ -48,7 +48,7 @@ const FFMPEG_FUNCTIONS: &[&str] = &[
     // the game's MP3 sounds, in memory: cut into frames for the decoder (Miles, miles.rs)
     "av_parser_init", "av_parser_parse2", "av_parser_close",
     "av_packet_alloc", "av_packet_unref", "av_packet_free",
-    "av_frame_alloc", "av_frame_unref", "av_frame_free",
+    "av_frame_alloc", "av_frame_unref", "av_frame_move_ref", "av_frame_free",
     // pictures into the game's pixels
     "sws_getContext", "sws_scale", "sws_freeContext",
     // sound into the mixer's format

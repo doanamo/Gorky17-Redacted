@@ -131,6 +131,15 @@ impl AmStream {
         self.streams.iter().filter_map(|s| s.started).max()
     }
 
+    /// The newest playing video, if any: its sample surface (ddraw.rs; the decoded picture in
+    /// RGB 565 that the game copies to the screen) and the same picture at full precision
+    /// (`ffmpeg::Video::full`) with its size, for the window's video layer (display.rs).
+    pub fn playing_picture(&self) -> Option<(u32, &[u32], usize, usize)> {
+        let s = self.streams.iter().filter(|s| s.started.is_some() && s.surface != 0).max_by_key(|s| s.started)?;
+        let video = s.video.as_ref()?;
+        Some((s.surface, &video.full, video.full_width as usize, video.full_height as usize))
+    }
+
     fn create(&mut self, heap: &mut Heap, interface: Interface, owner: u32) -> u32 {
         let vtable = match self.vtables.iter().find(|(i, _)| *i == interface) {
             Some(&(_, v)) => v,
@@ -480,5 +489,25 @@ mod tests {
         assert!(video.ended(), "reached the end");
         assert!(pictures > 50, "{pictures} pictures");
         assert!(pixels.iter().any(|&b| b != 0), "the last picture isn't all black");
+    }
+
+    /// The look-ahead queue (ffmpeg.rs, `Video::ahead`) loses no picture and keeps their order:
+    /// the processed pictures come in the same number and at the same times as the decoder's.
+    #[test]
+    fn lookahead_queue_keeps_every_picture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game/avi/logo.asf");
+        let mut plain = crate::ffmpeg::Video::open(&path).expect("logo.asf");
+        let mut times = Vec::new();
+        while let Some((t, _)) = plain.next_luma() {
+            times.push(t);
+        }
+        let mut processed = crate::ffmpeg::Video::open(&path).expect("logo.asf");
+        let mut seen = Vec::new();
+        while let Some((t, p)) = processed.next_processed() {
+            assert_eq!(p.len(), 480 * 256);
+            seen.push(t);
+        }
+        assert!(times.len() > 50, "{} pictures", times.len());
+        assert_eq!(seen, times);
     }
 }

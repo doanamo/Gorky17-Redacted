@@ -402,3 +402,32 @@ pub fn trace_sprite(c: &crate::cpu::Cpu) {
     }
 }
 
+
+/// `--dump-video FILE OUT [--processed]`: decodes the video FILE (a path, read only) and writes
+/// every picture's luma plane to OUT, then the run ends (no game). With `--processed`, the luma
+/// of the video layer's picture after its processing (`--video-lookahead`, `--video-nlmeans`;
+/// 0.299 R + 0.587 G + 0.114 B, rounded) instead of the decoder's own. OUT holds a text line
+/// `width height count` and then, per picture, its time as an 8-byte little-endian f64 and its
+/// width × height luma bytes. For `Tools/Analysis/Scripts/VideoFields.py`: were the cinematics'
+/// 180 rows made from interlaced fields?
+pub fn dump_video(file: &str, out: &str, processed: bool) -> Result<String, String> {
+    let mut video = crate::ffmpeg::Video::open(std::path::Path::new(file))?;
+    let mut pictures = Vec::new();
+    if processed {
+        let luma = |v: &u32| (0.299 * ((v >> 16) & 0xff) as f32 + 0.587 * ((v >> 8) & 0xff) as f32 + 0.114 * (v & 0xff) as f32).round() as u8;
+        while let Some((t, p)) = video.next_processed() {
+            pictures.push((t, p.iter().map(luma).collect::<Vec<u8>>()));
+        }
+    } else {
+        while let Some(p) = video.next_luma() {
+            pictures.push(p);
+        }
+    }
+    let mut data = format!("{} {} {}\n", video.width, video.height, pictures.len()).into_bytes();
+    for (t, y) in &pictures {
+        data.extend_from_slice(&t.to_le_bytes());
+        data.extend_from_slice(y);
+    }
+    std::fs::write(out, data).map_err(|e| format!("{out}: {e}"))?;
+    Ok(format!("{}x{}, {} pictures", video.width, video.height, pictures.len()))
+}

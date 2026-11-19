@@ -63,7 +63,7 @@ pub const HEIGHT: usize = 480;
 /// A frame for the window: a picture from guest memory (`width` × 480), or a finished texture
 /// from the Direct3D path (direct3d.rs).
 enum Frame {
-    Picture(Vec<u16>, usize, Option<Layer>),
+    Picture(Vec<u16>, usize, Option<Layer>, Option<VideoPicture>),
     /// The texture, its frame number (`ready` and `done` in `Metal`) and the game pixels it
     /// covers across, of which the frame shows the first `width` (widescreen.rs).
     Texture(SharedTexture, u64, Columns, Option<Layer>),
@@ -262,6 +262,65 @@ fragment float4 fragment_layer(Corner c [[stage_in]], texture2d<float> panel [[t
     return float4(sum.rgb / max(sum.a, 1e-4), 1.0);
 }
 
+// A video picture (display.rs, `VideoPicture`): MetalFX's upscale, already the rectangle's size
+// (shown 1:1), or without MetalFX the 640 x 180 picture itself, bilinear.
+// Film grain over the upscaled video (`--video-grain`, p.grain levels, 0 = none): the denoise
+// leaves dark areas flat ("painted"); fine grain at screen resolution, added after MetalFX so
+// nothing sharpens it into zigzags, gives the eye texture back. Blue noise (as even as a
+// Poisson-disc pattern, no clumps): white noise per cell of p.cell screen pixels minus the mean
+// of its four neighbours'. A new pattern for each new video picture (p.seed); full strength in
+// the dark, none in the bright.
+struct VideoParams { float grain; float seed; float cell; float pad; };
+static float grain_hash(uint2 q, uint seed) {
+    uint v = q.x * 1973u + q.y * 9277u + seed * 26699u;
+    v = v * 747796405u + 2891336453u;
+    v = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
+    return float((v >> 22u) ^ v) / 4294967295.0;
+}
+fragment float4 fragment_video(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
+                               constant VideoParams &p [[buffer(0)]]) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+    float3 rgb = picture.sample(smooth, c.uv).rgb;
+    if (p.grain > 0.0) {
+        uint2 q = uint2(c.position.xy / p.cell);
+        uint seed = uint(p.seed);
+        float n = grain_hash(q, seed) - 0.25 * (grain_hash(q + uint2(1, 0), seed) + grain_hash(q - uint2(1, 0), seed)
+                                               + grain_hash(q + uint2(0, 1), seed) + grain_hash(q - uint2(0, 1), seed));
+        float l = dot(rgb, float3(0.299, 0.587, 0.114));
+        rgb += n * 2.0 * p.grain / 255.0 * (1.0 - smoothstep(0.2, 0.7, l));
+    }
+    return float4(rgb, 1.0);
+}
+
+// The frame around a video picture, over the whole target: the frame at the video's scale
+// (p.scale screen pixels per game pixel), placed so the video's first column and row (p.left,
+// p.top) fall on the video's rectangle's corner (p.origin). The video's own rows (p.rows x p.cols
+// from there) are left to the video; so are black pixels (the screen's own black shows). Rows
+// below the video that don't fit on the screen are lifted by p.lift screen pixels, over the
+// video's bottom (the opening's caption on a 16:9 screen). Sharp bilinear as in fragment_main.
+struct VideoFrameParams { float2 origin; float scale; float left; float top; float cols; float rows;
+                          float used; float lift; float bottom; float prescale; float pad; };
+fragment float4 fragment_video_frame(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
+                                     constant VideoFrameParams &p [[buffer(0)]]) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+    float2 s = c.position.xy;
+    bool lifted = p.lift > 0.0 && s.y >= p.bottom - p.lift;
+    if (lifted) s.y += p.lift;
+    float2 texel = (s - p.origin) / p.scale + float2(p.left, p.top);
+    bool video = texel.x >= p.left && texel.x < p.left + p.cols && texel.y >= p.top && texel.y < p.top + p.rows;
+    if (video) discard_fragment();
+    float2 full = float2(picture.get_width(), picture.get_height());
+    float2 size = float2(full.x * p.used, full.y);
+    if (texel.x < 0.0 || texel.y < 0.0 || texel.x >= size.x || texel.y >= size.y) discard_fragment();
+    float2 d = fract(texel) - 0.5;
+    float range = 0.5 - 0.5 / p.prescale;
+    float2 f = (d - clamp(d, -range, range)) * p.prescale + 0.5;
+    float2 at = min(floor(texel) + f, size - 0.5);
+    float4 v = picture.sample(smooth, at / full);
+    if (max(v.r, max(v.g, v.b)) < 0.02) discard_fragment();
+    return float4(v.rgb, 1.0);
+}
+
 // The Direct3D path's finished picture: already the rectangle's size (shown 1:1), bilinear only
 // for a frame or two after the window changes size.
 fragment float4 fragment_smooth(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
@@ -275,14 +334,369 @@ fragment float4 fragment_smooth(Corner c [[stage_in]], texture2d<float> picture 
 /// Called on the game thread by `Flip`: copies the front buffer (guest memory at `pixels`,
 /// `pitch` bytes per row) and asks the main thread to show it.
 pub fn submit(pixels: u32, pitch: u32) {
-    // The frame's own width (widescreen.rs: 640, or wider on the location in full screen).
-    let width = (crate::widescreen::active() as usize).min(pitch as usize / 2).clamp(1, crate::widescreen::WIDEST as usize);
-    submit_picture_sized(read_picture_sized(pixels, pitch, width), width);
+    submit_with_video(pixels, pitch, None);
+}
+
+/// The same with the video picture the frame shows line-doubled (`find_line_doubled`), which
+/// the window draws instead of the frame's spaced-out rows.
+pub fn submit_with_video(pixels: u32, pitch: u32, video: Option<VideoPicture>) {
+    let width = picture_width(pitch);
+    submit_frame(read_picture_sized(pixels, pitch, width), width, video);
+}
+
+/// The frame's own width (widescreen.rs: 640, or wider on the location in full screen).
+pub fn picture_width(pitch: u32) -> usize {
+    (crate::widescreen::active() as usize).min(pitch as usize / 2).clamp(1, crate::widescreen::WIDEST as usize)
+}
+
+/// `--original-video-lines`: videos as the game draws them, on every other line of the 4:3
+/// screen; no video layer.
+pub static ORIGINAL_VIDEO_LINES: AtomicBool = AtomicBool::new(false);
+
+/// How the video layer is scaled (`--video-filter`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VideoFilter {
+    /// FFmpeg's bicubic scaler doubles the picture's height (the rows it fills line-doubled),
+    /// then MetalFX scales that evenly both ways to the screen: the default.
+    MetalFx,
+    /// MetalFX straight from the picture's own rows (twice the scale down as across).
+    MetalFxDirect,
+    /// No MetalFX: the picture bilinear.
+    Bilinear,
+}
+
+static VIDEO_FILTER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// `--video-filter metalfx|metalfx-direct|bilinear`; false for another name.
+pub fn set_video_filter(name: &str) -> bool {
+    let f = match name {
+        "metalfx" => VideoFilter::MetalFx,
+        "metalfx-direct" => VideoFilter::MetalFxDirect,
+        "bilinear" => VideoFilter::Bilinear,
+        _ => return false,
+    };
+    VIDEO_FILTER.store(f as u8, Ordering::Relaxed);
+    true
+}
+
+pub fn video_filter() -> VideoFilter {
+    match VIDEO_FILTER.load(Ordering::Relaxed) {
+        1 => VideoFilter::MetalFxDirect,
+        2 => VideoFilter::Bilinear,
+        _ => VideoFilter::MetalFx,
+    }
+}
+
+/// `denoise_window`: a neighbour's pixel counts only while it differs from the centre's by up to
+/// this × the noise level (`noise_level`), within `CHANGE_LIMITS` levels: bigger is motion or a
+/// cut, not grain.
+const CHANGE_FACTOR: f32 = 3.0;
+const CHANGE_LIMITS: (f32, f32) = (2.0, 24.0);
+
+/// The noise level of a picture (`width` × `height`, 0xAARRGGBB), in levels of 255: the median
+/// size of its luma's high-pass part (each pixel minus its 3×3 mean), every 3rd pixel, scaled to
+/// a standard deviation (/ 0.6745). The cinematics' dark scenes are about 3 times as noisy as
+/// their bright ones (VideoNoiseByLevel.py), so one fixed threshold is too weak for one or too
+/// strong for the other.
+pub fn noise_level(pixels: &[u32], width: usize, height: usize) -> f32 {
+    let luma = |v: u32| 0.299 * ((v >> 16) & 0xff) as f32 + 0.587 * ((v >> 8) & 0xff) as f32 + 0.114 * (v & 0xff) as f32;
+    let mut sizes = Vec::new();
+    for y in (1..height.saturating_sub(1)).step_by(3) {
+        for x in (1..width.saturating_sub(1)).step_by(3) {
+            let mut sum = 0.0;
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    sum += luma(pixels[(y + dy - 1) * width + x + dx - 1]);
+                }
+            }
+            sizes.push((luma(pixels[y * width + x]) - sum / 9.0).abs());
+        }
+    }
+    if sizes.is_empty() {
+        return 0.0;
+    }
+    let mid = sizes.len() / 2;
+    let (_, median, _) = sizes.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
+    *median / 0.6745
+}
+
+/// `--video-nlmeans F`: the video layer's spatial denoise (`nlmeans`), its strength F × the
+/// noise level (f32 bits; 0 = off). 0.7 by default (`NLMEANS_DEFAULT`; RESULTS.md, 2026-11-19).
+pub static VIDEO_NLMEANS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(NLMEANS_DEFAULT);
+const NLMEANS_DEFAULT: u32 = 0x3f33_3333; // 0.7f32.to_bits()
+
+pub fn video_nlmeans() -> f32 {
+    f32::from_bits(VIDEO_NLMEANS.load(Ordering::Relaxed))
+}
+
+/// `nlmeans`' patch radius (5×5 patches: the grain's blotches are bigger than a pixel, so the
+/// patches must be bigger still to tell them from texture) and search radius (pixels each way).
+const PATCH: usize = 2;
+const REACH: i32 = 6;
+
+/// Non-local means (Buades, Coll and Morel 2005) on a video picture (`width` × `height`,
+/// 0xAARRGGBB), in place: each pixel becomes the weighted mean of the pixels within `REACH`
+/// whose surroundings (the 5×5 patch around each) look alike: weight exp(-max(d² - 2σ², 0) /
+/// h²), d² the mean squared difference of the two patches per channel, σ the picture's noise
+/// level as decoded (`noise`, `noise_level`), h = `factor` × σ; the pixel itself weighs as much
+/// as its best match. Unlike a sigma filter (the first try, 2026-11-18), which averages a pixel
+/// only with neighbours of a similar level and so flattens dark areas into patches ("painted"), texture
+/// is averaged with texture that matches it and survives, while the grain, which matches
+/// nothing in particular, is averaged away. The work is split by rows over the CPU's cores;
+/// each offset's patch distances come from running sums (the cost doesn't grow with the patch).
+pub fn nlmeans(pixels: &mut [u32], width: usize, height: usize, noise: f32, factor: f32) {
+    let n = width * height;
+    if factor <= 0.0 || noise <= 0.0 || pixels.len() < n || width <= 2 * PATCH || height <= 2 * PATCH {
+        return;
+    }
+    let planes: Vec<[f32; 3]> = pixels[..n]
+        .iter()
+        .map(|&v| [((v >> 16) & 0xff) as f32, ((v >> 8) & 0xff) as f32, (v & 0xff) as f32])
+        .collect();
+    let h2 = (factor * noise).powi(2);
+    let s2 = 2.0 * noise * noise;
+    let area = ((2 * PATCH + 1) * (2 * PATCH + 1)) as f32;
+    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(16);
+    let band = height.div_ceil(threads);
+    let mut out = vec![0u32; n];
+    std::thread::scope(|scope| {
+        for (b, chunk) in out.chunks_mut(band * width).enumerate() {
+            let planes = &planes;
+            scope.spawn(move || {
+                let (y0, y1) = (b * band, (b * band + chunk.len() / width).min(height));
+                let at = |x: i32, y: i32| &planes[(y.clamp(0, height as i32 - 1) as usize) * width + x.clamp(0, width as i32 - 1) as usize];
+                let rows = y1 - y0;
+                let mut sum = vec![[0.0f32; 3]; rows * width];
+                let mut total = vec![0.0f32; rows * width];
+                let mut best = vec![0.0f32; rows * width];
+                // Per offset: each pixel's squared difference (summed over channels) for the rows
+                // the band's patches reach, summed down each column over the patch's height, then
+                // along each row over its width.
+                let (r0, r1) = (y0 as i32 - PATCH as i32, y1 as i32 + PATCH as i32);
+                let mut diff = vec![0.0f32; (r1 - r0) as usize * width];
+                let mut column = vec![0.0f32; rows * width];
+                for dy in -REACH..=REACH {
+                    for dx in -REACH..=REACH {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        for (r, y) in (r0..r1).enumerate() {
+                            for x in 0..width as i32 {
+                                let (a, c) = (at(x, y), at(x + dx, y + dy));
+                                diff[r * width + x as usize] = (a[0] - c[0]).powi(2) + (a[1] - c[1]).powi(2) + (a[2] - c[2]).powi(2);
+                            }
+                        }
+                        for x in 0..width {
+                            let mut s: f32 = (0..2 * PATCH + 1).map(|r| diff[r * width + x]).sum();
+                            for r in 0..rows {
+                                column[r * width + x] = s;
+                                if r + 1 < rows {
+                                    s += diff[(r + 2 * PATCH + 1) * width + x] - diff[r * width + x];
+                                }
+                            }
+                        }
+                        for r in 0..rows {
+                            let row = &column[r * width..(r + 1) * width];
+                            let edge = |x: i32| row[x.clamp(0, width as i32 - 1) as usize];
+                            let mut s: f32 = (-(PATCH as i32)..=PATCH as i32).map(edge).sum();
+                            let y = (y0 + r) as i32;
+                            for x in 0..width {
+                                let d2 = s / (3.0 * area);
+                                let w = (-(d2 - s2).max(0.0) / h2).exp();
+                                let i = r * width + x;
+                                if w > 1e-4 {
+                                    let c = at(x as i32 + dx, y + dy);
+                                    let acc = &mut sum[i];
+                                    acc[0] += w * c[0];
+                                    acc[1] += w * c[1];
+                                    acc[2] += w * c[2];
+                                    total[i] += w;
+                                    best[i] = best[i].max(w);
+                                }
+                                s += edge(x as i32 + PATCH as i32 + 1) - edge(x as i32 - PATCH as i32);
+                            }
+                        }
+                    }
+                }
+                for r in 0..rows {
+                    for x in 0..width {
+                        let i = r * width + x;
+                        let own = at(x as i32, (y0 + r) as i32);
+                        let w = best[i].max(1e-3);
+                        let t = total[i] + w;
+                        let v = |k: usize, shift: u32| (((sum[i][k] + w * own[k]) / t).round().clamp(0.0, 255.0) as u32) << shift;
+                        chunk[i] = 0xff00_0000 | v(0, 16) | v(1, 8) | v(2, 0);
+                    }
+                }
+            });
+        }
+    });
+    pixels[..n].copy_from_slice(&out);
+}
+
+/// `--video-lookahead N`: the look-ahead denoise (`denoise_window`) over N pictures before and
+/// N after each one (ffmpeg.rs decodes that far ahead); 0 = off. 3 by default.
+pub static VIDEO_LOOKAHEAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(3);
+
+pub fn video_lookahead() -> usize {
+    VIDEO_LOOKAHEAD.load(Ordering::Relaxed).min(6) as usize
+}
+
+/// The look-ahead denoise: picture `center` of `pictures` (consecutive video pictures, `width` ×
+/// `height`, 0xAARRGGBB, the ones before and after it as far as there are any) into `out`, each
+/// pixel the mean of its own value and the same pixel in the others, where nothing moved there:
+/// a neighbour counts fully while the 3×3 means around the pixel (in which the grain mostly
+/// cancels out) differ from the centre's by up to `WINDOW_MOTION_FACTOR` × the noise level
+/// (within `WINDOW_MOTION_LIMITS`) and the pixel itself by up to `CHANGE_FACTOR` × the noise
+/// level; not at all from twice that. With pictures from both sides, nothing lags behind (a
+/// recursive filter, the first try, can only look back, so it must choose between smear and
+/// flicker: the user saw the city blur and the scarab trail; RESULTS.md), and
+/// the grain's blotches, which change from picture to picture, average out. A moving pixel keeps
+/// only the pictures where it didn't move. (Motion compensation, 8×8 block matching, was tried
+/// on 2026-11-19 and made the blotches worse, 0.56 against 0.44 levels: in grainy areas it
+/// matched blocks on the grain; RESULTS.md.) The grain itself mostly stays from picture to
+/// picture (the compression copies unchanged blocks), so this calms its changes, the
+/// blotches, but removes little of it: that is the spatial filter's work.
+pub fn denoise_window(pictures: &[&[u32]], center: usize, out: &mut [u32], width: usize, height: usize) {
+    let n = width * height;
+    let c = pictures[center];
+    if pictures.len() < 2 || out.len() < n || width < 3 || height < 3 {
+        out[..n].copy_from_slice(&c[..n]);
+        return;
+    }
+    let noise = noise_level(c, width, height);
+    let t = (CHANGE_FACTOR * noise).clamp(CHANGE_LIMITS.0, CHANGE_LIMITS.1);
+    let tm = (WINDOW_MOTION_FACTOR * noise).clamp(WINDOW_MOTION_LIMITS.0, WINDOW_MOTION_LIMITS.1);
+    let ch = |v: u32, k: usize| ((v >> (16 - 8 * k)) & 0xff) as f32;
+    // Each picture's 3×3 means per channel (R, G, B), edges clamped.
+    let means: Vec<Vec<[f32; 3]>> = pictures
+        .iter()
+        .map(|p| {
+            let mut m = vec![[0.0f32; 3]; n];
+            for y in 0..height {
+                let (y0, y1) = (y.saturating_sub(1), (y + 1).min(height - 1));
+                for x in 0..width {
+                    let (x0, x1) = (x.saturating_sub(1), (x + 1).min(width - 1));
+                    let mut s = [0.0f32; 3];
+                    for yy in y0..=y1 {
+                        for &v in &p[yy * width + x0..=yy * width + x1] {
+                            for (k, sk) in s.iter_mut().enumerate() {
+                                *sk += ch(v, k);
+                            }
+                        }
+                    }
+                    let count = ((y1 - y0 + 1) * (x1 - x0 + 1)) as f32;
+                    m[y * width + x] = s.map(|v| v / count);
+                }
+            }
+            m
+        })
+        .collect();
+    for y in 0..height {
+        for x in 0..width {
+            let i = y * width + x;
+            let mut sum = [ch(c[i], 0), ch(c[i], 1), ch(c[i], 2)];
+            let mut weight = 1.0;
+            for (j, p) in pictures.iter().enumerate() {
+                if j == center {
+                    continue;
+                }
+                let s = i;
+                let moved = (0..3).map(|k| (means[j][s][k] - means[center][i][k]).abs()).fold(0.0, f32::max);
+                let changed = (0..3).map(|k| (ch(p[s], k) - ch(c[i], k)).abs()).fold(0.0, f32::max);
+                let w = (1.0 - (moved / tm - 1.0).clamp(0.0, 1.0)) * (1.0 - (changed / t - 1.0).clamp(0.0, 1.0));
+                if w > 0.0 {
+                    for (k, sk) in sum.iter_mut().enumerate() {
+                        *sk += w * ch(p[s], k);
+                    }
+                    weight += w;
+                }
+            }
+            let v = |k: usize| ((sum[k] / weight).round().clamp(0.0, 255.0) as u32) << (16 - 8 * k);
+            out[i] = 0xff00_0000 | v(0) | v(1) | v(2);
+        }
+    }
+}
+
+/// `denoise_window`'s motion limit: this × the noise level, within the limits (levels). Both
+/// pictures' means carry grain, so a change of the noise level itself is still grain.
+const WINDOW_MOTION_FACTOR: f32 = 1.0;
+const WINDOW_MOTION_LIMITS: (f32, f32) = (1.5, 4.0);
+
+/// `--video-grain N`: film grain over the upscaled video, N levels at most, in the dark
+/// (`fragment_video`); 0 = none. 6 by default (the user's choice, 2026-11-19).
+pub static VIDEO_GRAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(6);
+
+/// `--video-prescale N`: FFmpeg's bicubic scaler makes the video layer's picture N times larger
+/// still (both ways) before MetalFX, so MetalFX scales less and sees leftover grain as soft
+/// shading, not as edges to sharpen into zigzags. 1 (the default): only the doubled height.
+pub static VIDEO_PRESCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// The size of the full-precision picture FFmpeg makes for the video layer from a picture
+/// `width` × `height` (ffmpeg.rs): twice the height, the rows it fills line-doubled (unless
+/// MetalFX takes the picture's own rows, `--video-filter metalfx-direct`), and then
+/// `--video-prescale` times larger.
+pub fn video_full_size(width: u32, height: u32) -> (u32, u32) {
+    let k = VIDEO_PRESCALE.load(Ordering::Relaxed).clamp(1, 4);
+    let h = if video_filter() == VideoFilter::MetalFxDirect { height } else { 2 * height };
+    (k * width, k * h)
+}
+
+/// A video picture the game drew line-doubled (`play_video`, `f_00436ae0`, its fourth argument:
+/// each row of the 640×180 cinematics on every other screen row, rows 60, 62, ... 418, the
+/// lines between left black). The window shows it as its own layer instead: 16:9 (the picture's
+/// width : twice its height), as wide as the screen allows, upscaled by MetalFX (`Gpu::draw`),
+/// and the rest of the frame (the opening's caption below the video) at the same scale around
+/// it.
+pub struct VideoPicture {
+    /// The decoder's picture at full precision, `full_width` × `full_height` (0xAARRGGBB;
+    /// `ffmpeg::Video::full`).
+    pub pixels: Vec<u32>,
+    pub full_width: usize,
+    pub full_height: usize,
+    pub width: usize,
+    /// The picture's own rows (it covers twice as many frame rows).
+    pub height: usize,
+    /// Where the game put it in the frame: its first column, and the frame row of its first row
+    /// (it covers `2 × height` frame rows from there).
+    pub left: usize,
+    pub top: usize,
+}
+
+/// The video picture (`video`, `video_width` × `video_height` RGB 565, as the game got it; `full`
+/// the same at full precision, with its height) if the frame (`frame`, `width` × 480) shows it line-doubled where `play_video` puts it:
+/// its rows at rows `top`, `top + 2`, ... with `top` = 2 × ((480 − 2 × height) / 4), centred
+/// across (or at column 0), and the rows between black. Checked on its first, middle and last
+/// rows and the gaps after them; None for any other picture (the start-up videos, drawn 1:1).
+pub fn find_line_doubled(frame: &[u16], width: usize, video: &[u16], (full, full_width, full_height): (&[u32], usize, usize), video_width: usize, video_height: usize) -> Option<VideoPicture> {
+    let size = video_width * video_height;
+    if video_height == 0 || video_width > width || 2 * video_height > HEIGHT || video.len() < size || full.len() < full_width * full_height {
+        return None;
+    }
+    let top = 2 * ((HEIGHT - 2 * video_height) / 4);
+    let rows = [0, video_height / 2, video_height - 1];
+    let left = [(width - video_width) / 2, 0].into_iter().find(|&left| {
+        rows.iter().all(|&r| {
+            let screen = &frame[(top + 2 * r) * width + left..][..video_width];
+            let gap = &frame[(top + 2 * r + 1) * width + left..][..video_width];
+            screen == &video[r * video_width..][..video_width] && gap.iter().all(|&p| p == 0)
+        })
+    })?;
+    // A picture that is all black matches anywhere: no layer (the frame shows the same).
+    if video.iter().all(|&p| p == 0) {
+        return None;
+    }
+    Some(VideoPicture { pixels: full[..full_width * full_height].to_vec(), full_width, full_height, width: video_width, height: video_height, left, top })
 }
 
 /// A `width`×480 picture at `pixels` in guest memory, `pitch` bytes per row (widescreen).
 pub fn read_picture_sized(pixels: u32, pitch: u32, width: usize) -> Vec<u16> {
-    let mut frame = vec![0u16; width * HEIGHT];
+    read_picture_sized_rows(pixels, pitch, width, HEIGHT)
+}
+
+/// The same for a picture `height` rows high (a video's picture).
+pub fn read_picture_sized_rows(pixels: u32, pitch: u32, width: usize, height: usize) -> Vec<u16> {
+    let mut frame = vec![0u16; width * height];
     for (y, row) in frame.chunks_exact_mut(width).enumerate() {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
         let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((pixels + y as u32 * pitch) as usize) as *const u8, width * 2) };
@@ -352,6 +766,15 @@ pub fn submit_picture(picture: Vec<u16>) {
 
 /// The same for a picture `width` × 480 (widescreen).
 pub fn submit_picture_sized(picture: Vec<u16>, width: usize) {
+    submit_frame(picture, width, None);
+}
+
+/// A frame already read (`read_picture_sized`), with its video picture (ddraw.rs).
+pub fn submit_frame_with_video(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
+    submit_frame(picture, width, video);
+}
+
+fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
     {
         let mut last = LAST.lock().unwrap();
         if last.as_deref() == Some(&picture[..]) {
@@ -362,7 +785,7 @@ pub fn submit_picture_sized(picture: Vec<u16>, width: usize) {
         *last = Some(picture.clone());
     }
     let layer = NEXT_LAYER.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some(Frame::Picture(picture, width, layer));
+    *FRAME.lock().unwrap() = Some(Frame::Picture(picture, width, layer, video));
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
     }
@@ -378,6 +801,61 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
     }
+}
+
+/// The size of the window `--save-screens` draws a video layer into (`save_video_window`):
+/// full screen on a 14-inch MacBook Pro below its camera notch, in pixels (1512 × 949 points).
+pub const VIDEO_WINDOW: (usize, usize) = (3024, 1898);
+
+/// `--save-screens`: the frame with its video layer as the window would show it in a
+/// `VIDEO_WINDOW` screen (MetalFX and all), as a 24-bit BMP at `path`, and MetalFX's input
+/// picture beside it (`video_N.bmp` for `window_N.bmp`). Drawn on the calling
+/// thread with a GPU side of its own.
+pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, video: &VideoPicture) {
+    thread_local! {
+        static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no video window pictures: {e}")).ok();
+    }
+    GPU.with(|gpu| {
+        let Some(gpu) = gpu else { return };
+        gpu.upload_sized(frame, width);
+        let (w, h) = VIDEO_WINDOW;
+        let result = gpu.render_video_offscreen(w, h, width, video).and_then(|bgra| save_bmp_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
+        if let Err(e) = result {
+            eprintln!("gorky17: warning: can't save {}: {e}", path.display());
+        }
+        // MetalFX's input next to it (video_N.bmp): the full-precision picture.
+        let input = path.with_file_name(path.file_name().map_or("video.bmp".into(), |n| n.to_string_lossy().replacen("window_", "video_", 1)));
+        let bytes: Vec<u8> = video.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        if let Err(e) = save_bmp_bgra(&input, &bytes, video.full_width, video.full_height) {
+            eprintln!("gorky17: warning: can't save {}: {e}", input.display());
+        }
+    });
+}
+
+/// Saves a `width` × `height` BGRA 8 picture (4 bytes per pixel: B, G, R, A) as a 24-bit BMP.
+pub fn save_bmp_bgra(path: &std::path::Path, bgra: &[u8], width: usize, height: usize) -> std::io::Result<()> {
+    let row = (width * 3 + 3) & !3;
+    let size = 54 + row * height;
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&[0; 24]);
+    for y in (0..height).rev() {
+        let start = out.len();
+        for x in 0..width {
+            let i = (y * width + x) * 4;
+            out.extend_from_slice(&bgra[i..i + 3]);
+        }
+        out.resize(start + row, 0);
+    }
+    std::fs::write(path, out)
 }
 
 /// Saves a `width`×480 RGB 565 picture as a 24-bit BMP file (`--save-screens`, for looking at
@@ -419,7 +897,38 @@ pub struct Gpu {
     /// The panel layer (`fragment_layer`) and its 640 × 480 BGRA texture.
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     layer_texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    /// The video layer (`VideoPicture`): the picture itself (`fragment_video`) and the frame
+    /// around it (`fragment_video_frame`).
+    video: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    video_frame: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    upscale: std::cell::RefCell<VideoUpscale>,
 }
+
+/// MetalFX for the video layer: the scaler for the picture's and the rectangle's sizes, and its
+/// output texture (reused: the window's queue runs its command buffers in order). `failed`:
+/// MetalFX can't (said once); the picture is then drawn bilinear.
+#[derive(Default)]
+struct VideoUpscale {
+    scaler: Option<crate::direct3d::Upscaler>,
+    output: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    failed: bool,
+}
+
+/// Where a video picture `width` × `height`, shown line-doubled (16:9 for the cinematics),
+/// goes in a target of `target_width` × `target_height` pixels: the largest rectangle of that
+/// shape that fits, centred, in whole pixels (x, y, w, h).
+pub fn fit_video(width: usize, height: usize, target_width: u32, target_height: u32) -> (u32, u32, u32, u32) {
+    let (vw, vh) = (width.max(1) as f64, 2.0 * height.max(1) as f64);
+    let scale = (target_width as f64 / vw).min(target_height as f64 / vh);
+    let w = ((vw * scale).round() as u32).clamp(1, target_width.max(1));
+    let h = ((vh * scale).round() as u32).clamp(1, target_height.max(1));
+    ((target_width - w) / 2, (target_height - h) / 2, w, h)
+}
+
+/// Frame rows below a video picture that the window keeps on screen, lifting them over the
+/// video's bottom if the screen has no room for them (the opening's caption: rows 420-440,
+/// the 20 under the video; VideoBands.py).
+const VIDEO_ROWS_BELOW: f32 = 20.0;
 
 impl Gpu {
     pub fn new() -> Result<Gpu, String> {
@@ -448,9 +957,19 @@ impl Gpu {
         let layer = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_video")).ok_or("no fragment_video")?;
+        descriptor.setFragmentFunction(Some(&fragment));
+        let video = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_video_frame")).ok_or("no fragment_video_frame")?;
+        descriptor.setFragmentFunction(Some(&fragment));
+        let video_frame = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_texture = Self::texture(&device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?;
-        Ok(Gpu { device, queue, pipeline, smooth, texture, layer, layer_texture })
+        Ok(Gpu { device, queue, pipeline, smooth, texture, layer, layer_texture, video, video_frame, upscale: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -510,7 +1029,12 @@ impl Gpu {
     /// has signalled `ready` with n.
     /// `columns`: the frame's width in game pixels, of the texture's. `layer`: the panel layer
     /// (`upload_layer`, that wide) goes over it.
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    /// `video`: a video picture the frame shows line-doubled, drawn as the video layer instead
+    /// (`draw_video`; not with `--original-video-lines`).
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, video: Option<&VideoPicture>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        if let (Some(video), None) = (video.filter(|_| !ORIGINAL_VIDEO_LINES.load(Ordering::Relaxed)), finished) {
+            return self.draw_video(target, columns, video);
+        }
         let (x, y, w, h) = fit_picture(columns.width as u32, target.width() as u32, target.height() as u32);
         // The whole number each game pixel is blown up by before the edges are smoothed, and the
         // share of the texture's width the frame uses (the shaders' `Params`).
@@ -556,6 +1080,104 @@ impl Gpu {
         Some(commands)
     }
 
+    /// The video layer (`VideoPicture`): the picture, as large as fits at its shape (`fit_video`),
+    /// upscaled by MetalFX to that rectangle (bilinear if MetalFX can't), and the frame (already
+    /// in the texture) around it at the same scale (`fragment_video_frame`).
+    fn draw_video(&self, target: &ProtocolObject<dyn MTLTexture>, columns: Columns, video: &VideoPicture) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        let (tw, th) = (target.width() as u32, target.height() as u32);
+        let (x, y, w, h) = fit_video(video.width, video.height, tw, th);
+        let commands = self.queue.commandBuffer()?;
+        // The picture (BGRA 8, MetalFX's input format) in a new texture each time (the GPU may
+        // still be reading the last one), opaque.
+        let bgra: Vec<u32> = video.pixels.iter().map(|&p| p | 0xff00_0000).collect();
+        let mut upscale = self.upscale.borrow_mut();
+        let size = (w, h);
+        let input_size = (video.full_width as u32, video.full_height as u32);
+        if video_filter() == VideoFilter::Bilinear {
+            upscale.scaler = None;
+            upscale.output = None;
+        } else if !upscale.failed && upscale.scaler.as_ref().is_none_or(|u| u.size != size || u.input != input_size) {
+            upscale.output = None;
+            match crate::direct3d::Upscaler::new(&self.device, input_size, size) {
+                Ok(u) => upscale.scaler = Some(u),
+                Err(e) => {
+                    eprintln!("gorky17: warning: {e}; videos drawn bilinear");
+                    upscale.failed = true;
+                    upscale.scaler = None;
+                }
+            }
+        }
+        let input_usage = upscale.scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |u| u.input_usage | MTLTextureUsage::ShaderRead);
+        let input = new_texture(&self.device, MTLPixelFormat::BGRA8Unorm, video.full_width, video.full_height, input_usage, MTLStorageMode::Shared)?;
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: video.full_width, height: video.full_height, depth: 1 } };
+        // SAFETY: the texture is full_width x full_height BGRA 8 (the value's byte order), `bgra` that many values.
+        unsafe {
+            input.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(bgra.as_ptr() as *mut _).unwrap(), video.full_width * 4);
+        }
+        let mut shown = input.clone();
+        let upscale = &mut *upscale;
+        if let Some(u) = upscale.scaler.as_ref() {
+            if upscale.output.is_none() {
+                upscale.output = new_texture(&self.device, MTLPixelFormat::BGRA8Unorm, w as usize, h as usize, u.output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private);
+            }
+            if let Some(output) = upscale.output.as_ref() {
+                u.encode_into(&commands, &input, output);
+                shown = output.clone();
+            }
+        }
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: index 0 always exists; the target is a live texture.
+        unsafe {
+            let color = pass.colorAttachments().objectAtIndexedSubscript(0);
+            color.setTexture(Some(target));
+            color.setLoadAction(MTLLoadAction::Clear);
+            color.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+            color.setStoreAction(MTLStoreAction::Store);
+        }
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
+        encoder.setRenderPipelineState(&self.video);
+        encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
+        // The grain (`fragment_video`): in cells of half a video pixel, a pattern per picture
+        // (seeded from a few of its pixels, so redrawing the same picture keeps its grain).
+        let scale = w as f32 / video.width as f32;
+        let seed = video.pixels.iter().step_by(997).fold(0u32, |a, &v| a.wrapping_mul(31).wrapping_add(v)) & 0xffff;
+        let grain: [f32; 4] = [VIDEO_GRAIN.load(Ordering::Relaxed) as f32, seed as f32, (scale / 2.0).max(1.0), 0.0];
+        // SAFETY: texture index 0 is the shader's `picture`, buffer 0 its `VideoParams` (16
+        // bytes); 3 vertices make the triangle.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&shown), 0);
+            encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&grain).cast(), 16, 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        // The frame around it, over the whole target.
+        let bottom = (y + h) as f32;
+        let lift = (bottom + VIDEO_ROWS_BELOW * scale - th as f32).max(0.0);
+        let params: [f32; 12] = [
+            x as f32,
+            y as f32,
+            scale,
+            video.left as f32,
+            video.top as f32,
+            video.width as f32,
+            2.0 * video.height as f32,
+            columns.width as f32 / columns.of as f32,
+            lift,
+            bottom,
+            scale.floor().max(1.0),
+            0.0,
+        ];
+        encoder.setRenderPipelineState(&self.video_frame);
+        encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: tw as f64, height: th as f64, znear: 0.0, zfar: 1.0 });
+        // SAFETY: as above, with the frame's texture and the shader's `VideoFrameParams` (48 bytes).
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&self.texture), 0);
+            encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 48, 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
+        Some(commands)
+    }
+
     /// Draws the texture into an off-screen 640×480 BGRA picture and reads it back: what the
     /// window would show, 4 bytes (B, G, R, A) per pixel. For tests.
     #[cfg(test)]
@@ -569,9 +1191,19 @@ impl Gpu {
         self.render_offscreen_with(width, height, WIDTH, None)
     }
 
+    /// The frame (already uploaded, `frame_width` wide) with a video layer, drawn into a
+    /// `width` × `height` picture and read back (BGRA): `save_video_window`, tests.
+    pub fn render_video_offscreen(&self, width: usize, height: usize, frame_width: usize, video: &VideoPicture) -> Result<Vec<u8>, String> {
+        self.render_offscreen_full(width, height, frame_width, None, Some(video))
+    }
+
     /// The same for a frame `frame_width` wide, with the panel layer or not.
     #[cfg(test)]
     pub fn render_offscreen_with(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>) -> Result<Vec<u8>, String> {
+        self.render_offscreen_full(width, height, frame_width, layer, None)
+    }
+
+    fn render_offscreen_full(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
             let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
@@ -580,7 +1212,7 @@ impl Gpu {
             self.device.newTextureWithDescriptor(&t).ok_or("no texture")?
         };
         let columns = Columns { width: frame_width, of: crate::widescreen::WIDEST as usize };
-        let commands = self.draw(&target, None, columns, layer).ok_or("cannot record the drawing")?;
+        let commands = self.draw(&target, None, columns, layer, video).ok_or("cannot record the drawing")?;
         commands.commit();
         let mut pixels = vec![0u8; width * height * 4];
         let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height, depth: 1 } };
@@ -595,6 +1227,17 @@ impl Gpu {
             );
         }
         Ok(pixels)
+    }
+}
+
+/// A `width` × `height` texture, or None.
+fn new_texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, width: usize, height: usize, usage: MTLTextureUsage, storage: MTLStorageMode) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+    // SAFETY: plain descriptor setters.
+    unsafe {
+        let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, width, height, false);
+        t.setUsage(usage);
+        t.setStorageMode(storage);
+        device.newTextureWithDescriptor(&t)
     }
 }
 
@@ -668,12 +1311,12 @@ impl Display {
     pub fn present(&self) -> bool {
         PENDING.store(false, Ordering::Release);
         let Some(frame) = FRAME.lock().unwrap().take() else { return false };
-        let (finished, columns, layer) = match frame {
-            Frame::Picture(picture, width, layer) => {
+        let (finished, columns, layer, video) = match frame {
+            Frame::Picture(picture, width, layer, video) => {
                 self.gpu.upload_sized(&picture, width);
-                (None, Columns { width, of: crate::widescreen::WIDEST as usize }, layer)
+                (None, Columns { width, of: crate::widescreen::WIDEST as usize }, layer, video)
             }
-            Frame::Texture(t, n, columns, layer) => (Some((t.0, n)), columns, layer),
+            Frame::Texture(t, n, columns, layer) => (Some((t.0, n)), columns, layer, None),
         };
         let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
             self.gpu.upload_layer(&l.pixels, l.width);
@@ -693,7 +1336,7 @@ impl Display {
         let commands = unsafe { self.layer.nextDrawable() }.and_then(|drawable| {
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
-            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer)?;
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, video.as_ref())?;
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
             Some(commands)
         });
@@ -792,6 +1435,150 @@ mod tests {
         // Without the layer the frame alone.
         let p = gpu.render_offscreen_with(w, h, 854, None).expect("render");
         assert_eq!((p[1439 * w * 4 + 2], p[1439 * w * 4 + 1]), (0, 255));
+    }
+
+    /// The cinematics (640 × 180, line-doubled: 16:9) fill the width of a 16:10 screen and of
+    /// a 4:3 window, with bars above and below; a narrow tall window keeps the shape.
+    #[test]
+    fn video_fits_at_sixteen_to_nine() {
+        assert_eq!(fit_video(640, 180, 3024, 1898), (0, 98, 3024, 1701)); // below a camera notch
+        assert_eq!(fit_video(640, 180, 2880, 1800), (0, 90, 2880, 1620)); // 16:10
+        assert_eq!(fit_video(640, 180, 1280, 960), (0, 120, 1280, 720)); // a 4:3 window: as the game
+        assert_eq!(fit_video(640, 180, 1920, 1080), (0, 0, 1920, 1080)); // 16:9: no bars
+        assert_eq!(fit_video(640, 180, 3000, 1000), (611, 0, 1778, 1000)); // wider: bars beside
+    }
+
+    /// A grey picture with noise (a fixed pseudo-random sequence, ±`amp` levels) and, from
+    /// column `edge` on, `step` levels brighter: for the video denoise tests.
+    fn noisy_picture(width: usize, height: usize, seed: u32, amp: i32, edge: usize, step: i32) -> Vec<u32> {
+        let mut r = seed.wrapping_mul(2654435761).wrapping_add(1);
+        (0..width * height)
+            .map(|i| {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                let v = (60 + if i % width >= edge { step } else { 0 } + (r % (2 * amp as u32 + 1)) as i32 - amp) as u32;
+                0xff00_0000 | v << 16 | v << 8 | v
+            })
+            .collect()
+    }
+
+    /// Mean and standard deviation of the green channel over columns `x0..x1`.
+    fn columns_stats(p: &[u32], width: usize, x0: usize, x1: usize) -> (f32, f32) {
+        let v: Vec<f32> = p.iter().enumerate().filter(|(i, _)| (x0..x1).contains(&(i % width))).map(|(_, &c)| ((c >> 8) & 0xff) as f32).collect();
+        let m = v.iter().sum::<f32>() / v.len() as f32;
+        (m, (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt())
+    }
+
+    /// Non-local means removes most of the noise from flat areas and keeps an edge sharp: the
+    /// columns next to it stay at their own levels.
+    #[test]
+    fn nlmeans_removes_noise_and_keeps_edges() {
+        let (w, h) = (64, 32);
+        let mut p = noisy_picture(w, h, 1, 6, 32, 40);
+        let before = columns_stats(&p, w, 4, 28).1;
+        let noise = noise_level(&p, w, h);
+        nlmeans(&mut p, w, h, noise, 0.7);
+        let (left, after) = columns_stats(&p, w, 4, 28);
+        assert!(after < 0.5 * before, "noise {before} -> {after}");
+        let (near_left, _) = columns_stats(&p, w, 31, 32);
+        let (near_right, _) = columns_stats(&p, w, 32, 33);
+        assert!((near_left - left).abs() < 3.0 && near_right - near_left > 34.0, "edge {near_left} | {near_right}");
+    }
+
+    /// The look-ahead denoise averages noise that changes from picture to picture where nothing
+    /// moved, and leaves a pixel alone where its neighbours show something else there (no ghost of
+    /// an edge that moved).
+    #[test]
+    fn lookahead_averages_still_pixels_and_not_moving_ones() {
+        let (w, h) = (64, 32);
+        let pictures: Vec<Vec<u32>> = (0..7).map(|k| noisy_picture(w, h, k + 10, 4, if k == 3 { 32 } else { 40 }, 50)).collect();
+        let refs: Vec<&[u32]> = pictures.iter().map(|p| p.as_slice()).collect();
+        let mut out = vec![0; w * h];
+        denoise_window(&refs, 3, &mut out, w, h);
+        let before = columns_stats(&pictures[3], w, 4, 28).1;
+        let after = columns_stats(&out, w, 4, 28).1;
+        assert!(after < 0.6 * before, "noise {before} -> {after}");
+        // Columns 32..40 are bright only in the centre picture: they stay bright.
+        let (bright, _) = columns_stats(&out, w, 33, 39);
+        assert!(bright > 105.0, "the moved edge was averaged away: {bright}");
+    }
+
+    /// A frame with a video's rows on every other line where `play_video` puts them is found
+    /// (centred, gaps black); one with a gap row drawn, or the rows elsewhere, is not.
+    #[test]
+    fn line_doubled_video_is_found() {
+        let (vw, vh) = (640usize, 180usize);
+        let video: Vec<u16> = (0..vw * vh).map(|i| (i % 997) as u16 + 1).collect();
+        let full: Vec<u32> = (0..vw * 2 * vh).map(|i| i as u32).collect();
+        let draw = |width: usize, left: usize, top: usize| {
+            let mut frame = vec![0u16; width * HEIGHT];
+            for r in 0..vh {
+                frame[(top + 2 * r) * width + left..][..vw].copy_from_slice(&video[r * vw..][..vw]);
+            }
+            frame
+        };
+        let found = find_line_doubled(&draw(640, 0, 60), 640, &video, (&full, vw, 2 * vh), vw, vh).expect("found");
+        assert_eq!((found.left, found.top, found.width, found.height, found.full_width, found.full_height), (0, 60, 640, 180, 640, 360));
+        assert_eq!(found.pixels, full, "the full-precision picture goes with it");
+        let wide = find_line_doubled(&draw(854, 107, 60), 854, &video, (&full, vw, 2 * vh), vw, vh).expect("centred in a wide frame");
+        assert_eq!(wide.left, 107);
+        let mut gap = draw(640, 0, 60);
+        gap[61 * 640 + 5] = 0xffff;
+        assert!(find_line_doubled(&gap, 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "a gap row drawn: not line-doubled");
+        assert!(find_line_doubled(&draw(640, 0, 62), 640, &video, (&full, vw, 2 * vh), vw, vh).is_none(), "elsewhere: not the game's place");
+    }
+
+    /// The video layer drawn (bilinear, so exact colours): the picture fills the rectangle, the
+    /// frame's caption row under the video shows in the bottom bar of a 16:10 screen, and is
+    /// lifted over the video's bottom on a 16:9 screen, its black left out; no line gaps.
+    #[test]
+    fn video_layer_shows_the_picture_and_the_caption() {
+        let filter = video_filter();
+        set_video_filter("bilinear");
+        // Exact colours: no film grain (`--video-grain`, on by default) in this test.
+        let grain = VIDEO_GRAIN.swap(0, Ordering::Relaxed);
+        let gpu = Gpu::new().expect("Metal");
+        let (vw, vh) = (640usize, 180usize);
+        let mut frame = vec![0u16; WIDTH * HEIGHT];
+        for r in 0..vh {
+            frame[(60 + 2 * r) * WIDTH..][..vw].fill(0x07e0); // what the game drew: green rows
+        }
+        frame[425 * WIDTH..][..40].fill(0xf800); // the caption: red, under the video
+        gpu.upload(&frame);
+        let video = VideoPicture { pixels: vec![0xff00_00ff; vw * 2 * vh], full_width: vw, full_height: 2 * vh, width: vw, height: vh, left: 0, top: 60 };
+        let rgb = |p: &[u8], w: usize, x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            (p[i + 2], p[i + 1], p[i])
+        };
+        // 16:10, 1280 x 800: the video 1280 x 720 at y 40 (2 screen pixels per game pixel),
+        // blue (the layer's picture) on every row; the caption at frame row 425 = 40 + 365 x 2.
+        let p = gpu.render_video_offscreen(1280, 800, WIDTH, &video).expect("render");
+        assert_eq!(rgb(&p, 1280, 600, 39), (0, 0, 0), "bar above");
+        for y in [40, 41, 400, 759] {
+            assert_eq!(rgb(&p, 1280, 600, y), (0, 0, 255), "the picture on row {y}, no gaps");
+        }
+        assert_eq!(rgb(&p, 1280, 20, 771), (255, 0, 0), "the caption in the bottom bar");
+        assert_eq!(rgb(&p, 1280, 200, 771), (0, 0, 0), "and black beside it");
+        // 16:9, 1280 x 720: no bars; the 20 rows under the video lifted over its bottom 40
+        // pixels: the caption (5 rows into them) at y 680 + 10, the video around it.
+        let p = gpu.render_video_offscreen(1280, 720, WIDTH, &video).expect("render");
+        assert_eq!(rgb(&p, 1280, 20, 691), (255, 0, 0), "the caption over the video");
+        assert_eq!(rgb(&p, 1280, 200, 691), (0, 0, 255), "the video where the band is black");
+        assert_eq!(rgb(&p, 1280, 20, 670), (0, 0, 255));
+        // With grain (`fragment_video`): a dark grey picture varies a little around its level.
+        VIDEO_GRAIN.store(3, Ordering::Relaxed);
+        let dark = VideoPicture { pixels: vec![0xff30_3030; vw * 2 * vh], ..video };
+        let p = gpu.render_video_offscreen(1280, 720, WIDTH, &dark).expect("render");
+        let row: Vec<i32> = (0..1280).map(|x| rgb(&p, 1280, x, 300).1 as i32).collect();
+        assert!(row.iter().all(|&v| (v - 0x30).abs() <= 7), "grain within 3 levels x 2");
+        assert!(row.iter().filter(|&&v| v != 0x30).count() > 300, "grain on most pixels");
+        VIDEO_GRAIN.store(grain, Ordering::Relaxed);
+        set_video_filter(match filter {
+            VideoFilter::MetalFx => "metalfx",
+            VideoFilter::MetalFxDirect => "metalfx-direct",
+            VideoFilter::Bilinear => "bilinear",
+        });
     }
 
     #[test]

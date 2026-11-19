@@ -90,13 +90,30 @@ pub struct Video {
     packet: *mut sys::AVPacket,
     frame: *mut sys::AVFrame,
     scaler: *mut sys::SwsContext,
+    /// The converter to BGRA 8 at full precision (no dithering, chroma interpolated), the
+    /// video's own size: `source`.
+    full_scaler: *mut sys::SwsContext,
+    /// `source` (denoised, `display::denoise`) to `full`'s height, bicubic; null if the same.
+    doubler: *mut sys::SwsContext,
+    /// The picture at full precision, the video's size, before the doubling.
+    source: Vec<u32>,
+    /// The picture shown last at full precision (`full_width` × `full_height`, 0xAARRGGBB) for the
+    /// window's video layer (display.rs), not the game's dithered RGB 565 copy.
+    pub full: Vec<u32>,
+    /// `full`'s size (`display::video_full_size`: twice the height, the rows a line-doubled
+    /// picture fills, and any `--video-prescale`; made by FFmpeg's bicubic scaler before MetalFX).
+    pub full_width: u32,
+    pub full_height: u32,
     stream: i32,
     /// Seconds per timestamp unit of the stream.
     time_base: f64,
     /// The first frame's timestamp: the video's time 0 (ASF files start after a preroll).
     first_pts: Option<i64>,
-    /// `frame` holds a decoded picture not yet shown (its time hadn't come).
-    pending: bool,
+    /// Decoded pictures, oldest first: up to `display::video_lookahead()` already shown (the
+    /// look-ahead denoise's past), then those not yet shown, as many as the look-ahead needs
+    /// (its future) and at least the next one. `next`: the first not yet shown.
+    ahead: std::collections::VecDeque<Ahead>,
+    next: usize,
     ended: bool,
     pub width: u32,
     pub height: u32,
@@ -114,10 +131,17 @@ impl Video {
             packet: std::ptr::null_mut(),
             frame: std::ptr::null_mut(),
             scaler: std::ptr::null_mut(),
+            full_scaler: std::ptr::null_mut(),
+            doubler: std::ptr::null_mut(),
+            source: Vec::new(),
+            full: Vec::new(),
+            full_width: 0,
+            full_height: 0,
             stream: -1,
             time_base: 0.0,
             first_pts: None,
-            pending: false,
+            ahead: std::collections::VecDeque::new(),
+            next: 0,
             ended: false,
             width: 0,
             height: 0,
@@ -174,6 +198,41 @@ impl Video {
             if v.scaler.is_null() {
                 return Err("no converter to RGB 565".into());
             }
+            (v.full_width, v.full_height) = crate::display::video_full_size(v.width, v.height);
+            v.full_scaler = sys::sws_getContext(
+                v.width as i32,
+                v.height as i32,
+                (*v.codec).pix_fmt,
+                v.width as i32,
+                v.height as i32,
+                sys::AVPixelFormat::AV_PIX_FMT_BGRA,
+                (sys::SwsFlags::SWS_BICUBIC.0 | sys::SwsFlags::SWS_FULL_CHR_H_INT.0 | sys::SwsFlags::SWS_ACCURATE_RND.0) as i32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            if v.full_scaler.is_null() {
+                return Err("no converter to BGRA".into());
+            }
+            if (v.full_width, v.full_height) != (v.width, v.height) {
+                v.doubler = sys::sws_getContext(
+                    v.width as i32,
+                    v.height as i32,
+                    sys::AVPixelFormat::AV_PIX_FMT_BGRA,
+                    v.full_width as i32,
+                    v.full_height as i32,
+                    sys::AVPixelFormat::AV_PIX_FMT_BGRA,
+                    (sys::SwsFlags::SWS_BICUBIC.0 | sys::SwsFlags::SWS_ACCURATE_RND.0) as i32,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                );
+                if v.doubler.is_null() {
+                    return Err("no BGRA scaler".into());
+                }
+            }
+            v.source = vec![0; v.width as usize * v.height as usize];
+            v.full = vec![0; v.full_width as usize * v.full_height as usize];
         }
         Ok(v)
     }
@@ -181,7 +240,56 @@ impl Video {
     /// Whether the last picture has been shown.
     #[cfg(test)]
     pub fn ended(&self) -> bool {
-        self.ended && !self.pending
+        self.ended && self.next >= self.ahead.len()
+    }
+
+    /// Decodes pictures into `ahead` until it holds `count` (or the file ends), each kept as the
+    /// decoder's frame (for the game's copy) and at full precision (`full_scaler`, for the
+    /// window's video layer).
+    fn fill(&mut self, count: usize) {
+        while self.ahead.len() < count && !self.ended {
+            if !self.decode_next() {
+                self.ended = true;
+                break;
+            }
+            // SAFETY: `frame` holds a decoded picture; the converter was made for its size and
+            // format, `rgb` is that big; the new frame takes over its buffers.
+            unsafe {
+                let pts = (*self.frame).best_effort_timestamp;
+                self.first_pts.get_or_insert(pts);
+                let mut rgb = vec![0u32; self.width as usize * self.height as usize];
+                let dst = [rgb.as_mut_ptr() as *mut u8, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
+                let pitch = [self.width as i32 * 4, 0, 0, 0];
+                sys::sws_scale(
+                    self.full_scaler,
+                    (*self.frame).data.as_ptr() as *const *const u8,
+                    (*self.frame).linesize.as_ptr(),
+                    0,
+                    self.height as i32,
+                    dst.as_ptr(),
+                    pitch.as_ptr(),
+                );
+                let frame = sys::av_frame_alloc();
+                if frame.is_null() {
+                    sys::av_frame_unref(self.frame);
+                    self.ended = true;
+                    break;
+                }
+                sys::av_frame_move_ref(frame, self.frame);
+                self.ahead.push_back(Ahead { pts, frame, rgb });
+            }
+        }
+    }
+
+    /// Drops the pictures before `k - radius` (shown, and out of the look-ahead's reach).
+    fn trim(&mut self, k: usize, radius: usize) {
+        for _ in 0..k.saturating_sub(radius) {
+            if let Some(mut e) = self.ahead.pop_front() {
+                // SAFETY: the frame was made by `fill` and is freed once.
+                unsafe { sys::av_frame_free(&mut e.frame) };
+                self.next -= 1;
+            }
+        }
     }
 
     /// Decodes the next picture into `frame`; false at the end of the file.
@@ -219,6 +327,77 @@ impl Video {
         }
     }
 
+    /// The next picture's time in seconds and its luma plane (width × height bytes, the
+    /// decoder's own Y values, before any conversion), or None at the end (`--dump-video`, a
+    /// study of how the videos were made). Not for use together with `show`.
+    pub fn next_luma(&mut self) -> Option<(f64, Vec<u8>)> {
+        if !self.decode_next() {
+            return None;
+        }
+        // SAFETY: `frame` holds a decoded picture; these MPEG-4 decoders give planar YUV with
+        // the Y plane first, `linesize[0]` bytes per row, at least `width` used.
+        unsafe {
+            let f = &*self.frame;
+            let pts = f.best_effort_timestamp;
+            let first = *self.first_pts.get_or_insert(pts);
+            let (w, h, stride) = (self.width as usize, self.height as usize, f.linesize[0] as usize);
+            let mut y = vec![0u8; w * h];
+            for row in 0..h {
+                let src = std::slice::from_raw_parts(f.data[0].add(row * stride), w);
+                y[row * w..(row + 1) * w].copy_from_slice(src);
+            }
+            sys::av_frame_unref(self.frame);
+            Some(((pts - first) as f64 * self.time_base, y))
+        }
+    }
+
+    /// Makes `full` for the window's video layer from picture `k` of `ahead`: the look-ahead
+    /// denoise (`display::denoise_window`, over the pictures around it, past and future), the
+    /// spatial one (`display::nlmeans`, its strength from the picture's noise as decoded), then
+    /// doubled in height if asked. The result before the doubling stays in `source`.
+    fn process(&mut self, k: usize, radius: usize) {
+        let (w, h) = (self.width as usize, self.height as usize);
+        if radius > 0 {
+            let from = k.saturating_sub(radius);
+            let to = (k + radius + 1).min(self.ahead.len());
+            let pictures: Vec<&[u32]> = self.ahead.range(from..to).map(|e| e.rgb.as_slice()).collect();
+            crate::display::denoise_window(&pictures, k - from, &mut self.source, w, h);
+        } else {
+            self.source.copy_from_slice(&self.ahead[k].rgb);
+        }
+        let strength = crate::display::video_nlmeans();
+        if strength > 0.0 {
+            let noise = crate::display::noise_level(&self.ahead[k].rgb, w, h);
+            crate::display::nlmeans(&mut self.source, w, h, noise, strength);
+        }
+        if self.doubler.is_null() {
+            self.full.copy_from_slice(&self.source);
+        } else {
+            // SAFETY: the scaler was made for these sizes and formats; the buffers are that big.
+            unsafe {
+                let pitch = [self.width as i32 * 4, 0, 0, 0];
+                let src = [self.source.as_ptr() as *const u8, std::ptr::null(), std::ptr::null(), std::ptr::null()];
+                let dst = [self.full.as_mut_ptr() as *mut u8, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
+                let full_pitch = [self.full_width as i32 * 4, 0, 0, 0];
+                sys::sws_scale(self.doubler, src.as_ptr(), pitch.as_ptr(), 0, self.height as i32, dst.as_ptr(), full_pitch.as_ptr());
+            }
+        }
+    }
+
+    /// The next picture's time and its full-precision picture after all of the video layer's
+    /// processing (`process`, before the doubling: width × height, 0xAARRGGBB), or None at
+    /// the end (`--dump-video --processed`, the denoise study). Not for use together with `show`.
+    pub fn next_processed(&mut self) -> Option<(f64, Vec<u32>)> {
+        let radius = crate::display::video_lookahead();
+        self.fill(self.next + 1 + radius);
+        let k = self.next;
+        let pts = self.ahead.get(k)?.pts;
+        self.next += 1;
+        self.process(k, radius);
+        self.trim(k, radius);
+        Some(((pts - self.first_pts.unwrap_or(pts)) as f64 * self.time_base, self.source.clone()))
+    }
+
     /// Shows the video at `time` seconds: decodes every picture up to that time and converts the
     /// latest into `pixels` (RGB 565, `pitch` bytes per row, at least width × height). False if
     /// no new picture was due.
@@ -226,41 +405,47 @@ impl Video {
     /// # Safety
     /// `pixels` must point to `pitch * height` writable bytes.
     pub unsafe fn show(&mut self, time: f64, pixels: *mut u8, pitch: usize) -> bool {
-        let mut shown = false;
+        let radius = crate::display::video_lookahead();
+        // The newest picture whose time has come (the ones before it are skipped).
+        let mut due = None;
         loop {
-            if !self.pending {
-                if self.ended || !self.decode_next() {
-                    self.ended = true;
-                    return shown;
-                }
-                self.pending = true;
+            self.fill(self.next + 1 + radius);
+            let Some(e) = self.ahead.get(self.next) else { break };
+            if (e.pts - self.first_pts.unwrap_or(e.pts)) as f64 * self.time_base > time {
+                break; // not yet: keep it for later
             }
-            // SAFETY: `frame` holds a decoded picture.
-            let pts = unsafe { (*self.frame).best_effort_timestamp };
-            let first = *self.first_pts.get_or_insert(pts);
-            if (pts - first) as f64 * self.time_base > time {
-                return shown; // not yet: keep it for later
-            }
-            // SAFETY: the converter was made for this size and format; the caller vouches for
-            // `pixels`.
-            unsafe {
-                let dst = [pixels, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
-                let dst_pitch = [pitch as i32, 0, 0, 0];
-                sys::sws_scale(
-                    self.scaler,
-                    (*self.frame).data.as_ptr() as *const *const u8,
-                    (*self.frame).linesize.as_ptr(),
-                    0,
-                    self.height as i32,
-                    dst.as_ptr(),
-                    dst_pitch.as_ptr(),
-                );
-                sys::av_frame_unref(self.frame);
-            }
-            self.pending = false;
-            shown = true;
+            due = Some(self.next);
+            self.next += 1;
         }
+        let Some(k) = due else { return false };
+        // SAFETY: the converter was made for this size and format; the frame holds a decoded
+        // picture; the caller vouches for `pixels`.
+        unsafe {
+            let frame = self.ahead[k].frame;
+            let dst = [pixels, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
+            let dst_pitch = [pitch as i32, 0, 0, 0];
+            sys::sws_scale(
+                self.scaler,
+                (*frame).data.as_ptr() as *const *const u8,
+                (*frame).linesize.as_ptr(),
+                0,
+                self.height as i32,
+                dst.as_ptr(),
+                dst_pitch.as_ptr(),
+            );
+        }
+        self.process(k, radius);
+        self.trim(k, radius);
+        true
     }
+}
+
+/// A decoded picture waiting in `Video::ahead`: its timestamp, the decoder's frame (freed when
+/// it leaves the queue) and the picture at full precision (BGRA 8, the video's size).
+struct Ahead {
+    pts: i64,
+    frame: *mut sys::AVFrame,
+    rgb: Vec<u32>,
 }
 
 impl Drop for Video {
@@ -269,6 +454,15 @@ impl Drop for Video {
         unsafe {
             if !self.scaler.is_null() {
                 sys::sws_freeContext(self.scaler);
+            }
+            if !self.full_scaler.is_null() {
+                sys::sws_freeContext(self.full_scaler);
+            }
+            if !self.doubler.is_null() {
+                sys::sws_freeContext(self.doubler);
+            }
+            for e in self.ahead.iter_mut() {
+                sys::av_frame_free(&mut e.frame);
             }
             sys::av_frame_free(&mut self.frame);
             sys::av_packet_free(&mut self.packet);

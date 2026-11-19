@@ -1586,6 +1586,9 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn av_frame_unref(frame: *mut AVFrame);
 }
+unsafe extern "C" {
+    pub fn av_frame_move_ref(dst: *mut AVFrame, src: *mut AVFrame);
+}
 #[repr(C)]
 #[repr(align(8))]
 #[derive(Debug, Default, Copy, Clone)]

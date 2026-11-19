@@ -346,6 +346,48 @@ fn main() {
     if std::env::args().any(|a| a == "--original-level-up") {
         widescreen::ORIGINAL_LEVEL_UP.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    if let Some(name) = std::env::args().skip_while(|a| a != "--video-filter").nth(1) {
+        if !display::set_video_filter(&name) {
+            eprintln!("gorky17: --video-filter: metalfx, metalfx-direct or bilinear, not {name:?}");
+            std::process::exit(2);
+        }
+    }
+    if let Some(k) = number_after("--video-prescale") {
+        display::VIDEO_PRESCALE.store(k.clamp(1, 4), std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(f) = std::env::args().skip_while(|a| a != "--video-nlmeans").nth(1) {
+        let Some(f) = f.parse::<f32>().ok().filter(|f| *f >= 0.0) else {
+            eprintln!("gorky17: --video-nlmeans: a strength (0 = off), not {f:?}");
+            std::process::exit(2);
+        };
+        display::VIDEO_NLMEANS.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(r) = number_after("--video-lookahead") {
+        display::VIDEO_LOOKAHEAD.store(r.min(6), std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(g) = number_after("--video-grain") {
+        display::VIDEO_GRAIN.store(g.min(32), std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-video-lines") {
+        display::ORIGINAL_VIDEO_LINES.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    // A study that needs no game: --dump-video FILE OUT [--processed] (studies.rs), after the
+    // video layer's options above.
+    if let Some(i) = std::env::args().position(|a| a == "--dump-video") {
+        let a: Vec<String> = std::env::args().skip(i + 1).take(2).collect();
+        let [file, out] = a.as_slice() else {
+            eprintln!("gorky17: --dump-video FILE OUT");
+            std::process::exit(2);
+        };
+        match studies::dump_video(file, out, std::env::args().any(|a| a == "--processed")) {
+            Ok(text) => eprintln!("gorky17: dump-video: {file}: {text}"),
+            Err(e) => {
+                eprintln!("gorky17: dump-video: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if std::env::args().any(|a| a == "--original-turn-text") {
         widescreen::ORIGINAL_TURN_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -379,7 +421,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()

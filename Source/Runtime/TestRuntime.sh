@@ -94,7 +94,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "83 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "89 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -303,6 +303,9 @@ group_newgame() {
     # IDirectDrawSurface interface: the only user of those methods.
     expect "video: its surface and methods"    "$(grep -E '^  surface 0x[0-9a-f]+: ' $R | sed -E 's/^  surface 0x[0-9a-f]+: //; s/, pixels at 0x[0-9a-f]+//' | tail -1),$(grep -oE '^call DDRAW\.DLL!IDirectDrawSurface::[A-Za-z]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" "640x180, 16 bits, caps 0x840,IDirectDrawSurface::Lock,IDirectDrawSurface::Release,IDirectDrawSurface::Unlock"
     expect "video: released"                   "$(grep -c 'multimedia stream .* released, its video closed' $R | tr -d ' ')" 1
+    # The video layer (display.rs, VideoPicture): the cutscene is found line-doubled from its
+    # first screen and the layer ends with it (the window draws it; the game's pictures unchanged).
+    expect "video: layer on and off"           "$(grep -E '^  video layer (on|off) at screen' $R | sed 's/^  video layer //' | paste -sd, -)" "on at screen 1,off at screen 1000"
     expect "video: screen pictures, different" "$(grep -c '^  screen [0-9]*:' $R | tr -d ' '),$(grep -oE '^  screen [0-9]+: picture [0-9a-f]+' $R | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "1039,73"
     expect "video: pictures at screens 300, 600, 900" "$(grep -E '^  screen (300|600|900):' $R | awk '{print $NF}' | paste -sd, -)" "6f7eddbd971d3881,64c12c0dbdb95aad,3a8ea6fdc7c88674"
     # After the cutscene's 3 s the location loads (the loading thread's first turn); the `save`

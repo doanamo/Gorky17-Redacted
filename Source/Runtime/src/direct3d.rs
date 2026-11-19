@@ -435,18 +435,21 @@ pub enum Filter {
     MetalFx,
 }
 
-/// MetalFX's spatial scaler for one output size (an Objective-C object: MetalFX has no Rust
-/// binding in our crates, so it is called through the Objective-C runtime).
-struct Upscaler {
+/// MetalFX's spatial scaler for one input and output size (an Objective-C object: MetalFX has
+/// no Rust binding in our crates, so it is called through the Objective-C runtime). Also used by
+/// the window for the videos (display.rs).
+pub(crate) struct Upscaler {
     scaler: Retained<objc2::runtime::AnyObject>,
-    size: (u32, u32),
-    input_usage: MTLTextureUsage,
-    output_usage: MTLTextureUsage,
+    /// The input picture's size.
+    pub(crate) input: (u32, u32),
+    pub(crate) size: (u32, u32),
+    pub(crate) input_usage: MTLTextureUsage,
+    pub(crate) output_usage: MTLTextureUsage,
 }
 
 impl Upscaler {
-    /// A spatial scaler from 640×480 BGRA 8 to `size`, or why not.
-    fn new(device: &ProtocolObject<dyn MTLDevice>, size: (u32, u32)) -> Result<Upscaler, String> {
+    /// A spatial scaler from `input` BGRA 8 to `size`, or why not.
+    pub(crate) fn new(device: &ProtocolObject<dyn MTLDevice>, input: (u32, u32), size: (u32, u32)) -> Result<Upscaler, String> {
         use objc2::{class, msg_send, msg_send_id};
         // SAFETY: MTLFXSpatialScalerDescriptor's documented properties (MetalFX headers,
         // macOS 13); MTLPixelFormat and NSUInteger values; a perceptual colour mode (0).
@@ -458,34 +461,40 @@ impl Upscaler {
             let d: Retained<objc2::runtime::AnyObject> = msg_send_id![class!(MTLFXSpatialScalerDescriptor), new];
             let _: () = msg_send![&d, setColorTextureFormat: MTLPixelFormat::BGRA8Unorm];
             let _: () = msg_send![&d, setOutputTextureFormat: MTLPixelFormat::BGRA8Unorm];
-            let _: () = msg_send![&d, setInputWidth: cols()];
-            let _: () = msg_send![&d, setInputHeight: H];
+            let _: () = msg_send![&d, setInputWidth: input.0 as usize];
+            let _: () = msg_send![&d, setInputHeight: input.1 as usize];
             let _: () = msg_send![&d, setOutputWidth: size.0 as usize];
             let _: () = msg_send![&d, setOutputHeight: size.1 as usize];
             let _: () = msg_send![&d, setColorProcessingMode: 0isize];
             let scaler: Option<Retained<objc2::runtime::AnyObject>> = msg_send_id![&d, newSpatialScalerWithDevice: device];
-            let scaler = scaler.ok_or_else(|| format!("MetalFX made no spatial scaler 640x480 -> {}x{}", size.0, size.1))?;
+            let scaler = scaler.ok_or_else(|| format!("MetalFX made no spatial scaler {}x{} -> {}x{}", input.0, input.1, size.0, size.1))?;
             let input_usage: MTLTextureUsage = msg_send![&scaler, colorTextureUsage];
             let output_usage: MTLTextureUsage = msg_send![&scaler, outputTextureUsage];
-            Ok(Upscaler { scaler, size, input_usage, output_usage })
+            Ok(Upscaler { scaler, input, size, input_usage, output_usage })
         }
     }
 
-    /// Commits a command buffer that upscales `input` (640×480) into `output` (the scaler's size).
+    /// Commits a command buffer that upscales `input` (the scaler's input size) into `output`
+    /// (its output size).
     fn encode(&self, queue: &ProtocolObject<dyn MTLCommandQueue>, input: &Texture, output: &Texture) -> CommandBuffer {
-        use objc2::msg_send;
         let commands = queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        self.encode_into(&commands, input, output);
+        commands.commit();
+        commands
+    }
+
+    /// Records the upscale of `input` into `output` in `commands` (not committed).
+    pub(crate) fn encode_into(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, input: &ProtocolObject<dyn MTLTexture>, output: &ProtocolObject<dyn MTLTexture>) {
+        use objc2::msg_send;
         // SAFETY: the scaler's documented properties and its encode method; textures of the sizes,
         // format and usages it asked for.
         unsafe {
-            let _: () = msg_send![&self.scaler, setColorTexture: &**input];
-            let _: () = msg_send![&self.scaler, setOutputTexture: &**output];
-            let _: () = msg_send![&self.scaler, setInputContentWidth: cols()];
-            let _: () = msg_send![&self.scaler, setInputContentHeight: H];
-            let _: () = msg_send![&self.scaler, encodeToCommandBuffer: &*commands];
+            let _: () = msg_send![&self.scaler, setColorTexture: input];
+            let _: () = msg_send![&self.scaler, setOutputTexture: output];
+            let _: () = msg_send![&self.scaler, setInputContentWidth: self.input.0 as usize];
+            let _: () = msg_send![&self.scaler, setInputContentHeight: self.input.1 as usize];
+            let _: () = msg_send![&self.scaler, encodeToCommandBuffer: commands];
         }
-        commands.commit();
-        commands
     }
 }
 
@@ -946,8 +955,8 @@ impl Renderer {
         if self.filter != Filter::MetalFx {
             return None;
         }
-        if self.upscaler.as_ref().is_none_or(|u| u.size != self.size) {
-            match Upscaler::new(&self.device, self.size) {
+        if self.upscaler.as_ref().is_none_or(|u| u.size != self.size || u.input != (cols() as u32, H as u32)) {
+            match Upscaler::new(&self.device, (cols() as u32, H as u32), self.size) {
                 Ok(u) => self.upscaler = Some(u),
                 Err(e) => {
                     eprintln!("gorky17: warning: {e}; sharp bilinear instead");
