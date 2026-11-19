@@ -91,7 +91,14 @@
 0x00413380  play_intro_video             guess  plays introkon.asf
 0x004133c0  capture_menu_thumbnail       sure   entering the menu in a running game: shrinks the screen into a 213x160 buffer (0x55d3a0) and wraps it as the surface 0x54c880, the picture a save writes
 0x004134e0  build_main_menu              sure   builds the menu screen's root menu (0x56e204) and its submenus (load 0x56e20c, save 0x56e208, options 0x56e210); items: text, callback or submenu
+0x004152d0  slot_draw_picture            guess  a load/save slot's +0x20: the picture's frame (draw_sprite_frame at 407, 5) and the screen's or the hovered save's picture (blit_surface_rect, 213x160 at 412, 10)
 0x00415830  save_slot_save               sure   a save slot widget's save (thiscall): save_game(slot's path, the widget's text), the picture SaveGame\<slot>.bmp from 0x54c880, then closes the menu; quick_save.rs repeats it without closing
+0x00415ad0  main_menu_update             sure   one tick of the menu screen (screen_update's case 3): the mouse and keys against the current menu's items
+0x00416110  menu_draw_software           guess  draw_main_menu's pass in the locked picture: each item's +0x20 (the load and save slots' picture and text)
+0x00416200  menu_draw_items              guess  draw_main_menu's pass over the current menu (f_00413070): each item's +0xc, the text in the menu font at x 320
+0x00416220  menu_draw_title              guess  draws the current menu's title in the menu font centred on x 320, then f_004130c0 (each item's +0x10 and +0x18)
+0x00416270  menu_shadow_offset           sure   moves a point (pointers to x, y) away from the mouse: by (point - mouse) * 0x56de4c / 256, clamped to 0x56e044; the menu's shadows
+0x004162e0  menu_draw_shadows            sure   draws the current menu's visible items' shadows (each item's +0x14, at y 0x56e05c in steps of 0x56e074)
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
 0x004169e0  load_sprite_set              sure   returns the sprite set (.spr) of that name, loading it the first time; later calls count references
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)
@@ -129,6 +136,7 @@
 0x00432a70  sound_place_volume_pan       sure   a positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0); full volume within 320 px, no pan within 320 px across
 0x00434740  screen_rect_copy             guess  thiscall on the text canvas: copies a rectangle (x, y, width, height) of it into a buffer whose header keeps the size; the game over screen's still
 0x00434930  screen_rect_draw             guess  thiscall on the text canvas: draws a screen_rect_copy buffer back at x, y with its own size
+0x00434f70  blit_surface_rect            guess  copies a rectangle of a surface into the canvas (this): x, y, surface, source x, y, width, height (ret 1Ch); the slot picture
 0x00436940  create_video_stream          sure   creates DirectShow's multimedia stream (CoCreateInstance) for a video
 0x00436ae0  play_video                   sure   the only video player: plays an ASF file into a DirectDraw surface until its end or a key
 0x00437640  renderer_construct           sure   the renderer's constructor (one renderer object, 0x170 bytes)
@@ -170,6 +178,7 @@
 0x00440414  copy_pixels_24               sure   copies a row of 3-byte pixels (same, identical formats)
 0x00440448  copy_pixels_32               sure   copies a row of 4-byte pixels (same, identical formats)
 0x0044048c  copy_pixels_keyed            sure   copies 16-bit pixels except those of the key color (plain sprite frames with a transparent color)
+0x004416e0  set_view_frustum             guess  sets the 3D view from a frustum (cdecl: left, right, bottom, top, near, far, eye pointer); draw_main_menu's background: x -320..320, y -240..240, eye at z 800
 0x0044f260  set_model_transform          guess  sets the world transform for the next model from a position (float[3]), an angle and a scale, through the camera's rotation (0x6b6b18) and offset
 0x0044fdc0  animation_blend              guess  sets a model's pose between two keyframes by the fraction since the tick: 3D animation is smooth at any frame rate
 0x00450340  sound_create                 sure   the sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem)

@@ -36,6 +36,7 @@
 //!                      stays under the loading screen, its right part beside the spinner
 //!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
 //!                      half width (sounds right of x 640 play quieter and panned)
+//!   --original-menu    widescreen: the main and Escape menus stay a 640 frame with bars
 //!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
 //!                      frame (left of the middle), also in moves the scripts start
 //!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
@@ -139,6 +140,7 @@ mod virtual_memory;
 mod video_skip;
 mod vsync;
 mod widescreen;
+mod wide_menu;
 mod window;
 mod zoom;
 
@@ -337,6 +339,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-sound-centre") {
         widescreen::ORIGINAL_SOUND_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-menu") {
+        wide_menu::ORIGINAL_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-camera-centre") {
         widescreen::ORIGINAL_CAMERA_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -670,7 +675,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             if state().trace_sprites {
                 studies::trace_sprite(c);
             }
-            portrait::bars(c) || cursor::draw_sprite_frame(c)
+            wide_menu::slot_picture(c) || portrait::bars(c) || cursor::draw_sprite_frame(c)
         }
         0x0041_0ef0 => {
             // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
@@ -687,6 +692,11 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         widescreen::STATS_POPUP_DRAW => widescreen::level_up_draw(c),
         widescreen::GAME_OVER_START => widescreen::game_over_start(c),
         widescreen::DRAW_MENU_TEXT => widescreen::game_over_text(c),
+        wide_menu::MENU_DRAW_ITEMS | wide_menu::MENU_DRAW_SHADOWS | wide_menu::MENU_DRAW_TITLE | wide_menu::MENU_DRAW_SOFTWARE => wide_menu::draw_wrapper(c, function),
+        wide_menu::MAIN_MENU_UPDATE => wide_menu::update(c),
+        wide_menu::MENU_SHADOW_OFFSET => wide_menu::shadow_offset(c),
+        wide_menu::BLIT_SURFACE_RECT => wide_menu::slot_picture(c),
+        wide_menu::DRAW_SPRITE => wide_menu::draw_sprite(c),
         widescreen::SOUND_PLACE_VOLUME_PAN => widescreen::sound_centre(c),
         widescreen::CAMERA_EASE_TO_POINT | widescreen::CAMERA_EASE_BETWEEN => widescreen::camera_ease(c, function),
         widescreen::CAMERA_MOVE_TO_POINT | widescreen::CAMERA_MOVE_TO => widescreen::camera_move(c, function),
@@ -713,6 +723,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0040_5e10 => ui_mouse::draw_screen(c),
         0x0043_0070 => widescreen::update_view(c),
         0x0042_0030 => widescreen::zoom_to(c),
+        wide_menu::SET_VIEW_FRUSTUM => wide_menu::set_view_frustum(c),
         0x0040_bba0 => depth_calibration::measure(c),
         0x0041_9970 => studies::log_shadow_caster(c),
         0x0045_70c0 => chest_take::take(c),

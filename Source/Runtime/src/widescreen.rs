@@ -236,7 +236,11 @@ pub fn before_draw() {
         return;
     }
     sync_zoom();
-    let w = if rd32(SCREEN) == 1 { location_width() } else { NARROW };
+    let w = match rd32(SCREEN) {
+        1 => location_width(),
+        3 => crate::wide_menu::width(wanted()),
+        _ => NARROW,
+    };
     ACTIVE.store(w, Ordering::Relaxed);
     wr32(PROJECTION_WIDTH, w);
     camera_centre_sync();
@@ -604,6 +608,28 @@ const MOUSE_X: u32 = 0x0053_58b4;
 /// and the original's own hook call are left alone.
 static INSIDE: AtomicU32 = AtomicU32::new(0);
 
+/// Runs `f` (2D drawing made for a 640 screen) with the drawing target moved `offset` pixels
+/// to the right and 640 wide: the camera's target (+0x50, which the 2D drawing writes through,
+/// clipped to +0x70..+0x7c; sprites: draw_sprite_frame), the locked picture (0x53d668, as wide
+/// as 0x53d52c) and the text canvas's pixels (0x54b1e4: f_004084c0 makes the canvas from it and
+/// 0x53d52c for every text, f_0047b4e0). All are put back afterwards.
+pub fn with_target_shifted(offset: u32, f: impl FnOnce() -> u32) -> u32 {
+    let at = [CAMERA + 0x50, CAMERA + 0x60, CAMERA + 0x70, CAMERA + 0x78, LOCKED_PIXELS, LOCKED_WIDTH, CANVAS_PIXELS];
+    let saved = at.map(rd32);
+    wr32(CAMERA + 0x50, saved[0] + 2 * offset);
+    wr32(CAMERA + 0x60, NARROW.min(saved[1]));
+    wr32(CAMERA + 0x70, 0);
+    wr32(CAMERA + 0x78, (NARROW - 1).min(saved[3]));
+    wr32(LOCKED_PIXELS, saved[4] + 2 * offset);
+    wr32(LOCKED_WIDTH, NARROW.min(saved[5]));
+    wr32(CANVAS_PIXELS, saved[6] + 2 * offset);
+    let r = f();
+    for (a, v) in at.into_iter().zip(saved) {
+        wr32(a, v);
+    }
+    r
+}
+
 /// Replacement hook for the interface's functions above: the original runs with the
 /// interface centred in a wide frame. Drawing: the camera's target (+0x50, which the 2D drawing
 /// writes through, clipped to +0x70..+0x7c) starts `interface_offset()` pixels to the right and
@@ -621,23 +647,8 @@ pub fn interface(c: &mut Cpu, function: u32) -> bool {
     let result = if function == PANEL_DRAW && scaled_hud() {
         draw_scaled(c, function, &args)
     } else if function == PANEL_DRAW {
-        // The camera's target (sprites: draw_sprite_frame), the locked picture (0x53d668, as wide
-        // as 0x53d52c) and the text canvas's pixels (0x54b1e4: f_004084c0 makes the canvas from
-        // it and 0x53d52c for every text, f_0047b4e0).
-        let at = [CAMERA + 0x50, CAMERA + 0x60, CAMERA + 0x70, CAMERA + 0x78, LOCKED_PIXELS, LOCKED_WIDTH, CANVAS_PIXELS];
-        let saved = at.map(rd32);
-        wr32(CAMERA + 0x50, saved[0] + 2 * offset);
-        wr32(CAMERA + 0x60, NARROW.min(saved[1]));
-        wr32(CAMERA + 0x70, 0);
-        wr32(CAMERA + 0x78, (NARROW - 1).min(saved[3]));
-        wr32(LOCKED_PIXELS, saved[4] + 2 * offset);
-        wr32(LOCKED_WIDTH, NARROW.min(saved[5]));
-        wr32(CANVAS_PIXELS, saved[6] + 2 * offset);
         let shown = hide_popups();
-        let r = crate::call_guest(c, function, &args);
-        for (a, v) in at.into_iter().zip(saved) {
-            wr32(a, v);
-        }
+        let r = with_target_shifted(offset, || crate::call_guest(c, function, &args));
         draw_popups(c, shown, active());
         panel_sides(c, offset, active());
         r

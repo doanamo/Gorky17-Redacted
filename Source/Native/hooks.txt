@@ -35,6 +35,15 @@
 0x00405e10 replace draw_screen
 0x00430070 replace camera_update_view
 0x00420030 replace zoom_to
+0x004416e0 replace set_view_frustum
+0x00416200 replace menu_draw_items
+0x004162e0 replace menu_draw_shadows
+0x00416270 replace menu_shadow_offset
+0x00416220 replace menu_draw_title
+0x00416110 replace menu_draw_software
+0x00415ad0 replace main_menu_update
+0x0040c0d0 replace draw_sprite
+0x00434f70 replace blit_surface_rect
 0x0040bba0 replace measure_zbuffer_depths
 0x004570c0 replace chest_take_items
 0x0042dd70 replace inventory_close
