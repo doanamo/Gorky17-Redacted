@@ -1131,6 +1131,11 @@ pub fn draw_over_panel(c: &mut Cpu, function: u32, args: u32) -> bool {
 pub const GAME_OVER_START: u32 = 0x0045_4350;
 pub const DRAW_MENU_TEXT: u32 = 0x0047_b160;
 const GAME_OVER: u32 = 0x0064_fdc0;
+/// The victory mode (vtable 0x508d34): its draw (`f_004549c0`) writes the "victory" text (string
+/// 0x1f5) with `draw_menu_text` centred on x 320.0, like the game over's texts.
+const VICTORY: u32 = 0x0064_fd68;
+/// `--original-victory-text`: the victory text centred on x 320 of a wide frame.
+pub static ORIGINAL_VICTORY_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const OPERATOR_NEW: u32 = 0x0040_2950;
 const OPERATOR_DELETE: u32 = 0x0040_28c0;
 /// Inside our call of `game_over_start`'s original.
@@ -1229,12 +1234,14 @@ pub fn sound_centre(c: &mut Cpu) -> bool {
     true
 }
 
-/// Replacement hook for `draw_menu_text` (thiscall; x, y floats first): while the game over is
-/// the mode in a wide location frame, its x moves right by half the extra width (the texts are
+/// Replacement hook for `draw_menu_text` (thiscall; x, y floats first): while the game over (or
+/// the victory) is the mode in a wide location frame, its x moves right by half the extra width (the texts are
 /// centred on 320.0), then the original runs. Always false.
 pub fn game_over_text(c: &mut Cpu) -> bool {
     let w = active();
-    if rd32(MODE) == GAME_OVER && w > NARROW && rd32(SCREEN) == 1 {
+    let mode = rd32(MODE);
+    let victory = mode == VICTORY && !ORIGINAL_VICTORY_TEXT.load(Ordering::Relaxed);
+    if (mode == GAME_OVER || victory) && w > NARROW && rd32(SCREEN) == 1 {
         let x = f32::from_bits(rd32(c.esp + 4));
         wr32(c.esp + 4, (x + (w - NARROW) as f32 / 2.0).to_bits());
     }

@@ -40,6 +40,7 @@
 //!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
 //!                      frame (left of the middle), also in moves the scripts start
 //!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
+//!   --original-victory-text    widescreen: the victory text centred on x 320 of a wide frame
 //!                      (left of the middle), as on a 640 screen
 //!   --original-dialogue-box  widescreen: the dialogue box (portrait and lines) centred on the
 //!                      640 screen (left of the middle of a wide frame)
@@ -369,6 +370,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-battle-summary") {
         widescreen::ORIGINAL_BATTLE_SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-victory-text") {
+        widescreen::ORIGINAL_VICTORY_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-dialogue-box") {
         widescreen::ORIGINAL_DIALOGUE_BOX.store(true, std::sync::atomic::Ordering::Relaxed);

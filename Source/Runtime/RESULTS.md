@@ -1026,3 +1026,9 @@ The user's report: the videos at start had double black bars. Only `intro.asf` (
 - **Cause:** MetalFX's spatial scaler upscales colour only; its output alpha is 1 everywhere (the study sheet's alpha row, MetalFX panels white). Upscaled, the letters sat in black boxes (frame 1200, the full-size frames differ in 34764 darker pixels around the text against the fix). The first battle without End turn and the user's quick save draw no ARGB texture, so the earlier checks missed it.
 - **Fix:** for an upscaled texture with alpha, the draw also binds the game's texture (the current copy) and `fragment_3d` takes alpha from it (`texture_alpha` 2): transparency as the original, colour from MetalFX. Frame 1200 of `BattleTurnText.txt` now matches the original's look; `direct3d` group: new check `840c839c233259fc` (11 checks); its other pictures unchanged.
 
+## Widescreen: the victory text (2026-11-19)
+
+- **The bug (the user):** the "Victory" text of a won battle sits left of the middle in widescreen, though the summary after it is centred.
+- **Cause:** the victory mode's draw (`f_004549c0`, vtable 0x508d34, mode 0x64fd68) draws string 0x1f5 with `draw_menu_text` (`f_0047b160`) at x 320.0, y 240.0, the 640 screen's middle.
+- **Fix:** the hook on `draw_menu_text` that centred the game over texts (`game_over_text`, widescreen.rs) also moves x right by half the extra width while the victory mode is current. `--original-victory-text` keeps 320.
+- **Seen in saved frames:** `INPUT=Source/Runtime/WideVictory.txt ReproBattle.sh --background --deterministic --software --original-menu --victory 1100 --widescreen 854 --screens-every 50` (`--original-menu`: the script's clicks at x 320 were made for the 640 menu): frame 1350 shows "Victory" at x 320-540 (middle 430 of 854), with `--original-victory-text` at 215-430. `TestRuntime.sh` smoke: 7 checks ok; Game/ unchanged.
