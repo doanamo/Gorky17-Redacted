@@ -72,8 +72,8 @@ pub fn run(c: &mut Cpu, actions: &[Action]) {
                     eprintln!("gorky17: repair: give {name}: no such hero or no leader");
                     continue;
                 };
-                let (moved, merged, kept) = crate::party::give_items(c, hero, leader);
-                eprintln!("gorky17: repair: {name}: {moved} items to the leader, {merged} ammo stacks added to theirs, {kept} special ones kept");
+                let (moved, merged) = crate::party::give_items(c, hero, leader);
+                eprintln!("gorky17: repair: {name}: {moved} items to the leader, {merged} ammo stacks added to theirs");
             }
             Action::Weapon(script, owner) => {
                 let stem = script.trim_end_matches(".s");

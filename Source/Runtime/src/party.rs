@@ -13,10 +13,11 @@
 //!
 //! **Here** `party_refresh` is hooked at its start (the flags are already set). We remember each
 //! hero's flag from the previous call; a hero whose flag has just gone from 0 to 1 passes every
-//! item it owns to the leader (the hero in the party with the lowest id). Exception: the hero's
-//! own special items, the game's table of `hero_has_special_item` (`f_00481f50`, the heroes with
-//! weapons only they use, such as Medusa's), stay with them. Heroes who have not joined yet (flag
-//! 1 from the start) never go from 0 to 1, so their items stay put.
+//! item it owns to the leader (the hero in the party with the lowest id). Exception: **Medusa
+//! gives nothing**: she cannot take items, only has her own attacks ("Medusa Long
+//! Attack" 0x3fc, "Medusa Short Attack" 0x3fd), which leave with her (the user, 2026-11-19; they
+//! went to Sullivan's bag when she turned hostile). Heroes who have not joined yet (flag 1 from
+//! the start) never go from 0 to 1, so their items stay put.
 //!
 //! **Each item is handed over the way the game's own give does** (`item_count_transfer`
 //! `f_004b3630`, the count dialog after an item is dropped on another hero's portrait; it is a
@@ -48,8 +49,6 @@ const OWNER: u32 = 0x354;
 const V_IS_HERO: u32 = 0x64;
 const V_NAME: u32 = 0x18;
 const V_IS_ITEM: u32 = 0x68;
-/// `hero_has_special_item` (f_00481f50): (hero id, item id) -> 1 if the item is the hero's own.
-const HAS_SPECIAL: u32 = 0x0048_1f50;
 /// `find_owner_item_stack` (f_0047d880): (item id, owner name) -> the owner's item of that id.
 const FIND_STACK: u32 = 0x0047_d880;
 /// `set_item_owner` (f_004adad0): thiscall on the item, (owner name).
@@ -63,6 +62,9 @@ const PLACE: u32 = 0x344;
 const KIND_AMMO: u32 = 10;
 /// Hero fields: the equipped weapon and armour (item pointers).
 const EQUIPPED: [u32; 2] = [0x3250, 0x3258];
+
+/// The hero whose items never change hands (she can only have her own attacks).
+const KEEPS_ITEMS: &str = "Medusa";
 
 /// The party flag of each hero seen at the last call: (hero, flag). Only the game's thread
 /// touches it.
@@ -97,10 +99,13 @@ fn same_name(a: u32, b: u32) -> bool {
 }
 
 /// Gives every item `hero` owns to `leader` the way the game's give does (see the top of the
-/// file), except the hero's special items. Returns (items moved, ammo stacks added to the
-/// leader's, special items kept). Also used by `save_repair.rs`.
-pub fn give_items(c: &mut Cpu, hero: u32, leader: u32) -> (u32, u32, u32) {
+/// file), nothing at all from Medusa. Returns (items moved, ammo stacks added to the leader's).
+/// Also used by `save_repair.rs`.
+pub fn give_items(c: &mut Cpu, hero: u32, leader: u32) -> (u32, u32) {
     let name = vcall(c, hero, V_NAME);
+    if name > 0x1_0000 && crate::cpu::read_cstr(name).eq_ignore_ascii_case(KEEPS_ITEMS.as_bytes()) {
+        return (0, 0);
+    }
     let leader_name = vcall(c, leader, V_NAME);
     // The items first, then the changes: a change of owner must not affect the walk.
     let mut items = Vec::new();
@@ -112,13 +117,9 @@ pub fn give_items(c: &mut Cpu, hero: u32, leader: u32) -> (u32, u32, u32) {
         }
         o = rd32(o + NEXT);
     }
-    let (mut moved, mut merged, mut kept) = (0, 0, 0);
+    let (mut moved, mut merged) = (0, 0);
     for item in items {
         let id = rd32(item + ID);
-        if call_guest(c, HAS_SPECIAL, &[rd32(hero + ID), id]) & 0xff != 0 {
-            kept += 1;
-            continue;
-        }
         if rd32(rd32(item + KIND)) == KIND_AMMO {
             let stack = call_guest(c, FIND_STACK, &[id, leader_name]);
             if stack != 0 && stack != item {
@@ -142,7 +143,7 @@ pub fn give_items(c: &mut Cpu, hero: u32, leader: u32) -> (u32, u32, u32) {
     }
     c.ecx = hero;
     call_guest(c, HERO_UPDATE, &[]);
-    (moved, merged, kept)
+    (moved, merged)
 }
 
 /// The party's leader: the hero in the party (as party_refresh counts it) with the lowest id.
@@ -182,9 +183,9 @@ pub fn refresh(c: &mut Cpu) -> bool {
     let leader_name = vcall(c, leader, V_NAME);
     for hero in left {
         let name = vcall(c, hero, V_NAME);
-        let (moved, merged, kept) = give_items(c, hero, leader);
+        let (moved, merged) = give_items(c, hero, leader);
         eprintln!(
-            "gorky17: {} left the party: {moved} items to {}, {merged} ammo stacks added to theirs, {kept} special ones kept",
+            "gorky17: {} left the party: {moved} items to {}, {merged} ammo stacks added to theirs",
             String::from_utf8_lossy(&crate::cpu::read_cstr(name)),
             String::from_utf8_lossy(&crate::cpu::read_cstr(leader_name))
         );
