@@ -185,7 +185,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let (p, size) = (arg(c, 0), arg(c, 1));
             let data: Vec<u8> = (0..size).map(|i| rd8(p + i)).collect();
             // A music track GOG's soundtrack has (load_music noted it): that instead.
-            let decoded = match crate::soundtrack::replacement() {
+            let decoded = match crate::soundtrack::replacement(&data) {
                 Some(ost) => Ok((ost, "MP3 from the soundtrack".to_string())),
                 None => decode(&data).map(|(samples, what)| (Arc::new(samples), what)),
             };

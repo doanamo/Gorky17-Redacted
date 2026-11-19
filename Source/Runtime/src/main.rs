@@ -62,6 +62,7 @@
 //!   --soundtrack <folder>  where GOG's soundtrack release is looked for (default: Soundtrack
 //!                      next to the game folder); its tracks play instead of the game's music,
 //!                      at the game's loudness (soundtrack.rs)
+//!   --soundtrack-levels  the soundtrack at its own (mastered, louder) levels
 //!   --original-music   the game's own music even when a soundtrack is there
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
@@ -470,7 +471,7 @@ fn game() {
         .unwrap_or_else(|| "Game/gorky17.exe".to_string());
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
-    let soundtrack = soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), &game);
+    let soundtrack = soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), flag("--soundtrack-levels"), &game);
     registry::start(saves.join("Registry.reg"), files::INSTALL_FOLDER);
     let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
         None => Vec::new(),

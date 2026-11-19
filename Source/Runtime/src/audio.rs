@@ -26,7 +26,15 @@ struct Voice {
     plays: u32,
     left: f32,
     right: f32,
+    /// Stopped: frames left of its fade-out (FADE long); None while it plays.
+    fading: Option<usize>,
 }
+
+/// A stopped sound fades out over this many frames (10 ms) instead of ending mid-wave, which
+/// clicked (the game halts its click `keyaccept.wav` as soon as a save starts loading).
+const FADE: usize = 441;
+/// The id of voices fading out: no longer the game's sound (it may start the same handle again).
+const FADED: u32 = u32::MAX;
 
 #[derive(Default)]
 struct Mixer {
@@ -34,12 +42,28 @@ struct Mixer {
 }
 
 impl Mixer {
+    /// The voices `which` picks start their fade-out and stop being the game's sounds.
+    fn fade_out(&mut self, which: impl Fn(&Voice) -> bool) {
+        for v in self.voices.iter_mut().filter(|v| v.id != FADED && which(v)) {
+            v.id = FADED;
+            v.fading = Some(FADE);
+        }
+    }
+
     /// Adds the voices into `out`: stereo frames at the mixer's rate, one sound frame each.
     fn mix(&mut self, out: &mut [f32]) {
         out.fill(0.0);
         self.voices.retain_mut(|v| {
             let frames = v.samples.len() / 2;
             for frame in out.chunks_mut(2) {
+                let fade = match v.fading.as_mut() {
+                    Some(0) => return false,
+                    Some(n) => {
+                        *n -= 1;
+                        *n as f32 / FADE as f32
+                    }
+                    None => 1.0,
+                };
                 if v.at >= frames {
                     if v.plays == 1 || frames == 0 {
                         return false;
@@ -50,8 +74,8 @@ impl Mixer {
                     v.at = 0;
                 }
                 let i = v.at;
-                frame[0] += v.samples[2 * i] as f32 / 32768.0 * v.left;
-                frame[1] += v.samples[2 * i + 1] as f32 / 32768.0 * v.right;
+                frame[0] += v.samples[2 * i] as f32 / 32768.0 * v.left * fade;
+                frame[1] += v.samples[2 * i + 1] as f32 / 32768.0 * v.right * fade;
                 v.at += 1;
             }
             true
@@ -144,8 +168,8 @@ impl Audio {
     pub fn play(&mut self, now: std::time::Duration, id: u32, samples: Arc<Vec<i16>>, plays: u32, left: f32, right: f32) {
         self.record_until(now);
         let mut m = self.voices();
-        m.voices.retain(|v| v.id != id);
-        m.voices.push(Voice { id, samples, at: 0, plays, left, right });
+        m.fade_out(|v| v.id == id);
+        m.voices.push(Voice { id, samples, at: 0, plays, left, right, fading: None });
     }
 
     pub fn set_volume(&mut self, now: std::time::Duration, id: u32, left: f32, right: f32) {
@@ -158,12 +182,12 @@ impl Audio {
 
     pub fn stop(&mut self, now: std::time::Duration, id: u32) {
         self.record_until(now);
-        self.voices().voices.retain(|v| v.id != id);
+        self.voices().fade_out(|v| v.id == id);
     }
 
     pub fn stop_all(&mut self, now: std::time::Duration) {
         self.record_until(now);
-        self.voices().voices.clear();
+        self.voices().fade_out(|_| true);
     }
 }
 
@@ -245,16 +269,30 @@ mod tests {
         // the voice is gone.
         let mut m = Mixer::default();
         let s = Arc::new(vec![16384i16, -16384, 8192, 0]);
-        m.voices.push(Voice { id: 1, samples: s.clone(), at: 0, plays: 2, left: 1.0, right: 0.5 });
+        m.voices.push(Voice { id: 1, samples: s.clone(), at: 0, plays: 2, left: 1.0, right: 0.5, fading: None });
         let mut out = [9.0f32; 10];
         m.mix(&mut out);
         assert_eq!(out[..8], [0.5, -0.25, 0.25, 0.0, 0.5, -0.25, 0.25, 0.0]);
         assert!(m.voices.is_empty());
         // For ever (0): still there after many rounds.
-        m.voices.push(Voice { id: 2, samples: s, at: 0, plays: 0, left: 1.0, right: 1.0 });
+        m.voices.push(Voice { id: 2, samples: s, at: 0, plays: 0, left: 1.0, right: 1.0, fading: None });
         let mut big = [0.0f32; 1000];
         m.mix(&mut big);
         assert_eq!(m.voices.len(), 1);
+    }
+
+    #[test]
+    fn stopping_fades_out() {
+        // A steady sound stopped: it falls to 0 over FADE frames, step by step, and is then gone.
+        let mut m = Mixer::default();
+        m.voices.push(Voice { id: 7, samples: Arc::new(vec![16384i16; 2 * 2000]), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None });
+        m.fade_out(|v| v.id == 7);
+        let mut out = vec![0.0f32; 2 * (FADE + 10)];
+        m.mix(&mut out);
+        assert!((out[0] - 0.5 * (FADE - 1) as f32 / FADE as f32).abs() < 1e-6);
+        assert!(out.chunks(2).zip(out.chunks(2).skip(1)).all(|(a, b)| b[0] <= a[0] && a[0] - b[0] < 0.002));
+        assert_eq!(out[2 * (FADE - 1)], 0.0);
+        assert!(m.voices.is_empty());
     }
 
     /// What the conversion to 48 kHz adds to a tone at -6 dBFS, in dB below the tone: the
@@ -269,7 +307,7 @@ mod tests {
             [v, v]
         }).collect();
         let mixer = Arc::new(Mutex::new(Mixer::default()));
-        mixer.lock().unwrap().voices.push(Voice { id: 1, samples: Arc::new(tone), at: 0, plays: 0, left: 1.0, right: 1.0 });
+        mixer.lock().unwrap().voices.push(Voice { id: 1, samples: Arc::new(tone), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None });
         let mut o = Output::new(mixer, rate).unwrap();
         let mut out = vec![0.0f32; 24_000 * channels];
         o.fill(&mut out, channels);

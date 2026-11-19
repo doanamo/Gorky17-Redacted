@@ -81,6 +81,7 @@
 0x0040d810  shadow_fill_triangle         guess  one shadow triangle, from the view's -1..1 scaled by N x 0.5, into the shadow buffer (f_0043e100; the Software Renderer: f_0043e6e0)
 0x0040e0b0  view_setup_d                 sure   another copy of view_setup_a's centre and scale set-up; runs while the location's characters are drawn (Software Renderer)
 0x0040eed0  load_music                   sure   loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem)
+0x0040efc0  music_crossfade_to           guess  starts the music player's change to a slot (thiscall: slot, speed): change_location calls it with slot 3 (screenoff4) and 30; its fade runs in f_0040eff0
 0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
 0x00410ef0  start_loading_animation      sure   stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack)

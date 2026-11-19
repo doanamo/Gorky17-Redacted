@@ -12,9 +12,11 @@
 //! **The hook** (`replace` on `load_music`, the original always runs): when the original will
 //! load a track, its name is noted; Miles' `AIL_quick_load_mem` (miles.rs) then takes the note
 //! and, if the soundtrack has that track, decodes the OST file instead of the game's bytes.
-//! **At the OST's own levels** (the user's choice, 2026-11-19: it was mastered to sound that
-//! way), though that is 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB quieter), so
-//! the music sits louder against the effects and speech than in the original.
+//! **At the game's loudness** (the user's choice, 2026-11-19, after first choosing the OST's own
+//! levels): the OST is mastered 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB
+//! quieter), which put the music too loud against the effects and speech, so each track is
+//! scaled to the same RMS as the game's track it replaces (never above full scale), measured
+//! once per track. `--soundtrack-levels` plays the OST as mastered.
 //!
 //! **Which file:** in the folder, a file named like the game's track (`menu.mp3`: anyone's own
 //! replacement) or GOG's name for it (`01 Start Menu Theme.mp3`: the number and the separators
@@ -63,6 +65,8 @@ pub struct Soundtrack {
     folder: Option<PathBuf>,
     /// The track load_music is about to give to AIL_quick_load_mem.
     pending: Option<String>,
+    /// --soundtrack-levels: the OST as mastered, not at the game's loudness.
+    own_levels: bool,
     /// Decoded OST tracks, levelled, by game name (None: none in the folder or not decodable),
     /// so a track the game loads again (a location visited again) is decoded once.
     cache: HashMap<String, Option<std::sync::Arc<Vec<i16>>>>,
@@ -70,10 +74,10 @@ pub struct Soundtrack {
 
 impl Soundtrack {
     /// From the options (main.rs): `game` is the game folder.
-    pub fn new(original: bool, folder: Option<String>, game: &std::path::Path) -> Soundtrack {
+    pub fn new(original: bool, folder: Option<String>, own_levels: bool, game: &std::path::Path) -> Soundtrack {
         let folder = if original { None } else { Some(folder.map(PathBuf::from).unwrap_or_else(|| game.join("../Soundtrack"))) };
         let folder = folder.map(|f| std::fs::canonicalize(&f).unwrap_or(f));
-        Soundtrack { folder, ..Default::default() }
+        Soundtrack { folder, own_levels, ..Default::default() }
     }
 }
 
@@ -111,20 +115,25 @@ fn read_name(mut at: u32) -> String {
     s
 }
 
-/// For AIL_quick_load_mem (miles.rs): the OST's samples instead of the game's bytes, if
-/// load_music noted a track and the soundtrack has it. Always takes the note.
-pub fn replacement() -> Option<std::sync::Arc<Vec<i16>>> {
+/// For AIL_quick_load_mem (miles.rs), given the game's track (`game`, its MP3 bytes): the OST's
+/// samples instead, if load_music noted a track and the soundtrack has it. Always takes the note.
+pub fn replacement(game: &[u8]) -> Option<std::sync::Arc<Vec<i16>>> {
     let st = &mut crate::state().soundtrack;
     let name = st.pending.take()?.to_ascii_lowercase();
     if let Some(found) = st.cache.get(&name) {
         return found.clone();
     }
-    let found = st.folder.as_ref().and_then(|f| find(f, &name)).and_then(|path| match load(&path) {
-        Ok(samples) => {
+    let own_levels = st.own_levels;
+    let found = st.folder.as_ref().and_then(|f| find(f, &name)).and_then(|path| match load(&path, (!own_levels).then_some(game)) {
+        Ok((samples, db)) => {
             eprintln!(
-                "gorky17: music: {name} from {} ({:.2} s)",
+                "gorky17: music: {name} from {} ({:.2} s, {})",
                 path.display(),
-                samples.len() as f64 / 2.0 / crate::ffmpeg::MIX_RATE as f64
+                samples.len() as f64 / 2.0 / crate::ffmpeg::MIX_RATE as f64,
+                match db {
+                    Some(db) => format!("{db:+.1} dB to the game's loudness"),
+                    None => "as mastered".to_string(),
+                }
             );
             Some(std::sync::Arc::new(samples))
         }
@@ -155,10 +164,27 @@ fn find(folder: &std::path::Path, name: &str) -> Option<PathBuf> {
     found
 }
 
-/// The OST file decoded into the mixer's format, at its own levels.
-fn load(path: &std::path::Path) -> Result<Vec<i16>, String> {
+/// The OST file decoded into the mixer's format; with the game's track (MP3 bytes), scaled to
+/// its loudness, and the gain in dB.
+fn load(path: &std::path::Path, game: Option<&[u8]>) -> Result<(Vec<i16>, Option<f64>), String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    crate::ffmpeg::decode_mp3(mpeg_frames(&data))
+    let mut samples = crate::ffmpeg::decode_mp3(mpeg_frames(&data))?;
+    let Some(game) = game else { return Ok((samples, None)) };
+    let game = crate::ffmpeg::decode_mp3(game)?;
+    let gain = level_gain(&game, &samples);
+    for v in samples.iter_mut() {
+        *v = (*v as f64 * gain).round().clamp(-32768.0, 32767.0) as i16;
+    }
+    Ok((samples, Some(20.0 * gain.log10())))
+}
+
+/// The gain that gives `ost` the RMS of `game`, but never takes its peak above full scale.
+fn level_gain(game: &[i16], ost: &[i16]) -> f64 {
+    let power = |s: &[i16]| s.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / s.len().max(1) as f64;
+    let (pg, po) = (power(game), power(ost));
+    let peak = ost.iter().map(|&v| (v as i32).unsigned_abs()).max().unwrap_or(0).max(1) as f64;
+    let gain = if pg > 0.0 && po > 0.0 { (pg / po).sqrt() } else { 1.0 };
+    gain.min(32767.0 / peak)
 }
 
 /// The MPEG audio frames of an MP3 file: without its ID3v2 tag at the start (GOG's files have
@@ -190,6 +216,14 @@ mod tests {
         f.extend_from_slice(&tag);
         assert_eq!(mpeg_frames(&f), &[0xff, 0xfb, 1, 2]);
         assert_eq!(mpeg_frames(&[0xff, 0xfb]), &[0xff, 0xfb]);
+    }
+
+    #[test]
+    fn levels_match_the_game_and_never_clip() {
+        // Twice as loud: halved (-6 dB). Quieter with room: raised. Quieter at full scale: kept.
+        assert!((level_gain(&[1000, -1000], &[2000, -2000]) - 0.5).abs() < 1e-9);
+        assert!((level_gain(&[2000, -2000], &[1000, -1000]) - 2.0).abs() < 1e-9);
+        assert!(level_gain(&[20000, -20000], &[32767, 0, 0, 0]) <= 1.0);
     }
 
     #[test]
