@@ -139,6 +139,7 @@ mod party;
 mod portrait;
 mod quick_save;
 mod save_repair;
+mod shadow_map;
 mod shadow_penumbra;
 mod shadow_resolution;
 mod soundtrack;
@@ -265,6 +266,28 @@ pub struct State {
     pub shadow_texture: u32,
     /// The shadows' soft edge: the blur radius at a shadow's tip as a share of its length (shadow_penumbra.rs; 0 = off).
     pub shadow_penumbra: f32,
+    /// Shadows from shadow maps instead of the game's (shadow_map.rs; the default since
+    /// 2026-11-19, Direct3D path only): `--no-shadow-maps` keeps the game's with their soft edge,
+    /// `--original-shadows` the game's as they were.
+    pub shadow_maps: bool,
+    /// `--shadow-all-faces`: every caster face into the shadow map, not only those turned from
+    /// the light (shadow_map.rs, `away_from_light`; for comparing).
+    pub shadow_all_faces: bool,
+    /// `--shadow-strength F`: the shadows' darkness times F (default 1: 0.45; shadow_map.rs).
+    pub shadow_strength: f32,
+    /// `--shadow-body F`: the share of that darkness on the characters, their own lighting and
+    /// shadows cast on them (default 0.75, about the battle's earlier 0.35; 1 as dark as on the
+    /// ground).
+    pub shadow_body: f32,
+    /// `--shadow-debug N`: the shadow pass shows what it decided (1: character red, scenery green;
+    /// 2: shadowed red, in front of the map's caster green, no caster blue; 3: no shadows at all;
+    /// 4: characters' own depth against the map's: within a texel green, behind red, in front blue;
+    /// 5: shaded by something near yellow, far red, lit green; 6: 2 with the old skip of a
+    /// character's side turned from the light, skipped pixels yellow; 7: the characters' own
+    /// lighting as grey, red where the facing buffer has no surface for the pixel).
+    pub shadow_debug: u32,
+    /// `--dump-shadow-map DIR`: every 100th shadow map saved as a picture (shadow_map.rs).
+    pub dump_shadow_map: Option<std::path::PathBuf>,
     /// --texture-scale <1|2|4>: the Direct3D textures upscaled by MetalFX that many times
     /// (default 4; 1, also --original-textures: as the game's; texture_upscale.rs).
     pub texture_scale: u32,
@@ -468,7 +491,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--texture-scale"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--texture-scale"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -544,6 +567,12 @@ fn game() {
             original_inventory: flag("--original-inventory"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
+            dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
+            shadow_maps: !flag("--no-shadow-maps") && !flag("--original-shadows"),
+            shadow_all_faces: flag("--shadow-all-faces"),
+            shadow_strength: value("--shadow-strength").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=2.0).contains(v)).unwrap_or(1.0),
+            shadow_body: value("--shadow-body").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(0.75),
+            shadow_debug: value("--shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
             texture_scale: texture_upscale::scale(flag("--original-textures"), value("--texture-scale")),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
@@ -760,6 +789,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0040_bba0 => depth_calibration::measure(c),
         0x0041_9970 => shadow_penumbra::caster(c),
         0x0040_d150 => shadow_penumbra::upload(c),
+        0x0044_6f20 | 0x0044_7460 => shadow_map::mesh_faces(c),
         0x0045_70c0 => chest_take::take(c),
         0x0042_dd70 => inventory_close::close(c),
         video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),

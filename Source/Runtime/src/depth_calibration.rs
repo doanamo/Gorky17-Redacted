@@ -27,6 +27,12 @@ pub fn measure(c: &mut Cpu) -> bool {
         return false;
     }
     let args: Vec<u32> = (1..=ARGUMENT_WORDS).map(|i| rd32(c.esp + 4 * i)).collect();
+    crate::shadow_map::new_location();
+    if crate::state().log_shadow {
+        // The shadow map study: the table's scale and offset (Z = A · value / 65536 + B).
+        let double = |lo: u32, hi: u32| f64::from_bits((hi as u64) << 32 | lo as u64);
+        eprintln!("gorky17: shadow: depth table A {} B {}", double(args[1], args[2]), double(args[3], args[4]));
+    }
     exact(true);
     MEASURING.store(true, Ordering::Relaxed);
     let result = crate::call_guest(c, MEASURE, &args);

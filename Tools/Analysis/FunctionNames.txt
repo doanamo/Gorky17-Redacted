@@ -180,6 +180,11 @@
 0x00440448  copy_pixels_32               sure   copies a row of 4-byte pixels (same, identical formats)
 0x0044048c  copy_pixels_keyed            sure   copies 16-bit pixels except those of the key color (plain sprite frames with a transparent color)
 0x004416e0  set_view_frustum             guess  sets the 3D view from a frustum (cdecl: left, right, bottom, top, near, far, eye pointer); draw_main_menu's background: x -320..320, y -240..240, eye at z 800
+0x00443710  view_matrix_pointers         guess  gives pointers to the current world-to-camera 3x3 matrix (0x648b50) and translation (0x648b40)
+0x00443750  model_matrix_pointers        guess  gives pointers to the current mesh-to-world 3x3 matrix (0x648c30) and translation (0x648c20)
+0x00446f20  mesh_faces_a                 guess  draws a mesh part's faces that face the camera (eye . normal (+ d with perspective, 0x642674) <= 0; eye at [0x642618]): indices to 0x63e0e8, vertices transformed on demand
+0x00447460  mesh_faces_b                 guess  the same cull test and face layout as mesh_faces_a (0x20-byte faces), a larger variant (lighting or textures; not read)
+0x0044d310  object_draw                  guess  draws an object's mesh parts (mesh_part_draw); in the shadow pass (0x571701 set) registers it as a caster instead (shadow_project_caster)
 0x0044f260  set_model_transform          guess  sets the world transform for the next model from a position (float[3]), an angle and a scale, through the camera's rotation (0x6b6b18) and offset
 0x0044fdc0  animation_blend              guess  sets a model's pose between two keyframes by the fraction since the tick: 3D animation is smooth at any frame rate
 0x00450340  sound_create                 sure   the sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem)
@@ -286,6 +291,7 @@
 0x004c2050  script_weapon_new          sure   script command Weapon_New(name, item script[, owner][, count]): as Item_New for a weapon; used for the heroes' weapons and by save_repair.rs
 0x004c2200  signature_command            sure   script command Signature(n): signature_show(n), or signature_hide with -1; also run by the scriptlet runner f_004763f0
 0x004c2270  script_register_command    guess  registers a script command (name, handler); the item commands are registered in one long run of calls
+0x004c65c0  mesh_part_draw               guess  draws one mesh part: mesh_faces_a or mesh_faces_b (by a flag) with the part's face list (+0x7c), face count (+0x24) and a vertex callback
 0x004c8ac0  screen_message_init          sure   constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init); widescreen.rs moves x by half the extra width
 0x004c8b50  message_init                 guess  the battle message's common setup: copies the text (+0x2d4, 32 bytes), colour, scale 1.0 (+0x318), state 1, x and y from a map point (+0x304 = 0: moves with the camera)
 0x004c8d50  message_draw                 guess  draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set, faded by its state

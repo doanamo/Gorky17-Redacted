@@ -44,7 +44,7 @@ const DEFAULT: f32 = 0.075;
 /// Shadows shorter than this (screen pixels) count as this long, so a tiny one doesn't blur at once.
 const MIN_LENGTH: f32 = 20.0;
 /// The widest blur radius, in screen pixels (game pixels, 640 × 480 or wider).
-const MAX_RADIUS: f32 = 16.0;
+pub const MAX_RADIUS: f32 = 16.0;
 
 const SHADOW_BUFFER: u32 = 0x54_bf04;
 const SHADOW_SIDE: u32 = 0x54_bf0c;
@@ -122,9 +122,7 @@ fn f(a: u32) -> f32 {
 /// corners: the transform it left at 0x56f2b0 (3 × 3) and 0x56f2a0, the perspective (0x5a5b80,
 /// 0x508558), then x' = (x + 1) · W / 2, y' = (1 − y) · H / 2.
 fn to_screen(p: [f32; 3]) -> (f32, f32) {
-    let m: [f32; 9] = std::array::from_fn(|i| f(0x56_f2b0 + 4 * i as u32));
-    let t: [f32; 3] = std::array::from_fn(|i| f(0x56_f2a0 + 4 * i as u32));
-    let mut v: [f32; 3] = std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r]);
+    let mut v = to_camera(p);
     if rd8(0x5a_5b80) != 0 && v[2] != 0.0 {
         let k = f(0x50_8558) / v[2];
         v[0] *= k;
@@ -133,6 +131,27 @@ fn to_screen(p: [f32; 3]) -> (f32, f32) {
     let (w, h) = (rd32(SCREEN_W) as f32, rd32(SCREEN_H) as f32);
     ((v[0] + 1.0) * (w / 2.0), (1.0 - v[1]) * (h / 2.0))
 }
+
+/// A model-space point of the caster registered last in camera space: the transform the original
+/// left at 0x56f2b0 (3 × 3) and 0x56f2a0.
+fn to_camera(p: [f32; 3]) -> [f32; 3] {
+    let m: [f32; 9] = std::array::from_fn(|i| f(0x56_f2b0 + 4 * i as u32));
+    let t: [f32; 3] = std::array::from_fn(|i| f(0x56_f2a0 + 4 * i as u32));
+    std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r])
+}
+
+/// `--log-shadow` (the shadow map study): per object drawn, the last registered caster's feet on
+/// screen and in camera space, its transform and its box.
+pub struct StudyFeet {
+    pub screen: (f32, f32),
+    pub camera: [f32; 3],
+    /// The caster's model-to-camera transform (3 × 3, translation) and bounding box.
+    pub m: [f32; 9],
+    pub t: [f32; 3],
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+pub static STUDY_FEET: Mutex<Vec<(u32, StudyFeet)>> = Mutex::new(Vec::new());
 
 /// Hook on `shadow_project_caster` (f_00419970, thiscall: ecx the shadow object; stack: return
 /// address, ground height, two mesh words, the box's min and max (pointers to 3 floats), the
@@ -160,12 +179,17 @@ pub fn caster(c: &mut Cpu) -> bool {
         let (ground, min, max) = (f32::from_bits(args[0]), args[3], args[4]);
         let (cx, cz) = ((f(min) + f(max)) / 2.0, (f(min + 8) + f(max + 8)) / 2.0);
         let foot = to_screen([cx, ground, cz]);
+        // The scenery's depth line (shadow_map.rs) measures the Z-buffer under the feet.
+        let feet_camera = to_camera([cx, ground, cz]);
+        crate::shadow_map::note_feet(args[5], foot.0, foot.1, -feet_camera[2]);
         // The tip: the top of the box projected from the light onto the ground, as the original
         // projects the corners (the light in model space from the matrix behind 0x56f2e0 and the
         // translation behind 0x56f2dc, the light at +0x240c).
         let (lm, lt) = (rd32(0x56_f2e0), rd32(0x56_f2dc));
         let light: [f32; 3] = std::array::from_fn(|i| f(this + 0x240c + 4 * i as u32));
         let l: [f32; 3] = std::array::from_fn(|r| (0..3).map(|k| f(lm + 4 * (3 * r + k) as u32) * light[k]).sum::<f32>() + f(lt + 4 * r as u32));
+        // The shadow map (shadow_map.rs): the light in camera space.
+        crate::shadow_map::note_light(to_camera(l), feet_camera, args[5]);
         let top = [cx, f(max + 4), cz];
         let length = if l[1] > top[1] + 0.01 && top[1] > ground {
             let k = (top[1] - ground) / (top[1] - l[1]);
@@ -179,6 +203,17 @@ pub fn caster(c: &mut Cpu) -> bool {
         }
         if crate::state().log_shadow {
             eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);
+            let (camera, light) = (to_camera([cx, ground, cz]), to_camera(l));
+            eprintln!(
+                "gorky17: shadow: camera obj {:#x} feet {:.5} {:.5} {:.5} light {:.4} {:.4} {:.4} perspective {} k {}",
+                args[5], camera[0], camera[1], camera[2], light[0], light[1], light[2], rd8(0x5a_5b80), f(0x50_8558)
+            );
+            let mut study = STUDY_FEET.lock().unwrap();
+            study.retain(|e| e.0 != args[5]);
+            let m: [f32; 9] = std::array::from_fn(|i| f(0x56_f2b0 + 4 * i as u32));
+            let t: [f32; 3] = std::array::from_fn(|i| f(0x56_f2a0 + 4 * i as u32));
+            let (lo, hi) = (std::array::from_fn(|i| f(min + 4 * i as u32)), std::array::from_fn(|i| f(max + 4 * i as u32)));
+            study.push((args[5], StudyFeet { screen: foot, camera, m, t, min: lo, max: hi }));
         }
     }
     // thiscall: pop the return address and the 7 arguments.
@@ -303,9 +338,19 @@ fn blur(
     });
 }
 
+/// This frame's casters' feet on screen and their shadows' lengths, as (x, y, length, 0) (the
+/// shadow maps' pass, shadow_map.rs).
+pub fn feet() -> Vec<[f32; 4]> {
+    STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| [f.x, f.y, f.length, 0.0]).collect()
+}
+
 /// Replace hook on `shadow_texture_upload` (f_0040d150): works out this frame's blurred levels,
-/// then lets the original run (its row copies come to `rt_shadow_texels`).
-pub fn upload(_c: &mut Cpu) -> bool {
+/// then lets the original run (its row copies come to `rt_shadow_texels`). With shadow maps (the default)
+/// the shadow maps' pass instead (shadow_map.rs), and the game's shadows are not drawn.
+pub fn upload(c: &mut Cpu) -> bool {
+    if crate::state().shadow_maps && crate::state().direct3d {
+        return crate::shadow_map::shadow_pass_instead(c);
+    }
     let factor = crate::state().shadow_penumbra;
     let mut s = STATE.lock().unwrap();
     if let Some(l) = s.levels.take() {

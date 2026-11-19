@@ -401,6 +401,167 @@ fragment Depth fragment_paint_depth(Plain in [[stage_in]], const device float *d
     return o;
 }
 
+// The shadow maps' pass (shadow_map.rs, step 3): every pixel the 3D scene shows (scenery and
+// characters) is taken back into camera space from its depth and darkened by how much of a small
+// area around it in the shadow map lies nearer the light. A character's depth is its camera depth;
+// the scenery's goes through the location's line (calibrated from the feet). The area grows from
+// the feet to the tip of the nearest caster's shadow, as the soft edge does.
+struct ShadowParams {
+    float4 light[4];                       // camera space to the map: rows; z linear 0..1
+    float frame_w; float frame_h; float k; uint perspective;
+    float slope; float offset; float strength; float bias;
+    uint feet; float factor; float max_radius; float map_size;
+    uint debug; float inv_range; float lit_scale; float body;   // --shadow-debug; 1 / the map's depth range (camera units); facing buffer pixels per game pixel
+    float4 light_at;                       // the light: a point (w 1) or toward it (w 0), camera space
+};
+float4 light_clip(constant ShadowParams &s, float3 p) {
+    return float4(dot(s.light[0].xyz, p) + s.light[0].w, dot(s.light[1].xyz, p) + s.light[1].w,
+                  dot(s.light[2].xyz, p) + s.light[2].w, dot(s.light[3].xyz, p) + s.light[3].w);
+}
+float2 map_uv(float4 c) { return float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5); }
+fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
+                                depth2d<float> map [[texture(1)]], const device float *scenery [[buffer(0)]],
+                                constant ShadowParams &s [[buffer(1)]], const device float4 *feet [[buffer(2)]],
+                                constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]],
+                                texture2d<float> facing [[texture(2)]]) {
+    constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
+    // Compares with the map and blends the 2 x 2 nearest texels' answers (hardware filtering):
+    // 1 where the point is lit. Outside the map (and where no caster was drawn, depth 1) lit.
+    constexpr sampler lit(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
+    float d = DEPTH_READ(uint2(in.position.xy), 0);
+    if (d >= 1.0 || s.debug == 3) return float4(1.0);
+    float2 g = game_position(in.position.xy, f);
+    uint2 gp = game_pixel(g);
+    // In front of the scenery's own depth: a character (its depth is the camera depth).
+    float zs = scenery[gp.y * GAME_COLS + gp.x];
+    bool character = d < zs - 0.0002;
+    // The scenery's depth from the smoothed picture (no terraces), bilinear between game pixels;
+    // where a neighbour lies across an edge (more than two steps away) the pixel's own.
+    float scenery_z = d;
+    if (!character) {
+        float2 q = clamp(g - 0.5, float2(0.0), float2(GAME_LAST, 479));
+        uint2 a = uint2(q);
+        uint2 b = min(a + 1, uint2(GAME_LAST, 479));
+        float2 t = q - float2(a);
+        float z00 = smooth[a.y * GAME_COLS + a.x], z10 = smooth[a.y * GAME_COLS + b.x];
+        float z01 = smooth[b.y * GAME_COLS + a.x], z11 = smooth[b.y * GAME_COLS + b.x];
+        float own = smooth[gp.y * GAME_COLS + gp.x];
+        float edge = 2.0 * 220.0 / 65535.0;
+        if (abs(z00 - own) < edge && abs(z10 - own) < edge && abs(z01 - own) < edge && abs(z11 - own) < edge)
+            scenery_z = mix(mix(z00, z10, t.x), mix(z01, z11, t.x), t.y);
+        else
+            scenery_z = own;
+    }
+    // A vertex's screen depth is 0.998 x its camera depth (shadow_map.rs, SCREEN_DEPTH).
+    float camera_depth = character ? d / 0.998 : (scenery_z - s.offset) / s.slope;
+    if (s.debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
+    // On the characters only a share of the strength (`--shadow-body`): lit from behind, nearly
+    // all of a body the camera sees is turned from the light (the user: too dark, 2026-11-19).
+    float strength = character ? s.strength * s.body : s.strength;
+    // A character's own lighting from the shadows' light (shadow_map.rs, vertex_facing): n · L of
+    // its smooth normals, from the facing buffer where its surface there is this pixel's (within
+    // 1% of the depth); a side turned from the light darkens like a shadow, by up to `strength`.
+    float lit_by = 1.0;
+    bool found = false;
+    if (character) {
+        uint2 fp = min(uint2(g * s.lit_scale), uint2(facing.get_width() - 1, facing.get_height() - 1));
+        float2 fl = facing.read(fp).xy;
+        found = fl.y > 0.0 && abs(fl.y - camera_depth) < 0.01 * camera_depth;
+        if (found) lit_by = smoothstep(-0.1, 0.5, fl.x);
+    }
+    if (s.debug == 7) return !character ? float4(0.6, 0.6, 0.6, 1.0) : (found ? float4(float3(lit_by), 1.0) : float4(1.0, 0.2, 0.2, 1.0));
+    float2 sc = g - 0.5;                   // Direct3D's pixel centres at whole coordinates
+    float nx = 2.0 * sc.x / s.frame_w - 1.0, ny = 1.0 - 2.0 * sc.y / s.frame_h;
+    float cz = -camera_depth;
+    // Screen x, y also 0.998 x the camera's (shadow_map.rs, SCREEN_DEPTH).
+    float3 p = s.perspective != 0 ? float3(nx * cz / (s.k * 0.998), ny * cz / (s.k * 0.998), cz) : float3(nx / 0.998, ny / 0.998, cz);
+    // The surface's normal from how the rebuilt position changes between neighbouring pixels,
+    // turned toward the camera; and the way to the light.
+    float3 n = cross(dfdx(p), dfdy(p));
+    n = length(n) > 0.0 ? normalize(n) : float3(0.0, 0.0, 1.0);
+    if (dot(n, -p) < 0.0 && s.perspective != 0) n = -n;
+    if (dot(n, float3(0.0, 0.0, 1.0)) < 0.0 && s.perspective == 0) n = -n;
+    float3 to_light = normalize(s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz);
+    if (s.debug == 4) {
+        // How well a character's own surface finds itself in the map (no offset, no bias): within
+        // a texel's depth green, behind red, in front (the map deeper: geometry missing or moved)
+        // blue; scenery grey.
+        if (!character) return float4(0.6, 0.6, 0.6, 1.0);
+        float4 c4 = light_clip(s, p);
+        float2 uv4 = map_uv(c4);
+        float m4 = map.sample(nearest, uv4);
+        float2 e4 = map_uv(light_clip(s, p + float3(0.01, 0.0, 0.0))) - uv4;
+        float tw = 0.01 / (max(length(e4), 1e-6) * s.map_size) * s.inv_range;
+        float diff = (c4.z - m4) / tw;
+        return abs(diff) < 1.0 ? float4(0.3, 1.0, 0.3, 1.0) : (diff > 0.0 ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 0.3, 1.0, 1.0));
+    }
+    // The map holds the casters' faces turned from the light (shadow_map.rs, away_from_light), so
+    // a character's side turned from the light finds itself there, not its other side: it stays
+    // the game's lighting's to darken, and what lies between it and the light still shades it.
+    if (s.debug == 6 && character && dot(n, to_light) < 0.1) return float4(1.0, 1.0, 0.3, 1.0);
+    // Normal offset: the point moved by 1.5 map texels along its normal toward the light's side
+    // before the lookup (on a side turned from the light into the body, in front of its own
+    // face in the map), so a surface doesn't shade itself.
+    float4 c0 = light_clip(s, p);
+    float2 e1 = map_uv(light_clip(s, p + float3(0.01, 0.0, 0.0))) - map_uv(c0);
+    float2 e2 = map_uv(light_clip(s, p + float3(0.0, 0.01, 0.0))) - map_uv(c0);
+    float texel_world = 0.01 / (max(max(length(e1), length(e2)), 1e-6) * s.map_size);
+    // Measured in the map: the walk's camera space is squashed in depth (height becomes a small
+    // depth difference), so a step of texel_world along a normal facing the camera can cross many
+    // texels; the step is cut to what moves the lookup 1.5 texels.
+    float3 toward = dot(n, to_light) < 0.0 ? -n : n;
+    float2 per = map_uv(light_clip(s, p + toward * texel_world)) - map_uv(c0);
+    float moved = length(per) * s.map_size;
+    p += toward * 1.5 * texel_world / max(moved, 1.0);
+    float4 c = light_clip(s, p);
+    if (c.w <= 0.0) return float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
+    float2 uv = map_uv(c);
+    if (any(uv < 0.0) || any(uv > 1.0)) return s.debug == 2 ? float4(0.3, 0.3, 1.0, 1.0) : float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
+    if (s.debug == 5) {
+        // How far in front of the point (toward the light) the surface that shades it is: lit
+        // green; shaded yellow when it is close (its own neighbouring faces), red when far.
+        float m = map.sample(nearest, uv);
+        if (m >= 1.0 || c.z - s.bias <= m) return float4(0.3, 1.0, 0.3, 1.0);
+        float t = clamp((c.z - m) / s.inv_range / 0.02, 0.0, 1.0);
+        return float4(1.0, 1.0 - t, 0.2, 1.0);
+    }
+    if (s.debug == 2 || s.debug == 6) {
+        float m = map.sample(nearest, uv);
+        return m >= 1.0 ? float4(0.3, 0.3, 1.0, 1.0) : (c.z - s.bias > m ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0));
+    }
+    // The soft edge: from the distance d to the nearest feet (screen pixels, at most the shadow's
+    // length L), at most max_radius, turned into the map's units at this point.
+    float best = 1e30, length_ = 1.0;
+    for (uint i = 0; i < s.feet; i++) {
+        float2 to = feet[i].xy - sc;
+        float dd = dot(to, to);
+        if (dd < best) { best = dd; length_ = feet[i].z; }
+    }
+    float dist = min(sqrt(best), length_);
+    // Only on the scenery: a character's pixel is far from its feet on screen because it stands
+    // higher, not because a long shadow reaches it, and what shades it (an arm, its own side)
+    // is right beside it. Characters get the sharp test (one texel).
+    // Growing with the cube of the distance (the user: the far end more spread, 2026-11-19):
+    // `factor` x L at the tip, an eighth of it halfway, nearly nothing at the feet.
+    float t = dist / max(length_, 1.0);
+    float r = s.feet > 0 && !character ? min(s.factor * length_ * t * t * t, s.max_radius) : 0.0;
+    float r_camera = r * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
+    float2 u1 = map_uv(light_clip(s, p + float3(r_camera, 0.0, 0.0))) - uv;
+    float2 u2 = map_uv(light_clip(s, p + float3(0.0, r_camera, 0.0))) - uv;
+    // At least 1.5 texels, so the map's texels never show as steps (near the feet the soft
+    // edge is nearly 0).
+    float radius = max(max(length(u1), length(u2)), 1.5 / s.map_size);
+    // The wider the area, the more of a curved surface's own nearer parts it holds: the bias
+    // grows with it (1.5 x its radius in depth), or bodies shade themselves all over; and with
+    // the map's texel (2 texels' worth), against speckles where texels are large.
+    float bias = s.bias + (1.5 * r_camera + 2.0 * texel_world) * s.inv_range;
+    float shadowed = 0.0;
+    for (int j = -2; j <= 2; j++)
+        for (int i = -2; i <= 2; i++)
+            shadowed += 1.0 - map.sample_compare(lit, uv + float2(i, j) * 0.5 * radius, min(c.z - bias, 1.0));
+    return float4(float3(1.0 - strength * (1.0 - min(1.0 - shadowed / 25.0, lit_by))), 1.0);
+}
+
 // The twins shrunk to 640x480 for guest memory: the average colour of the twin pixels each game
 // pixel covers, the depth at its middle, and whether those depths differ (a "mixed" pixel: see
 // `paint_depths`).
@@ -564,6 +725,8 @@ pub struct Renderer {
     shrink: Pipeline,
     /// The hardware zoom's stretch (`stretch`), and the same from MetalFX's picture.
     stretch: Pipeline,
+    /// The shadow maps' pass (`shadow_pass`): multiplies the twin by the light.
+    shadow: Pipeline,
     stretch_upscaled: Pipeline,
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
@@ -650,6 +813,22 @@ impl Renderer {
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
         let stretch = pipeline("vertex_full", "fragment_stretch", &bgra, true, MTLColorWriteMask::All)?;
         let stretch_upscaled = pipeline("vertex_full", "fragment_stretch_upscaled", &bgra, true, MTLColorWriteMask::All)?;
+        let shadow = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setRasterSampleCount(samples);
+            d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
+            d.setFragmentFunction(Some(&*function(&library, "fragment_shadow")?));
+            // SAFETY: attachment 0 exists.
+            let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+            a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            // The twin times the shader's light: source · destination.
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::DestinationColor);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::Zero);
+            a.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
+            a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_shadow: {e}"))?
+        };
         let [a, b, c] = clear_pipelines;
         let clear_pipelines = [a?, b?, c?];
         let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
@@ -688,6 +867,7 @@ impl Renderer {
             shrink,
             stretch,
             stretch_upscaled,
+            shadow,
             pass: None,
             locked: HashMap::new(),
             shown: Vec::new(),
@@ -1130,6 +1310,60 @@ impl Renderer {
         let s = self.depth_state(function, write);
         self.depth_states.insert((function, write), s.clone());
         s
+    }
+
+    /// The shadow maps' pass (shadow_map.rs): `target`'s twin multiplied by the light at each
+    /// pixel (`fragment_shadow`), from the depth twin, the shadow `map`, the scenery's depths
+    /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480), the parameters (the
+    /// shader's `ShadowParams`) and the casters' feet (x, y, length, 0).
+    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &[f32], smooth: &[f32], params: &[u8], feet: &[[f32; 4]]) {
+        let Some(index) = self.target_index(target.surface) else { return };
+        if !self.depth_ready {
+            return;
+        }
+        self.end_pass();
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachment 0 exists; the textures are live.
+        unsafe {
+            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+            let t = &self.targets[index];
+            match &t.samples {
+                Some(m) => {
+                    c.setTexture(Some(m));
+                    c.setResolveTexture(Some(&t.color));
+                    c.setStoreAction(MTLStoreAction::StoreAndMultisampleResolve);
+                }
+                None => {
+                    c.setTexture(Some(&t.color));
+                    c.setStoreAction(MTLStoreAction::Store);
+                }
+            }
+            c.setLoadAction(MTLLoadAction::Load);
+        }
+        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        encoder.setRenderPipelineState(&self.shadow);
+        let scenery_buffer = buffer(&self.device, scenery);
+        let smooth_buffer = buffer(&self.device, smooth);
+        let feet_buffer = buffer(&self.device, if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet });
+        let fit = self.fit();
+        // SAFETY: textures and buffers as the shader declares them.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
+            encoder.setFragmentTexture_atIndex(Some(map), 1);
+            encoder.setFragmentTexture_atIndex(Some(facing), 2);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&scenery_buffer), 0, 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::new(params.as_ptr() as *mut std::ffi::c_void).unwrap(), params.len(), 1);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&feet_buffer), 0, 2);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 3);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&smooth_buffer), 0, 4);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
+        commands.commit();
+        self.committed("shadow", &commands);
+        self.mark_newer(target.surface);
+        self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);
     }
 
     /// Clear2: fills rectangles (game pixels) of the target's twin with a colour (flags 1)
@@ -1898,7 +2132,7 @@ fn wanted_size(fixed_scale: Option<f32>) -> (u32, u32) {
 
 /// Metal's primitive and the index list for a Direct3D primitive type; fans (which Metal
 /// doesn't have) become triangle lists. None: a type we don't draw, or an index out of range.
-fn primitive(kind: u32, vertices: usize, indices: Option<&[u16]>) -> Option<(MTLPrimitiveType, Option<Vec<u16>>)> {
+pub(crate) fn primitive(kind: u32, vertices: usize, indices: Option<&[u16]>) -> Option<(MTLPrimitiveType, Option<Vec<u16>>)> {
     if indices.is_some_and(|i| i.iter().any(|&v| v as usize >= vertices)) {
         return None;
     }

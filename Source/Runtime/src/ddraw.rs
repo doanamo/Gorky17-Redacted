@@ -375,6 +375,16 @@ impl DirectDraw {
         Some((target, depth))
     }
 
+    /// The render target's and its Z-buffer's memory (the shadow maps' pass, shadow_map.rs).
+    pub fn target_and_depth(&mut self) -> Option<(crate::direct3d::Mem, Option<crate::direct3d::Mem>)> {
+        self.target_mems()
+    }
+
+    /// The render target's Z-buffer memory (the shadow map study, studies.rs).
+    pub fn depth_mem(&mut self) -> Option<crate::direct3d::Mem> {
+        self.target_mems().and_then(|(_, d)| d)
+    }
+
     /// The first surface attached to `addr` whose caps include `caps`.
     fn attached_with(&mut self, addr: u32, caps: u32) -> Option<u32> {
         let attached = self.surface(addr)?.attached.clone();
@@ -1143,6 +1153,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             let refresh = display.unwrap_or_else(|| s.clock.wait_for_refresh());
             crate::cursor::frame_finished();
             crate::trap::game_frame();
+            crate::shadow_map::end_frame();
             let front_pixels = dd.surface(this).expect("front").pixels;
             let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
             let Some(back_pixels) = back_pixels else {
@@ -1284,6 +1295,10 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                         if s.log_shadow {
                             crate::studies::log_shadow_draw(kind, &v, indices.as_deref(), &dd.render_states);
                         }
+                        if let Some(z) = d.as_ref() {
+                            crate::shadow_map::before_draw(z);
+                        }
+                        crate::shadow_map::collect(kind, &v, indices.as_deref(), &dd.render_states);
                         let states = dd.render_states.clone();
                         if let Some(m) = dd.metal.as_mut() {
                             m.draw(t, d, kind, &v, indices.as_deref(), &states, texture);

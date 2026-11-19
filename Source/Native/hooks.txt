@@ -54,6 +54,9 @@
 0x0040cc30 replace shadow_texture_create
 # Shadows: a soft edge growing with the distance from the feet (shadow_penumbra.rs).
 0x0040d150 replace shadow_texture_upload
+# Shadow maps: the faces the game culls itself go to the shadow map too (shadow_map.rs).
+0x00446f20 replace mesh_faces_a
+0x00447460 replace mesh_faces_b
 0x0040eed0 replace load_music
 # Widescreen: the location drawn for a fade (outside draw_screen) gets its wide frame.
 0x0042da80 replace location_frame_thunk

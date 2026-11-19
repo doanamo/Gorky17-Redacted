@@ -305,6 +305,67 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
         "gorky17: shadow: draw {n} obj {:#x} kind {kind} v {} i {} x {:.1}..{:.1} y {:.1}..{:.1} z {:.5}..{:.5} rhw {:.6}..{:.6} zenable {:?} zwrite {:?} grad {:.6},{:.6}{at}",
         rd32(0x59_2868), v.len(), indices.map_or(0, |i| i.len()), x.0, x.1, y.0, y.1, z.0, z.1, w.0, w.1, states.get(&7), states.get(&14), grad.0, grad.1
     );
+    // The shadow map study: the vertex nearest the drawn object's feet (shadow_penumbra.rs), and
+    // the feet in camera space, to fit the screen depth against the camera's.
+    if let Some((_, feet)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == o) {
+        let d = |p: &crate::direct3d::Vertex| (p.x - feet.screen.0).hypot(p.y - feet.screen.1);
+        // The scenery's depth under the feet: the Z-buffer in guest memory, where the game wrote
+        // the background's depths this frame (16 bits, 0..65535 = 0..1).
+        let scenery = crate::state().ddraw.depth_mem().map(|z| {
+            let (x, y) = (feet.screen.0.round() as u32, feet.screen.1.round() as u32);
+            crate::cpu::rd16(z.pixels + y * z.pitch + 2 * x) as f32 / 65535.0
+        });
+        if let Some(zs) = scenery {
+            eprintln!("gorky17: shadow: scenery draw {n} obj {o:#x} feet {:.2} {:.2} camera z {:.5} scenery z {zs:.5} perspective {}", feet.screen.0, feet.screen.1, feet.camera[2], rd32(0x5a_5b80) & 0xff);
+        }
+        if let Some(p) = v.iter().min_by(|a, b| d(a).total_cmp(&d(b))) {
+            eprintln!(
+                "gorky17: shadow: pair draw {n} obj {o:#x} vertex {:.2} {:.2} {:.6} {:.6} dist {:.2} feet {:.2} {:.2} camera {:.5} {:.5} {:.5} perspective {} k {}",
+                p.x, p.y, p.z, p.rhw, d(p), feet.screen.0, feet.screen.1, feet.camera[0], feet.camera[1], feet.camera[2],
+                rd32(0x5a_5b80) & 0xff, f32::from_bits(rd32(0x50_8558))
+            );
+        }
+    }
+    // The shadow map study, stricter: every vertex taken back from the screen into the caster's
+    // model space, its camera depth from the screen depth by two guesses (H1: -z; H2: the fit
+    // -(z + 0.030861) / 1.022620); how many land inside the caster's box (1 model unit to spare).
+    if let Some((_, c)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == o) {
+        let (w, h) = (rd32(0x51_cbc0) as f32, rd32(0x51_cbc4) as f32);
+        let k = f32::from_bits(rd32(0x50_8558));
+        let inv = invert3(c.m);
+        let inside = |depth: &dyn Fn(f32) -> f32| {
+            v.iter().filter(|p| {
+                let vz = depth(p.z);
+                // Screen x = (k vx / vz + 1) W / 2, screen y = (1 - k vy / vz) H / 2.
+                let vx = (2.0 * p.x / w - 1.0) * vz / k;
+                let vy = (1.0 - 2.0 * p.y / h) * vz / k;
+                let d = [vx - c.t[0], vy - c.t[1], vz - c.t[2]];
+                let q: [f32; 3] = std::array::from_fn(|r| inv[3 * r] * d[0] + inv[3 * r + 1] * d[1] + inv[3 * r + 2] * d[2]);
+                (0..3).all(|i| q[i] >= c.min[i] - 1.0 && q[i] <= c.max[i] + 1.0)
+            }).count()
+        };
+        if rd32(0x5a_5b80) & 0xff != 0 && !v.is_empty() {
+            eprintln!(
+                "gorky17: shadow: inside draw {n} obj {o:#x} vertices {} h1 {} h2 {}",
+                v.len(), inside(&|z| -z), inside(&|z| -(z + 0.030861) / 1.022620)
+            );
+        } else if !v.is_empty() {
+            // Orthographic (the walk): screen x = (vx + 1) W / 2, y = (1 - vy) H / 2, no divide;
+            // depth by two guesses (o1: -z; o2: the feet fit -(z + 0.079565) / 1.145265).
+            let inside_ortho = |depth: &dyn Fn(f32) -> f32| {
+                v.iter().filter(|p| {
+                    let (vx, vy, vz) = (2.0 * p.x / w - 1.0, 1.0 - 2.0 * p.y / h, depth(p.z));
+                    let d = [vx - c.t[0], vy - c.t[1], vz - c.t[2]];
+                    let q: [f32; 3] = std::array::from_fn(|r| inv[3 * r] * d[0] + inv[3 * r + 1] * d[1] + inv[3 * r + 2] * d[2]);
+                    (0..3).all(|i| q[i] >= c.min[i] - 1.0 && q[i] <= c.max[i] + 1.0)
+                }).count()
+            };
+            eprintln!(
+                "gorky17: shadow: inside-ortho draw {n} obj {o:#x} vertices {} o1 {} o2 {} z {:.5}..{:.5} camera z {:.5}",
+                v.len(), inside_ortho(&|z| -z), inside_ortho(&|z| -(z + 0.079565) / 1.145265), z.0, z.1, c.t[2]
+            );
+        }
+    }
     // The texture coordinates' ranges (widescreen: the shadow receivers map screen tiles to the
     // shadow texture).
     let (u, tv) = (range(&|p| p.u), range(&|p| p.v));
@@ -315,6 +376,14 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
         eprintln!(
             "gorky17: shadow: globals draw {n}: light {:.2} {:.2} {:.2} casters {} projection scale {:.3} perspective {} shadow-option {}",
             f(0x56f2e8 + 0x240c), f(0x56f2e8 + 0x2410), f(0x56f2e8 + 0x2414), rd32(0x56f2e8 + 0x2000), f(0x50_8558), rd32(0x5a_5b80) & 0xff, rd32(0x59_178c)
+        );
+        // The 3D camera (camera_build_projection, f_0042cf60, perspective branch): field of view,
+        // target and eye, near and far, and the scale words it uses.
+        let fl = |a: u32| f(a);
+        eprintln!(
+            "gorky17: shadow: view draw {n}: fov {} target {} {} {} eye {} {} {} near {} far {} scales {} {} {} {} roll {}",
+            fl(0x5a_5b64), fl(0x5a_5b68), fl(0x5a_5b6c), fl(0x5a_5b70), fl(0x5a_5b74), fl(0x5a_5b78), fl(0x5a_5b7c),
+            rd32(0x51_cbc8) as i32, rd32(0x51_cbcc) as i32, fl(0x51_ecc0), fl(0x51_ecc4), fl(0x51_ecc8), fl(0x51_eccc), fl(0x5a_5b84)
         );
     }
 }
@@ -437,4 +506,12 @@ pub fn dump_video(file: &str, out: &str, processed: bool, chroma: bool) -> Resul
     }
     std::fs::write(out, data).map_err(|e| format!("{out}: {e}"))?;
     Ok(format!("{w}x{h}, {} pictures", pictures.len()))
+}
+
+/// The inverse of a 3 × 3 matrix (rows), for the shadow map study.
+fn invert3(m: [f32; 9]) -> [f32; 9] {
+    let [a, b, c, d, e, f, g, h, i] = m.map(|x| x as f64);
+    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    let r = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d];
+    r.map(|x| (x / det) as f32)
 }
