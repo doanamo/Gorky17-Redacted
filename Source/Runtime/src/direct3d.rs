@@ -251,15 +251,19 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
     return o;
 }
 
+// texture_alpha: 0 none, 1 the texture's own, 2 from `alpha_tex` (an upscaled texture: MetalFX
+// gives colour only, its alpha comes from the game's texture; texture_upscale.rs).
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; };
 
 struct Shaded { float4 color [[color(0)]]; float depth [[depth(any)]]; };
 
 fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(0)]],
-                            sampler smp [[sampler(0)]], constant Shading &s [[buffer(0)]]) {
+                            sampler smp [[sampler(0)]], constant Shading &s [[buffer(0)]],
+                            texture2d<float> alpha_tex [[texture(1)]]) {
     float4 c = in.diffuse;
     if (s.textured != 0) {
         float4 t = tex.sample(smp, in.uv);
+        if (s.texture_alpha == 2) t.a = alpha_tex.sample(smp, in.uv).a;
         switch (s.blend) {                                  // D3DTEXTUREBLEND
             case 1: case 7: c = t; break;                   // decal, copy
             case 3: c = float4(mix(c.rgb, t.rgb, t.a), c.a); break; // decal alpha
@@ -1198,7 +1202,7 @@ impl Renderer {
         let texture = texture.map(|t| self.texture(t));
         let original = texture_surface.and_then(|s| self.textures.get(&s)).map(|e| e.copies[e.current].texture.clone());
         if let (Some(dump), Some(t), Some(surface), Some(masks)) = (self.texture_dump.as_mut(), original.as_ref(), texture_surface, texture_masks) {
-            let sampling = crate::texture_study::Sampling { mag: state(TEXTUREMAG, 2), min: state(TEXTUREMIN, 2), u: state(TEXTUREADDRESSU, 1), v: state(TEXTUREADDRESSV, 1) };
+            let sampling = crate::texture_study::Sampling { mag: state(TEXTUREMAG, 2), min: state(TEXTUREMIN, 2), u: state(TEXTUREADDRESSU, 1), v: state(TEXTUREADDRESSV, 1), blend: [state(ALPHABLENDENABLE, 0), state(SRCBLEND, 2), state(DESTBLEND, 1), state(TEXTUREMAPBLEND, 2)] };
             dump.drawn(&self.device, &self.queue, surface, t, masks, sampling);
             let order: Vec<usize> = match &indices {
                 Some(i) => i.iter().map(|&v| v as usize).collect(),
@@ -1242,7 +1246,12 @@ impl Renderer {
         encoder.setTriangleFillMode(if state(FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
         struct Shading(u32, u32, u32, u32);
-        let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture.as_ref().is_some_and(|t| t.1) as u32);
+        let texture_alpha = match &texture {
+            Some((_, true, Some(_))) => 2,
+            Some((_, true, None)) => 1,
+            _ => 0,
+        };
+        let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture_alpha);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
@@ -1267,6 +1276,7 @@ impl Renderer {
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&shading).cast(), 16, 0);
             encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
+            encoder.setFragmentTexture_atIndex(Some(texture.as_ref().and_then(|t| t.2.as_ref()).unwrap_or(&self.white)), 1);
             match &indices {
                 Some(i) => {
                     let index_buffer = buffer(&self.device, i);
@@ -1429,7 +1439,7 @@ impl Renderer {
     /// The texture of a surface, uploaded (converted to BGRA 8) unless already there; and
     /// whether its format has alpha. See `TextureCopies`: after a rewrite only the rows that
     /// differ from what the chosen copy holds are converted and uploaded.
-    fn texture(&mut self, t: TextureSource) -> (Texture, bool) {
+    fn texture(&mut self, t: TextureSource) -> (Texture, bool, Option<Texture>) {
         let surface = t.surface;
         self.upload(t);
         self.drawn_texture(surface)
@@ -1438,13 +1448,16 @@ impl Renderer {
     /// What a draw samples for a surface `upload` has seen: its current copy, or that copy
     /// upscaled by MetalFX once it has stayed the same for `STABLE_FLIPS` flips
     /// (texture_upscale.rs).
-    fn drawn_texture(&mut self, surface: u32) -> (Texture, bool) {
+    /// Also, for an upscaled texture with alpha: the current copy, which holds its alpha
+    /// (MetalFX upscales colour only and gives opaque alpha).
+    fn drawn_texture(&mut self, surface: u32) -> (Texture, bool, Option<Texture>) {
         let frames = self.frames;
         let e = self.textures.get_mut(&surface).expect("uploaded texture");
-        if let Some(u) = &e.upscaled {
-            return (u.clone(), e.alpha);
-        }
         let copy = e.copies[e.current].texture.clone();
+        let alpha_source = e.alpha.then(|| copy.clone());
+        if let Some(u) = &e.upscaled {
+            return (u.clone(), e.alpha, alpha_source);
+        }
         if let Some(up) = self.texture_upscaler.as_mut().filter(|_| frames >= e.changed_at + crate::texture_upscale::STABLE_FLIPS) {
             if let Some((t, commands)) = up.upscale(&self.device, &self.queue, &copy) {
                 if self.log {
@@ -1452,10 +1465,10 @@ impl Renderer {
                     self.timing.0.push(("texture upscale", commands));
                 }
                 e.upscaled = Some(t.clone());
-                return (t, e.alpha);
+                return (t, e.alpha, alpha_source);
             }
         }
-        (copy, e.alpha)
+        (copy, e.alpha, None)
     }
 
     /// A surface's texels into its current copy, unless already there (see `texture`).

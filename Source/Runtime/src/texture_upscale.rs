@@ -5,7 +5,9 @@
 //! textures are 8×8 to 256×256 RGB565, all opaque (`Source/Runtime/RESULTS.md`, "Textures
 //! through MetalFX: the study"). A texture the game rewrites (the shadow, every frame) never
 //! stays the same long enough and is drawn as it is. The mipmaps (the game makes none) keep a
-//! large texture drawn small from shimmering.
+//! large texture drawn small from shimmering. MetalFX upscales colour only (its output is
+//! opaque), so a texture with alpha (ARGB 4444: the floating text, blood) takes its alpha from
+//! the game's own texture, sampled as before (`fragment_3d`, `texture_alpha` 2).
 //!
 //! The work goes into its own command buffer, committed on the renderer's queue before the
 //! draw's pass: the queue runs it first, and nothing waits for it.

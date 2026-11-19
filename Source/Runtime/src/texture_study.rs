@@ -12,7 +12,9 @@
 //! opaque); MetalFX's alpha is its output as it comes. Every new content of every surface gets a
 //! line `gorky17: texture-dump: …` with its size, channel masks, the sampler states of the draw
 //! (D3DFILTER mag/min: 1 nearest, 2 linear; D3DTADDRESS u/v: 1 wrap, 2 mirror, 3 clamp) and
-//! whether it was saved; `Tools/Analysis/Scripts/SummariseTextures.py` sums them up.
+//! whether it was saved; `Tools/Analysis/Scripts/SummariseTextures.py` sums them up. Every new
+//! blending of a surface gets a `gorky17: texture-blend: …` line (ALPHABLENDENABLE, SRCBLEND,
+//! DESTBLEND, TEXTUREMAPBLEND).
 //!
 //! It also measures how much each texture is magnified on screen: for every textured triangle
 //! (lists, strips, fans), its area in twin pixels (640×480 times the twin's scale) against its
@@ -44,6 +46,8 @@ pub struct TextureDump {
     /// Contents seen per surface.
     per_surface: HashMap<u32, usize>,
     saved: usize,
+    /// Blend states seen per surface (a `texture-blend:` line at each new one).
+    blends: HashSet<(u32, [u32; 4])>,
     /// Per surface: texture size, screen area (twin pixels), texel area, screen area magnified
     /// more than 1, 2 and 4 times.
     cover: HashMap<u32, Cover>,
@@ -64,6 +68,9 @@ pub struct Sampling {
     pub min: u32,
     pub u: u32,
     pub v: u32,
+    /// ALPHABLENDENABLE, SRCBLEND, DESTBLEND (D3DBLEND: 1 zero, 2 one, 3 srccolor,
+    /// 5 srcalpha, 6 invsrcalpha, 9 destcolor ...) and TEXTUREMAPBLEND (D3DTEXTUREBLEND).
+    pub blend: [u32; 4],
 }
 
 impl TextureDump {
@@ -71,12 +78,16 @@ impl TextureDump {
         if let Err(e) = std::fs::create_dir_all(&folder) {
             eprintln!("gorky17: texture-dump: can't make {}: {e}", folder.display());
         }
-        TextureDump { folder, seen: HashSet::new(), per_surface: HashMap::new(), saved: 0, cover: HashMap::new(), flips: 0 }
+        TextureDump { folder, seen: HashSet::new(), per_surface: HashMap::new(), saved: 0, blends: HashSet::new(), cover: HashMap::new(), flips: 0 }
     }
 
     /// A draw with `texture` (BGRA 8 in shared memory, as uploaded) of surface `surface`.
     pub fn drawn(&mut self, device: &ProtocolObject<dyn MTLDevice>, queue: &ProtocolObject<dyn MTLCommandQueue>, surface: u32, texture: &ProtocolObject<dyn MTLTexture>, masks: [u32; 4], sampling: Sampling) {
         let (w, h) = (texture.width(), texture.height());
+        if self.blends.insert((surface, sampling.blend)) {
+            let b = sampling.blend;
+            eprintln!("gorky17: texture-blend: surface {surface:#x} {w}x{h} alphablend {} src {} dest {} texturemapblend {}", b[0], b[1], b[2], b[3]);
+        }
         let texels = read(texture);
         let hash = {
             use std::hash::{Hash, Hasher};

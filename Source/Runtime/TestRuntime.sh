@@ -449,6 +449,12 @@ group_direct3d() {
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     expect "direct3d: --texture-scale 1 as before" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "6cbc5160274ab4cc"
+    # 2026-11-19: the "Enemy Turn" text's font is an ARGB 4444 texture; MetalFX gives opaque alpha,
+    # so upscaled it showed in black boxes: its alpha comes from the game's texture
+    # (texture_upscale.rs). Its frame 1200 (BattleTurnText.txt).
+    use_battle_save "$d/BattleLoadTurn"
+    run "$d/direct3d_turn.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Runtime/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurn"
+    expect "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "840c839c233259fc"
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"
