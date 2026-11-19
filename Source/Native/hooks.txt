@@ -29,6 +29,7 @@
 0x0045bef0 replace tooltip_draw
 0x00455d90 replace cursor_text_draw
 0x00481ce0 replace party_refresh
+0x00431ce0 replace world_object_remove
 0x00412f70 replace menu_refresh
 0x004134e0 replace build_main_menu
 0x004201d0 replace debug_keys_update

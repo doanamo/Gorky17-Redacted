@@ -775,6 +775,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         widescreen::DIALOGUE_LOAD => widescreen::dialogue_load(c),
         widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
         0x0048_1ce0 => party::refresh(c),
+        0x0043_1ce0 => party::removed(c),
         0x0041_34e0 => continue_game::build_menu(c),
         0x0041_2f70 => quick_save::refresh_menu(c),
         0x0042_01d0 => {

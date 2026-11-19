@@ -130,7 +130,9 @@
 0x00430070  camera_update_view          guess  camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c)
 0x00430200  camera_move_to               sure   camera object 0x54c100 (this): sets its position (+0x58 x, +0x5c y, whole pixels) clamped to the map, then camera_build_projection
 0x004302b0  camera_set_scale             guess  sets the camera's scale (+0x54, float: the zoom) and calls camera_update_view
+0x00431b40  find_object_by_name          guess  (name) -> the level's object of that name; the scriptlet command DELETEOBJECT (0x477cab) sets the deleted mark (+0x60) of what it returns
 0x00431c10  world_object_add             guess  puts an object at the head of the list 0x63bcb8 (prev +0x2bc, next +0x2c0), then calls its vtable +0x20 and +0x34; sounds and effects (ground_point_act)
+0x00431ce0  world_object_remove          sure   unlinks an object from the list 0x63bcb8 (prev +0x2bc, next +0x2c0) and calls its destructor (vtable +0x1c, 1); its two callers (the location tick 0x420397, change_location 0x41f16f) pass only objects with the deleted mark +0x60; hooked (party.rs: a deleted hero's items to the leader)
 0x00432570  positional_sound_stop        sure   destroys a positional sound's sound object (sound_destroy) and marks it stopped
 0x004325b0  positional_sound_start       sure   starts a sound at a place: "%s.wav", volume and pan from the place (0x432a70), looping or once
 0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
@@ -243,6 +245,7 @@
 0x00472020  save_game                    sure   writes a save: (path, name) to SaveGame\<n>.sav and its .dat
 0x00472400  load_game                    sure   loads the save at the path (the load slot's click, continue_game.rs, quick_save.rs); fades and changes location
 0x004763f0  run_scriptlet_command        guess  runs one scriptlet command by name (WALKAREA, SETHERO, SOUND, DOLLY, ZOOM, FADE_OUT...; "Unknown scriptlet command: %s")
+0x00478e20  start_scriptlet              guess  (name): starts a scriptlet (a cutscene, e.g. city-macfadden_death_B); called by script_start_scriptlet; save_repair.rs calls it for --repair-items "scriptlet NAME"
 0x0047ab90  menu_text_width             sure   the width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances
 0x0047ad40  menu_font_new                guess  the menu font object's constructor (thiscall; name 0x51db34, 256, 256, -6): a 0x1418-byte object, made in build_main_menu
 0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
@@ -283,6 +286,7 @@
 0x004b1d50  battle_panel_draw            sure   draws the battle panel: open popups (item list), portraits with HP bars, the pressed button, the weapon in hand with its ammo (frame 0x2c) and charges (item vtable 0xd0 has charges, 0xd8 how many; frames 0x2d/0x2e)
 0x004b2440  battle_panel_update          sure   the battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel
 0x004b3630  item_count_transfer        guess  the count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner
+0x004bf560  script_start_scriptlet       sure   script command StartScriptlet(name): start_scriptlet with the string argument (8-byte {type 4, string} entries); registered with the name at 0x4be311
 0x004c0f80  script_item_set_place      sure   script command Item_SetPlace(place): the current item's place through item_set_place
 0x004c1900  enable_heroes_command        sure   script command EnableHeroes: heroes present again (f_00481e20)
 0x004c1920  disable_heroes_command       sure   script command DisableHeroes: every party hero but the active one set to not present (hero+0x5c = 0), then party_refresh

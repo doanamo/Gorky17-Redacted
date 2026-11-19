@@ -93,7 +93,7 @@ pub fn parse_frames(text: &str) -> Vec<u32> {
 /// weapons the id of the ammo they use (+0x1a7c, a pointer; -1 = the weapon is thrown itself)
 /// and, for items, the name (`get_string` `f_0045ba60` of the item id, as the tooltip shows it)
 /// and the position `item_draw` (`f_004adb20`) draws it at (x, y, z through the pointers at
-/// +0x330/+0x334/+0x338). Then the party: each hero's name and position (+0x2456c..). Prints `gorky17: items frame N:` lines and goes on.
+/// +0x330/+0x334/+0x338). Then the party: each hero's name and position (+0x2456c..), and every hero object with its party flag and deleted mark. Prints `gorky17: items frame N:` lines and goes on.
 /// `--victory FRAME`: a battle won, as the game's debug key F7 does (0x45535a: the victory mode
 /// 0x64fd68's start, `f_00454890`): the heroes' victory animation and music, then the battle
 /// summary (the mode 0x650460, `f_00451d70`), to see them in repros.
@@ -200,6 +200,17 @@ pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
         })
         .collect();
     eprintln!("gorky17: items frame {frame}: party {party:?}");
+    // Every hero object of the level's list (party.rs): name, party flag (0 = in the party) and
+    // the deleted mark (+0x60, set by the scriptlet command DELETEOBJECT).
+    let heroes: Vec<String> = crate::party::heroes(c)
+        .into_iter()
+        .map(|hero| {
+            c.ecx = hero;
+            let name = cstr(crate::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
+            format!("{name} flag={} deleted={}", crate::party::flag(hero), rd32(hero + 0x60))
+        })
+        .collect();
+    eprintln!("gorky17: items frame {frame}: heroes {heroes:?}");
 }
 
 /// `--log-objects FIRST-LAST`: for the location's drawings FIRST to LAST (camera.rs counts

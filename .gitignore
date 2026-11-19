@@ -12,7 +12,7 @@
 # Analysis: our scripts (Tools/Analysis/Scripts, Tools/Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
 # Everything generated from the copyrighted exe (Ghidra project, logs, exports) goes to
 # Tools/Analysis/Output and stays local.
-/Tools/Analysis/Output/
+/Tools/Analysis/Output
 /Tools/Analysis/Backup/
 
 # What the running game writes (saves, settings, profiles): the player's, never tracked

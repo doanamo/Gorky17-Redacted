@@ -45,6 +45,7 @@ The user does all commits. `.gitignore` excludes `Game/`, `Installer/`, `Saves/`
 
 **Commands:**
 ```bash
+./LinkWorktree.sh                             # in a git worktree only: links the main checkout's game, analysis output, FFmpeg; copies Saves/
 Installer/ExtractGame.sh                      # GOG installer in Installer/ → Game/ + checksum list (needs innoextract)
 Tools/Analysis/Scripts/VerifyGame.sh          # proves Game/ is unchanged (526 files)
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
@@ -54,6 +55,7 @@ Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped wit
 Source/Runtime/TestRuntime.sh [group|all]     # runtime smoke test (~15 s); a group for what changed; all (~1 min)
 ```
 **Playing while building:** `./BuildGame.sh` may run while a game is open. It copies the new program to `Build/gorky17.new` and renames it over `Build/gorky17` (atomic); the open game keeps the old file until it quits, and the next `Build/gorky17` starts the new one. Never overwrite the file in place (macOS kills the running game).
+**Git worktrees** (e.g. a Claude Code session under `.claude/worktrees/<name>/`): a fresh worktree has only tracked files: no game, analysis output, saves or `Build/`. Run `./LinkWorktree.sh` there first: it links the main checkout's `Game/*`, `Soundtrack/*`, `Tools/Analysis/Output`, `Build/FFmpeg` and `Build/Downloads`, and **copies** `Saves/` (the worktree's runs never touch the user's saves; the user's newest saves stay in the main `Saves/`: copy one over to repro it). Then `./BuildGame.sh` builds the worktree's own `Build/` (about 16 s from nothing). Analysis scripts run there write into the main `Tools/Analysis/Output` (a link). Paths in commands stay relative to the worktree's root (2026-11-19).
 All checking scripts print `ok`/`DIFF` (or `skip`) per documented number (helper `Expect.sh`) and exit 1 on any difference. To re-test the analysis in a separate folder: both analysis scripts with `Tools/Analysis/Backup/RebuildTest`.
 
 ## Known facts
@@ -133,7 +135,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - The battle bar's item list in a grid (5 rows, up to 6 columns, 30 items; up to 4 entries as the original), seamless mirrored background: hooks on its update and draw, `item_list.rs` (2026-11-16); weapons with charges show the battle panel's battery and count in their cell (2026-11-17); the bottom border's corner kept at the left edge (2026-11-18).
 - Item tooltips show damage (red), level, the L/M/H shield row, or "+30 HP": hooks `item_tooltip_set`, `tooltip_draw`, `item_tooltip.rs` (2026-11-16).
 - Closing the inventory with an item on the mouse puts it back in the bag instead of losing it: hook `inventory_close` (`f_0042dd70`), `inventory_close.rs`, `--original-inventory` for the original; original-game bug 6 in `TODO.md` (2026-11-17).
-- A hero leaving the party gives their items to the leader, except Medusa, who gives nothing (only her own attacks; 2026-11-19), the way the game's give does (ammo added to the leader's stack, `set_item_owner`, back to the bag): hook `party_refresh` (`f_00481ce0`), `party.rs`; repro `ReproParty.sh` (2026-11-16, give path 2026-11-17).
+- A hero leaving the party gives their items to the leader, except Medusa, who gives nothing (only her own attacks; 2026-11-19), the way the game's give does (ammo added to the leader's stack, `set_item_owner`, back to the bag): hook `party_refresh` (`f_00481ce0`), `party.rs`; repro `ReproParty.sh` (2026-11-16, give path 2026-11-17). A hero deleted while in the party (MacFadden's death cutscene, `DELETEOBJECT`) hands them over too: hook `world_object_remove` (`f_00431ce0`); repro `ReproMacFadden.sh` (2026-11-19).
 - Main menu "continue" (first, when a numbered save exists): loads the newest save; hook `build_main_menu` (`f_004134e0`), `continue_game.rs`; repro `ReproContinue.sh`; "load" at y 296 in repro scripts (2026-11-16).
 - Quick save slot 31 (first in the lists; "continue" counts it): F5/Cmd+S, F9/Cmd+L in the game screen, a fading toast; hooks `debug_keys_update` (`f_004201d0`), `tooltip_draw`, `quick_save.rs`; repro `ReproQuickSave.sh`; slot 1 at y 299 (2026-11-16).
 - The window holds the cursor while active and the game is played, free in the main and Escape menus (`trap.rs`, screen 0x53d0c8 = 3); `--free-cursor` (2026-11-15).

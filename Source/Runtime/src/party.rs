@@ -11,7 +11,19 @@
 //! out of reach, until (if ever) the hero returns. (`DisableHeroes` is something else: it only
 //! sets hero+0x5c, so heroes stay in the party.)
 //!
-//! **Here** `party_refresh` is hooked at its start (the flags are already set). We remember each
+//! **A hero who dies in a cutscene** is deleted instead, party flag still 0: MacFadden's
+//! `city-macfadden_death_B` ends in `DELETEOBJECT("MacFadden")`, whose branch in
+//! `run_scriptlet_command` (`f_004763f0`, 0x477c69) finds the object by name
+//! (`find_object_by_name` `f_00431b40`) and sets its deleted mark (+0x60). The location's tick
+//! (`debug_keys_update` `f_004201d0`, 0x420365) then hands every marked object to
+//! `world_object_remove` (`f_00431ce0`: unlinked from the list, destructor), and for a hero sets
+//! 0x592864 so the party is rebuilt. Her items stay, owned by her name, out of reach (seen
+//! 2026-11-19, `ReproMacFadden.sh`: 23 items).
+//!
+//! **Here** `world_object_remove` is hooked at its start (the object is still whole): a hero
+//! who is in the party (flag 0) hands her items to the leader as below before she goes.
+//!
+//! `party_refresh` is hooked at its start (the flags are already set). We remember each
 //! hero's flag from the previous call; a hero whose flag has just gone from 0 to 1 passes every
 //! item it owns to the leader (the hero in the party with the lowest id). Exception: **Medusa
 //! gives nothing**: she cannot take items, only has her own attacks ("Medusa Long
@@ -66,6 +78,9 @@ const EQUIPPED: [u32; 2] = [0x3250, 0x3258];
 /// The hero whose items never change hands (she can only have her own attacks).
 const KEEPS_ITEMS: &str = "Medusa";
 
+/// An object's deleted mark (DELETEOBJECT; `world_object_remove` removes it in the next tick).
+const DELETED: u32 = 0x60;
+
 /// The party flag of each hero seen at the last call: (hero, flag). Only the game's thread
 /// touches it.
 static SEEN: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
@@ -75,8 +90,8 @@ fn vcall(c: &mut Cpu, obj: u32, method: u32) -> u32 {
     call_guest(c, rd32(rd32(obj) + method), &[])
 }
 
-/// The heroes of the level (objects of kind 6 with a party flag).
-fn heroes(c: &mut Cpu) -> Vec<u32> {
+/// The heroes of the level (objects of kind 6 with a party flag). Also used by `studies.rs`.
+pub fn heroes(c: &mut Cpu) -> Vec<u32> {
     let mut v = Vec::new();
     let mut o = rd32(OBJECTS);
     while o != 0 {
@@ -90,7 +105,7 @@ fn heroes(c: &mut Cpu) -> Vec<u32> {
     v
 }
 
-fn flag(hero: u32) -> u32 {
+pub fn flag(hero: u32) -> u32 {
     rd32(rd32(hero + FLAG_PTR))
 }
 
@@ -148,7 +163,7 @@ pub fn give_items(c: &mut Cpu, hero: u32, leader: u32) -> (u32, u32) {
 
 /// The party's leader: the hero in the party (as party_refresh counts it) with the lowest id.
 pub fn leader(c: &mut Cpu) -> Option<u32> {
-    heroes(c).into_iter().filter(|&h| flag(h) == 0 && rd32(h + AWAY) == 0).min_by_key(|&h| rd32(h + ID))
+    heroes(c).into_iter().filter(|&h| flag(h) == 0 && rd32(h + AWAY) == 0 && rd32(h + DELETED) == 0).min_by_key(|&h| rd32(h + ID))
 }
 
 /// The hero of the level with this name (any case), in the party or not.
@@ -173,13 +188,7 @@ pub fn refresh(c: &mut Cpu) -> bool {
     if left.is_empty() {
         return false;
     }
-    // The leader: the hero in the party (as party_refresh counts it) with the lowest id.
-    let leader = now
-        .iter()
-        .copied()
-        .filter(|&h| flag(h) == 0 && rd32(h + AWAY) == 0)
-        .min_by_key(|&h| rd32(h + ID));
-    let Some(leader) = leader else { return false };
+    let Some(leader) = leader(c) else { return false };
     let leader_name = vcall(c, leader, V_NAME);
     for hero in left {
         let name = vcall(c, hero, V_NAME);
@@ -190,5 +199,24 @@ pub fn refresh(c: &mut Cpu) -> bool {
             String::from_utf8_lossy(&crate::cpu::read_cstr(leader_name))
         );
     }
+    false
+}
+
+/// Hook on `world_object_remove` (f_00431ce0, cdecl (object); its callers pass only objects with
+/// the deleted mark): a hero still in the party hands her items to the leader before she is
+/// removed. Always lets the original run.
+pub fn removed(c: &mut Cpu) -> bool {
+    let hero = rd32(c.esp + 4);
+    if hero == 0 || rd32(hero + DELETED) == 0 || vcall(c, hero, V_IS_HERO) == 0 || rd32(hero + FLAG_PTR) <= 0x1_0000 || flag(hero) != 0 {
+        return false;
+    }
+    let Some(leader) = leader(c) else { return false };
+    let (name, leader_name) = (vcall(c, hero, V_NAME), vcall(c, leader, V_NAME));
+    let (moved, merged) = give_items(c, hero, leader);
+    eprintln!(
+        "gorky17: {} was deleted in the party: {moved} items to {}, {merged} ammo stacks added to theirs",
+        String::from_utf8_lossy(&crate::cpu::read_cstr(name)),
+        String::from_utf8_lossy(&crate::cpu::read_cstr(leader_name))
+    );
     false
 }
