@@ -84,6 +84,8 @@ static void pixels_8bit(Cpu *c, uint32_t copy) {
 static void pixels_16bit(Cpu *c, uint32_t copy) {
     uint32_t steps = M32(copy + 0x09), below_a = M32(copy + 0x14), below_b = M32(copy + 0x1a);
     uint32_t dst = c->ecx, src = c->edx;
+    /* The shadows' soft edge (shadow_penumbra.rs) writes the row itself when it has one. */
+    if (rt_shadow_texels(dst, src, steps)) { c->esp += 4; return; }
     do {
         Sums s = add_two_rows(src, below_a, below_b);
         M32(dst) = TABLE(TABLE_320, s.low_a) | TABLE(TABLE_2F8, s.high_a);

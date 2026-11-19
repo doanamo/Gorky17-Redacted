@@ -1,5 +1,6 @@
 //! shadow_resolution.rs: the shadows (Direct3D path) at a higher resolution than the game's (the user
-//! found them blurry; 1024 × 1024 by default, the user's choice).
+//! found them blurry; 512 × 512 by default: the user chose 1024 first, then 512 once the soft
+//! edge (shadow_penumbra.rs) blurred most of the edges anyway, for a quarter of its cost).
 //!
 //! **The original:** `main_loop` (`f_00405ca0`) calls `shadow_texture_create`
 //! (`f_0040cc30`) with 0x100. It makes a 256 × 256 texture and a 512 × 512 byte buffer (side
@@ -18,18 +19,18 @@
 //! when the display mode changes (`f_00406e10`), which is then already our side.
 //!
 //! **The hook** (`replace` on `shadow_texture_create`, the original always runs): the argument
-//! 0x100 becomes the side chosen (`--shadow-texture 256|512|1024`, default 1024);
+//! 0x100 becomes the side chosen (`--shadow-texture 256|512|1024`, default 512);
 //! `--original-shadows` keeps 0x100.
 
 use crate::cpu::{Cpu, rd32, wr32};
 
 /// The game's texture side.
 const ORIGINAL: u32 = 0x100;
-/// Ours, unless asked otherwise: four times as many texels each way. As cheap as the game's
-/// once texture uploads send only the changed rows (direct3d.rs, `TextureCopies`) and the
-/// copied shrink routine is checked by one memcmp (copied_code.c); `Source/Runtime/RESULTS.md`,
-/// "Shadows at a higher resolution".
-const DEFAULT: u32 = 0x400;
+/// Ours, unless asked otherwise: twice as many texels each way. 1024 was the default until the
+/// soft edge: with it, 1024 costs about 1.5 ms a frame and 512 about 0.2 ms, and the blur hides
+/// the difference except right at the feet; `Source/Runtime/RESULTS.md`, "Shadows: a soft edge
+/// growing from the feet".
+const DEFAULT: u32 = 0x200;
 
 /// The side from the options (main.rs): 256 with --original-shadows, else --shadow-texture's
 /// value if it is 256, 512 or 1024, else the default.

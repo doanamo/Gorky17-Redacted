@@ -139,6 +139,7 @@ mod party;
 mod portrait;
 mod quick_save;
 mod save_repair;
+mod shadow_penumbra;
 mod shadow_resolution;
 mod soundtrack;
 mod registry;
@@ -262,6 +263,8 @@ pub struct State {
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
     pub shadow_texture: u32,
+    /// The shadows' soft edge: the blur radius at a shadow's tip as a share of its length (shadow_penumbra.rs; 0 = off).
+    pub shadow_penumbra: f32,
     /// --texture-scale <1|2|4>: the Direct3D textures upscaled by MetalFX that many times
     /// (default 4; 1, also --original-textures: as the game's; texture_upscale.rs).
     pub texture_scale: u32,
@@ -465,7 +468,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--texture-scale"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--texture-scale"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -540,6 +543,7 @@ fn game() {
             original_chests: flag("--original-chests"),
             original_inventory: flag("--original-inventory"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
+            shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
             texture_scale: texture_upscale::scale(flag("--original-textures"), value("--texture-scale")),
             direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
             msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
@@ -754,7 +758,8 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0042_0030 => widescreen::zoom_to(c),
         wide_menu::SET_VIEW_FRUSTUM => wide_menu::set_view_frustum(c),
         0x0040_bba0 => depth_calibration::measure(c),
-        0x0041_9970 => studies::log_shadow_caster(c),
+        0x0041_9970 => shadow_penumbra::caster(c),
+        0x0040_d150 => shadow_penumbra::upload(c),
         0x0045_70c0 => chest_take::take(c),
         0x0042_dd70 => inventory_close::close(c),
         video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),
