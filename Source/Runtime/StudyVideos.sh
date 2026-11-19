@@ -6,7 +6,7 @@
 # what the game draws outside the video's rows with VideoBands.py. Then the grain the video
 # layer's denoise works on (VideoPattern.py, VideoNoiseByLevel.py) and what the denoise does
 # (`--dump-video --processed` of the opening with each part off and on: VideoFlicker.py,
-# VideoSmear.py). Logs in Build/Logs/Videos/. Needs Build/gorky17 (BuildGame.sh). About ten
+# VideoSmear.py), and the compression's block edges before and after deblocking (VideoBlocks.py). Logs in Build/Logs/Videos/. Needs Build/gorky17 (BuildGame.sh). About ten
 # minutes.
 # Usage: Source/Runtime/StudyVideos.sh
 set -euo pipefail
@@ -41,7 +41,7 @@ expect "grain: topware"                    "$(r topware grain)"  "grain (checker
 # 5 of 95 screens, the lines between the video's rows always black.
 # Unfiltered (the video layer's denoise and grain off), so its pictures (video_N.bmp, MetalFX's
 # input) show the grain as decoded for VideoNoiseByLevel.py below.
-Source/Runtime/ReproVideo.sh --video-lookahead 0 --video-nlmeans 0 --video-grain 0 > "$logs/ReproVideo.txt"
+Source/Runtime/ReproVideo.sh --video-deblock 0 --video-lookahead 0 --video-nlmeans 0 --video-grain 0 > "$logs/ReproVideo.txt"
 $P/VideoBands.py Build/Repro/VideoScreens/screen_*.bmp > "$logs/VideoBands.txt"
 expect "opening: bands"                    "$(grep '^RESULT' "$logs/VideoBands.txt")" "RESULT 95 screens: with something above 0, in the video rows 92, below 5, with lit odd rows 0"
 expect "opening: video layer on and off"   "$(grep 'video layer' Build/Repro/Video.txt | sed 's/^  video layer //' | paste -sd, -)" "on at screen 1,off at screen 36823"
@@ -68,16 +68,18 @@ expect "noise: dark scene, levels 0-23"    "$(nl 008000 0-23)" "2.82"
 expect "noise: bright scene, levels 0-23"  "$(nl 016000 0-23)" "0.57"
 expect "noise: bright scene, levels 96-255" "$(nl 016000 96-255)" "1.09"
 
-# The denoise on the opening (introkon), each part off and on: the look-ahead alone, non-local
-# means alone, both (the default). Dark still areas: grain, flicker, splats (coarse flicker);
+# The denoise on the opening (introkon), each part off and on (without deblocking, as when it
+# was measured): the look-ahead alone, non-local means alone, both. Then the default (deblocking
+# too) below. Dark still areas: grain, flicker, splats (coarse flicker);
 # moving areas: how far the look-ahead moves the picture from the same without it (smear).
 D=Build/Video/Denoise
 mkdir -p $D
 dump() { local n=$1; shift; Build/gorky17 "$@" --dump-video Game/avi/introkon.asf "$D/$n.luma" --processed 2>> "$logs/Dump.txt"; }
-dump off --video-lookahead 0 --video-nlmeans 0
-dump lookahead --video-nlmeans 0
-dump nlmeans --video-lookahead 0
-dump default
+dump off --video-deblock 0 --video-lookahead 0 --video-nlmeans 0
+dump lookahead --video-deblock 0 --video-nlmeans 0
+dump nlmeans --video-deblock 0 --video-lookahead 0
+dump default --video-deblock 0
+dump deblock
 $P/VideoFlicker.py $D/off.luma $D/lookahead.luma $D/nlmeans.luma $D/default.luma > "$logs/Flicker.txt"
 fl() { grep "^RESULT Denoise/$1.luma" "$logs/Flicker.txt" | grep -oE 'grain.*'; }
 expect "denoise: off"                      "$(fl off)"       "grain 2.20, flicker 0.95, coarse flicker 1.00"
@@ -89,4 +91,17 @@ $P/VideoSmear.py $D/nlmeans.luma $D/default.luma >> "$logs/Smear.txt"
 sm() { grep "^RESULT Denoise/$1.luma" "$logs/Smear.txt" | grep -oE 'coarse smear [0-9.]+, dark [0-9.]+'; }
 expect "smear: look-ahead alone"           "$(sm lookahead)" "coarse smear 0.25, dark 0.37"
 expect "smear: the default"                "$(sm default)"   "coarse smear 0.21, dark 0.28"
+
+# The compression's 8x8 blocks: the step at block edges against inside blocks in flat areas
+# (VideoBlocks.py; 1 = no grid), as decoded, after the denoise, and with deblocking (the default).
+for f in Build/Video/introkon.luma $D/default.luma $D/deblock.luma; do
+    $P/VideoBlocks.py "$f" > "$logs/Blocks_$(basename "$(dirname "$f")")_$(basename "$f" .luma).txt" &
+done
+wait
+$P/VideoFlicker.py $D/deblock.luma > "$logs/FlickerDeblock.txt"
+bl() { grep -oE 'across bright [^;]*ratio [0-9.]+|down dark [^;]*ratio [0-9.]+|down bright [^;]*ratio [0-9.]+' "$logs/Blocks_$1.txt" | grep -oE '[0-9.]+$' | paste -sd' ' -; }
+expect "blocks: as decoded (across bright, down dark, down bright)" "$(bl Video_introkon)"   "1.31 1.32 1.44"
+expect "blocks: after the denoise"         "$(bl Denoise_default)" "1.39 1.13 1.34"
+expect "blocks: with deblocking (the default)" "$(bl Denoise_deblock)" "1.11 0.98 1.10"
+expect "denoise: with deblocking (the default)" "$(grep -oE 'grain.*' "$logs/FlickerDeblock.txt")" "grain 0.57, flicker 0.35, coarse flicker 0.33"
 expect_summary "StudyVideos"

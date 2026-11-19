@@ -368,6 +368,9 @@ fn main() {
     if let Some(r) = number_after("--video-lookahead") {
         display::VIDEO_LOOKAHEAD.store(r.min(6), std::sync::atomic::Ordering::Relaxed);
     }
+    if let Some(d) = number_after("--video-deblock") {
+        display::VIDEO_DEBLOCK.store(d.min(32), std::sync::atomic::Ordering::Relaxed);
+    }
     if let Some(g) = number_after("--video-grain") {
         display::VIDEO_GRAIN.store(g.min(32), std::sync::atomic::Ordering::Relaxed);
     }
@@ -425,7 +428,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()

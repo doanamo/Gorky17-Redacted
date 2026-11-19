@@ -449,82 +449,119 @@ pub fn nlmeans(pixels: &mut [u32], width: usize, height: usize, noise: f32, fact
     if factor <= 0.0 || noise <= 0.0 || pixels.len() < n || width <= 2 * PATCH || height <= 2 * PATCH {
         return;
     }
-    let planes: Vec<[f32; 3]> = pixels[..n]
-        .iter()
-        .map(|&v| [((v >> 16) & 0xff) as f32, ((v >> 8) & 0xff) as f32, (v & 0xff) as f32])
-        .collect();
+    // The channels as separate planes, padded by the reach and the patch on every side with
+    // the edge pixels repeated: no clamping in the loops below (the same values as clamping).
+    let pad = REACH as usize + PATCH;
+    let (pw, ph) = (width + 2 * pad, height + 2 * pad);
+    let mut planes = [vec![0.0f32; pw * ph], vec![0.0f32; pw * ph], vec![0.0f32; pw * ph]];
+    for py in 0..ph {
+        let y = py.saturating_sub(pad).min(height - 1);
+        for px in 0..pw {
+            let v = pixels[y * width + px.saturating_sub(pad).min(width - 1)];
+            planes[0][py * pw + px] = ((v >> 16) & 0xff) as f32;
+            planes[1][py * pw + px] = ((v >> 8) & 0xff) as f32;
+            planes[2][py * pw + px] = (v & 0xff) as f32;
+        }
+    }
     let h2 = (factor * noise).powi(2);
     let s2 = 2.0 * noise * noise;
     let area = ((2 * PATCH + 1) * (2 * PATCH + 1)) as f32;
     let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(16);
     let band = height.div_ceil(threads);
     let mut out = vec![0u32; n];
+    let exp_table = &*EXP_TABLE;
     std::thread::scope(|scope| {
         for (b, chunk) in out.chunks_mut(band * width).enumerate() {
-            let planes = &planes;
+            let [p0, p1, p2] = &planes;
             scope.spawn(move || {
                 let (y0, y1) = (b * band, (b * band + chunk.len() / width).min(height));
-                let at = |x: i32, y: i32| &planes[(y.clamp(0, height as i32 - 1) as usize) * width + x.clamp(0, width as i32 - 1) as usize];
                 let rows = y1 - y0;
-                let mut sum = vec![[0.0f32; 3]; rows * width];
+                let cw = width + 2 * PATCH;
+                let mut sum = [vec![0.0f32; rows * width], vec![0.0f32; rows * width], vec![0.0f32; rows * width]];
                 let mut total = vec![0.0f32; rows * width];
                 let mut best = vec![0.0f32; rows * width];
                 // Per offset: each pixel's squared difference (summed over channels) for the rows
                 // the band's patches reach, summed down each column over the patch's height, then
                 // along each row over its width.
-                let (r0, r1) = (y0 as i32 - PATCH as i32, y1 as i32 + PATCH as i32);
-                let mut diff = vec![0.0f32; (r1 - r0) as usize * width];
-                let mut column = vec![0.0f32; rows * width];
+                let reach_rows = rows + 2 * PATCH;
+                let mut diff = vec![0.0f32; reach_rows * width];
+                let mut column = vec![0.0f32; rows * cw];
+                let mut run = vec![0.0f32; width];
+                let mut window = vec![0.0f32; width];
                 for dy in -REACH..=REACH {
                     for dx in -REACH..=REACH {
                         if dx == 0 && dy == 0 {
                             continue;
                         }
-                        for (r, y) in (r0..r1).enumerate() {
-                            for x in 0..width as i32 {
-                                let (a, c) = (at(x, y), at(x + dx, y + dy));
-                                diff[r * width + x as usize] = (a[0] - c[0]).powi(2) + (a[1] - c[1]).powi(2) + (a[2] - c[2]).powi(2);
+                        let shift = (dy * pw as i32 + dx) as isize;
+                        for r in 0..reach_rows {
+                            // Padded row of picture row y0 + r − PATCH.
+                            let a = (y0 + r + pad - PATCH) * pw + pad;
+                            let c = (a as isize + shift) as usize;
+                            let d = &mut diff[r * width..(r + 1) * width];
+                            let (a0, a1, a2) = (&p0[a..a + width], &p1[a..a + width], &p2[a..a + width]);
+                            let (c0, c1, c2) = (&p0[c..c + width], &p1[c..c + width], &p2[c..c + width]);
+                            for x in 0..width {
+                                d[x] = (a0[x] - c0[x]).powi(2) + (a1[x] - c1[x]).powi(2) + (a2[x] - c2[x]).powi(2);
                             }
                         }
-                        for x in 0..width {
-                            let mut s: f32 = (0..2 * PATCH + 1).map(|r| diff[r * width + x]).sum();
-                            for r in 0..rows {
-                                column[r * width + x] = s;
-                                if r + 1 < rows {
-                                    s += diff[(r + 2 * PATCH + 1) * width + x] - diff[r * width + x];
+                        run.copy_from_slice(&diff[..width]);
+                        for r in 1..2 * PATCH + 1 {
+                            for (s, d) in run.iter_mut().zip(&diff[r * width..(r + 1) * width]) {
+                                *s += d;
+                            }
+                        }
+                        for r in 0..rows {
+                            let row = &mut column[r * cw..(r + 1) * cw];
+                            row[PATCH..PATCH + width].copy_from_slice(&run);
+                            row[..PATCH].fill(run[0]);
+                            row[PATCH + width..].fill(run[width - 1]);
+                            if r + 1 < rows {
+                                let (add, sub) = (&diff[(r + 2 * PATCH + 1) * width..][..width], &diff[r * width..][..width]);
+                                for x in 0..width {
+                                    run[x] += add[x] - sub[x];
                                 }
                             }
                         }
                         for r in 0..rows {
-                            let row = &column[r * width..(r + 1) * width];
-                            let edge = |x: i32| row[x.clamp(0, width as i32 - 1) as usize];
-                            let mut s: f32 = (-(PATCH as i32)..=PATCH as i32).map(edge).sum();
-                            let y = (y0 + r) as i32;
+                            let row = &column[r * cw..(r + 1) * cw];
+                            let mut s: f32 = row[..2 * PATCH + 1].iter().sum();
                             for x in 0..width {
-                                let d2 = s / (3.0 * area);
-                                let w = (-(d2 - s2).max(0.0) / h2).exp();
-                                let i = r * width + x;
-                                if w > 1e-4 {
-                                    let c = at(x as i32 + dx, y + dy);
-                                    let acc = &mut sum[i];
-                                    acc[0] += w * c[0];
-                                    acc[1] += w * c[1];
-                                    acc[2] += w * c[2];
-                                    total[i] += w;
-                                    best[i] = best[i].max(w);
+                                window[x] = s;
+                                if x + 1 < width {
+                                    s += row[x + 2 * PATCH + 1] - row[x];
                                 }
-                                s += edge(x as i32 + PATCH as i32 + 1) - edge(x as i32 - PATCH as i32);
+                            }
+                            let c = ((y0 + r + pad) * pw + pad) as isize + shift;
+                            let c = c as usize;
+                            let (c0, c1, c2) = (&p0[c..c + width], &p1[c..c + width], &p2[c..c + width]);
+                            let i = r * width;
+                            let [s0, s1, s2_] = &mut sum;
+                            let (s0, s1, s2_) = (&mut s0[i..i + width], &mut s1[i..i + width], &mut s2_[i..i + width]);
+                            let (t, bst) = (&mut total[i..i + width], &mut best[i..i + width]);
+                            for x in 0..width {
+                                let d2 = window[x] / (3.0 * area);
+                                let e = (d2 - s2).max(0.0) / h2;
+                                let w = exp_table.weight(e);
+                                if w > 1e-4 {
+                                    s0[x] += w * c0[x];
+                                    s1[x] += w * c1[x];
+                                    s2_[x] += w * c2[x];
+                                    t[x] += w;
+                                    bst[x] = bst[x].max(w);
+                                }
                             }
                         }
                     }
                 }
                 for r in 0..rows {
+                    let a = (y0 + r + pad) * pw + pad;
                     for x in 0..width {
                         let i = r * width + x;
-                        let own = at(x as i32, (y0 + r) as i32);
+                        let own = [p0[a + x], p1[a + x], p2[a + x]];
                         let w = best[i].max(1e-3);
                         let t = total[i] + w;
-                        let v = |k: usize, shift: u32| (((sum[i][k] + w * own[k]) / t).round().clamp(0.0, 255.0) as u32) << shift;
+                        let v = |k: usize, shift: u32| (((sum[k][i] + w * own[k]) / t).round().clamp(0.0, 255.0) as u32) << shift;
                         chunk[i] = 0xff00_0000 | v(0, 16) | v(1, 8) | v(2, 0);
                     }
                 }
@@ -532,6 +569,30 @@ pub fn nlmeans(pixels: &mut [u32], width: usize, height: usize, noise: f32, fact
         }
     });
     pixels[..n].copy_from_slice(&out);
+}
+
+/// exp(−e) for `nlmeans`' weights from a table, linearly interpolated (off by under 2·10⁻⁶, far
+/// below a level; the exp itself was most of the filter's time), 0 from e = 9.3 (under the
+/// 1e-4 the filter leaves out anyway).
+struct ExpTable(Vec<f32>);
+
+const EXP_STEPS: f32 = 256.0;
+const EXP_END: f32 = 9.3;
+
+static EXP_TABLE: std::sync::LazyLock<ExpTable> =
+    std::sync::LazyLock::new(|| ExpTable((0..=(EXP_END * EXP_STEPS) as usize + 1).map(|i| (-(i as f32) / EXP_STEPS).exp()).collect()));
+
+impl ExpTable {
+    #[inline]
+    fn weight(&self, e: f32) -> f32 {
+        if e >= EXP_END {
+            return 0.0;
+        }
+        let f = e * EXP_STEPS;
+        let i = f as usize;
+        let t = f - i as f32;
+        self.0[i] + t * (self.0[i + 1] - self.0[i])
+    }
 }
 
 /// `--video-lookahead N`: the look-ahead denoise (`denoise_window`) over N pictures before and
@@ -557,10 +618,47 @@ pub fn video_lookahead() -> usize {
 /// matched blocks on the grain; RESULTS.md.) The grain itself mostly stays from picture to
 /// picture (the compression copies unchanged blocks), so this calms its changes, the
 /// blotches, but removes little of it: that is the spatial filter's work.
+/// (The decoder computes each picture's means once and calls `denoise_window_with`.)
+#[cfg(test)]
 pub fn denoise_window(pictures: &[&[u32]], center: usize, out: &mut [u32], width: usize, height: usize) {
+    let means: Vec<Vec<[f32; 3]>> = pictures.iter().map(|p| window_means(p, width, height)).collect();
+    let refs: Vec<&[[f32; 3]]> = means.iter().map(|m| m.as_slice()).collect();
+    denoise_window_with(pictures, &refs, center, out, width, height);
+}
+
+/// A picture's 3×3 means per channel (R, G, B), edges clamped: what `denoise_window_with` checks
+/// for motion. The decoder computes them once per picture (each is in 2N + 1 windows).
+pub fn window_means(p: &[u32], width: usize, height: usize) -> Vec<[f32; 3]> {
+    let ch = |v: u32, k: usize| ((v >> (16 - 8 * k)) & 0xff) as f32;
+    let mut m = vec![[0.0f32; 3]; width * height];
+    if width < 3 || height < 3 || p.len() < width * height {
+        return m;
+    }
+    for y in 0..height {
+        let (y0, y1) = (y.saturating_sub(1), (y + 1).min(height - 1));
+        for x in 0..width {
+            let (x0, x1) = (x.saturating_sub(1), (x + 1).min(width - 1));
+            let mut s = [0.0f32; 3];
+            for yy in y0..=y1 {
+                for &v in &p[yy * width + x0..=yy * width + x1] {
+                    for (k, sk) in s.iter_mut().enumerate() {
+                        *sk += ch(v, k);
+                    }
+                }
+            }
+            let count = ((y1 - y0 + 1) * (x1 - x0 + 1)) as f32;
+            m[y * width + x] = s.map(|v| v / count);
+        }
+    }
+    m
+}
+
+/// `denoise_window` with each picture's `window_means` given; the rows are split over the CPU's
+/// cores.
+pub fn denoise_window_with(pictures: &[&[u32]], means: &[&[[f32; 3]]], center: usize, out: &mut [u32], width: usize, height: usize) {
     let n = width * height;
     let c = pictures[center];
-    if pictures.len() < 2 || out.len() < n || width < 3 || height < 3 {
+    if pictures.len() < 2 || means.len() != pictures.len() || means.iter().any(|m| m.len() < n) || out.len() < n || width < 3 || height < 3 {
         out[..n].copy_from_slice(&c[..n]);
         return;
     }
@@ -568,52 +666,101 @@ pub fn denoise_window(pictures: &[&[u32]], center: usize, out: &mut [u32], width
     let t = (CHANGE_FACTOR * noise).clamp(CHANGE_LIMITS.0, CHANGE_LIMITS.1);
     let tm = (WINDOW_MOTION_FACTOR * noise).clamp(WINDOW_MOTION_LIMITS.0, WINDOW_MOTION_LIMITS.1);
     let ch = |v: u32, k: usize| ((v >> (16 - 8 * k)) & 0xff) as f32;
-    // Each picture's 3×3 means per channel (R, G, B), edges clamped.
-    let means: Vec<Vec<[f32; 3]>> = pictures
-        .iter()
-        .map(|p| {
-            let mut m = vec![[0.0f32; 3]; n];
-            for y in 0..height {
-                let (y0, y1) = (y.saturating_sub(1), (y + 1).min(height - 1));
-                for x in 0..width {
-                    let (x0, x1) = (x.saturating_sub(1), (x + 1).min(width - 1));
-                    let mut s = [0.0f32; 3];
-                    for yy in y0..=y1 {
-                        for &v in &p[yy * width + x0..=yy * width + x1] {
-                            for (k, sk) in s.iter_mut().enumerate() {
-                                *sk += ch(v, k);
+    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(16);
+    let band = height.div_ceil(threads) * width;
+    std::thread::scope(|scope| {
+        for (b, chunk) in out[..n].chunks_mut(band).enumerate() {
+            scope.spawn(move || {
+                for (o, slot) in chunk.iter_mut().enumerate() {
+                    let i = b * band + o;
+                    let mut sum = [ch(c[i], 0), ch(c[i], 1), ch(c[i], 2)];
+                    let mut weight = 1.0;
+                    for (j, p) in pictures.iter().enumerate() {
+                        if j == center {
+                            continue;
+                        }
+                        let moved = (0..3).map(|k| (means[j][i][k] - means[center][i][k]).abs()).fold(0.0, f32::max);
+                        let changed = (0..3).map(|k| (ch(p[i], k) - ch(c[i], k)).abs()).fold(0.0, f32::max);
+                        let w = (1.0 - (moved / tm - 1.0).clamp(0.0, 1.0)) * (1.0 - (changed / t - 1.0).clamp(0.0, 1.0));
+                        if w > 0.0 {
+                            for (k, sk) in sum.iter_mut().enumerate() {
+                                *sk += w * ch(p[i], k);
                             }
+                            weight += w;
                         }
                     }
-                    let count = ((y1 - y0 + 1) * (x1 - x0 + 1)) as f32;
-                    m[y * width + x] = s.map(|v| v / count);
+                    let v = |k: usize| ((sum[k] / weight).round().clamp(0.0, 255.0) as u32) << (16 - 8 * k);
+                    *slot = 0xff00_0000 | v(0) | v(1) | v(2);
                 }
+            });
+        }
+    });
+}
+
+/// `--video-deblock N`: the video layer's deblocking (`deblock`), smoothing steps of up to N
+/// levels at the compression's 8×8 block edges; 0 = off. 8 by default (RESULTS.md, 2026-11-19).
+pub static VIDEO_DEBLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(8);
+
+/// How far a side of a block edge may vary (levels, per channel, over its 4 pixels) and still
+/// count as flat for `deblock`: VideoBlocks.py's limit.
+const DEBLOCK_FLAT: i32 = 6;
+
+/// Deblocking: the cinematics are MS-MPEG-4 (8×8 DCT blocks, no deblocking filter of their
+/// own), and at their low bitrate a block's edge is often a small step in a flat area (1.3 to
+/// 1.5 times the steps inside the blocks, VideoBlocks.py; RESULTS.md), which non-local means
+/// keeps as structure and MetalFX sharpens into a grid. Across each block edge (columns 7|8,
+/// rows 7|8 and so on) the 4 pixels on each side are taken; where both sides are flat (each
+/// varies by at most `DEBLOCK_FLAT` per channel) and the step between them is at most `limit`
+/// levels (a real edge is bigger), the step is spread into a ramp over the 8 pixels. Columns
+/// first, then rows. `pixels` is `width` × `height`, 0xAARRGGBB.
+pub fn deblock(pixels: &mut [u32], width: usize, height: usize, limit: u32) {
+    if limit == 0 || width < 16 || height < 16 || pixels.len() < width * height {
+        return;
+    }
+    let limit = limit as i32;
+    let ch = |v: u32, k: usize| ((v >> (16 - 8 * k)) & 0xff) as i32;
+    // One edge: the 8 pixels at `at(0..8)`, the edge between 3 and 4.
+    let edge = |pixels: &mut [u32], at: &dyn Fn(usize) -> usize| {
+        let line: [u32; 8] = std::array::from_fn(|i| pixels[at(i)]);
+        let mut steps = [0i32; 3];
+        for (k, step) in steps.iter_mut().enumerate() {
+            let side = |r: std::ops::Range<usize>| {
+                let v = r.map(|i| ch(line[i], k));
+                v.clone().max().unwrap() - v.min().unwrap()
+            };
+            if side(0..4) > DEBLOCK_FLAT || side(4..8) > DEBLOCK_FLAT {
+                return;
             }
-            m
-        })
-        .collect();
+            // The step between the two sides' means.
+            let (a, b): (i32, i32) = ((0..4).map(|i| ch(line[i], k)).sum(), (4..8).map(|i| ch(line[i], k)).sum());
+            *step = b - a; // × 4
+            if step.abs() > 4 * limit {
+                return;
+            }
+        }
+        for i in 0..8 {
+            // A ramp in place of the step: −3.5/8 … +3.5/8 of it, pixel 3 and 4 the middle.
+            let w = 2 * i as i32 - 7;
+            let mut v = 0xff00_0000u32;
+            for (k, step) in steps.iter().enumerate() {
+                let side = if i < 4 { 1 } else { -1 };
+                // On the low side the ramp rises from −step/2 towards 0 at the edge; the
+                // correction is the ramp minus the flat side's offset (−step/2 or +step/2).
+                let correction = (*step * (w + 8 * side)) as f32 / 64.0;
+                let c = (ch(line[i], k) as f32 + correction).round().clamp(0.0, 255.0) as u32;
+                v |= c << (16 - 8 * k);
+            }
+            pixels[at(i)] = v;
+        }
+    };
     for y in 0..height {
+        for x in (8..width - 4).step_by(8) {
+            edge(pixels, &|i| y * width + x - 4 + i);
+        }
+    }
+    for y in (8..height - 4).step_by(8) {
         for x in 0..width {
-            let i = y * width + x;
-            let mut sum = [ch(c[i], 0), ch(c[i], 1), ch(c[i], 2)];
-            let mut weight = 1.0;
-            for (j, p) in pictures.iter().enumerate() {
-                if j == center {
-                    continue;
-                }
-                let s = i;
-                let moved = (0..3).map(|k| (means[j][s][k] - means[center][i][k]).abs()).fold(0.0, f32::max);
-                let changed = (0..3).map(|k| (ch(p[s], k) - ch(c[i], k)).abs()).fold(0.0, f32::max);
-                let w = (1.0 - (moved / tm - 1.0).clamp(0.0, 1.0)) * (1.0 - (changed / t - 1.0).clamp(0.0, 1.0));
-                if w > 0.0 {
-                    for (k, sk) in sum.iter_mut().enumerate() {
-                        *sk += w * ch(p[s], k);
-                    }
-                    weight += w;
-                }
-            }
-            let v = |k: usize| ((sum[k] / weight).round().clamp(0.0, 255.0) as u32) << (16 - 8 * k);
-            out[i] = 0xff00_0000 | v(0) | v(1) | v(2);
+            edge(pixels, &|i| (y - 4 + i) * width + x);
         }
     }
 }
@@ -1484,6 +1631,24 @@ mod tests {
         let (near_left, _) = columns_stats(&p, w, 31, 32);
         let (near_right, _) = columns_stats(&p, w, 32, 33);
         assert!((near_left - left).abs() < 3.0 && near_right - near_left > 34.0, "edge {near_left} | {near_right}");
+    }
+
+    /// Deblocking turns a small step at a block edge into a ramp and leaves a real edge (and
+    /// steps away from the block grid) alone.
+    #[test]
+    fn deblock_smooths_block_edges_and_keeps_real_ones() {
+        let (w, h) = (32, 16);
+        let grey = |v: u32| 0xff00_0000 | v << 16 | v << 8 | v;
+        // Columns 0-7: 40, 8-15: 44 (a block step), 16-23: 44, 24-31: 120 (a real edge).
+        let mut p: Vec<u32> = (0..w * h).map(|i| grey(match i % w { 0..=7 => 40, 8..=23 => 44, _ => 120 })).collect();
+        super::deblock(&mut p, w, h, 8);
+        let row: Vec<u32> = p[3 * w..4 * w].iter().map(|v| v & 0xff).collect();
+        assert_eq!(&row[4..12], &[40, 41, 41, 42, 42, 43, 43, 44], "the block step becomes a ramp: {row:?}");
+        assert_eq!(&row[20..28], &[44, 44, 44, 44, 120, 120, 120, 120], "the real edge stays");
+        let mut q: Vec<u32> = (0..w * h).map(|i| grey(if i % w < 5 { 40 } else { 50 })).collect();
+        let before = q.clone();
+        super::deblock(&mut q, w, h, 8);
+        assert_eq!(q, before, "a step off the grid stays");
     }
 
     /// The look-ahead denoise averages noise that changes from picture to picture where nothing

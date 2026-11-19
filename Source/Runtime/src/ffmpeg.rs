@@ -265,6 +265,9 @@ impl Decoder {
                     dst.as_ptr(),
                     pitch.as_ptr(),
                 );
+                let deblock = crate::display::VIDEO_DEBLOCK.load(std::sync::atomic::Ordering::Relaxed);
+                crate::display::deblock(&mut rgb, self.width as usize, self.height as usize, deblock);
+                let means = if crate::display::video_lookahead() > 0 { crate::display::window_means(&rgb, self.width as usize, self.height as usize) } else { Vec::new() };
                 let frame = sys::av_frame_alloc();
                 if frame.is_null() {
                     sys::av_frame_unref(self.frame);
@@ -272,7 +275,7 @@ impl Decoder {
                     break;
                 }
                 sys::av_frame_move_ref(frame, self.frame);
-                self.ahead.push_back(Ahead { pts, frame, rgb });
+                self.ahead.push_back(Ahead { pts, frame, rgb, means });
             }
         }
     }
@@ -377,7 +380,8 @@ impl Decoder {
             let from = k.saturating_sub(radius);
             let to = (k + radius + 1).min(self.ahead.len());
             let pictures: Vec<&[u32]> = self.ahead.range(from..to).map(|e| e.rgb.as_slice()).collect();
-            crate::display::denoise_window(&pictures, k - from, &mut self.source, w, h);
+            let means: Vec<&[[f32; 3]]> = self.ahead.range(from..to).map(|e| e.means.as_slice()).collect();
+            crate::display::denoise_window_with(&pictures, &means, k - from, &mut self.source, w, h);
         } else {
             self.source.copy_from_slice(&self.ahead[k].rgb);
         }
@@ -602,6 +606,8 @@ struct Ahead {
     pts: i64,
     frame: *mut sys::AVFrame,
     rgb: Vec<u32>,
+    /// Its 3×3 means (`display::window_means`) for the look-ahead; empty while that is off.
+    means: Vec<[f32; 3]>,
 }
 
 impl Drop for Decoder {
