@@ -713,6 +713,26 @@ struct ShadowParams {
     light_at: [f32; 4],
 }
 
+/// Replace hook on `shadow_fill_casters` (`f_0041a8c0`, thiscall, `ret 8`): after each object's
+/// draw the game projects every caster's triangles from the light onto the ground into its
+/// shadow buffer, which only `shadow_texture_upload` reads. With shadow maps that upload is
+/// replaced (`shadow_pass_instead`), so the fill is skipped: about 7% of the game thread in a
+/// location (profile, 2026-11-20). Its two settings are still made as the original makes them,
+/// `view_setup_c` (`f_0040d610`) first and `f_00438d50(1.0)` last. `--game-shadow-fill` keeps
+/// the fill.
+pub fn skip_game_fill(c: &mut crate::cpu::Cpu) -> bool {
+    let s = crate::state();
+    if !(s.shadow_maps && s.direct3d) || s.game_shadow_fill {
+        return false;
+    }
+    let saved = (c.ecx, c.edx);
+    crate::call_guest(c, 0x0040_d610, &[]);
+    crate::call_guest(c, 0x0043_8d50, &[1.0f32.to_bits()]);
+    (c.ecx, c.edx) = saved;
+    c.esp += 12; // the return address and two arguments
+    true
+}
+
 /// `--shadow-maps`: replaces `shadow_texture_upload` (`f_0040d150`, called once a frame after
 /// the 3D scene, where the game draws its shadow squares; cdecl): the casters drawn into the map,
 /// then the shadow pass over the frame instead of the game's squares (direct3d.rs,

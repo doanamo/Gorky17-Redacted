@@ -58,6 +58,8 @@
 0x0040d150 replace shadow_texture_upload
 # Shadow maps: the faces the game culls itself go to the shadow map too (shadow_map.rs).
 0x00446f20 replace mesh_faces_a
+# Shadow maps: the game's own shadow buffer is not filled (nothing reads it then).
+0x0041a8c0 replace shadow_fill_casters
 0x00447460 replace mesh_faces_b
 0x0040eed0 replace load_music
 # Widescreen: the location drawn for a fade (outside draw_screen) gets its wide frame.

@@ -161,7 +161,8 @@ Answered ones are in `HISTORY.md`.
 ---
 
 ## Current status
-*Updated 2026-11-17.* Earlier status lines are in `HISTORY.md`.
+*Updated 2026-11-20.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–4 and 4b. `Build/gorky17` plays the game natively: Direct3D on Metal by default (`--software` for the game's own renderer), resizable window and full screen, Mac cursor, sound and video, smooth camera and characters, quick save, "continue", and the user's fixes.
 - **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 6 (smoke) / 116 (all, 2026-11-20), FFmpeg's checks in `BuildGame.sh` 12.
+- **Performance (2026-11-20):** a profile of a location: the characters' cost is our per-draw work and the game's own shadow fill, not their triangles; three cuts made (`Source/Runtime/RESULTS.md`, "A location's frame"). Skipping the Lock's wait for the GPU was tried and taken out: it saved no CPU time; the GPU's work (about 7 ms a frame at 3.5×) is the larger cost now.
 - **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, the facing arrows' speed, full screen, the six untested target-mode cancels.

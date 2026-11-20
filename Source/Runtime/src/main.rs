@@ -275,6 +275,21 @@ pub struct State {
     /// `--shadow-all-faces`: every caster face into the shadow map, not only those turned from
     /// the light (shadow_map.rs, `away_from_light`; for comparing).
     pub shadow_all_faces: bool,
+    /// `--game-shadow-fill`: the game's shadow buffer is filled even with shadow maps, as the
+    /// original (shadow_map.rs, `skip_game_fill`; nothing reads it then).
+    pub game_shadow_fill: bool,
+    /// `--study-lock-fill HEX`: at each Lock that reads the GPU's picture back, guest memory is
+    /// then filled with this RGB 565 colour instead, and the Unlock logs what the game wrote
+    /// (direct3d.rs, `study`; `StudyLockReads.sh`). For finding out whether the game reads the
+    /// pixels it draws over; the picture is wrong meanwhile.
+    pub study_lock_fill: Option<u16>,
+    /// `--study-lock-dump DIR`: with `--study-lock-fill`, every 100th frame's studied Unlocks also
+    /// save the picture the game left (raw 16-bit, little-endian, `cols` × 480) into DIR.
+    pub study_lock_dump: Option<std::path::PathBuf>,
+    /// `--study-depth-fill HEX`: at each Lock of the Z-buffer, guest memory is filled with this
+    /// value, and the Unlock logs what the game wrote (direct3d.rs, `study`): does the game write
+    /// every depth each frame? The 3D picture is wrong meanwhile.
+    pub study_depth_fill: Option<u16>,
     /// `--profile-shadows`: the shadow maps' stages timed, averages per frame every 600 frames
     /// (shadow_map.rs, `Profile`); the GPU work of the map and facing passes waited for.
     pub profile_shadows: bool,
@@ -501,7 +516,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--texture-scale"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -580,6 +595,10 @@ fn game() {
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
             shadow_maps: !flag("--no-shadow-maps") && !flag("--original-shadows"),
             shadow_all_faces: flag("--shadow-all-faces"),
+            game_shadow_fill: flag("--game-shadow-fill"),
+            study_lock_fill: value("--study-lock-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
+            study_lock_dump: value("--study-lock-dump").map(std::path::PathBuf::from),
+            study_depth_fill: value("--study-depth-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
             profile_shadows: flag("--profile-shadows"),
             shadow_strength: value("--shadow-strength").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=2.0).contains(v)).unwrap_or(1.0),
             shadow_body: value("--shadow-body").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(0.75),
@@ -803,6 +822,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0041_9970 => shadow_penumbra::caster(c),
         0x0040_d150 => shadow_penumbra::upload(c),
         0x0044_6f20 | 0x0044_7460 => shadow_map::mesh_faces(c),
+        0x0041_a8c0 => shadow_map::skip_game_fill(c),
         0x0045_70c0 => chest_take::take(c),
         0x0042_dd70 => inventory_close::close(c),
         video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),

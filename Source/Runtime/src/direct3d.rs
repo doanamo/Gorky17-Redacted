@@ -771,6 +771,8 @@ pub struct Renderer {
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
     locked: HashMap<u32, Vec<u16>>,
+    /// `--study-lock-fill`: the surfaces locked with the study's fill, until their Unlock.
+    studied: std::collections::HashSet<u32>,
     /// The pictures handed to the window, copies of the front twin, each with the frame it last
     /// held: reused once the window's queue is done with that frame (display.rs, `Metal`).
     shown: Vec<(Texture, u64)>,
@@ -910,6 +912,7 @@ impl Renderer {
             shadow,
             pass: None,
             locked: HashMap::new(),
+            studied: std::collections::HashSet::new(),
             shown: Vec::new(),
             frames: 0,
             shown_made: 0,
@@ -1301,17 +1304,21 @@ impl Renderer {
     pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>, width: u32) {
         let picture = read_surface(source.pixels, source.pitch);
         let [x1, y1, x2, y2] = bounds.map(|v| v as usize);
-        let (x2, y2) = (x2.clamp(x1 + 1, cols()), y2.clamp(y1 + 1, H));
-        let values: Vec<u32> = (0..cols() * H)
-            .map(|i| {
-                let (x, y) = ((i % cols()).clamp(x1, x2 - 1), (i / cols()).clamp(y1, y2 - 1));
-                0xff00_0000 | widen565(picture[y * cols() + x])
-            })
-            .collect();
+        let cols = cols();
+        let (x2, y2) = (x2.clamp(x1 + 1, cols), y2.clamp(y1 + 1, H));
+        // Row by row: the pixels inside the bounds, their edge repeated beyond.
+        let mut values = Vec::with_capacity(cols * H);
+        for y in 0..H {
+            let row = &picture[y.clamp(y1, y2 - 1) * cols..][..cols];
+            let (left, right) = (0xff00_0000 | widen565(row[x1]), 0xff00_0000 | widen565(row[x2 - 1]));
+            values.extend(std::iter::repeat_n(left, x1));
+            values.extend(row[x1..x2].iter().map(|&p| 0xff00_0000 | widen565(p)));
+            values.extend(std::iter::repeat_n(right, cols - x2));
+        }
         let encoder = self.encoder(target, depth);
         let mut fit = self.fit();
         // The stretch covers the frame's first `width` game pixels of the twin.
-        fit[0] *= width.clamp(1, cols() as u32) as f32 / cols() as f32;
+        fit[0] *= width.clamp(1, cols as u32) as f32 / cols as f32;
         let magnified = (fit[0] / (rect[2] - rect[0]).max(1.0)).min(fit[1] / (rect[3] - rect[1]).max(1.0));
         let params = [fit[0], fit[1], magnified.floor().max(1.0), fit[3], rect[0], rect[1], rect[2], rect[3]];
         let depth_state = self.depth_state(8, false);
@@ -1324,7 +1331,7 @@ impl Renderer {
             None => self.full_pass_with(&encoder, &self.stretch, &values, &params, depth_state),
         }
         self.mark_newer(target.surface);
-        self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);
+        self.drawn_over(target.surface, [0.0, 0.0, cols as f32, H as f32]);
     }
 
     /// A depth state: D3DCMPFUNC (1 never … 8 always) and depth writing.
@@ -1585,8 +1592,12 @@ impl Renderer {
                     largest = r;
                 }
             }
-            match g.iter().filter_map(|&i| vertices.get(i)).collect::<Vec<_>>()[..] {
-                [a, b, c] if primitive == MTLPrimitiveType::Triangle || primitive == MTLPrimitiveType::TriangleStrip => {
+            let corners = match g {
+                &[a, b, c] => vertices.get(a).zip(vertices.get(b)).zip(vertices.get(c)).map(|((a, b), c)| [a, b, c]),
+                _ => None,
+            };
+            match corners {
+                Some([a, b, c]) if primitive == MTLPrimitiveType::Triangle || primitive == MTLPrimitiveType::TriangleStrip => {
                     self.drawn_over_triangle(target.surface, [[a.x, a.y], [b.x, b.y], [c.x, c.y]], r)
                 }
                 _ => self.drawn_over(target.surface, r),
@@ -1613,28 +1624,24 @@ impl Renderer {
     fn drawn_over_triangle(&mut self, surface: u32, v: [[f32; 2]; 3], rect: [f32; 4]) {
         const MARGIN: f32 = 2.0;
         let area = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]);
-        let edges: Vec<(f32, f32, f32)> = (0..3)
-            .map(|k| {
-                // The edge from v[k] to v[k+1] as a line a·x + b·y + c = signed distance, positive inside.
-                let (p, q) = (v[k], v[(k + 1) % 3]);
-                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
-                let len = (dx * dx + dy * dy).sqrt() * area.signum();
-                (-dy / len, dx / len, (dy * p[0] - dx * p[1]) / len)
-            })
-            .collect();
+        let edges: [(f32, f32, f32); 3] = std::array::from_fn(|k| {
+            // The edge from v[k] to v[k+1] as a line a·x + b·y + c = signed distance, positive inside.
+            let (p, q) = (v[k], v[(k + 1) % 3]);
+            let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+            let len = (dx * dx + dy * dy).sqrt() * area.signum();
+            (-dy / len, dx / len, (dy * p[0] - dx * p[1]) / len)
+        });
         if area.abs() < 1.0 || !area.is_finite() || edges.iter().any(|e| !e.0.is_finite() || !e.1.is_finite()) {
             return self.drawn_over(surface, rect);
         }
         let Some(i) = self.target_index(surface) else { return };
-        let (x1, x2) = (rect[0].floor().clamp(0.0, cols() as f32) as usize, (rect[2].ceil() + 1.0).clamp(0.0, cols() as f32) as usize);
+        let cols = cols();
+        let (x1, x2) = (rect[0].floor().clamp(0.0, cols as f32) as usize, (rect[2].ceil() + 1.0).clamp(0.0, cols as f32) as usize);
         let (y1, y2) = (rect[1].floor().clamp(0.0, H as f32) as usize, (rect[3].ceil() + 1.0).clamp(0.0, H as f32) as usize);
         let drawn = &mut self.targets[i].drawn;
         for y in y1..y2 {
-            for x in x1..x2 {
-                let (px, py) = (x as f32, y as f32);
-                if edges.iter().all(|&(a, b, c)| a * px + b * py + c >= -MARGIN) {
-                    drawn[y * cols() + x] = true;
-                }
+            if let Some((lo, hi)) = covered_run(&edges, MARGIN, y as f32, x1, x2) {
+                drawn[y * cols + lo..y * cols + hi].fill(true);
             }
         }
     }
@@ -1836,9 +1843,17 @@ impl Renderer {
             // Shrink the locked twin's colour (or any twin, for the Z-buffer) and the depths.
             let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
             self.shrink_into_memory(color.map(|i| (i, if is_depth { None } else { Some(surface) })), depth);
+            if let (Some(fill), false, Some(_)) = (crate::state().study_lock_fill, is_depth, index) {
+                write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
+                self.studied.insert(surface.surface);
+            }
         }
         if let Some(exact) = self.exact_depth.as_ref().filter(|_| is_depth) {
             write_picture(surface.pixels, surface.pitch, exact);
+        }
+        if let (Some(fill), true) = (crate::state().study_depth_fill, is_depth && self.exact_depth.is_none()) {
+            write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
+            self.studied.insert(surface.surface);
         }
         self.locked.insert(surface.surface, read_surface(surface.pixels, surface.pitch));
     }
@@ -1891,6 +1906,9 @@ impl Renderer {
         }
         let Some(before) = self.locked.remove(&surface.surface) else { return };
         let after = read_surface(surface.pixels, surface.pitch);
+        if self.studied.remove(&surface.surface) {
+            study(self.frames, surface.surface, &before, &after);
+        }
         if self.log {
             let changed = after.iter().zip(&before).filter(|(a, b)| a != b).count();
             let rows = after.chunks_exact(cols()).zip(before.chunks_exact(cols())).filter(|(a, b)| a != b).count();
@@ -1917,10 +1935,41 @@ impl Renderer {
     fn shrink_into_memory(&mut self, index: Option<(usize, Option<Mem>)>, depth: Option<Mem>) {
         let Some((index, color)) = index else { return };
         self.end_pass();
+        let commands = self.encode_shrink(index, &self.shrunk_color, &self.shrunk_depth);
+        commands.commit();
+        self.committed("shrink", &commands);
+        let waiting = std::time::Instant::now();
+        // SAFETY: waits until the GPU is done; then the shared textures hold the result.
+        unsafe { commands.waitUntilCompleted() };
+        self.timing.2 += waiting.elapsed();
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: cols(), height: H, depth: 1 } };
+        if let Some(m) = color {
+            let pixels = read_shrunk_color(&self.shrunk_color);
+            write_picture(m.pixels, m.pitch, &pixels);
+            self.targets[index].newer = false;
+            self.targets[index].interface = true;
+            self.targets[index].marked.fill(true);
+        }
+        if let Some(d) = depth.filter(|_| self.depth_newer) {
+            let mut z = vec![[0f32; 2]; cols() * H];
+            // SAFETY: a 640x480 RG32Float texture into 640x480 pairs of floats.
+            unsafe { self.shrunk_depth.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(z.as_mut_ptr().cast()).unwrap(), cols() * 8, region, 0) };
+            let depths: Vec<u16> = z.iter().map(|&[v, _]| (v.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
+            for (m, [_, spread]) in self.depth_mixed.iter_mut().zip(&z) {
+                *m = *spread > 0.0;
+            }
+            write_picture(d.pixels, d.pitch, &depths);
+            self.depth_newer = false;
+        }
+    }
+
+    /// Encodes the shrink of target `index`'s twin and the depths into `color` and `depth`
+    /// (640×480, shared with the CPU); not committed.
+    fn encode_shrink(&self, index: usize, color: &Texture, depth: &Texture) -> CommandBuffer {
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachments 0 and 1 exist; the textures are live.
         unsafe {
-            for (i, t) in [&self.shrunk_color, &self.shrunk_depth].into_iter().enumerate() {
+            for (i, t) in [color, depth].into_iter().enumerate() {
                 let a = pass.colorAttachments().objectAtIndexedSubscript(i);
                 a.setTexture(Some(t));
                 a.setLoadAction(MTLLoadAction::DontCare);
@@ -1939,40 +1988,7 @@ impl Renderer {
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         encoder.endEncoding();
-        commands.commit();
-        self.committed("shrink", &commands);
-        let waiting = std::time::Instant::now();
-        // SAFETY: waits until the GPU is done; then the shared textures hold the result.
-        unsafe { commands.waitUntilCompleted() };
-        self.timing.2 += waiting.elapsed();
-        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: cols(), height: H, depth: 1 } };
-        if let Some(m) = color {
-            let mut bgra = vec![0u32; cols() * H];
-            // SAFETY: a 640x480 BGRA 8 texture into 640x480 words.
-            unsafe { self.shrunk_color.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), cols() * 4, region, 0) };
-            // Each value with its lowest red, green and blue bits flipped (MARK), so that any
-            // write by the game shows at Unlock, even of the very colour the shrink gave: a
-            // game pixel covers several twin pixels, and a leftover of an earlier frame among them
-            // (a character's edge) moves their average by less than one RGB 565 step. Without
-            // the mark, the background drawn over it compared equal and the leftover stayed
-            // (dark lines, orange specks). The game sees colours one step off at most.
-            let pixels: Vec<u16> = bgra.iter().map(|&v| narrow565(v) ^ MARK).collect();
-            write_picture(m.pixels, m.pitch, &pixels);
-            self.targets[index].newer = false;
-            self.targets[index].interface = true;
-            self.targets[index].marked.fill(true);
-        }
-        if let Some(d) = depth.filter(|_| self.depth_newer) {
-            let mut z = vec![[0f32; 2]; cols() * H];
-            // SAFETY: a 640x480 RG32Float texture into 640x480 pairs of floats.
-            unsafe { self.shrunk_depth.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(z.as_mut_ptr().cast()).unwrap(), cols() * 8, region, 0) };
-            let depths: Vec<u16> = z.iter().map(|&[v, _]| (v.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
-            for (m, [_, spread]) in self.depth_mixed.iter_mut().zip(&z) {
-                *m = *spread > 0.0;
-            }
-            write_picture(d.pixels, d.pitch, &depths);
-            self.depth_newer = false;
-        }
+        commands
     }
 
     /// Guest memory of `surface` gets its twin's picture if the GPU drew since (for saving
@@ -2211,6 +2227,73 @@ fn blend_factor(f: u32) -> MTLBlendFactor {
 
 /// RGB 565 to 0x00RRGGBB.
 /// The first changed row and the one after the last, or None if none changed.
+/// `--study-lock-fill`: one line per studied Lock/Unlock: the frame, the screen, the surface,
+/// how many pixels the game wrote (different from the fill), their rectangle and a hash of
+/// their places and values. Two runs with different fills give the same lines where the game
+/// only writes; where it reads the pixels under it (blending), the hashes differ.
+fn study(frame: u64, surface: u32, fill: &[u16], after: &[u16]) {
+    static LOCKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let lock = LOCKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (mut n, mut hash, mut rect) = (0usize, 0xcbf2_9ce4_8422_2325u64, [usize::MAX, usize::MAX, 0, 0]);
+    let cols = cols();
+    for (i, (&a, &b)) in after.iter().zip(fill).enumerate() {
+        if a != b {
+            n += 1;
+            for byte in (i as u32).to_le_bytes().into_iter().chain(a.to_le_bytes()) {
+                hash = (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+            }
+            let (x, y) = (i % cols, i / cols);
+            rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x + 1), rect[3].max(y + 1)];
+        }
+    }
+    eprintln!("gorky17: study: frame {frame} screen {} surface {surface:#x} written {n} rect {},{},{},{} hash {hash:016x}", crate::cpu::rd32(SCREEN), rect[0], rect[1], rect[2], rect[3]);
+    if let Some(dir) = crate::state().study_lock_dump.as_ref().filter(|_| frame % 100 == 0) {
+        let bytes: Vec<u8> = after.iter().flat_map(|p| p.to_le_bytes()).collect();
+        let path = dir.join(format!("frame-{frame:05}-lock-{lock:05}-surface-{surface:x}-{cols}.raw"));
+        if let Err(e) = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, bytes)) {
+            eprintln!("gorky17: study: cannot write {}: {e}", path.display());
+        }
+    }
+}
+
+/// The pixels `x1..x2` of row `y` whose centre passes all three edge tests a·x + b·y + c >=
+/// −margin (`drawn_over_triangle`), as a run `lo..hi`, None if none. Each test is linear in x,
+/// so the pixels that pass all three are one run: its ends are worked out from the edges, then
+/// moved to where the per-pixel test agrees (the division rounds differently), so the run is
+/// exactly the pixels that pass it, without testing every pixel of the rectangle (that took about
+/// 9% of the game thread in a location: profile, 2026-11-20).
+fn covered_run(edges: &[(f32, f32, f32); 3], margin: f32, y: f32, x1: usize, x2: usize) -> Option<(usize, usize)> {
+    if x1 >= x2 {
+        return None;
+    }
+    let inside = |x: usize| edges.iter().all(|&(a, b, c)| a * x as f32 + b * y + c >= -margin);
+    let (mut lo, mut hi) = (x1 as f32, (x2 - 1) as f32);
+    for &(a, b, c) in edges {
+        let at = (-margin - b * y - c) / a;
+        if a > 0.0 {
+            lo = lo.max(at.floor());
+        } else if a < 0.0 {
+            hi = hi.min(at.ceil());
+        } else if b * y + c < -margin {
+            return None;
+        }
+    }
+    if !(lo <= hi + 1.0) {
+        // Clearly empty (more than a pixel apart; NaN too): the run's ends are within a pixel
+        // of the edges' answer, so nothing can pass.
+        return None;
+    }
+    // The run lies within a pixel of [lo, hi]: test the few pixels there.
+    let lo_start = (lo - 1.0).max(x1 as f32) as usize;
+    let hi_end = ((hi + 1.0).max(x1 as f32) as usize).min(x2 - 1);
+    let first = (lo_start..=hi_end).find(|&x| inside(x))?;
+    let mut last = hi_end;
+    while last > first && !inside(last) {
+        last -= 1;
+    }
+    Some((first, last + 1))
+}
+
 fn changed_rows(after: &[u16], before: &[u16]) -> Option<(usize, usize)> {
     let differs = |y: &usize| after[y * cols()..(y + 1) * cols()] != before[y * cols()..(y + 1) * cols()];
     let y0 = (0..H).find(differs)?;
@@ -2353,6 +2436,21 @@ fn buffer<T>(device: &ProtocolObject<dyn MTLDevice>, values: &[T]) -> Retained<P
     unsafe { device.newBufferWithBytes_length_options(pointer, bytes, MTLResourceOptions::MTLResourceStorageModeShared) }.expect("Direct3D on Metal: no buffer")
 }
 
+/// A finished shrink's colours (a 640×480 BGRA 8 texture shared with the CPU) as the game's
+/// RGB 565, each value with its lowest red, green and blue bits flipped (MARK), so that any
+/// write by the game shows at Unlock, even of the very colour the shrink gave: a
+/// game pixel covers several twin pixels, and a leftover of an earlier frame among them
+/// (a character's edge) moves their average by less than one RGB 565 step. Without
+/// the mark, the background drawn over it compared equal and the leftover stayed
+/// (dark lines, orange specks). The game sees colours one step off at most.
+fn read_shrunk_color(texture: &ProtocolObject<dyn MTLTexture>) -> Vec<u16> {
+    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: cols(), height: H, depth: 1 } };
+    let mut bgra = vec![0u32; cols() * H];
+    // SAFETY: a 640x480 BGRA 8 texture into 640x480 words.
+    unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), cols() * 4, region, 0) };
+    bgra.iter().map(|&v| narrow565(v) ^ MARK).collect()
+}
+
 /// A surface's picture from guest memory, all `cols()` × 480 of it.
 fn read_surface(pixels: u32, pitch: u32) -> Vec<u16> {
     crate::display::read_picture_sized(pixels, pitch, cols())
@@ -2480,6 +2578,52 @@ mod tests {
         for (i, v) in z2.iter().enumerate() { count[i] += (*v != u16::MAX) as u8; }
         assert!(count.iter().all(|&c| c <= 1));
         assert_eq!(count.iter().filter(|&&c| c == 1).count(), 16);
+    }
+
+    #[test]
+    fn covered_runs_match_the_per_pixel_test() {
+        // Random triangles (a small xorshift: repeatable), large, small, thin and nearly flat,
+        // compared row by row with the per-pixel test `drawn_over_triangle` used before.
+        let mut seed = 0x2545_f491_u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let margin = 2.0;
+        for n in 0..20000 {
+            let scale = [400.0, 40.0, 4.0][n % 3];
+            let (cx, cy) = (next() * 640.0, next() * 480.0);
+            let mut v: [[f32; 2]; 3] = std::array::from_fn(|_| [cx + (next() - 0.5) * scale, cy + (next() - 0.5) * scale]);
+            if n % 7 == 0 {
+                v[2][1] = v[0][1] + (next() - 0.5) * 0.01; // nearly horizontal edges
+            }
+            let area = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]);
+            if area.abs() < 1.0 {
+                continue;
+            }
+            let edges: [(f32, f32, f32); 3] = std::array::from_fn(|k| {
+                let (p, q) = (v[k], v[(k + 1) % 3]);
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                let len = (dx * dx + dy * dy).sqrt() * area.signum();
+                (-dy / len, dx / len, (dy * p[0] - dx * p[1]) / len)
+            });
+            let xs = v.map(|p| p[0]);
+            let ys = v.map(|p| p[1]);
+            let rect = [xs.iter().cloned().fold(f32::MAX, f32::min) - 2.0, ys.iter().cloned().fold(f32::MAX, f32::min) - 2.0, xs.iter().cloned().fold(f32::MIN, f32::max) + 2.0, ys.iter().cloned().fold(f32::MIN, f32::max) + 2.0];
+            let (x1, x2) = (rect[0].floor().clamp(0.0, 640.0) as usize, (rect[2].ceil() + 1.0).clamp(0.0, 640.0) as usize);
+            let (y1, y2) = (rect[1].floor().clamp(0.0, 480.0) as usize, (rect[3].ceil() + 1.0).clamp(0.0, 480.0) as usize);
+            for y in y1..y2 {
+                let py = y as f32;
+                let each: Vec<usize> = (x1..x2).filter(|&x| edges.iter().all(|&(a, b, c)| a * x as f32 + b * py + c >= -margin)).collect();
+                let expected = (!each.is_empty()).then(|| (each[0], each[each.len() - 1] + 1));
+                assert_eq!(covered_run(&edges, margin, py, x1, x2), expected, "triangle {v:?} row {y}");
+                if let Some((lo, hi)) = expected {
+                    assert_eq!(each.len(), hi - lo, "a gap in triangle {v:?} row {y}");
+                }
+            }
+        }
     }
 
     #[test]

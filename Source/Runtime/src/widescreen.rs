@@ -1363,12 +1363,13 @@ fn scale_onto(room: u32, frame: u32, pitch: u32, w: u32, top: u32, pw: u32) {
     };
     let unpack = |p: u16| [((p >> 11) & 31) as f32, ((p >> 5) & 63) as f32, (p & 31) as f32];
     let first = (HEIGHT as f32 - rows as f32 * scale).floor().max(0.0) as u32;
+    // The scratch columns each frame column covers: the same on every row, so worked out once.
+    let columns: Vec<([usize; 2], [f32; 2])> = (0..w).map(|fx| cover(fx as f32 / scale, 1.0 / scale, pw as usize)).collect();
     for fy in first..HEIGHT {
         // The scratch rows (relative to `top`) this frame row covers: from `a`, 1 / scale tall.
         let a = rows as f32 - (HEIGHT - fy) as f32 / scale;
         let (ys, wys) = cover(a, 1.0 / scale, rows);
-        for fx in 0..w {
-            let (xs, wxs) = cover(fx as f32 / scale, 1.0 / scale, pw as usize);
+        for (fx, &(xs, wxs)) in columns.iter().enumerate() {
             let mut sum = [0.0f32; 3];
             let mut weight = 0.0;
             for (j, wy) in wys.into_iter().enumerate() {
