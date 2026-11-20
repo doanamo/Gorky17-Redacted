@@ -332,6 +332,51 @@ pub fn light_view(light: Light, points: &[[f32; 3]], spare: f32) -> Option<Light
     }
 }
 
+/// `--profile-shadows`: time per stage (seconds) since the last report, and the shadow passes.
+#[derive(Default)]
+struct Profile {
+    frames: u32,
+    stages: Vec<(&'static str, f64)>,
+}
+
+thread_local! {
+    static PROFILE: std::cell::RefCell<Profile> = std::cell::RefCell::new(Profile::default());
+}
+
+/// Times a stage (`--profile-shadows`); every 600 shadow passes the averages per frame (ms).
+fn timed<T>(stage: &'static str, f: impl FnOnce() -> T) -> T {
+    let _t = Timer::new(stage);
+    f()
+}
+
+struct Timer(Option<(&'static str, std::time::Instant)>);
+
+impl Timer {
+    fn new(stage: &'static str) -> Timer {
+        Timer(crate::state().profile_shadows.then(|| (stage, std::time::Instant::now())))
+    }
+}
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        let Some((stage, start)) = self.0 else { return };
+        let took = start.elapsed().as_secs_f64();
+        PROFILE.with_borrow_mut(|p| {
+            match p.stages.iter_mut().find(|s| s.0 == stage) {
+                Some(s) => s.1 += took,
+                None => p.stages.push((stage, took)),
+            }
+            if stage == "shadow pass encoded (CPU)" && p.frames >= 600 {
+                let n = p.frames as f64;
+                let total: f64 = p.stages.iter().map(|s| s.1).sum();
+                let parts: Vec<String> = p.stages.iter().map(|(name, t)| format!("{name} {:.3}", t * 1000.0 / n)).collect();
+                eprintln!("gorky17: shadow profile: {:.3} ms a frame over {} frames: {}", total * 1000.0 / n, p.frames, parts.join(", "));
+                *p = Profile::default();
+            }
+        });
+    }
+}
+
 /// How far the soft edge can reach beyond the casters, in camera units: its widest radius
 /// (`MAX_RADIUS` game pixels, counted on a 640-pixel-wide frame, the narrowest) at the farthest
 /// caster's depth with the perspective camera. The map is fitted that much wider, or the shadow
@@ -483,6 +528,10 @@ pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<
 /// 0x648b50, 0x648b40; B, b at 0x648c30, 0x648c20). The game's drawing is unchanged (both
 /// renderers).
 pub fn mesh_faces(c: &crate::cpu::Cpu) -> bool {
+    timed("mesh faces (CPU)", || mesh_faces_timed(c))
+}
+
+fn mesh_faces_timed(c: &crate::cpu::Cpu) -> bool {
     use crate::cpu::{rd8, rd32};
     let f = |a: u32| f32::from_bits(rd32(a));
     let object = rd32(0x59_2868);
@@ -670,14 +719,17 @@ struct ShadowParams {
 /// `shadow_pass`). Returns true: the game's own shadows are not drawn.
 pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
     use crate::cpu::{rd8, rd16, rd32};
+    PROFILE.with_borrow_mut(|p| p.frames += 1);
     let view = FRAME.with_borrow(|frame| {
         let light = frame_light(frame)?;
         LAST_LIGHT.set(Some(light));
-        let view = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles))?;
-        let away = away_from_light(&frame.triangles, &frame.owners, light);
+        let (view, away) = timed("map triangles (CPU)", || {
+            let view = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles))?;
+            Some((view, away_from_light(&frame.triangles, &frame.owners, light)))
+        })?;
         GPU.with_borrow_mut(|gpu| {
             let g = gpu_or_new(gpu)?;
-            g.draw(&away, &view);
+            timed("map and closing (GPU, waited)", || g.draw(&away, &view));
             g.maps += 1;
             dump(g, frame, light);
             Some((view, light))
@@ -686,8 +738,7 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
     let s = crate::state();
     if let (Some((view, light)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
         let cols = crate::widescreen::width() as usize;
-        let scenery: Vec<f32> = (0..cols * crate::display::HEIGHT).map(|i| rd16(z.pixels + (i / cols) as u32 * z.pitch + 2 * (i % cols) as u32) as f32 / 65535.0).collect();
-        let smooth = smooth_depths(&scenery, cols, crate::display::HEIGHT);
+        let scenery: Vec<f32> = timed("Z-buffer read (CPU)", || (0..cols * crate::display::HEIGHT).map(|i| rd16(z.pixels + (i / cols) as u32 * z.pitch + 2 * (i % cols) as u32) as f32 / 65535.0).collect());
         let line = scenery_line();
         let feet = crate::shadow_penumbra::feet();
         if s.log_shadow {
@@ -732,11 +783,13 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
         };
         // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
         let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
-        let shade = FRAME.with_borrow(|fr| fr.triangles.iter().zip(&fr.facing).map(|(p, &f)| [p[0], p[1], p[2], f]).collect::<Vec<[f32; 4]>>());
+        let shade = timed("facing points (CPU)", || FRAME.with_borrow(|fr| fr.triangles.iter().zip(&fr.facing).map(|(p, &f)| [p[0], p[1], p[2], f]).collect::<Vec<[f32; 4]>>()));
         GPU.with_borrow_mut(|gpu| {
             if let (Some(g), Some(m)) = (gpu.as_mut(), s.ddraw.metal.as_mut()) {
-                g.draw_facing(&shade, [params.frame_w, params.frame_h, params.k, f32::from_bits(params.perspective)]);
-                if let Some(facing) = g.facing.as_ref() {
+                timed("facing buffer (GPU, waited)", || g.draw_facing(&shade, [params.frame_w, params.frame_h, params.k, f32::from_bits(params.perspective)]));
+                let smooth = timed("Z-buffer smoothed (GPU, waited)", || g.smooth(&scenery, cols, crate::display::HEIGHT));
+                if let (Some(facing), Some(smooth)) = (g.facing.as_ref(), smooth) {
+                    let _t = Timer::new("shadow pass encoded (CPU)");
                     m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, bytes, &feet);
                 }
             }
@@ -744,43 +797,6 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
     }
     c.esp += 4; // cdecl: pop the return address
     true
-}
-
-/// The scenery's depths without their terraces: the locations' depth pictures have only about 8
-/// bits of precision (in the user's quick-save battle a column reads 40465 ×3, 40245 ×3, 40025
-/// ×4, …: steps of 220 of 65535, each 3–4 game pixels tall), so the ground rebuilt from them is a
-/// staircase and a shadow's edge jumps from step to step. Each depth becomes the mean of those
-/// within `REACH` pixels across, then down, that lie within two steps of it (so walls and kerbs
-/// keep their edges). 1.0 (nothing) stays.
-fn smooth_depths(depths: &[f32], w: usize, h: usize) -> Vec<f32> {
-    const REACH: isize = 4;
-    const NEAR: f32 = 2.0 * 220.0 / 65535.0;
-    let pass = |from: &[f32], across: bool| -> Vec<f32> {
-        let mut out = from.to_vec();
-        for y in 0..h {
-            for x in 0..w {
-                let v = from[y * w + x];
-                if v >= 1.0 {
-                    continue;
-                }
-                let (mut sum, mut n) = (0.0, 0.0);
-                for k in -REACH..=REACH {
-                    let (xx, yy) = if across { (x as isize + k, y as isize) } else { (x as isize, y as isize + k) };
-                    if xx < 0 || yy < 0 || xx >= w as isize || yy >= h as isize {
-                        continue;
-                    }
-                    let u = from[yy as usize * w + xx as usize];
-                    if (u - v).abs() <= NEAR {
-                        sum += u;
-                        n += 1.0;
-                    }
-                }
-                out[y * w + x] = sum / n;
-            }
-        }
-        out
-    };
-    pass(&pass(depths, true), false)
 }
 
 /// This frame's light: the battle's point, or the mean of the walk's offsets (a direction).
@@ -872,6 +888,7 @@ pub fn end_frame() {
 }
 
 type Texture = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>>;
+type Buffer = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLBuffer>>;
 
 const SHADER: &str = r#"
 #include <metal_stdlib>
@@ -887,8 +904,35 @@ vertex Lit shadow_vertex(uint id [[vertex_id]], const device float4 *p [[buffer(
 // Whose shadow: the caster's number of the face nearest the light (`Gpu::owner`).
 fragment ushort shadow_fragment(Lit in [[stage_in]]) { return in.owner; }
 
+// The scenery's depths without their terraces (`Gpu::smooth`): the locations' depth pictures
+// have only about 8 bits of precision (in the user's quick-save battle a column reads 40465 x3,
+// 40245 x3, 40025 x4, ...: steps of 220 of 65535, each 3-4 game pixels tall), so the ground
+// rebuilt from them is a staircase and a shadow's edge jumps from step to step. Each depth becomes
+// the mean of those within REACH pixels across (`s.z` 1), then down (0), that lie within two steps
+// of it (so walls and kerbs keep their edges). 1.0 (nothing) stays. (On the CPU it cost 2.9 ms a
+// frame on one core, 0.9 on all: `--profile-shadows`, 2026-11-20.)
+kernel void smooth_depths(const device float *from [[buffer(0)]], device float *to [[buffer(1)]],
+                          constant uint3 &s [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    const int REACH = 4;
+    const float NEAR = 2.0 * 220.0 / 65535.0;
+    if (at.x >= s.x || at.y >= s.y) return;
+    uint i = at.y * s.x + at.x;
+    float v = from[i];
+    if (v >= 1.0) { to[i] = v; return; }
+    float sum = 0.0, n = 0.0;
+    for (int k = -REACH; k <= REACH; k++) {
+        int x = int(at.x) + (s.z != 0 ? k : 0), y = int(at.y) + (s.z != 0 ? 0 : k);
+        if (x < 0 || y < 0 || x >= int(s.x) || y >= int(s.y)) continue;
+        float u = from[uint(y) * s.x + uint(x)];
+        if (abs(u - v) <= NEAR) { sum += u; n += 1.0; }
+    }
+    to[i] = precise::divide(sum, n);
+}
+
 // The map closed (`Gpu::close`): the nearest depth around each texel, then the farthest around
-// that, CLOSE texels each way: cracks up to 2 x CLOSE texels wide filled, outlines kept.
+// that, CLOSE texels each way: cracks up to 2 x CLOSE texels wide filled, outlines kept. Each
+// over a square as one pass along the rows, then one down the columns (`step`): the same result
+// with 2 x 5 reads instead of 25.
 constant int CLOSE = 2;
 struct Whole { float4 position [[position]]; };
 vertex Whole close_vertex(uint id [[vertex_id]]) {
@@ -897,22 +941,20 @@ vertex Whole close_vertex(uint id [[vertex_id]]) {
     return o;
 }
 struct Closed { float depth [[depth(any)]]; };
-fragment Closed close_nearest(Whole in [[stage_in]], depth2d<float> from [[texture(0)]]) {
+fragment Closed close_nearest(Whole in [[stage_in]], depth2d<float> from [[texture(0)]], constant int2 &step [[buffer(0)]]) {
     int2 c = int2(in.position.xy), last = int2(from.get_width() - 1, from.get_height() - 1);
     float m = 1.0;
-    for (int j = -CLOSE; j <= CLOSE; j++)
-        for (int i = -CLOSE; i <= CLOSE; i++)
-            m = min(m, from.read(uint2(clamp(c + int2(i, j), int2(0), last))));
+    for (int k = -CLOSE; k <= CLOSE; k++)
+        m = min(m, from.read(uint2(clamp(c + k * step, int2(0), last))));
     Closed o;
     o.depth = m;
     return o;
 }
-fragment Closed close_farthest(Whole in [[stage_in]], depth2d<float> from [[texture(0)]]) {
+fragment Closed close_farthest(Whole in [[stage_in]], depth2d<float> from [[texture(0)]], constant int2 &step [[buffer(0)]]) {
     int2 c = int2(in.position.xy), last = int2(from.get_width() - 1, from.get_height() - 1);
     float m = 0.0;
-    for (int j = -CLOSE; j <= CLOSE; j++)
-        for (int i = -CLOSE; i <= CLOSE; i++)
-            m = max(m, from.read(uint2(clamp(c + int2(i, j), int2(0), last))));
+    for (int k = -CLOSE; k <= CLOSE; k++)
+        m = max(m, from.read(uint2(clamp(c + k * step, int2(0), last))));
     Closed o;
     o.depth = m;
     return o;
@@ -952,6 +994,10 @@ struct Gpu {
     close_nearest: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>,
     close_farthest: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>,
     always: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLDepthStencilState>>,
+    /// The scenery's depths smoothed (`smooth`): the kernel, and the step between and the result
+    /// (made for the frame's width).
+    smooth_pipeline: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
+    smoothed: Option<[Buffer; 2]>,
     /// Beside the map: whose shadow each texel is (the caster's number in this frame's feet,
     /// from 1; 0 none), so the soft edge grows from that caster's feet.
     owner: Texture,
@@ -1004,6 +1050,9 @@ impl Gpu {
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no close pipeline: {e}"))
         };
         let (close_nearest, close_farthest) = (close_pipeline("close_nearest")?, close_pipeline("close_farthest")?);
+        let smooth_pipeline = device
+            .newComputePipelineStateWithFunction_error(&*library.newFunctionWithName(&NSString::from_str("smooth_depths")).ok_or("no smooth_depths")?)
+            .map_err(|e| format!("no smoothing pipeline: {e}"))?;
         // SAFETY: plain descriptor setters.
         let always = unsafe {
             let d = MTLDepthStencilDescriptor::new();
@@ -1028,7 +1077,7 @@ impl Gpu {
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no facing pipeline: {e}"))?
         };
         eprintln!("gorky17: shadow map: {MAP_SIZE} x {MAP_SIZE}");
-        Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, owner, maps: 0, facing_pipeline, facing: None, facing_depth: None })
+        Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, smooth_pipeline, smoothed: None, owner, maps: 0, facing_pipeline, facing: None, facing_depth: None })
     }
 
     /// The triangles (camera space, their caster's number in `w`) into the map as the light
@@ -1067,7 +1116,48 @@ impl Gpu {
             encoder.endEncoding();
             self.close(&commands);
             commands.commit();
+            if crate::state().profile_shadows {
+                commands.waitUntilCompleted();
+            }
         }
+    }
+
+    /// The scenery's depths (`w` × `h`, from the Z-buffer) smoothed on the GPU (the
+    /// `smooth_depths` kernel, across then down), for the shadow pass. Committed before the
+    /// frame's command buffer on the same queue, so done before the pass reads it.
+    fn smooth(&mut self, depths: &[f32], w: usize, h: usize) -> Option<Buffer> {
+        use objc2_metal::*;
+        use std::ptr::NonNull;
+        let bytes = std::mem::size_of_val(depths);
+        if bytes == 0 || depths.len() != w * h {
+            return None;
+        }
+        if self.smoothed.as_ref().is_none_or(|b| b[0].length() != bytes) {
+            let make = || self.device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
+            self.smoothed = Some([make()?, make()?]);
+        }
+        let [between, result] = self.smoothed.as_ref()?;
+        // SAFETY: `bytes` readable bytes at the depths; the kernel reads and writes w × h floats
+        // and a uint3.
+        unsafe {
+            let from = self.device.newBufferWithBytes_length_options(NonNull::new(depths.as_ptr() as *mut std::ffi::c_void).unwrap(), bytes, MTLResourceOptions::MTLResourceStorageModeShared)?;
+            let commands = self.queue.commandBuffer()?;
+            for (input, output, across) in [(&*from, &**between, 1u32), (&**between, &**result, 0u32)] {
+                let encoder = commands.computeCommandEncoder()?;
+                encoder.setComputePipelineState(&self.smooth_pipeline);
+                let size = [w as u32, h as u32, across, 0];
+                encoder.setBuffer_offset_atIndex(Some(input), 0, 0);
+                encoder.setBuffer_offset_atIndex(Some(output), 0, 1);
+                encoder.setBytes_length_atIndex(NonNull::from(&size).cast(), 16, 2);
+                encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
+                encoder.endEncoding();
+            }
+            commands.commit();
+            if crate::state().profile_shadows {
+                commands.waitUntilCompleted();
+            }
+        }
+        Some(result.clone())
     }
 
     /// The map closed into `closed`: a character's pieces (torso, limbs) part slightly at the
@@ -1075,12 +1165,21 @@ impl Gpu {
     /// line on the walk's nearly edge-on ground) showed as lit pixels running over the shadow
     /// (the user, 2026-11-20). The nearest depth over 5 x 5 texels, then the farthest over 5 x 5
     /// of that: cracks up to 4 texels wide filled, the outlines where they were (the game's own
-    /// shadows hid the cracks in their 256-texel buffer).
+    /// shadows hid the cracks in their 256-texel buffer). Each square as a pass along the rows
+    /// and one down the columns, through `between`.
     fn close(&self, commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>) {
         use objc2_metal::*;
-        for (from, to, pipeline) in [(&self.map, &self.between, &self.close_nearest), (&self.between, &self.closed, &self.close_farthest)] {
+        use std::ptr::NonNull;
+        let (across, down) = ([1i32, 0], [0i32, 1]);
+        let passes = [
+            (&self.map, &self.between, &self.close_nearest, across),
+            (&self.between, &self.closed, &self.close_nearest, down),
+            (&self.closed, &self.between, &self.close_farthest, across),
+            (&self.between, &self.closed, &self.close_farthest, down),
+        ];
+        for (from, to, pipeline, step) in passes {
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            // SAFETY: the depth attachment exists; the shader reads one depth texture.
+            // SAFETY: the depth attachment exists; the shader reads one depth texture and an int2.
             unsafe {
                 let d = pass.depthAttachment();
                 d.setTexture(Some(to));
@@ -1090,6 +1189,7 @@ impl Gpu {
                 encoder.setRenderPipelineState(pipeline);
                 encoder.setDepthStencilState(Some(&self.always));
                 encoder.setFragmentTexture_atIndex(Some(from), 0);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&step).cast(), 8, 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
                 encoder.endEncoding();
             }
@@ -1148,6 +1248,9 @@ impl Gpu {
             }
             encoder.endEncoding();
             commands.commit();
+            if crate::state().profile_shadows {
+                commands.waitUntilCompleted();
+            }
         }
     }
 

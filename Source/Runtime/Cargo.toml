@@ -22,6 +22,8 @@ objc2-metal = { version = "0.2", features = [
     "MTLDepthStencil", "MTLSampler", "MTLBuffer", "MTLBlitCommandEncoder", "MTLStageInputOutputDescriptor",
     # The window's own queue, kept in step with the game's by shared events (display.rs, `Metal`).
     "MTLEvent",
+    # The shadow maps' smoothing of the scenery's depths (shadow_map.rs, `Gpu::smooth`).
+    "MTLComputeCommandEncoder", "MTLComputePipeline",
 ] }
 objc2-quartz-core = { version = "0.2", features = ["CALayer", "CAMetalLayer", "objc2-metal", "CAFrameRateRange"] }
 raw-window-handle = "0.6"

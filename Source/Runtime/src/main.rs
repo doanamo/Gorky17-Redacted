@@ -275,6 +275,9 @@ pub struct State {
     /// `--shadow-all-faces`: every caster face into the shadow map, not only those turned from
     /// the light (shadow_map.rs, `away_from_light`; for comparing).
     pub shadow_all_faces: bool,
+    /// `--profile-shadows`: the shadow maps' stages timed, averages per frame every 600 frames
+    /// (shadow_map.rs, `Profile`); the GPU work of the map and facing passes waited for.
+    pub profile_shadows: bool,
     /// `--shadow-strength F`: the shadows' darkness times F (default 1: 0.45; shadow_map.rs).
     pub shadow_strength: f32,
     /// `--shadow-body F`: the share of that darkness on the characters, their own lighting and
@@ -577,6 +580,7 @@ fn game() {
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
             shadow_maps: !flag("--no-shadow-maps") && !flag("--original-shadows"),
             shadow_all_faces: flag("--shadow-all-faces"),
+            profile_shadows: flag("--profile-shadows"),
             shadow_strength: value("--shadow-strength").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=2.0).contains(v)).unwrap_or(1.0),
             shadow_body: value("--shadow-body").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(0.75),
             shadow_debug: value("--shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),

@@ -1356,7 +1356,7 @@ impl Renderer {
     /// pixel (`fragment_shadow`), from the depth twin, the shadow `map`, the scenery's depths
     /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480), the parameters (the
     /// shader's `ShadowParams`) and the casters' feet (x, y, length, 0).
-    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &[f32], smooth: &[f32], params: &[u8], feet: &[[f32; 4]]) {
+    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &[f32], smooth: &ProtocolObject<dyn MTLBuffer>, params: &[u8], feet: &[[f32; 4]]) {
         let Some(index) = self.target_index(target.surface) else { return };
         if !self.depth_ready {
             return;
@@ -1384,7 +1384,6 @@ impl Renderer {
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setRenderPipelineState(&self.shadow);
         let scenery_buffer = buffer(&self.device, scenery);
-        let smooth_buffer = buffer(&self.device, smooth);
         let feet_buffer = buffer(&self.device, if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet });
         let fit = self.fit();
         // SAFETY: textures and buffers as the shader declares them.
@@ -1397,7 +1396,7 @@ impl Renderer {
             encoder.setFragmentBytes_length_atIndex(NonNull::new(params.as_ptr() as *mut std::ffi::c_void).unwrap(), params.len(), 1);
             encoder.setFragmentBuffer_offset_atIndex(Some(&feet_buffer), 0, 2);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 3);
-            encoder.setFragmentBuffer_offset_atIndex(Some(&smooth_buffer), 0, 4);
+            encoder.setFragmentBuffer_offset_atIndex(Some(smooth), 0, 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         encoder.endEncoding();
