@@ -73,12 +73,14 @@ pub fn factor(original: bool, asked: Option<String>) -> f32 {
     }
 }
 
-/// A caster's feet on screen and the length of its shadow there (feet to tip, screen pixels).
+/// A caster's feet on screen and the length of its shadow there (feet to tip, screen pixels),
+/// and the caster's object (the shadow maps tell its shadow from the others', shadow_map.rs).
 #[derive(Clone, Copy)]
 struct Foot {
     x: f32,
     y: f32,
     length: f32,
+    object: u32,
 }
 
 /// The blur radius (screen pixels) at `d` screen pixels from the nearest feet, whose shadow is
@@ -199,7 +201,7 @@ pub fn caster(c: &mut Cpu) -> bool {
             f32::INFINITY // the light below the top: no tip on the ground
         };
         if s.feet.len() < 256 {
-            s.feet.push(Foot { x: foot.0, y: foot.1, length });
+            s.feet.push(Foot { x: foot.0, y: foot.1, length, object: args[5] });
         }
         if crate::state().log_shadow {
             eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);
@@ -342,6 +344,11 @@ fn blur(
 /// shadow maps' pass, shadow_map.rs).
 pub fn feet() -> Vec<[f32; 4]> {
     STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| [f.x, f.y, f.length, 0.0]).collect()
+}
+
+/// The casters' objects, in the order of `feet`.
+pub fn feet_objects() -> Vec<u32> {
+    STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| f.object).collect()
 }
 
 /// Replace hook on `shadow_texture_upload` (f_0040d150): works out this frame's blurred levels,

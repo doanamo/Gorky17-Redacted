@@ -157,5 +157,5 @@ Answered ones are in `HISTORY.md`.
 ## Current status
 *Updated 2026-11-17.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–4 and 4b. `Build/gorky17` plays the game natively: Direct3D on Metal by default (`--software` for the game's own renderer), resizable window and full screen, Mac cursor, sound and video, smooth camera and characters, quick save, "continue", and the user's fixes.
-- **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 7 (smoke) / 112 (all), `BuildFFmpeg.sh` 12.
+- **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 6 (smoke) / 116 (all, 2026-11-20), `BuildFFmpeg.sh` 12.
 - **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, the facing arrows' speed, full screen, the six untested target-mode cancels.

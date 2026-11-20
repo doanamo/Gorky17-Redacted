@@ -286,7 +286,9 @@ pub struct State {
     /// 4: characters' own depth against the map's: within a texel green, behind red, in front blue;
     /// 5: shaded by something near yellow, far red, lit green; 6: 2 with the old skip of a
     /// character's side turned from the light, skipped pixels yellow; 7: the characters' own
-    /// lighting as grey, red where the facing buffer has no surface for the pixel).
+    /// lighting as grey, red where the facing buffer has no surface for the pixel; 8: the soft
+    /// edge's radius on the scenery, black 0 to white the widest, characters grey; 10: green where
+    /// the map named the caster whose feet the soft edge grows from, red where the nearest feet).
     pub shadow_debug: u32,
     /// `--dump-shadow-map DIR`: every 100th shadow map saved as a picture (shadow_map.rs).
     pub dump_shadow_map: Option<std::path::PathBuf>,

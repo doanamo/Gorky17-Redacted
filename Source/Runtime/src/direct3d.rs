@@ -423,7 +423,7 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
                                 depth2d<float> map [[texture(1)]], const device float *scenery [[buffer(0)]],
                                 constant ShadowParams &s [[buffer(1)]], const device float4 *feet [[buffer(2)]],
                                 constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]],
-                                texture2d<float> facing [[texture(2)]]) {
+                                texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]]) {
     constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
     // Compares with the map and blends the 2 x 2 nearest texels' answers (hardware filtering):
     // 1 where the point is lit. Outside the map (and where no caster was drawn, depth 1) lit.
@@ -512,7 +512,10 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
     float3 toward = dot(n, to_light) < 0.0 ? -n : n;
     float2 per = map_uv(light_clip(s, p + toward * texel_world)) - map_uv(c0);
     float moved = length(per) * s.map_size;
-    p += toward * 1.5 * texel_world / max(moved, 1.0);
+    // Only on characters: the map holds only the casters, never the scenery, so the ground can't
+    // shade itself, and lifting it toward the light opened a gap between the feet and their
+    // shadow (the user, 2026-11-20; with the bias below).
+    if (character) p += toward * 1.5 * texel_world / max(moved, 1.0);
     float4 c = light_clip(s, p);
     if (c.w <= 0.0) return float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
     float2 uv = map_uv(c);
@@ -529,22 +532,49 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
         float m = map.sample(nearest, uv);
         return m >= 1.0 ? float4(0.3, 0.3, 1.0, 1.0) : (c.z - s.bias > m ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0));
     }
-    // The soft edge: from the distance d to the nearest feet (screen pixels, at most the shadow's
-    // length L), at most max_radius, turned into the map's units at this point.
+    // The soft edge: from the distance d to the feet of the caster whose shadow this is (screen
+    // pixels, at most the shadow's length L), at most max_radius, turned into the map's units
+    // at this point. Whose shadow: the casters the map holds at points around this one on
+    // screen (5 x 5 over the widest blur; each through the light on its own, as in the walk the
+    // light sees the ground nearly edge-on), the one with the nearest feet; none found, the
+    // nearest feet of all. (Before, always the nearest feet: where one caster's shadow reached
+    // nearer another's feet its blur dropped at once, a line across it, the user, 2026-11-20.)
     float best = 1e30, length_ = 1.0;
-    for (uint i = 0; i < s.feet; i++) {
-        float2 to = feet[i].xy - sc;
-        float dd = dot(to, to);
-        if (dd < best) { best = dd; length_ = feet[i].z; }
+    bool owned = false;
+    if (!character && s.feet > 0) {
+        float step = 0.5 * s.max_radius * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++) {
+                float2 tu = map_uv(light_clip(s, p + float3(float(i) * step, float(j) * step, 0.0)));
+                if (any(tu < 0.0) || any(tu >= 1.0)) continue;
+                uint o = owners.read(uint2(tu * s.map_size)).r;
+                if (o == 0 || o > s.feet) continue;
+                float2 to = feet[o - 1].xy - sc;
+                float dd = dot(to, to);
+                if (dd < best) { best = dd; length_ = feet[o - 1].z; owned = true; }
+            }
     }
+    if (!owned)
+        for (uint i = 0; i < s.feet; i++) {
+            float2 to = feet[i].xy - sc;
+            float dd = dot(to, to);
+            if (dd < best) { best = dd; length_ = feet[i].z; }
+        }
     float dist = min(sqrt(best), length_);
+    // Whose shadow: green where the map named a caster, red where the nearest feet were taken.
+    if (s.debug == 10) return character ? float4(0.5, 0.5, 0.5, 1.0) : (owned ? float4(0.3, 1.0, 0.3, 1.0) : float4(1.0, 0.3, 0.3, 1.0));
     // Only on the scenery: a character's pixel is far from its feet on screen because it stands
     // higher, not because a long shadow reaches it, and what shades it (an arm, its own side)
     // is right beside it. Characters get the sharp test (one texel).
-    // Growing with the cube of the distance (the user: the far end more spread, 2026-11-19):
-    // `factor` x L at the tip, an eighth of it halfway, nearly nothing at the feet.
+    // Growing with the distance to the power 1.5 (the user, 2026-11-20: the cube left the lower
+    // half sharp, then the blur started; linear blurred too much too soon; the square was ok
+    // but should be more linear; a pixel of blur at the feet was worse than sharp feet; a blur
+    // from the blockers' distance (physical) too weak at the tip): `factor` x L at the tip,
+    // 0.35 of it halfway, 0 at the feet.
     float t = dist / max(length_, 1.0);
-    float r = s.feet > 0 && !character ? min(s.factor * length_ * t * t * t, s.max_radius) : 0.0;
+    float r = s.feet > 0 && !character ? min(s.factor * length_ * t * sqrt(t), s.max_radius) : 0.0;
+    // The soft edge's radius: black 0, white max_radius (characters grey).
+    if (s.debug == 8) return character ? float4(0.5, 0.5, 0.5, 1.0) : float4(float3(r / s.max_radius), 1.0);
     float r_camera = r * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
     float2 u1 = map_uv(light_clip(s, p + float3(r_camera, 0.0, 0.0))) - uv;
     float2 u2 = map_uv(light_clip(s, p + float3(0.0, r_camera, 0.0))) - uv;
@@ -555,6 +585,10 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
     // grows with it (1.5 x its radius in depth), or bodies shade themselves all over; and with
     // the map's texel (2 texels' worth), against speckles where texels are large.
     float bias = s.bias + (1.5 * r_camera + 2.0 * texel_world) * s.inv_range;
+    // The scenery: nearly none (as with the normal offset above). The bias hid what lies within
+    // it of the ground, the lower legs and boots: in the walk, whose light is nearly level in
+    // camera space, the shadow began a few pixels from the feet.
+    if (!character) bias = 1e-5;
     float shadowed = 0.0;
     for (int j = -2; j <= 2; j++)
         for (int i = -2; i <= 2; i++)
@@ -570,8 +604,14 @@ fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[
                                 DEPTH_TEXTURE depth [[texture(1)]], constant Fit &f [[buffer(0)]]) {
     float2 game = floor(in.position.xy);
     float2 per = f.size / float2(GAME_W, 480.0);
-    uint2 from = uint2(game * per);
-    uint2 to = max(uint2((game + 1.0) * per), from + 1);
+    // The twin pixels whose centres lie in this game pixel, as the painting passes take them
+    // (`game_pixel(game_position(...))`). From the left edge instead (floor(g x per)), at a scale
+    // that isn't whole a column or row on some boundaries counted here for one game pixel but
+    // was painted from the one before: a character's depth left there was marked "mixed" on a
+    // pixel whose painting never reached it, and stayed until the whole twin was painted again
+    // (a camera move): lit specks in the shadows (the user, 2026-11-20, at 4.72 x).
+    uint2 from = uint2(max(ceil(game * per - 0.5), 0.0));
+    uint2 to = max(uint2(ceil((game + 1.0) * per - 0.5)), from + 1);
     to = min(to, uint2(f.size));
     float4 sum = 0.0;
     float low = 1.0, high = 0.0;
@@ -1316,7 +1356,7 @@ impl Renderer {
     /// pixel (`fragment_shadow`), from the depth twin, the shadow `map`, the scenery's depths
     /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480), the parameters (the
     /// shader's `ShadowParams`) and the casters' feet (x, y, length, 0).
-    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &[f32], smooth: &[f32], params: &[u8], feet: &[[f32; 4]]) {
+    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &[f32], smooth: &[f32], params: &[u8], feet: &[[f32; 4]]) {
         let Some(index) = self.target_index(target.surface) else { return };
         if !self.depth_ready {
             return;
@@ -1352,6 +1392,7 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
             encoder.setFragmentTexture_atIndex(Some(map), 1);
             encoder.setFragmentTexture_atIndex(Some(facing), 2);
+            encoder.setFragmentTexture_atIndex(Some(owner), 3);
             encoder.setFragmentBuffer_offset_atIndex(Some(&scenery_buffer), 0, 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::new(params.as_ptr() as *mut std::ffi::c_void).unwrap(), params.len(), 1);
             encoder.setFragmentBuffer_offset_atIndex(Some(&feet_buffer), 0, 2);

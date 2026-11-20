@@ -275,8 +275,9 @@ fn axes(forward: [f32; 3]) -> ([f32; 3], [f32; 3]) {
 /// The light's view of `points` (camera space): from a light point, a perspective view toward
 /// their middle, wide enough for all of them (5% to spare), depth from 0.9 × the nearest to
 /// 1.1 × the farthest; along a light direction, an orthographic view of their extent (5% to
-/// spare across, 10% in depth). None if there is nothing to see or the light is among them.
-pub fn light_view(light: Light, points: &[[f32; 3]]) -> Option<LightView> {
+/// spare across, 10% in depth). Across, also `spare` camera units each side (`soft_edge_spare`).
+/// None if there is nothing to see or the light is among them.
+pub fn light_view(light: Light, points: &[[f32; 3]], spare: f32) -> Option<LightView> {
     if points.is_empty() {
         return None;
     }
@@ -301,11 +302,13 @@ pub fn light_view(light: Light, points: &[[f32; 3]]) -> Option<LightView> {
                 near = near.min(z);
                 far = far.max(z);
             }
+            let fit_near = near;
             let (near, far) = (0.9 * near, 1.1 * far);
             // x_clip = sx · (tan_x − cx) · w with w = depth along `forward`: the row sx · (right −
             // cx · forward), 2.5% to spare each side.
             let fit = |(lo, hi): (f32, f32)| {
-                let half = ((hi - lo) / 2.0).max(1e-4) * 1.05;
+                // `spare` at the nearest point's distance: the most it is across in this view.
+                let half = ((hi - lo) / 2.0).max(1e-4) * 1.05 + spare / fit_near;
                 (1.0 / half, (lo + hi) / 2.0)
             };
             let ((sx, cx), (sy, cy)) = (fit(tx), fit(ty));
@@ -320,13 +323,29 @@ pub fn light_view(light: Light, points: &[[f32; 3]]) -> Option<LightView> {
             let range = |axis: [f32; 3]| points.iter().map(|&p| dot(p, axis)).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
             let ((x0, x1), (y0, y1), (z0, z1)) = (range(right), range(up), range(forward));
             let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-            let (hx, hy) = (((x1 - x0) / 2.0).max(1e-4) * 1.05, ((y1 - y0) / 2.0).max(1e-4) * 1.05);
+            let (hx, hy) = (((x1 - x0) / 2.0).max(1e-4) * 1.05 + spare, ((y1 - y0) / 2.0).max(1e-4) * 1.05 + spare);
             let pad = ((z1 - z0) * 0.1).max(1e-3);
             let (z0, z1) = (z0 - pad, z1 + pad);
             let row = |axis: [f32; 3], k: f32, add: f32| [axis[0] * k, axis[1] * k, axis[2] * k, add];
             Some(LightView { rows: [row(right, 1.0 / hx, -cx / hx), row(up, 1.0 / hy, -cy / hy), row(forward, 1.0 / (z1 - z0), -z0 / (z1 - z0)), [0.0, 0.0, 0.0, 1.0]], depth_range: z1 - z0 })
         }
     }
+}
+
+/// How far the soft edge can reach beyond the casters, in camera units: its widest radius
+/// (`MAX_RADIUS` game pixels, counted on a 640-pixel-wide frame, the narrowest) at the farthest
+/// caster's depth with the perspective camera. The map is fitted that much wider, or the shadow
+/// pass (which takes every pixel outside the map as lit) cut the soft edge with a straight line
+/// where the map's edge crossed it: at a shadow's tip, beside the outermost caster, moving with
+/// the casters as the map was fitted around them anew each frame (the user, 2026-11-20).
+fn soft_edge_spare(points: &[[f32; 3]]) -> f32 {
+    let across = 2.0 * crate::shadow_penumbra::MAX_RADIUS / 640.0;
+    if crate::cpu::rd8(0x5a_5b80) == 0 {
+        return across;
+    }
+    let k = f32::from_bits(crate::cpu::rd32(0x50_8558)).abs().max(1e-3);
+    let farthest = points.iter().map(|p| -p[2]).fold(0.0f32, f32::max);
+    across * farthest / k
 }
 
 /// A vertex's screen depth is this times its camera depth: the same point from the model (the
@@ -363,6 +382,8 @@ struct Frame {
     casters: HashSet<u32>,
     /// Their triangles in camera space, three points each.
     triangles: Vec<[f32; 3]>,
+    /// Each point's object (whose shadow it casts).
+    owners: Vec<u32>,
     /// At each of their points, n · L of the smooth vertex normal (`mesh_faces`, from the last
     /// frame's light; 1 without one).
     facing: Vec<f32>,
@@ -547,6 +568,7 @@ pub fn mesh_faces(c: &crate::cpu::Cpu) -> bool {
     }
     let facing = vertex_facing(&model, &ma, ta, &mb, tb, LAST_LIGHT.get());
     FRAME.with_borrow_mut(|fr| {
+        fr.owners.extend(std::iter::repeat_n(object, culled.len()));
         fr.triangles.extend(culled);
         fr.facing.extend(facing);
     });
@@ -614,9 +636,10 @@ fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9],
 /// and the battle's 0.35 a bit light, and chose the middle (2026-11-19).
 const STRENGTH: f32 = 0.45;
 const BIAS: f32 = 0.003;
-/// The shadow maps' soft edge at a shadow's tip, times `--shadow-penumbra` (0.075): 0.2 of the
-/// shadow's length (the game's shadows' soft edge keeps 0.075 and its square growth).
-const TIP_SPREAD: f32 = 2.67;
+/// The shadow maps' soft edge at a shadow's tip, times `--shadow-penumbra` (0.075): 0.15 of the
+/// shadow's length (0.2 until the user found it a bit strong, 2026-11-20; the game's shadows'
+/// soft edge keeps 0.075 and its square growth).
+const TIP_SPREAD: f32 = 2.0;
 
 /// The shader's `ShadowParams` (direct3d.rs), 144 bytes.
 #[repr(C)]
@@ -650,8 +673,8 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
     let view = FRAME.with_borrow(|frame| {
         let light = frame_light(frame)?;
         LAST_LIGHT.set(Some(light));
-        let view = light_view(light, &frame.triangles)?;
-        let away = away_from_light(&frame.triangles, light);
+        let view = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles))?;
+        let away = away_from_light(&frame.triangles, &frame.owners, light);
         GPU.with_borrow_mut(|gpu| {
             let g = gpu_or_new(gpu)?;
             g.draw(&away, &view);
@@ -714,7 +737,7 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
             if let (Some(g), Some(m)) = (gpu.as_mut(), s.ddraw.metal.as_mut()) {
                 g.draw_facing(&shade, [params.frame_w, params.frame_h, params.k, f32::from_bits(params.perspective)]);
                 if let Some(facing) = g.facing.as_ref() {
-                    m.shadow_pass(target, &g.map, facing, &scenery, &smooth, bytes, &feet);
+                    m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, bytes, &feet);
                 }
             }
         });
@@ -766,13 +789,18 @@ fn smooth_depths(depths: &[f32], w: usize, h: usize) -> Vec<f32> {
 /// the light is not shaded by its other side (the game's lighting lights those, the user's hole
 /// in a head's shadow on a shoulder, 2026-11-19), while what lies between it and the light (a
 /// head above a shoulder, another character) still shades it. `--shadow-all-faces`: every face.
-fn away_from_light(triangles: &[[f32; 3]], light: Light) -> Vec<[f32; 3]> {
-    if crate::state().shadow_all_faces {
-        return triangles.to_vec();
-    }
+/// Each point with its caster's number in `w` (its place in this frame's feet, from 1; 0 for a
+/// caster without feet): the map keeps whose shadow each texel is (`Gpu::owner`).
+fn away_from_light(triangles: &[[f32; 3]], owners: &[u32], light: Light) -> Vec<[f32; 4]> {
+    let objects = crate::shadow_penumbra::feet_objects();
+    let number = |o: u32| objects.iter().position(|&f| f == o).map_or(0.0, |i| (i + 1) as f32);
     triangles
         .chunks_exact(3)
-        .filter(|t| {
+        .zip(owners.chunks_exact(3))
+        .filter(|(t, _)| {
+            if crate::state().shadow_all_faces {
+                return true;
+            }
             let w = cross(sub(t[1], t[0]), sub(t[2], t[0]));
             let to_light = match light {
                 Light::Point(p) => sub(p, t[0]),
@@ -780,8 +808,10 @@ fn away_from_light(triangles: &[[f32; 3]], light: Light) -> Vec<[f32; 3]> {
             };
             dot(w, to_light) <= 0.0
         })
-        .flatten()
-        .copied()
+        .flat_map(|(t, o)| {
+            let n = number(o[0]);
+            [[t[0][0], t[0][1], t[0][2], n], [t[1][0], t[1][1], t[1][2], n], [t[2][0], t[2][1], t[2][2], n]]
+        })
         .collect()
 }
 
@@ -831,10 +861,10 @@ pub fn end_frame() {
     }
     let Some(light) = frame_light(&frame) else { return };
     LAST_LIGHT.set(Some(light));
-    let Some(view) = light_view(light, &frame.triangles) else { return };
+    let Some(view) = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles)) else { return };
     GPU.with_borrow_mut(|gpu| {
         if let Some(g) = gpu_or_new(gpu) {
-            g.draw(&away_from_light(&frame.triangles, light), &view);
+            g.draw(&away_from_light(&frame.triangles, &frame.owners, light), &view);
             g.maps += 1;
             dump(g, &frame, light);
         }
@@ -846,11 +876,45 @@ type Texture = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_meta
 const SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
-struct Lit { float4 position [[position]]; };
-vertex Lit shadow_vertex(uint id [[vertex_id]], const device packed_float3 *p [[buffer(0)]], constant float4x4 &light [[buffer(1)]]) {
+struct Lit { float4 position [[position]]; ushort owner [[flat]]; };
+vertex Lit shadow_vertex(uint id [[vertex_id]], const device float4 *p [[buffer(0)]], constant float4x4 &light [[buffer(1)]]) {
     Lit o;
-    float4 c = light * float4(float3(p[id]), 1.0);
+    float4 c = light * float4(p[id].xyz, 1.0);
     o.position = float4(c.xy, c.z * c.w, c.w);  // z linear after the divide
+    o.owner = ushort(p[id].w);
+    return o;
+}
+// Whose shadow: the caster's number of the face nearest the light (`Gpu::owner`).
+fragment ushort shadow_fragment(Lit in [[stage_in]]) { return in.owner; }
+
+// The map closed (`Gpu::close`): the nearest depth around each texel, then the farthest around
+// that, CLOSE texels each way: cracks up to 2 x CLOSE texels wide filled, outlines kept.
+constant int CLOSE = 2;
+struct Whole { float4 position [[position]]; };
+vertex Whole close_vertex(uint id [[vertex_id]]) {
+    Whole o;
+    o.position = float4(float(id == 1) * 4.0 - 1.0, float(id == 2) * 4.0 - 1.0, 0.0, 1.0);
+    return o;
+}
+struct Closed { float depth [[depth(any)]]; };
+fragment Closed close_nearest(Whole in [[stage_in]], depth2d<float> from [[texture(0)]]) {
+    int2 c = int2(in.position.xy), last = int2(from.get_width() - 1, from.get_height() - 1);
+    float m = 1.0;
+    for (int j = -CLOSE; j <= CLOSE; j++)
+        for (int i = -CLOSE; i <= CLOSE; i++)
+            m = min(m, from.read(uint2(clamp(c + int2(i, j), int2(0), last))));
+    Closed o;
+    o.depth = m;
+    return o;
+}
+fragment Closed close_farthest(Whole in [[stage_in]], depth2d<float> from [[texture(0)]]) {
+    int2 c = int2(in.position.xy), last = int2(from.get_width() - 1, from.get_height() - 1);
+    float m = 0.0;
+    for (int j = -CLOSE; j <= CLOSE; j++)
+        for (int i = -CLOSE; i <= CLOSE; i++)
+            m = max(m, from.read(uint2(clamp(c + int2(i, j), int2(0), last))));
+    Closed o;
+    o.depth = m;
     return o;
 }
 
@@ -882,6 +946,15 @@ struct Gpu {
     pipeline: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>,
     depth_state: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLDepthStencilState>>,
     map: Texture,
+    /// The map closed (`close`), what the shadow pass reads, and the step between.
+    between: Texture,
+    closed: Texture,
+    close_nearest: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>,
+    close_farthest: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>,
+    always: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLDepthStencilState>>,
+    /// Beside the map: whose shadow each texel is (the caster's number in this frame's feet,
+    /// from 1; 0 none), so the soft edge grows from that caster's feet.
+    owner: Texture,
     /// Maps drawn so far.
     maps: u64,
     facing_pipeline: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>,
@@ -901,6 +974,9 @@ impl Gpu {
         let vertex = library.newFunctionWithName(&NSString::from_str("shadow_vertex")).ok_or("no shadow_vertex")?;
         let d = MTLRenderPipelineDescriptor::new();
         d.setVertexFunction(Some(&vertex));
+        d.setFragmentFunction(Some(&*library.newFunctionWithName(&NSString::from_str("shadow_fragment")).ok_or("no shadow_fragment")?));
+        // SAFETY: attachment 0 exists.
+        unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R16Uint);
         d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
         let pipeline = device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline: {e}"))?;
         // SAFETY: plain descriptor setters.
@@ -910,12 +986,37 @@ impl Gpu {
             d.setDepthWriteEnabled(true);
             device.newDepthStencilStateWithDescriptor(&d).ok_or("no depth state")?
         };
+        let depth_texture = || {
+            // SAFETY: plain descriptor setters.
+            unsafe {
+                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::Depth32Float, MAP_SIZE, MAP_SIZE, false);
+                d.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+                d.setStorageMode(MTLStorageMode::Private);
+                device.newTextureWithDescriptor(&d).ok_or("no shadow map texture")
+            }
+        };
+        let (map, between, closed) = (depth_texture()?, depth_texture()?, depth_texture()?);
+        let close_pipeline = |name: &str| -> Result<_, String> {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setVertexFunction(Some(&*library.newFunctionWithName(&NSString::from_str("close_vertex")).ok_or("no close_vertex")?));
+            d.setFragmentFunction(Some(&*library.newFunctionWithName(&NSString::from_str(name)).ok_or("no close fragment")?));
+            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no close pipeline: {e}"))
+        };
+        let (close_nearest, close_farthest) = (close_pipeline("close_nearest")?, close_pipeline("close_farthest")?);
         // SAFETY: plain descriptor setters.
-        let map = unsafe {
-            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::Depth32Float, MAP_SIZE, MAP_SIZE, false);
+        let always = unsafe {
+            let d = MTLDepthStencilDescriptor::new();
+            d.setDepthCompareFunction(MTLCompareFunction::Always);
+            d.setDepthWriteEnabled(true);
+            device.newDepthStencilStateWithDescriptor(&d).ok_or("no depth state")?
+        };
+        // SAFETY: plain descriptor setters.
+        let owner = unsafe {
+            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R16Uint, MAP_SIZE, MAP_SIZE, false);
             d.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
             d.setStorageMode(MTLStorageMode::Private);
-            device.newTextureWithDescriptor(&d).ok_or("no shadow map texture")?
+            device.newTextureWithDescriptor(&d).ok_or("no shadow owner texture")?
         };
         let facing_pipeline = {
             let d = MTLRenderPipelineDescriptor::new();
@@ -927,19 +1028,25 @@ impl Gpu {
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no facing pipeline: {e}"))?
         };
         eprintln!("gorky17: shadow map: {MAP_SIZE} x {MAP_SIZE}");
-        Ok(Gpu { queue, device, pipeline, depth_state, map, maps: 0, facing_pipeline, facing: None, facing_depth: None })
+        Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, owner, maps: 0, facing_pipeline, facing: None, facing_depth: None })
     }
 
-    /// The triangles (camera space) into the map as the light sees them.
-    fn draw(&mut self, triangles: &[[f32; 3]], view: &LightView) {
+    /// The triangles (camera space, their caster's number in `w`) into the map as the light
+    /// sees them.
+    fn draw(&mut self, triangles: &[[f32; 4]], view: &LightView) {
         use objc2_metal::*;
         use std::ptr::NonNull;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         let bytes = std::mem::size_of_val(triangles);
         let columns = view.columns();
-        // SAFETY: the depth attachment exists; `bytes` readable bytes at the triangles; the
-        // shader reads packed float3s and a float4x4 (16 floats, column-major).
+        // SAFETY: the attachments exist; `bytes` readable bytes at the triangles; the shader
+        // reads float4s and a float4x4 (16 floats, column-major).
         unsafe {
+            let o = pass.colorAttachments().objectAtIndexedSubscript(0);
+            o.setTexture(Some(&self.owner));
+            o.setLoadAction(MTLLoadAction::Clear);
+            o.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+            o.setStoreAction(MTLStoreAction::Store);
             let d = pass.depthAttachment();
             d.setTexture(Some(&self.map));
             d.setLoadAction(MTLLoadAction::Clear);
@@ -958,7 +1065,34 @@ impl Gpu {
             encoder.setVertexBytes_length_atIndex(NonNull::from(&columns).cast(), 64, 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, triangles.len());
             encoder.endEncoding();
+            self.close(&commands);
             commands.commit();
+        }
+    }
+
+    /// The map closed into `closed`: a character's pieces (torso, limbs) part slightly at the
+    /// joints as it moves, and the light through such a crack (a texel or two in the map, a long
+    /// line on the walk's nearly edge-on ground) showed as lit pixels running over the shadow
+    /// (the user, 2026-11-20). The nearest depth over 5 x 5 texels, then the farthest over 5 x 5
+    /// of that: cracks up to 4 texels wide filled, the outlines where they were (the game's own
+    /// shadows hid the cracks in their 256-texel buffer).
+    fn close(&self, commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>) {
+        use objc2_metal::*;
+        for (from, to, pipeline) in [(&self.map, &self.between, &self.close_nearest), (&self.between, &self.closed, &self.close_farthest)] {
+            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+            // SAFETY: the depth attachment exists; the shader reads one depth texture.
+            unsafe {
+                let d = pass.depthAttachment();
+                d.setTexture(Some(to));
+                d.setLoadAction(MTLLoadAction::DontCare);
+                d.setStoreAction(MTLStoreAction::Store);
+                let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
+                encoder.setRenderPipelineState(pipeline);
+                encoder.setDepthStencilState(Some(&self.always));
+                encoder.setFragmentTexture_atIndex(Some(from), 0);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+                encoder.endEncoding();
+            }
         }
     }
 
@@ -1107,7 +1241,7 @@ mod tests {
     fn light_views_hold_every_caster_point() {
         let points = [[0.1, -0.2, -0.65], [-0.2, 0.1, -0.7], [0.0, 0.0, -0.75], [0.15, 0.2, -0.62]];
         for light in [Light::Point([0.9993, 2.1721, 0.956]), Light::Direction([4.4, 21.1, 3.66])] {
-            let view = light_view(light, &points).unwrap();
+            let view = light_view(light, &points, 0.0).unwrap();
             for p in points {
                 let c = view.clip(p);
                 let (x, y, z) = (c[0] / c[3], c[1] / c[3], c[2]);
@@ -1115,10 +1249,10 @@ mod tests {
             }
         }
         // Nearer the light is smaller in depth.
-        let view = light_view(Light::Point([0.0, 2.0, 0.0]), &[[0.0, 0.5, -0.7], [0.0, 0.0, -0.7]]).unwrap();
+        let view = light_view(Light::Point([0.0, 2.0, 0.0]), &[[0.0, 0.5, -0.7], [0.0, 0.0, -0.7]], 0.0).unwrap();
         let depth = |p| view.clip(p)[2];
         assert!(depth([0.0, 0.5, -0.7]) < depth([0.0, 0.0, -0.7]));
-        assert!(light_view(Light::Point([0.0, 0.0, 0.0]), &[]).is_none());
+        assert!(light_view(Light::Point([0.0, 0.0, 0.0]), &[], 0.0).is_none());
     }
 
     #[test]
