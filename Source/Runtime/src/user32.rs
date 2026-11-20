@@ -184,6 +184,10 @@ impl User32 {
                     self.request_close();
                     None
                 }
+                Action::Width(w) => {
+                    crate::widescreen::set_wanted_width(w);
+                    None
+                }
             };
             if let Some(m) = m {
                 self.post_input(hwnd, m);

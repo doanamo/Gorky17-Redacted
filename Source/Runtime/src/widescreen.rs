@@ -99,6 +99,12 @@ pub fn set_wanted(fullscreen: bool, width: u32, height: u32) {
     WANTED.store(w, Ordering::Relaxed);
 }
 
+/// A scripted change of width (input.rs, `width W`): as `set_wanted` for a full screen of that
+/// shape (or a window at 640), also under `--widescreen`; at most the surfaces' width.
+pub fn set_wanted_width(w: u32) {
+    WANTED.store(w.clamp(NARROW, width()) & !1, Ordering::Relaxed);
+}
+
 /// The width frames on the location get now.
 pub fn wanted() -> u32 {
     WANTED.load(Ordering::Relaxed)
@@ -572,28 +578,41 @@ pub fn screen_message_init(c: &mut Cpu) -> bool {
     false
 }
 
-/// The dialogue box (portrait and lines, e.g. before a battle): `dialogue_load` (`f_00458910`,
-/// thiscall, six arguments, `ret 18h`) reads a dialogue and centres its box on the 640 screen,
-/// x = (280h - the box's width) / 2 (0x458dfa, a width patch now: + the extra width, so the box
-/// is centred in the wide frame), y from 0x64f27c; `dialogue_draw` (`f_00459b40`) draws the box,
-/// portrait and text from that x and y (+0x2b0, +0x2b4).
-pub const DIALOGUE_LOAD: u32 = 0x0045_8910;
+/// The dialogue box (portrait and lines, e.g. before a battle): `dialogue_load` (`f_00458910`)
+/// centres it on the 640 screen once, when the dialogue loads: x = (280h - the box's width) / 2
+/// (0x458dfa; `f_00458ff0` sets 100 instead), y from 0x64f27c, at +0x2b0, +0x2b4. The dialogue
+/// mode's two draws read them (vtable 0x508df8, `this` in ecx, plain `ret`): `dialogue_draw`
+/// (`f_00459b40`: the panel, portrait, name and lines) and `dialogue_box_draw` (`f_00459e60`: the
+/// box's rectangle). Both run with x moved by half the frame's extra width, worked out every frame,
+/// so the box stays centred when the width changes mid-dialogue (full screen entered or left).
+/// Until 2026-11-20 the x was a width patch at load, which kept the old width's place.
+pub const DIALOGUE_DRAW: u32 = 0x0045_9b40;
+pub const DIALOGUE_BOX_DRAW: u32 = 0x0045_9e60;
+/// The box's x in the dialogue mode.
+const DIALOGUE_X: u32 = 0x2b0;
 
 /// `--original-dialogue-box`: the dialogue box centred on the 640 screen (left of the middle).
 pub static ORIGINAL_DIALOGUE_BOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Replacement hook for `dialogue_load`: runs as is (false), or with `--original-dialogue-box`
-/// with `frame_extra` 0, so the box keeps the 640 screen's middle.
-pub fn dialogue_load(c: &mut Cpu) -> bool {
-    if IN_ORIGINAL.load(Ordering::Relaxed) || !ORIGINAL_DIALOGUE_BOX.load(Ordering::Relaxed) {
+static IN_DIALOGUE_DRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for `dialogue_draw` and `dialogue_box_draw` (`function`): the original with
+/// the box's x moved by `interface_offset` for the call, then put back; as is (false) without a
+/// wide frame or with `--original-dialogue-box`.
+pub fn dialogue_draw(c: &mut Cpu, function: u32) -> bool {
+    let shift = interface_offset();
+    if shift == 0 || IN_DIALOGUE_DRAW.load(Ordering::Relaxed) || ORIGINAL_DIALOGUE_BOX.load(Ordering::Relaxed) {
         return false;
     }
-    let args: Vec<u32> = (1..=6).map(|i| rd32(c.esp + 4 * i)).collect();
-    IN_ORIGINAL.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, DIALOGUE_LOAD, &args);
-    IN_ORIGINAL.store(false, Ordering::Relaxed);
+    let at = c.ecx + DIALOGUE_X;
+    let x = rd32(at);
+    wr32(at, x.wrapping_add(shift));
+    IN_DIALOGUE_DRAW.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, function, &[]);
+    IN_DIALOGUE_DRAW.store(false, Ordering::Relaxed);
+    wr32(at, x);
     c.eax = r;
-    c.esp += 4 + 0x18; // the return address and the six arguments (ret 18h)
+    c.esp += 4; // the return address (plain ret)
     true
 }
 

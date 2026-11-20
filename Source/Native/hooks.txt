@@ -174,11 +174,12 @@
 # The turn texts ("Enemy Turn", "Player Turn") are screen messages made at x 320 (push 140h) by
 # their two callers: the constructor's hook moves x right by half the extra width (widescreen.rs).
 0x004c8ac0 replace screen_message_init
-# The dialogue box (portrait and lines) is centred on the 640 screen when a dialogue loads:
-# x = (280h - its width) / 2. With the extra width added it is centred in the wide frame; the
-# loader's hook keeps --original-dialogue-box (widescreen.rs).
-0x00458dfa width 0x280 dialogue_box_x
-0x00458910 replace dialogue_load
+# The dialogue box (portrait and lines) is centred on the 640 screen once, when a dialogue loads
+# (x = (280h - its width) / 2 at 0x458dfa). Its two draws (the dialogue mode's vtable 0x508df8:
+# dialogue_draw, and the box's rectangle) run with x moved by half the frame's extra width, every
+# frame, so a change of width mid-dialogue moves it too; --original-dialogue-box (widescreen.rs).
+0x00459b40 replace dialogue_draw
+0x00459e60 replace dialogue_box_draw
 # The cross-fade after it (change_location: screen_copy_for_fade's mode 2, fade_draw's mode 1)
 # keeps four pictures in the copy buffer: the old one, its prepared copy, the new one two pictures
 # in (12C000h) and its copy. In a wide frame the pictures are 960 bytes longer per extra column, so

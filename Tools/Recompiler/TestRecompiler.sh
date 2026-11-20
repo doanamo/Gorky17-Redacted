@@ -182,8 +182,8 @@ expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/
 # Width patches (hooks.txt `width`, widescreen): each named immediate becomes
 # (value + rt_frame_extra()); a patch on an instruction without that immediate, or on an
 # address that is no instruction, stops the build.
-expect "build: width patches"             "$(grep -oE 'width patches: [0-9]+' "$B/Objects/generate.txt" | grep -oE '[0-9]+')" 70
-expect "build: patched, x1 x2 x960 x1/2 x1920 x3840"  "$(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 2u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 960u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra() / 2u)' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 1920u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 3840u \* rt_frame_extra())' | tr -d ' ')" "21 21 12 10 5 1"
+expect "build: width patches"             "$(grep -oE 'width patches: [0-9]+' "$B/Objects/generate.txt" | grep -oE '[0-9]+')" 69
+expect "build: patched, x1 x2 x960 x1/2 x1920 x3840"  "$(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 2u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 960u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra() / 2u)' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 1920u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 3840u \* rt_frame_extra())' | tr -d ' ')" "20 21 12 10 5 1"
 printf '0x0045165a width 0x123 wrong_value\n' > "$out/bad_width.txt"
 code=0; $RC generate Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$out/BadWidth" "$out/bad_width.txt" > "$out/bad_width_out.txt" 2>&1 || code=$?
 expect "build: a wrong width patch stops" "$code $(grep -c 'no immediate 0x123u' "$out/bad_width_out.txt" | tr -d ' ')" "2 1"

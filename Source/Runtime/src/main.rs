@@ -802,7 +802,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         }),
         widescreen::BATTLE_SUMMARY_START => widescreen::battle_summary_start(c),
         widescreen::SCREEN_MESSAGE_INIT => widescreen::screen_message_init(c),
-        widescreen::DIALOGUE_LOAD => widescreen::dialogue_load(c),
+        widescreen::DIALOGUE_DRAW | widescreen::DIALOGUE_BOX_DRAW => widescreen::dialogue_draw(c, function),
         widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
         0x0048_1ce0 => party::refresh(c),
         0x0043_1ce0 => party::removed(c),
