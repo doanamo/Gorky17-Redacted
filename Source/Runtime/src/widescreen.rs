@@ -209,6 +209,43 @@ pub fn zoom_to(c: &mut Cpu) -> bool {
     true
 }
 
+/// `screen_to_ground` (`f_00497b90`, cdecl: pointers to a screen x and y, overwritten with the
+/// ground point under it): the battle's tile picking, called by the movement, step, aim and
+/// target modes (hover and click; in the battle repro from 0x454ee7, 0x45574a, 0x4561c9). It adds
+/// the camera's view and unprojects through `f_00496790` (the battles take its perspective
+/// path, 0x5a5b80 set). Seen in the battle repro: the tile it picks is the one under the point
+/// of the *unzoomed* picture, so with the zoom (1.36) it was further from the frame's middle
+/// than the mouse (the zoom only stretches the finished picture around the middle;
+/// `f_00496a00`, the unit picking, undoes that stretch on the mouse itself). The original zooms
+/// only for critical hits, when nothing is picked; a map zoomed to fit a wide frame stays
+/// zoomed, so every hover and click on the battle grid was off.
+pub const SCREEN_TO_GROUND: u32 = 0x0049_7b90;
+/// `--original-tile-picking`: the battle's tiles picked as if the picture were not zoomed.
+pub static ORIGINAL_TILE_PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A point of the zoomed picture `size` wide (or high) back in the unzoomed one, as
+/// `f_00496a00` works it out (without the camera): (p − size / 2) / zoom + size / 2, truncated
+/// toward zero as `_ftol` does.
+fn unzoom(p: i32, size: i32, zoom: f32) -> i32 {
+    let half = size / 2;
+    ((p - half) as f32 / zoom) as i32 + half
+}
+
+/// Replacement hook for `screen_to_ground`: while a map is zoomed to fit (the base zoom isn't
+/// 1), the screen point is moved back through the zoom first, then the original runs (false).
+pub fn screen_to_ground(c: &mut Cpu) -> bool {
+    let zoom = f32::from_bits(rd32(crate::zoom::ZOOM));
+    if base() == 1.0 || !zoom.is_finite() || zoom <= 0.0 || ORIGINAL_TILE_PICKING.load(Ordering::Relaxed) {
+        return false;
+    }
+    let (px, py) = (rd32(c.esp + 4), rd32(c.esp + 8));
+    // The projection's size the game picks with (the last frame's: `active()` is 640 between frames).
+    let (w, h) = (rd32(PROJECTION_WIDTH) as i32, rd32(PROJECTION_WIDTH + 4) as i32);
+    wr32(px, unzoom(rd32(px) as i32, w, zoom) as u32);
+    wr32(py, unzoom(rd32(py) as i32, h, zoom) as u32);
+    false
+}
+
 /// The camera's own zoom buffer (+0x44), made `width()` × 480 pixels (the original's holds
 /// 640 × 480): allocated once with the game's allocator (`operator new`, 0x402950) and aligned
 /// to 32 bytes as the camera's constructor (`f_0042fec0`) does, the old one left alone.
@@ -1518,7 +1555,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, camera_centre, centred_box, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel};
+    use super::{bar_rows, camera_centre, centred_box, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1530,6 +1567,16 @@ mod tests {
         assert_eq!(at, [0, 1]);
         assert!((share[0] - 0.333).abs() < 0.01);
         assert_eq!(cover(639.5, 0.4, 640).0, [639, 639]);
+    }
+
+    #[test]
+    fn tile_picking_undoes_the_zoom() {
+        // The middle stays; a point 177 left of it at zoom 1.36 is 130 left in the unzoomed picture.
+        assert_eq!(unzoom(427, 854, 1.3611), 427);
+        assert_eq!(unzoom(250, 854, 1.3611), 297);
+        assert_eq!(unzoom(330, 480, 1.3611), 306);
+        // Zoom 1: unchanged.
+        assert_eq!(unzoom(600, 854, 1.0), 600);
     }
 
     #[test]

@@ -36,6 +36,7 @@
 0x00405e10 replace draw_screen
 0x00430070 replace camera_update_view
 0x00420030 replace zoom_to
+0x00497b90 replace screen_to_ground
 0x004416e0 replace set_view_frustum
 0x00416200 replace menu_draw_items
 0x004162e0 replace menu_draw_shadows

@@ -41,6 +41,8 @@
 //!                      frame (left of the middle), also in moves the scripts start
 //!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
 //!   --original-victory-text    widescreen: the victory text centred on x 320 of a wide frame
+//!   --original-tile-picking  widescreen: in a battle zoomed to fit, tiles picked under the
+//!                      unzoomed mouse point (the hovered and clicked tile off the cursor)
 //!                      (left of the middle), as on a 640 screen
 //!   --original-dialogue-box  widescreen: the dialogue box (portrait and lines) centred on the
 //!                      640 screen (left of the middle of a wide frame)
@@ -396,6 +398,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-battle-summary") {
         widescreen::ORIGINAL_BATTLE_SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-tile-picking") {
+        widescreen::ORIGINAL_TILE_PICKING.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-victory-text") {
         widescreen::ORIGINAL_VICTORY_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -786,6 +791,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0040_5e10 => ui_mouse::draw_screen(c),
         0x0043_0070 => widescreen::update_view(c),
         0x0042_0030 => widescreen::zoom_to(c),
+        widescreen::SCREEN_TO_GROUND => widescreen::screen_to_ground(c),
         wide_menu::SET_VIEW_FRUSTUM => wide_menu::set_view_frustum(c),
         0x0040_bba0 => depth_calibration::measure(c),
         0x0041_9970 => shadow_penumbra::caster(c),
