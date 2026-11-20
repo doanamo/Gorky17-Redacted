@@ -113,7 +113,8 @@ group_smoke() {
 group_build() {
     local d="$out/build"; mkdir -p "$d"
     local B="$d/Build" PB="$d/Build/gorky17"
-    ./BuildGame.sh "$B" > "$d/build_game.txt" 2>&1 || true
+    rm -rf "$B/Generated" "$B/Objects"  # a fresh build (FFmpeg is kept): BuildGame.sh would otherwise reuse them
+    Source/BuildGame.sh "$B" > "$d/build_game.txt" 2>&1 || true
     expect "fresh build in its own folder"     "$(test -x "$PB" && echo yes)" yes
     expect "program finds FFmpeg next to itself" "$(otool -l "$PB" | grep -A2 LC_RPATH | grep -c ' path @executable_path/FFmpeg/lib ' | tr -d ' ')" 1
     # The report of a crash names the native function with dladdr, which reads the export table.
@@ -514,7 +515,7 @@ group_native() {
 build_program() {
     [ $no_build = yes ] && return 0
     echo "== Build the game (BuildGame.sh, Build/)"
-    ./BuildGame.sh > "$out/build_game.txt" 2>&1 || { echo "TestRuntime: BuildGame.sh failed (log: $out/build_game.txt)" >&2; tail -5 "$out/build_game.txt" >&2; exit 1; }
+    Source/BuildGame.sh > "$out/build_game.txt" 2>&1 || { echo "TestRuntime: BuildGame.sh failed (log: $out/build_game.txt)" >&2; tail -5 "$out/build_game.txt" >&2; exit 1; }
 }
 
 game_unchanged() {

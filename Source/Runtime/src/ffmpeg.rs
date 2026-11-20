@@ -1,6 +1,6 @@
 //! FFmpeg: decodes the game's videos (R5) and its MP3 sounds (R4, for miles.rs); DECISIONS.md,
 //! 2026-11-14. The runtime calls
-//! FFmpeg's libraries (BuildFFmpeg.sh: a minimal LGPL-only build, linked dynamically) from this
+//! FFmpeg's libraries (BuildGame.sh: a minimal LGPL-only build, linked dynamically) from this
 //! Rust code, through the declarations in ffmpeg_bindings.rs, which Tools/Bindings generates
 //! with bindgen from that build's headers and which are committed.
 //!
@@ -12,7 +12,7 @@
 //! accepts each library with **the same major version and at least the minor.micro the bindings
 //! were made from** (older ones may lack what we use), and refuses others with a clear message
 //! instead of reading struct fields at wrong offsets. The license is reported, not enforced: the
-//! LGPL-only build is what we ship (BuildFFmpeg.sh checks it); what a user swaps in is theirs.
+//! LGPL-only build is what we ship (BuildGame.sh checks it); what a user swaps in is theirs.
 //!
 //! **Rules that keep that compatibility** (FFmpeg's ABI covers fields, not struct sizes): FFmpeg's
 //! structs (AVFrame, AVPacket, AVCodecContext, AVFormatContext...) are only ever allocated and
@@ -53,7 +53,7 @@ pub fn check() -> Result<String, String> {
     for (name, got, want) in loaded {
         if !compatible(got, want) {
             return Err(format!(
-                "FFmpeg's lib{name} is version {}, but the runtime needs {}.x at least {} (its declarations come from FFmpeg {}): rebuild with BuildFFmpeg.sh, or run Tools/Bindings again",
+                "FFmpeg's lib{name} is version {}, but the runtime needs {}.x at least {} (its declarations come from FFmpeg {}): rebuild with Source/BuildGame.sh, or run Tools/Bindings again",
                 text(got),
                 want >> 16,
                 text(want),

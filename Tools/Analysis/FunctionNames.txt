@@ -1,6 +1,6 @@
 # Names for the game's functions, once we know (or can guess) what they do.
 # The recompiled C keeps the address names (f_004377b0); this list says what each one is, for
-# reading, for the documents and for the rewrite later (CLAUDE.md, "Naming the game's functions").
+# reading, for the documents and for the rewrite later (AGENTS.md, "Naming the game's functions").
 #
 # One function per line:  address  name  sure|guess  what it does (one line)
 #   address  the function's entry, as in Functions.json (0x00xxxxxx)

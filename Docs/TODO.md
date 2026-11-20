@@ -18,7 +18,7 @@ Bugs add their category before the priority:
 
 `- [ ] Bug description [Category · Priority]`
 
-**Categories** (follow the folders in `CLAUDE.md`):
+**Categories** (follow the folders in `AGENTS.md`):
 
 - **Analysis**: Ghidra work and analysis helpers (`Tools/Analysis/`)
 - **Recompiler**: the Rust recompiler (`Tools/Recompiler/`)
@@ -180,7 +180,8 @@ _(none yet)_
 
 ## Process
 
-- [x] Git worktrees (e.g. a Claude Code session's) can build and run the game: `LinkWorktree.sh` links the main checkout's game files, analysis output and FFmpeg, and copies `Saves/` [Low] *(2026-11-19: first used for the MacFadden fix; a build from nothing takes about 16 s; workflow in `PROJECT.md`, Project layout)*
+- [x] Fast builds and a run script: `BuildGame.sh` skips what is up to date, `RunGame.sh` builds when anything changed and runs the game; `BuildGame.sh` moved to `Source/` with `BuildFFmpeg.sh` merged into it, `LinkWorktree.sh` to `Tools/`; the documents to `Docs/`, an empty `README.md` for the user, `CLAUDE.md` renamed `AGENTS.md` [Medium] *(2026-11-20: unchanged build 0.7 s (was several seconds), one changed native file about 3 s, from nothing about 11 s; a failed compile leaves no object and is retried after the fix; `RunGame.sh` tested with a 100-frame background run; smoke + `build` 12 ok. Not yet used by the user)*
+- [x] Git worktrees (e.g. a Claude Code session's) can build and run the game: `LinkWorktree.sh` (now `Tools/LinkWorktree.sh`) links the main checkout's game files, analysis output and FFmpeg, and copies `Saves/` [Low] *(2026-11-19: first used for the MacFadden fix; a build from nothing takes about 16 s; workflow in `PROJECT.md`, Project layout)*
 - [x] Item tooltips: second row with weapon damage and armor percentages, healing amount on the second row (implemented 2026-11-16; waiting for the user to try it and settle the wording and layout) [Medium]
 
 ## Release

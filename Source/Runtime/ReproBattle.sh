@@ -20,7 +20,7 @@ cd "$root"
 P=Build/gorky17
 KEPT=Saves/Repro/Battle/SaveGame
 FILES="1.sav 1.sav.dat 1.bmp"
-test -x "$P" || { echo "ReproBattle: $P missing: run ./BuildGame.sh first" >&2; exit 1; }
+test -x "$P" || { echo "ReproBattle: $P missing: run Source/BuildGame.sh first" >&2; exit 1; }
 
 new_save=no
 if [ "${1:-}" = "--new-save" ]; then new_save=yes; shift; fi

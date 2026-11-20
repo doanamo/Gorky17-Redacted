@@ -5,13 +5,13 @@
 #   Game/*, Soundtrack/*          links to each file (read-only input: the runtime only reads them)
 #   Tools/Analysis/Output         a link (the build reads Functions.json and Exceptions.json;
 #                                 note: analysis scripts run here would write into the main one)
-#   Build/FFmpeg, Build/Downloads links (FFmpeg is built once; BuildFFmpeg.sh sees its stamp)
+#   Build/FFmpeg, Build/Downloads links (FFmpeg is built once; Source/BuildGame.sh sees its stamp)
 #   Saves/                        a COPY, so the worktree's game runs never touch the user's saves
-# The worktree's own Build/ (generated C, objects, gorky17) is still made by ./BuildGame.sh.
-# Usage (from anywhere inside the worktree): ./LinkWorktree.sh      (again: refreshes Saves/ only
+# The worktree's own Build/ (generated C, objects, gorky17) is still made by Source/BuildGame.sh.
+# Usage (from anywhere inside the worktree): Tools/LinkWorktree.sh      (again: refreshes Saves/ only
 # when it is missing; delete it first to copy the main saves again)
 set -euo pipefail
-root="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
 if [ "$main" = "$root" ]; then

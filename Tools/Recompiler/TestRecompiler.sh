@@ -172,7 +172,8 @@ expect "known answers: bug caught: movd keeps the upper half" "$(known_mutation 
 expect "known answers: bug caught: fldl2e as a float" "$(known_mutation snippets '/snippet_fldl2e/,/^}/s/fpu_push(c, 1.44269504088896340736);/fpu_push(c, 1.44269504088896340736f);/')" fldl2e
 
 echo "== The whole game: BuildGame.sh into a build folder of this test run"
-./BuildGame.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
+rm -rf "$out/Build/Generated" "$out/Build/Objects"  # a fresh build (FFmpeg is kept): BuildGame.sh would otherwise reuse them
+Source/BuildGame.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
 B=$out/Build
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 30
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0

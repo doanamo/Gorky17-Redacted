@@ -1,7 +1,7 @@
 //! Links the recompiled game and our C into the executable. Both are made by BuildGame.sh:
 //! <Build>/Objects/game.o (the game, never committed) and <Build>/Objects/native.o.
 //! The folder is GORKY_OBJECTS, or Build/Objects at the project root.
-//! FFmpeg's libraries (BuildFFmpeg.sh) are next to it, in <Build>/FFmpeg/lib, and are linked
+//! FFmpeg's libraries (also BuildGame.sh) are next to it, in <Build>/FFmpeg/lib, and are linked
 //! dynamically (the LGPL: they stay separate, replaceable files). The program finds them through
 //! two search paths: @executable_path/FFmpeg/lib (<Build>/gorky17) and, for the unit tests run
 //! from Cargo's target folder, the folder's full path. The release (Phase 6) will carry them in
@@ -23,7 +23,7 @@ fn main() {
     }
     let ffmpeg = objects.join("../FFmpeg/lib");
     if !ffmpeg.join("libavcodec.dylib").exists() {
-        panic!("{} has no FFmpeg libraries: run BuildFFmpeg.sh (or BuildGame.sh) first", ffmpeg.display());
+        panic!("{} has no FFmpeg libraries: run Source/BuildGame.sh first", ffmpeg.display());
     }
     let ffmpeg = ffmpeg.canonicalize().unwrap();
     println!("cargo:rustc-link-search=native={}", ffmpeg.display());

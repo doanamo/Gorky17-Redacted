@@ -38,24 +38,29 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Tools/Bindings/` | Generates the committed `Source/Runtime/src/*_bindings.rs` (bindgen) | Yes |
 | `Source/Native/` | Hand-written C: `include/guest.h`, exceptions, copied and generated code, memory guard, `hooks.txt`; tests in `tests/` | Yes |
 | `Source/Runtime/` | The Rust runtime (builds `gorky17`), `TestRuntime.sh`, `GoldenRun.txt` | Yes |
-| `BuildGame.sh` | Builds the game: recompile, compile, FFmpeg, runtime | Yes |
+| `README.md` | The project's introduction (the user writes it) | Yes |
+| `Docs/` | `PROJECT.md` (this file), `TODO.md`, `DECISIONS.md`, `HISTORY.md` | Yes |
+| `RunGame.sh` | Builds the game when anything changed, then runs `Build/gorky17` with the given options | Yes |
+| `Source/BuildGame.sh` | Builds the game: recompile, compile, FFmpeg (the minimal LGPL build for the videos: once, then only when its version or settings change), runtime; skips what is up to date | Yes |
+| `Tools/LinkWorktree.sh` | Prepares a git worktree to build and run the game | Yes |
 | `Build/` | Generated C (`Generated/`), objects, `gorky17`, FFmpeg, downloads, test outputs | Never |
 
 The user does all commits. `.gitignore` excludes `Game/`, `Installer/`, `Saves/`, `Tools/Analysis/Output/`, `Tools/Analysis/Backup/`, `Build/` and `target/`.
 
 **Commands:**
 ```bash
-./LinkWorktree.sh                             # in a git worktree only: links the main checkout's game, analysis output, FFmpeg; copies Saves/
+Tools/LinkWorktree.sh                         # in a git worktree only: links the main checkout's game, analysis output, FFmpeg; copies Saves/
 Installer/ExtractGame.sh                      # GOG installer in Installer/ → Game/ + checksum list (needs innoextract)
 Tools/Analysis/Scripts/VerifyGame.sh          # proves Game/ is unchanged (526 files)
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
-./BuildGame.sh                                # the game, about 5 s (cargo --offline, no downloads)
+Source/BuildGame.sh                                # the game: under 1 s unchanged, ~3 s for one changed file, ~11 s from nothing (cargo --offline)
+./RunGame.sh [options]                        # builds when anything changed, then runs Build/gorky17 (build log: Build/Logs/BuildGame.txt)
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Runtime/TestRuntime.sh [group|all]     # runtime smoke test (~15 s); a group for what changed; all (~1 min)
 ```
-**Playing while building:** `./BuildGame.sh` may run while a game is open. It copies the new program to `Build/gorky17.new` and renames it over `Build/gorky17` (atomic); the open game keeps the old file until it quits, and the next `Build/gorky17` starts the new one. Never overwrite the file in place (macOS kills the running game).
-**Git worktrees** (e.g. a Claude Code session under `.claude/worktrees/<name>/`): a fresh worktree has only tracked files: no game, analysis output, saves or `Build/`. Run `./LinkWorktree.sh` there first: it links the main checkout's `Game/*`, `Soundtrack/*`, `Tools/Analysis/Output`, `Build/FFmpeg` and `Build/Downloads`, and **copies** `Saves/` (the worktree's runs never touch the user's saves; the user's newest saves stay in the main `Saves/`: copy one over to repro it). Then `./BuildGame.sh` builds the worktree's own `Build/` (about 16 s from nothing). Analysis scripts run there write into the main `Tools/Analysis/Output` (a link). Paths in commands stay relative to the worktree's root (2026-11-19).
+**Playing while building:** `Source/BuildGame.sh` may run while a game is open. It copies the new program to `Build/gorky17.new` and renames it over `Build/gorky17` (atomic); the open game keeps the old file until it quits, and the next `Build/gorky17` starts the new one. Never overwrite the file in place (macOS kills the running game).
+**Git worktrees** (e.g. a Claude Code session under `.claude/worktrees/<name>/`): a fresh worktree has only tracked files: no game, analysis output, saves or `Build/`. Run `Tools/LinkWorktree.sh` there first: it links the main checkout's `Game/*`, `Soundtrack/*`, `Tools/Analysis/Output`, `Build/FFmpeg` and `Build/Downloads`, and **copies** `Saves/` (the worktree's runs never touch the user's saves; the user's newest saves stay in the main `Saves/`: copy one over to repro it). Then `Source/BuildGame.sh` builds the worktree's own `Build/` (about 16 s from nothing). Analysis scripts run there write into the main `Tools/Analysis/Output` (a link). Paths in commands stay relative to the worktree's root (2026-11-19).
 All checking scripts print `ok`/`DIFF` (or `skip`) per documented number (helper `Expect.sh`) and exit 1 on any difference. To re-test the analysis in a separate folder: both analysis scripts with `Tools/Analysis/Backup/RebuildTest`.
 
 ## Known facts
@@ -98,6 +103,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - **No re-implementation plan:** the game stays recompiled C; fixes, features and mods come by progressive hooking. Bugs of the original game go in `TODO.md`; each fix keeps an `--original-…` switch. Phase 4 and 4b are complete; work is free-form from `TODO.md` (2026-11-17).
 - Code the game copies (20 routines) or generates at run time (pixel converters) runs as hand-written C reading the patched values (2026-11-14/15).
 - M6 dropped, no Unicorn; the recompiler is touched again only when the game shows a mistake (2026-11-14). Rosetta stays removed; its 19 checks skip (2026-11-14).
+- **Builds are incremental, by contents:** `BuildGame.sh` recompiles only objects whose key (MD5 of compiler options, headers, C file) changed, and relinks `game.o`, `native.o` and the program only when their inputs changed; `RunGame.sh` builds, then runs. At the root only `RunGame.sh`, `AGENTS.md` (the instructions, formerly `CLAUDE.md`) and `README.md`; the project documents in `Docs/`; the script that builds the port in `Source/` (`Source/BuildGame.sh`, FFmpeg's build included: users who replace FFmpeg build their own without it), helpers in `Tools/` (`Tools/LinkWorktree.sh`) (2026-11-20).
 - Game functions get names in `Tools/Analysis/FunctionNames.txt` (2026-11-14). Bindings are generated by `Tools/Bindings` and committed (2026-11-14).
 
 **Runtime**
@@ -157,5 +163,5 @@ Answered ones are in `HISTORY.md`.
 ## Current status
 *Updated 2026-11-17.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–4 and 4b. `Build/gorky17` plays the game natively: Direct3D on Metal by default (`--software` for the game's own renderer), resizable window and full screen, Mac cursor, sound and video, smooth camera and characters, quick save, "continue", and the user's fixes.
-- **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 6 (smoke) / 116 (all, 2026-11-20), `BuildFFmpeg.sh` 12.
+- **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 54 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 6 (smoke) / 116 (all, 2026-11-20), FFmpeg's checks in `BuildGame.sh` 12.
 - **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, the facing arrows' speed, full screen, the six untested target-mode cancels.
