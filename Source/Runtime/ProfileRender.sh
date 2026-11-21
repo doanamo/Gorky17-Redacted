@@ -9,6 +9,7 @@
 #   a setting is "SCALE:MSAA" or "SCALE:MSAA:FILTER" (e.g. 3.5:4:sharp; filter metalfx,
 #   sharp or smooth, default metalfx) or "SCALE:MSAA:FILTER:SHADOW" (the shadow texture's
 #   side, --shadow-texture: 256, 512 or 1024), or "software"; default: a sweep.
+# PROFILE_OPTIONS="...": more game options for every setting (e.g. "--no-smooth-models").
 # PROFILE_SAMPLE=1: also a 10 s CPU sample (macOS `sample`) of each setting's longer run,
 # in Build/Logs/Profile/<setting>-sample.txt.
 # Output: one line per setting; logs in Build/Logs/Profile/.
@@ -49,6 +50,8 @@ for s in "${settings[@]}"; do
         opts=(--metal-scale "$scale" --msaa "$msaa" --filter "${filter:-metalfx}")
         [ -z "${shadow:-}" ] || opts+=(--shadow-texture "$shadow")
     fi
+    # shellcheck disable=SC2206
+    [ -z "${PROFILE_OPTIONS:-}" ] || opts+=(${PROFILE_OPTIONS})
     name=${s//:/x}
     ta=0
     ta=$(run "$name" "$A" "${opts[@]}")

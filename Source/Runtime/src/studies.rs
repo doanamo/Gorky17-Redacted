@@ -526,3 +526,67 @@ fn invert3(m: [f32; 9]) -> [f32; 9] {
     let r = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d];
     r.map(|x| (x / det) as f32)
 }
+
+/// `--log-meshes` (TODO.md, "Smooth models"; `Source/Runtime/RESULTS.md`, "The models' shapes"):
+/// each mesh part the game draws (`mesh_faces_a`, `f_00446f20`, or `mesh_faces_b`, `f_00447460`:
+/// cdecl, the face list, the face count, a vertex callback) is printed whole at its 1st, 300th and
+/// 600th drawing (a shape again only if its model-space positions changed: the poses are written
+/// into them before each drawing, so spread-out samples show how far they move): a line
+/// `mesh: list … faces … obj … character … shape …`, then a `mesh-face:` line per face with the
+/// face's plane (normal, d) and, per corner, the position index (+8 of the vertex), the vertex
+/// index (+0xC) and the model-space position (behind the pointer at +0). Read by
+/// `Tools/Analysis/Scripts/MeshAngles.py`. Changes nothing.
+pub fn log_mesh(c: &crate::cpu::Cpu, function: u32) {
+    use crate::cpu::rd32;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        /// Per face list: its drawings so far, and the shapes (hash of its positions) printed.
+        static SEEN: RefCell<HashMap<u32, (u32, Vec<u64>)>> = RefCell::new(HashMap::new());
+    }
+    if !crate::state().log_meshes {
+        return;
+    }
+    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
+    let (faces, count) = (rd32(c.esp + 4), rd32(c.esp + 8));
+    if !ok(faces) || count == 0 || count > 100_000 {
+        return;
+    }
+    let f = |a: u32| f32::from_bits(rd32(a));
+    let mut lines = Vec::with_capacity(count as usize);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for i in 0..count {
+        let face = faces + 0x20 * i;
+        let mut line = format!("gorky17: mesh-face: {faces:#x} {i} {} {} {} {}", f(face), f(face + 4), f(face + 8), f(face + 0xc));
+        for k in 0..3 {
+            let vertex = rd32(face + 0x10 + 4 * k);
+            if !ok(vertex) || !ok(rd32(vertex)) {
+                return;
+            }
+            let p = rd32(vertex);
+            for a in [p, p + 4, p + 8] {
+                hash = (hash ^ rd32(a) as u64).wrapping_mul(0x100_0000_01b3);
+            }
+            line += &format!(" {} {} {} {} {}", rd32(vertex + 8), rd32(vertex + 0xc), f(p), f(p + 4), f(p + 8));
+        }
+        lines.push(line);
+    }
+    let new = SEEN.with_borrow_mut(|seen| {
+        let (drawings, shapes) = seen.entry(faces).or_default();
+        *drawings += 1;
+        if ![1, 300, 600].contains(drawings) || shapes.contains(&hash) {
+            return false;
+        }
+        shapes.push(hash);
+        true
+    });
+    if !new {
+        return;
+    }
+    let object = rd32(0x59_2868);
+    let character = ok(object) && ok(rd32(object)) && rd32(rd32(object) + 0x50) == 0x0042_a2e0;
+    eprintln!("gorky17: mesh: list {faces:#x} faces {count} obj {object:#x} character {character} function {function:#x} shape {hash:016x} screen {}", rd32(0x53_d0c8));
+    for line in lines {
+        eprintln!("{line}");
+    }
+}

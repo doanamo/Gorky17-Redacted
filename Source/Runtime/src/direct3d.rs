@@ -1463,7 +1463,11 @@ impl Renderer {
 
     /// Draws one DrawPrimitive/DrawIndexedPrimitive call: `kind` is D3DPRIMITIVETYPE (1 points,
     /// 2 lines, 3 line strip, 4 triangles, 5 strip, 6 fan), `states` the render states.
-    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>) {
+    /// `coverage`: the triangles (a list) whose pixels count as drawn over, when not the drawn
+    /// ones (a smoothed mesh part: the game's own triangles, which hold its many small ones within
+    /// the margin; smooth_models.rs).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>) {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
@@ -1570,10 +1574,12 @@ impl Renderer {
         // Where it drew: each triangle's (line's, point's) rectangle, not the whole draw's (the
         // battle grid's tiles are one draw over half the screen). Two game pixels more on every
         // side: a point is as large as a twin pixel per game pixel, lines have width.
-        let order: Vec<usize> = match &indices {
-            Some(i) => i.iter().map(|&v| v as usize).collect(),
-            None => (0..vertices.len()).collect(),
+        let order: Vec<usize> = match (coverage, &indices) {
+            (Some((_, i)), _) => i.iter().map(|&v| v as usize).collect(),
+            (None, Some(i)) => i.iter().map(|&v| v as usize).collect(),
+            (None, None) => (0..vertices.len()).collect(),
         };
+        let vertices = coverage.map_or(vertices, |c| c.0);
         let groups: Vec<&[usize]> = match primitive {
             MTLPrimitiveType::Triangle => order.chunks(3).collect(),
             MTLPrimitiveType::TriangleStrip => order.windows(3).collect(),

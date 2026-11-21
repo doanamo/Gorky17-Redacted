@@ -52,6 +52,21 @@
 //!                      pixel drawn as given (with multisampling or above 2x a light line along
 //!                      the main menu's left and top edges)
 //!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
+//!   --log-meshes       a study: every mesh part the game draws, whole, once per shape (studies.rs)
+//!   --no-smooth-models  Metal: the characters' 3D models as the game made them (also
+//!                      --original-models). By default they are drawn as curved surfaces (PN
+//!                      triangles), sharp edges rounded off; --smooth-level N (pieces per edge, default 3),
+//!                      --smooth-crease DEGREES (sharper edges are rounded only near the edge,
+//!                      default 60), --smooth-round F (that rounding's width as a share of the
+//!                      faces, default 0.33; 0 keeps them sharp), --smooth-corner F (corners
+//!                      pushed in F times the edges' rule, default 2), --smooth-objects (every
+//!                      object, not only the characters), --smooth-band-step DEGREES (a
+//!                      rounded edge cut across into steps turning by at most this, default 30;
+//!                      0: always the level's count), --smooth-detail PIXELS (each edge cut into
+//!                      steps about this long on screen, at most the level; default 3; 0: always
+//!                      the level's count), --log-smooth
+//!   --wireframe-characters  Metal (a study): the characters drawn as lines, their triangles' edges
+//!                      (the smoothed triangles; with --no-smooth-models, the game's own)
 //!   --dump-textures <folder>  Metal (a study): every Direct3D texture as drawn, saved with
 //!                      nearest, bilinear and MetalFX 2x and 4x side by side (texture_study.rs)
 //!   --original-turn-text  widescreen: the "Enemy Turn" and "Player Turn" texts centred on x 320
@@ -142,6 +157,7 @@ mod portrait;
 mod quick_save;
 mod save_repair;
 mod shadow_map;
+mod smooth_models;
 mod shadow_penumbra;
 mod shadow_resolution;
 mod soundtrack;
@@ -244,6 +260,34 @@ pub struct State {
     /// --log-shadow: a study, a line per Direct3D draw with its vertices' ranges, and the
     /// shadow object's light and the projection constants per frame (studies.rs).
     pub log_shadow: bool,
+    /// --log-meshes: a study, every mesh part the game draws, whole, once per shape (studies.rs).
+    pub log_meshes: bool,
+    /// --log-smooth: counts of the smooth models' parts and triangles (smooth_models.rs).
+    pub log_smooth: bool,
+    /// The characters' 3D models drawn as curved surfaces, sharp edges rounded off (smooth_models.rs;
+    /// the default since 2026-11-21, the user's wish; off with --no-smooth-models or
+    /// --original-models).
+    pub smooth_models: bool,
+    /// --smooth-objects: every object smoothed, not only the characters.
+    pub smooth_objects: bool,
+    /// --wireframe-characters: the characters drawn as lines (smooth_models.rs `wireframe_draw`).
+    pub wireframe_characters: bool,
+    /// --smooth-level N: each smoothed edge cut into N pieces (1-8, default 3).
+    pub smooth_level: u32,
+    /// --smooth-band-step DEGREES: each rounded edge's band cut across into steps turning by at
+    /// most this much (default 30; 0: always the level's count).
+    pub smooth_band_step: f32,
+    /// --smooth-detail PIXELS: each rounded edge cut into steps about this long on screen (game
+    /// pixels, measured when a part is first drawn; default 3; 0: always the level's count).
+    pub smooth_detail: f32,
+    /// --smooth-crease DEGREES: faces bending by more than this meet at a sharp edge (default 60).
+    pub smooth_crease: f32,
+    /// --smooth-round F: sharp edges rounded off over this share of their faces (0-0.33, default
+    /// 0.33, the user's choice; 0 keeps them sharp).
+    pub smooth_round: f32,
+    /// --smooth-corner F: corners pushed in by F times the edges' rule (0-3, default 2, the user's
+    /// choice).
+    pub smooth_corner: f32,
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
     /// (direct3d.rs; `Source/Runtime/RESULTS.md`, "What a frame costs").
     pub log_bridge: bool,
@@ -516,7 +560,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-crease", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -583,6 +627,17 @@ fn game() {
             log_camera: flag("--log-camera"),
             trace_sprites: flag("--trace-sprites"),
             log_shadow: flag("--log-shadow"),
+            log_meshes: flag("--log-meshes"),
+            log_smooth: flag("--log-smooth"),
+            smooth_models: !flag("--no-smooth-models") && !flag("--original-models"),
+            smooth_objects: flag("--smooth-objects"),
+            wireframe_characters: flag("--wireframe-characters"),
+            smooth_detail: value("--smooth-detail").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=100.0).contains(v)).unwrap_or(3.0),
+            smooth_band_step: value("--smooth-band-step").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=90.0).contains(v)).unwrap_or(30.0),
+            smooth_level: value("--smooth-level").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=8).contains(v)).unwrap_or(3),
+            smooth_round: value("--smooth-round").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=0.33).contains(v)).unwrap_or(0.33),
+            smooth_corner: value("--smooth-corner").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=3.0).contains(v)).unwrap_or(2.0),
+            smooth_crease: value("--smooth-crease").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=180.0).contains(v)).unwrap_or(60.0),
             log_bridge: flag("--log-bridge"),
             log_slivers: flag("--log-slivers"),
             dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
@@ -821,7 +876,11 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0040_bba0 => depth_calibration::measure(c),
         0x0041_9970 => shadow_penumbra::caster(c),
         0x0040_d150 => shadow_penumbra::upload(c),
-        0x0044_6f20 | 0x0044_7460 => shadow_map::mesh_faces(c),
+        0x0044_6f20 | 0x0044_7460 => {
+            studies::log_mesh(c, function);
+            smooth_models::note_part(c);
+            shadow_map::mesh_faces(c)
+        }
         0x0041_a8c0 => shadow_map::skip_game_fill(c),
         0x0045_70c0 => chest_take::take(c),
         0x0042_dd70 => inventory_close::close(c),

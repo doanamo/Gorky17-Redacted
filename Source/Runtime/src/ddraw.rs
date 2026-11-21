@@ -1299,9 +1299,17 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                             crate::shadow_map::before_draw(z);
                         }
                         crate::shadow_map::collect(kind, &v, indices.as_deref(), &dd.render_states);
-                        let states = dd.render_states.clone();
+                        let wireframe = crate::smooth_models::wireframe_draw(kind, indices.as_deref(), arg(c, 5));
+                        let smoothed = crate::smooth_models::refine(kind, &v, indices.as_deref(), arg(c, 5));
+                        let mut states = dd.render_states.clone();
+                        if wireframe {
+                            states.insert(8, 2); // D3DRENDERSTATE_FILLMODE: D3DFILL_WIREFRAME
+                        }
                         if let Some(m) = dd.metal.as_mut() {
-                            m.draw(t, d, kind, &v, indices.as_deref(), &states, texture);
+                            match (&smoothed, &indices) {
+                                (Some((sv, si)), Some(original)) => m.draw(t, d, kind, sv, Some(si), &states, texture, Some((&v, original))),
+                                _ => m.draw(t, d, kind, &v, indices.as_deref(), &states, texture, None),
+                            }
                         }
                     }
                     (None, _) => *dd.census.entry(format!("  {method}: vertex format {fvf:#x} not drawn")).or_default() += 1,

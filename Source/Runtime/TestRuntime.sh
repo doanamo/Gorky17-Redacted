@@ -65,7 +65,10 @@ run() {
     local renderer=--software
     case " $* " in *" --metal "*) renderer= ;; esac
     # The game's own music, even if the user has put GOG's soundtrack in Soundtrack/.
-    "$P" --background --original-music $renderer "$@" Game/gorky17.exe > "$log" 2>&1
+    # TEST_OPTIONS="...": more options for every run (e.g. --no-smooth-models, to see a change's
+    # old values come back).
+    # shellcheck disable=SC2086
+    "$P" --background --original-music $renderer "$@" ${TEST_OPTIONS:-} Game/gorky17.exe > "$log" 2>&1
     code=$?
     set -e
 }
@@ -95,7 +98,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "110 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "119 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -454,24 +457,27 @@ group_direct3d() {
     # 2026-11-19: the soft edge grows with the square of the distance, scaled by each shadow's
     # length (shadow_penumbra.rs, radius_at): before it 7cc05b1eeddf357a, ae590e32f9b867f6,
     # 6949b0ccdd94a3e5, e5da6baea81d9185.
-    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "35944f678a0d4c9e"
+    # 2026-11-21: the characters smoothed by default (smooth_models.rs): with
+    # TEST_OPTIONS=--no-smooth-models the old hashes 35944f678a0d4c9e, 6954f27f8e2527fa,
+    # 03c916d7834774e1, 3e3652bfbe83b324 come back (checked).
+    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "ee5d18d0819326c8"
     expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' $R | tr -d ' ')" 0
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
-    expect "direct3d: --texture-scale 1 as before" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "6954f27f8e2527fa"
+    expect "direct3d: --texture-scale 1 as before" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "32fb7b1b6189f5b6"
     # 2026-11-19: the "Enemy Turn" text's font is an ARGB 4444 texture; MetalFX gives opaque alpha,
     # so upscaled it showed in black boxes: its alpha comes from the game's texture
     # (texture_upscale.rs). Its frame 1200 (BattleTurnText.txt).
     use_battle_save "$d/BattleLoadTurn"
     run "$d/direct3d_turn.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Runtime/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurn"
-    expect "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "03c916d7834774e1"
+    expect "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "727f417739952cfd"
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"
     run "$d/direct3d_32.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 3.2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad32"
     R="$d/direct3d_32.txt"
     expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' $R | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' $R | tr -d ' ')" "4 2048x1536 0"
-    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "3e3652bfbe83b324"
+    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "955adf0c0d0a1bb5"
 }
 
 group_native() {
