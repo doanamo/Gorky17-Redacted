@@ -15,7 +15,9 @@ shape) and prints what smoothing the models would meet:
   (and of edge length) sharper than each threshold: those a smoothing would keep as creases;
 - the positions where every edge is below the threshold: fully smooth points.
 
-Usage: python3 -I Tools/Analysis/Scripts/MeshAngles.py LOG [--first-shape-only]
+Usage: python3 -I Tools/Analysis/Scripts/MeshAngles.py LOG [--first-shape-only] [--list ADDRESS]
+  --list ADDRESS: only that mesh list (e.g. the exploding barrel's, Source/Runtime/RESULTS.md,
+  "Smooth models: barrels"), every angle printed
 """
 import math
 import sys
@@ -174,6 +176,15 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     meshes = parse(sys.argv[1])
+    if "--list" in sys.argv:
+        want = sys.argv[sys.argv.index("--list") + 1]
+        meshes = {k: v for k, v in meshes.items() if k[0] == want}
+        for (lst, shape), m in meshes.items():
+            s = new_stats()
+            analyse(m, s)
+            print(f"list {lst} shape {shape}: {len(m['faces'])} faces; angles between neighbours (degrees):")
+            print("  " + " ".join(f"{a:.0f}" for a, _ in sorted(s["angles"])))
+            break
     lists = defaultdict(list)
     for (lst, _), m in meshes.items():
         lists[lst].append(m)

@@ -111,10 +111,15 @@ struct Part {
     faces: Vec<Face>,
     transform: Transform,
     perspective: bool,
+    /// Its own sharp-edge angle (degrees) instead of `--smooth-crease`: a model named in
+    /// `SMOOTH_MODELS`.
+    crease: Option<f32>,
 }
 
 thread_local! {
     static PART: RefCell<Option<Part>> = const { RefCell::new(None) };
+    static MODEL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The rounded layouts of the parts seen, by face list.
     static LAYOUTS: RefCell<QuickMap<u32, Layout>> = RefCell::new(QuickMap::default());
     /// `--log-smooth`: parts refined, draws left (no match, no fit), triangles in and out.
@@ -138,6 +143,48 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
         && PART.with_borrow(|p| p.as_ref().is_some_and(|p| indices.is_some_and(|i| i.len() == 3 * p.faces.iter().filter(|f| f.visible).count())))
 }
 
+/// Where `character_draw_model` (f_0042a080) calls `object_draw` for the character's own model
+/// (the return address). The weapon in its hands is drawn by `character_draw_weapon` (f_004294f0,
+/// from 0x429768) and other objects' models from elsewhere: those are left alone (the user,
+/// 2026-11-21: weapons, mostly right angles, came out inflated).
+const BODY_DRAW: u32 = 0x0042_a125;
+
+/// At `object_draw` (f_0044d310; the original runs after): the model whose parts follow (ecx; it
+/// begins with its name), and whether it is a character's own body (`BODY_DRAW`).
+pub fn note_model(c: &crate::cpu::Cpu) {
+    if on() {
+        MODEL.set(c.ecx);
+        BODY.set(rd32(c.esp) == BODY_DRAW);
+        if crate::state().log_smooth {
+            log_model(c.ecx, rd32(c.esp));
+        }
+    }
+}
+
+/// `--log-smooth`: a model, once: its name, where it is drawn from (`BODY_DRAW` for a character's
+/// own) and its parts' names (count +0x20, records of 0x88 bytes at [+0x24], each beginning with
+/// its name; e.g. Sullivan's `czapka_brk4`, his cap).
+fn log_model(model: u32, from: u32) {
+    thread_local! {
+        static SEEN: RefCell<QuickMap<u32, ()>> = RefCell::new(QuickMap::default());
+    }
+    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
+    if !ok(model) || SEEN.with_borrow_mut(|s| s.insert(model, ()).is_some()) {
+        return;
+    }
+    let (count, parts) = (rd32(model + 0x20), rd32(model + 0x24));
+    eprintln!("gorky17: smooth: model {model:#x} {:?} parts {count} at {parts:#x} drawn from {from:#x}", model_name(model));
+    if !ok(parts) || count > 64 {
+        return;
+    }
+    let names: Vec<String> = (0..count).map(|i| model_name(parts + 0x88 * i)).collect();
+    eprintln!("gorky17: smooth:   parts {names:?}");
+}
+
+fn model_name(model: u32) -> String {
+    if (0x1_0000..0x7ff0_0000).contains(&model) { String::from_utf8_lossy(&crate::cpu::read_cstr(model)).chars().take(40).collect() } else { "?".into() }
+}
+
 /// At a mesh part's drawing (the hooks on `mesh_faces_a`, `mesh_faces_b`; the original runs after).
 pub fn note_part(c: &mut crate::cpu::Cpu) {
     if !on() {
@@ -147,8 +194,10 @@ pub fn note_part(c: &mut crate::cpu::Cpu) {
         log_object(c);
     }
     let object = rd32(0x59_2868);
-    let smoothed = crate::state().smooth_objects || smoothed_object(c, object);
-    PART.set(if smoothed { read_part(c) } else { None });
+    // A character's (or named actor's) own model only, not the weapon in its hands.
+    let model_crease = if BODY.get() { smoothed_model(MODEL.get()) } else { None };
+    let smoothed = crate::state().smooth_objects || (BODY.get() && (model_crease.is_some() || smoothed_object(c, object)));
+    PART.set(if smoothed { read_part(c).map(|p| Part { crease: model_crease, ..p }) } else { None });
 }
 
 /// An object's name, from its class's name method (vtable +0x18, f_00431b20 for the characters'
@@ -211,9 +260,17 @@ fn log_object(c: &mut crate::cpu::Cpu) {
         return;
     }
     let vtable = rd32(object);
-    let character = smoothed_object(c, object);
+    let character = BODY.get() && (smoothed_model(MODEL.get()).is_some() || smoothed_object(c, object));
     let name = object_name(c, object);
-    eprintln!("gorky17: smooth: object {object:#x} vtable {vtable:#x} kind {} name {name:?} character {character} faces {faces}", rd32(object + 0x58));
+    // Where the part's draw came from: the return address, and two frames up by ebp (which
+    // function draws a body, a head or a carried weapon).
+    let model = MODEL.get();
+    let (up1, up2) = (format!("model {model:#x} "), format!("{:?}", model_name(model)));
+    eprintln!(
+        "gorky17: smooth: object {object:#x} vtable {vtable:#x} kind {} name {name:?} character {character} faces {faces} from {:#x} {up1}{up2}",
+        rd32(object + 0x58),
+        rd32(c.esp)
+    );
 }
 
 /// The classes (vtables) of the heroes and fighters, the only objects smoothed (`read_part`). 23
@@ -233,7 +290,29 @@ const CHARACTER_VTABLES: [u32; 17] = [
 /// its name starts with one of `SMOOTH_ACTORS` (the user, 2026-11-21: some are creatures or
 /// rounded things, others may be flat panels). `--log-smooth` prints each actor's name once.
 const ACTOR_VTABLE: u32 = 0x0050_868c;
-const SMOOTH_ACTORS: [&str; 2] = ["ponton", "singingmutant"];
+// `l_nato1`..`5`: the NATO soldiers of the laboratory's cutscene (350-face bodies; the user's
+// report, 2026-11-21: blocky heads; LabWalkUp.txt).
+const SMOOTH_ACTORS: [&str; 3] = ["ponton", "singingmutant", "l_nato"];
+
+/// Models smoothed whatever their object's class, by the start of their name, each with its own
+/// sharp-edge angle: `beczka` (Polish: barrel), the exploding barrels in battles (class 0x50e1f8,
+/// the crates' `.obs`, e.g. `05g3_barrel1`; the user's wish, 2026-11-21); 60°: their sides (about
+/// 50° apart) round into a cylinder, their rims (90°) stay edges, rounded along a band.
+const SMOOTH_MODELS: [(&str, f32); 1] = [("beczka", 60.0)];
+
+/// A model named in `SMOOTH_MODELS`: its sharp-edge angle (the name read once per model).
+fn smoothed_model(model: u32) -> Option<f32> {
+    thread_local! {
+        static MODELS: RefCell<QuickMap<u32, Option<f32>>> = RefCell::new(QuickMap::default());
+    }
+    if let Some(answer) = MODELS.with_borrow(|m| m.get(&model).copied()) {
+        return answer;
+    }
+    let name = model_name(model);
+    let answer = SMOOTH_MODELS.iter().find(|x| name.starts_with(x.0)).map(|x| x.1);
+    MODELS.with_borrow_mut(|m| m.insert(model, answer));
+    answer
+}
 
 fn is_character(vtable: u32) -> bool {
     CHARACTER_VTABLES.contains(&vtable)
@@ -272,7 +351,7 @@ fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
     let m = |a: u32| -> [f32; 9] { std::array::from_fn(|i| f(a + 4 * i as u32)) };
     let v3 = |a: u32| -> [f32; 3] { std::array::from_fn(|i| f(a + 4 * i as u32)) };
     let transform = Transform { a: m(0x64_8b50), ta: v3(0x64_8b40), b: m(0x64_8c30), tb: v3(0x64_8c20) };
-    Some(Part { list, faces, transform, perspective })
+    Some(Part { list, faces, transform, perspective, crease: None })
 }
 
 /// `--log-smooth`: how finely a new layout is cut (the user, 2026-11-21: some parts, the feet and
@@ -332,7 +411,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         return None;
     }
     let st = crate::state();
-    let settings = Settings { level: st.smooth_level, crease_cos: st.smooth_crease.to_radians().cos(), round: st.smooth_round, corner: st.smooth_corner, band_step: st.smooth_band_step, detail: st.smooth_detail };
+    let settings = Settings { level: st.smooth_level, crease_cos: part.crease.unwrap_or(st.smooth_crease).to_radians().cos(), round: st.smooth_round, corner: st.smooth_corner, band_step: st.smooth_band_step, detail: st.smooth_detail, fill: st.smooth_fill };
     let started = std::time::Instant::now();
     let drawn: Vec<[u16; 3]> = ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
     let out = if settings.round > 0.0 {
@@ -380,6 +459,10 @@ pub struct Settings {
     /// Each edge of a rounded layout cut into steps about this many game pixels long, from its
     /// length when the part is first drawn (at least one, at most `level`; 0: always `level`).
     pub detail: f32,
+    /// How close a band passes to its sharp edge: 0, a quadratic from one face's inner line aimed
+    /// at the edge to the other's (it cuts in, the shape loses volume); 1, through the edge itself
+    /// (then the corners stay put, their fans with a few zero-area triangles).
+    pub fill: f32,
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -733,6 +816,8 @@ pub struct Layout {
     ids: u64,
     round: f32,
     level: u32,
+    /// `Settings::fill`.
+    fill: f32,
     points: Vec<Recipe>,
     /// Per moved point: the bands whose middles' ends it averages (band, end), and the factor.
     moves: Vec<(Vec<(u32, u8)>, f32)>,
@@ -1010,7 +1095,7 @@ pub fn build_layout(faces: &[Face], settings: &Settings, level: u32, screen: Opt
         extra_v += v;
         extra_t += t;
     }
-    Layout { faces: faces.len(), ids: ids_hash(faces), round: t, level, points, moves, pieces, piece_steps, group, groups: number.len(), crease, bands, extras, extra_v, extra_t }
+    Layout { faces: faces.len(), ids: ids_hash(faces), round: t, level, fill: settings.fill.clamp(0.0, 1.0), points, moves, pieces, piece_steps, group, groups: number.len(), crease, bands, extras, extra_v, extra_t }
 }
 
 /// This frame's rounded mesh from a part's layout and faces: the curved pieces (with their
@@ -1047,9 +1132,15 @@ fn evaluate(layout: &Layout, faces: &[Face]) -> (Refined, Vec<[[f32; 3]; 3]>) {
                 let lo = straight_point(&point(b.inner_f[0], &place), &point(b.inner_f[1], &place), s, l);
                 let hi = straight_point(&point(b.inner_g[0], &place), &point(b.inner_g[1], &place), s, l);
                 let e = straight_point(&point(b.edge[0], &place), &point(b.edge[1], &place), s, l);
+                // Across: the cubic from lo to hi with its controls on the faces' lines toward the
+                // edge, k of the way (2/3: the quadratic through the edge as control; 4/3: through
+                // the edge at the middle). Tangent to both faces either way.
+                let k = 2.0 / 3.0 * (1.0 + layout.fill);
+                let (c0, c1) = (mix3(lo, e, k), mix3(hi, e, k));
                 for i in 0..=a {
                     let u = i as f32 / a as f32;
-                    pts.push(add(add(scale(lo, (1.0 - u) * (1.0 - u)), scale(e, 2.0 * u * (1.0 - u))), scale(hi, u * u)));
+                    let v = 1.0 - u;
+                    pts.push(add(add(scale(lo, v * v * v), scale(c0, 3.0 * v * v * u)), add(scale(c1, 3.0 * v * u * u), scale(hi, u * u * u))));
                 }
             }
             pts
@@ -1419,13 +1510,13 @@ mod tests {
             }
             drawn.push([base, base + 1, base + 2]);
         }
-        let s = Settings { level: 3, crease_cos: 120f32.to_radians().cos(), round: 0.0, corner: 1.0, band_step: 0.0, detail: 0.0 };
+        let s = Settings { level: 3, crease_cos: 120f32.to_radians().cos(), round: 0.0, corner: 1.0, band_step: 0.0, detail: 0.0, fill: 0.0 };
         let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
         assert_eq!(i.len(), 3 * 9 * faces.len());
         assert_eq!(v.len(), 10 * faces.len());
         assert!(v.iter().all(|x| x.diffuse == 0xff80_4020));
         // Sharp at 60°: every face is a box-like face, drawn as it was.
-        let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.0, corner: 1.0, band_step: 0.0, detail: 0.0 };
+        let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.0, corner: 1.0, band_step: 0.0, detail: 0.0, fill: 0.0 };
         let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("drawn");
         assert_eq!((v.len(), i.len()), (24, 24));
     }
@@ -1478,8 +1569,12 @@ mod tests {
             cases.push((5, 30.0, detail));
             cases.push((3, 0.0, detail));
         }
-        for (level, band_step, detail) in cases {
-            let s = Settings { level, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 1.0, band_step, detail };
+        // fill: the bands as cubics passing closer to the edge (0.5, 0.9). At 1 the band's middle
+        // is the edge itself, so a corner where the bands meet stays put and its fans begin with
+        // zero-area triangles over the band's middle line: no crack, but edges shared by four.
+        let cases: Vec<(u32, f32, f32, f32)> = cases.iter().flat_map(|&(l, b, d)| [(l, b, d, 0.0), (l, b, d, 0.5), (l, b, d, 0.9)]).collect();
+        for (level, band_step, detail, fill) in cases {
+            let s = Settings { level, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 1.0, band_step, detail, fill };
             if level == 5 && detail == 35.0 {
                 // The test means something: pieces with edges of different steps.
                 let layout = layout_for_draw(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &s, 5);
@@ -1498,14 +1593,18 @@ mod tests {
                 }
             }
             let open = edges.values().filter(|&&n| n != 2).count();
-            assert_eq!(open, 0, "level {level}: {open} of {} edges not shared by two triangles", edges.len());
+            let mut counts = std::collections::BTreeMap::new();
+            for &n in edges.values() {
+                *counts.entry(n).or_insert(0) += 1;
+            }
+            assert_eq!(open, 0, "level {level}, band step {band_step}, detail {detail}, fill {fill}: {open} of {} edges not shared by two triangles (edges by triangles sharing them: {counts:?})", edges.len());
         }
     }
 
     #[test]
     fn a_rounded_cube_stays_flat_in_the_middle_of_its_sides() {
         let (faces, vertices, drawn) = cube_draw();
-        let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 1.0, band_step: 0.0, detail: 0.0 };
+        let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 1.0, band_step: 0.0, detail: 0.0, fill: 0.0 };
         let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
         // Inside the cube (screen 200..400, depth 1..3), with points still on the sides' planes.
         assert!(v.iter().all(|x| x.x >= 200.0 - 1e-3 && x.x <= 400.0 + 1e-3 && x.z >= 1.0 - 1e-5 && x.z <= 3.0 + 1e-5));
@@ -1515,9 +1614,26 @@ mod tests {
     }
 
     #[test]
+    fn a_full_band_passes_through_the_edge() {
+        // The cube's corners are at ±1: with fill 1 (and corners not pushed in) the band's middle
+        // reaches the original edge, so the shape keeps its size; with fill 0 it stays inside.
+        let (faces, vertices, drawn) = cube_draw();
+        let reach = |fill: f32| -> f32 {
+            let s = Settings { level: 4, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 0.0, band_step: 0.0, detail: 0.0, fill };
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
+            // Model x and y from the draw's vertices (x = 100·p + 300, z = p + 2): the farthest
+            // point along (1, 1) near the middle of the edge from (1, 1, -1) to (1, 1, 1).
+            v.iter().filter(|p| (p.z - 2.0).abs() < 0.2).map(|p| ((p.x - 300.0) / 100.0 + (p.y - 300.0) / 100.0) / 2.0).fold(f32::MIN, f32::max)
+        };
+        assert!((reach(1.0) - 1.0).abs() < 1e-4, "{}", reach(1.0));
+        assert!(reach(0.0) < 0.97, "{}", reach(0.0));
+        assert!(reach(0.5) > reach(0.0) && reach(0.5) < reach(1.0));
+    }
+
+    #[test]
     fn a_kept_layout_follows_a_new_pose_without_cracks() {
         let (faces, vertices, drawn) = cube_draw();
-        let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.33, corner: 2.0, band_step: 0.0, detail: 0.0 };
+        let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.33, corner: 2.0, band_step: 0.0, detail: 0.0, fill: 0.0 };
         let layout = build_layout(&faces, &s, 3, None);
         // Another pose: the top four corners pushed sideways and up (same faces, same ids).
         let posed: Vec<Face> = faces.iter().map(|f| Face { at: f.at.map(|p| if p[1] > 0.0 { [p[0] + 0.3, p[1] + 0.2, p[2]] } else { p }), ..*f }).collect();

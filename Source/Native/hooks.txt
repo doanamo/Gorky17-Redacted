@@ -58,6 +58,9 @@
 0x0040d150 replace shadow_texture_upload
 # Shadow maps: the faces the game culls itself go to the shadow map too (shadow_map.rs).
 0x00446f20 replace mesh_faces_a
+# Smooth models: which model's parts are drawn (smooth_models.rs `note_model`: carried weapons are
+# models of their own, left alone).
+0x0044d310 replace object_draw
 # Shadow maps: the game's own shadow buffer is not filled (nothing reads it then).
 0x0041a8c0 replace shadow_fill_casters
 0x00447460 replace mesh_faces_b

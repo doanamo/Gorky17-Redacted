@@ -14,8 +14,12 @@ def read(path):
     w, h = struct.unpack_from("<ii", data, 18)
     assert struct.unpack_from("<H", data, 28)[0] == 24, f"{path}: 24-bit BMP only"
     row = (w * 3 + 3) & ~3
-    # Rows bottom to top, as stored.
-    return w, abs(h), [data[offset + y * row: offset + y * row + w * 3] for y in range(abs(h))]
+    # Rows bottom to top, as most BMPs store them; a negative height means top to bottom (sips
+    # writes those), turned around here.
+    rows = [data[offset + y * row: offset + y * row + w * 3] for y in range(abs(h))]
+    if h < 0:
+        rows.reverse()
+    return w, abs(h), rows
 
 
 def main():
