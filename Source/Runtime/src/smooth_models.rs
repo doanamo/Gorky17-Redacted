@@ -34,8 +34,9 @@
 //!    draw stays as the game made it. Colours, specular and texture coordinates are interpolated
 //!    across the original triangle.
 //!
-//! Only characters are smoothed, not the breakable crates that draw like them (`read_part`;
-//! `--smooth-objects` for every object).
+//! Only heroes and fighters are smoothed, by their class, and animated scenery named in
+//! `SMOOTH_ACTORS`, not the rest of the scenery (`smoothed_object`; `--smooth-objects` for every
+//! object).
 //!
 //! Not yet: the shadow map and the characters' own lighting still use the coarse faces
 //! (shadow_map.rs `mesh_faces`).
@@ -145,7 +146,51 @@ pub fn note_part(c: &mut crate::cpu::Cpu) {
     if crate::state().log_smooth {
         log_object(c);
     }
-    PART.set(read_part(c));
+    let object = rd32(0x59_2868);
+    let smoothed = crate::state().smooth_objects || smoothed_object(c, object);
+    PART.set(if smoothed { read_part(c) } else { None });
+}
+
+/// An object's name, from its class's name method (vtable +0x18, f_00431b20 for the characters'
+/// classes: a lookup of [[object + 8] + 0x98]).
+fn object_name(c: &mut crate::cpu::Cpu, object: u32) -> String {
+    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
+    let saved = (c.ecx, c.eax, c.edx);
+    c.ecx = object;
+    let name = crate::call_guest(c, rd32(rd32(object) + 0x18), &[]);
+    (c.ecx, c.eax, c.edx) = saved;
+    if ok(name) { String::from_utf8_lossy(&crate::cpu::read_cstr(name)).into_owned() } else { "?".into() }
+}
+
+/// Whether the object drawing is smoothed: a hero or fighter (`CHARACTER_VTABLES`), or animated
+/// scenery (`.act`, `ACTOR_VTABLE`) whose name starts with one of `SMOOTH_ACTORS`. An actor's
+/// answer is kept per object (and its +8, which names it), so its name is looked up once.
+fn smoothed_object(c: &mut crate::cpu::Cpu, object: u32) -> bool {
+    thread_local! {
+        static ACTORS: RefCell<QuickMap<(u32, u32), bool>> = RefCell::new(QuickMap::default());
+    }
+    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
+    if !ok(object) || !ok(rd32(object)) {
+        return false;
+    }
+    let vtable = rd32(object);
+    if is_character(vtable) {
+        return true;
+    }
+    if vtable != ACTOR_VTABLE {
+        return false;
+    }
+    let key = (object, rd32(object + 8));
+    if let Some(answer) = ACTORS.with_borrow(|a| a.get(&key).copied()) {
+        return answer;
+    }
+    let name = object_name(c, object);
+    let answer = SMOOTH_ACTORS.iter().any(|x| name.starts_with(x));
+    if crate::state().log_smooth {
+        eprintln!("gorky17: smooth: actor {object:#x} name {name:?} smoothed {answer}");
+    }
+    ACTORS.with_borrow_mut(|a| a.insert(key, answer));
+    answer
 }
 
 /// `--log-smooth`: each object drawing meshes, once: its vtable, kind (+0x58), name (the vtable's
@@ -166,17 +211,33 @@ fn log_object(c: &mut crate::cpu::Cpu) {
         return;
     }
     let vtable = rd32(object);
-    let character = rd32(vtable + 0x50) == 0x0042_a2e0 && vtable != CRATE_VTABLE;
-    let saved = (c.ecx, c.eax, c.edx);
-    c.ecx = object;
-    let name = crate::call_guest(c, rd32(vtable + 0x18), &[]);
-    (c.ecx, c.eax, c.edx) = saved;
-    let name = if ok(name) { String::from_utf8_lossy(&crate::cpu::read_cstr(name)).into_owned() } else { "?".into() };
+    let character = smoothed_object(c, object);
+    let name = object_name(c, object);
     eprintln!("gorky17: smooth: object {object:#x} vtable {vtable:#x} kind {} name {name:?} character {character} faces {faces}", rd32(object + 0x58));
 }
 
-/// The class (vtable) of the breakable crates, which draw like characters (`read_part`).
-const CRATE_VTABLE: u32 = 0x0050_e1f8;
+/// The classes (vtables) of the heroes and fighters, the only objects smoothed (`read_part`). 23
+/// classes draw themselves with `character_draw` (f_0042a2e0), scenery among them: the objects'
+/// loader `object_load` (f_004310f0) makes each kind by its file's extension, and only `.hro` and
+/// `.ftr` go through `character_create` (f_004bc6c0), which picks one of these by the script's
+/// classType; `.act` (animated scenery, 0x50868c), `.obs` (obstacles: the breakable crates,
+/// 0x50e1f8), `.obs_i` (0x50e2e0) and `.are` (0x50e3c8, 0x50e4b4, 0x50e5a0) are left alone
+/// (Tools/Analysis/Scripts/CharacterClasses.py; Source/Runtime/RESULTS.md, "Smooth models: which
+/// classes"). Also the hero class 0x50a244 and the fighters' base 0x50a128.
+const CHARACTER_VTABLES: [u32; 17] = [
+    0x0050_a128, 0x0050_a244, 0x0050_d290, 0x0050_d378, 0x0050_d460, 0x0050_d548, 0x0050_d630, 0x0050_d718, 0x0050_d800, 0x0050_d8e8, 0x0050_d9d0, 0x0050_dab8, 0x0050_dba0, 0x0050_dc88, 0x0050_dd70,
+    0x0050_de58, 0x0050_e028,
+];
+
+/// The class of animated scenery (`.act` files, `actor_create`, f_00421cf0): left alone unless
+/// its name starts with one of `SMOOTH_ACTORS` (the user, 2026-11-21: some are creatures or
+/// rounded things, others may be flat panels). `--log-smooth` prints each actor's name once.
+const ACTOR_VTABLE: u32 = 0x0050_868c;
+const SMOOTH_ACTORS: [&str; 2] = ["ponton", "singingmutant"];
+
+fn is_character(vtable: u32) -> bool {
+    CHARACTER_VTABLES.contains(&vtable)
+}
 
 fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
     let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
@@ -186,19 +247,10 @@ fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
     if !ok(list) || !ok(eye_at) || count == 0 || count > 20_000 {
         return None;
     }
-    // Characters only (the user, 2026-11-21: crates and other scenery objects are made of flat
-    // panels the rounding bends): the object drawing is a character when its draw entry is
-    // `character_draw` (f_0042a2e0); what a character carries is drawn as part of it.
-    // Breakable crates draw as characters too (they can be shot in battle) but have a class of
-    // their own: vtable 0x50e1f8, kind 1017, names `04em_wcrate1`..`6` (the user's battle,
-    // 2026-11-21, `--log-smooth`); they are left out. Heroes are vtable 0x50a244, the Messiah
-    // enemy 0x50d290. `--smooth-objects` smooths every object.
-    let object = rd32(0x59_2868);
-    let vtable = if ok(object) { rd32(object) } else { 0 };
-    let character = ok(vtable) && rd32(vtable + 0x50) == 0x0042_a2e0 && vtable != CRATE_VTABLE;
-    if !character && !crate::state().smooth_objects {
-        return None;
-    }
+    // Which objects are smoothed is decided by `note_part` (`smoothed_object`: heroes, fighters
+    // and the named actors; the user, 2026-11-21: crates, barrels and other scenery are made of
+    // flat panels the rounding bends; a list of what to smooth, not of what to leave). What a
+    // character carries is drawn as part of it.
     let perspective = crate::cpu::rd8(0x64_2674) != 0;
     let eye = [f(eye_at), f(eye_at + 4), f(eye_at + 8)];
     let mut faces = Vec::with_capacity(count as usize);

@@ -116,6 +116,7 @@
 0x00420030  zoom_to                      sure   starts a zoom: target clamped to 1.0-2.0 (0x51dff0) and step per tick (0x592848); the scriptlet command ZOOM (percent 100-200) and debug keys call it
 0x004201d0  debug_keys_update            sure   every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first
 0x004205b0  location_frame               sure   draws a location frame (draw_screen's screen 1, battles too): screen shake (saves the camera, adds rand()%6 or %4 while 0x59286c runs), camera set-up, actors, drawing
+0x00421cf0  actor_create                 guess  makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery)
 0x0042a080  character_draw_model         sure   draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks
 0x0042a2e0  character_draw               sure   a character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
@@ -131,6 +132,7 @@
 0x00430070  camera_update_view          guess  camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c)
 0x00430200  camera_move_to               sure   camera object 0x54c100 (this): sets its position (+0x58 x, +0x5c y, whole pixels) clamped to the map, then camera_build_projection
 0x004302b0  camera_set_scale             guess  sets the camera's scale (+0x54, float: the zoom) and calls camera_update_view
+0x004310f0  object_load                  guess  makes an object from its file by extension: .act actor_create, .obs obstacle_create (crates), .obs_i obstacle_i_create, .itm, .are, .hro and .ftr character_create, .wpn, .lev, .ba, .aba
 0x00431b40  find_object_by_name          guess  (name) -> the level's object of that name; the scriptlet command DELETEOBJECT (0x477cab) sets the deleted mark (+0x60) of what it returns
 0x00431c10  world_object_add             guess  puts an object at the head of the list 0x63bcb8 (prev +0x2bc, next +0x2c0), then calls its vtable +0x20 and +0x34; sounds and effects (ground_point_act)
 0x00431ce0  world_object_remove          sure   unlinks an object from the list 0x63bcb8 (prev +0x2bc, next +0x2c0) and calls its destructor (vtable +0x1c, 1); its two callers (the location tick 0x420397, change_location 0x41f16f) pass only objects with the deleted mark +0x60; hooked (party.rs: a deleted hero's items to the leader)
@@ -268,6 +270,7 @@
 0x0048f9c0  hero_level_experience        sure   the experience a level (0-19) needs, from a table; 0 otherwise
 0x0048fa30  hero_add_experience          sure   thiscall on a hero: adds the pending experience (+0x245d4) to the experience ([+0x248c8]), raises the level ([+0x248cc]) while it exceeds hero_level_experience, 5 points a level; then the level-up screen: stats_popup_open at 250,40 as the mode with the points
 0x0048fdb0  item_level_for_hero          guess  the level of an item (by name id) for the hero in ecx; 0 if none
+0x00492340  hero_object_init             guess  stores the hero class's vtable 0x50a244 in an object (35 bytes; a constructor's tail)
 0x00497b90  screen_to_ground             guess  battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first)
 0x004ad240  item_owner_from_script     sure   reads the item's script variable "Owner" into +0x354 (a default name if it has none)
 0x004adad0  set_item_owner             sure   sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it
@@ -290,6 +293,9 @@
 0x004b1d50  battle_panel_draw            sure   draws the battle panel: open popups (item list), portraits with HP bars, the pressed button, the weapon in hand with its ammo (frame 0x2c) and charges (item vtable 0xd0 has charges, 0xd8 how many; frames 0x2d/0x2e)
 0x004b2440  battle_panel_update          sure   the battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel
 0x004b3630  item_count_transfer        guess  the count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner
+0x004bc6c0  character_create             guess  makes a hero or fighter (.hro, .ftr; object_load) by its script's classType (0-0x12): classes 0x50d290-0x50de58 (14, 0xe8 apart) and 0x50e028
+0x004bd780  obstacle_create              guess  makes a .obs object (object_load): class 0x50e1f8, drawn by character_draw: the breakable crates (04em_wcrate1..6, kind 1017)
+0x004bd830  obstacle_i_create            guess  makes a .obs_i object (object_load): class 0x50e2e0, drawn by character_draw
 0x004bf560  script_start_scriptlet       sure   script command StartScriptlet(name): start_scriptlet with the string argument (8-byte {type 4, string} entries); registered with the name at 0x4be311
 0x004c0f80  script_item_set_place      sure   script command Item_SetPlace(place): the current item's place through item_set_place
 0x004c1900  enable_heroes_command        sure   script command EnableHeroes: heroes present again (f_00481e20)
