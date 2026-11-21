@@ -290,9 +290,13 @@ const CHARACTER_VTABLES: [u32; 17] = [
 /// its name starts with one of `SMOOTH_ACTORS` (the user, 2026-11-21: some are creatures or
 /// rounded things, others may be flat panels). `--log-smooth` prints each actor's name once.
 const ACTOR_VTABLE: u32 = 0x0050_868c;
-// `l_nato1`..`5`: the NATO soldiers of the laboratory's cutscene (350-face bodies; the user's
-// report, 2026-11-21: blocky heads; LabWalkUp.txt).
-const SMOOTH_ACTORS: [&str; 3] = ["ponton", "singingmutant", "l_nato"];
+// The game's 44 actors (Tools/Analysis/Scripts/ListActors.py, from each location's other.dat):
+// the people and creatures are smoothed (the user, 2026-11-21): the singing mutant, the thieves
+// (`thief_a`, `thief_b`), the hounds (`01ps_hound1`, `2`), the NATO soldiers (`nato1`..`5` in the
+// museum, `l_nato1`..`5` in the laboratory's cutscene), the Spetsnaz (`specnaz1`..`7`), the
+// corpses (`01ps_trup1`, `05ge_a_corpse1`, `05in_a_corpse1`); and the pontoon, the user's pick.
+// Props stay as they are: pipes, logs, machines (`automat`), barriers, bathtubs, smoke.
+const SMOOTH_ACTORS: [&str; 10] = ["ponton", "singingmutant", "thief_", "01ps_hound", "nato", "l_nato", "specnaz", "01ps_trup", "05ge_a_corpse", "05in_a_corpse"];
 
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
 /// sharp-edge angle: `beczka` (Polish: barrel), the exploding barrels in battles (class 0x50e1f8,
