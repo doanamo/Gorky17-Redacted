@@ -375,6 +375,23 @@ impl DirectDraw {
         Some((target, depth))
     }
 
+    /// Fills rectangles of the render target with `color` as a Direct3D target clear does:
+    /// guest memory and the Metal twin (the menu's border, empty_locks.rs). False without
+    /// Direct3D on Metal or a target.
+    pub fn clear_target(&mut self, rects: &[[i32; 4]], color: u32) -> bool {
+        if self.metal.is_none() {
+            return false;
+        }
+        let Some((t, d)) = self.target_mems() else { return false };
+        if let Some(s) = self.surface(self.render_target) {
+            for r in rects {
+                s.fill_rect(r[0], r[1], r[2], r[3], rgb565(color));
+            }
+        }
+        self.metal.as_mut().expect("metal").clear(t, d, rects, 1, color, 0.0);
+        true
+    }
+
     /// The render target's and its Z-buffer's memory (the shadow maps' pass, shadow_map.rs).
     pub fn target_and_depth(&mut self) -> Option<(crate::direct3d::Mem, Option<crate::direct3d::Mem>)> {
         self.target_mems()

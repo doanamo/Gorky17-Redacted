@@ -37,6 +37,8 @@
 //!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
 //!                      half width (sounds right of x 640 play quieter and panned)
 //!   --original-menu    widescreen: the main and Escape menus stay a 640 frame with bars
+//!   --original-locks   Metal: the main menu's and the console's locks of the picture even when
+//!                      they write nothing (each shrinks the twin into memory: empty_locks.rs)
 //!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
 //!                      frame (left of the middle), also in moves the scripts start
 //!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
@@ -133,6 +135,7 @@ mod cpu;
 mod cursor;
 mod ddraw;
 mod dialog;
+mod empty_locks;
 mod direct3d;
 mod display;
 mod ffmpeg;
@@ -459,6 +462,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-sound-centre") {
         widescreen::ORIGINAL_SOUND_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-locks") {
+        empty_locks::ORIGINAL_LOCKS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-menu") {
         wide_menu::ORIGINAL_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -880,6 +886,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0042_0030 => widescreen::zoom_to(c),
         widescreen::SCREEN_TO_GROUND => widescreen::screen_to_ground(c),
         wide_menu::SET_VIEW_FRUSTUM => wide_menu::set_view_frustum(c),
+        empty_locks::LOCK_RENDER_TARGET => empty_locks::lock(c),
         0x0040_bba0 => depth_calibration::measure(c),
         0x0041_9970 => shadow_penumbra::caster(c),
         0x0040_d150 => shadow_penumbra::upload(c),

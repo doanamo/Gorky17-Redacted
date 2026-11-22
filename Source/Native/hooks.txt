@@ -46,6 +46,7 @@
 0x00415ad0 replace main_menu_update
 0x0040c0d0 replace draw_sprite
 0x00434f70 replace blit_surface_rect
+0x00407f50 replace lock_render_target
 0x0040bba0 replace measure_zbuffer_depths
 0x004570c0 replace chest_take_items
 0x0042dd70 replace inventory_close
