@@ -40,7 +40,6 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 - [ ] When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Runtime · Low] *(2026-11-19: lowered to Low by the user)*
 - [ ] Sequaker performs two attacks in its animation but deals damage once (same as the Garcia monster's double slice, above) [Runtime · Low]
-- [ ] When exiting the inventory the game zooms for one frame; this also happens in other situations [Runtime · Medium]
 - [ ] Always restore the hidden HUD (with the spacebar) after combat or a transition [Runtime · Medium]
 - [ ] The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Runtime · Medium]
 - [ ] The HUD inventory panel should not hide when toggling between characters [Runtime · Medium]
