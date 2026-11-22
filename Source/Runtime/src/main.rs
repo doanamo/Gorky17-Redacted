@@ -52,7 +52,8 @@
 //!                      x 700 before it slides in, stopping left of the middle)
 //!   --original-picture-edges  Metal: Direct3D geometry ending inside the picture's first or last
 //!                      pixel drawn as given (with multisampling or above 2x a light line along
-//!                      the main menu's left and top edges)
+//!                      the main menu's left and top edges; the fades leave the top row and
+//!                      the left column bright)
 //!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
 //!   --log-meshes       a study: every mesh part the game draws, whole, once per shape (studies.rs)
 //!   --no-smooth-models  Metal: the characters' 3D models as the game made them (also

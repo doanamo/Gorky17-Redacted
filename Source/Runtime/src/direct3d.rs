@@ -2530,7 +2530,7 @@ mod tests {
     fn a_snapped_vertex_keeps_its_triangles_plane() {
         let v = |x: f32, y: f32, u: f32, rhw: f32, diffuse: u32| Vertex { x, y, z: 0.5, rhw, diffuse, u, ..Default::default() };
         // The menu's left edge at 0.64: u 0 there, 1 at x 100.64; grey 0x80 to 0xff.
-        let t = [v(0.64, 0.0, 0.0, 1.0, 0xff80_8080), v(100.64, 0.0, 1.0, 1.0, 0xffff_ffff), v(0.64, 100.0, 0.0, 1.0, 0xff80_8080)];
+        let t = [v(0.64, 10.0, 0.0, 1.0, 0xff80_8080), v(100.64, 10.0, 1.0, 1.0, 0xffff_ffff), v(0.64, 110.0, 0.0, 1.0, 0xff80_8080)];
         let out = snap_triangles(&t, None, 640.0, 480.0, false).unwrap();
         assert_eq!(out[0].x, -0.5625);
         assert!((out[0].u + 1.2025 / 100.0).abs() < 1e-6, "{}", out[0].u);
@@ -2554,8 +2554,10 @@ mod tests {
         assert_eq!(at(0.64, 0.48), (-0.5625, -0.5625));
         assert_eq!(at(639.36, 479.52), (639.5625, 479.5625));
         assert_eq!(at(638.7, -0.3), (639.5625, -0.5625));
-        // Whole coordinates (on a centre), and anything further in, stay.
-        assert_eq!(at(0.0, 240.0), (0.0, 240.0));
+        // 0 (the fade's quad from the corner) too: Direct3D covers pixel 0 from there.
+        assert_eq!(at(0.0, 0.0), (-0.5625, -0.5625));
+        // Other whole coordinates (on a centre), and anything further in, stay.
+        assert_eq!(at(0.0, 240.0), (-0.5625, 240.0));
         assert_eq!(at(1.58, 2.5), (1.58, 2.5));
         assert_eq!(at(639.0, 480.0), (639.0, 480.0));
         // A wide frame's edge.
@@ -2697,12 +2699,21 @@ mod tests {
 /// brightness got into the shrunk colour of game pixel 1. The outermost pixel is now covered
 /// where the original left it uncovered; on the menu the game paints it black anyway (its
 /// 1-pixel frame), and the 640 picture differs in scattered single pixels (rounding).
+///
+/// A coordinate of exactly 0 moves the same way. Direct3D covers pixel 0 whole when an edge lies
+/// on its centre (the top-left rule), but an edge at 0 is the middle of pixel 0: finer sampling
+/// (a twin above 1x, multisampling) sees its outer half (-0.5..0) uncovered. The location's fade
+/// (`draw_rect_quad`, `f_0040c8e0`: a black quad from 0, 0 over the whole frame) left the top row
+/// and the left column far brighter than the rest as it faded (saved 640 frame, 2x twin: row 0
+/// at 51 against 5 in the middle of the fade-in): faint lines along the top and left edges.
 /// `--original-picture-edges` leaves them.
 const EDGE_MARGIN: f32 = 1.0 / 16.0;
 
 fn snap_to_picture_edge(mut v: Vertex, w: f32, h: f32) -> Vertex {
     let snap = |a: f32, last: f32| {
-        if a.fract() == 0.0 {
+        if a == 0.0 {
+            -0.5 - EDGE_MARGIN
+        } else if a.fract() == 0.0 {
             a
         } else if a > -1.0 && a < 1.0 {
             -0.5 - EDGE_MARGIN
