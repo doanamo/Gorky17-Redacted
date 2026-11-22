@@ -38,10 +38,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 ## Bugs
 
-- [ ] When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Runtime · Low] *(2026-11-19: lowered to Low by the user)*
-- [ ] Sequaker performs two attacks in its animation but deals damage once (same as the Garcia monster's double slice, above) [Runtime · Low]
 - [ ] Always restore the hidden HUD (with the spacebar) after combat or a transition [Runtime · Medium]
-- [ ] The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Runtime · Medium]
 - [ ] The HUD inventory panel should not hide when toggling between characters [Runtime · Medium]
 - [ ] Using an item should keep that item as the active selected item [Runtime · Medium]
 
@@ -55,6 +52,14 @@ Bugs in `gorky17.exe` itself (moved from `PROJECT.md`, 2026-11-17). The port kee
 - [ ] **4. A 1-pixel black frame around the 640×480 picture** (the game's own drawing, menu and some in-game screens): on the load/menu screen rows 0 and 479 and columns 0 and 639 are black; some screens have only a dark bottom row. The game writes it (an experiment with every untouched pixel magenta still gave black there). Seen as a thin dark line at the window's edge. Found 2026-11-16, frames in `Source/Runtime/RESULTS.md`. Kept as drawn [Runtime · Low]
 - [x] **5. Ammo can vanish when taken from a chest** (`chest_take_items` `f_004570c0`, Take All / Take Selected): for ammo (item kind 10) the code adds the count to the active hero's own stack of that id (`find_owner_item_stack` `f_0047d880`) if there is one, and flags the chest's item deleted either way, so a hero without such a stack loses it (Cole Sullivan's 5 darts, quick save slot 31; how his zero-count stack went is not determined). Fixed 2026-11-17 (`chest_take.rs`, `--original-chests` for the original). Not changed: the count dialog (`f_004b3630`) still needs a stack on both sides [Runtime · Medium]
 - [x] **6. An item held on the mouse vanishes when the inventory is closed** (`inventory_update` `f_0042dec0`): picking an item up sets its place to 0 (0x42e33a; held item at 0x5a5c18); Escape closes the screen (`inventory_close` `f_0042dd70`) without looking at the held item, which keeps its owner in place 0 and is gone at the next location change. Fixed 2026-11-17 (`inventory_close.rs`, `--original-inventory` for the original). Probably also how the Napalm Launcher, a Tranquilizer and Matches went (`PROJECT.md`, open questions) [Runtime · Medium]
+
+### Improvements to the original game
+
+Things the original game does on purpose or by oversight that the port could do better, for later (moved from Bugs by the user, 2026-11-22). Each change keeps a switch for the original (`--original-…`).
+
+- [ ] When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Runtime · Low] *(2026-11-19: lowered to Low by the user)*
+- [ ] Sequaker performs two attacks in its animation but deals damage once (same as the Garcia monster's double slice, above) [Runtime · Low]
+- [ ] The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Runtime · Low]
 
 ## Analysis
 
