@@ -50,7 +50,7 @@ The user does all commits. `.gitignore` excludes `Game/`, `Installer/`, `Saves/`
 **Commands:**
 ```bash
 Tools/LinkWorktree.sh                         # in a git worktree only: links the main checkout's game, analysis output, FFmpeg; copies Saves/
-Installer/ExtractGame.sh                      # GOG installer in Installer/ → Game/ + checksum list (needs innoextract)
+Installer/ExtractGame.sh                      # one GOG installer (any language) in Installer/ → Game/ + checksum list (needs innoextract)
 Tools/Analysis/Scripts/VerifyGame.sh          # proves Game/ is unchanged (526 files)
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
@@ -65,7 +65,7 @@ All checking scripts print `ok`/`DIFF` (or `skip`) per documented number (helper
 
 ## Known facts
 
-- **Game data:** English only; `Game/` has 526 files, 648 MB (incl. installer leftovers). `dat/` per location (`sprite.dat`, `other.dat`), `avi/` 15 `.asf` cutscenes, Miles Sound System DLLs, GOG's DirectDraw wrapper (`ddraw.dll`, `dxcfg.*`, not original).
+- **Game data:** one language per release (ours: English); `Game/` has 526 files, 648 MB (incl. installer leftovers). GOG's Polish release has the same 526 paths and the same `gorky17.exe`; the language is in `dat/common/lang.dat` (dialogues, strings), `voice.dat` (speech), `sprite.dat`, `avi/autro.asf`, `manual.pdf`. `dat/` per location (`sprite.dat`, `other.dat`), `avi/` 15 `.asf` cutscenes, Miles Sound System DLLs, GOG's DirectDraw wrapper (`ddraw.dll`, `dxcfg.*`, not original).
 - **`gorky17.exe`:** PE32, i386, MSVC C++ with the C runtime and libjpeg 6b linked statically; no packer. `.text` ≈1.0 MB at 0x401000 (file offset = address − 0x400000). C++ exceptions used (no RTTI). 149 imports: KERNEL32, USER32, GDI32, DDRAW (+ COM), Miles' 8 "quick" functions, DirectShow (videos), ADVAPI32 (registry). Source paths like `D:\Pro\Work\Gorky17\Core\Rdzen.cpp` help name modules (some Polish).
 - **Graphics:** DirectDraw + Direct3D 6 at 640×480, 16-bit. Its "Software Renderer" option is the game's own rasterizer (span routines copied into `.data` and patched), which the port uses today.
 - **This Mac:** Apple clang 21, Rust 1.99.1, Python 3.9.6, Homebrew with `innoextract` 1.9, `ghidra` 12.2, `openjdk@25` (keg-only). Check `brew info`/`brew deps` before proposing an install.
@@ -89,6 +89,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`, by date.
 
 **Product and licensing**
+- One language, no switching: `Installer/ExtractGame.sh` extracts one GOG release of any language (named when `Installer/` holds several), its language read from the installer (2026-11-22).
 - Static recompilation, not Wine or a new engine (2026-11-12). Prebuilt binaries that need the user's GOG files, checked by checksum (2026-11-13).
 - Open source, probably MIT, our code only; LGPL code only as unmodified, dynamically linked libraries (2026-11-14).
 - Last step: a Rust setup/launcher app (at release), which also takes over the game's start-up choices (2026-11-13).
@@ -156,7 +157,7 @@ Answered ones are in `HISTORY.md`.
 - [ ] Does the game rely on x87 behaviour we don't emulate (24-bit precision set by Direct3D, `_statusfp`/`_clearfp`, NaN sign)? Watch control word and status reads.
 - [ ] **Items stuck in place 0 with an owner** (Napalm Launcher, a Tranquilizer, Matches in the user's saves; not in any list, position 0,0,0, gone after a location change): what puts them there? The user used the launcher in a battle; lead: the script command `Item_SetPlace` (`Source/Runtime/RESULTS.md`, "Missing weapons"). The user's slot 31 was repaired with `--repair-items` (`save_repair.rs`).
 - [ ] **Reference for comparing behaviour:** Wine or a Windows PC, and when? Until then the golden run only catches *changes*.
-- [ ] **Which exe versions do the prebuilt binaries support?** Today one GOG English `gorky17.exe`.
+- [ ] **Which exe versions do the prebuilt binaries support?** Today one GOG `gorky17.exe`, the same in the English and Polish releases (2026-11-22).
 - [ ] **Prebuilt binaries vs. "the game's code in another form":** decide before release. Fallback: build on the user's Mac (needs clang and `Functions.json`, today from Ghidra).
 
 ---
