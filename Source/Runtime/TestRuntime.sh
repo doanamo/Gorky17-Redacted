@@ -2,7 +2,7 @@
 # Tests the runtime. Prints "ok"/"DIFF" lines like the other test scripts; exit code 1 if anything
 # differs.
 #
-# Usage (from anywhere): Source/Runtime/TestRuntime.sh [group ...] [--out Dir]
+# Usage (from anywhere): Source/Runtime/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
 #   no group: smoke   the quick check after any change (~15 s): builds, unit tests, start to WinMain,
 #                     the main menu, a save loaded into the first location; Game/ unchanged
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
@@ -20,12 +20,17 @@
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
 # Run only the groups that test what changed; `all` at the end of a larger change or when asked.
 # Default output folder: Build/Tests/Runtime (one subfolder per group).
+# Picture hashes are not committed: they change with the game's language and release, not only
+# with our code. Each run records them in <out>/values/<group>.txt; `--baseline Dir` compares
+# them with an earlier run's output folder (made with --out), e.g. a run in the same checkout
+# before the change. Every checkout (a worktree too) writes only to its own Build/. Without a baseline they are only
+# printed ("value"), not counted as checks. Baseline runs are temporary: never commit them.
 # Needs Tools/Analysis/Output (RebuildAnalysis.sh, RunReports.sh: Functions.json, Exceptions.json,
 # Logs/StartupPath.txt) and the game in Game/.
 #
 # Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
 # once per call). `battle`, `cursor`, `aim`, `items`, `direct3d` and `smoke` start from the battle save kept for repros
-# (Saves/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
+# (Build/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
 # `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
 # the game (about 8.5 ms per frame, mostly the Software Renderer): fewer frames is the only way
 # to make a test quicker.
@@ -36,9 +41,11 @@ cd "$root"
 out=Build/Tests/Runtime
 groups=()
 no_build=no
+baseline=
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) out="$2"; shift 2 ;;
+        --baseline) baseline="$2"; shift 2 ;;   # relative to the project root
         --no-build) no_build=yes; shift ;;   # internal: `all` has built already
         *) groups+=("$1"); shift ;;
     esac
@@ -52,10 +59,25 @@ mkdir -p "$out"
 source Tools/Analysis/Scripts/Expect.sh
 
 P=Build/gorky17
-KEPT_SAVE=Saves/Repro/Battle/SaveGame
+KEPT_SAVE=Build/Repro/Battle/SaveGame
 SAVE_FILES="1.sav 1.sav.dat 1.bmp"
 
 frames() { grep -oE '^  frame [0-9]+: flags 0x[0-9a-f]+, picture [0-9a-f]+' "$1"; }
+# same <label> <value>: a value that depends on the game's files (picture hashes), recorded in
+# <out>/values/<group>.txt and compared with the same label in the --baseline run, if any.
+same() {
+    mkdir -p "$out/values"
+    printf '%s\t%s\n' "$1" "$2" >> "$out/values/$group.txt"
+    local before=
+    if [ -n "$baseline" ] && [ -f "$baseline/values/$group.txt" ]; then
+        before=$(awk -F'\t' -v l="$1" '$1 == l { v = $2 } END { print v }' "$baseline/values/$group.txt")
+    fi
+    if [ -n "$before" ]; then
+        expect "$1 (as baseline)" "$2" "$before"
+    else
+        printf '  value %-45s %s\n' "$1" "$2"
+    fi
+}
 messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' "$1" | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -; }
 # run <log> <program options...>: runs the game on Game/gorky17.exe; sets $code.
 run() {
@@ -87,7 +109,7 @@ use_battle_save() {
 make_battle_save() {
     local d="$1"
     mkdir -p "$d"; rm -rf "$d/BattleSaves"
-    run "$d/battle_save.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 --saves "$d/BattleSaves"
+    run "$d/battle_save.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 2560 --saves "$d/BattleSaves"
 }
 
 group_smoke() {
@@ -103,7 +125,7 @@ group_smoke() {
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
     run "$d/menu.txt" --trace --deterministic --skip-intro-videos --quit-after-frames 30 --saves "$d/Saves"
-    expect "main menu: picture at frame 22"    "$(frames "$d/menu.txt" | grep -E '^  frame 22:' | awk '{print $NF}')" "adca9916ffa15ce8"
+    same "main menu: picture at frame 22" "$(frames "$d/menu.txt" | grep -E '^  frame 22:' | awk '{print $NF}')"
     # The battle save loaded from the menu, the walk south-west: autosave (frame 316) and the
     # battle location's JPEG loading picture (frame 344); nothing missing, no crash.
     use_battle_save "$d/BattleLoad"
@@ -188,7 +210,7 @@ group_start() {
     expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
     # A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
     set +e
-    "$P" --background --software --quit-after 60 Source/Runtime/BattleCursors.txt > "$d/panic.txt" 2>&1
+    "$P" --background --software --quit-after 60 --saves "$d/PanicSaves" Source/Runtime/BattleCursors.txt > "$d/panic.txt" 2>&1
     code=$?
     set -e
     expect "a panic ends the program"          "$code $(grep -c "^thread 'game' .* panicked at " "$d/panic.txt" | tr -d ' ')" "101 1"
@@ -258,13 +280,14 @@ print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0
     expect "message loop: activation dispatched" "$(messages $R | cut -d, -f4-5)" "0x1c 0x1,0x6 0x1"
     # Frames shown with Flip, in deterministic mode: first 21, all black (the same picture hash:
     # 640x480 pixels of 0): before, between and after the videos, which draw onto the screen.
-    expect "flipped frames: the first, black"  "$(frames $R | awk '{print $NF}' | uniq -c | head -1 | sed 's/^ *//')" "21 4f2d9f141eeda325"
+    expect "flipped frames: the first, all alike" "$(frames $R | awk '{print $NF}' | uniq -c | head -1 | awk '{print $1}')" 21
+    same "flipped frames: the first picture" "$(frames $R | head -1 | awk '{print $NF}')"
     # Then the main menu (draw_screen 0x405e10, screen 3: draw_main_menu 0x416330), drawn by the
     # game's own Software Renderer into the locked back buffer, from frame 22 on; the lens flare
-    # moves. Until the first input (frame 100) the pictures are fixed by their hashes at frames 22
-    # and 99.
+    # moves. Until the first input (frame 100) the pictures at frames 22 and 99
+    # are compared with the baseline.
     expect "main menu: frames, different pictures" "$(frames $R | sed -n '22,$p' | wc -l | tr -d ' '),$(frames $R | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,326"
-    expect "main menu: pictures at frames 22, 99" "$(frames $R | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)" "adca9916ffa15ce8,2f8ec0829a7ae818"
+    same "main menu: pictures at frames 22, 99" "$(frames $R | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)"
     # Direct3D calls the Software Renderer still makes (set_texture_wrap 0x40a400 and set_specular
     # 0x40a470, not guarded by the Software Renderer flag): per menu frame, TEXTUREADDRESSU/V (44, 45)
     # clamp (3) then wrap (1) and SPECULARENABLE (29) off, kept by ddraw.rs.
@@ -285,7 +308,7 @@ print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0
     # What the input does, fixed by the pictures (looked at: the flare on "options" at 150; the
     # options menu at 250; the main menu at 350; the options menu with the flare on "back" at 550;
     # the main menu at 700).
-    expect "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)" "82f19dee1daf9922,c950c7147f65e1c2,963636085d7aa805,826427ce010ce426,7adcf0c0b2c039df"
+    same "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)"
     expect "two deterministic runs with the window: same log" "$(cmp -s <(grep -v '^gorky17: sound saved: ' "$d/deterministic_run_1.txt") <(grep -v '^gorky17: sound saved: ' "$d/deterministic_run_2.txt") && echo same || echo differ)" same
 }
 
@@ -301,7 +324,7 @@ group_newgame() {
     expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
     expect "new game: cutscene played, 3 s"    "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //'),$(grep -oE '^  video ends after [0-9.]+ s of [0-9.]+ s' $R | sed 's/^  //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s, sound 114.0 s from 0.200 s,video ends after 3.0 s of 114.2 s'
     # The video player (amstream.rs on FFmpeg): the game draws each picture straight onto the
-    # screen (the primary surface); the pictures at screens 300, 600 and 900 are fixed by their hashes.
+    # screen (the primary surface); the pictures at screens 300, 600 and 900 are compared with the baseline.
     expect "video: DirectShow calls"           "$(grep -oE '^call AMSTREAM\.DLL![A-Za-z0-9:]+' $R | sort -u | sed 's/^call AMSTREAM.DLL!//' | paste -sd, -)" \
         "IAMMultiMediaStream::AddMediaStream,IAMMultiMediaStream::AddRef,IAMMultiMediaStream::GetDuration,IAMMultiMediaStream::GetMediaStream,IAMMultiMediaStream::GetTime,IAMMultiMediaStream::Initialize,IAMMultiMediaStream::OpenFile,IAMMultiMediaStream::Release,IAMMultiMediaStream::SetState,IDirectDrawMediaStream::CreateSample,IDirectDrawMediaStream::QueryInterface,IDirectDrawMediaStream::Release,IDirectDrawStreamSample::GetSurface,IDirectDrawStreamSample::Release,IDirectDrawStreamSample::Update"
     # The video's picture goes through a surface of its size (caps 0x840), locked with the old
@@ -312,7 +335,7 @@ group_newgame() {
     # first screen and the layer ends with it (the window draws it; the game's pictures unchanged).
     expect "video: layer on and off"           "$(grep -E '^  video layer (on|off) at screen' $R | sed 's/^  video layer //' | paste -sd, -)" "on at screen 1,off at screen 1000"
     expect "video: screen pictures, different" "$(grep -c '^  screen [0-9]*:' $R | tr -d ' '),$(grep -oE '^  screen [0-9]+: picture [0-9a-f]+' $R | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "1039,73"
-    expect "video: pictures at screens 300, 600, 900" "$(grep -E '^  screen (300|600|900):' $R | awk '{print $NF}' | paste -sd, -)" "6f7eddbd971d3881,64c12c0dbdb95aad,3a8ea6fdc7c88674"
+    same "video: pictures at screens 300, 600, 900" "$(grep -E '^  screen (300|600|900):' $R | awk '{print $NF}' | paste -sd, -)"
     # After the cutscene's 3 s the location loads (the loading thread's first turn); the `save`
     # group skips the cutscene with Escape and gets there at 3.5 s.
     expect "new game: location loads at"       "$(grep -m1 -oE '^  thread 0 -> thread 1 at [0-9]+ ms' $R | grep -oE '[0-9]+ ms')" "6516 ms"
@@ -324,7 +347,7 @@ group_newgame() {
     # Sound (miles.rs): what the location loads and plays by frame 1000 (music, ambient loops,
     # effects, the dialogue's speech), and the recording's length.
     expect "new game: sounds loaded by kind"   "$(grep -oE '^  sound 0x[0-9a-f]+: (MP3|WAV)' $R | awk '{print $NF}' | sort | uniq -c | awk '{print $2" "$1}' | paste -sd, -),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "MP3 6,WAV 7,33.7 s)"
-    expect "new game: pictures at 212, 1000"   "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)" "f6edd44d6a93675b,bd50e1dee1dde164"
+    same "new game: pictures at 212, 1000" "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)"
 }
 
 group_save() {
@@ -355,7 +378,7 @@ group_battle() {
     expect "battle: autosave, location, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' $R | paste -sd, -),$(grep -c '^  CreateFileA("C:\\GORKY17\\dat\\01__port_bulldozer\\sprite.dat") -> opened' $R | tr -d ' ')" "316:,344:,1"
     expect "battle: generated converters (save picture, JPEG)" "$(grep '^call generated code ' $R | sed -E 's/^call generated code 0x[0-9a-f]+ \(//; s/; hand-written C.*//' | sort | uniq -c | sed 's/^ *//' | paste -sd'|' -)" \
         "1 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff0000 >> 16 >> 3) & 0x1f|2 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff0000 >> 16 << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff >> 3) & 0x1f"
-    expect "battle: pictures at 1000, 1400"    "$(frames $R | grep -E '^  frame (1000|1400):' | awk '{print $NF}' | paste -sd, -)" "7394e7e6a1808289,cf25a20cc2718501"
+    same "battle: pictures at 1000, 1400" "$(frames $R | grep -E '^  frame (1000|1400):' | awk '{print $NF}' | paste -sd, -)"
 }
 
 group_cursor() {
@@ -418,8 +441,8 @@ group_items() {
     local R="$d/items.txt"
     expect "items: ends at frame 1250"         "$code" 4
     expect "items: 9 entries in 3 columns"     "$(grep -E '^gorky17: item list: ' $R | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
-    expect "items: picture with the list open" "$(frames $R | grep -E '^  frame 1100:' | awk '{print $NF}')" "8fbdcc18c354057c"
-    expect "items: picture after the pick"     "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "d65abcf094fe43e8"
+    same "items: picture with the list open" "$(frames $R | grep -E '^  frame 1100:' | awk '{print $NF}')"
+    same "items: picture after the pick" "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')"
 }
 
 group_direct3d() {
@@ -436,54 +459,25 @@ group_direct3d() {
     expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' $R | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
     expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' $R | tr -d ' ')" 0
     expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
-    # 2026-11-17: pixels the twin already shows are no longer painted again (direct3d.rs,
-    # Target::painted); with MetalFX that leaves an older upscale there, a few thousand pixels
-    # slightly different (ComparePaint.sh). With --paint-all the old hashes c976b0e8c8df8885 and
-    # 42ba02c857206dcf come back; with the sharp filter both ways are identical. Also 2026-11-17:
-    # the interface over the 3D scene is painted with the sharp filter (direct3d.rs paint_filter).
-    # 2026-11-18: geometry ending inside the edge pixels snapped to the border (direct3d.rs,
-    # snap_to_picture_edge): 3 pixels at x 8, y 187-189 differ by at most 12 (rounding).
-    # 2026-11-18: shadows at 1024 x 1024 by default (shadow_resolution.rs): with
-    # --shadow-texture 256 the old hashes ef91331343ffefee and 8df4cb10a98d2325 (3.2x) come back.
-    # 2026-11-19: the textures upscaled 4x by MetalFX with mipmaps (texture_upscale.rs); with
-    # --texture-scale 1 the old hash 6cbc5160274ab4cc comes back (checked below), at 3.2x
-    # 1b01dcef93f90e34.
-    # 2026-11-19: the shadows' soft edge (shadow_penumbra.rs): with --shadow-penumbra 0 the old
-    # hash 845e9ea45ce79bd1 comes back (checked by hand); before it the other three were
-    # 6cbc5160274ab4cc (--texture-scale 1), 840c839c233259fc (Enemy Turn), 106bfc9c12742990 (3.2x).
-    # 2026-11-19: shadows at 512 by default again (shadow_resolution.rs): with --shadow-texture 1024
-    # the hash before it, 19952bacde63284f, comes back (checked by hand); the other three were
-    # e305b5f09120fb4c, ef584fcfb966e20c, 597ea80c395ddcff.
-    # 2026-11-19: the soft edge grows with the square of the distance, scaled by each shadow's
-    # length (shadow_penumbra.rs, radius_at): before it 7cc05b1eeddf357a, ae590e32f9b867f6,
-    # 6949b0ccdd94a3e5, e5da6baea81d9185.
-    # 2026-11-21: the characters smoothed by default (smooth_models.rs): with
-    # TEST_OPTIONS=--no-smooth-models the old hashes 35944f678a0d4c9e, 6954f27f8e2527fa,
-    # 03c916d7834774e1, 3e3652bfbe83b324 come back (checked).
-    # 2026-11-21: bands that keep the volume and sharp edges from 90° (--smooth-fill 1,
-    # --smooth-crease 90, the user's pick): with TEST_OPTIONS="--smooth-fill 0 --smooth-crease 60"
-    # the hashes before, ee5d18d0819326c8, 32fb7b1b6189f5b6, 727f417739952cfd, 955adf0c0d0a1bb5,
-    # come back (checked).
-    # 2026-11-21: weapons in the characters' hands no longer smoothed (smooth_models.rs BODY_DRAW):
-    # only the 3.2x frame changed (829a2fef1b89a9d4 before); the other three frames are the same.
-    expect "direct3d: picture at 1200"        "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "ad86a39d012df07d"
+    # The old hashes and what changed them are in this file's git history (before 2026-11-22).
+    same "direct3d: picture at 1200" "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')"
     expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' $R | tr -d ' ')" 0
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
-    expect "direct3d: --texture-scale 1 as before" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "fa4ffaabaccdc0f2"
+    same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
     # 2026-11-19: the "Enemy Turn" text's font is an ARGB 4444 texture; MetalFX gives opaque alpha,
     # so upscaled it showed in black boxes: its alpha comes from the game's texture
     # (texture_upscale.rs). Its frame 1200 (BattleTurnText.txt).
     use_battle_save "$d/BattleLoadTurn"
     run "$d/direct3d_turn.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Runtime/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurn"
-    expect "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" "f71a9134193e9233"
+    same "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"
     run "$d/direct3d_32.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 3.2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad32"
     R="$d/direct3d_32.txt"
     expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' $R | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' $R | tr -d ' ')" "4 2048x1536 0"
-    expect "direct3d 3.2x: picture at 1200"   "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')" "b4e626d6e426eaf4"
+    same "direct3d 3.2x: picture at 1200" "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')"
 }
 
 group_native() {
@@ -542,13 +536,13 @@ if [ "${groups[*]}" = all ]; then
     self="$root/Source/Runtime/TestRuntime.sh"
     pids=()
     for g in smoke build start golden newgame save native; do
-        "$self" "$g" --no-build --out "$out" > "$out/$g.log" 2>&1 & pids+=($!)
+        "$self" "$g" --no-build --out "$out" ${baseline:+--baseline "$baseline"} > "$out/$g.log" 2>&1 & pids+=($!)
         [ $g = save ] && save_pid=$!
     done
     wait $save_pid || true
     export BATTLE_SAVE="$root/$out/save/BattleSaves/SaveGame"
     for g in battle cursor aim items direct3d; do
-        "$self" "$g" --no-build --out "$out" > "$out/$g.log" 2>&1 & pids+=($!)
+        "$self" "$g" --no-build --out "$out" ${baseline:+--baseline "$baseline"} > "$out/$g.log" 2>&1 & pids+=($!)
     done
     for p in "${pids[@]}"; do wait $p || true; done
     for g in smoke $ALL_GROUPS; do
@@ -566,6 +560,7 @@ fi
 case " ${groups[*]} " in *" build "*|*" native "*) [ ${#groups[@]} -gt 1 ] && build_program ;; *) build_program ;; esac
 for g in "${groups[@]}"; do
     echo "== $g"
+    group=$g; rm -f "$out/values/$g.txt"
     "group_$g"
 done
 [ $no_build = yes ] || game_unchanged

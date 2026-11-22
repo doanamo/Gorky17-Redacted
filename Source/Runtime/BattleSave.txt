@@ -2,11 +2,15 @@
 # a new game (as NewGame.txt), its opening dialogue clicked through, then a save in slot 1 named
 # "battle", made where the player first gets control, before walking to the first battle.
 # Frames are deterministic-run frames (--deterministic --skip-intro-videos).
+# The dialogue's length depends on the language (English 21 clicks, Polish 24), so the clicks go on
+# well past its end, on an empty party slot of the panel (490 445): there a click shows the next
+# line while the dialogue runs and does nothing once the player has control (a click on the
+# scene would walk the party). The in-game menu has its "save" item only once the player has control.
 100 move 320 207    # onto "new game"
 200 click left      # starts a new game: the cutscene, then the first location and its dialogue
 200 video key escape  # skips the cutscene (introkon.asf, 114 s)
-300 move 400 300
-400 click left      # each click shows the next dialogue line
+300 move 490 445    # onto the empty party slot right of the three portraits
+400 click left      # each click shows the next dialogue line (Polish: the last at 1720)
 460 click left
 520 click left
 580 click left
@@ -26,15 +30,26 @@
 1420 click left
 1480 click left
 1540 click left
-1600 key escape     # control by now: the in-game menu
-1650 move 320 348   # onto "save"
+1600 click left
 1660 click left
-1720 move 320 299   # onto slot 1 (the quick slot is first, y 254) ("empty 1"): a click starts typing its name
-1730 click left
-1760 key b
-1770 key a
-1780 key t
-1790 key t
-1800 key l
-1810 key e
-1840 key enter      # saves SaveGame\1.sav (with 1.sav.dat, 1.bmp) and returns to the game
+1720 click left
+1780 click left
+1840 click left
+1900 click left
+1960 click left
+2020 click left
+2080 click left
+2140 click left
+2200 click left
+2260 key escape     # control by now: the in-game menu
+2310 move 320 348   # onto "save"
+2320 click left
+2380 move 320 299   # onto slot 1 (the quick slot is first, y 254) ("empty 1"): a click starts typing its name
+2390 click left
+2420 key b
+2430 key a
+2440 key t
+2450 key t
+2460 key l
+2470 key e
+2500 key enter      # saves SaveGame\1.sav (with 1.sav.dat, 1.bmp) and returns to the game

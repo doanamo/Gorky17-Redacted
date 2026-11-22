@@ -11,14 +11,14 @@
 # --deterministic the game runs in real time in its window, where you can play on.
 # INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
 # Needs the built program (BuildGame.sh: Build/gorky17) and the game in Game/.
-# The save is kept in Saves/Repro/Battle (git-ignored, like everything the game writes); every
+# The save is kept in Build/Repro/Battle (each checkout makes its own; never in Saves/, the player's); every
 # run starts from a fresh copy in Build/Repro/Saves, so the kept save never changes.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 P=Build/gorky17
-KEPT=Saves/Repro/Battle/SaveGame
+KEPT=Build/Repro/Battle/SaveGame
 FILES="1.sav 1.sav.dat 1.bmp"
 test -x "$P" || { echo "ReproBattle: $P missing: run Source/BuildGame.sh first" >&2; exit 1; }
 
@@ -32,7 +32,7 @@ if [ $new_save = yes ] || [ $missing = yes ]; then
     rm -rf Build/Repro/MakeSave
     mkdir -p Build/Repro
     set +e
-    "$P" --background --software --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 1900 \
+    "$P" --background --software --deterministic --skip-intro-videos --input Source/Runtime/BattleSave.txt --quit-after-frames 2560 \
         --saves Build/Repro/MakeSave Game/gorky17.exe > Build/Repro/MakeSave.txt 2>&1
     code=$?
     set -e

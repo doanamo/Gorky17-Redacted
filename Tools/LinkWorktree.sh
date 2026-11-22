@@ -3,13 +3,14 @@
 # only the tracked files: no game files, no analysis output, no saves, no FFmpeg. This links the
 # main checkout's untracked inputs into the worktree (all git-ignored here too):
 #   Game/*, Soundtrack/*          links to each file (read-only input: the runtime only reads them)
-#   Tools/Analysis/Output         a link (the build reads Functions.json and Exceptions.json;
-#                                 note: analysis scripts run here would write into the main one)
-#   Build/FFmpeg, Build/Downloads links (FFmpeg is built once; Source/BuildGame.sh sees its stamp)
-#   Saves/                        a COPY, so the worktree's game runs never touch the user's saves
-# The worktree's own Build/ (generated C, objects, gorky17) is still made by Source/BuildGame.sh.
-# Usage (from anywhere inside the worktree): Tools/LinkWorktree.sh      (again: refreshes Saves/ only
-# when it is missing; delete it first to copy the main saves again)
+#   Tools/Analysis/Output         a link (the build reads Functions.json and Exceptions.json; too big
+#                                 to copy; note: analysis scripts run here would write into the main one)
+#   Saves                         a link: the user's own saves, shared, so a playthrough can go on
+#                                 with a worktree's build (automated runs only read it: --saves elsewhere)
+# Everything else is the worktree's own: Source/BuildGame.sh builds its Build/ from nothing (FFmpeg
+# included: downloaded and built once per worktree), and its tests write only there.
+# Usage (from anywhere inside the worktree): Tools/LinkWorktree.sh   (safe to run again; it also undoes
+# the older layout: links under Build/ are removed, an old copy of Saves/ is left for you to delete)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -42,9 +43,10 @@ link_one() {  # links $main/$1 to $1 if it exists there and not here
 link_entries Game
 link_entries Soundtrack
 link_one Tools/Analysis/Output
-link_one Build/FFmpeg
-link_one Build/Downloads
-if [ ! -e Saves ] && [ -d "$main/Saves" ]; then
-    cp -R "$main/Saves" Saves
-    echo "Saves: copied ($(du -sh Saves | cut -f1))"
+link_one Saves
+for old in Build/FFmpeg Build/Downloads; do  # linked by older versions of this script
+    if [ -L "$old" ]; then rm "$old"; echo "$old: link removed (built here now)"; fi
+done
+if [ -d Saves ] && [ ! -L Saves ]; then
+    echo "Saves: an old copy, not the user's saves; delete it (rm -rf Saves) and run this again to link them"
 fi

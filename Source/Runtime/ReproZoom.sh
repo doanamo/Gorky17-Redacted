@@ -11,7 +11,7 @@ cd "$root"
 name="$1"; shift
 rm -rf "Build/Repro/ZoomSaves-$name" "Build/Repro/Zoom-$name"
 mkdir -p "Build/Repro/ZoomSaves-$name" "Build/Repro/Zoom-$name"
-cp -R Saves/Repro/Battle/SaveGame "Build/Repro/ZoomSaves-$name/"
+cp -R Build/Repro/Battle/SaveGame "Build/Repro/ZoomSaves-$name/"
 set +e
 Build/gorky17 --background --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --log-camera \
     --input Source/Runtime/Battle.txt --quit-after-frames 1200 --save-screens "Build/Repro/Zoom-$name" --screens-every 1200 \
