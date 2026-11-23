@@ -1,0 +1,355 @@
+//! loop_subdivision.rs: the characters' models smoothed by Loop subdivision with sharp edges
+//! (the default since 2026-11-23; `--smooth-method pn` for the PN triangles; a child of smooth_models.rs, which picks the parts and hands over each
+//! part's draw; `RUNTIME.md`, "Smooth models: Loop subdivision").
+//!
+//! **Why** (the user, 2026-11-23): PN triangles pass through the model's corners and push the
+//! surface out along their normals, so large plates meeting at 90–150° (the sphinx's head and hind
+//! paws) swell, while lower sharp angles leave boxes (boots) as bricks. Loop subdivision (Loop,
+//! 1987) replaces every point by a weighted average of its neighbours: the surface stays inside
+//! the original mesh (each new point lies in the convex hull of old ones), so nothing swells;
+//! corners are pulled in instead.
+//!
+//! **How:** each step cuts every triangle into four: a new point on each edge (3/8 of each end,
+//! 1/8 of the two corners across; on a sharp edge the middle), and every old point moved to
+//! (1 − nβ) itself + β each of its n neighbours (β = 3/16 for three, else 3/(8n)). Sharp edges
+//! (`--smooth-crease`, a part's border, edges of more than two faces) follow Hoppe et al. (1994): a
+//! point on two sharp edges moves along them only (3/4 itself, 1/8 each end), a point on three or
+//! more stays put, a point on one is moved as a smooth one. Sharp edges stay sharp in their
+//! halves. Every new point is a fixed weighted sum of the part's original positions: worked out
+//! once per part (`LoopLayout`, at its first drawing, its sharp edges from that pose), each frame
+//! only sums them. Each new triangle stays inside its original face: its corners keep their
+//! weights there, for the game's colours and texture coordinates (and `Shade`).
+//!
+//! **Size kept** (`--smooth-keep`, default 3 rounds): the original points are moved out by how far
+//! their images fell short, again and again, so the surface comes to pass through them: without
+//! it bodies thin and gaps open between overlapping shells; one round left Sullivan's shirt collar
+//! broken. **Culled faces:** the game draws only the faces turned to the camera; the curved
+//! surface turns some of their neighbours toward it along the outline (holes at Trantigne's
+//! helmet and chest, Sullivan's armpits), so the culled faces sharing a position with a drawn one
+//! are drawn too, their texture coordinates read from the model (vertex +0x10, +0x14), their
+//! colours from `Shade`.
+
+use super::*;
+
+/// A point of the subdivided mesh as a weighted sum of the part's original positions (slots).
+type Stencil = Vec<(u32, f32)>;
+
+/// A part's subdivision, worked out once.
+pub struct LoopLayout {
+    /// Which part: its face count and a hash of its faces' position indices.
+    pub faces: usize,
+    pub ids: u64,
+    pub steps: u32,
+    /// Per slot (an original position): a face and corner holding it.
+    slots: Vec<(u32, u8)>,
+    /// The final points' stencils, flat: point i is `slot[start[i]..start[i + 1]]` with `weight`.
+    start: Vec<u32>,
+    slot: Vec<u32>,
+    weight: Vec<f32>,
+    /// Per original face: its triangles, each corner a point and its weights in the face.
+    tris: Vec<Vec<[(u32, [f32; 3]); 3]>>,
+    shade: ShadeLayout,
+}
+
+/// Adds `w` times stencil `s` to `out`.
+fn add_scaled(out: &mut Stencil, s: &Stencil, w: f32) {
+    for &(slot, x) in s {
+        match out.iter_mut().find(|e| e.0 == slot) {
+            Some(e) => e.1 += w * x,
+            None => out.push((slot, w * x)),
+        }
+    }
+}
+
+fn combine(rule: &[(u32, f32)], stencils: &[Stencil]) -> Stencil {
+    let mut out = Stencil::new();
+    for &(v, w) in rule {
+        add_scaled(&mut out, &stencils[v as usize], w);
+    }
+    out
+}
+
+fn pair(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
+/// The subdivision of `faces` (`steps` times; sharp from `crease_cos`).
+pub fn build(faces: &[Face], crease_cos: f32, steps: u32) -> LoopLayout {
+    let mut slot_of: QuickMap<u32, u32> = QuickMap::default();
+    let mut slots: Vec<(u32, u8)> = Vec::new();
+    for (f, face) in faces.iter().enumerate() {
+        for k in 0..3 {
+            slot_of.entry(face.position[k]).or_insert_with(|| {
+                slots.push((f as u32, k as u8));
+                slots.len() as u32 - 1
+            });
+        }
+    }
+    let mut stencils: Vec<Stencil> = (0..slots.len() as u32).map(|i| vec![(i, 1.0)]).collect();
+    let unit = |k: usize| -> [f32; 3] { std::array::from_fn(|i| (i == k) as u32 as f32) };
+    let mut tris: Vec<(usize, [u32; 3], [[f32; 3]; 3])> = faces.iter().enumerate().map(|(f, face)| (f, face.position.map(|p| slot_of[&p]), [unit(0), unit(1), unit(2)])).collect();
+    // Sharp edges of the original mesh (by slots): borders, edges of more than two faces, bends
+    // beyond the angle.
+    let normals: Vec<Option<[f32; 3]>> = faces.iter().map(face_normal).collect();
+    let mut edge_faces: QuickMap<(u32, u32), Vec<usize>> = QuickMap::default();
+    for (f, t) in tris.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (t.1[k], t.1[(k + 1) % 3]);
+            if a != b {
+                edge_faces.entry(pair(a, b)).or_default().push(f);
+            }
+        }
+    }
+    let mut crease: QuickMap<(u32, u32), ()> = QuickMap::default();
+    for (&e, list) in &edge_faces {
+        let sharp = match list.as_slice() {
+            &[f, g] => matches!((normals[f], normals[g]), (Some(u), Some(v)) if dot(u, v) < crease_cos),
+            _ => true,
+        };
+        if sharp {
+            crease.insert(e, ());
+        }
+    }
+    let sharp_faces: Vec<[bool; 3]> = tris.iter().map(|t| std::array::from_fn(|k| crease.contains_key(&pair(t.1[k], t.1[(k + 1) % 3])))).collect();
+    let shade = shade_layout(faces, &|(a, b)| crease.contains_key(&pair(slot_of[&a], slot_of[&b])), sharp_faces, 0.0);
+    for _ in 0..steps {
+        // The current mesh's edges (in a fixed order) and each point's neighbours.
+        let mut emap: QuickMap<(u32, u32), Vec<u32>> = QuickMap::default();
+        for t in &tris {
+            for k in 0..3 {
+                let (a, b, c) = (t.1[k], t.1[(k + 1) % 3], t.1[(k + 2) % 3]);
+                if a != b {
+                    emap.entry(pair(a, b)).or_default().push(c);
+                }
+            }
+        }
+        let mut edges: Vec<((u32, u32), Vec<u32>)> = emap.into_iter().collect();
+        edges.sort_unstable_by_key(|e| e.0);
+        let n = stencils.len();
+        let mut near: Vec<Vec<u32>> = vec![Vec::new(); n];
+        let mut near_sharp: Vec<Vec<u32>> = vec![Vec::new(); n];
+        for (e, _) in &edges {
+            near[e.0 as usize].push(e.1);
+            near[e.1 as usize].push(e.0);
+            if crease.contains_key(e) {
+                near_sharp[e.0 as usize].push(e.1);
+                near_sharp[e.1 as usize].push(e.0);
+            }
+        }
+        let mut next: Vec<Stencil> = Vec::with_capacity(n + edges.len());
+        for v in 0..n {
+            let rule: Vec<(u32, f32)> = match near_sharp[v].len() {
+                0 | 1 if near[v].len() >= 3 => {
+                    let m = near[v].len();
+                    let beta = if m == 3 { 3.0 / 16.0 } else { 3.0 / (8.0 * m as f32) };
+                    std::iter::once((v as u32, 1.0 - m as f32 * beta)).chain(near[v].iter().map(|&u| (u, beta))).collect()
+                }
+                2 => vec![(v as u32, 0.75), (near_sharp[v][0], 0.125), (near_sharp[v][1], 0.125)],
+                _ => vec![(v as u32, 1.0)],
+            };
+            next.push(combine(&rule, &stencils));
+        }
+        let mut mid: QuickMap<(u32, u32), u32> = QuickMap::default();
+        let mut next_crease: QuickMap<(u32, u32), ()> = QuickMap::default();
+        for (e, across) in &edges {
+            let sharp = crease.contains_key(e) || across.len() != 2;
+            let rule: Vec<(u32, f32)> = if sharp { vec![(e.0, 0.5), (e.1, 0.5)] } else { vec![(e.0, 0.375), (e.1, 0.375), (across[0], 0.125), (across[1], 0.125)] };
+            let m = next.len() as u32;
+            next.push(combine(&rule, &stencils));
+            mid.insert(*e, m);
+            if sharp {
+                next_crease.insert(pair(e.0, m), ());
+                next_crease.insert(pair(m, e.1), ());
+            }
+        }
+        let mut cut = Vec::with_capacity(4 * tris.len());
+        for &(f, v, w) in &tris {
+            let m = |k: usize| -> u32 { mid[&pair(v[k], v[(k + 1) % 3])] };
+            let half = |k: usize| -> [f32; 3] { mix3(w[k], w[(k + 1) % 3], 0.5) };
+            let (m0, m1, m2) = (m(0), m(1), m(2));
+            let (h0, h1, h2) = (half(0), half(1), half(2));
+            cut.push((f, [v[0], m0, m2], [w[0], h0, h2]));
+            cut.push((f, [m0, v[1], m1], [h0, w[1], h1]));
+            cut.push((f, [m2, m1, v[2]], [h2, h1, w[2]]));
+            cut.push((f, [m0, m1, m2], [h0, h1, h2]));
+        }
+        stencils = next;
+        tris = cut;
+        crease = next_crease;
+    }
+    let mut start = Vec::with_capacity(stencils.len() + 1);
+    let (mut slot, mut weight) = (Vec::new(), Vec::new());
+    for s in &stencils {
+        start.push(slot.len() as u32);
+        for &(i, w) in s {
+            slot.push(i);
+            weight.push(w);
+        }
+    }
+    start.push(slot.len() as u32);
+    let mut per_face: Vec<Vec<[(u32, [f32; 3]); 3]>> = vec![Vec::new(); faces.len()];
+    for (f, v, w) in tris {
+        per_face[f].push([(v[0], w[0]), (v[1], w[1]), (v[2], w[2])]);
+    }
+    LoopLayout { faces: faces.len(), ids: ids_hash(faces), steps, slots, start, slot, weight, tris: per_face, shade }
+}
+
+/// The part's drawn triangles subdivided (`drawn[t]` is visible face t's corners), or None to
+/// draw as given.
+/// `keep`: how much of the shrinking is made up (`--smooth-keep`; 0: plain Loop).
+pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32) -> Option<(Vec<Vertex>, Vec<u16>)> {
+    let visible: Vec<usize> = (0..faces.len()).filter(|&i| faces[i].visible).collect();
+    if visible.len() != drawn.len() {
+        return None;
+    }
+    let projection = fit_draw(faces, &visible, drawn, vertices, transform, perspective)?;
+    let mut place: Vec<[f32; 3]> = layout.slots.iter().map(|&(f, k)| faces[f as usize].at[k as usize]).collect();
+    let sum = |p: usize, place: &[[f32; 3]]| -> [f32; 3] {
+        let (a, b) = (layout.start[p] as usize, layout.start[p + 1] as usize);
+        (a..b).fold([0.0f32; 3], |s, i| add(s, scale(place[layout.slot[i] as usize], layout.weight[i])))
+    };
+    if keep > 0.0 {
+        // Each original point's image (the final point it became: the even points keep their
+        // numbers) falls short of it; the control points are moved out by that, again and again
+        // (`keep` rounds; a fraction for the last), so the surface comes to pass through the
+        // original points: no gaps open between overlapping shells (an arm and the body, a
+        // helmet and the head; the user, 2026-11-23).
+        let original = place.clone();
+        let mut left = keep;
+        while left > 0.0 {
+            let k = left.min(1.0);
+            let short: Vec<[f32; 3]> = (0..place.len()).map(|i| sub(original[i], sum(i, &place))).collect();
+            for (p, d) in place.iter_mut().zip(&short) {
+                *p = add(*p, scale(*d, k));
+            }
+            left -= 1.0;
+        }
+    }
+    let mut screen: Vec<Option<Vertex>> = vec![None; layout.start.len() - 1];
+    let shade = shading.then(|| Shade::new(&layout.shade, drawn, &visible, vertices));
+    let count: usize = visible.iter().map(|&f| layout.tris[f].len()).sum();
+    let mut out_v: Vec<Vertex> = Vec::with_capacity(2 * count);
+    let mut out_i: Vec<u16> = Vec::with_capacity(3 * count);
+    let mut here: Vec<(u32, u16)> = Vec::new();
+    for (t, &f) in drawn.iter().zip(&visible) {
+        let corners = t.map(|i| vertices[i as usize]);
+        here.clear();
+        for tri in &layout.tris[f] {
+            for &(p, w) in tri {
+                if let Some(&(_, at)) = here.iter().find(|x| x.0 == p) {
+                    out_i.push(at);
+                    continue;
+                }
+                let base = match screen[p as usize] {
+                    Some(v) => v,
+                    None => {
+                        let v = projection.apply(transform.apply(sum(p as usize, &place)))?;
+                        screen[p as usize] = Some(v);
+                        v
+                    }
+                };
+                let mut v = base;
+                if let Some(shade) = &shade {
+                    (v.diffuse, v.specular) = shade.colour(f, w);
+                } else {
+                    v.diffuse = blend_colour(corners.map(|c| c.diffuse), w);
+                    v.specular = blend_colour(corners.map(|c| c.specular), w);
+                }
+                v.u = (0..3).map(|k| corners[k].u * w[k]).sum();
+                v.v = (0..3).map(|k| corners[k].v * w[k]).sum();
+                if out_v.len() >= u16::MAX as usize {
+                    return None;
+                }
+                let at = out_v.len() as u16;
+                out_v.push(v);
+                here.push((p, at));
+                out_i.push(at);
+            }
+        }
+    }
+    // The faces the game culled next to a drawn one (sharing a position): the curved surface
+    // can turn them toward the camera along the outline, where they would leave holes (the user,
+    // 2026-11-23: holes at Trantigne's helmet and chest, Sullivan's armpits). Their texture
+    // coordinates come from the model, their colours from the shading's averages (the game lights
+    // only the faces it draws). Faces turned fully away are left out.
+    let shade = shade.unwrap_or_else(|| Shade::new(&layout.shade, drawn, &visible, vertices));
+    let mut near_drawn = vec![false; layout.shade.positions];
+    for &f in &visible {
+        for k in 0..3 {
+            near_drawn[layout.shade.pos[f][k] as usize] = true;
+        }
+    }
+    // Only the pieces the curving turned toward the camera (wound as the drawn triangles are on
+    // screen): the rest would show the back of thin open plates (the sphinx's head looked larger).
+    let area = |a: &Vertex, b: &Vertex, c: &Vertex| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let facing = drawn.first().map_or(1.0, |t| area(&vertices[t[0] as usize], &vertices[t[1] as usize], &vertices[t[2] as usize]).signum());
+    for f in (0..faces.len()).filter(|&f| !faces[f].visible && (0..3).any(|k| near_drawn[layout.shade.pos[f][k] as usize])) {
+        let uv = faces[f].uv;
+        here.clear();
+        for tri in &layout.tris[f] {
+            let mut at = [Vertex { x: 0.0, y: 0.0, z: 0.0, rhw: 0.0, diffuse: 0, specular: 0, u: 0.0, v: 0.0 }; 3];
+            for (k, &(p, _)) in tri.iter().enumerate() {
+                at[k] = match screen[p as usize] {
+                    Some(v) => v,
+                    None => {
+                        let v = projection.apply(transform.apply(sum(p as usize, &place)))?;
+                        screen[p as usize] = Some(v);
+                        v
+                    }
+                };
+            }
+            if area(&at[0], &at[1], &at[2]) * facing <= 0.0 {
+                continue;
+            }
+            for (k, &(p, w)) in tri.iter().enumerate() {
+                if let Some(&(_, at)) = here.iter().find(|x| x.0 == p) {
+                    out_i.push(at);
+                    continue;
+                }
+                let mut v = at[k];
+                (v.diffuse, v.specular) = shade.colour(f, w);
+                v.u = (0..3).map(|k| uv[k][0] * w[k]).sum();
+                v.v = (0..3).map(|k| uv[k][1] * w[k]).sum();
+                if out_v.len() >= u16::MAX as usize {
+                    return None;
+                }
+                let index = out_v.len() as u16;
+                out_v.push(v);
+                here.push((p, index));
+                out_i.push(index);
+            }
+        }
+    }
+    Some((out_v, out_i))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::cube_draw;
+    use super::*;
+
+    #[test]
+    fn a_subdivided_cube_has_no_cracks_and_stays_inside() {
+        let (faces, vertices, drawn) = cube_draw();
+        for (crease, steps) in [(60.0f32, 1), (60.0, 2), (150.0, 1), (150.0, 2), (150.0, 3)] {
+            let layout = build(&faces, crease.to_radians().cos(), steps);
+            let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0).expect("subdivided");
+            assert_eq!(i.len() / 3, faces.len() * 4usize.pow(steps));
+            // Every edge, by its ends' exact bits, is shared by exactly two triangles.
+            let bits = |x: &Vertex| [x.x.to_bits(), x.y.to_bits(), x.z.to_bits()];
+            let mut edges: std::collections::HashMap<([u32; 3], [u32; 3]), u32> = std::collections::HashMap::new();
+            for t in i.chunks_exact(3) {
+                for k in 0..3 {
+                    let (a, b) = (bits(&v[t[k] as usize]), bits(&v[t[(k + 1) % 3] as usize]));
+                    *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            assert!(edges.values().all(|&n| n == 2), "crease {crease}, steps {steps}: cracks");
+            // Inside the cube (screen = 100 · model + 300): nothing swells.
+            assert!(v.iter().all(|x| (199.99..=400.01).contains(&x.x) && (199.99..=400.01).contains(&x.y)), "crease {crease}, steps {steps}: outside");
+            // Curved (150°): the corners pulled in; sharp (60°): the cube kept.
+            let corner = v.iter().any(|x| (x.x - 400.0).abs() < 0.01 && (x.y - 400.0).abs() < 0.01 && (x.z - 3.0).abs() < 0.0001);
+            assert_eq!(corner, crease < 90.0, "crease {crease}, steps {steps}");
+        }
+    }
+}

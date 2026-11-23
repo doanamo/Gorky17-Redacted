@@ -60,7 +60,7 @@
 //!                      --original-models). By default they are drawn as curved surfaces (PN
 //!                      triangles), sharp edges rounded off; --smooth-level N (pieces per edge, default 3),
 //!                      --smooth-crease DEGREES (sharper edges are rounded only near the edge,
-//!                      default 90), --smooth-round F (that rounding's width as a share of the
+//!                      default 150), --smooth-round F (that rounding's width as a share of the
 //!                      faces, default 0.33; 0 keeps them sharp), --smooth-corner F (corners
 //!                      pushed in F times the edges' rule, default 2), --smooth-objects (every
 //!                      object, not only the characters), --smooth-band-step DEGREES (a
@@ -69,6 +69,12 @@
 //!                      steps about this long on screen, at most the level; default 3; 0: always
 //!                      the level's count), --smooth-fill F (how close a band passes to its
 //!                      edge: 0 cuts in and thins the shape, 1 through the edge; default 1),
+//!                      --no-smooth-shading (the game's own vertex colours on each face, not
+//!                      averaged over smooth faces and blended across rounded edges),
+//!                      --smooth-method loop|pn (default loop: Loop subdivision, nothing
+//!                      swells; pn: PN triangles with the rounded bands above),
+//!                      --smooth-steps N (Loop's steps, 1-3, default 1), --smooth-keep F
+//!                      (rounds of making up Loop's shrinking, default 3),
 //!                      --log-smooth
 //!   --wireframe-characters  Metal (a study): the characters drawn as lines, their triangles' edges
 //!                      (the smoothed triangles; with --no-smooth-models, the game's own)
@@ -294,8 +300,19 @@ pub struct State {
     /// --smooth-fill F: how close a rounded edge's band passes to the edge (0: cuts in, the shape
     /// thins; 1: through the edge; default 1, the user's pick).
     pub smooth_fill: f32,
-    /// --smooth-crease DEGREES: faces bending by more than this meet at a sharp edge (default 90, the user's
-    /// pick: boxy heads round off).
+    /// Smooth shading of the smoothed models: the game's vertex colours averaged over smooth
+    /// faces and blended across rounded edges (smooth_models.rs `Shade`; the default since
+    /// 2026-11-23; off with --no-smooth-shading).
+    pub smooth_shading: bool,
+    /// Loop subdivision (loop_subdivision.rs; the default since 2026-11-23, the user's pick);
+    /// --smooth-method pn: PN triangles with rounded bands instead; --smooth-steps N Loop's steps
+    /// (1-3, default 1: two looked too smooth, the user).
+    pub smooth_loop: bool,
+    pub smooth_steps: u32,
+    /// --smooth-keep F: with Loop, rounds of making up its shrinking (0-8, default 3).
+    pub smooth_keep: f32,
+    /// --smooth-crease DEGREES: faces bending by more than this meet at a sharp edge (default 150 since
+    /// 2026-11-23: boxes such as boots curve whole; 90 before, the user's pick: boxy heads round off).
     pub smooth_crease: f32,
     /// --smooth-round F: sharp edges rounded off over this share of their faces (0-0.33, default
     /// 0.33, the user's choice; 0 keeps them sharp).
@@ -594,7 +611,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -666,13 +683,17 @@ fn game() {
             smooth_models: !flag("--no-smooth-models") && !flag("--original-models"),
             smooth_objects: flag("--smooth-objects"),
             wireframe_characters: flag("--wireframe-characters"),
+            smooth_shading: !flag("--no-smooth-shading"),
+            smooth_loop: value("--smooth-method").as_deref() != Some("pn"),
+            smooth_keep: value("--smooth-keep").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=8.0).contains(v)).unwrap_or(3.0),
+            smooth_steps: value("--smooth-steps").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=3).contains(v)).unwrap_or(1),
             smooth_fill: value("--smooth-fill").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(1.0),
             smooth_detail: value("--smooth-detail").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=100.0).contains(v)).unwrap_or(3.0),
             smooth_band_step: value("--smooth-band-step").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=90.0).contains(v)).unwrap_or(30.0),
             smooth_level: value("--smooth-level").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=8).contains(v)).unwrap_or(3),
             smooth_round: value("--smooth-round").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=0.33).contains(v)).unwrap_or(0.33),
             smooth_corner: value("--smooth-corner").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=3.0).contains(v)).unwrap_or(2.0),
-            smooth_crease: value("--smooth-crease").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=180.0).contains(v)).unwrap_or(90.0),
+            smooth_crease: value("--smooth-crease").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=180.0).contains(v)).unwrap_or(150.0),
             log_bridge: flag("--log-bridge"),
             log_slivers: flag("--log-slivers"),
             dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
