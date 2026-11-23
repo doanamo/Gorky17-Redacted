@@ -287,6 +287,7 @@
 0x00481810  fade_draw                    guess  (level, ...) draws the copy darkened by the level into the locked screen, at most 640 x 480 (fade_row; with MMX the row code at 0x480f90 through the pointer 0x6b4c60)
 0x00481ce0  party_refresh                sure   rebuilds the party array (0x6b4e78, count 0x6b4e90) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader)
 0x00481f50  hero_weapon_listed           guess  true if the item (by id) is in the hero's list in table 0x5270a0 (heroes 29 and 24; Uzi, Shotgun and other weapons, not Medusa's attacks); its callers skip a held-weapon step when true
+0x004863c0  attack_effect_start          guess  starts a battle attack's effect by its kind (switch on the first word; 0x19, 0x1c, 0x1d, 0x1e, 0x2b, 0x31 make the enemy effects named below); passed as a callback by the enemies' attack code (0x4876f6-0x48d5f8)
 0x0048f9c0  hero_level_experience        sure   the experience a level (0-19) needs, from a table; 0 otherwise
 0x0048fa30  hero_add_experience          sure   thiscall on a hero: adds the pending experience (+0x245d4) to the experience ([+0x248c8]), raises the level ([+0x248cc]) while it exceeds hero_level_experience, 5 points a level; then the level-up screen: stats_popup_open at 250,40 as the mode with the points
 0x0048fdb0  item_level_for_hero          guess  the level of an item (by name id) for the hero in ecx; 0 if none
@@ -299,10 +300,18 @@
 0x0049bab0  projectile_draw_sprite       guess  late draw of a projectile (+0x54): its sprite at +0x2e0 (sprite_draw_world)
 0x0049c3f0  rocket_draw                 guess  late draw of the rocket launcher's missile (+0x54 of class 0x509320): the projectile sprite, the model at +0x2e0 with angles +0x2f8, its exhaust behind it (from +0x2e0 minus the direction +0x2ec)
 0x0049ca40  projectile_update_arc        guess  tick of a thrown projectile (+0x24: grenades, Molotov, napalm): x, y, z at +0x2e0 on an arc from the start +0x330 by the time +0x390, spin +0x320
+0x0049fdc0  hand_stream_update           guess  tick of an enemy attack's particle stream (class 0x50a870, attack kinds 0x19, 0x1d, 0x2b): up to 180 particles of 0x1c bytes at +0x2d0 (count +0x16a4) move by their velocity, new ones start at the attacker's "two_hands" point
+0x004a0270  hand_stream_draw             guess  late draw of the hand stream: each particle projected and drawn as a screen sprite (draw_sprite)
+0x004a0bf0  hand_spray_update            guess  hand_stream_update for class 0x50a938 (attack kind 0x1e): up to 70 particles at +0x2cc, count +0xaa4
+0x004a0fb0  hand_spray_draw              guess  late draw of the hand spray, as hand_stream_draw
+0x004a2d00  growing_beam_update          guess  tick of an enemy attack's beam (class 0x50aad8, attack kind 0x1c): adds one randomly jittered point a tick (+0x314, 12 bytes each, count +0x7c4, up to 100) from the attacker's hands
+0x004a3000  growing_beam_draw            guess  late draw of the growing beam: its length is the point count times a step
 0x004a6a70  burning_ground_draw          guess  late draw of class 0x50aedc: a 32x32 grid of burning cells at +0x2cc, sprite frames chosen by the tick count (tick-locked)
 0x004a7260  energy_beam_update           guess  tick of the energy beam (class 0x50b06c): angle +0x2e8 += step within one turn, alpha +0x2ec += +0x2f0
 0x004a7350  energy_beam_draw             guess  late draw of the energy beam: model at +0x2fc turned by the angle +0x2e8, alpha +0x2ec
 0x004a7ac0  lightning_draw               guess  late draw of the lightning strike (class 0x50b134): bolts from fixed points, texture frame by the tick count
+0x004a9820  spinning_tile_update         guess  tick of an enemy attack's effect on a map tile (class 0x50b388, attack kind 0x31): angle +0x2fc += 0.05 within one turn
+0x004a9b90  spinning_tile_draw           guess  late draw of it: a shape turned by +0x2fc on the tile at +0x2e0, +0x2e4
 0x004ad240  item_owner_from_script     sure   reads the item's script variable "Owner" into +0x354 (a default name if it has none)
 0x004adad0  set_item_owner             sure   sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it
 0x004adb20  item_draw                    guess  draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c

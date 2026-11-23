@@ -20,7 +20,9 @@
 //! call's own size, alpha, angle and scale (by value, on the stack) are blended with them.
 //! Covered so: every projectile, the sprite particles (smoke, blood, sparks: 0x508f4c, 0x509010,
 //! 0x5090d4), the rocket's smoke trail (0x5094b0), the flat particle arrays (0x509ad4, 0x50f3e0),
-//! debris (0x509de8), the enemies' attacks and whatever else draws so.
+//! debris (0x509de8), the enemies' projectiles (0x50ac68) and one of their attacks (0x50adf8),
+//! and whatever else draws so. Most of the enemies' attack effects do not: they set the model
+//! matrix (f_0044f5d0, not hooked) from points on the stack.
 //!
 //! **2. Where the draw code computes the position itself** (on the stack, from fields the hook
 //! cannot see): RULES names those classes by their tick's update (vtable +0x24) and the fields to
@@ -31,12 +33,18 @@
 //! sparks circling a character (`sparks_update` f_00425f10: 10 of 0x20 bytes at +0x348, angle
 //! and height), the battle messages such as damage numbers (`message_update` f_004c8c20: y in
 //! pixels +0x300, alpha +0x308), fading texts (`fading_text_update` f_004cc040: alphas +0x30c,
-//! +0x310) and the energy beam (`energy_beam_update` f_004a7260: angle +0x2e8, alpha +0x2ec).
+//! +0x310), the energy beam (`energy_beam_update` f_004a7260: angle +0x2e8, alpha +0x2ec) and
+//! the enemies' attacks that move (made by `attack_effect_start` f_004863c0 by the attack's
+//! kind): the particle streams from the attacker's hands (`hand_stream_update` f_0049fdc0, up to
+//! 180 of 0x1c bytes at +0x2d0, count +0x16a4; `hand_spray_update` f_004a0bf0, up to 70 at
+//! +0x2cc, count +0xaa4) and the shape spinning on a tile (`spinning_tile_update` f_004a9820:
+//! angle +0x2fc). Their other attacks stand still or are drawn at the attacker's hands (named
+//! points of its model, read while the location draws), which do not move during an attack.
 //!
 //! **Not blended (tick-locked by design):** sprite animation frames (whole frames chosen by a
 //! counter or the tick count), the burning ground's grid (0x50aedc: fixed cells, frames by tick),
 //! the lightning (0x50b134: new random bolts each tick), effects that grow by an integer counter
-//! (0x509d24), and anything whose value jumps (more than JUMP units in a tick: spawned, reused).
+//! (0x509d24, and the enemies' growing beam 0x50aad8: a new jittered point each tick), and anything whose value jumps (more than JUMP units in a tick: spawned, reused).
 //! `--tick-effects` turns all of this off (the original). With `--log-camera`, a line per drawing:
 //! the objects and places blended.
 
@@ -92,6 +100,9 @@ enum Layout {
     Object(&'static [Field]),
     /// Items at a fixed offset in the object.
     Inline { base: u32, stride: u32, count: u32, fields: &'static [Field] },
+    /// Items at a fixed offset in the object, as many as the object's count says (at most `most`,
+    /// the room the object has for them).
+    Counted { base: u32, stride: u32, count: u32, most: u32, fields: &'static [Field] },
     /// Items in a block the object points to, with their count in the object.
     Pointed { pointer: u32, count: u32, stride: u32, fields: &'static [Field] },
 }
@@ -150,6 +161,36 @@ const RULES: &[Rule] = &[
         function: 0x004a_7260,
         layout: Layout::Object(&[Field { at: 0x2e8, value: Value::Angle }, Field { at: 0x2ec, value: Value::Scalar }]),
         name: "energy beam",
+    },
+    Rule {
+        entry: 0x24,
+        function: 0x0049_fdc0,
+        layout: Layout::Counted {
+            base: 0x2d0,
+            stride: 0x1c,
+            count: 0x16a4,
+            most: 180,
+            fields: &[Field { at: 0, value: Value::Point }],
+        },
+        name: "hand stream",
+    },
+    Rule {
+        entry: 0x24,
+        function: 0x004a_0bf0,
+        layout: Layout::Counted {
+            base: 0x2cc,
+            stride: 0x1c,
+            count: 0xaa4,
+            most: 70,
+            fields: &[Field { at: 0, value: Value::Point }],
+        },
+        name: "hand spray",
+    },
+    Rule {
+        entry: 0x24,
+        function: 0x004a_9820,
+        layout: Layout::Object(&[Field { at: 0x2fc, value: Value::Angle }]),
+        name: "spinning tile",
     },
 ];
 
@@ -335,6 +376,11 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
             }
             Layout::Inline { base, stride, count, fields } => {
                 for i in 0..count {
+                    blend_fields(here + base + i * stride, fields, tick, fraction, rule.name);
+                }
+            }
+            Layout::Counted { base, stride, count, most, fields } => {
+                for i in 0..rd32(here + count).min(most) {
                     blend_fields(here + base + i * stride, fields, tick, fraction, rule.name);
                 }
             }

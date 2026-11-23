@@ -55,7 +55,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Camera.c" 0x405e10 0x4205b0 0x430200 0x42cf60 0x430070 0x4302b0 0x45c5f0 0x45c540 0x42d870 \
     -postScript Decompile.java "out=$out/Decompiled/Characters.c" 0x42a2e0 0x42a080 0x44f260 0x4adb20 0x44d310 \
     -postScript Decompile.java "out=$out/Decompiled/FacingArrow.c" 0x453380 0x453040 \
-    -postScript Decompile.java "out=$out/Decompiled/Effects.c" 0x49b6e0 0x49b6f0 0x49ca40 0x49bab0 0x49b980 0x49c3f0 0x49c620 0x49d440 0x4a8760 0x4a8990 0x49eec0 0x49ed60 0x49f520 0x49f360 0x4a49d0 0x49df20 0x4cd4a0 0x4cd2b0 0x4cce20 0x4cca30 0x4cc8b0 0x4c8d50 0x4c8c20 0x4cb8b0 0x4cb800 0x4cb9d0 0x4cc1b0 0x4cc040 0x4cfd70 0x4cfd50 0x4d0ea0 0x4d0df0 0x4260a0 0x425f10 0x4a6a70 0x4a7350 0x4a7260 0x4a7ac0 0x4a7a70 0x4aa7e0 0x4aa730 0x45e150 0x44f400
+    -postScript Decompile.java "out=$out/Decompiled/Effects.c" 0x49b6e0 0x49b6f0 0x49ca40 0x49bab0 0x49b980 0x49c3f0 0x49c620 0x49d440 0x4a8760 0x4a8990 0x49eec0 0x49ed60 0x49f520 0x49f360 0x4a49d0 0x49df20 0x4cd4a0 0x4cd2b0 0x4cce20 0x4cca30 0x4cc8b0 0x4c8d50 0x4c8c20 0x4cb8b0 0x4cb800 0x4cb9d0 0x4cc1b0 0x4cc040 0x4cfd70 0x4cfd50 0x4d0ea0 0x4d0df0 0x4260a0 0x425f10 0x4a6a70 0x4a7350 0x4a7260 0x4a7ac0 0x4a7a70 0x4aa7e0 0x4aa730 0x45e150 0x44f400 \
+    -postScript Decompile.java "out=$out/Decompiled/EnemyEffects.c" 0x4863c0 0x49fdc0 0x4a0270 0x4a0bf0 0x4a0fb0 0x4a1840 0x4a18d0 0x4a2d00 0x4a3000 0x4a3ba0 0x4a3c30 0x4a4f00 0x4a4f80 0x4a5c80 0x4a6280 0x4a9030 0x4a9150 0x4a9820 0x4a9b90
 L=$logs/Reports.out.txt
 # The game's clock (RUNTIME.md, "The UI's 30 ticks a second"): main_loop starts
 # the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
@@ -102,6 +103,17 @@ expect "effects: projectile ticks move +0x2e0 and the spin +0x320" "$(grep -c 'p
 expect "effects: projectile sprite and model drawn at +0x2e0" "$(grep -c 'FUN_0045e150(param_1 + 0x2e0,\|FUN_0044f400(param_1 + 0x2e0,' "$EF" | tr -d ' ')" 4
 expect "effects: particles of 0x2c bytes (update, draw)" "$(grep -c 'pfVar6 = pfVar6 + 0xb;' "$EF" | tr -d ' ')" 2
 expect "effects: sparks at +0x348" "$(grep -c 'pfVar6 = (float \*)(param_1 + 0x348);' "$EF" | tr -d ' ')" 1
+# The enemies' attack effects (RUNTIME.md, "Projectiles and effects between ticks", enemy
+# attacks): attack_effect_start makes the hand stream for 3 attack kinds and the spray, the
+# growing beam and the spinning tile for one each; the stream's and spray's particles (0x1c
+# bytes) move each tick; 9 draws set the model matrix from points on the stack (f_0044f5d0, not
+# hooked); one draws through sprite_draw_world (hooked); the beam adds a point a tick; the tile
+# turns 0.05 a tick.
+EE=$out/Decompiled/EnemyEffects.c
+expect "enemy effects: attack kinds making stream, spray, beam, tile" "$(grep -c 'FUN_004a06f0(' "$EE" | tr -d ' '),$(grep -c 'FUN_004a1430(' "$EE" | tr -d ' '),$(grep -c 'FUN_004a37c0(' "$EE" | tr -d ' '),$(grep -c 'FUN_004aa360(' "$EE" | tr -d ' ')" "3,1,1,1"
+expect "enemy effects: particles of 0x1c bytes moved (stream, spray)" "$(grep -c 'pfVar5 = pfVar5 + 7;' "$EE" | tr -d ' '),$(grep -c 'pfVar6 = pfVar6 + 7;' "$EE" | tr -d ' ')" "1,1"
+expect "enemy effects: model matrix from the stack, sprite_draw_world" "$(grep -c 'FUN_0044f5d0(&local' "$EE" | tr -d ' '),$(grep -c 'FUN_0045e150(iVar1,' "$EE" | tr -d ' ')" "9,3"
+expect "enemy effects: beam point a tick, tile turn" "$(grep -c '+ 0x314 + \*(int \*)(param_1 + 0x7c4) \* 0xc' "$EE" | tr -d ' '),$(grep -c '(param_1 + 0x2fc) + (float10)_DAT_0050b450' "$EE" | tr -d ' ')" "1,1"
 # The facing arrows (RUNTIME.md, "The facing arrows", facing_arrows.rs):
 # facing_arrows_draw loads facingArrow.3df and adds the step 0x5247a0 (1.0) to the phase
 # 0x651c9c on every call (every drawn frame); facing_arrow_draw sizes each arrow by its sine.
@@ -429,7 +441,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=345 sure=202 guess=143"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=354 sure=202 guess=152"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
