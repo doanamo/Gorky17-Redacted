@@ -148,6 +148,7 @@ mod studies;
 mod texture_study;
 mod texture_upscale;
 mod free_ranges;
+mod hud_restore;
 mod heap;
 mod inventory_close;
 mod item_list;
@@ -322,6 +323,9 @@ pub struct State {
     /// --original-item-list-switch: the battle panel's item list closes when the active hero
     /// changes, as in the original (panel_hero.rs).
     pub original_item_list_switch: bool,
+    /// --original-hud: the panel hidden with Space stays hidden through battles, cutscenes and
+    /// location changes, as in the original (hud_restore.rs).
+    pub original_hud: bool,
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
     pub shadow_texture: u32,
@@ -665,6 +669,7 @@ fn game() {
             original_chests: flag("--original-chests"),
             original_inventory: flag("--original-inventory"),
             original_item_list_switch: flag("--original-item-list-switch"),
+            original_hud: flag("--original-hud"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
@@ -851,7 +856,11 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             loading::start()
         }
         0x0042_da80 => widescreen::location_frame_outside(c),
-        0x0041_10a0 => loading::stop(),
+        0x0041_10a0 => {
+            // A location has loaded: the panel hidden with Space comes back (hud_restore.rs).
+            hud_restore::restore("location loaded");
+            loading::stop()
+        }
         0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_0af0 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
         0x004b_0f90 => widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || item_list::update(c),
         widescreen::PANEL_DRAW | widescreen::PANEL_UPDATE | widescreen::PANEL_PORTRAIT_AT_MOUSE => widescreen::interface(c, function),
@@ -888,7 +897,11 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             widescreen::sync_zoom();
             quick_save::frame(c)
         }
-        0x0040_5e10 => ui_mouse::draw_screen(c),
+        0x0040_5e10 => {
+            // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs).
+            hud_restore::frame();
+            ui_mouse::draw_screen(c)
+        }
         0x0043_0070 => widescreen::update_view(c),
         0x0042_0030 => widescreen::zoom_to(c),
         widescreen::SCREEN_TO_GROUND => widescreen::screen_to_ground(c),

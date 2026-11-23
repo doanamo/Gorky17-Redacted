@@ -1,0 +1,13 @@
+# Battle.txt with the interface panel hidden by Space before the walk into the first battle
+# (ReproHud.sh, for hud_restore.rs; format: input.rs, parse_script). Needs SaveGame\1.sav from
+# BattleSave.txt. Frames are deterministic-run frames (--deterministic --skip-intro-videos).
+# The panel is hidden at frame 190 on the first location; the walk then leads into the battle
+# (autosave at frame 316, loading picture at 344, the battle grid up by frame 1000).
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+190 key space       # hides the interface panel
+200 move 120 340    # south-west of the party
+210 click left
+270 click left
