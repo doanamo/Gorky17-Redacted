@@ -22,4 +22,4 @@ for a in "rockets 20" "pistolammo 40" "revolverammo 40" "riffleammo 40" "shotgun
     read -r name count <<< "$a"
     actions+=";ammo ca_$name.s Sullivan $count"
 done
-exec Source/Runtime/ReproBattle.sh --repair-items "$actions" "${args[@]}"
+exec Source/Runtime/ReproBattle.sh --repair-items "$actions" ${args[@]+"${args[@]}"}
