@@ -1,9 +1,12 @@
 #!/bin/bash
-# Which input skips a video (video_skip.rs), in four background runs:
-#   startup   the start-up videos played (no --skip-intro-videos): a letter, a mouse button and
-#             Space each skip one of topware, logo and intro (VideoSkipStartup.txt)
-#   original  the same input with --original-video-skip: the game's rules (no skip lines: our
-#             wrapper is off; a letter or a click skips nothing, Space would skip all the rest)
+# Which input skips a video (video_skip.rs), in five background runs:
+#   startup   the start-up videos played (no --skip-intro-videos): one letter during topware skips
+#             it and all the rest, straight to the main menu: one skip line, only topware opened
+#             (VideoSkipStartup.txt)
+#   click     the same with one left click (VideoSkipClick.txt)
+#   original  --original-video-skip, the game's rules, with a letter, a click and Space, one per
+#             video (VideoSkipOriginal.txt): no skip lines (our wrapper is off); the letter and the
+#             click skip nothing, Space skips the intro (the last one)
 #   space     a new game: Space during its cutscene does not skip it (VideoSkipInGame.txt)
 #   escape    a new game: Escape skips the cutscene (VideoSkipEscape.txt)
 # Prints each run's video lines; logs in Build/Repro/VideoSkip/. Needs Build/gorky17 (BuildGame.sh).
@@ -27,6 +30,7 @@ run() {
     grep -E '^gorky17: (video "|video skipped)' "$out/$name.txt" | sed 's/^gorky17: /   /' || true
 }
 run startup VideoSkipStartup.txt 40
-run original VideoSkipStartup.txt 40 --original-video-skip
+run click VideoSkipClick.txt 40
+run original VideoSkipOriginal.txt 40 --original-video-skip
 run space VideoSkipInGame.txt 260 --skip-intro-videos --skip-videos-after 3
 run escape VideoSkipEscape.txt 260 --skip-intro-videos --skip-videos-after 3

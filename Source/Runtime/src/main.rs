@@ -78,7 +78,8 @@
 //!                      of a wide frame (left of the middle), as on a 640 screen
 //!   --original-video-skip  the game's own video keys: Escape, Space or key 0x80 skip any video,
 //!                      and one start-up video skipped skips all the rest (without it: any key
-//!                      or mouse button skips one start-up video; in-game cinematics Escape only)
+//!                      or mouse button skips all the start-up videos; in-game cinematics Escape
+//!                      only)
 //!   --texture-scale <1|2|4>  Metal: the 3D textures upscaled by MetalFX that many times, with
 //!                      mipmaps, once they stay the same for 2 frames (default 4)
 //!   --original-textures  Metal: the 3D textures as the game made them (--texture-scale 1)

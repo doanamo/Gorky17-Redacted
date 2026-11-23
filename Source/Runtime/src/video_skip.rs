@@ -8,8 +8,8 @@
 //! (`f_0045d620`) and jumps past all the rest as soon as one returns "skipped".
 //!
 //! The port's rules (`--original-video-skip` keeps the game's):
-//! - **Start-up videos** (before the main menu): any key or mouse button skips the one playing,
-//!   and the next one still plays.
+//! - **Start-up videos** (before the main menu): any key or mouse button skips the one playing
+//!   and all the rest, straight to the main menu (as the game's own skip does, with more keys).
 //! - **In-game cinematics** (the new game's opening and the others): Escape only, so a stray
 //!   key doesn't throw away a cutscene.
 
@@ -43,8 +43,8 @@ static PLAYING: AtomicU8 = AtomicU8::new(NONE);
 /// Set while our own call of `play_video_file` runs (its hook lets it through).
 static CALLING: AtomicBool = AtomicBool::new(false);
 
-/// `play_video_file` (replace hook): plays the video as the game would, but a start-up video
-/// skipped returns "played to its end", so `game_init` goes on to the next one.
+/// `play_video_file` (replace hook): plays the video as the game would, with our skip keys; a
+/// skipped video returns "skipped", so `game_init` jumps past the rest of the start-up videos.
 pub fn play_video_file(c: &mut Cpu) -> bool {
     if CALLING.load(Ordering::Relaxed) || ORIGINAL_VIDEO_SKIP.load(Ordering::Relaxed) {
         return false;
@@ -61,13 +61,13 @@ pub fn play_video_file(c: &mut Cpu) -> bool {
     CALLING.store(false, Ordering::Relaxed);
     PLAYING.store(NONE, Ordering::Relaxed);
     if skipped != 0 {
-        eprintln!("gorky17: video skipped ({})", if startup { "start-up: any input; the next one plays" } else { "in-game: Escape" });
+        eprintln!("gorky17: video skipped ({})", if startup { "start-up: any input skips all the rest" } else { "in-game: Escape" });
     }
     if startup {
-        // The click that skipped it must not reach the next video or the main menu.
+        // The click that skipped it must not reach the main menu.
         clear_mouse();
     }
-    c.eax = if startup { 0 } else { skipped };
+    c.eax = skipped;
     c.esp += 4;
     true
 }

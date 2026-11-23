@@ -1,6 +1,4 @@
-# Skipping the start-up videos one by one (ReproVideoSkip.sh; format: input.rs, parse_script).
-# Without --skip-intro-videos the game plays topware, logo and intro before the main menu; each
-# line below waits for a video of its own, so each video gets one input.
-0 video key a           # topware: any key
-0 video click left      # logo: a mouse button
-0 video key space       # intro: Space
+# One key skips all the start-up videos (ReproVideoSkip.sh; format: input.rs, parse_script).
+# Without --skip-intro-videos the game plays topware, logo and intro before the main menu; the
+# line waits until the first one plays. Nothing is left for the main menu.
+0 video key a           # topware: a letter skips it, logo and intro

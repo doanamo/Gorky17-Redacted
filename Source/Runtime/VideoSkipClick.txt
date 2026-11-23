@@ -1,0 +1,3 @@
+# One mouse click skips all the start-up videos (ReproVideoSkip.sh; format: input.rs, parse_script).
+# The line waits until the first one (topware) plays; the click is cleared before the main menu.
+0 video click left      # topware: a left click skips it, logo and intro

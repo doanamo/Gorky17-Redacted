@@ -72,6 +72,7 @@ _(none yet)_
 ## Runtime
 
 - [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium] *(partly, 2026-11-17: `Flip` now waits for the display's own refreshes (`vsync.rs`, a display link; 120 Hz on a ProMotion display: 8.33 ms a frame in a visible window, 2 of 1200 frames a refresh late; seen on screen by the user); 2026-11-16/17: the game stays at 30 ticks a second, drawn at 60; the UI at the mouse (`ui_mouse.rs`), the camera (with its zoom) and characters blended between ticks (`camera.rs`, `characters.rs`); not yet: the background in fractions of a pixel, projectiles and effects, and rates above 60 Hz)*
+- [x] One press of any key or mouse button skips all the start-up videos, not just the one playing [Medium] *(done 2026-11-22: `video_skip.rs` returns "skipped" for start-up videos too, so `game_init` jumps to the main menu; in-game cinematics still Escape only; `ReproVideoSkip.sh` shows one letter and one click each skipping all three. Not yet seen on screen.)*
 - [ ] Add camera panning with two fingers on the trackpad [Medium]
 - [ ] On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - [ ] Render text at high resolution, even when upscaled [Medium]

@@ -1,0 +1,7 @@
+# The start-up videos with the game's own skip keys (ReproVideoSkip.sh, --original-video-skip;
+# format: input.rs, parse_script). Without --skip-intro-videos the game plays topware, logo and
+# intro before the main menu; each line below waits for a video of its own, so each video gets one
+# input: a letter and a click skip nothing, Space skips the video playing and all the rest.
+0 video key a           # topware: any key
+0 video click left      # logo: a mouse button
+0 video key space       # intro: Space
