@@ -127,7 +127,7 @@
 0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
 0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to
 0x0042da80  location_frame_thunk         sure   jumps to location_frame (draw_screen's screen 1; the fades call it too); hooked (widescreen.rs)
-0x0042dd70  inventory_close            sure   closes the inventory screen (Exit, Escape); does not put back an item held on the mouse (0x5a5c18, known bug 6); hooked (inventory_close.rs)
+0x0042dd70  inventory_close            sure   closes the inventory screen (Exit, Escape); does not put back an item held on the mouse (0x5a5c18, the original's bug); hooked (inventory_close.rs)
 0x0042dec0  inventory_update             sure   the inventory screen's tick (screen 2): its widgets, the dragged item, tooltips
 0x0042e790  item_description_draw      sure   the inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item
 0x0042fd10  stretch_row                  sure   stretches one row of 16-bit pixels, nearest neighbour, with a 16.16 fixed-point step (draw_background_scaled's rows)
