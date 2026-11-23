@@ -1,8 +1,9 @@
-//! blood.rs: the blood a hit sprays out of a character, remade as a spray of many small drops.
+//! blood.rs: the blood a hit sprays out of a character, remade as a spray of many small drops
+//! that fade slowly.
 //!
 //! **The original:** a hit (`character_hit_blood` f_00491510) makes a ParticleHit (class
 //! 0x509b98) with `particle_hit_init` (f_004ccbe0, thiscall, 12 arguments: the wound's point,
-//! a point giving the direction, then the character's `blood_particle_count`, `_size`, a spread
+//! a point toward the attacker's side, then the character's `blood_particle_count`, `_size`, a spread
 //! angle (1.2 π), `blood_vspeed`, `_vspeed_delta`, `blood_speed`, `_speed_delta`, the sprite
 //! "RedCircle" and two start counters). It seeds that many particles (usually a handful), all
 //! the same size and at the wound, each with a random direction in the 216° fan and one random
@@ -14,15 +15,22 @@
 //! **Here:** the original runs unchanged (it calls the game's rand(), which also decides hits,
 //! so the game's random sequence stays the same), then its particle array is replaced by a
 //! bigger one seeded from our own generator, with the same game settings as the scale:
-//! - a jet of small drops out of the wound, along the hit (away from the attacker) in a narrow
-//!   cone, fast and rising, which arc down and leave small splats;
+//! - a jet of small drops out of the wound in a narrow cone around the original's direction
+//!   (toward the attacker's side: in ReproBlood.sh the drops land toward the shooter), fast
+//!   and rising, which arc down and leave small splats;
 //! - a fine mist of tiny drops in a wider cone that shrink away in mid-air within a few ticks
 //!   (the particle's shrink counter +0x24 started near its end);
-//! - a few heavier drops that fall almost straight down from the wound, the larger splats.
+//! - a few heavier drops that fall almost straight down from the wound, the larger splats;
+//! - a little spray out of the other side, short-lived.
+//!
+//! Landed drops stay a second and then fade slowly over ten (`tick_or_draw`: while a
+//! ParticleHit ticks and draws, the game's counter end 0x6d2aec and fade start 0x6d2ad4, 40 and
+//! 10 ticks, shared by every particle system, are set to 330 and 30 and put back after).
 //!
 //! Every drop has its own size, speed, angle and start point, so no two hits look the same. The
 //! game's tick and draw are the original's, so this changes only the seeding, nothing per frame.
-//! `--original-blood` keeps the original particles. Hook: hooks.txt, `replace particle_hit_init`.
+//! `--original-blood` keeps the original particles. Hooks: hooks.txt, `replace` on `particle_hit_init`,
+//! `particles_update` and `particles_draw`.
 
 use crate::cpu::{arg, rd32, stdcall_return, wr32, wr8, Cpu};
 use crate::{call_guest, state};
@@ -39,6 +47,20 @@ const GRAVITY: u32 = 0x006d_2a98;
 /// The particle counters' end (an int): a landed drop goes when its timer reaches it, a
 /// shrinking one when its shrink counter does.
 const COUNTER_END: u32 = 0x006d_2aec;
+/// Where a landed drop starts to fade (an int): its alpha falls from 1 at this count to 0 at
+/// COUNTER_END.
+const FADE_FROM: u32 = 0x006d_2ad4;
+/// While a ParticleHit ticks and draws, the two are set to ours: a splat stays for a second,
+/// then fades slowly over ten (30 ticks a second; the game's are 40 for every particle system).
+const SLOW_END: u32 = 330;
+const SLOW_FADE_FROM: u32 = 30;
+
+/// `particles_update` (f_004cc8b0, shared by three classes) and `particles_draw` (f_004cce20):
+/// thiscall, no arguments.
+pub const PARTICLES_UPDATE: u32 = 0x004c_c8b0;
+pub const PARTICLES_DRAW: u32 = 0x004c_ce20;
+/// ParticleHit's vtable.
+const PARTICLE_HIT: u32 = 0x0050_9b98;
 
 /// ParticleHit fields.
 const COUNT: u32 = 0x2d0;
@@ -115,6 +137,26 @@ pub fn init(c: &mut Cpu) -> bool {
     true
 }
 
+/// `particles_update` or `particles_draw` has been called. For a ParticleHit, runs it with the
+/// slow fade's counter end and fade start, then puts the game's back. Returns true if our code
+/// did the work.
+pub fn tick_or_draw(c: &mut Cpu, function: u32) -> bool {
+    let this = c.ecx;
+    if state().original_blood || CALLING.with(|x| x.get()) || rd32(this) != PARTICLE_HIT {
+        return false;
+    }
+    let (end, fade) = (rd32(COUNTER_END), rd32(FADE_FROM));
+    wr32(COUNTER_END, SLOW_END);
+    wr32(FADE_FROM, SLOW_FADE_FROM);
+    CALLING.with(|x| x.set(true));
+    call_guest(c, function, &[]);
+    CALLING.with(|x| x.set(false));
+    wr32(COUNTER_END, end);
+    wr32(FADE_FROM, fade);
+    c.esp += 4; // a plain `ret`
+    true
+}
+
 /// Replaces the particles of a ParticleHit just made by the original with our spray.
 fn spray(c: &mut Cpu, this: u32, args: &[u32]) {
     let (wound, toward) = (args[0], args[1]);
@@ -131,8 +173,8 @@ fn spray(c: &mut Cpu, this: u32, args: &[u32]) {
     let n = rd32(this + COUNT);
     // The start height the original gives every particle (the same for all).
     let height = f(old + 8);
-    let end = rd32(COUNTER_END) as i32;
-    // The hit's direction on the ground, as the original's fan is centred.
+    let end = SLOW_END as i32;
+    // The original fan's direction on the ground (toward the attacker's side).
     let (dx, dy) = (f(toward) - f(wound), f(toward + 4) - f(wound + 4));
     let heading = dy.atan2(dx);
     // A typical speed and rise of the original's particles.
@@ -142,8 +184,8 @@ fn spray(c: &mut Cpu, this: u32, args: &[u32]) {
     let total = (n * MULTIPLY).clamp(n, MAX);
     if state().trace {
         eprintln!(
-            "gorky17: blood: count {count} size {size} spread {} vspeed {vspeed} +{vspeed_delta} speed {speed} +{speed_delta} height {height} end {end} gravity {gravity:?} heading {heading} -> {total} drops",
-            f32::from_bits(args[4])
+            "gorky17: blood: count {count} size {size} spread {} vspeed {vspeed} +{vspeed_delta} speed {speed} +{speed_delta} height {height} end {} fade from {} gravity {gravity:?} heading {heading} -> {total} drops",
+            f32::from_bits(args[4]), rd32(COUNTER_END), rd32(FADE_FROM)
         );
     }
 
@@ -177,7 +219,7 @@ fn spray(c: &mut Cpu, this: u32, args: &[u32]) {
             back = false;
             life = r.range(4.0, 11.0) as i32;
         } else if kind < 0.9 {
-            // Back spray out of the entry wound, toward the attacker: few, small, short.
+            // Spray out of the other side (away from the attacker): few, small, short.
             sz = size * r.range(0.12, 0.26);
             spd = base_speed * r.range(0.8, 2.2);
             rise = base_rise.abs() * r.range(0.2, 0.8);

@@ -32,6 +32,8 @@
 0x0044f400 replace model_transform_matrix
 0x0044f260 replace set_model_transform
 0x004ccbe0 replace particle_hit_init
+0x004cc8b0 replace particles_update
+0x004cce20 replace particles_draw
 0x00481ce0 replace party_refresh
 0x00431ce0 replace world_object_remove
 0x00412f70 replace menu_refresh
