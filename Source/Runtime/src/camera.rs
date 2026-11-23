@@ -3,7 +3,7 @@
 //! The game moves its camera only on a tick, 30 a second (`main_loop`, f_00405ca0, counts them
 //! in TICKS), but draws on every display refresh in between (`draw_screen`, f_00405e10). So the
 //! scenery stood still on every other frame at 60 Hz and then jumped, by whole pixels of
-//! uneven size: the jitter while scrolling (Source/Runtime/RESULTS.md, "The camera").
+//! uneven size: the jitter while scrolling (RUNTIME.md, "The camera").
 //!
 //! **How:** the camera's position is two integers (CAMERA_X/CAMERA_Y: the view's top-left in
 //! the map, camera object 0x54c100 +0x58/+0x5c). The location's drawing (`location_frame`,

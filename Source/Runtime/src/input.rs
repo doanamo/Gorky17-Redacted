@@ -1,4 +1,4 @@
-//! Mouse and keyboard as Windows messages, the way the game reads them (Source/Runtime/RESULTS.md,
+//! Mouse and keyboard as Windows messages, the way the game reads them (RUNTIME.md,
 //! "Mouse and keyboard"): its window procedure hands keyboard (0x100-0x105) and mouse
 //! (0x200-0x209) messages to `f_00404110`, which copies message, wParam and lParam into its own
 //! input queue. So every detail Windows puts into those three numbers counts.

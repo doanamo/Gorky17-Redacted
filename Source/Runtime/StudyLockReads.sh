@@ -1,6 +1,6 @@
 #!/bin/bash
 # Does the game read the pixels it draws over after a Lock? (TODO.md, "Skip the Lock's read back";
-# Source/Runtime/RESULTS.md, "Does the interface read the picture under it"). Plays the battle repro
+# RUNTIME.md, "Does the interface read the picture under it"). Plays the battle repro
 # (a walk in the location, then the battle) deterministically in the background twice, with
 # --study-lock-fill: at every Lock that reads the GPU's picture back, guest memory is filled with
 # one colour instead (0821, a dark green, then f7de, a light grey). Each Unlock logs what the game

@@ -303,7 +303,7 @@ pub struct State {
     /// choice).
     pub smooth_corner: f32,
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
-    /// (direct3d.rs; `Source/Runtime/RESULTS.md`, "What a frame costs").
+    /// (direct3d.rs; `RUNTIME.md`, "What a frame costs").
     pub log_bridge: bool,
     /// --log-slivers: a study (direct3d.rs): every Direct3D draw less than 2 pixels wide or tall.
     pub log_slivers: bool,

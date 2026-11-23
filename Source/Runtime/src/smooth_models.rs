@@ -1,6 +1,6 @@
 //! smooth_models.rs: the characters' 3D models drawn as curved surfaces, sharp edges rounded off
 //! (the default since 2026-11-21; `--no-smooth-models` or `--original-models` for the game's own;
-//! TODO.md, "Smooth models"; `Source/Runtime/RESULTS.md`, "The
+//! TODO.md, "Smooth models"; `RUNTIME.md`, "The
 //! models' shapes" and "Smooth models: the prototype").
 //!
 //! **What the game gives:** each mesh part is drawn by `mesh_faces_a` (`f_00446f20`) or
@@ -279,7 +279,7 @@ fn log_object(c: &mut crate::cpu::Cpu) {
 /// `.ftr` go through `character_create` (f_004bc6c0), which picks one of these by the script's
 /// classType; `.act` (animated scenery, 0x50868c), `.obs` (obstacles: the breakable crates,
 /// 0x50e1f8), `.obs_i` (0x50e2e0) and `.are` (0x50e3c8, 0x50e4b4, 0x50e5a0) are left alone
-/// (Tools/Analysis/Scripts/CharacterClasses.py; Source/Runtime/RESULTS.md, "Smooth models: which
+/// (Tools/Analysis/Scripts/CharacterClasses.py; RUNTIME.md, "Smooth models: which
 /// classes"). Also the hero class 0x50a244 and the fighters' base 0x50a128.
 const CHARACTER_VTABLES: [u32; 17] = [
     0x0050_a128, 0x0050_a244, 0x0050_d290, 0x0050_d378, 0x0050_d460, 0x0050_d548, 0x0050_d630, 0x0050_d718, 0x0050_d800, 0x0050_d8e8, 0x0050_d9d0, 0x0050_dab8, 0x0050_dba0, 0x0050_dc88, 0x0050_dd70,

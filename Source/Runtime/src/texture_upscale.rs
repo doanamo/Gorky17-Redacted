@@ -2,7 +2,7 @@
 //! `--original-textures` = 1): once a texture has stayed the same for `STABLE_FLIPS` flips, it
 //! is upscaled once by MetalFX's spatial scaler into a texture `scale` times as large, with
 //! mipmaps, which draws sample from then on (direct3d.rs, `Renderer::texture`). The game's
-//! textures are 8×8 to 256×256 RGB565, all opaque (`Source/Runtime/RESULTS.md`, "Textures
+//! textures are 8×8 to 256×256 RGB565, all opaque (`RUNTIME.md`, "Textures
 //! through MetalFX: the study"). A texture the game rewrites (the shadow, every frame) never
 //! stays the same long enough and is drawn as it is. The mipmaps (the game makes none) keep a
 //! large texture drawn small from shimmering. MetalFX upscales colour only (its output is

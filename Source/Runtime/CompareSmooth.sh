@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compares settings of the smooth models side by side (Source/Runtime/RESULTS.md, "Smooth models:
+# Compares settings of the smooth models side by side (RUNTIME.md, "Smooth models:
 # keeping the volume"): for each NAME=OPTIONS, a frame of two scenes at --metal-scale 6, cropped
 # and joined left to right in the order given:
 #   soldier: a NATO soldier in the laboratory's cutscene (frame 2000; the user's quick save,

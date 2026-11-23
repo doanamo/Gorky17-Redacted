@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The models' shapes (Source/Runtime/RESULTS.md, "The models' shapes"; TODO.md, "Smooth models").
+"""The models' shapes (RUNTIME.md, "The models' shapes"; TODO.md, "Smooth models").
 
 Reads a game log made with --log-meshes (studies.rs `log_mesh`: every mesh part, whole, once per
 shape) and prints what smoothing the models would meet:
@@ -16,7 +16,7 @@ shape) and prints what smoothing the models would meet:
 - the positions where every edge is below the threshold: fully smooth points.
 
 Usage: python3 -I Tools/Analysis/Scripts/MeshAngles.py LOG [--first-shape-only] [--list ADDRESS]
-  --list ADDRESS: only that mesh list (e.g. the exploding barrel's, Source/Runtime/RESULTS.md,
+  --list ADDRESS: only that mesh list (e.g. the exploding barrel's, RUNTIME.md,
   "Smooth models: barrels"), every angle printed
 """
 import math

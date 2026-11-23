@@ -1,7 +1,7 @@
 //! The Windows registry (ADVAPI32: RegCreateKeyExA, RegQueryValueExA, RegSetValueExA,
 //! RegCloseKey), kept in a text file in `Saves/`: `Saves/Registry.reg`.
 //!
-//! The game keeps its settings in two keys (Source/Runtime/RESULTS.md, "The registry"):
+//! The game keeps its settings in two keys (RUNTIME.md, "The registry"):
 //! - `HKEY_LOCAL_MACHINE\Software\Metropolis\G17`: what the installer wrote: `src` (the install
 //!   folder: without it the game stops with "Game not installed!") and `dst`; the game itself
 //!   adds `rlist`.

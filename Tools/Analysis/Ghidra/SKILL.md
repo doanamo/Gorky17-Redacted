@@ -10,7 +10,7 @@ Ghidra is the NSA's open-source reverse-engineering suite. Here it runs **headle
 ## Keep this file up to date
 This is a plain reference file inside the Gorky 17 project, not an installed Claude skill. `AGENTS.md` (the project's instructions) points here. It's written to be reusable, so it can be copied to other projects later.
 - **Whenever you learn something general about Ghidra, add it here right away**: a command, an API call that works, a pitfall, a fix. Tell the user what you added; they commit it.
-- Gorky-specific facts (paths, addresses, results) go in `PROJECT.md` and `Tools/Analysis/RESULTS.md`, not here.
+- Gorky-specific facts (paths, addresses, results) go in `PROJECT.md` and `ANALYSIS.md`, not here.
 - Example scripts: `Tools/Analysis/Ghidra/Scripts/PrintStats.java` and `Tools/Analysis/Ghidra/Scripts/PrintGaps.java`.
 
 ## Install and setup (Homebrew)

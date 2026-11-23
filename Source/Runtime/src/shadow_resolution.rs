@@ -28,7 +28,7 @@ use crate::cpu::{Cpu, rd32, wr32};
 const ORIGINAL: u32 = 0x100;
 /// Ours, unless asked otherwise: twice as many texels each way. 1024 was the default until the
 /// soft edge: with it, 1024 costs about 1.5 ms a frame and 512 about 0.2 ms, and the blur hides
-/// the difference except right at the feet; `Source/Runtime/RESULTS.md`, "Shadows: a soft edge
+/// the difference except right at the feet; `RUNTIME.md`, "Shadows: a soft edge
 /// growing from the feet".
 const DEFAULT: u32 = 0x200;
 

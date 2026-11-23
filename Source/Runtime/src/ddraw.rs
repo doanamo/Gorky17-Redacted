@@ -10,7 +10,7 @@
 //! runs it; `--trace` logs every one, which answers which methods the game uses; a method
 //! without a stand-in stops the program with its name.
 //!
-//! **What the game does first** (Source/Runtime/RESULTS.md, "The device list"): `f_00438200`
+//! **What the game does first** (RUNTIME.md, "The device list"): `f_00438200`
 //! enumerates the display drivers (`DirectDrawEnumerateA`); per driver `f_00438270` creates a
 //! DirectDraw object, asks it for `IDirectDraw4` and `IDirect3D3`, reads the driver's
 //! capabilities (`GetCaps`) and enumerates the Direct3D devices (`EnumDevices`); per device
@@ -23,7 +23,7 @@
 //! the desktop's mode. The driver can draw in a window (DDCAPS2_CANRENDERWINDOWED): the game
 //! requires that of the device it copies for the Software Renderer.
 //!
-//! **The renderer's setup** (Source/Runtime/RESULTS.md, "The renderer's setup"): `renderer_setup`
+//! **The renderer's setup** (RUNTIME.md, "The renderer's setup"): `renderer_setup`
 //! (`f_004377b0`) sets the cooperative level, finds the Direct3D device and a 16-bit Z-buffer
 //! format, sets the display mode, creates the surfaces (primary with a back buffer, Z-buffer),
 //! then the Direct3D device and its viewport. Even the Software Renderer does all of this; it

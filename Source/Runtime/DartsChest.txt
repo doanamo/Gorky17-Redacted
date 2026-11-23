@@ -1,4 +1,4 @@
-# The darts bug (Source/Runtime/RESULTS.md): quick save slot 31 (use ReproSave.sh 31 with SAVE_INPUT=this file),
+# The darts bug (RUNTIME.md): quick save slot 31 (use ReproSave.sh 31 with SAVE_INPUT=this file),
 # click the Box at the left, let the party walk there, right-click it, Open, Take All, open the inventory.
 # Format: input.rs, parse_script.
 100 move 320 207

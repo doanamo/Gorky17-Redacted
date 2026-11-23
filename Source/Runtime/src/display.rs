@@ -34,7 +34,7 @@
 //! window's (here). With one shared queue the GPU ran the window's present in between the game's
 //! work, the present waited for the display, and the game's next read-back (`shrink`) waited
 //! behind it: every frame was paced by the screen, the CPU waiting up to 6 ms (profile
-//! 2026-11-17, `Source/Runtime/RESULTS.md`, "What a frame costs"). Two shared events keep the
+//! 2026-11-17, `RUNTIME.md`, "What a frame costs"). Two shared events keep the
 //! queues in step without the game ever waiting for the window: `ready` (the game's queue has
 //! copied frame n into its texture; the window's queue waits for it before drawing it) and
 //! `done` (the window's queue has finished with every frame up to n, also signalled for frames
@@ -421,7 +421,7 @@ pub fn noise_level(pixels: &[u32], width: usize, height: usize) -> f32 {
 }
 
 /// `--video-nlmeans F`: the video layer's spatial denoise (`nlmeans`), its strength F × the
-/// noise level (f32 bits; 0 = off). 0.7 by default (`NLMEANS_DEFAULT`; RESULTS.md, 2026-11-19).
+/// noise level (f32 bits; 0 = off). 0.7 by default (`NLMEANS_DEFAULT`; RUNTIME.md, 2026-11-19).
 pub static VIDEO_NLMEANS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(NLMEANS_DEFAULT);
 const NLMEANS_DEFAULT: u32 = 0x3f33_3333; // 0.7f32.to_bits()
 
@@ -611,11 +611,11 @@ pub fn video_lookahead() -> usize {
 /// (within `WINDOW_MOTION_LIMITS`) and the pixel itself by up to `CHANGE_FACTOR` × the noise
 /// level; not at all from twice that. With pictures from both sides, nothing lags behind (a
 /// recursive filter, the first try, can only look back, so it must choose between smear and
-/// flicker: the user saw the city blur and the scarab trail; RESULTS.md), and
+/// flicker: the user saw the city blur and the scarab trail; RUNTIME.md), and
 /// the grain's blotches, which change from picture to picture, average out. A moving pixel keeps
 /// only the pictures where it didn't move. (Motion compensation, 8×8 block matching, was tried
 /// on 2026-11-19 and made the blotches worse, 0.56 against 0.44 levels: in grainy areas it
-/// matched blocks on the grain; RESULTS.md.) The grain itself mostly stays from picture to
+/// matched blocks on the grain; RUNTIME.md.) The grain itself mostly stays from picture to
 /// picture (the compression copies unchanged blocks), so this calms its changes, the
 /// blotches, but removes little of it: that is the spatial filter's work.
 /// (The decoder computes each picture's means once and calls `denoise_window_with`.)
@@ -698,7 +698,7 @@ pub fn denoise_window_with(pictures: &[&[u32]], means: &[&[[f32; 3]]], center: u
 }
 
 /// `--video-deblock N`: the video layer's deblocking (`deblock`), smoothing steps of up to N
-/// levels at the compression's 8×8 block edges; 0 = off. 8 by default (RESULTS.md, 2026-11-19).
+/// levels at the compression's 8×8 block edges; 0 = off. 8 by default (RUNTIME.md, 2026-11-19).
 pub static VIDEO_DEBLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(8);
 
 /// How far a side of a block edge may vary (levels, per channel, over its 4 pixels) and still
@@ -707,7 +707,7 @@ const DEBLOCK_FLAT: i32 = 6;
 
 /// Deblocking: the cinematics are MS-MPEG-4 (8×8 DCT blocks, no deblocking filter of their
 /// own), and at their low bitrate a block's edge is often a small step in a flat area (1.3 to
-/// 1.5 times the steps inside the blocks, VideoBlocks.py; RESULTS.md), which non-local means
+/// 1.5 times the steps inside the blocks, VideoBlocks.py; RUNTIME.md), which non-local means
 /// keeps as structure and MetalFX sharpens into a grid. Across each block edge (columns 7|8,
 /// rows 7|8 and so on) the 4 pixels on each side are taken; where both sides are flat (each
 /// varies by at most `DEBLOCK_FLAT` per channel) and the step between them is at most `limit`

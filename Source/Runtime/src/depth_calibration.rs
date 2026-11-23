@@ -9,7 +9,7 @@
 //! **The hook** (`replace`): direct3d.rs keeps an exact 640×480 Z-buffer while the original
 //! runs (`Renderer::exact_depth`), so the table is the one the original's Z-buffer gave, at
 //! any window size. Without it the table depended on how the twins' pixels fell on the tiny
-//! triangles, and at many sizes characters showed in front of walls (Source/Runtime/RESULTS.md,
+//! triangles, and at many sizes characters showed in front of walls (RUNTIME.md,
 //! "Characters in front of scenery").
 
 use crate::cpu::{Cpu, rd32};

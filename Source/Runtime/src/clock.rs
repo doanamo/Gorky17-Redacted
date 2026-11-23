@@ -1,6 +1,6 @@
 //! Time: every clock the game can read, from one place, real or deterministic.
 //!
-//! The game's clocks (Source/Runtime/RESULTS.md, "The deterministic clock"):
+//! The game's clocks (RUNTIME.md, "The deterministic clock"):
 //! - `QueryPerformanceCounter` / `QueryPerformanceFrequency`: the game's own clock (0x402c00,
 //!   seconds as counter / frequency); `timeGetTime` is only its fallback when the counter is
 //!   missing, which never happens here;

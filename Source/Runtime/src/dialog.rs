@@ -1,7 +1,7 @@
 //! Dialog boxes, answered by the runtime: the game's dialog procedure runs, but no window is
 //! shown and the runtime makes the choice a player would.
 //!
-//! The game has one dialog (Source/Runtime/RESULTS.md, "How the game picks its graphics
+//! The game has one dialog (RUNTIME.md, "How the game picks its graphics
 //! device"): `WinMain` always shows its driver dialog (template 0x65, procedure `f_00401730`),
 //! a list box of graphics devices (control 1000), a "Disable hardware zoom" check box (0x3e9),
 //! OK and Cancel. Cancel ends the game.

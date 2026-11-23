@@ -469,7 +469,7 @@ const READY: usize = 4;
 
 /// A video file as the game plays it: a `Decoder` on its own thread decodes, converts and
 /// denoises the pictures ahead (up to `READY` finished), so the game's thread only copies them
-/// (the denoise costs about 14 ms a picture, RESULTS.md). `show` waits for the next picture if
+/// (the denoise costs about 14 ms a picture, RUNTIME.md). `show` waits for the next picture if
 /// the worker hasn't finished it, and never skips one: the pictures and their order are the
 /// same as without the worker, so deterministic runs stay deterministic.
 pub struct Video {

@@ -5,7 +5,7 @@ The plan, the decisions in force, open questions and the current status: short e
 **Where the rest lives:**
 - `DECISIONS.md`: every decision with its full reason (also the superseded ones). New decisions get a row there and one line here.
 - `HISTORY.md`: the finished phases (0–4b) and their checklists, the Phase 1 summary, answered questions, old status lines.
-- `Tools/Analysis/RESULTS.md` (Phase 1 steps, "Step N"), `Tools/Recompiler/RESULTS.md` (Phase 2, M1–M7), `Source/Runtime/RESULTS.md` (Phase 3–4, R0–R6 and later): detailed results with every number.
+- `ANALYSIS.md` (Phase 1 steps, "Step N"), `RECOMPILER.md` (Phase 2, M1–M7), `RUNTIME.md` (Phase 3–4, R0–R6 and later): detailed results with every number.
 - `Tools/Recompiler/Design.md`: the recompiler's design (section 15: rules for Rust code between generated functions). `Tools/Analysis/Ghidra/SKILL.md`: general Ghidra know-how. `TODO.md`: the work list: the user's fixes and ideas, the bugs of the port and of the original game.
 
 ---
@@ -161,7 +161,7 @@ Answered ones are in `HISTORY.md`.
 - [ ] Does the Software Renderer path make other Direct3D calls while drawing (besides setup)?
 - [ ] Formats of `sprite.dat`, `other.dat`, `r*.dat`, `adjust.kdt`.
 - [ ] Does the game rely on x87 behaviour we don't emulate (24-bit precision set by Direct3D, `_statusfp`/`_clearfp`, NaN sign)? Watch control word and status reads.
-- [ ] **Items stuck in place 0 with an owner** (Napalm Launcher, a Tranquilizer, Matches in the user's saves; not in any list, position 0,0,0, gone after a location change): what puts them there? The user used the launcher in a battle; lead: the script command `Item_SetPlace` (`Source/Runtime/RESULTS.md`, "Missing weapons"). The user's slot 31 was repaired with `--repair-items` (`save_repair.rs`).
+- [ ] **Items stuck in place 0 with an owner** (Napalm Launcher, a Tranquilizer, Matches in the user's saves; not in any list, position 0,0,0, gone after a location change): what puts them there? The user used the launcher in a battle; lead: the script command `Item_SetPlace` (`RUNTIME.md`, "Missing weapons"). The user's slot 31 was repaired with `--repair-items` (`save_repair.rs`).
 - [ ] **Reference for comparing behaviour:** Wine or a Windows PC, and when? Until then the golden run only catches *changes*.
 - [ ] **Which exe versions do the prebuilt binaries support?** Today one GOG `gorky17.exe`, the same in the English and Polish releases (2026-11-22).
 - [ ] **Prebuilt binaries vs. "the game's code in another form":** decide before release. Fallback: build on the user's Mac (needs clang and `Functions.json`, today from Ghidra).
@@ -172,6 +172,6 @@ Answered ones are in `HISTORY.md`.
 *Updated 2026-11-21.* Earlier status lines are in `HISTORY.md`.
 - **Done:** Phases 0–4 and 4b. `Build/gorky17` plays the game natively: Direct3D on Metal by default (`--software` for the game's own renderer), resizable window and full screen, Mac cursor, sound and video, smooth camera and characters, quick save, "continue", and the user's fixes.
 - **Checks, all ok (last full runs):** `RebuildAnalysis.sh` 29, `RunReports.sh` 196, `TestRecompiler.sh` 58 (19 skipped without Rosetta), `TestCopiedCode.sh` 59, `TestRuntime.sh` 6 (smoke) / 116 (all, 2026-11-20), FFmpeg's checks in `BuildGame.sh` 12.
-- **Performance (2026-11-20):** a profile of a location: the characters' cost is our per-draw work and the game's own shadow fill, not their triangles; three cuts made (`Source/Runtime/RESULTS.md`, "A location's frame"). Skipping the Lock's wait for the GPU was tried and taken out: it saved no CPU time; the GPU's work (about 7 ms a frame at 3.5×) is the larger cost now.
-- **Smooth models (2026-11-21):** on by default (the user's choice); adds about 1.1 ms a frame (battle, 3x; `Source/Runtime/RESULTS.md`, "Smooth models" sections). Not yet: the shadow map from the smoothed faces, the work on the GPU.
+- **Performance (2026-11-20):** a profile of a location: the characters' cost is our per-draw work and the game's own shadow fill, not their triangles; three cuts made (`RUNTIME.md`, "A location's frame"). Skipping the Lock's wait for the GPU was tried and taken out: it saved no CPU time; the GPU's work (about 7 ms a frame at 3.5×) is the larger cost now.
+- **Smooth models (2026-11-21):** on by default (the user's choice); adds about 1.1 ms a frame (battle, 3x; `RUNTIME.md`, "Smooth models" sections). Not yet: the shadow map from the smoothed faces, the work on the GPU.
 - **Next:** free-form tasks from `TODO.md` (bugs first, then features); not yet seen on screen by the user: the characters between ticks, the facing arrows' speed, full screen, the six untested target-mode cancels.
