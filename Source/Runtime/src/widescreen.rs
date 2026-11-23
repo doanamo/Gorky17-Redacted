@@ -535,7 +535,7 @@ pub fn battle_summary_start(c: &mut Cpu) -> bool {
     }
     if !ORIGINAL_BATTLE_SUMMARY.load(Ordering::Relaxed) {
         if crate::state().log_camera {
-            eprintln!("gorky17: widescreen: battle summary at x {}", 10 + frame_extra() / 2);
+            eprintln!("gorky17: widescreen: battle summary at x {}", battle_summary_x(frame_extra()));
         }
         return false;
     }
@@ -547,35 +547,96 @@ pub fn battle_summary_start(c: &mut Cpu) -> bool {
     true
 }
 
+/// The summary's update and draw (vtable 0x508c40, `this` in ecx, plain `ret`):
+/// `battle_summary_update` (`f_00451f60`: the scroll bar, the Close button's rectangle under the
+/// mouse) and `battle_summary_draw` (`f_00452120`: the box from +0x260, +0x264, the Close text
+/// from the rectangle, the scroll bar). All were placed once by the start, for that moment's
+/// width, so a summary started in a wide frame stayed at x 117 when full screen was left.
+pub const BATTLE_SUMMARY_UPDATE: u32 = 0x0045_1f60;
+pub const BATTLE_SUMMARY_DRAW: u32 = 0x0045_2120;
+/// The box's x in the summary, and the scroll bar's x (the scroll bar object at +0x268 keeps its
+/// place at +8: `f_004ae8d0`, given the box's x + 24Fh by the start).
+const SUMMARY_X: u32 = 0x260;
+const SUMMARY_SCROLL_X: u32 = 0x268 + 8;
+
+/// The summary box's x for a frame `extra` pixels wider than 640 (centred; 10 at 640).
+fn battle_summary_x(extra: u32) -> u32 {
+    10 + extra / 2
+}
+
+/// Replacement hook for `battle_summary_update` and `battle_summary_draw`: if the frame's width
+/// changed since the box was placed, moves the box, its scroll bar and the Close rectangle (once
+/// the start has moved it: the flag 0x52479c clear) to the new width's place, then the original
+/// runs as is (false). `--original-battle-summary` keeps x 10.
+pub fn battle_summary_place(c: &mut Cpu) -> bool {
+    let extra = if ORIGINAL_BATTLE_SUMMARY.load(Ordering::Relaxed) { 0 } else { frame_extra() };
+    let this = c.ecx;
+    let x = rd32(this + SUMMARY_X);
+    let delta = battle_summary_x(extra).wrapping_sub(x);
+    if delta == 0 {
+        return false;
+    }
+    wr32(this + SUMMARY_X, x.wrapping_add(delta));
+    let scroll = this + SUMMARY_SCROLL_X;
+    wr32(scroll, rd32(scroll).wrapping_add(delta));
+    if rd32(SUMMARY_RECT_UNMOVED) == 0 {
+        for at in [SUMMARY_RECT, SUMMARY_RECT + 8] {
+            wr32(at, rd32(at).wrapping_add(delta));
+        }
+    }
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: battle summary moved to x {}", battle_summary_x(extra));
+    }
+    false
+}
+
 /// The turn texts ("Enemy Turn", "Player Turn") are screen messages: `screen_message_init`
 /// (`f_004c8ac0`, thiscall; x, y, text, a fourth argument; `ret 10h`) keeps x and y (+0x2fc,
 /// +0x300) and the message's draw (`f_004c8d50`) centres the text on them in the menu font. Its
 /// only two callers (`f_00454b10`, `f_0045b1b0`) pass x 320 (`push 140h`), the middle of a 640
-/// screen, and pin the message to the screen (+0x304 = 1).
-pub const SCREEN_MESSAGE_INIT: u32 = 0x004c_8ac0;
+/// screen, and pin the message to the screen (+0x304 = 1); no other code sets +0x304. The draw
+/// (`message_draw`, thiscall, plain `ret`; reached only through the messages' vtable) reads x on
+/// every frame, so a pinned message is moved there, by the frame's width of that moment: a text
+/// that started in a wide frame stays centred when full screen is left (until 2026-11-23 the
+/// constructor's x argument was moved once, which kept the old width's place).
+pub const MESSAGE_DRAW: u32 = 0x004c_8d50;
+const MESSAGE_X: u32 = 0x2fc;
+const MESSAGE_PINNED: u32 = 0x304;
 
 /// `--original-turn-text`: the turn texts centred on x 320 of a wide frame (left of the middle).
 pub static ORIGINAL_TURN_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static IN_MESSAGE_DRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The x the last moved message was drawn at (for the camera log: once per change).
+static MESSAGE_LOGGED_X: AtomicU32 = AtomicU32::new(0);
 
 /// The x a screen message made for a 640 screen gets in a frame `extra` pixels wider.
 fn screen_message_x(x: u32, extra: u32) -> u32 {
     x.wrapping_add(extra / 2)
 }
 
-/// Replacement hook for `screen_message_init`: moves the x argument right by half the extra
-/// width, then the original runs as is (false). `--original-turn-text` leaves it.
-pub fn screen_message_init(c: &mut Cpu) -> bool {
+/// Replacement hook for `message_draw`: a pinned message (a turn text) is drawn with its x moved
+/// right by half the frame's extra width, then put back; other messages (at a map point, minus
+/// the camera), 640 frames and `--original-turn-text` run the original as is (false).
+pub fn message_draw(c: &mut Cpu) -> bool {
     let extra = frame_extra();
-    if extra == 0 || ORIGINAL_TURN_TEXT.load(Ordering::Relaxed) {
+    if extra == 0 || IN_MESSAGE_DRAW.load(Ordering::Relaxed) || ORIGINAL_TURN_TEXT.load(Ordering::Relaxed) || rd32(c.ecx + MESSAGE_PINNED) == 0 {
         return false;
     }
-    let at = c.esp + 4;
-    let x = screen_message_x(rd32(at), extra);
-    if crate::state().log_camera {
-        eprintln!("gorky17: widescreen: screen message at x {x}");
+    let at = c.ecx + MESSAGE_X;
+    let x = rd32(at);
+    let moved = screen_message_x(x, extra);
+    if crate::state().log_camera && MESSAGE_LOGGED_X.swap(moved, Ordering::Relaxed) != moved {
+        eprintln!("gorky17: widescreen: screen message at x {moved}");
     }
+    wr32(at, moved);
+    IN_MESSAGE_DRAW.store(true, Ordering::Relaxed);
+    let r = crate::call_guest(c, MESSAGE_DRAW, &[]);
+    IN_MESSAGE_DRAW.store(false, Ordering::Relaxed);
     wr32(at, x);
-    false
+    c.eax = r;
+    c.esp += 4; // the return address (plain ret)
+    true
 }
 
 /// The dialogue box (portrait and lines, e.g. before a battle): `dialogue_load` (`f_00458910`)
@@ -1224,6 +1285,56 @@ pub fn game_over_start(c: &mut Cpu) -> bool {
     true
 }
 
+/// `screen_rect_draw` (`f_00434930`, thiscall on the text canvas; x, y, the picture; `ret 0Ch`):
+/// draws a `screen_rect_copy` picture (header: width, height; pixels from +0x10) at x, y plus the
+/// canvas's origin (+0xc, +0x10), clipped to its rectangle (+0x14 left, +0x18 top, +0x1c right,
+/// +0x20 bottom, inclusive); rows at +0x24, +8 bytes apart, +0x28 bytes a pixel.
+pub const SCREEN_RECT_DRAW: u32 = 0x0043_4930;
+/// Where `game_over_draw` comes back to from its `screen_rect_draw`.
+const GAME_OVER_DRAW_RETURN: u32 = 0x0045_46f4;
+/// The game over picture's width when last logged.
+static GAME_OVER_LOGGED: AtomicU32 = AtomicU32::new(0);
+
+/// Where a picture `picture` wide goes in a frame `frame` wide: centred (negative when wider), and
+/// the columns left uncovered on each side.
+fn game_over_place(picture: i32, frame: i32) -> (i32, i32) {
+    let x = (frame - picture) / 2;
+    (x, x.max(0))
+}
+
+/// Replacement hook for `screen_rect_draw`, only for `game_over_draw`'s call: the game over's
+/// picture is taken once, at the frame's width of that moment, and drawn at 0, 0 every frame. When
+/// the width has changed since (full screen entered or left), it is drawn centred in the canvas's
+/// width, and when narrower the columns beside it are made black (they held the location as it was
+/// before the fade); then the original runs (false). Same width: as is.
+pub fn game_over_picture(c: &mut Cpu) -> bool {
+    if rd32(c.esp) != GAME_OVER_DRAW_RETURN || !enabled() {
+        return false;
+    }
+    let canvas = c.ecx;
+    let picture = rd32(c.esp + 12);
+    let (left, top, right, bottom) = (rd32(canvas + 0x14) as i32, rd32(canvas + 0x18) as i32, rd32(canvas + 0x1c) as i32, rd32(canvas + 0x20) as i32);
+    let (width, frame) = (rd32(picture) as i32, right - left + 1);
+    if width <= 0 || frame <= 0 || width == frame {
+        return false;
+    }
+    let (x, side) = game_over_place(width, frame);
+    if crate::state().log_camera && GAME_OVER_LOGGED.swap((width as u32) << 16 | frame as u32, Ordering::Relaxed) != ((width as u32) << 16 | frame as u32) {
+        eprintln!("gorky17: widescreen: game over picture {width} wide in a {frame} frame at x {x}");
+    }
+    wr32(c.esp + 4, rd32(c.esp + 4).wrapping_add(x as u32));
+    if side > 0 {
+        let (pitch, pixels, bytes) = (rd32(canvas + 8), rd32(canvas + 0x24), rd32(canvas + 0x28));
+        let black = vec![0u8; (side as u32 * bytes) as usize];
+        for y in top..=bottom {
+            let row = pixels.wrapping_add(pitch.wrapping_mul(y as u32));
+            crate::cpu::write_bytes(row.wrapping_add(left as u32 * bytes), &black);
+            crate::cpu::write_bytes(row.wrapping_add((right + 1 - side) as u32 * bytes), &black);
+        }
+    }
+    false
+}
+
 pub const SOUND_PLACE_VOLUME_PAN: u32 = 0x0043_2a70;
 /// The double `sound_place_volume_pan` adds to the camera's x for the screen's centre (320.0;
 /// read by that function only).
@@ -1586,7 +1697,7 @@ pub fn update_view(c: &mut Cpu) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, camera_centre, centred_box, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
+    use super::{bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
@@ -1691,6 +1802,20 @@ mod tests {
         assert_eq!(screen_message_x(320, 0), 320);
         assert_eq!(screen_message_x(320, 214), 427); // 854: the middle
         assert_eq!(screen_message_x(320, 640), 640); // 1280
+    }
+
+    #[test]
+    fn the_battle_summary_box_is_centred_in_each_frames_width() {
+        assert_eq!(battle_summary_x(0), 10); // 640: the original's place
+        assert_eq!(battle_summary_x(214), 117); // 854
+        assert_eq!(battle_summary_x(128), 74); // 768
+    }
+
+    #[test]
+    fn a_game_over_picture_from_another_width_is_centred() {
+        assert_eq!(game_over_place(640, 854), (107, 107)); // taken in a window, shown in full screen
+        assert_eq!(game_over_place(854, 640), (-107, 0)); // the other way: its middle shown
+        assert_eq!(game_over_place(768, 854), (43, 43));
     }
 
     #[test]

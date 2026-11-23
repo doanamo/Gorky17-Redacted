@@ -1,0 +1,17 @@
+# Widescreen: the battle summary with a change of width while it shows, as leaving and entering
+# full screen does (input.rs `width`): the box, its scroll bar and the Close button must stay
+# centred in each frame's width (widescreen.rs, battle_summary_place). Run with
+# INPUT=Source/Runtime/WideVictoryResize.txt Source/Runtime/ReproBattle.sh --victory 1100
+# --widescreen 854 --original-menu ... As WideVictory.txt: the summary is up by frame 1600.
+50 move 320 296     # main menu: onto "load"
+60 click left
+100 move 320 299    # onto slot 1 ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1650 width 640      # leaves full screen with the summary up
+1700 width 854      # and goes back
+1750 width 640      # and out again
+1800 move 313 413   # Close, centred in the 640 frame
+1810 click left

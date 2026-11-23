@@ -179,12 +179,19 @@
 0x00430200 replace camera_move_to
 # The battle summary (after a won battle) puts its box at x 10 (mov eax,0Ah), from which it places
 # its scroll bar and Close button: + half the extra width centres it. Its start's hook undoes an
-# earlier summary's move of the button and keeps --original-battle-summary (widescreen.rs).
+# earlier summary's move of the button and keeps --original-battle-summary; its update and draw
+# move the box, scroll bar and button again when the frame's width changes (widescreen.rs).
 0x00451d8a width 0xa x1/2 battle_summary_x
 0x00451d70 replace battle_summary_start
+0x00451f60 replace battle_summary_update
+0x00452120 replace battle_summary_draw
 # The turn texts ("Enemy Turn", "Player Turn") are screen messages made at x 320 (push 140h) by
-# their two callers: the constructor's hook moves x right by half the extra width (widescreen.rs).
-0x004c8ac0 replace screen_message_init
+# their two callers, pinned to the screen: the messages' draw moves a pinned one right by half the
+# frame's extra width, every frame (widescreen.rs).
+0x004c8d50 replace message_draw
+# The game over's picture is taken once, at that moment's width: game_over_draw's
+# screen_rect_draw centres it when the frame's width has changed since (widescreen.rs).
+0x00434930 replace screen_rect_draw
 # The dialogue box (portrait and lines) is centred on the 640 screen once, when a dialogue loads
 # (x = (280h - its width) / 2 at 0x458dfa). Its two draws (the dialogue mode's vtable 0x508df8:
 # dialogue_draw, and the box's rectangle) run with x moved by half the frame's extra width, every

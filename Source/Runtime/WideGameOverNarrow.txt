@@ -1,0 +1,13 @@
+# Widescreen: the game over screen when the frame narrows, as leaving full screen does (input.rs
+# `width`). Run with INPUT=Source/Runtime/WideGameOverNarrow.txt Source/Runtime/ReproBattle.sh
+# --game-over 1100 --widescreen 854 --original-menu ...: the game over starts at frame 1100 in the
+# first battle and its picture is taken at 854 about 180 frames later; at 1400 the frame becomes
+# 640 and shows the picture's middle (widescreen.rs, game_over_picture).
+50 move 320 296     # main menu: onto "load"
+60 click left
+100 move 320 299    # onto slot 1 ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1400 width 640      # a window with the game over up

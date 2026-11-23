@@ -150,7 +150,7 @@
 0x00432720  positional_sound_update      sure   per frame: stops the sound once it no longer plays, else updates its volume and pan from its place
 0x00432a70  sound_place_volume_pan       sure   a positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0); full volume within 320 px, no pan within 320 px across
 0x00434740  screen_rect_copy             guess  thiscall on the text canvas: copies a rectangle (x, y, width, height) of it into a buffer whose header keeps the size; the game over screen's still
-0x00434930  screen_rect_draw             guess  thiscall on the text canvas: draws a screen_rect_copy buffer back at x, y with its own size
+0x00434930  screen_rect_draw             sure   thiscall on the text canvas (x, y, buffer; ret 0Ch): draws a screen_rect_copy buffer (header: width, height; pixels from +0x10) at x, y, clipped to the canvas; hooked for game_over_draw's call (widescreen.rs)
 0x00434f70  blit_surface_rect            guess  copies a rectangle of a surface into the canvas (this): x, y, surface, source x, y, width, height (ret 1Ch); the slot picture
 0x00435200  canvas_draw_line             guess  thiscall on the text canvas: a line from x0, y0 to x1, y1 in a colour (ret 14h); draw_main_menu draws the picture's 1-pixel black border with four of them every frame
 0x00436940  create_video_stream          sure   creates DirectShow's multimedia stream (CoCreateInstance) for a video
@@ -220,8 +220,8 @@
 0x00451240  battle_mode_update           guess  the normal battle mode's per-frame update: gives the mouse to battle_panel_update first, then the ground
 0x00451630  ground_point_act             guess  stdcall (x, y): the screen point (only x < 640, y < 480) to a 3D pick (f_00496640) and a map point, then acts on it (f_00427780) with a sound for yes or no; its 640 is fixed (widescreen: clicks right of 640 ignored)
 0x00451d70  battle_summary_start         sure   starts the battle summary (mode 0x650460, vtable 0x508c40): box at x 10 (a width patch: centred), y 50, the heroes' rows, the scroll bar, the Close rectangle 0x524788 moved once; hooked (widescreen.rs)
-0x00451f60  battle_summary_update        guess  the battle summary's per-frame update (its rows, scroll bar, the Close button at 0x524788)
-0x00452120  battle_summary_draw          guess  draws the battle summary from its x, y (+0x260, +0x264): frame, each hero's row (portrait, name, results), Close
+0x00451f60  battle_summary_update        sure   the battle summary's per-frame update (its rows, scroll bar, the Close button at 0x524788); hooked: the box, scroll bar and button re-placed when the frame's width changes (widescreen.rs)
+0x00452120  battle_summary_draw          sure   draws the battle summary from its x, y (+0x260, +0x264): frame, each hero's row (portrait, name, results), Close; hooked as the update
 0x00452520  aim_mode_update              sure   the attack aiming mode's per-frame update: right click cancels, left click attacks the tile under the mouse; hooked (aim.rs) so a click on the battle panel cancels
 0x004526a0  aim_mode_draw                sure   draws the aiming mode's panel and the crosshair at the mouse (frame 6 + hit chance / 10)
 0x00452a00  aim_mode_cancel              sure   leaves the aiming mode: back to the previous mode (and the defend animation if a defend was on)
@@ -349,10 +349,10 @@
 0x004c2200  signature_command            sure   script command Signature(n): signature_show(n), or signature_hide with -1; also run by the scriptlet runner f_004763f0
 0x004c2270  script_register_command    guess  registers a script command (name, handler); the item commands are registered in one long run of calls
 0x004c65c0  mesh_part_draw               guess  draws one mesh part: mesh_faces_a or mesh_faces_b (by a flag) with the part's face list (+0x7c), face count (+0x24) and a vertex callback
-0x004c8ac0  screen_message_init          sure   constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init); widescreen.rs moves x by half the extra width
+0x004c8ac0  screen_message_init          sure   constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init)
 0x004c8b50  message_init                 guess  the battle message's common setup: copies the text (+0x2d4, 32 bytes), colour, scale 1.0 (+0x318), state 1, x and y from a map point (+0x304 = 0: moves with the camera)
 0x004c8c20  message_update               guess  tick of a battle message such as a damage number (class 0x50925c, drawn by message_draw): fades in, holds, fades out (alpha +0x308) and rises (y in pixels +0x300 += +0x2d0)
-0x004c8d50  message_draw                 guess  draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set, faded by its state
+0x004c8d50  message_draw                 sure   draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set (pinned: only the turn texts), faded by its state; hooked: pinned ones centred in the frame's width every frame (widescreen.rs)
 0x004c8f40  camera_glide_init            guess  constructor of a camera glide (this, x, y: a map point): goal x - 320 (as -140h), y - 240, done at once if near; widescreen.rs moves x by half the extra width
 0x004c9100  camera_glide_start           guess  allocates a camera glide (0x2e8 bytes) and constructs it (camera_glide_init) for a map point (x, y)
 

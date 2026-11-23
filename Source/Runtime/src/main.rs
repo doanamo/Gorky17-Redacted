@@ -945,7 +945,9 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             item_tooltip::draw(c)
         }),
         widescreen::BATTLE_SUMMARY_START => widescreen::battle_summary_start(c),
-        widescreen::SCREEN_MESSAGE_INIT => widescreen::screen_message_init(c),
+        widescreen::BATTLE_SUMMARY_UPDATE | widescreen::BATTLE_SUMMARY_DRAW => widescreen::battle_summary_place(c),
+        widescreen::MESSAGE_DRAW => widescreen::message_draw(c),
+        widescreen::SCREEN_RECT_DRAW => widescreen::game_over_picture(c),
         widescreen::DIALOGUE_DRAW | widescreen::DIALOGUE_BOX_DRAW => widescreen::dialogue_draw(c, function),
         widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
         0x0048_1ce0 => party::refresh(c),
