@@ -1,6 +1,6 @@
 # Analysis results (Phase 1)
 
-The original analysis plan and the results of every step. The plan and status are in `PROJECT.md`, decisions in `DECISIONS.md`, the Phase 1 summary in `HISTORY.md`. Moved out of `PROJECT.md` on 2026-11-14, and from `Tools/Analysis/` to `Docs/` on 2026-11-23. The numbers here are checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `Tools/Analysis/Scripts/RunReports.sh`.
+The original analysis plan and the results of every step. The plan is in `PROJECT.md`, decisions in `DECISIONS.md`, the Phase 1 summary in `HISTORY.md`. Moved out of `PROJECT.md` on 2026-11-14, and from `Tools/Analysis/` to `Docs/` on 2026-11-23. The numbers here are checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `Tools/Analysis/Scripts/RunReports.sh`.
 
 ## Phase 1 analysis plan (historical: as written 2026-11-12)
 
