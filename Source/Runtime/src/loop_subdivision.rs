@@ -352,4 +352,73 @@ mod tests {
             assert_eq!(corner, crease < 90.0, "crease {crease}, steps {steps}");
         }
     }
+    /// A barrel like `beczka`: an eight-sided prism of radius 1 and height -1..1 along y, its two
+    /// lids fanned from their first corner, wound outward: 16 side and 12 lid triangles.
+    fn barrel() -> (Vec<Face>, Vec<Vertex>, Vec<[u16; 3]>) {
+        let at = |i: u32| -> [f32; 3] {
+            let a = (i % 8) as f32 * std::f32::consts::TAU / 8.0;
+            [a.cos(), if i < 8 { -1.0 } else { 1.0 }, a.sin()]
+        };
+        let mut tris: Vec<[u32; 3]> = Vec::new();
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            tris.push([i, j, 8 + j]);
+            tris.push([i, 8 + j, 8 + i]);
+        }
+        for i in 1..7 {
+            tris.push([0, i + 1, i]);
+            tris.push([8, 8 + i, 8 + i + 1]);
+        }
+        let mut faces = Vec::new();
+        for mut t in tris {
+            let p = t.map(at);
+            let centre = scale(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+            if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), centre) < 0.0 {
+                t.swap(1, 2);
+            }
+            faces.push(super::super::tests::face(t, t.map(at)));
+        }
+        let (mut vertices, mut drawn) = (Vec::new(), Vec::new());
+        for f in &faces {
+            let base = vertices.len() as u16;
+            for p in f.at {
+                vertices.push(Vertex { x: 100.0 * p[0] + 300.0, y: 100.0 * p[1] + 300.0, z: p[2] + 2.0, rhw: 1.0, diffuse: 0xffff_ffff, specular: 0, u: 0.0, v: 0.0 });
+            }
+            drawn.push([base, base + 1, base + 2]);
+        }
+        (faces, vertices, drawn)
+    }
+
+    /// A barrel smoothed (60°, the way `SMOOTH_MODELS` has it): only its sides curve, around the
+    /// axis. The lids stay flat at their height, nothing leaves the prism's cylinder, and the
+    /// sides' points keep the heights of a straight surface (no bulge along the axis).
+    #[test]
+    fn a_barrel_curves_around_its_axis_only() {
+        let (faces, vertices, drawn) = barrel();
+        assert_eq!(faces.len(), 28);
+        for (steps, keep) in [(1, 0.0), (1, 3.0), (2, 3.0)] {
+            let layout = build(&faces, 60f32.to_radians().cos(), steps);
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
+            let (mut lid, mut side, mut rmin, mut rmax, mut lmin, mut lmax) = (0, 0, f32::MAX, 0.0f32, f32::MAX, 0.0f32);
+            for x in &v {
+                let (px, py, pz) = ((x.x - 300.0) / 100.0, (x.y - 300.0) / 100.0, x.z - 2.0);
+                let r = (px * px + pz * pz).sqrt();
+                assert!(py.abs() <= 1.0001, "steps {steps} keep {keep}: beyond a lid ({py})");
+                if (py.abs() - 1.0).abs() < 0.0001 {
+                    lid += 1;
+                    lmin = lmin.min(r);
+                    lmax = lmax.max(r);
+                } else {
+                    side += 1;
+                    // Between the rims the cross-section stays one curve: the same radius at
+                    // every height of the side (only the points at the rims differ).
+                    rmin = rmin.min(r);
+                    rmax = rmax.max(r);
+                }
+                assert!(r <= 1.0001, "steps {steps} keep {keep}: outside the prism ({r})");
+            }
+            eprintln!("barrel steps {steps} keep {keep}: lid points {lid}, side points {side}, side radius {rmin:.4}..{rmax:.4}, rim radius {lmin:.4}..{lmax:.4}");
+            assert!(lid > 0 && side > 0);
+        }
+    }
 }

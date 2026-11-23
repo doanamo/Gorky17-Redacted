@@ -1703,7 +1703,7 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
 mod tests {
     use super::*;
 
-    fn face(position: [u32; 3], at: [[f32; 3]; 3]) -> Face {
+    pub(crate) fn face(position: [u32; 3], at: [[f32; 3]; 3]) -> Face {
         Face { position, vertex: [0; 3], at, visible: true, uv: [[0.0; 2]; 3] }
     }
 
