@@ -91,6 +91,13 @@ pub fn set_layer(layer: Layer) {
     *NEXT_LAYER.lock().unwrap() = Some(layer);
 }
 
+/// Drops the panel layer of the frame being drawn (widescreen.rs: a fade frame shows a copied
+/// picture, its panel already in it; a layer left from drawing that picture would show the panel
+/// at full brightness over the fade).
+pub fn clear_layer() {
+    *NEXT_LAYER.lock().unwrap() = None;
+}
+
 /// Changes the panel layer of the frame being drawn, if it has one (widescreen.rs: holes where the
 /// game drew over the panel after it).
 pub fn edit_layer(f: impl FnOnce(&mut Layer)) {

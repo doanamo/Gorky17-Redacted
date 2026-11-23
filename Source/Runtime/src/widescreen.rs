@@ -1312,6 +1312,8 @@ pub fn game_over_text(c: &mut Cpu) -> bool {
 /// left the last 2 pixels of each row to the MMX path undone (the game over screen's last 2
 /// columns not red, the fades' not darkened); the plain path does them all.
 const MMX: u32 = 0x0065_9114;
+/// `fade_draw` (`f_00481810`).
+const FADE_DRAW: u32 = 0x0048_1810;
 /// Inside our call of one of those functions.
 static WITHOUT_MMX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1319,7 +1321,16 @@ static WITHOUT_MMX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// work with (640 + the frame's extra, as their width patches) isn't a multiple of 4, the original
 /// runs with the MMX flag cleared, then it is set back. False (the original as is) otherwise: in
 /// 4:3 and at 768 nothing changes.
+///
+/// **The fade's frames get no panel layer:** a fade (`fade_draw`) draws a copy of an earlier
+/// picture, the scaled panel already in it and darkened with it. The battle's end draws the
+/// location once for that copy (`change_location`, before `screen_copy_for_fade`), which leaves
+/// that drawing's panel layer waiting for the next Flip: the first fade frame showed the panel at
+/// full brightness over the darkened picture, a flash (the user's report, 2026-11-23).
 pub fn without_mmx(c: &mut Cpu, function: u32) -> bool {
+    if function == FADE_DRAW && !WITHOUT_MMX.load(Ordering::Relaxed) {
+        crate::display::clear_layer();
+    }
     if crate::state().log_camera && !WITHOUT_MMX.load(Ordering::Relaxed) {
         eprintln!(
             "gorky17: widescreen: screen copy/fade {function:#x}: extra {} active {} locked {:#x} pitch {} args {:#x} {:#x}",

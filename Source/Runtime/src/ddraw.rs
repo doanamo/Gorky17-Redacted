@@ -949,7 +949,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                         }
                         dd.video_layer = video.is_some();
                         if let (Some(folder), Some(v)) = (s.save_screens.as_deref(), video.as_ref()) {
-                            if dd.screen_updates % s.screens_every == 0 {
+                            if crate::save_now(s.screens_every, s.screens_from, dd.screen_updates) {
                                 crate::display::save_video_window(&folder.join(format!("window_{:06}.bmp", dd.screen_updates)), &frame, width, v);
                             }
                         }
@@ -960,7 +960,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                         eprintln!("  screen {}: picture {hash:016x}", dd.screen_updates);
                     }
                     if (w, h) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
-                        save_picture(s.save_screens.as_deref(), s.screens_every, "screen", dd.screen_updates, pixels, pitch);
+                        save_picture(s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.screen_updates)), "screen", dd.screen_updates, pixels, pitch);
                     }
                 }
             }
@@ -1187,7 +1187,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     if s.trace {
                         r.sync(f); // the trace's picture hash reads guest memory
                     }
-                    if let Some(folder) = s.save_screens.as_deref().filter(|_| dd.frames % s.screens_every == 0) {
+                    if let Some(folder) = s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)) {
                         r.sync(f);
                         // The GPU's picture at full resolution too, next to the 640×480 one.
                         let path = folder.join(format!("frame_{:06}_full.bmp", dd.frames));
@@ -1227,14 +1227,14 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             }
             let software = dd.metal.is_none();
             // The panel layer (widescreen.rs), taken with the picture: a copy for the saved one.
-            let layer = s.save_screens.as_ref().filter(|_| dd.frames % s.screens_every == 0).and_then(|_| crate::display::layer_copy());
+            let layer = s.save_screens.as_ref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)).and_then(|_| crate::display::layer_copy());
             let front = dd.surface(this).expect("front");
             if (front.width, front.height) == (crate::widescreen::width(), crate::display::HEIGHT as u32) && software {
                 crate::display::submit(front.pixels, front.pitch);
             }
             if (front.width, front.height) == (crate::widescreen::width(), crate::display::HEIGHT as u32) {
                 let (pixels, pitch) = (front.pixels, front.pitch);
-                save_picture(s.save_screens.as_deref(), s.screens_every, "frame", dd.frames, pixels, pitch);
+                save_picture(s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)), "frame", dd.frames, pixels, pitch);
                 if let (Some(folder), Some(layer)) = (s.save_screens.as_deref(), layer) {
                     // As the window shows it: the panel's layer over the frame (`shown_NNNNNN.bmp`).
                     let w = (crate::widescreen::active() as usize).min(pitch as usize / 2);
@@ -1424,11 +1424,9 @@ pub fn print_census() {
 
 /// With --save-screens: saves every 500th picture of a kind ("screen": drawn straight onto the
 /// screen; "frame": flipped) as <folder>/<kind>_NNNNNN.bmp, to look at runs without a screen.
-fn save_picture(folder: Option<&std::path::Path>, every: u32, kind: &str, n: u32, pixels: u32, pitch: u32) {
+/// Saves a picture to `folder` (None: the caller decided not to, `crate::save_now`).
+fn save_picture(folder: Option<&std::path::Path>, kind: &str, n: u32, pixels: u32, pitch: u32) {
     let Some(folder) = folder else { return };
-    if n % every != 0 {
-        return;
-    }
     let file = folder.join(format!("{kind}_{n:06}.bmp"));
     let w = (crate::widescreen::active() as usize).min(pitch as usize / 2);
     if let Err(e) = crate::display::save_bmp_sized(&file, &crate::display::read_picture_sized(pixels, pitch, w), w) {

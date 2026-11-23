@@ -19,7 +19,7 @@
 //! fraction).
 //!
 //! **Not blended:** a move of more than JUMP pixels in one tick (a new location, a loaded
-//! save, a cut to another place), more than one tick between two drawings, a camera changed
+//! save, a cut to another place), a change of the map's size (another location), more than one tick between two drawings, a camera changed
 //! outside a tick, and every screen but the location. The screen shake (`location_frame` adds
 //! rand() to the position while it draws and puts it back) works on top of the blended
 //! position.
@@ -27,7 +27,8 @@
 //! in fractions: `location_frame` gives it to the camera's scale every frame and the projection
 //! divides by it, so while the game draws, the zoom is the value between the last two ticks;
 //! afterwards the tick's is put back, into the camera's scale too. A change of more than
-//! ZOOM_JUMP in one tick is a cut.
+//! ZOOM_JUMP in one tick is a cut; a cut of the position or the map is a cut of the zoom too,
+//! and the other way round.
 //! `--tick-camera` turns this off (the original). `--log-camera` (a study) prints a line per
 //! drawing: tick count, fraction, the camera and the position shown.
 
@@ -60,6 +61,8 @@ struct Track {
     zoom_previous: f32,
     zoom_current: f32,
     zoom_shown: Option<f32>,
+    /// The map's size at the last drawing (camera +0x68/+0x6c): another map is a cut.
+    map: (i32, i32),
     draws: u64,
 }
 
@@ -99,9 +102,6 @@ pub fn before_draw() {
             t.zoom_current = zoom;
         }
     }
-    if (t.zoom_current - t.zoom_previous).abs() > ZOOM_JUMP {
-        t.zoom_previous = t.zoom_current;
-    }
     match t.tick {
         Some(last) if tick == last.wrapping_add(1) => {
             t.previous = t.current;
@@ -115,9 +115,17 @@ pub fn before_draw() {
         }
     }
     t.tick = Some(tick);
-    if (t.current.0 - t.previous.0).abs() > JUMP || (t.current.1 - t.previous.1).abs() > JUMP {
+    // A cut in either the position or the zoom, or another map, is a cut in both: the battle's
+    // end showed the location's first frame at the battle's zoom (1.36 for a 640 map zoomed to
+    // fit at 854, widescreen.rs) blending to 1.0, as the camera jumped (the user's report,
+    // 2026-11-23).
+    let map = (rd32(CAMERA + 0x68) as i32, rd32(CAMERA + 0x6c) as i32);
+    let jump = (t.current.0 - t.previous.0).abs() > JUMP || (t.current.1 - t.previous.1).abs() > JUMP;
+    if jump || (t.zoom_current - t.zoom_previous).abs() > ZOOM_JUMP || map != t.map {
         t.previous = t.current;
+        t.zoom_previous = t.zoom_current;
     }
+    t.map = map;
     let fraction = f32::from_bits(rd32(FRACTION));
     let screen = rd32(SCREEN);
     let mut shown = now;

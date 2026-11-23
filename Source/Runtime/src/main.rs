@@ -97,6 +97,7 @@
 //!                      without a screen (a wide frame with the scaled panel also as
 //!                      shown: shown_NNNNNN.bmp, the window's panel layer over it)
 //!   --screens-every <n>  with --save-screens: every n-th instead of every 500th
+//!   --screens-from <n>  with --save-screens: none before the n-th (a close look at one moment)
 //!   --quit-after <seconds>  end the program (exit code 4) if it still runs then: for
 //!                      unattended runs, e.g. a game paused because its window has no focus
 //!   --quit-after-frames <n>  end the program (exit code 4) at the n-th flipped frame: an
@@ -409,6 +410,8 @@ pub struct State {
     pub save_screens: Option<std::path::PathBuf>,
     /// --screens-every <n>: save every n-th instead (default 500).
     pub screens_every: u32,
+    /// --screens-from <n>: save none before the n-th screen update or flipped frame.
+    pub screens_from: u32,
     /// --quit-after-frames <n>: exit (code 4) at the n-th flipped frame (ddraw.rs, Flip).
     pub quit_after_frames: Option<u32>,
     /// --save-sound <file>: the game's sound, mixed, saved as WAV at the end (miles.rs).
@@ -427,6 +430,11 @@ pub struct State {
     pub miles: miles::Miles,
     /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --original-music).
     pub soundtrack: soundtrack::Soundtrack,
+}
+
+/// Whether --save-screens saves the n-th picture (`State::screens_every`, `screens_from`).
+pub fn save_now(every: u32, from: u32, n: u32) -> bool {
+    n >= from && n % every == 0
 }
 
 static mut STATE: Option<State> = None;
@@ -586,7 +594,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -706,6 +714,7 @@ fn game() {
             repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
             save_screens: value("--save-screens").map(std::path::PathBuf::from),
             screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
+            screens_from: value("--screens-from").and_then(|v| v.parse().ok()).unwrap_or(0),
             quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
             save_sound: value("--save-sound").map(std::path::PathBuf::from),
             skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
