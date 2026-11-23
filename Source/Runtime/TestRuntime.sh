@@ -331,6 +331,16 @@ group_newgame() {
     run "$d/new_game.txt" --trace --deterministic --skip-intro-videos --skip-videos-after 3 --input Source/Runtime/NewGame.txt --quit-after-frames 1000 --save-sound "$d/new_game.wav" --saves "$d/Saves"
     local R="$d/new_game.txt"
     expect "new game: ends at frame 1000"      "$code $(grep -c '^gorky17: quitting after 1000 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
+    # The cutscene's sound follows mvolume (amstream.rs): with all three volumes at 0 the run
+    # records no sound, and with --original-video-volume only the cutscene's sound is left.
+    mkdir -p "$d/SavesQuiet"
+    awk '{ print } /^\[HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17\]/ { print "\"mvolume\"=\"0\""; print "\"cvolume\"=dword:00000000"; print "\"vvolume\"=dword:00000000" }' "$d/Saves/Registry.reg" > "$d/SavesQuiet/Registry.reg"
+    cp "$d/SavesQuiet/Registry.reg" "$d/SavesQuietFull.reg"; mkdir -p "$d/SavesFull"; cp "$d/SavesQuiet/Registry.reg" "$d/SavesFull/Registry.reg"
+    run "$d/quiet.txt" --deterministic --skip-intro-videos --skip-videos-after 3 --input Source/Runtime/NewGame.txt --quit-after-frames 400 --save-sound "$d/quiet.wav" --saves "$d/SavesQuiet"
+    run "$d/full.txt" --deterministic --skip-intro-videos --skip-videos-after 3 --original-video-volume --input Source/Runtime/NewGame.txt --quit-after-frames 400 --save-sound "$d/full.wav" --saves "$d/SavesFull"
+    peak() { python3 -I -c 'import wave,array,sys
+w=wave.open(sys.argv[1]); d=array.array("h",w.readframes(w.getnframes())); print(max(map(abs,d)))' "$1"; }
+    expect "new game: the cutscene's sound follows mvolume" "$(peak "$d/quiet.wav"),$(peak "$d/full.wav" | awk '{print ($1>1000)}')" "0,1"
     expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
     expect "new game: cutscene played, 3 s"    "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //'),$(grep -oE '^  video ends after [0-9.]+ s of [0-9.]+ s' $R | sed 's/^  //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s, sound 114.0 s from 0.200 s,video ends after 3.0 s of 114.2 s'
     # The video player (amstream.rs on FFmpeg): the game draws each picture straight onto the

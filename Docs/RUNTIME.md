@@ -318,7 +318,7 @@ The game now plays its sounds: Miles starts, the sounds are decoded and mixed, a
 | `vvolume` (number, default 100) | speech (dialogue MP3) | `music_player_set_voice_volume`: 0-100, `play_speech` sets its sound to x*127/100 |
 | `sound` (number, default 1) | effects on/off (0x523ee8) | `sound_play`, `sound_is_playing`, `sound_set_pan` and `sound_set_volume` do nothing when it is 0; **music and speech are not switched off by it** (the original's behaviour, kept) |
 - **Checked** (`TestRuntime.sh golden`, 1 new check): the golden run with the three volumes at 0 in the registry records no sound at all (peak 0; 25,522 at the defaults). By hand: cvolume 20, mvolume 30, vvolume 40 lowered the golden run's recorded loudness 4.3 times; `sound` 0 took the effects out (peak 17,463 to 12,740, the music stays).
-- **Not changed:** videos' sound (above). No `--original-…` switch: behaviour is the original's.
+- **Videos follow `mvolume` (2026-11-23, the user's wish):** the game never sets a volume on its DirectShow audio stream, so the original played videos at full level. Now `SetState(run)` (`amstream.rs`) reads the master volume the game keeps (the double at 0x523ee0) and starts the video's sound at that level; **`--original-video-volume`** keeps the full level. Check (`TestRuntime.sh newgame`): with all three volumes at 0 the run records no sound (peak 0), with `--original-video-volume` the cutscene's sound is there. Videos don't play while the options screen is open, so reading it at the start is enough.
 
 ### The videos' sound (2026-11-15)
 The videos now play their sound, through the same mixer as Miles' sounds (`amstream.rs`, `ffmpeg.rs`, `decode_video_sound`).
@@ -327,7 +327,7 @@ The videos now play their sound, through the same mixer as Miles' sounds (`amstr
 - **Lined up with the pictures:** pictures count from the first picture's timestamp, so the sound is moved by its own first timestamp minus that: `topware.asf` and `introkon.asf` start their sound 0.200 s after the first picture (silence put in front), `logo.asf` and `intro.asf` together. The log line says it: `video "...": 640x320, 13.1 s, sound 12.4 s from 0.200 s`.
 - **Recording:** each change to the mixer first records up to that moment, so `--save-sound` gets the videos' sound in place even though videos draw without flipping. The golden run's two recordings are still identical, the start-up videos are no longer silent, and a new-game recording (menu, cutscene, location) was sent to the user.
 - **Checks** (`TestRuntime.sh`): the start-up videos' and the cutscene's lines with their sound's length and start.
-- **Not yet:** heard on the Mac itself. (A video's sound is not scaled by the registry volumes: the game never sets a volume on its DirectShow audio stream, so the original played it at full level.)
+- **Not yet:** heard on the Mac itself. (Since 2026-11-23 a video's sound follows `mvolume`: see "The volume options".)
 
 ### Skipping videos and background runs (2026-11-15)
 The user: repros should run in the background (no focus, no sound) and skip videos with Escape; full screen applied late during videos.

@@ -94,6 +94,7 @@
 //!                      at the game's loudness (soundtrack.rs)
 //!   --soundtrack-levels  the soundtrack at its own (mastered, louder) levels
 //!   --original-music   the game's own music even when a soundtrack is there
+//!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
 //!   --keep-background-rate  do not slow the drawing to 10 frames a second while the
@@ -287,6 +288,9 @@ pub struct State {
     /// the default since 2026-11-21, the user's wish; off with --no-smooth-models or
     /// --original-models).
     pub smooth_models: bool,
+    /// The videos' sound at the game's effects volume (`mvolume`; amstream.rs); off with
+    /// --original-video-volume (the original played it at full level).
+    pub video_master_volume: bool,
     /// --smooth-objects: every object smoothed, not only the characters.
     pub smooth_objects: bool,
     /// --wireframe-characters: the characters drawn as lines (smooth_models.rs `wireframe_draw`).
@@ -685,6 +689,7 @@ fn game() {
             log_shadow: flag("--log-shadow"),
             log_meshes: flag("--log-meshes"),
             log_smooth: flag("--log-smooth"),
+            video_master_volume: !flag("--original-video-volume"),
             smooth_models: !flag("--no-smooth-models") && !flag("--original-models"),
             smooth_objects: flag("--smooth-objects"),
             wireframe_characters: flag("--wireframe-characters"),

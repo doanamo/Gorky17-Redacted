@@ -23,7 +23,7 @@
 //! addresses are placeholders named "AMSTREAM.DLL!Interface::Method", so `--trace` logs every
 //! call and a method without a stand-in stops the run with its name.
 
-use crate::cpu::{Cpu, arg, rd16, stdcall_return, wr32};
+use crate::cpu::{Cpu, arg, rd16, rd32, stdcall_return, wr32};
 use crate::ddraw::{Guid, guid, guid_text, read_guid};
 use crate::heap::Heap;
 
@@ -358,7 +358,12 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let at = std::time::Duration::from_micros(now);
             let audio = crate::miles::audio();
             match sound {
-                Some(samples) => audio.play(at, sound_voice(this), samples, 1, 1.0, 1.0),
+                Some(samples) => {
+                    // The game's master volume for effects (`set_master_volume`, a double at
+                    // 0x523ee0, 0.0-1.0, set from `mvolume`): the videos follow it too.
+                    let master = if s.video_master_volume { f64::from_bits(rd32(0x523ee0) as u64 | (rd32(0x523ee4) as u64) << 32).clamp(0.0, 1.0) as f32 } else { 1.0 };
+                    audio.play(at, sound_voice(this), samples, 1, master, master)
+                }
                 None => audio.stop(at, sound_voice(this)),
             }
             stdcall_return(c, 2, S_OK);
