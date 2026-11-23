@@ -252,6 +252,16 @@ print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0
     expect "sound: Miles started"              "$(grep '^gorky17: sound: Miles started' $R)" "gorky17: sound: Miles started (44100 Hz, 16 bits, 2 channels asked); no output device (deterministic or background run, or none found): silent"
     expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' $R | sed 's/^call MSS32.DLL!//' | sort -u | paste -sd, -)" "_AIL_quick_halt@4,_AIL_quick_load_mem@8,_AIL_quick_play@8,_AIL_quick_set_volume@12,_AIL_quick_shutdown@0,_AIL_quick_startup@20,_AIL_quick_status@4,_AIL_quick_unload@4"
     expect "sound: sounds loaded, played"      "$(grep -E '^  sound 0x[0-9a-f]+: ' $R | sed -E 's/^  sound 0x[0-9a-f]+: //' | paste -sd';' -)|$(grep -cE '^  sound 0x[0-9a-f]+ plays ' $R | tr -d ' ')" "MP3, 4845400 bytes, 302.84 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s|7"
+    # The game applies its volume options itself, through Miles (mvolume: the effects' master,
+    # cvolume: the music, vvolume: the speech): the same run with all three at 0 in the registry
+    # (the first run's Registry.reg with them added) records no sound at all.
+    mkdir -p "$d/SavesQuiet"
+    # (the game writes them only when the options are left, so they are added to its section)
+    awk '{ print } /^\[HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17\]/ { print "\"mvolume\"=\"0\""; print "\"cvolume\"=dword:00000000"; print "\"vvolume\"=dword:00000000" }' "$d/Saves/Registry.reg" > "$d/SavesQuiet/Registry.reg"
+    run "$d/quiet_run.txt" --deterministic --skip-intro-videos --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$d/quiet.wav" --saves "$d/SavesQuiet"
+    peak() { python3 -I -c 'import wave,array,sys
+w=wave.open(sys.argv[1]); d=array.array("h",w.readframes(w.getnframes())); print(max(map(abs,d)))' "$1"; }
+    expect "volumes: the registry's volumes at 0 silence the mix" "$(peak "$d/golden_1.wav" | awk '{print ($1>10000)}'),$(peak "$d/quiet.wav")" "1,0"
     expect "sound: two runs, the same sound"   "$(cmp -s "$d/golden_1.wav" "$d/golden_2.wav" && echo same || echo differ),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "same,11.7 s)"
     # COM starts (ole32.rs). The game applies the chosen device: full screen (style WS_POPUP, the
     # screen's size: the 640x480 it already has), then its renderer's DirectDraw setup.

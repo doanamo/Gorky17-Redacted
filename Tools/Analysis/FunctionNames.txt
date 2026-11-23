@@ -80,6 +80,8 @@
 0x0040d610  view_setup_c                 sure   another copy of view_setup_a's centre and scale set-up (from the renderer's width and height)
 0x0040d810  shadow_fill_triangle         guess  one shadow triangle, from the view's -1..1 scaled by N x 0.5, into the shadow buffer (f_0043e100; the Software Renderer: f_0043e6e0)
 0x0040e0b0  view_setup_d                 sure   another copy of view_setup_a's centre and scale set-up; runs while the location's characters are drawn (Software Renderer)
+0x0040ebe0  music_player_set_voice_volume sure   sets the music player object's speech volume (+4, 0-100, clamped): the registry's `vvolume`; play_speech scales it to Miles' 0-127
+0x0040ec00  music_player_set_music_volume sure   sets the music player object's music volume (+0, 0-100, clamped), the registry's `cvolume`, and applies it to the 4 track slots (AIL_quick_set_volume, x*127/100, pan 63)
 0x0040eed0  load_music                   sure   loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem)
 0x0040efc0  music_crossfade_to           guess  starts the music player's change to a slot (thiscall: slot, speed): change_location calls it with slot 3 (screenoff4) and 30; its fade runs in f_0040eff0
 0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
@@ -87,6 +89,8 @@
 0x00410ef0  start_loading_animation      sure   stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack)
 0x00410f50  loading_animation_thread     sure   the loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped
 0x004110a0  stop_loading_animation       sure   tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has
+0x004110f0  options_save              sure   writes the options to the registry: gamma, shadow, dialog, sound, mvolume (text), cvolume, vvolume, mp3
+0x00411240  options_load              sure   reads the options from the registry into the game's globals and applies them: gamma, shadow, dialog, sound (0x523ee8), mvolume (set_master_volume), cvolume and vvolume (kept in 0x51d6c0 and 0x54c798 until the music player exists), mp3
 0x004129e0  release_menu_thumbnail       guess  releases the two thumbnail surfaces (0x54c880, the screen captured on entering the menu, and 0x54c7a0, the one loaded for the hovered slot); the menu's teardown calls it
 0x00412f70  menu_refresh                 sure   refreshes the load/save menu (this = menu): finds the newest save (item i = file i+1), selects it and scrolls to it; hooked (quick_save.rs) to run without our quick slot
 0x00413380  play_intro_video             guess  plays introkon.asf
@@ -205,6 +209,7 @@
 0x004504b0  sound_is_playing             sure   whether the sound object still plays: AIL_quick_status is 3 (Miles' QSTAT_PLAYING)
 0x004504f0  sound_set_pan                sure   sets the sound object's pan (0, 63 or 126; AIL_quick_set_volume)
 0x00450530  sound_set_volume             sure   sets the sound object's volume (AIL_quick_set_volume)
+0x004505a0  set_master_volume         sure   sets the effects' master volume (double 0.0-1.0, clamped; global 0x523ee0): the registry's `mvolume` / 100
 0x00450770  give_item_mode_update        sure   out of battle, the mode giving an item (the panel's give button, then an item from the list; tooltip 0x1f7/0x20a; this+0x68 the item): a left click on another hero gives it (or opens the count dialog when the hero has more of it), right click cancels; hooked (aim.rs)
 0x00450ad0  use_item_mode_enter          sure   thiscall on the use mode, (item): remembers the current mode (+0x6c) and the item (+0x68), makes itself current
 0x00450af0  use_item_mode_update         sure   out of battle, the mode using an item (picked in the item list or the hand; tooltip 0x12 healing or 0x4, 0x20b; this+0x68 the item, +0x6c the previous mode): a left click on a hero calls use_healing_item, then the mode ends; hooked (aim.rs, item_reuse.rs: the next item of the kind stays picked)

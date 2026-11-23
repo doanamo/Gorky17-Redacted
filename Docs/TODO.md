@@ -134,7 +134,6 @@ _(none yet)_
 
 ## Settings
 
-- Apply the game's volume settings (registry `mvolume`, `cvolume`, `vvolume`, `sound`) to our mixer (from the Phase 3/4 roadmap) [Medium]
 - Check that every option the game offers is kept between runs (`Saves/Registry.reg`) (from the Phase 4 roadmap) [Low]
 - Change `Saves/Registry.reg` into a readable config file (INI, JSON or similar) [Medium]
 
