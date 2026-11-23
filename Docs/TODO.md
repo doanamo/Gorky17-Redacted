@@ -18,6 +18,8 @@ Bugs add their category before the priority:
 
 `- [ ] Bug description [Category · Priority]`
 
+A finished task or bug is removed, not ticked (git keeps it). Only the numbered original-game bugs stay when fixed, ticked, since code and documents refer to them by number.
+
 **Categories** (follow the folders in `AGENTS.md`):
 
 - **Analysis**: Ghidra work and analysis helpers (`Tools/Analysis/`)
@@ -37,11 +39,6 @@ Bugs add their category before the priority:
 Priorities are my best estimate from the task itself. Change any tag if you disagree.
 
 ## Bugs
-
-- [x] Always restore the hidden HUD (with the spacebar) after combat or a transition [Runtime · Medium] *(2026-11-22: fixed in `hud_restore.rs`: the panel byte 0x5247d0 that Space flips is set back to shown when a battle starts or ends (0x696ea0), a cutscene's letterbox starts or ends (PANORAMA_ON, 0x64eb14) and when a location has loaded (`stop_loading_animation`: location changes, battles, loaded saves); in the original only `load_interface_sprites` at start sets it back. `--original-hud` for the original. Seen in `ReproHud.sh` (saved frames): hidden on the first location, the panel is back in the battle ("shown again (location loaded)"), and still hidden with `--original-hud`. The cutscene case is not seen yet (no repro save at a cutscene); not yet seen on screen)*
-- [x] The HUD inventory panel should not hide when toggling between characters [Runtime · Medium] *(2026-11-22: done: `panel_hero_changed` (`f_004b2c30`, called by `set_active_hero` `f_0045acb0`) always closed the battle panel's item list; a hook (`panel_hero.rs`) keeps it open and refills it for the new hero, in walk mode and in combat; `--original-item-list-switch` for the original. Seen in a run (`ItemListSwitch.txt`: two switches in walk mode, the list open with each hero's items); not yet checked on screen by the user)*
-- [x] A flash in the cross-fade from the battle report back to the location (the user's report, 2026-11-23) [Runtime · Medium] *(2026-11-23: fixed in widescreen (`widescreen.rs`, `without_mmx`): the battle's end draws the location once for the fade's copy, and that drawing's scaled-panel layer (display.rs) waited for the next Flip, so the first fade frame showed the panel at full brightness over the darkened picture for one frame; a fade frame (`fade_draw`, `f_00481810`) now drops the waiting layer (its panel is in the copied picture). Not in the original or in 4:3 (no layer there). Then the user's detail ("for a frame the view scales incorrectly"): the first two frames of the location after the fade were drawn at the battle's zoom (1.34, a 640 map zoomed to fit at 854) blending to 1.0, since camera.rs blended the zoom across the location change (the change, 0.36, under ZOOM_JUMP); a camera cut, a zoom cut or another map's size is now a cut of both. The same blend at the battle's start had frozen 1.02 into the game's zoom (the zoom to fit then gave 1.3611 instead of 1.3344 for the whole battle, about 2% of the picture cut off); now 1.3344, the 640 picture exactly 854 wide (4:3 battles are at zoom 1.0). Seen in saved frames (`WideVictory.txt` at 854, software, `RUNTIME.md`, "The panel flash in the fade after a battle"): the panel layer at frame 1817 before, none after, the frames themselves identical; not yet seen on screen. Also seen: every 5th fade step is slightly bluer (5-bit rounding of the game's own cross-fade, the same with the Software Renderer: the original's arithmetic), left as it is)*
-- [x] Using an item should keep that item as the active selected item [Runtime · Medium] *(2026-11-23: done out of battle, `item_reuse.rs`, `--original-item-use` for the original: after a bandage (or any item used on a hero) the hero's next item of the same kind stays picked and in the hand, until the last one is used or a right click; repro `ReproItemReuse.sh` (two bandages used in a row, 2 left instead of 3). Not in battles: there a use is the hero's action for the turn (portrait crossed out, buttons disabled), and keeping the mode let one hero use four bandages in a turn. Not yet seen on screen by the user)*
 
 ### In the original game
 
@@ -73,7 +70,6 @@ _(none yet)_
 ## Runtime
 
 - [ ] Render at an uncapped frame rate, with only game logic running at a fixed rate [Medium] *(partly, 2026-11-17: `Flip` now waits for the display's own refreshes (`vsync.rs`, a display link; 120 Hz on a ProMotion display: 8.33 ms a frame in a visible window, 2 of 1200 frames a refresh late; seen on screen by the user); 2026-11-16/17: the game stays at 30 ticks a second, drawn at 60; the UI at the mouse (`ui_mouse.rs`), the camera (with its zoom) and characters blended between ticks (`camera.rs`, `characters.rs`); not yet: the background in fractions of a pixel, projectiles and effects, and rates above 60 Hz)*
-- [x] One press of any key or mouse button skips all the start-up videos, not just the one playing [Medium] *(done 2026-11-22: `video_skip.rs` returns "skipped" for start-up videos too, so `game_init` jumps to the main menu; in-game cinematics still Escape only; `ReproVideoSkip.sh` shows one letter and one click each skipping all three. Not yet seen on screen.)*
 - [ ] Add camera panning with two fingers on the trackpad [Medium]
 - [ ] On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - [ ] Render text at high resolution, even when upscaled [Medium]
@@ -84,7 +80,6 @@ _(none yet)_
 - [ ] Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - [ ] Other widescreen places set once instead of per frame may show the same fault when the width changes mid-screen (full screen entered or left): the turn texts (`screen_message_init` `f_004c8ac0` moves x at creation), the battle summary (`battle_summary_start` width patch), the game over buffer; check each with the `width W` script action (found 2026-11-20 with the dialogue box) [Medium]
 - [ ] Make hiding the interface panel easier to understand. In the original game Space hides and shows the panel without any message: `game_keys_update` (`f_0045a870`) flips the "panel shown" byte 0x5247d0 when `key_pressed` (`f_00404250`, 0x20) reports Space, except while `game_state_blocks_save` is true. The user has twice pressed it by accident, and the HUD looked lost; the inventory and menus still draw. Ideas: a short "Interface hidden: press Space" note on screen, a different or extra key, or an option to turn the toggle off; keep the original with an `--original-…` switch. Found 2026-11-17 [Low] *(2026-11-22: the panel now comes back by itself at battles, cutscenes and location changes, `hud_restore.rs`, which makes a hidden panel less lasting; a note on screen is still open)*
-- [x] Allow reusing an item stack multiple times without reselecting it [Medium] *(2026-11-23: the same task as "Using an item should keep that item as the active selected item" in Bugs; done there, out of battle)*
 - [ ] Rebalance weapon armor penetration: many weapons have similar values. Low-caliber weapons should still do good damage to lightly armored enemies, and large calibers should be saved for armored ones [Medium]
 - [ ] Redesign stat distribution: players dump every point into Luck, because it is unclear what each stat does and why there is a choice. Make each stat's effect clear and give the choice a real trade-off [Medium]
 - [ ] Balancing: tranquilizers should stun for one round only [Medium]
@@ -124,7 +119,6 @@ _(none yet)_
 
 ## Process
 
-- [x] Move the `RESULTS.md` files (`Tools/Analysis/`, `Tools/Recompiler/`, `Source/Runtime/`) to `Docs/` [Low] *(2026-11-23: now `Docs/ANALYSIS.md`, `Docs/RECOMPILER.md` and `Docs/RUNTIME.md` (named by their part, since all three share a folder); every reference updated (AGENTS.md, the Docs files, scripts and code comments); in-file paths that were relative to the old folders made full)*
 
 ## Release
 
