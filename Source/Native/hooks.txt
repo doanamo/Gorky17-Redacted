@@ -31,6 +31,7 @@
 0x0045e150 replace sprite_draw_world
 0x0044f400 replace model_transform_matrix
 0x0044f260 replace set_model_transform
+0x004ccbe0 replace particle_hit_init
 0x00481ce0 replace party_refresh
 0x00431ce0 replace world_object_remove
 0x00412f70 replace menu_refresh

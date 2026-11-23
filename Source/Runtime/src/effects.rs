@@ -18,7 +18,7 @@
 //! (an object's field, a smoke puff in a ring, a particle in an array), so it is tracked by its
 //! address; its three floats are set to the blend in memory for the rest of the drawing, and the
 //! call's own size, alpha, angle and scale (by value, on the stack) are blended with them.
-//! Covered so: every projectile, the sprite particles (smoke, blood, sparks: 0x508f4c, 0x509010,
+//! Covered so: every projectile, the sprite particles (smoke, sparks: 0x508f4c, 0x509010,
 //! 0x5090d4), the rocket's smoke trail (0x5094b0), the flat particle arrays (0x509ad4, 0x50f3e0),
 //! debris (0x509de8), the enemies' projectiles (0x50ac68) and one of their attacks (0x50adf8),
 //! and whatever else draws so. Most of the enemies' attack effects do not: they set the model

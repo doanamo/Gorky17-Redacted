@@ -140,6 +140,7 @@
 mod aim;
 mod amstream;
 mod audio;
+mod blood;
 mod clock;
 mod chest_take;
 mod continue_game;
@@ -358,6 +359,8 @@ pub struct State {
     /// --original-item-use: out of battle the use mode (a bandage on a hero) ends after one
     /// use, as in the original, instead of picking the next item of the same kind (item_reuse.rs).
     pub original_item_use: bool,
+    /// --original-blood: a hit's blood as the original's few large drops, not blood.rs's spray.
+    pub original_blood: bool,
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
     pub shadow_texture: u32,
@@ -719,6 +722,7 @@ fn game() {
             original_item_list_switch: flag("--original-item-list-switch"),
             original_hud: flag("--original-hud"),
             original_item_use: flag("--original-item-use"),
+            original_blood: flag("--original-blood"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
@@ -932,6 +936,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0048_1280 | 0x0048_1360 | 0x0048_15a0 | 0x0048_1810 => widescreen::without_mmx(c, function),
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),
+        blood::PARTICLE_HIT_INIT => blood::init(c),
         effects::SPRITE_DRAW_WORLD | effects::MODEL_TRANSFORM_MATRIX | effects::SET_MODEL_TRANSFORM => effects::draw_call(c, function),
         0x0045_c6b0 => item_tooltip::show(c),
         0x0045_bef0 => widescreen::over_panel(c, |c| {
