@@ -69,7 +69,7 @@ pub enum Request {
 pub enum Event {
     /// The close button.
     Close,
-    /// The window became the active one (true) or stopped being it (false).
+    /// The game became active (its window is visible: true) or stopped being (false).
     Focus(bool),
     /// The mouse moved to this point of the game's picture (640x480, wider in widescreen; whatever the window's size).
     MouseMove(u32, u32),
@@ -162,6 +162,28 @@ static PROXY: OnceLock<EventLoopProxy<Request>> = OnceLock::new();
 /// Events not yet read by the game thread. Locked only for a moment on either side.
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 static FOCUSED: AtomicBool = AtomicBool::new(false);
+/// The window is hidden, minimised or covered (winit's `Occluded`).
+static OCCLUDED: AtomicBool = AtomicBool::new(false);
+/// What the game was last told: active (true) or not. It is active while the window is visible,
+/// focused or not (`sync_active`).
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the game runs: its window is visible (focused or not). Hidden, minimised or covered:
+/// it pauses, as on Windows when the window is not the active one.
+pub fn game_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Visible but not the active window: the game draws only 10 frames a second (vsync.rs) and the
+/// sound fades out (audio.rs). Never in `--background` runs, which are hidden by design.
+pub fn in_background() -> bool {
+    !background() && ACTIVE.load(Ordering::Relaxed) && !FOCUSED.load(Ordering::Relaxed)
+}
+
+/// Whether the sound should be silent: the window is not the active one, or not visible.
+pub fn quiet() -> bool {
+    !background() && !FOCUSED.load(Ordering::Relaxed)
+}
 
 /// Sends a request to the main thread.
 pub fn request(r: Request) {
@@ -277,6 +299,15 @@ impl App {
 
     fn post(&self, e: Event) {
         EVENTS.lock().unwrap().push(e);
+    }
+
+    /// Tells the game when the window becomes visible or hidden (not when it only gains or loses
+    /// focus).
+    fn sync_active(&self) {
+        let active = !OCCLUDED.load(Ordering::Relaxed);
+        if ACTIVE.swap(active, Ordering::Relaxed) != active {
+            self.post(Event::Focus(active));
+        }
     }
 
     /// Keeps the window at the picture's 4:3 while it is dragged (the Mac's own aspect-ratio
@@ -478,8 +509,12 @@ impl ApplicationHandler<Request> for App {
             WindowEvent::Focused(f) => {
                 FOCUSED.store(f, Ordering::Relaxed);
                 self.publish_bounds();
-                self.post(Event::Focus(f));
+                self.sync_active();
                 self.set_cursor();
+            }
+            WindowEvent::Occluded(o) => {
+                OCCLUDED.store(o, Ordering::Relaxed);
+                self.sync_active();
             }
             WindowEvent::CursorEntered { .. } => self.set_cursor(),
             WindowEvent::CursorMoved { position, .. } => {

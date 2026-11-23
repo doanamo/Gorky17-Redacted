@@ -118,24 +118,55 @@ fn low_power() -> bool {
     }
 }
 
-/// The display link's rate set from the power mode (main thread): 60 a second in Low Power
-/// Mode, the display's own otherwise. `first`: set it even if nothing changed.
+/// The frame rate asked of the display link now (0: the display's own).
+static ASKED: AtomicU32 = AtomicU32::new(u32::MAX);
+/// Frames a second while the window is visible but not the active one.
+const BACKGROUND_FPS: u32 = 10;
+/// `--keep-background-rate`: no slowing down in the background (the sound still fades).
+pub static NO_BACKGROUND_SLOWDOWN: AtomicBool = AtomicBool::new(false);
+
+fn slow_background() -> bool {
+    !NO_BACKGROUND_SLOWDOWN.load(Ordering::Relaxed) && crate::window::in_background()
+}
+
+/// Flip (the game thread): in the background, waits until 1/10 s after the last flip, in short
+/// steps so that coming back to the front is noticed at once. The game's ticks go on at 30 a
+/// second regardless (they run between flips, `main_loop`), so only the drawing is slower.
+pub fn background_pause() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let gap = Duration::from_millis(1000 / BACKGROUND_FPS as u64);
+    let mut last = LAST.lock().unwrap();
+    while slow_background() {
+        let Some(left) = last.and_then(|t| gap.checked_sub(t.elapsed())) else { break };
+        std::thread::sleep(left.min(Duration::from_millis(10)));
+    }
+    *last = Some(Instant::now());
+}
+
+/// The display link's rate set from the power mode and the window (main thread): 10 a second in
+/// the background, 60 in Low Power Mode, the display's own otherwise. `first`: set it even if
+/// nothing changed. The power mode is asked about once in LOOK_EVERY refreshes.
 fn look_at_power(link: &AnyObject, first: bool) {
-    let capped = low_power();
-    if !first && capped == CAPPED.load(Ordering::Relaxed) {
+    let capped = if first || SINCE_LOOK.load(Ordering::Relaxed) == 0 { low_power() } else { CAPPED.load(Ordering::Relaxed) };
+    let was = CAPPED.swap(capped, Ordering::Relaxed);
+    let want = if slow_background() { BACKGROUND_FPS } else if capped { 60 } else { 0 };
+    if !first && capped == was && want == ASKED.load(Ordering::Relaxed) {
         return;
     }
-    CAPPED.store(capped, Ordering::Relaxed);
+    ASKED.store(want, Ordering::Relaxed);
     // 0, 0, 0 is CAFrameRateRangeDefault: the display's own rate.
-    let range = if capped { CAFrameRateRange { minimum: 60.0, maximum: 60.0, preferred: 60.0 } } else { CAFrameRateRange { minimum: 0.0, maximum: 0.0, preferred: 0.0 } };
+    let f = want as f32;
+    let range = CAFrameRateRange { minimum: f, maximum: f, preferred: f };
     // SAFETY: CADisplayLink's documented property (macOS 14), set on the main thread.
     unsafe {
         let _: () = msg_send![link, setPreferredFrameRateRange: range];
     }
-    if capped {
+    if want == BACKGROUND_FPS {
+        eprintln!("gorky17: window in the background: {BACKGROUND_FPS} frames a second");
+    } else if capped {
         eprintln!("gorky17: Low Power Mode: at most 60 frames a second");
     } else if !first {
-        eprintln!("gorky17: Low Power Mode off: frames at the display's own rate");
+        eprintln!("gorky17: frames at the display's own rate");
     }
 }
 
@@ -158,10 +189,9 @@ declare_class!(
             // SAFETY: CADisplayLink's documented properties (seconds, host time).
             let (now, next): (f64, f64) = unsafe { (msg_send![link, timestamp], msg_send![link, targetTimestamp]) };
             refresh(Duration::try_from_secs_f64(next - now).unwrap_or_default());
-            if SINCE_LOOK.fetch_add(1, Ordering::Relaxed) + 1 >= LOOK_EVERY {
-                SINCE_LOOK.store(0, Ordering::Relaxed);
-                look_at_power(link, false);
-            }
+            let n = SINCE_LOOK.fetch_add(1, Ordering::Relaxed) + 1;
+            SINCE_LOOK.store(if n >= LOOK_EVERY { 0 } else { n }, Ordering::Relaxed);
+            look_at_power(link, false);
         }
     }
 );

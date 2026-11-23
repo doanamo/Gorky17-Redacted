@@ -96,6 +96,8 @@
 //!   --original-music   the game's own music even when a soundtrack is there
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
+//!   --keep-background-rate  do not slow the drawing to 10 frames a second while the
+//!                      window is visible but not the active one (the sound still fades)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
 //!                      the game runs as if active (repros and tests while the user works on)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
@@ -583,6 +585,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--centred-hud") {
         widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--keep-background-rate") {
+        vsync::NO_BACKGROUND_SLOWDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--low-power") {
         vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);

@@ -442,7 +442,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             stdcall_return(c, 4, (message == WM_NCCREATE) as u32);
         }
         "GetForegroundWindow" => {
-            let active = crate::state().clock.is_deterministic() || window::background() || window::focused();
+            let active = crate::state().clock.is_deterministic() || window::background() || window::game_active();
             let result = if active { u.main_window().unwrap_or(0) } else { 0 };
             stdcall_return(c, 0, result);
         }

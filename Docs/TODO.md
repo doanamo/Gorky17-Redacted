@@ -141,7 +141,8 @@ _(none yet)_
 ## Optimisation
 
 - No new vectors per Unlock: `paint_pixels` and `paint_depths` build new 640×480 vectors every time (the changed mask, its grown copy, the values, MetalFX's opaque copy), about 9% of the game thread at 60 Hz (`RUNTIME.md`, "Power: what stays busy"); keep them in the renderer and reuse them [Low]
-- Idle while the window is not the active one: the game already stops drawing then (as the original: `WM_ACTIVATEAPP` 0 pauses `game_tick`, `f_00403f60`, in `WaitMessage`, which `user32.rs` polls every 10 ms), so a 30 fps background rate has nothing to cap; only the 100 polls a second remain. Make the wait block until a window event arrives instead [Low]
+- Hidden window: the paused game's `WaitMessage` (`user32.rs`) polls every 10 ms (100 wakeups a second); make it block until a window event arrives [Low]
+- Check the background mode on screen (focus lost: 10 frames a second and the sound fades out in 0.6 s; covered or minimised: paused and fading; back in front: at once) and the display link's 10 Hz request on a ProMotion display [Low]
 
 ## Process
 

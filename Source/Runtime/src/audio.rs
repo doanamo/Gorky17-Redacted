@@ -195,6 +195,9 @@ impl Audio {
 /// this far ahead of the mix.
 const CHUNK: usize = 256;
 
+/// Seconds the sound takes to fade out or in when the window loses or gets the focus or is hidden.
+const FADE_WINDOW: f32 = 0.6;
+
 /// The audio thread's side: the mix at 44.1 kHz converted to the device's rate, handed out in
 /// the device's channel layout. Buffers are made once, so the thread doesn't allocate.
 struct Output {
@@ -205,18 +208,26 @@ struct Output {
     /// Converted stereo frames not yet handed out, from `ready_at` (a frame index) on.
     ready: Vec<f32>,
     ready_at: usize,
+    /// The master volume (0 to 1) and its step per frame: it fades out when the window is not
+    /// the active one or not visible, and back in when it is (FADE_WINDOW).
+    gain: f32,
+    gain_step: f32,
+    /// Whether the window's state moves the volume (the device's stream; not the tests').
+    follows_window: bool,
 }
 
 impl Output {
     fn new(mixer: Arc<Mutex<Mixer>>, rate: u32) -> Result<Output, String> {
         let resampler = crate::ffmpeg::OutputResampler::new(rate)?;
         let room = resampler.room(CHUNK) * 4 + 8192;
-        Ok(Output { mixer, resampler, piece: vec![0.0; 2 * CHUNK], ready: Vec::with_capacity(2 * room), ready_at: 0 })
+        Ok(Output { mixer, resampler, piece: vec![0.0; 2 * CHUNK], ready: Vec::with_capacity(2 * room), ready_at: 0, gain: 1.0, gain_step: 1.0 / (FADE_WINDOW * rate as f32), follows_window: false })
     }
 
     /// Fills `out` (`channels` per frame; the first two get left and right, a mono device both).
     fn fill(&mut self, out: &mut [f32], channels: usize) {
+        let target = if self.follows_window && crate::window::quiet() { 0.0 } else { 1.0 };
         for frame in out.chunks_mut(channels) {
+            self.gain = if self.gain < target { (self.gain + self.gain_step).min(target) } else { (self.gain - self.gain_step).max(target) };
             if self.ready_at * 2 >= self.ready.len() {
                 self.ready.clear();
                 self.ready_at = 0;
@@ -226,7 +237,7 @@ impl Output {
                 }
             }
             // The filter can overshoot a mix at full scale slightly: clamp again.
-            let (l, r) = (self.ready[2 * self.ready_at].clamp(-1.0, 1.0), self.ready[2 * self.ready_at + 1].clamp(-1.0, 1.0));
+            let (l, r) = (self.ready[2 * self.ready_at].clamp(-1.0, 1.0) * self.gain, self.ready[2 * self.ready_at + 1].clamp(-1.0, 1.0) * self.gain);
             self.ready_at += 1;
             if channels > 1 {
                 frame[0] = l;
@@ -247,6 +258,7 @@ fn open(mixer: Arc<Mutex<Mixer>>) -> Result<(cpal::Stream, String), String> {
     let config = device.default_output_config().map_err(|e| e.to_string())?.config();
     let (channels, rate) = (config.channels as usize, config.sample_rate);
     let mut output = Output::new(mixer, rate)?;
+    output.follows_window = true;
     let stream = device
         .build_output_stream::<f32, _, _>(
             config,
