@@ -121,6 +121,8 @@
 0x004201d0  debug_keys_update            sure   every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first
 0x004205b0  location_frame               sure   draws a location frame (draw_screen's screen 1, battles too): screen shake (saves the camera, adds rand()%6 or %4 while 0x59286c runs), camera set-up, actors, drawing
 0x00421cf0  actor_create                 guess  makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery)
+0x00425f10  sparks_update                guess  tick of the sparks circling a character (class 0x5087a0, +0x24): 10 sparks of 0x20 bytes at +0x348, angle += speed (within one turn), height += rising speed
+0x004260a0  sparks_draw                  guess  late draw of class 0x5087a0 (+0x54): a model at +0x330 and the 10 sparks as sprites at points computed from their angle and height
 0x004294f0  character_draw_weapon        guess  draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body
 0x0042a080  character_draw_model         sure   draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks
 0x0042a2e0  character_draw               sure   a character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model
@@ -201,6 +203,7 @@
 0x004490f0  polygon_clip_plane           guess  clips a face's linked vertex list against one view plane for mesh_faces_b, making new vertices on it; 0 when nothing is left
 0x0044d310  object_draw                  guess  draws an object's mesh parts (mesh_part_draw); in the shadow pass (0x571701 set) registers it as a caster instead (shadow_project_caster)
 0x0044f260  set_model_transform          guess  sets the world transform for the next model from a position (float[3]), an angle and a scale, through the camera's rotation (0x6b6b18) and offset
+0x0044f400  model_transform_matrix       guess  sets the world transform for the next model from a position (float[3] pointer), a 3x3 rotation matrix and a scale, through the camera; hooked (effects.rs blends the position between ticks)
 0x0044fdc0  animation_blend              guess  sets a model's pose between two keyframes by the fraction since the tick: 3D animation is smooth at any frame rate
 0x00450340  sound_create                 sure   the sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem)
 0x004503a0  sound_destroy                sure   stops the sound object (sound_stop) and unloads it (AIL_quick_unload)
@@ -260,6 +263,7 @@
 0x0045c6b0  item_tooltip_set             sure   writes an item's tooltip into the buffer: healing item (kind 0x14) "Name +N HP", weapon with a level "Name Lv.N", else the name; replaced (item_tooltip.rs)
 0x0045d240  play_avi_file                sure   the AVIFile video player; dead code (never called)
 0x0045d620  play_video_file              sure   picks a video (.avi -> .asf), stops Miles around it, calls play_video
+0x0045e150  sprite_draw_world            guess  thiscall on a sprite set: draws a frame as a camera-facing sprite at a world position (float[3] pointer) with size, alpha and colour; hooked (effects.rs blends the position, size and alpha between ticks)
 0x00472020  save_game                    sure   writes a save: (path, name) to SaveGame\<n>.sav and its .dat
 0x00472400  load_game                    sure   loads the save at the path (the load slot's click, continue_game.rs, quick_save.rs); fades and changes location
 0x004763f0  run_scriptlet_command        guess  runs one scriptlet command by name (WALKAREA, SETHERO, SOUND, DOLLY, ZOOM, FADE_OUT...; "Unknown scriptlet command: %s")
@@ -289,7 +293,16 @@
 0x0048ff50  hero_apply_healing_item      sure   thiscall on the target hero, (item, user): heals by the item's value (capped at the maximum) or clears a state for the special items (0x413-0x419); always 1
 0x00492340  hero_object_init             guess  stores the hero class's vtable 0x50a244 in an object (35 bytes; a constructor's tail)
 0x00497b90  screen_to_ground             guess  battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first)
-0x0049c3f0  rocket_draw                 guess  draws the rocket launcher's missile (vtable +0x54 of class 0x509320, the late 3D pass after the characters): model at x, y, z from the object's +0x2e0..+0x2e8 and angles +0x2f8 (f_0044f400); effects.rs blends the position between ticks
+0x0049b6e0  projectile_setup             guess  +0x20 of every projectile class (thrown and fired weapons, 13 classes; a thunk to f_004310e0): effects.rs names projectiles by it
+0x0049b6f0  projectile_update            guess  tick of a straight projectile (+0x24): x, y, z at +0x2e0 += direction x speed, spin +0x320 += +0x344, hit when past the target distance
+0x0049b980  projectile_draw_model        guess  3D draw of a projectile (+0x50): its model at +0x2e0, turned by the spin +0x320 (model_transform_matrix)
+0x0049bab0  projectile_draw_sprite       guess  late draw of a projectile (+0x54): its sprite at +0x2e0 (sprite_draw_world)
+0x0049c3f0  rocket_draw                 guess  late draw of the rocket launcher's missile (+0x54 of class 0x509320): the projectile sprite, the model at +0x2e0 with angles +0x2f8, its exhaust behind it (from +0x2e0 minus the direction +0x2ec)
+0x0049ca40  projectile_update_arc        guess  tick of a thrown projectile (+0x24: grenades, Molotov, napalm): x, y, z at +0x2e0 on an arc from the start +0x330 by the time +0x390, spin +0x320
+0x004a6a70  burning_ground_draw          guess  late draw of class 0x50aedc: a 32x32 grid of burning cells at +0x2cc, sprite frames chosen by the tick count (tick-locked)
+0x004a7260  energy_beam_update           guess  tick of the energy beam (class 0x50b06c): angle +0x2e8 += step within one turn, alpha +0x2ec += +0x2f0
+0x004a7350  energy_beam_draw             guess  late draw of the energy beam: model at +0x2fc turned by the angle +0x2e8, alpha +0x2ec
+0x004a7ac0  lightning_draw               guess  late draw of the lightning strike (class 0x50b134): bolts from fixed points, texture frame by the tick count
 0x004ad240  item_owner_from_script     sure   reads the item's script variable "Owner" into +0x354 (a default name if it has none)
 0x004adad0  set_item_owner             sure   sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it
 0x004adb20  item_draw                    guess  draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c
@@ -328,6 +341,18 @@
 0x004c65c0  mesh_part_draw               guess  draws one mesh part: mesh_faces_a or mesh_faces_b (by a flag) with the part's face list (+0x7c), face count (+0x24) and a vertex callback
 0x004c8ac0  screen_message_init          sure   constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init); widescreen.rs moves x by half the extra width
 0x004c8b50  message_init                 guess  the battle message's common setup: copies the text (+0x2d4, 32 bytes), colour, scale 1.0 (+0x318), state 1, x and y from a map point (+0x304 = 0: moves with the camera)
+0x004c8c20  message_update               guess  tick of a battle message such as a damage number (class 0x50925c, drawn by message_draw): fades in, holds, fades out (alpha +0x308) and rises (y in pixels +0x300 += +0x2d0)
 0x004c8d50  message_draw                 guess  draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set, faded by its state
 0x004c8f40  camera_glide_init            guess  constructor of a camera glide (this, x, y: a map point): goal x - 320 (as -140h), y - 240, done at once if near; widescreen.rs moves x by half the extra width
 0x004c9100  camera_glide_start           guess  allocates a camera glide (0x2e8 bytes) and constructs it (camera_glide_init) for a map point (x, y)
+
+0x004cb800  sprite_particle_update       guess  tick of a sprite particle (smoke, blood: classes 0x508f4c, 0x5090d4): x, y, z +0x2d0 += velocity +0x2dc, frame from +0x2f8, alpha +0x304 fades, size +0x2f0 grows
+0x004cb8b0  sprite_particle_draw         guess  late draw of a sprite particle: sprite_draw_world at +0x2d0 with frame +0x300, size +0x2f0 x +0x2ec, alpha +0x304
+0x004cb9d0  sprite_particle_pulse_update guess  tick of class 0x509010: alpha +0x304 fades in then out, size +0x2ec = +0x320 x alpha
+0x004cc040  fading_text_update           guess  tick of class 0x509198: a state machine fading two alphas (+0x30c, +0x310) in and out
+0x004cc8b0  particles_update             guess  tick of a particle system (classes 0x509ad4, 0x509b98, 0x50f3e0): +0x2d0 particles of 0x2c bytes at +0x2e0, x, y, z += velocity, size x shrink factor
+0x004cca30  particles_draw_flat          guess  late draw of classes 0x509ad4, 0x50f3e0: each live particle as a sprite at its own x, y, z
+0x004cce20  particles_draw               guess  late draw of class 0x509b98: each live particle as a sprite at the origin +0x2e4 plus its x, y, z scaled (computed on the stack)
+0x004cd2b0  smoke_trail_update           guess  tick of a smoke trail (class 0x5094b0, behind rockets and missiles): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps
+0x004cd3d0  smoke_trail_add              guess  adds a puff at a point to a smoke trail's ring (called by the rocket's tick with its exhaust point)
+0x004cd4a0  smoke_trail_draw             guess  late draw of a smoke trail: each puff of the ring with sprite_draw_world, size and alpha falling along the trail

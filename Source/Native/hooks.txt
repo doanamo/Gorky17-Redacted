@@ -28,6 +28,9 @@
 0x0045c6b0 replace item_tooltip_set
 0x0045bef0 replace tooltip_draw
 0x00455d90 replace cursor_text_draw
+0x0045e150 replace sprite_draw_world
+0x0044f400 replace model_transform_matrix
+0x0044f260 replace set_model_transform
 0x00481ce0 replace party_refresh
 0x00431ce0 replace world_object_remove
 0x00412f70 replace menu_refresh

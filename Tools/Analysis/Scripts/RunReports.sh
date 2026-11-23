@@ -54,7 +54,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Ticks.c" 0x405ca0 0x403f60 0x403e80 0x406040 0x405410 0x44fdc0 \
     -postScript Decompile.java "out=$out/Decompiled/Camera.c" 0x405e10 0x4205b0 0x430200 0x42cf60 0x430070 0x4302b0 0x45c5f0 0x45c540 0x42d870 \
     -postScript Decompile.java "out=$out/Decompiled/Characters.c" 0x42a2e0 0x42a080 0x44f260 0x4adb20 0x44d310 \
-    -postScript Decompile.java "out=$out/Decompiled/FacingArrow.c" 0x453380 0x453040
+    -postScript Decompile.java "out=$out/Decompiled/FacingArrow.c" 0x453380 0x453040 \
+    -postScript Decompile.java "out=$out/Decompiled/Effects.c" 0x49b6e0 0x49b6f0 0x49ca40 0x49bab0 0x49b980 0x49c3f0 0x49c620 0x49d440 0x4a8760 0x4a8990 0x49eec0 0x49ed60 0x49f520 0x49f360 0x4a49d0 0x49df20 0x4cd4a0 0x4cd2b0 0x4cce20 0x4cca30 0x4cc8b0 0x4c8d50 0x4c8c20 0x4cb8b0 0x4cb800 0x4cb9d0 0x4cc1b0 0x4cc040 0x4cfd70 0x4cfd50 0x4d0ea0 0x4d0df0 0x4260a0 0x425f10 0x4a6a70 0x4a7350 0x4a7260 0x4a7ac0 0x4a7a70 0x4aa7e0 0x4aa730 0x45e150 0x44f400
 L=$logs/Reports.out.txt
 # The game's clock (RUNTIME.md, "The UI's 30 ticks a second"): main_loop starts
 # the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
@@ -86,13 +87,21 @@ expect "characters: draw entry of class 0x50868c" "$(vt50 0x50868c)" "+0x50 0x42
 expect "characters: character_draw calls the model draw" "$(sed -n '/FUN_0042a2e0 @/,/FUN_0042a080 @/p' "$CH" | grep -c 'FUN_0042a080(0);' | tr -d ' ')" 5
 expect "characters: the model's position and angle pointers" "$(dm | grep -o 'param_1 + 0x2457[04c]\|param_1 + 0x2456c' | sort -u | paste -sd, -)" "param_1 + 0x2456c,param_1 + 0x24570,param_1 + 0x24574,param_1 + 0x2457c"
 expect "characters: the transform set from them" "$(dm | grep -c 'FUN_0044f260(&local_30' | tr -d ' ')" 1
-# Projectiles between ticks (RUNTIME.md, "Projectiles and effects between ticks", effects.rs): the
-# rocket's class (0x509320) draws in the late pass (vtable +0x54) with rocket_draw; its +0x50
-# only sets a flag. Effects of other classes (explosion, trail, particles) have their own +0x54.
-vt() { $P/ReadVtable.py "$1" 23 | sed -n "$2p"; }
-expect "effects: rocket class draw entry +0x54" "$(vt 0x509320 22)" "+0x54 0x49c3f0"
-expect "effects: rocket class +0x50 (sets a flag)" "$(vt 0x509320 21)" "+0x50 0x49c3e0"
-expect "effects: the other effect classes' draw entries (+0x54)" "$(for c in 0x5094b0 0x509b98 0x50925c 0x508f4c; do vt $c 22; done | paste -sd, -)" "+0x54 0x4cd4a0,+0x54 0x4cce20,+0x54 0x4c8d50,+0x54 0x4cb8b0"
+# Projectiles and effects between ticks (RUNTIME.md, "Projectiles and effects between ticks",
+# effects.rs): the world object classes (vtables starting 0x431d30, 0x431ee0), those drawing in
+# the late pass (+0x54), the 13 projectile classes (+0x20 projectile_setup) and the 3 particle
+# classes (+0x24 particles_update); what the updates move per tick (4 move +0x2e0, 3 of them
+# also the spin) and where the draws read it.
+$P/ObjectClasses.py "$EXE" > "$logs/ObjectClasses.txt"
+OC=$logs/ObjectClasses.txt
+EF=$out/Decompiled/Effects.c
+expect "effects: world object classes, late-pass classes" "$(grep -oE 'classes=[0-9]+ late=[0-9]+' "$OC")" "classes=151 late=66"
+expect "effects: projectile classes (+0x20 0x49b6e0)" "$(grep -c '+0x20 0x49b6e0 ' "$OC" | tr -d ' ')" 13
+expect "effects: particle classes (+0x24 0x4cc8b0)" "$(grep -c '+0x24 0x4cc8b0 ' "$OC" | tr -d ' ')" 3
+expect "effects: projectile ticks move +0x2e0 and the spin +0x320" "$(grep -c 'pfVar1 = (float \*)(param_1 + 0xb8);' "$EF" | tr -d ' '),$(grep -c 'param_1\[200\] = (int)((float)param_1\[0xd1\] + (float)param_1\[200\]);' "$EF" | tr -d ' ')" "4,3"
+expect "effects: projectile sprite and model drawn at +0x2e0" "$(grep -c 'FUN_0045e150(param_1 + 0x2e0,\|FUN_0044f400(param_1 + 0x2e0,' "$EF" | tr -d ' ')" 4
+expect "effects: particles of 0x2c bytes (update, draw)" "$(grep -c 'pfVar6 = pfVar6 + 0xb;' "$EF" | tr -d ' ')" 2
+expect "effects: sparks at +0x348" "$(grep -c 'pfVar6 = (float \*)(param_1 + 0x348);' "$EF" | tr -d ' ')" 1
 # The facing arrows (RUNTIME.md, "The facing arrows", facing_arrows.rs):
 # facing_arrows_draw loads facingArrow.3df and adds the step 0x5247a0 (1.0) to the phase
 # 0x651c9c on every call (every drawn frame); facing_arrow_draw sizes each arrow by its sine.
@@ -420,7 +429,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=321 sure=202 guess=119"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=345 sure=202 guess=143"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

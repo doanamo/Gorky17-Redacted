@@ -140,6 +140,11 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     });
 }
 
+/// True if this drawing has set one of the three floats at `p` (effects.rs leaves them alone).
+pub fn written(p: u32) -> bool {
+    WRITTEN.with(|w| w.borrow().iter().any(|e| (p..p + 12).contains(&e.0)))
+}
+
 /// After the drawing: the tick's values back, where the drawing left ours.
 pub fn after_draw() {
     WRITTEN.with(|written| {

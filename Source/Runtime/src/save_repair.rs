@@ -130,6 +130,13 @@ pub fn run(c: &mut Cpu, actions: &[Action]) {
     }
 }
 
+/// An item's pointer to its place (1 the bag, 0xb the hand), a hero's item in the hand, and
+/// `hero_update_held` (f_0042b300), as party.rs.
+const PLACE: u32 = 0x344;
+const PLACE_HAND: u32 = 0xb;
+const HAND: u32 = 0x3250;
+const HERO_UPDATE_HELD: u32 = 0x0042_b300;
+
 /// Puts the item object named `name` into the hand of the hero `owner`.
 fn equip(c: &mut Cpu, name: &str, owner: &str) {
     let Some(hero) = crate::party::hero_named(c, owner) else {
@@ -141,10 +148,16 @@ fn equip(c: &mut Cpu, name: &str, owner: &str) {
         c.ecx = o;
         let n = call_guest(c, rd32(rd32(o) + 0x18), &[]);
         if n > 0x1_0000 && crate::cpu::read_cstr(n).eq_ignore_ascii_case(name.as_bytes()) {
-            wr32(rd32(o + 0x344), 0xb);
-            wr32(hero + 0x3250, o);
+            // The weapon held before goes back to the bag (place 1), as the game's own swap
+            // does (item_list.rs), so it does not stay in the hand's place with nothing there.
+            let held = rd32(hero + HAND);
+            if held != 0 && held != o {
+                wr32(rd32(held + PLACE), 1);
+            }
+            wr32(rd32(o + PLACE), PLACE_HAND);
+            wr32(hero + HAND, o);
             c.ecx = hero;
-            call_guest(c, 0x0042_b300, &[]);
+            call_guest(c, HERO_UPDATE_HELD, &[]);
             eprintln!("gorky17: repair: {name} equipped by {owner}");
             return;
         }
