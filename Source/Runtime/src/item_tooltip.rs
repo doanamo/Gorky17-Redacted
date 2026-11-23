@@ -85,10 +85,14 @@ fn read_string(a: u32) -> String {
 }
 
 fn write_string(a: u32, s: &str) {
-    for (k, b) in s.bytes().enumerate() {
-        wr8(a + k as u32, b);
+    // read_string turns each byte into the char of that number, so each char goes back as one byte
+    // (not UTF-8: the game's texts hold accented letters as single bytes).
+    let mut n = 0;
+    for ch in s.chars() {
+        wr8(a + n, ch as u32 as u8);
+        n += 1;
     }
-    wr8(a + s.len() as u32, 0);
+    wr8(a + n, 0);
 }
 
 /// What the original's `ret` does for a cdecl function: the caller removes the arguments.
