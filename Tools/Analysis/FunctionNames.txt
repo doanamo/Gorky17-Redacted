@@ -121,6 +121,8 @@
 0x0042a080  character_draw_model         sure   draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks
 0x0042a2e0  character_draw               sure   a character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
+0x0042b250  hero_unequip_slot            sure   thiscall on a hero, (slot): 1 the hand (+0x3250), 2 the other slot (+0x324c), 3 both: clears the slot and the item's owner variable, then updates the held model
+0x0042b2d0  hero_unequip_item            sure   thiscall on a hero, (item): hero_unequip_slot for each slot holding that item
 0x0042b300  hero_update_held           guess  updates what a hero holds after its equipped item (hero+0x3250) changed (item_list_update and the give call it on the hero)
 0x0042cf60  camera_build_projection      guess  the 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move
 0x0042d870  camera_keys                  guess  moves the camera with keys (key state f_00404220) through camera_move_to
@@ -202,8 +204,10 @@
 0x004504b0  sound_is_playing             sure   whether the sound object still plays: AIL_quick_status is 3 (Miles' QSTAT_PLAYING)
 0x004504f0  sound_set_pan                sure   sets the sound object's pan (0, 63 or 126; AIL_quick_set_volume)
 0x00450530  sound_set_volume             sure   sets the sound object's volume (AIL_quick_set_volume)
-0x00450770  target_unit_mode_update_1   guess  per-frame update of a unit-target mode (item or the like on a unit, tooltip 0x1f7/0x20a; this+0x68 the hero): right click cancels, left click acts on the unit under the mouse; hooked (aim.rs)
-0x00450af0  target_unit_mode_update_2   guess  per-frame update of a unit-target mode (tooltip 0x20b; this+0x68 the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
+0x00450770  give_item_mode_update        sure   out of battle, the mode giving an item (the panel's give button, then an item from the list; tooltip 0x1f7/0x20a; this+0x68 the item): a left click on another hero gives it (or opens the count dialog when the hero has more of it), right click cancels; hooked (aim.rs)
+0x00450ad0  use_item_mode_enter          sure   thiscall on the use mode, (item): remembers the current mode (+0x6c) and the item (+0x68), makes itself current
+0x00450af0  use_item_mode_update         sure   out of battle, the mode using an item (picked in the item list or the hand; tooltip 0x12 healing or 0x4, 0x20b; this+0x68 the item, +0x6c the previous mode): a left click on a hero calls use_healing_item, then the mode ends; hooked (aim.rs, item_reuse.rs: the next item of the kind stays picked)
+0x00450e80  use_item_mode_cancel         sure   fastcall on the use mode: the previous mode (+0x6c) becomes current again
 0x00451240  battle_mode_update           guess  the normal battle mode's per-frame update: gives the mouse to battle_panel_update first, then the ground
 0x00451630  ground_point_act             guess  stdcall (x, y): the screen point (only x < 640, y < 480) to a 3D pick (f_00496640) and a map point, then acts on it (f_00427780) with a sound for yes or no; its 640 is fixed (widescreen: clicks right of 640 ignored)
 0x00451d70  battle_summary_start         sure   starts the battle summary (mode 0x650460, vtable 0x508c40): box at x 10 (a width patch: centred), y 50, the heroes' rows, the scroll bar, the Close rectangle 0x524788 moved once; hooked (widescreen.rs)
@@ -216,8 +220,8 @@
 0x00452ec0  step_mode_update            guess  per-frame update of the mode entered by clicking the active hero: a click on a tile next to it acts; calls the panel but does not stop for it; hooked (aim.rs)
 0x00453040  facing_arrow_draw           guess  draws one pulsing arrow (a quad) on the field next to the hero being turned (side 0-3), sized by sin of the phase 0x651c9c
 0x00453380  facing_arrows_draw          sure   draws facingArrow.3df on the free fields around the hero being turned; adds 1.0 (0x5247a0) to the pulse phase 0x651c9c per call (facing_arrows.rs)
-0x004536e0  target_unit_mode_update_3   guess  per-frame update of a unit-target mode (tooltip 0x1f7/0x20a; this+0x6c the hero): same pattern as target_unit_mode_update_1; hooked (aim.rs)
-0x00453ce0  target_unit_mode_update_4   guess  per-frame update of a unit-target mode (tooltip 0x4 or 0x12, 0x20b; this+0x6c the hero): same pattern; hooked (aim.rs)
+0x004536e0  battle_give_item_mode_update sure   give_item_mode_update in a battle (this+0x6c the item, +0x68 the previous mode), with a distance check; hooked (aim.rs)
+0x00453ce0  battle_use_item_mode_update  sure   use_item_mode_update in a battle (this+0x6c the item, +0x68 the previous mode): battle_use_healing_item, the hero's action for the turn; hooked (aim.rs)
 0x00454350  game_over_start              sure   makes the game over screen (object 0x64fdc0, vtable 0x508d10) the current mode, 90 ticks to wait, and allocates its picture buffer (0x96064 bytes, 640 x 480); also the debug key 0x67; hooked (widescreen.rs: a buffer for the widest frame)
 0x00454380  game_over_update             sure   the game over mode's update: after the wait fades the location out, copies the screen's 640 x 480 into the buffer (screen_rect_copy; widened by a width patch), then the YES/NO choice by the mouse's y (above 340: yes) and keys
 0x004546d0  game_over_draw               sure   the game over mode's draw: the copied still (screen_rect_draw at 0, 0); its texts (f_00454620, f_00454700) are centred on x 320.0 with draw_menu_text
@@ -259,7 +263,10 @@
 0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
 0x0047b4e0  draw_text                    guess  draws a text on the text canvas (text_canvas) at x, y in a colour, with a shadow when asked (f_00435820 twice)
 0x0047b640  draw_text_centred            guess  draws a text centred on x (its width from f_0047b5e0), via draw_text; the battle panel's HP numbers
+0x0047b900  use_healing_item             sure   (user, target hero, item): a healing item (kind 0x14) applied by hero_apply_healing_item, then out of the user's hand and marked deleted (+0x60); 1 if used
+0x0047ba50  battle_use_healing_item      sure   thiscall on the battle grid, (user x, y, target x, y, item): as use_healing_item when the target is near enough, then the user's action is spent; 1 when in reach
 0x0047d6e0  draw_portrait  guess  draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed (args: rect, sprite, state); hooked (portrait.rs) so the battle panel greys heroes out of attacks
+0x0047d810  hero_has_more_of_item        sure   (hero, item): true for ammo (kind 10) or when another item with the same id and owner exists; the give modes open the count dialog then
 0x0047d880  find_owner_item_stack     sure   the item object with a given item id (+0x58) owned by a given hero name (+0x354), searching the global item list 0x63bcb8; null if none
 0x00480e40  fade_row                     guess  one row of the fade: the copy's row darkened by the level, with the second picture 614400 bytes in
 0x00481220  screen_copy_alloc            sure   allocates the screen copy buffer 0x6b4c64 (0x258040 bytes: four 640 pictures and 64; grows with the frame, a width patch), aligned to 32
@@ -273,6 +280,7 @@
 0x0048f9c0  hero_level_experience        sure   the experience a level (0-19) needs, from a table; 0 otherwise
 0x0048fa30  hero_add_experience          sure   thiscall on a hero: adds the pending experience (+0x245d4) to the experience ([+0x248c8]), raises the level ([+0x248cc]) while it exceeds hero_level_experience, 5 points a level; then the level-up screen: stats_popup_open at 250,40 as the mode with the points
 0x0048fdb0  item_level_for_hero          guess  the level of an item (by name id) for the hero in ecx; 0 if none
+0x0048ff50  hero_apply_healing_item      sure   thiscall on the target hero, (item, user): heals by the item's value (capped at the maximum) or clears a state for the special items (0x413-0x419); always 1
 0x00492340  hero_object_init             guess  stores the hero class's vtable 0x50a244 in an object (35 bytes; a constructor's tail)
 0x00497b90  screen_to_ground             guess  battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first)
 0x004ad240  item_owner_from_script     sure   reads the item's script variable "Owner" into +0x354 (a default name if it has none)

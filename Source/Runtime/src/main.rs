@@ -152,6 +152,7 @@ mod hud_restore;
 mod heap;
 mod inventory_close;
 mod item_list;
+mod item_reuse;
 mod item_tooltip;
 mod input;
 mod keys;
@@ -326,6 +327,9 @@ pub struct State {
     /// --original-hud: the panel hidden with Space stays hidden through battles, cutscenes and
     /// location changes, as in the original (hud_restore.rs).
     pub original_hud: bool,
+    /// --original-item-use: out of battle the use mode (a bandage on a hero) ends after one
+    /// use, as in the original, instead of picking the next item of the same kind (item_reuse.rs).
+    pub original_item_use: bool,
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
     pub shadow_texture: u32,
@@ -670,6 +674,7 @@ fn game() {
             original_inventory: flag("--original-inventory"),
             original_item_list_switch: flag("--original-item-list-switch"),
             original_hud: flag("--original-hud"),
+            original_item_use: flag("--original-item-use"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
@@ -861,7 +866,10 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             hud_restore::restore("location loaded");
             loading::stop()
         }
-        0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_0af0 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
+        // The use mode's original, called by item_reuse.rs itself (aim.rs has already looked).
+        item_reuse::USE_ITEM_MODE_UPDATE if item_reuse::calling_original() => false,
+        item_reuse::USE_ITEM_MODE_UPDATE => aim::update(c, function) || item_reuse::update(c),
+        0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
         0x004b_0f90 => widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || item_list::update(c),
         widescreen::PANEL_DRAW | widescreen::PANEL_UPDATE | widescreen::PANEL_PORTRAIT_AT_MOUSE => widescreen::interface(c, function),
         widescreen::STATS_POPUP_UPDATE | widescreen::WEAPON_SKILLS_UPDATE => widescreen::popup_update(c, function),

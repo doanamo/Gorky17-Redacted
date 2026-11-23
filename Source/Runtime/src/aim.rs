@@ -18,8 +18,10 @@
 //!   attack aim), `f_00452ac0` (cursor frame 5) and `f_00452ec0` (a step next to the active hero;
 //!   it calls the panel but then goes on to the ground even when the panel used the click);
 //! - **unit** modes act on the unit under the mouse, found first among the hero portraits on the
-//!   panel (`panel_portrait_at_mouse`, `f_004b1a20`), then on the ground: `f_00450770`,
-//!   `f_00450af0`, `f_004536e0` and `f_00453ce0` (using or giving an item on a unit, and the like).
+//!   panel (`panel_portrait_at_mouse`, `f_004b1a20`), then on the ground: giving or using an item,
+//!   out of battle and in a battle (`give_item_mode_update` `f_00450770`, `use_item_mode_update`
+//!   `f_00450af0`, `battle_give_item_mode_update` `f_004536e0`, `battle_use_item_mode_update`
+//!   `f_00453ce0`; item_reuse.rs also hooks `f_00450af0`).
 //!   A click on a portrait is a target on purpose, so those clicks are left to the game.
 //!
 //! **The hook** (each update is a replacement hook, Source/Native/hooks.txt): on a left click (bit

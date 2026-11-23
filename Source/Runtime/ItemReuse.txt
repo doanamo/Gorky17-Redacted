@@ -1,0 +1,41 @@
+# Using a bandage on two heroes in a row (item_reuse.rs; ReproItemReuse.sh; format: input.rs,
+# parse_script): loads the battle repro save (where the player first gets control, out of
+# battle), clicks the rest of its dialogue away, opens the item list, picks the bandages (4) and
+# clicks the second and the third hero's portrait. With the fix the second click uses a second
+# bandage (2 left); with --original-item-use the first use ends the mode and the second click
+# selects the third hero instead (3 left). The list is opened again at the end, for the first hero,
+# to show the count.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 ("battle")
+110 click left      # loads it
+300 move 490 445    # the empty party slot: each click shows the next dialogue line, if any
+320 click left
+360 click left
+400 click left
+440 click left
+480 click left
+520 click left
+560 click left
+600 click left
+640 click left
+680 click left
+720 click left
+760 click left
+800 click left
+840 click left
+880 click left
+1000 move 165 445   # the item list button (the arrow right of the hand; 57 is the give button)
+1010 click left     # the item list opens
+1100 move 200 215   # onto the bandages (4)
+1110 click left     # picks them: the use mode, a bandage in the hand
+1200 move 345 445   # onto the second hero's portrait
+1210 click left     # uses a bandage on him
+1300 move 395 445   # onto the third hero's portrait
+1310 click left     # with the fix: a second bandage on him
+1400 click right     # ends the use mode (with the fix it is still on: the hand holds the next bandage)
+1450 move 295 445   # onto the first hero's portrait
+1460 click left     # selects him (in the original the third hero was selected by the click at 1310)
+1500 move 165 445   # the item list button
+1510 click left     # opens the first hero's list: the bandages' count (fix 2, original 3)
+1550 move 100 300
