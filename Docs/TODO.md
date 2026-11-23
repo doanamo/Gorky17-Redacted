@@ -49,7 +49,6 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 ### In the port
 
-- **`TestRuntime.sh all`: 3 checks differ on `main`** (seen 2026-11-23, the same on `main` and the effects branch): `newgame` "sounds loaded by kind" (MP3 7, expected 6), `cursor` "decoding checked" (439 draws, expected 531) and "hardware cursor: changes shown". Stale expected values or a change since they were set; not looked into [Process · Medium]
 
 ### In the original game
 

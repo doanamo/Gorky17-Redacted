@@ -57,6 +57,9 @@ for g in "${groups[@]}"; do
     case " smoke all $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
 mkdir -p "$out"
+# `sort -u` in the checks must order the same in every locale (en_NZ ignores the "::" and puts
+# IDirectDraw::X among IDirectDraw4::X): the expected lists are in byte order.
+export LC_COLLATE=C
 source Tools/Analysis/Scripts/Expect.sh
 
 P=Build/gorky17
@@ -367,7 +370,10 @@ w=wave.open(sys.argv[1]); d=array.array("h",w.readframes(w.getnframes())); print
     expect "new game: spinner shows 2 full turns" "$(grep -oE '^  loading animation: [0-9]+ frames, counter [0-9]+ -> [0-9]+' $R | sed 's/^  //'),$(grep -E '^  thread [0-9] -> thread [0-9] at ' $R | awk '{t=$(NF-1)+0; if (!f) f=t; l=t} END {print (l-f >= 800 ? "800+" : "short")}')" "loading animation: 20 frames, counter 0 -> 40,800+"
     # Sound (miles.rs): what the location loads and plays by frame 1000 (music, ambient loops,
     # effects, the dialogue's speech), and the recording's length.
-    expect "new game: sounds loaded by kind"   "$(grep -oE '^  sound 0x[0-9a-f]+: (MP3|WAV)' $R | awk '{print $NF}' | sort | uniq -c | awk '{print $2" "$1}' | paste -sd, -),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "MP3 6,WAV 7,33.7 s)"
+    # The dialogue's speech (MP3) is the language's: how many lines it has played by frame 1000 (7
+    # MP3 in the Polish release, 6 in the English one) is a value of the files, like a picture hash.
+    expect "new game: sound kinds, recording"  "WAV $(grep -cE '^  sound 0x[0-9a-f]+: WAV' $R | tr -d ' '),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "WAV 7,33.7 s)"
+    same "new game: MP3 sounds loaded" "$(grep -cE '^  sound 0x[0-9a-f]+: MP3' $R | tr -d ' ')"
     same "new game: pictures at 212, 1000" "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)"
 }
 
@@ -424,12 +430,17 @@ group_cursor() {
     set +e; wait $hardware; local code_hardware=$?; set -e
     expect "cursor: the ways the game draws it" "$code_software|$(grep '^gorky17: cursor: ' "$C" | sed 's/^gorky17: cursor: //' | paste -sd'|' -)" \
         "4|frame 0 (32x26) at mouse +0,+0 from 0x451390|frame 0 (32x26) at mouse +0,+0 from 0x4556e1|frame 7 (45x45) at mouse -22,-22 from 0x4527bd|frame 16 (45x45) at mouse -22,-22 from 0x4527bd"
-    expect "cursor: decoding checked"          "$(grep '^gorky17: cursor check: [0-9]* draws' $C | sed 's/^gorky17: cursor check: //')" "531 draws, 668462 pixels, 4070 differ from the game's drawing"
+    # How many draws the run has depends on the language: the battle's dialogue (cursor hidden, frames
+    # 317 to 868 in the English release, to 960 in the Polish one: 92 frames, 92 draws fewer) is the
+    # speech's length. So the count is a value of the files; the differences stay checked below.
+    same "cursor: draws checked" "$(grep '^gorky17: cursor check: [0-9]* draws' $C | sed 's/^gorky17: cursor check: //; s/, [0-9]* differ.*//')"
+    expect "cursor: differing pixels"          "$(grep '^gorky17: cursor check: [0-9]* draws' $C | sed 's/.* pixels, //')" "4070 differ from the game's drawing"
     expect "cursor: differences only in the fade" "$(grep -oE '^gorky17: cursor check: frame [0-9]+' $C | awk '{print $NF}' | paste -sd, -)|$(grep -oE '^gorky17: cursor check: frame [0-9]+: [0-9]+ of' $C | awk '{s+=$(NF-1)} END{print s}')" \
         "119,120,121,122,123,124,125,126,127,128|4070"
     # (The hardware run went in the background: its subshell exits with the game's exit code.)
-    expect "hardware cursor: changes shown"    "$code_hardware|$(grep -E '^gorky17: cursor (shown|hidden)' $H | sed 's/^gorky17: cursor //' | paste -sd'|' -)" \
-        "4|shown at frame 119: 32x26, hotspot 0,0|hidden at frame 317|shown at frame 868: 32x26, hotspot 0,0|shown at frame 1011: 45x45, hotspot 22,22|shown at frame 1161: 45x45, hotspot 22,22"
+    expect "hardware cursor: changes shown"    "$code_hardware|$(grep -E '^gorky17: cursor (shown|hidden)' $H | sed -E 's/^gorky17: cursor //; s/(shown) at frame [0-9]+: (32x26|45x45)/\1 \2/; s/hidden at frame [0-9]+/hidden/' | paste -sd'|' -)" \
+        "4|shown 32x26, hotspot 0,0|hidden|shown 32x26, hotspot 0,0|shown 45x45, hotspot 22,22|shown 45x45, hotspot 22,22"
+    same "hardware cursor: frames of the changes" "$(grep -E '^gorky17: cursor (shown|hidden)' $H | grep -oE 'frame [0-9]+' | awk '{print $2}' | paste -sd, -)"
     expect "hardware cursor: not in the picture" "$(for f in 100 1100; do a=$(frames $C | grep -E "^  frame $f:" | awk '{print $NF}'); b=$(frames $H | grep -E "^  frame $f:" | awk '{print $NF}'); [ -n "$a" ] && [ "$a" = "$b" ] && echo -n "$f same," || echo -n "$f differ,"; done)" "100 same,1100 differ,"
 }
 
