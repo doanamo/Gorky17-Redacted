@@ -39,7 +39,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 ## Bugs
 
 - [ ] Always restore the hidden HUD (with the spacebar) after combat or a transition [Runtime · Medium]
-- [ ] The HUD inventory panel should not hide when toggling between characters [Runtime · Medium]
+- [x] The HUD inventory panel should not hide when toggling between characters [Runtime · Medium] *(2026-11-22: done: `panel_hero_changed` (`f_004b2c30`, called by `set_active_hero` `f_0045acb0`) always closed the battle panel's item list; a hook (`panel_hero.rs`) keeps it open and refills it for the new hero, in walk mode and in combat; `--original-item-list-switch` for the original. Seen in a run (`ItemListSwitch.txt`: two switches in walk mode, the list open with each hero's items); not yet checked on screen by the user)*
 - [ ] Using an item should keep that item as the active selected item [Runtime · Medium]
 
 ### In the original game

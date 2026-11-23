@@ -238,6 +238,7 @@
 0x0045a9b0  signature_hide               guess  ends the location caption: clears 0x651cb4 and 0x651cd8 and releases intro.spr when its count reaches 0
 0x0045aad0  signature_draw               guess  the location caption's translucent rectangle (draw_rect_quad) at x 0, y 440, the size of intro.spr's frame n, fading in and out by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame (was timed_bar_draw)
 0x0045ac10  location_mode_draw           sure   location_frame's last step: the current mode's draw (0x651cbc, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches
+0x0045acb0  set_active_hero              guess  makes a hero the active one (0x651cb0; refused for 0 and in some states), then calls panel_hero_changed (0x45ad05, its only caller)
 0x0045b1b0  player_turn_start            guess  starts the player's turn display: the "Player Turn" screen message (string 0x205, x 320, y 250, pinned to the screen) and a camera glide to a point (f_004c9100); from f_00498310, f_00498550 (was battle_message_glide)
 0x0045b3c0  victory_begin                guess  victory_start on the victory mode 0x64fd68 (from the battle's end f_00498200 and a script command)
 0x0045b920  selection_brackets_draw      guess  the four corner brackets around a unit (frames 0-3 of set 0x4000305c in the trace); scene-bound, called by mode draws
@@ -292,8 +293,10 @@
 0x004b12f0  item_list_draw               sure   draws the item list: background, scroll bar, the items with their counts; replaced (item_list.rs)
 0x004b1510  item_list_fill_and_sort      guess  fills the item list with the items the active hero owns (stacks counted), then orders them (usable weapons first, ...)
 0x004b1a20  panel_portrait_at_mouse     sure   the hero whose portrait on the battle panel is under the mouse (0 if none or the panel is hidden)
+0x004b1a90  panel_close_popups           sure   clears the battle panel's popup flags: item list 0x6c6248, weapon skills 0x6c6249, stats 0x6c624a; called at the panel's init (0x4b1ac5)
 0x004b1d50  battle_panel_draw            sure   draws the battle panel: open popups (item list), portraits with HP bars, the pressed button, the weapon in hand with its ammo (frame 0x2c) and charges (item vtable 0xd0 has charges, 0xd8 how many; frames 0x2d/0x2e)
 0x004b2440  battle_panel_update          sure   the battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel
+0x004b2c30  panel_hero_changed           sure   cdecl (hero): the battle panel after a hero change: closes the item list (0x4b2c3a), reopens an open stats or weapon skills popup for a new hero, f_004b2ca0(1), last hero 0x6c6028; replaced (panel_hero.rs: the list stays open)
 0x004b3630  item_count_transfer        guess  the count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner
 0x004bc6c0  character_create             guess  makes a hero or fighter (.hro, .ftr; object_load) by its script's classType (0-0x12): classes 0x50d290-0x50de58 (14, 0xe8 apart) and 0x50e028
 0x004bd780  obstacle_create              guess  makes a .obs object (object_load): class 0x50e1f8, drawn by character_draw: the breakable crates (04em_wcrate1..6, kind 1017)

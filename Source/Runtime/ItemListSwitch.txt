@@ -1,0 +1,13 @@
+# The item list stays open when the active hero changes (panel_hero.rs): loads the battle repro
+# save and, in walk mode in the first location, opens the battle panel's item list, then clicks
+# the other heroes' portraits. Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+180 move 57 452     # the item list button
+190 click left      # the item list opens (the first hero's items)
+230 move 390 445    # the third portrait (Trantigne)
+240 click left      # another hero: the list stays open with their items
+280 move 340 445    # the second portrait
+290 click left
