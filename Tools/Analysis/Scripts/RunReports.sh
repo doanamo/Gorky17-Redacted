@@ -38,6 +38,7 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Renderer.c" 0x437640 0x4378e3 0x4382c9 \
     -postScript Decompile.java "out=$out/Decompiled/Video.c" 0x436ae0 0x413380 0x40fa10 \
     -postScript Decompile.java "out=$out/Decompiled/VideoPlay.c" 0x45d620 \
+    -postScript Decompile.java "out=$out/Decompiled/Mesh.c" 0x446f20 0x447460 0x4490f0 \
     -postScript Decompile.java "out=$out/Decompiled/Exceptions.c" 0x4028c0 0x401ca0 0x44d960 0x410bb0 0x44be80 0x4012a0 0x479b70 0x44c6c0 0x4ae1e0 \
     -postScript Decompile.java "out=$out/Decompiled/Registry.c" 0x4170d0 0x41d9b0 0x411240 \
     -postScript Decompile.java "out=$out/Decompiled/Time.c" 0x402c00 0x402c70 0x437440 0x4f719c 0x4f71df \
@@ -412,7 +413,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=314 sure=197 guess=117"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=315 sure=197 guess=118"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

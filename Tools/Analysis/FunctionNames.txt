@@ -193,7 +193,8 @@
 0x00443750  model_matrix_pointers        guess  gives pointers to the current mesh-to-world 3x3 matrix (0x648c30) and translation (0x648c20)
 0x00446890  shadow_fill_clipped          guess  one projected caster triangle (three linked points) clipped and handed to shadow_fill_triangle (f_0040d810)
 0x00446f20  mesh_faces_a                 guess  draws a mesh part's faces that face the camera (eye . normal (+ d with perspective, 0x642674) <= 0; eye at [0x642618]): indices to 0x63e0e8, vertices transformed on demand
-0x00447460  mesh_faces_b                 guess  the same cull test and face layout as mesh_faces_a (0x20-byte faces), a larger variant (lighting or textures; not read)
+0x00447460  mesh_faces_b                 guess  mesh_faces_a with clipping: each face's corners get outcodes against the six view planes (0x64259c, 4 floats each); faces wholly outside one are left out, faces across one are clipped (polygon_clip_plane) and drawn as fans with new vertices
+0x004490f0  polygon_clip_plane           guess  clips a face's linked vertex list against one view plane for mesh_faces_b, making new vertices on it; 0 when nothing is left
 0x0044d310  object_draw                  guess  draws an object's mesh parts (mesh_part_draw); in the shadow pass (0x571701 set) registers it as a caster instead (shadow_project_caster)
 0x0044f260  set_model_transform          guess  sets the world transform for the next model from a position (float[3]), an angle and a scale, through the camera's rotation (0x6b6b18) and offset
 0x0044fdc0  animation_blend              guess  sets a model's pose between two keyframes by the fraction since the tick: 3D animation is smooth at any frame rate

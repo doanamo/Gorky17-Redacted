@@ -11,6 +11,9 @@
 //! the visible ones' indices, in face order, into its list at 0x63e0e8, which the next indexed draw
 //! uses: drawn triangle t is visible face t, corner for corner (battle repro: every first draw
 //! after a part whose triangle count is its visible count; `--log-smooth` counts them).
+//! Except at the screen's edge: `mesh_faces_b` clips the faces against the view planes (those
+//! wholly outside left out, those across drawn as fans with new vertices); then the corners come
+//! from the game's vertex cache (`clipped_draw`).
 //!
 //! **How:** `note_part` (from the hooks, before the original runs) keeps the part's faces, which
 //! are visible, and its model-to-camera transform (camera = A · (B · p + b) + a, as shadow_map.rs).
@@ -85,6 +88,8 @@ const INDEX_LIST: u32 = 0x0063_e0e8;
 pub struct Face {
     /// Position indices (+8 of each vertex).
     pub position: [u32; 3],
+    /// Vertex indices (+0xC of each vertex): the game's per-draw vertex cache is keyed by them.
+    pub vertex: [u32; 3],
     /// Model-space positions.
     pub at: [[f32; 3]; 3],
     /// The game draws it (its cull test: eye · normal (+ d) <= 0).
@@ -134,8 +139,9 @@ thread_local! {
     static LAYOUTS: RefCell<QuickMap<u32, Layout>> = RefCell::new(QuickMap::default());
     /// `--smooth-method loop`: each part's subdivision, by its face list.
     static LOOP_LAYOUTS: RefCell<QuickMap<u32, loop_subdivision::LoopLayout>> = RefCell::new(QuickMap::default());
-    /// `--log-smooth`: parts refined, draws left (no match, no fit), triangles in and out.
-    static COUNTS: RefCell<[u64; 6]> = const { RefCell::new([0; 6]) };
+    /// `--log-smooth`: parts refined, draws left (no match, no fit), triangles in and out, time,
+    /// parts clipped at the screen's edge (their corners from the vertex cache).
+    static COUNTS: RefCell<[u64; 7]> = const { RefCell::new([0; 7]) };
 }
 
 fn on() -> bool {
@@ -357,7 +363,7 @@ fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
     for i in 0..count {
         let face = list + 0x20 * i;
         let value = eye[0] * f(face) + eye[1] * f(face + 4) + eye[2] * f(face + 8) + if perspective { f(face + 0xc) } else { 0.0 };
-        let mut fc = Face { position: [0; 3], at: [[0.0; 3]; 3], visible: value <= 0.0, uv: [[0.0; 2]; 3] };
+        let mut fc = Face { position: [0; 3], vertex: [0; 3], at: [[0.0; 3]; 3], visible: value <= 0.0, uv: [[0.0; 2]; 3] };
         for k in 0..3 {
             let vertex = rd32(face + 0x10 + 4 * k as u32);
             if !ok(vertex) || !ok(rd32(vertex)) {
@@ -365,6 +371,7 @@ fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
             }
             let p = rd32(vertex);
             fc.position[k] = rd32(vertex + 8);
+            fc.vertex[k] = rd32(vertex + 0xc);
             fc.uv[k] = [f(vertex + 0x10), f(vertex + 0x14)];
             fc.at[k] = [f(p), f(p + 4), f(p + 8)];
         }
@@ -409,17 +416,18 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         return None;
     }
     let ix = indices?;
-    let visible: Vec<Face> = part.faces.iter().filter(|f| f.visible).copied().collect();
+    let visible = part.faces.iter().filter(|f| f.visible).count();
     let count = |i: usize, n: u64| {
         if crate::state().log_smooth {
             COUNTS.with_borrow_mut(|c| {
                 c[i] += n;
                 if i < 3 && (c[0] + c[1] + c[2]) % 20_000 == 1 {
                     eprintln!(
-                        "gorky17: smooth: parts refined {}, not a part's draw {}, no projection fit {}; triangles {} -> {}; smoothing {:.1} µs a part refined",
+                        "gorky17: smooth: parts refined {}, not a part's draw {}, no projection fit {} (clipped at the edge {}); triangles {} -> {}; smoothing {:.1} µs a part refined",
                         c[0],
                         c[1],
                         c[2],
+                        c[6],
                         c[3],
                         c[4],
                         c[5] as f64 / 1000.0 / c[0].max(1) as f64
@@ -428,40 +436,56 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             });
         }
     };
-    if kind != 4 || index_at != INDEX_LIST || ix.len() != 3 * visible.len() || ix.iter().any(|&i| i as usize >= vertices.len()) {
+    if kind != 4 || index_at != INDEX_LIST || ix.iter().any(|&i| i as usize >= vertices.len()) {
         count(1, 1);
         return None;
     }
+    // One drawn triangle per visible face, in order; else the part was clipped at the screen's
+    // edge (the user, 2026-11-23: the Garcias half off the screen were left unsmoothed):
+    // `mesh_faces_b` (`f_00447460`) clips each face against the six view planes, leaving out the
+    // faces wholly outside and drawing the ones across an edge as fans with new vertices. Then
+    // each face's corners come from the game's vertex cache instead (`clipped_draw`).
+    let clipped;
+    let (faces, drawn): (&[Face], Vec<[u16; 3]>) = if ix.len() == 3 * visible {
+        (&part.faces, ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect())
+    } else {
+        let Some(x) = clipped_draw(&part.faces, vertices.len()) else {
+            count(1, 1);
+            return None;
+        };
+        count(6, 1);
+        clipped = x;
+        (&clipped.0, clipped.1)
+    };
     let st = crate::state();
     let settings = Settings { level: st.smooth_level, crease_cos: part.crease.unwrap_or(st.smooth_crease).to_radians().cos(), round: st.smooth_round, corner: st.smooth_corner, band_step: st.smooth_band_step, detail: st.smooth_detail, fill: st.smooth_fill, shading: st.smooth_shading };
     let started = std::time::Instant::now();
-    let drawn: Vec<[u16; 3]> = ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
     let out = if st.smooth_loop {
         LOOP_LAYOUTS.with_borrow_mut(|layouts| {
-            let ids = ids_hash(&part.faces);
+            let ids = ids_hash(faces);
             let steps = st.smooth_steps;
-            if layouts.get(&part.list).is_none_or(|x| x.faces != part.faces.len() || x.ids != ids || x.steps != steps) {
-                layouts.insert(part.list, loop_subdivision::build(&part.faces, settings.crease_cos, steps));
+            if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
+                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, steps));
             }
-            loop_subdivision::smooth(&part.faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
+            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
         })
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.
         LAYOUTS.with_borrow_mut(|layouts| {
-            let ids = ids_hash(&part.faces);
+            let ids = ids_hash(faces);
             let level = settings.level.clamp(2, 8);
-            let fresh = layouts.get(&part.list).is_none_or(|x| x.faces != part.faces.len() || x.ids != ids || x.level != level);
+            let fresh = layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.level != level);
             if fresh {
-                let layout = layout_for_draw(&part.faces, &drawn, vertices, &part.transform, part.perspective, &settings, level);
+                let layout = layout_for_draw(faces, &drawn, vertices, &part.transform, part.perspective, &settings, level);
                 if crate::state().log_smooth {
                     log_layout(&layout);
                 }
                 layouts.insert(part.list, layout);
             }
-            smooth(&part.faces, &drawn, vertices, &part.transform, part.perspective, settings, layouts.get(&part.list))
+            smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, layouts.get(&part.list))
         })
     } else {
-        smooth(&part.faces, &drawn, vertices, &part.transform, part.perspective, settings, None)
+        smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, None)
     };
     let Some(out) = out else {
         count(2, 1);
@@ -472,6 +496,35 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     count(5, started.elapsed().as_nanos() as u64);
     count(0, 1);
     Some(out)
+}
+
+/// The game's vertex cache, filled by the mesh routines' vertex callback during their draw:
+/// per vertex index (a vertex's +0xC) a stamp (0x64ac70) and the drawn vertex's index (0x64ac74),
+/// valid when the stamp is the draw's number (0x642614).
+const VERTEX_STAMP: u32 = 0x0064_ac70;
+const DRAW_NUMBER: u32 = 0x0064_2614;
+
+/// A clipped part's draw (`refine`): the faces with `visible` kept only for those whose three
+/// corners the game drew (in the vertex cache), and those faces' triangles in its vertices. The
+/// faces left out (wholly beyond the edge) are treated like culled ones. None if no face is whole.
+fn clipped_draw(faces: &[Face], vertex_count: usize) -> Option<(Vec<Face>, Vec<[u16; 3]>)> {
+    let stamp = rd32(DRAW_NUMBER);
+    let drawn_at = |v: u32| -> Option<u16> {
+        if v > 0x10_0000 || rd32(VERTEX_STAMP + 8 * v) != stamp {
+            return None;
+        }
+        let i = rd32(VERTEX_STAMP + 8 * v + 4);
+        ((i as usize) < vertex_count).then_some(i as u16)
+    };
+    let mut out = faces.to_vec();
+    let mut drawn = Vec::new();
+    for f in out.iter_mut().filter(|f| f.visible) {
+        match (drawn_at(f.vertex[0]), drawn_at(f.vertex[1]), drawn_at(f.vertex[2])) {
+            (Some(a), Some(b), Some(c)) => drawn.push([a, b, c]),
+            _ => f.visible = false,
+        }
+    }
+    (!drawn.is_empty()).then_some((out, drawn))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1293,7 +1346,7 @@ fn evaluate(layout: &Layout, faces: &[Face]) -> (Refined, Vec<[[f32; 3]; 3]>) {
         .map(|(i, p)| std::array::from_fn(|k| normalize(sums[layout.group[i][k] as usize]).or(original[p.0]).unwrap_or([0.0, 0.0, 1.0])))
         .collect();
     let mut out = Refined {
-        faces: layout.pieces.iter().map(|p| Face { position: p.1, at: p.1.map(|x| place[x as usize]), visible: faces[p.0].visible, uv: faces[p.0].uv }).collect(),
+        faces: layout.pieces.iter().map(|p| Face { position: p.1, vertex: [0; 3], at: p.1.map(|x| place[x as usize]), visible: faces[p.0].visible, uv: faces[p.0].uv }).collect(),
         parent: layout.pieces.iter().map(|p| p.0).collect(),
         weights: layout.pieces.iter().map(|p| p.2).collect(),
         extra_v: Vec::with_capacity(layout.extra_v),
@@ -1651,7 +1704,7 @@ mod tests {
     use super::*;
 
     fn face(position: [u32; 3], at: [[f32; 3]; 3]) -> Face {
-        Face { position, at, visible: true, uv: [[0.0; 2]; 3] }
+        Face { position, vertex: [0; 3], at, visible: true, uv: [[0.0; 2]; 3] }
     }
 
     /// An octahedron: every edge bends by about 109°.
