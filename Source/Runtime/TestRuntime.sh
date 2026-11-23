@@ -14,6 +14,7 @@
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
 #   aim      a click on the battle panel while aiming cancels the aim (~15 s)
 #   items    the item list panel in columns, a click on an item of the second column (~15 s)
+#   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket is drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   all      every group (smoke too), side by side (~45 s)
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
@@ -29,7 +30,7 @@
 # Logs/StartupPath.txt) and the game in Game/.
 #
 # Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
-# once per call). `battle`, `cursor`, `aim`, `items`, `direct3d` and `smoke` start from the battle save kept for repros
+# once per call). `battle`, `cursor`, `aim`, `items`, `direct3d`, `rocket` and `smoke` start from the battle save kept for repros
 # (Build/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
 # `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
 # the game (about 8.5 ms per frame, mostly the Software Renderer): fewer frames is the only way
@@ -51,7 +52,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
-ALL_GROUPS="build start golden newgame save battle cursor aim items direct3d native"
+ALL_GROUPS="build start golden newgame save battle cursor aim items direct3d rocket native"
 for g in "${groups[@]}"; do
     case " smoke all $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
@@ -120,7 +121,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "122 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "123 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -432,6 +433,25 @@ group_cursor() {
     expect "hardware cursor: not in the picture" "$(for f in 100 1100; do a=$(frames $C | grep -E "^  frame $f:" | awk '{print $NF}'); b=$(frames $H | grep -E "^  frame $f:" | awk '{print $NF}'); [ -n "$a" ] && [ "$a" = "$b" ] && echo -n "$f same," || echo -n "$f differ,"; done)" "100 same,1100 differ,"
 }
 
+group_rocket() {
+    local d="$out/rocket"; rm -rf "$d"; mkdir -p "$d"
+    # --repair-items puts a rocket launcher and five rockets into Sullivan's hands at frame 1000
+    # (save_repair.rs "equip", "ammo"); BattleRocket.txt walks him a tile, aims and fires at the
+    # spider (frame 1340). The rocket (class 0x509320, rocket_draw f_0049c3f0) flies for about 38
+    # drawings; effects.rs draws it between ticks (--log-camera prints "effects:" lines, which
+    # EffectsLog.py reads): without it the rocket stood still on every other drawing.
+    use_battle_save "$d/RocketLoad"
+    run "$d/rocket.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleRocket.txt --quit-after-frames 1600 --log-camera \
+        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
+    run "$d/rocket_tick.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleRocket.txt --quit-after-frames 1600 --log-camera --tick-effects \
+        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
+    local R="$d/rocket.txt"
+    expect "rocket: the weapon and rockets made, equipped" "$(grep -E '^gorky17: repair: ' $R | sed 's/^gorky17: repair: //' | paste -sd'|' -)" \
+        "new cw_rocket_launcher.s for Sullivan|repair_0_cw_rocket_launcher equipped by Sullivan|new ca_rockets.s for Sullivan"
+    expect "rocket: drawn between ticks (still, moving)" "$(Tools/Analysis/Scripts/EffectsLog.py $R | grep RESULT | sed -E 's/ drawings=[0-9]+//; s/ jerk=.*//')" "RESULT still=0 moving=36"
+    expect "rocket: with --tick-effects it stands still on every other drawing" "$(Tools/Analysis/Scripts/EffectsLog.py "$d/rocket_tick.txt" | grep RESULT | sed -E 's/ drawings=[0-9]+//; s/ jerk=.*//')" "RESULT still=17 moving=35"
+}
+
 group_aim() {
     local d="$out/aim"; rm -rf "$d"; mkdir -p "$d"
     # aim_mode_update (f_00452520) is a replacement hook (aim.rs). In the attack aiming mode the
@@ -561,7 +581,7 @@ if [ "${groups[*]}" = all ]; then
     done
     wait $save_pid || true
     export BATTLE_SAVE="$root/$out/save/BattleSaves/SaveGame"
-    for g in battle cursor aim items direct3d; do
+    for g in battle cursor aim items direct3d rocket; do
         "$self" "$g" --no-build --out "$out" ${baseline:+--baseline "$baseline"} > "$out/$g.log" 2>&1 & pids+=($!)
     done
     for p in "${pids[@]}"; do wait $p || true; done

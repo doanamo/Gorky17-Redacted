@@ -164,6 +164,7 @@ pub fn before_draw() {
     if screen == 1 {
         // The characters between ticks too (characters.rs), after the study saw the game's values.
         crate::characters::before_draw(tick, fraction, !s.tick_characters);
+        crate::effects::before_draw(tick, fraction, !s.tick_effects);
         // The facing arrows' pulse by game time, not by frame (facing_arrows.rs).
         if !s.frame_arrows {
             crate::facing_arrows::before_draw(tick, fraction);
@@ -175,6 +176,7 @@ pub fn before_draw() {
 /// After `draw_screen`'s original: the tick's position back, with its projection.
 pub fn after_draw(c: &mut Cpu) {
     crate::characters::after_draw();
+    crate::effects::after_draw();
     let mut t = TRACK.with(Cell::get);
     let mut rebuild = false;
     if let Some(shown) = t.zoom_shown.take() {

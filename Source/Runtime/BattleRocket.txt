@@ -1,0 +1,18 @@
+# Fires a rocket in the first battle (ReproRocket.sh, effects.rs study). Loads the battle repro
+# save, walks into the battle as Battle.txt does, then: Sullivan (the active hero, with a rocket
+# launcher and five rockets that ReproRocket.sh gives him at frame 1000 with --repair-items)
+# takes a step, aims and fires at the spider. The rocket flies and explodes by frame ~1500.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 300 330   # a tile next to Cole Sullivan
+1060 click left     # he walks there
+1250 move 125 445   # the attack box (now the rocket launcher)
+1260 click left     # attack mode
+1300 move 90 250    # on the spider
+1340 click left     # fires

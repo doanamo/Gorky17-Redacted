@@ -27,7 +27,7 @@ static DRAWING: AtomicBool = AtomicBool::new(false);
 /// `draw_screen` (f_00405e10) has been called. True: drawn here (through the original).
 pub fn draw_screen(c: &mut Cpu) -> bool {
     let s = crate::state();
-    if (s.tick_mouse && s.tick_camera && s.tick_characters && s.frame_arrows && !s.log_camera && s.log_objects.is_none() && !crate::widescreen::enabled()) || DRAWING.load(Ordering::Relaxed) {
+    if (s.tick_mouse && s.tick_camera && s.tick_characters && s.tick_effects && s.frame_arrows && !s.log_camera && s.log_objects.is_none() && !crate::widescreen::enabled()) || DRAWING.load(Ordering::Relaxed) {
         return false;
     }
     let tick = (rd32(MOUSE_X), rd32(MOUSE_Y));

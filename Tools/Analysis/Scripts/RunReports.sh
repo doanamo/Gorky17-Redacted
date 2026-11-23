@@ -86,6 +86,13 @@ expect "characters: draw entry of class 0x50868c" "$(vt50 0x50868c)" "+0x50 0x42
 expect "characters: character_draw calls the model draw" "$(sed -n '/FUN_0042a2e0 @/,/FUN_0042a080 @/p' "$CH" | grep -c 'FUN_0042a080(0);' | tr -d ' ')" 5
 expect "characters: the model's position and angle pointers" "$(dm | grep -o 'param_1 + 0x2457[04c]\|param_1 + 0x2456c' | sort -u | paste -sd, -)" "param_1 + 0x2456c,param_1 + 0x24570,param_1 + 0x24574,param_1 + 0x2457c"
 expect "characters: the transform set from them" "$(dm | grep -c 'FUN_0044f260(&local_30' | tr -d ' ')" 1
+# Projectiles between ticks (RUNTIME.md, "Projectiles and effects between ticks", effects.rs): the
+# rocket's class (0x509320) draws in the late pass (vtable +0x54) with rocket_draw; its +0x50
+# only sets a flag. Effects of other classes (explosion, trail, particles) have their own +0x54.
+vt() { $P/ReadVtable.py "$1" 23 | sed -n "$2p"; }
+expect "effects: rocket class draw entry +0x54" "$(vt 0x509320 22)" "+0x54 0x49c3f0"
+expect "effects: rocket class +0x50 (sets a flag)" "$(vt 0x509320 21)" "+0x50 0x49c3e0"
+expect "effects: the other effect classes' draw entries (+0x54)" "$(for c in 0x5094b0 0x509b98 0x50925c 0x508f4c; do vt $c 22; done | paste -sd, -)" "+0x54 0x4cd4a0,+0x54 0x4cce20,+0x54 0x4c8d50,+0x54 0x4cb8b0"
 # The facing arrows (RUNTIME.md, "The facing arrows", facing_arrows.rs):
 # facing_arrows_draw loads facingArrow.3df and adds the step 0x5247a0 (1.0) to the phase
 # 0x651c9c on every call (every drawn frame); facing_arrow_draw sizes each arrow by its sine.
@@ -413,7 +420,7 @@ echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
 $P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=320 sure=202 guess=118"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=321 sure=202 guess=119"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

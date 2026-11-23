@@ -289,6 +289,7 @@
 0x0048ff50  hero_apply_healing_item      sure   thiscall on the target hero, (item, user): heals by the item's value (capped at the maximum) or clears a state for the special items (0x413-0x419); always 1
 0x00492340  hero_object_init             guess  stores the hero class's vtable 0x50a244 in an object (35 bytes; a constructor's tail)
 0x00497b90  screen_to_ground             guess  battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first)
+0x0049c3f0  rocket_draw                 guess  draws the rocket launcher's missile (vtable +0x54 of class 0x509320, the late 3D pass after the characters): model at x, y, z from the object's +0x2e0..+0x2e8 and angles +0x2f8 (f_0044f400); effects.rs blends the position between ticks
 0x004ad240  item_owner_from_script     sure   reads the item's script variable "Owner" into +0x354 (a default name if it has none)
 0x004adad0  set_item_owner             sure   sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it
 0x004adb20  item_draw                    guess  draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c

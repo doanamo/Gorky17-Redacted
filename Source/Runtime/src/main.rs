@@ -187,6 +187,7 @@ mod trap;
 mod depth_calibration;
 mod camera;
 mod characters;
+mod effects;
 mod facing_arrows;
 mod ui_mouse;
 mod user32;
@@ -261,6 +262,9 @@ pub struct State {
     /// --tick-characters: the characters drawn where the last tick left them, as the original
     /// (characters.rs; by default blended between the last two ticks).
     pub tick_characters: bool,
+    /// --tick-effects: flying projectiles drawn where the last tick left them, as the original
+    /// (effects.rs; by default blended between the last two ticks).
+    pub tick_effects: bool,
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
@@ -680,6 +684,7 @@ fn game() {
             tick_mouse: flag("--tick-mouse"),
             tick_camera: flag("--tick-camera"),
             tick_characters: flag("--tick-characters"),
+            tick_effects: flag("--tick-effects"),
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
             timer_flip: flag("--timer-flip"),
