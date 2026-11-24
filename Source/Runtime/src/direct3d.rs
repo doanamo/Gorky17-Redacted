@@ -1065,7 +1065,7 @@ impl Renderer {
         let first = spans.iter().map(|s| s.0).fold(f64::MAX, f64::min);
         let last = spans.iter().map(|s| s.1).fold(0.0, f64::max);
         if overlay {
-            crate::fps_overlay::game_gpu(busy, self.timing.2);
+            crate::fps_overlay::game_gpu(&spans, self.timing.2);
         }
         if !self.log {
             self.timing.1 = Some(now);

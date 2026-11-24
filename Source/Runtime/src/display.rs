@@ -1652,16 +1652,16 @@ impl Display {
             timing.clear();
             return;
         }
-        let mut busy = 0.0;
+        let mut spans = Vec::new();
         timing.retain(|c| {
             if c.status() != MTLCommandBufferStatus::Completed {
                 return c.status() != MTLCommandBufferStatus::Error;
             }
             // SAFETY: GPU times of a completed command buffer (seconds).
-            busy += unsafe { c.GPUEndTime() - c.GPUStartTime() };
+            spans.push(unsafe { (c.GPUStartTime(), c.GPUEndTime()) });
             false
         });
-        crate::fps_overlay::window_gpu(busy);
+        crate::fps_overlay::window_gpu(&spans);
     }
 }
 

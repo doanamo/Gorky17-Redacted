@@ -8,9 +8,11 @@
 //!   the display's next refresh or the 60 Hz timer, and on the Direct3D path for the GPU in its
 //!   read-backs, `Lock`); in brackets the whole program's CPU use (all threads: game, window,
 //!   sound) as a share of one core.
-//! - `GPU`: the GPU's busy time a frame, the game's queue (Direct3D path, direct3d.rs; none with
-//!   the Software Renderer) plus the window's (display.rs), from the command buffers' own GPU
-//!   start and end times; in brackets its share of the time.
+//! - `GPU`: the GPU's busy time a frame: how long at least one command buffer of the game's
+//!   queue (Direct3D path, direct3d.rs; none with the Software Renderer) or the window's
+//!   (display.rs) ran, from their own GPU start and end times, overlaps counted once (`busy`);
+//!   in brackets its share of the time. It counts time, not how hard the GPU works then: at a
+//!   low clock the same work is busy longer, and macOS's GPU history may show less.
 //!
 //! **The game's own counter** is a tuning variable also called `fps` (0x592794): when set,
 //! `location_frame` (`f_004205b0`) calls `fps_counter_draw` (`f_0040fee0`), which prints
@@ -106,30 +108,51 @@ struct Stats {
     frame_max: f64,
     vsync: f64,
     gpu_wait: f64,
-    game_gpu: f64,
-    game_gpu_seen: bool,
-    window_gpu: f64,
+    /// The GPU start and end times (seconds) of both queues' command buffers finished in the
+    /// period (`busy`).
+    gpu_spans: Vec<(f64, f64)>,
     process_cpu: Option<f64>,
 }
 
-static STATS: Mutex<Stats> = Mutex::new(Stats { start: None, last: None, frames: 0, frame: 0.0, frame_max: 0.0, vsync: 0.0, gpu_wait: 0.0, game_gpu: 0.0, game_gpu_seen: false, window_gpu: 0.0, process_cpu: None });
+static STATS: Mutex<Stats> = Mutex::new(Stats { start: None, last: None, frames: 0, frame: 0.0, frame_max: 0.0, vsync: 0.0, gpu_wait: 0.0, gpu_spans: Vec::new(), process_cpu: None });
 /// The lines shown, made at the end of each period.
 static TEXT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Changes with each new text (the window remakes its texture then).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// The Direct3D path at `Flip` (direct3d.rs): the GPU time (seconds) of its command buffers
-/// finished since the last one, and how long the game thread waited for the GPU.
-pub fn game_gpu(busy: f64, waited: Duration) {
+/// The Direct3D path at `Flip` (direct3d.rs): the GPU start and end times (seconds) of its
+/// command buffers finished since the last one, and how long the game thread waited for the GPU.
+pub fn game_gpu(spans: &[(f64, f64)], waited: Duration) {
     let mut s = STATS.lock().unwrap();
-    s.game_gpu += busy;
-    s.game_gpu_seen = true;
+    s.gpu_spans.extend_from_slice(spans);
     s.gpu_wait += waited.as_secs_f64();
 }
 
-/// The window (display.rs): GPU time (seconds) of its finished command buffers.
-pub fn window_gpu(busy: f64) {
-    STATS.lock().unwrap().window_gpu += busy;
+/// The window (display.rs): the GPU start and end times of its finished command buffers.
+pub fn window_gpu(spans: &[(f64, f64)]) {
+    STATS.lock().unwrap().gpu_spans.extend_from_slice(spans);
+}
+
+/// The time the GPU was busy (seconds): how long at least one of `spans` ran. The two queues'
+/// command buffers run side by side, and a window's command buffer starts by waiting for the
+/// game's frame (`ready`, display.rs) while the game's queue works on it: adding their times up
+/// counted the overlap twice and the waits as work (more than the frame, 20 ms at 60 fps).
+fn busy(spans: &[(f64, f64)]) -> f64 {
+    let mut spans: Vec<(f64, f64)> = spans.iter().copied().filter(|(a, b)| b > a).collect();
+    spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut total = 0.0;
+    let mut current: Option<(f64, f64)> = None;
+    for (a, b) in spans {
+        current = match current {
+            Some((ca, cb)) if a <= cb => Some((ca, cb.max(b))),
+            Some((ca, cb)) => {
+                total += cb - ca;
+                Some((a, b))
+            }
+            None => Some((a, b)),
+        };
+    }
+    total + current.map(|(a, b)| b - a).unwrap_or(0.0)
 }
 
 /// The end of a game frame, at `Flip` (ddraw.rs); `vsync`: how long it waited for the refresh.
@@ -142,7 +165,7 @@ pub fn frame_done(vsync: Duration) {
     let Some(last) = s.last.replace(now) else {
         s.start = Some(now);
         s.process_cpu = process_cpu_seconds();
-        s.game_gpu = 0.0;
+        s.gpu_spans.clear();
         s.gpu_wait = 0.0;
         return;
     };
@@ -174,9 +197,10 @@ fn describe(s: &Stats, wall: f64, process: Option<f64>) -> Vec<String> {
     let ms = |v: f64| v / n * 1e3;
     let frame = ms(s.frame);
     let cpu = (frame - ms(s.vsync) - ms(s.gpu_wait)).max(0.0);
-    let gpu = ms(s.game_gpu + s.window_gpu);
+    let gpu_busy = busy(&s.gpu_spans);
+    let gpu = ms(gpu_busy);
     // The GPU's busy share of the period (both queues).
-    let gpu_usage = (s.game_gpu + s.window_gpu) / wall * 100.0;
+    let gpu_usage = gpu_busy / wall * 100.0;
     // Every number has a fixed width, capped at its largest value, so the box keeps its size
     // and the columns stay put: frames a second whole (4 digits), ms 9999.99, usage 999%. The
     // ms columns line up.
@@ -318,7 +342,7 @@ mod tests {
 
     #[test]
     fn every_overlay_character_has_a_glyph() {
-        let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.01, game_gpu: 0.05, game_gpu_seen: true, window_gpu: 0.01, ..Stats::default() };
+        let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.01, gpu_spans: vec![(0.0, 0.05)], ..Stats::default() };
         for lines in [describe(&stats, 0.5, Some(42.0)), describe(&Stats::default(), 0.5, None)] {
             for ch in lines.concat().chars().filter(|&c| c != ' ') {
                 assert_ne!(glyph(ch), [0; 7], "no glyph for {ch:?}");
@@ -342,7 +366,7 @@ mod tests {
         let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.03, ..Stats::default() };
         let lines = describe(&stats, 0.5, None);
         assert_eq!(lines, ["FPS   60   16.67 MS (MAX   20.00)", "CPU         5.67 MS", "GPU         0.00 MS (  0%)"]);
-        let stats = Stats { frames: 1200, frame: 0.5, vsync: 0.0, gpu_wait: 0.0, game_gpu: 0.05, window_gpu: 0.01, game_gpu_seen: true, ..stats };
+        let stats = Stats { frames: 1200, frame: 0.5, vsync: 0.0, gpu_wait: 0.0, gpu_spans: vec![(1.0, 1.05), (2.0, 2.01)], ..stats };
         let lines = describe(&stats, 0.5, Some(42.4));
         assert_eq!(lines[0], "FPS 2400    0.42 MS (MAX   20.00)");
         assert_eq!(lines[1], "CPU         0.42 MS ( 42%)");
@@ -350,10 +374,19 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_gpu_work_counts_once() {
+        assert_eq!(busy(&[]), 0.0);
+        // The window's buffer (waiting, then drawing) inside and past the game's: 1.0-1.5.
+        assert_eq!(busy(&[(1.2, 1.5), (1.0, 1.3)]), 0.5);
+        // Apart, one inside another, one touching: 0.25 + 1.0.
+        assert_eq!(busy(&[(5.0, 5.25), (2.0, 3.0), (2.5, 2.75), (3.0, 3.0)]), 1.25);
+    }
+
+    #[test]
     fn the_box_keeps_its_size() {
         // Tiny and huge values (a long load, many cores busy) give lines of the same lengths.
         let small = describe(&Stats { frames: 1, frame: 0.001, ..Stats::default() }, 0.5, Some(0.0));
-        let big = Stats { frames: 100_000, frame: 2.0e6, frame_max: 50.0, game_gpu: 2.0e6, game_gpu_seen: true, ..Stats::default() };
+        let big = Stats { frames: 100_000, frame: 2.0e6, frame_max: 50.0, gpu_spans: vec![(0.0, 2.0e6)], ..Stats::default() };
         let big = describe(&big, 0.5, Some(5000.0));
         assert_eq!(big, ["FPS 9999 9999.99 MS (MAX 9999.99)", "CPU      9999.99 MS (999%)", "GPU      9999.99 MS (999%)"]);
         for (a, b) in small.iter().zip(&big) {
