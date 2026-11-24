@@ -541,17 +541,32 @@ expect "battles: background pictures"     "$(num $L 'RESULT' 'battles=[0-9]+' | 
 expect "battles: wider than 640"          "$(num $L 'RESULT' 'wider-than-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 34
 expect "battles: exactly 640 wide"        "$(num $L 'RESULT' 'exactly-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 10
 expect "battles: size not read"           "$(num $L 'RESULT' 'unknown=[0-9]+' | grep -oE '[0-9]+')" 0
-# Items the game never hands out (DATAMINE.md).
-$P/UnusedItems.py > "$logs/UnusedItems.txt"
-L=$logs/UnusedItems.txt
-expect "items: templates"                 "$(num $L 'RESULT' 'templates=[0-9]+' | grep -oE '[0-9]+')" 65
-expect "items: weapon templates"          "$(num $L 'RESULT' ' weapons=[0-9]+' | grep -oE '[0-9]+')" 38
-expect "items: weapons never created"     "$(num $L 'RESULT' 'unused-weapons=[0-9]+' | grep -oE '[0-9]+')" 9
-expect "items: other items never created" "$(num $L 'RESULT' 'unused-items=[0-9]+' | grep -oE '[0-9]+')" 3
-expect "items: never created, model and picture" "$(num $L 'RESULT' 'unused-complete=[0-9]+' | grep -oE '[0-9]+')" 9
-expect "items: ammo with no weapon"       "$(num $L 'RESULT' 'orphan-ammo=[0-9]+' | grep -oE '[0-9]+')" 2
-expect "items: locations never loaded"    "$(num $L 'RESULT' 'unreached-locations=[0-9]+' | grep -oE '[0-9]+')" 0
-expect "items: revolver and flare ammo instances, rounds" "$(grep -cE 'ca_(flares|revolverammo)\.s id [0-9]+ "[^"]*": 7 instances, 0 rounds' $L | tr -d ' ')" 2
-expect "items: template names in the exe" "$(grep -c 'Template names found in gorky17.exe: none' $L | tr -d ' ')" 1
+# The game's content and what is cut (DATAMINE.md).
+$P/GameContent.py > "$logs/GameContent.txt"
+L=$logs/GameContent.txt
+res() { grep '^RESULT' $L | grep -oE "(^| )$1=[0-9]+" | grep -oE '[0-9]+$'; }
+expect "content: item templates"            "$(res templates)" 65
+expect "content: weapon templates"          "$(res weapons)" 38
+expect "content: weapons never created"     "$(res unused-weapons)" 9
+expect "content: other items never created" "$(res unused-items)" 3
+expect "content: never created, with model and picture" "$(res unused-complete)" 9
+expect "content: item templates in the exe" "$(res exe-item-templates)" 0
+expect "content: ammo only as empty stacks" "$(res orphan-ammo)" 2
+expect "content: revolver and flare ammo, 7 empty stacks each" "$(grep -cE '^\| `ca_(flares|revolverammo)\.s` \| [^|]+ \| 7 \|.*only empty stacks' $L | tr -d ' ')" 2
+expect "content: locations"                 "$(res locations)" 23
+expect "content: battles"                   "$(res battles)" 44
+expect "content: locations nothing loads"   "$(res unloaded-locations)" 0
+expect "content: battles nothing live starts" "$(res cut-battles)" 0
+expect "content: fighter templates"         "$(res fighter-templates)" 45
+expect "content: fighters never placed"     "$(res cut-fighters)" 3
+expect "content: fighters made by the engine" "$(res engine-fighters)" 3
+expect "content: attack templates"          "$(res attacks)" 53
+expect "content: attacks never given"       "$(res cut-attacks)" 2
+expect "content: dialogues"                 "$(res dialogues)" 85
+expect "content: dialogues never shown"     "$(res unused-dialogues)" 3
+expect "content: dialogues partly shown"    "$(res partly-unused-dialogues)" 1
+expect "content: dialogue pages never shown" "$(res unused-pages)" 21
+expect "content: dialogues named but missing" "$(res missing-dialogues)" 0
+expect "content: scriptlets never started"  "$(res dead-scriptlets)" 9
 
 expect_summary "RunReports"
