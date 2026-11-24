@@ -201,6 +201,8 @@ pub fn metal() -> Result<&'static Metal, String> {
 }
 /// The last picture handed to the main thread (`submit_picture` drops repeats).
 static LAST: Mutex<Option<Vec<u16>>> = Mutex::new(None);
+/// The fps overlay's text generation last handed over with a picture (`submit_frame`).
+static OVERLAY_SUBMITTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 /// Whether a `Request::Present` is on its way (so only one is queued).
 static PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -959,8 +961,13 @@ pub fn submit_frame_with_video(picture: Vec<u16>, width: usize, video: Option<Vi
 fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
     {
         let mut last = LAST.lock().unwrap();
-        // With the fps overlay a repeated picture is shown again (its text changes).
-        if last.as_deref() == Some(&picture[..]) && !crate::fps_overlay::enabled() {
+        // With the fps overlay a repeated picture is shown again when the overlay's text has
+        // changed since (twice a second), so it updates; not every repeat: the start-up videos'
+        // player hands over the same picture about 3000 times a second, and presenting each
+        // kept the window's thread too busy for the keys that skip the video.
+        let generation = crate::fps_overlay::generation();
+        let new_text = crate::fps_overlay::enabled() && OVERLAY_SUBMITTED.swap(generation, Ordering::Relaxed) != generation;
+        if last.as_deref() == Some(&picture[..]) && !new_text {
             // The frame's panel layer goes with it (the one shown is the same panel).
             NEXT_LAYER.lock().unwrap().take();
             return;

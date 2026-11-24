@@ -206,6 +206,11 @@ fn process_cpu_seconds() -> Option<f64> {
     Some(seconds(u.0[0], u.0[1]) + seconds(u.0[2], u.0[3]))
 }
 
+/// Changes with each new text of the overlay (display.rs shows a repeated picture again then).
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
 /// The overlay's picture for the window, when it changed since `generation`: (new generation,
 /// pixels 0xAARRGGBB, width, height); `Some((g, [], 0, 0))` when there is nothing to show.
 pub fn picture_since(generation: u64) -> Option<(u64, Vec<u32>, usize, usize)> {
