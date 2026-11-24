@@ -69,12 +69,12 @@ Every location (23) and every battle (44) is loaded by some script that runs; no
 
 ### The developer console
 
-A console left in the exe, closed in normal play (read from the decompiled code, 2026-11-24; not yet opened in the port):
+A console left in the exe, closed in normal play (read from the decompiled code and opened in the port, 2026-11-24):
 - **Opened** by `console_keys_update` (`f_00417d20`, from `screen_update` `f_00406040` every tick), only while the debug flag 0x54c466 is set (the command-line switch `anch760722`, as for the developer keys): game key 0x0b (**F11**, scan code 0x57) or 0x60 (**the ` ~ key**, scan code 0x29) opens and closes it (this + 0x76dc). While it is open the screen's own update does not run.
 - **Drawn** by `console_lines_draw` (`f_00417f40`): text lines at the top left over every screen. Typed keys, Enter runs the line (`console_execute_line` `f_004179e0`), Backspace, Tab completes, page up/down scroll, up/down recall earlier lines.
 - **Commands** (`console_command_register` `f_00418ca0`, run by `console_run_command` `f_004177f0`), among them `heal`, `level`, `LogicRateF`, `gamma`, `vid_mode`, `vid_describemodes`, `mvol`, `svol`, `GUI_Lang`, `shadow_intensity`, `setAmbient`, `setDirectional`, `Dialog_SetBlending`, `invalltex`, `showVals`, `list`, `help`, `index`.
 - **Variables** (`console_variable_register` `f_00418120`, read or set by `console_run_variable` `f_00417750`): hundreds of tuning values (menu flare and lens, effect timings and sizes, zoom speeds, `show_bounding_boxes`, `disable_shadows`, `fps`, the balance values `cfcHpGain`, `cfcHpLoss`, `cfcSkillGain`, `cfcExpGain`, ...). The first registration loads their values from `adjust.dat` or, failing that, the encrypted `adjust.kdt` (each byte XORed with its index × 0x65 + the record's length × 0x1f); the game ships `adjust.kdt`.
-- **Not reachable in the port:** `GetCommandLineA` (`kernel32.rs`) always answers `gorky17.exe`, so the debug flag is never set.
+- **In the port** it opens by default without the switch (`console.rs`; `RUNTIME.md`, "The developer console"); `GetCommandLineA` (`kernel32.rs`) still answers `gorky17.exe`, so the rest of the developer mode stays off.
 
 ## Catalogue
 

@@ -57,6 +57,8 @@
 0x004570c0 replace chest_take_items
 0x0043d880 replace patch_span_lit_ztest_stipple
 0x0042dd70 replace inventory_close
+# The developer console without the rest of the developer mode (console.rs).
+0x00417d20 replace console_keys_update
 0x004b2c30 replace panel_hero_changed
 # Video skip keys: any input skips one start-up video; in-game cinematics Escape only (video_skip.rs).
 0x0045d620 replace play_video_file

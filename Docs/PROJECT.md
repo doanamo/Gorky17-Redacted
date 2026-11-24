@@ -157,6 +157,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Main menu "continue" (first, when a numbered save exists): loads the newest save; hook `build_main_menu` (`f_004134e0`), `continue_game.rs`; repro `ReproContinue.sh`; "load" at y 296 in repro scripts (2026-11-16).
 - Quick save slot 31 (first in the lists; "continue" counts it): F5/Cmd+S, F9/Cmd+L in the game screen, a fading toast; hooks `debug_keys_update` (`f_004201d0`), `tooltip_draw`, `quick_save.rs`; repro `ReproQuickSave.sh`; slot 1 at y 299 (2026-11-16).
 - The window holds the cursor while active and the game is played, free in the main and Escape menus (`trap.rs`, screen 0x53d0c8 = 3); `--free-cursor` (2026-11-15).
+- The developer console opens with F11 or the ` ~ key without the developer switch, the rest of the developer mode (letter keys, game log) stays off: hook `console_keys_update` (`f_00417d20`), `console.rs`, `--original-console` for the original; `RUNTIME.md`, "The developer console" (2026-11-24, the user's wish).
 
 ## Open questions
 

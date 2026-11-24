@@ -162,6 +162,7 @@ mod free_ranges;
 mod hud_restore;
 mod heap;
 mod inventory_close;
+mod console;
 mod item_list;
 mod item_reuse;
 mod item_tooltip;
@@ -355,6 +356,9 @@ pub struct State {
     /// --original-inventory: an item held on the mouse vanishes when the inventory screen is
     /// closed with Escape, as in the original (inventory_close.rs).
     pub original_inventory: bool,
+    /// --original-console: the developer console (F11 or ` ~) opens only with the developer
+    /// switch, as in the original (console.rs).
+    pub original_console: bool,
     /// --original-item-list-switch: the battle panel's item list closes when the active hero
     /// changes, as in the original (panel_hero.rs).
     pub original_item_list_switch: bool,
@@ -725,6 +729,7 @@ fn game() {
             original_chests: flag("--original-chests"),
             original_span_patch: flag("--original-span-patch"),
             original_inventory: flag("--original-inventory"),
+            original_console: flag("--original-console"),
             original_item_list_switch: flag("--original-item-list-switch"),
             original_hud: flag("--original-hud"),
             original_item_use: flag("--original-item-use"),
@@ -991,6 +996,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0045_70c0 => chest_take::take(c),
         span_patch::PATCH_LIT_ZTEST_STIPPLE => span_patch::patch(c),
         0x0042_dd70 => inventory_close::close(c),
+        console::CONSOLE_KEYS_UPDATE => console::keys_update(c),
         0x004b_2c30 => panel_hero::hero_changed(c),
         video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),
         video_skip::KEY_PRESSED => video_skip::key_pressed(c),

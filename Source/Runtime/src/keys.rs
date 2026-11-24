@@ -166,6 +166,7 @@ pub fn key_by_name(name: &str) -> Option<KeyCode> {
         "enter" => Enter,
         "space" => Space,
         "tab" => Tab,
+        "backquote" => Backquote,
         "backspace" => Backspace,
         "up" => ArrowUp,
         "down" => ArrowDown,
