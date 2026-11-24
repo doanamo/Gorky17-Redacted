@@ -177,14 +177,19 @@ fn describe(s: &Stats, wall: f64, process: Option<f64>) -> Vec<String> {
     let gpu = ms(s.game_gpu + s.window_gpu);
     // The GPU's busy share of the period (both queues).
     let gpu_usage = (s.game_gpu + s.window_gpu) / wall * 100.0;
+    // Every number has a fixed width, capped at its largest value, so the box keeps its size
+    // and the columns stay put: frames a second whole (4 digits), ms 9999.99, usage 999%. The
+    // ms columns line up.
+    let fps = (s.frames as f64 / wall).min(9999.0);
+    let ms = |v: f64| v.min(9999.99);
+    let usage = |v: f64| v.min(999.0);
     vec![
-        // Whole frames, room for 4 digits; the ms columns line up below.
-        format!("FPS {:4.0} {:6.2} MS (MAX {:.2})", s.frames as f64 / wall, frame, s.frame_max * 1e3),
+        format!("FPS {:4.0} {:7.2} MS (MAX {:7.2})", fps, ms(frame), ms(s.frame_max * 1e3)),
         match process {
-            Some(p) => format!("CPU {:11.2} MS ({:.0}%)", cpu, p),
-            None => format!("CPU {:11.2} MS", cpu),
+            Some(p) => format!("CPU {:12.2} MS ({:3.0}%)", ms(cpu), usage(p)),
+            None => format!("CPU {:12.2} MS", ms(cpu)),
         },
-        format!("GPU {:11.2} MS ({:.0}%)", gpu, gpu_usage),
+        format!("GPU {:12.2} MS ({:3.0}%)", ms(gpu), usage(gpu_usage)),
     ]
 }
 
@@ -336,11 +341,23 @@ mod tests {
     fn describe_splits_the_frame() {
         let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.03, ..Stats::default() };
         let lines = describe(&stats, 0.5, None);
-        assert_eq!(lines, ["FPS   60  16.67 MS (MAX 20.00)", "CPU        5.67 MS", "GPU        0.00 MS (0%)"]);
+        assert_eq!(lines, ["FPS   60   16.67 MS (MAX   20.00)", "CPU         5.67 MS", "GPU         0.00 MS (  0%)"]);
         let stats = Stats { frames: 1200, frame: 0.5, vsync: 0.0, gpu_wait: 0.0, game_gpu: 0.05, window_gpu: 0.01, game_gpu_seen: true, ..stats };
         let lines = describe(&stats, 0.5, Some(42.4));
-        assert_eq!(lines[0], "FPS 2400   0.42 MS (MAX 20.00)");
-        assert_eq!(lines[1], "CPU        0.42 MS (42%)");
-        assert_eq!(lines[2], "GPU        0.05 MS (12%)");
+        assert_eq!(lines[0], "FPS 2400    0.42 MS (MAX   20.00)");
+        assert_eq!(lines[1], "CPU         0.42 MS ( 42%)");
+        assert_eq!(lines[2], "GPU         0.05 MS ( 12%)");
+    }
+
+    #[test]
+    fn the_box_keeps_its_size() {
+        // Tiny and huge values (a long load, many cores busy) give lines of the same lengths.
+        let small = describe(&Stats { frames: 1, frame: 0.001, ..Stats::default() }, 0.5, Some(0.0));
+        let big = Stats { frames: 100_000, frame: 2.0e6, frame_max: 50.0, game_gpu: 2.0e6, game_gpu_seen: true, ..Stats::default() };
+        let big = describe(&big, 0.5, Some(5000.0));
+        assert_eq!(big, ["FPS 9999 9999.99 MS (MAX 9999.99)", "CPU      9999.99 MS (999%)", "GPU      9999.99 MS (999%)"]);
+        for (a, b) in small.iter().zip(&big) {
+            assert_eq!(a.len(), b.len(), "{a:?} / {b:?}");
+        }
     }
 }
