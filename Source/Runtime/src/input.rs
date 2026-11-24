@@ -168,6 +168,9 @@ pub enum Action {
     Move(u32, u32),
     Button(u8, bool),
     Key(KeyCode, bool),
+    /// A key pressed (true) or released that types this character (`type`): the key is the
+    /// character's own letter or digit, else the minus key, and only the character matters.
+    Char(char, bool),
     /// The window's close button.
     Close,
     /// The width frames on the location get from now (widescreen.rs, `set_wanted_width`), as
@@ -192,6 +195,9 @@ pub struct Step {
 ///   `move X Y`                      the mouse to X,Y of the screen (640x480; up to 960 wide)
 ///   `down|up|click left|right|middle`  a button pressed, released, or both
 ///   `keydown|keyup|key NAME`        a key (keys.rs, key_by_name) pressed, released, or both
+///   `type TEXT`                     the rest of the line typed on that frame (any characters,
+///                                   `_` and capitals too; e.g. a console command), each a key
+///                                   pressed and released
 ///   `close`                         the window's close button (WM_CLOSE)
 ///   `width W`                       frames W wide from now (640 to the surfaces' width), as
 ///                                   entering (or leaving: 640) full screen does
@@ -247,10 +253,30 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
                 push(Action::Key(k, true));
                 push(Action::Key(k, false));
             }
+            Some("type") => {
+                let text = line.splitn(2, "type").nth(1).unwrap_or("").trim();
+                if text.is_empty() {
+                    return Err(bad("nothing to type"));
+                }
+                for ch in text.chars() {
+                    push(Action::Char(ch, true));
+                    push(Action::Char(ch, false));
+                }
+            }
             _ => return Err(bad("unknown action")),
         }
     }
     Ok(actions)
+}
+
+/// The key that carries a typed character (`type`): its own letter or digit key, else minus.
+pub fn char_key(ch: char) -> KeyCode {
+    let lower = ch.to_ascii_lowercase();
+    match lower {
+        ' ' => KeyCode::Space,
+        'a'..='z' | '0'..='9' => keys::key_by_name(&lower.to_string()).unwrap_or(KeyCode::Minus),
+        _ => KeyCode::Minus,
+    }
 }
 
 /// The character a scripted key types (no Shift): lower-case letters, digits, Enter, Space,
@@ -315,6 +341,17 @@ mod tests {
         assert!(parse_script("9 key a\n8 key b").is_err());
         assert!(parse_script("1 jump").is_err());
         assert_eq!((script_char(KeyCode::KeyN), script_char(KeyCode::Enter), script_char(KeyCode::F1)), (Some('n'), Some('\r'), None));
+    }
+
+    #[test]
+    fn typed_text() {
+        let s = parse_script("300 type level 01__port_bulldozer # the first battle").unwrap();
+        let text: String = s.iter().filter_map(|st| match st.action { Action::Char(c, true) => Some(c), _ => None }).collect();
+        assert_eq!(text, "level 01__port_bulldozer");
+        assert_eq!(s.len(), 2 * text.len());
+        assert_eq!(s[1], Step { frame: 300, in_video: false, line: 1, action: Action::Char('l', false) });
+        assert_eq!((char_key('M'), char_key('7'), char_key(' '), char_key('_')), (KeyCode::KeyM, KeyCode::Digit7, KeyCode::Space, KeyCode::Minus));
+        assert!(parse_script("1 type   ").is_err());
     }
 
     #[test]

@@ -180,6 +180,9 @@ impl User32 {
                 Action::Button(b, pressed) => Some(self.input.mouse_button(b, pressed, crate::state().clock.ticks())),
                 Action::Key(code, pressed) if crate::quick_save::key(code, pressed, false, false) => None,
                 Action::Key(code, pressed) => self.input.key(code, pressed, script_char(code)),
+                Action::Char(ch, pressed) => {
+                    self.input.key(crate::input::char_key(ch), pressed, pressed.then_some(ch))
+                }
                 Action::Close => {
                     self.request_close();
                     None

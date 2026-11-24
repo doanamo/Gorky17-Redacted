@@ -1,19 +1,18 @@
 # The developer console without the developer switch (console.rs): the user's quick save (use
-# ReproSave.sh 31 900 --software with SAVE_INPUT=this file and SAVE_EVERY=10, and once more with
+# ReproSave.sh 31 1400 --software with SAVE_INPUT=this file and SAVE_EVERY=10, and once more with
 # --original-console). F11 opens the console, "help" and "list" are typed and run, the ` ~ key
-# closes it. Fixed: the console's lines at the top left from frame 500 to 800; original: none.
-# Format: input.rs, parse_script.
+# closes it; then it is opened again and "level 03_museum" goes to the museum (a new game first).
+# Fixed: the console's lines at the top left from frame 500 to 800, the museum by frame 1400;
+# original: no console, the typed letters reach the game (i opens the inventory).
+# Format: input.rs, parse_script (`type` types a line, `_` included).
 100 move 320 207    # onto "continue"
 200 click left      # loads the newest save
 500 key f11         # opens the console
-520 key h
-525 key e
-530 key l
-535 key p
+520 type help
 560 key enter       # runs "help"
-600 key l
-605 key i
-610 key s
-615 key t
+600 type list
 640 key enter       # runs "list"
 800 key backquote   # closes it
+900 key backquote   # opens it again
+920 type level 03_museum
+960 key enter       # a new game, then the museum
