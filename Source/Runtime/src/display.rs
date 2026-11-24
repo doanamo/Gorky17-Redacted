@@ -164,12 +164,6 @@ pub fn shown_width() -> u32 {
 /// The window's drawable size in pixels (width << 32 | height), set by `Display::resize`.
 static DRAWABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new((640 << 32) | 480);
 
-/// The window's drawable size in pixels (the fps overlay shows it).
-pub fn drawable_size() -> (u32, u32) {
-    let d = DRAWABLE.load(Ordering::Relaxed);
-    ((d >> 32) as u32, d as u32)
-}
-
 /// A Metal event both queues signal and wait for.
 pub type Event = Retained<ProtocolObject<dyn MTLSharedEvent>>;
 
@@ -1639,13 +1633,13 @@ impl Display {
                 self.timing.borrow_mut().push(commands);
             }
         }
-        self.count_gpu(presented);
+        self.count_gpu();
         changed
     }
 
-    /// The fps overlay: the GPU time of the window's command buffers finished so far, and one
-    /// more present if `presented` (fps_overlay.rs, `window_gpu`).
-    fn count_gpu(&self, presented: bool) {
+    /// The fps overlay: the GPU time of the window's command buffers finished so far
+    /// (fps_overlay.rs, `window_gpu`).
+    fn count_gpu(&self) {
         let mut timing = self.timing.borrow_mut();
         if !crate::fps_overlay::enabled() {
             timing.clear();
@@ -1660,7 +1654,7 @@ impl Display {
             busy += unsafe { c.GPUEndTime() - c.GPUStartTime() };
             false
         });
-        crate::fps_overlay::window_gpu(busy, presented as u32);
+        crate::fps_overlay::window_gpu(busy);
     }
 }
 

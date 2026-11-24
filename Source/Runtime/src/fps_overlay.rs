@@ -3,18 +3,14 @@
 //! `--fps`.
 //!
 //! **What it shows**, averaged over half a second (a frame is one `Flip` of the game):
-//! - `FPS`: the game's frames a second, the mean time between them, (`MAX`) the longest.
-//! - `CPU`: the game thread's own work a frame: the frame's time less its waits (`VSYNC`,
-//!   `WAIT`); in brackets the whole program's CPU use (all threads: game, window, sound) as a
-//!   share of one core.
+//! - `FPS`: the game's frames a second (whole), the mean time between them, (`MAX`) the longest.
+//! - `CPU`: the game thread's own work a frame: the frame's time less its waits (at `Flip` for
+//!   the display's next refresh or the 60 Hz timer, and on the Direct3D path for the GPU in its
+//!   read-backs, `Lock`); in brackets the whole program's CPU use (all threads: game, window,
+//!   sound) as a share of one core.
 //! - `GPU`: the GPU's busy time a frame, the game's queue (Direct3D path, direct3d.rs; none with
 //!   the Software Renderer) plus the window's (display.rs), from the command buffers' own GPU
-//!   start and end times; in brackets its share of the time; `WAIT` (Direct3D path) the game
-//!   thread waiting for the GPU in its read-backs (`Lock`).
-//! - `SHOWN`: the window's presents a second. `VSYNC`: the game thread idle at `Flip`, waiting
-//!   for the display's next refresh (or the 60 Hz timer): the headroom left in a frame; near 0
-//!   the game is about to miss refreshes.
-//! - The drawable's size in pixels.
+//!   start and end times; in brackets its share of the time.
 //!
 //! **The game's own counter** is a tuning variable also called `fps` (0x592794): when set,
 //! `location_frame` (`f_004205b0`) calls `fps_counter_draw` (`f_0040fee0`), which prints
@@ -113,11 +109,10 @@ struct Stats {
     game_gpu: f64,
     game_gpu_seen: bool,
     window_gpu: f64,
-    window_presents: u32,
     process_cpu: Option<f64>,
 }
 
-static STATS: Mutex<Stats> = Mutex::new(Stats { start: None, last: None, frames: 0, frame: 0.0, frame_max: 0.0, vsync: 0.0, gpu_wait: 0.0, game_gpu: 0.0, game_gpu_seen: false, window_gpu: 0.0, window_presents: 0, process_cpu: None });
+static STATS: Mutex<Stats> = Mutex::new(Stats { start: None, last: None, frames: 0, frame: 0.0, frame_max: 0.0, vsync: 0.0, gpu_wait: 0.0, game_gpu: 0.0, game_gpu_seen: false, window_gpu: 0.0, process_cpu: None });
 /// The lines shown, made at the end of each period.
 static TEXT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Changes with each new text (the window remakes its texture then).
@@ -132,12 +127,9 @@ pub fn game_gpu(busy: f64, waited: Duration) {
     s.gpu_wait += waited.as_secs_f64();
 }
 
-/// The window (display.rs): GPU time (seconds) of its finished command buffers, and how many
-/// frames it presented.
-pub fn window_gpu(busy: f64, presents: u32) {
-    let mut s = STATS.lock().unwrap();
-    s.window_gpu += busy;
-    s.window_presents += presents;
+/// The window (display.rs): GPU time (seconds) of its finished command buffers.
+pub fn window_gpu(busy: f64) {
+    STATS.lock().unwrap().window_gpu += busy;
 }
 
 /// The end of a game frame, at `Flip` (ddraw.rs); `vsync`: how long it waited for the refresh.
@@ -169,7 +161,7 @@ pub fn frame_done(vsync: Duration) {
         (Some(a), Some(b)) => Some((b - a) / wall * 100.0),
         _ => None,
     };
-    let lines = describe(&s, wall, process, crate::display::drawable_size());
+    let lines = describe(&s, wall, process);
     *s = Stats { start: Some(now), last: Some(now), process_cpu: cpu_now, ..Stats::default() };
     drop(s);
     *TEXT.lock().unwrap() = lines;
@@ -177,28 +169,22 @@ pub fn frame_done(vsync: Duration) {
 }
 
 /// The overlay's lines for a period of `wall` seconds.
-fn describe(s: &Stats, wall: f64, process: Option<f64>, (width, height): (u32, u32)) -> Vec<String> {
+fn describe(s: &Stats, wall: f64, process: Option<f64>) -> Vec<String> {
     let n = s.frames.max(1) as f64;
     let ms = |v: f64| v / n * 1e3;
     let frame = ms(s.frame);
-    let (vsync, gpu_wait) = (ms(s.vsync), ms(s.gpu_wait));
-    let cpu = (frame - vsync - gpu_wait).max(0.0);
+    let cpu = (frame - ms(s.vsync) - ms(s.gpu_wait)).max(0.0);
     let gpu = ms(s.game_gpu + s.window_gpu);
     // The GPU's busy share of the period (both queues).
     let gpu_usage = (s.game_gpu + s.window_gpu) / wall * 100.0;
     vec![
-        format!("FPS {:5.1}  {:5.2} MS (MAX {:.2})", s.frames as f64 / wall, frame, s.frame_max * 1e3),
+        // Whole frames, room for 4 digits; the ms columns line up below.
+        format!("FPS {:4.0} {:6.2} MS (MAX {:.2})", s.frames as f64 / wall, frame, s.frame_max * 1e3),
         match process {
-            Some(p) => format!("CPU {:12.2} MS ({:.0}%)", cpu, p),
-            None => format!("CPU {:12.2} MS", cpu),
+            Some(p) => format!("CPU {:11.2} MS ({:.0}%)", cpu, p),
+            None => format!("CPU {:11.2} MS", cpu),
         },
-        if s.game_gpu_seen {
-            format!("GPU {:12.2} MS ({:.0}%) WAIT {:.2}", gpu, gpu_usage, gpu_wait)
-        } else {
-            format!("GPU {:12.2} MS ({:.0}%)", gpu, gpu_usage)
-        },
-        format!("SHOWN {:3.0}  VSYNC {:5.2} MS", s.window_presents as f64 / wall, vsync),
-        format!("{}X{}", width, height),
+        format!("GPU {:11.2} MS ({:.0}%)", gpu, gpu_usage),
     ]
 }
 
@@ -322,8 +308,8 @@ mod tests {
 
     #[test]
     fn every_overlay_character_has_a_glyph() {
-        let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.01, game_gpu: 0.05, game_gpu_seen: true, window_gpu: 0.01, window_presents: 30, ..Stats::default() };
-        for lines in [describe(&stats, 0.5, Some(42.0), (3456, 2234)), describe(&Stats::default(), 0.5, None, (640, 480))] {
+        let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.01, game_gpu: 0.05, game_gpu_seen: true, window_gpu: 0.01, ..Stats::default() };
+        for lines in [describe(&stats, 0.5, Some(42.0)), describe(&Stats::default(), 0.5, None)] {
             for ch in lines.concat().chars().filter(|&c| c != ' ') {
                 assert_ne!(glyph(ch), [0; 7], "no glyph for {ch:?}");
             }
@@ -343,16 +329,13 @@ mod tests {
 
     #[test]
     fn describe_splits_the_frame() {
-        let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.03, window_presents: 30, ..Stats::default() };
-        let lines = describe(&stats, 0.5, None, (640, 480));
-        assert_eq!(lines[0], "FPS  60.0  16.67 MS (MAX 20.00)");
-        assert_eq!(lines[1], "CPU         5.67 MS");
-        assert_eq!(lines[2], "GPU         0.00 MS (0%)");
-        assert_eq!(lines[3], "SHOWN  60  VSYNC 10.00 MS");
-        assert_eq!(lines[4], "640X480");
-        let stats = Stats { game_gpu: 0.05, window_gpu: 0.01, game_gpu_seen: true, ..stats };
-        let lines = describe(&stats, 0.5, Some(42.4), (640, 480));
-        assert_eq!(lines[1], "CPU         5.67 MS (42%)");
-        assert_eq!(lines[2], "GPU         2.00 MS (12%) WAIT 1.00");
+        let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.03, ..Stats::default() };
+        let lines = describe(&stats, 0.5, None);
+        assert_eq!(lines, ["FPS   60  16.67 MS (MAX 20.00)", "CPU        5.67 MS", "GPU        0.00 MS (0%)"]);
+        let stats = Stats { frames: 1200, frame: 0.5, vsync: 0.0, gpu_wait: 0.0, game_gpu: 0.05, window_gpu: 0.01, game_gpu_seen: true, ..stats };
+        let lines = describe(&stats, 0.5, Some(42.4));
+        assert_eq!(lines[0], "FPS 2400   0.42 MS (MAX 20.00)");
+        assert_eq!(lines[1], "CPU        0.42 MS (42%)");
+        assert_eq!(lines[2], "GPU        0.05 MS (12%)");
     }
 }
