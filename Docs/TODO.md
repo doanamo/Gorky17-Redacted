@@ -85,7 +85,6 @@ _(none yet)_
 ## Runtime
 
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
-- Extend the developer console with our own commands, for testing and automation: e.g. give an item, give experience or a level, spawn a monster, win a battle, go to a location keeping the party (the game's `level` starts a new game). Register them like the game's (`console_command_register` `f_00418ca0`) or answer them in a hook on `console_execute_line` (`f_004179e0`); the game's script functions (`Item_New`, `Weapon_New`) may do the work. The user's idea, 2026-11-24 (`DATAMINE.md`, "The developer console") [Medium]
 
 ## Graphics
 
