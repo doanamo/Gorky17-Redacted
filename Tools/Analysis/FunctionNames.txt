@@ -87,6 +87,7 @@
 0x0040efc0  music_crossfade_to           guess  starts the music player's change to a slot (thiscall: slot, speed): change_location calls it with slot 3 (screenoff4) and 30; its fade runs in f_0040eff0
 0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
+0x00410920  console_heal                 sure   the developer console's "heal": the active hero (0x651cb0) gets its full health (the value at +0x248ac copied to +0x248a8)
 0x00410ef0  start_loading_animation      sure   stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack)
 0x00410f50  loading_animation_thread     sure   the loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped
 0x004110a0  stop_loading_animation       sure   tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has
