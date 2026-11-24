@@ -20,9 +20,9 @@
 //!
 //! **Not blended:** a move of more than JUMP pixels in one tick (a new location, a loaded
 //! save, a cut to another place), a change of the map's size (another location), more than one tick between two drawings, a camera changed
-//! outside a tick, and every screen but the location. The screen shake (`location_frame` adds
-//! rand() to the position while it draws and puts it back) works on top of the blended
-//! position.
+//! outside a tick, and every screen but the location. The screen shake (screen_shake.rs, or
+//! with `--frame-shake` the original's, which `location_frame` adds while it draws and puts
+//! back) works on top of the blended position.
 //! **The zoom** (zoom.rs, 0x51eccc, moved once per tick by `zoom_step`) is blended the same way,
 //! in fractions: `location_frame` gives it to the camera's scale every frame and the projection
 //! divides by it, so while the game draws, the zoom is the value between the last two ticks;
@@ -170,6 +170,10 @@ pub fn before_draw() {
             crate::facing_arrows::before_draw(tick, fraction);
         }
     }
+    // The screen shake by game time, on top of the position shown (screen_shake.rs).
+    if !s.frame_shake {
+        crate::screen_shake::before_draw(tick, fraction, screen == 1);
+    }
     TRACK.with(|c| c.set(t));
 }
 
@@ -178,7 +182,8 @@ pub fn after_draw(c: &mut Cpu) {
     crate::characters::after_draw();
     crate::effects::after_draw();
     let mut t = TRACK.with(Cell::get);
-    let mut rebuild = false;
+    // The shake's offset off first, so the position below is the one this file showed.
+    let mut rebuild = crate::screen_shake::after_draw();
     if let Some(shown) = t.zoom_shown.take() {
         if f32::from_bits(rd32(crate::zoom::ZOOM)) == shown {
             // The tick's zoom back, into the camera's scale too (without clamping its position).

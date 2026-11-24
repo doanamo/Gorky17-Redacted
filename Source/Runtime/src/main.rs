@@ -195,6 +195,7 @@ mod camera;
 mod characters;
 mod effects;
 mod facing_arrows;
+mod screen_shake;
 mod ui_mouse;
 mod user32;
 mod virtual_memory;
@@ -283,6 +284,9 @@ pub struct State {
     /// --frame-arrows: the arrows around a hero being turned pulse once per drawn frame, as the
     /// original (facing_arrows.rs; by default once per tick, blended between ticks).
     pub frame_arrows: bool,
+    /// --frame-shake: the screen shake counts down and jitters once per drawn frame, as the
+    /// original (screen_shake.rs; by default once per tick, blended between ticks).
+    pub frame_shake: bool,
     /// --log-camera: a study, a line per drawing with the camera and the tick (camera.rs).
     pub log_camera: bool,
     /// --trace-sprites: a study (studies.rs, `trace_sprite`).
@@ -705,6 +709,7 @@ fn game() {
             tick_effects: flag("--tick-effects"),
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
+            frame_shake: flag("--frame-shake"),
             timer_flip: flag("--timer-flip"),
             paint_all: flag("--paint-all"),
             log_camera: flag("--log-camera"),

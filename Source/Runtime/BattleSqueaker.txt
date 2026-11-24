@@ -1,0 +1,26 @@
+# The Squeakers' screen shake (screen_shake.rs): the newest save is continued, then the console's
+# "level 04__city_hotelentrance" goes to the hotel entrance's battle (Needle ×3, Reverend
+# Insect, Squeaker ×2), then the heroes' turns are ended (six times) so the monsters come and attack (the Squeaker's
+# attack, kind 27 in attack_effect_start, shakes the screen for attack_sq_life frames).
+# Run with --skip-intro-videos; --log-camera prints a "shake:" line per drawing while it shakes.
+# Format: input.rs, parse_script.
+100 move 320 207    # onto "continue"
+200 click left      # loads the newest save
+600 key f11         # opens the console
+620 type level 04__city_hotelentrance
+660 key enter       # a new game, then the battle
+1000 key backquote  # closes the console
+2000 move 588 445   # End turn (the panel's right part)
+2010 click left
+3500 move 588 445
+3510 click left
+5000 move 588 445
+5010 click left
+6500 move 588 445
+6510 click left
+8000 move 588 445
+8010 click left
+9500 move 588 445
+9510 click left
+11000 move 588 445
+11010 click left
