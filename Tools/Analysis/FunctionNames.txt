@@ -29,6 +29,7 @@
 0x00405410  read_tick_rate               guess  reads the tick rate (0x51c7c0) from a setting's text and restarts the clock
 0x00405470  apply_saved_device           sure   reads rmode back from the registry and applies the chosen device
 0x00405850  apply_device_mode            guess  between apply_saved_device and apply_device: applies the chosen mode
+0x00405c30  console_level                sure   the developer console's "level NAME": new_game_start, then change_location to NAME (a folder of dat/; default 01__port_bulldozer)
 0x00405ca0  main_loop                    sure   the game's main loop: screen_update on each tick (30 a second, 0x51c7c0), draw_screen in between with the fraction since the tick (0x535958); counts ticks in 0x54c46c
 0x00405e10  draw_screen                  sure   draws the current screen (0x53d0c8: 3 = the main menu), saves a screenshot if asked (scr%05d.bmp), shows the frame
 0x00406040  screen_update                sure   one tick of the current screen (0x53d0c8: 1 location, 2 inventory, 3 main menu, 5, 6); debug keys 8/7 set the tick rate to 0/30
@@ -91,6 +92,7 @@
 0x004110a0  stop_loading_animation       sure   tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has
 0x004110f0  options_save              sure   writes the options to the registry: gamma, shadow, dialog, sound, mvolume (text), cvolume, vvolume, mp3
 0x00411240  options_load              sure   reads the options from the registry into the game's globals and applies them: gamma, shadow, dialog, sound (0x523ee8), mvolume (set_master_volume), cvolume and vvolume (kept in 0x51d6c0 and 0x54c798 until the music player exists), mp3
+0x00411800  new_game_start               guess  starts a new game: resets the game's state, runs the GameStart script, starts every object, change_location(0)
 0x004129e0  release_menu_thumbnail       guess  releases the two thumbnail surfaces (0x54c880, the screen captured on entering the menu, and 0x54c7a0, the one loaded for the hovered slot); the menu's teardown calls it
 0x00412f70  menu_refresh                 sure   refreshes the load/save menu (this = menu): finds the newest save (item i = file i+1), selects it and scrolls to it; hooked (quick_save.rs) to run without our quick slot
 0x00413380  play_intro_video             guess  plays introkon.asf
