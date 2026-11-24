@@ -7,8 +7,17 @@
 #                                 to copy; note: analysis scripts run here would write into the main one)
 #   Saves                         a link: the user's own saves, shared, so a playthrough can go on
 #                                 with a worktree's build (automated runs only read it: --saves elsewhere)
-# Everything else is the worktree's own: Source/BuildGame.sh builds its Build/ from nothing (FFmpeg
-# included: downloaded and built once per worktree), and its tests write only there.
+# Everything else is the worktree's own, and its tests write only there. To save the first build's
+# time, the main checkout's build results are cloned in (APFS clones: copies that take no time or
+# space until one side changes; the worktree's copy is its own, never shared). Only what the build
+# checks before reusing is cloned, so a stale or different clone is simply rebuilt:
+#   Build/Downloads               the FFmpeg tarball (checked by its SHA-256)
+#   Build/FFmpeg                  FFmpeg's libraries (reused only if BuildSettings.txt matches)
+#   Build/Objects                 compiled objects (reused only if each one's content key matches)
+#   */target                      cargo's build folders of the runtime, recompiler and bindings
+#                                 (cargo checks its own fingerprints; crates.io crates are reused)
+# Each is cloned only if the worktree doesn't have it yet; without them (or on a disk without
+# clones) Source/BuildGame.sh builds from nothing.
 # Usage (from anywhere inside the worktree): Tools/LinkWorktree.sh   (safe to run again; it also undoes
 # the older layout: links under Build/ are removed, an old copy of Saves/ is left for you to delete)
 set -euo pipefail
@@ -45,8 +54,25 @@ link_entries Soundtrack
 link_one Tools/Analysis/Output
 link_one Saves
 for old in Build/FFmpeg Build/Downloads; do  # linked by older versions of this script
-    if [ -L "$old" ]; then rm "$old"; echo "$old: link removed (built here now)"; fi
+    if [ -L "$old" ]; then rm "$old"; echo "$old: link removed (cloned or built here now)"; fi
 done
+clone_one() {  # clones $main/$1 to $1 (APFS clone, file dates kept) if it exists there and not here
+    if [ -d "$main/$1" ] && [ ! -L "$main/$1" ] && [ ! -e "$1" ] && [ ! -L "$1" ]; then
+        mkdir -p "$(dirname "$1")"
+        if cp -cRp "$main/$1" "$1.part" 2> /dev/null && mv "$1.part" "$1"; then
+            echo "$1: cloned"
+        else
+            rm -rf "$1.part"
+            echo "$1: not cloned (no APFS clones here?); the build makes it"
+        fi
+    fi
+}
+clone_one Build/Downloads
+clone_one Build/FFmpeg
+clone_one Build/Objects
+clone_one Source/Runtime/target
+clone_one Tools/Recompiler/target
+clone_one Tools/Bindings/target
 if [ -d Saves ] && [ ! -L Saves ]; then
     echo "Saves: an old copy, not the user's saves; delete it (rm -rf Saves) and run this again to link them"
 fi
