@@ -89,6 +89,8 @@
 //!   --texture-scale <1|2|4>  Metal: the 3D textures upscaled by MetalFX that many times, with
 //!                      mipmaps, once they stay the same for 2 frames (default 4)
 //!   --original-textures  Metal: the 3D textures as the game made them (--texture-scale 1)
+//!   --original-text-edges  Metal: the 3D fonts' letters (turn texts, floating texts, menus)
+//!                      magnified as the game's texture is, not with sharp edges (text_edges.rs)
 //!   --soundtrack <folder>  where GOG's soundtrack release is looked for (default: Soundtrack
 //!                      next to the game folder); its tracks play instead of the game's music,
 //!                      at the game's loudness (soundtrack.rs)
@@ -158,6 +160,7 @@ mod files;
 mod studies;
 mod texture_study;
 mod texture_upscale;
+mod text_edges;
 mod free_ranges;
 mod hud_restore;
 mod heap;
@@ -370,6 +373,9 @@ pub struct State {
     pub original_item_use: bool,
     /// --original-blood: a hit's blood as the original's few large drops, not blood.rs's spray.
     pub original_blood: bool,
+    /// --original-text-edges: the 3D fonts' letters with the game's own alpha, magnified as it is,
+    /// not with sharp edges (text_edges.rs).
+    pub original_text_edges: bool,
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
     pub shadow_texture: u32,
@@ -734,6 +740,7 @@ fn game() {
             original_hud: flag("--original-hud"),
             original_item_use: flag("--original-item-use"),
             original_blood: flag("--original-blood"),
+            original_text_edges: flag("--original-text-edges"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
@@ -951,6 +958,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         blood::PARTICLES_UPDATE | blood::PARTICLES_DRAW => blood::tick_or_draw(c, function),
         effects::SPRITE_DRAW_WORLD | effects::MODEL_TRANSFORM_MATRIX | effects::SET_MODEL_TRANSFORM => effects::draw_call(c, function),
         0x0045_c6b0 => item_tooltip::show(c),
+        text_edges::DRAW_MENU_CHAR => text_edges::draw_char(c),
         0x0045_bef0 => widescreen::over_panel(c, |c| {
             quick_save::draw_toast(c);
             item_tooltip::draw(c)

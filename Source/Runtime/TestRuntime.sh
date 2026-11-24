@@ -124,7 +124,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "128 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "129 passed"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
@@ -531,6 +531,12 @@ group_direct3d() {
     use_battle_save "$d/BattleLoadTurn"
     run "$d/direct3d_turn.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Runtime/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurn"
     same "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
+    # 2026-11-24: the 3D text's letters with sharp edges (text_edges.rs); --original-text-edges
+    # gives the game's magnified alpha (the picture before the change), so the two differ.
+    use_battle_save "$d/BattleLoadTurnOriginal"
+    run "$d/direct3d_turn_original.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --original-text-edges --input Source/Runtime/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurnOriginal"
+    same "direct3d: Enemy Turn text, --original-text-edges" "$(frames "$d/direct3d_turn_original.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
+    expect "direct3d: sharp text edges change the text" "$([ "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" != "$(frames "$d/direct3d_turn_original.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')" ] && echo changed || echo same)" changed
     # The same at 3.2x (2048x1536): a game pixel covers 3 or 4 twin pixels each way (a window
     # between whole multiples).
     use_battle_save "$d/BattleLoad32"

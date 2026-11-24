@@ -283,6 +283,7 @@
 0x004763f0  run_scriptlet_command        guess  runs one scriptlet command by name (WALKAREA, SETHERO, SOUND, DOLLY, ZOOM, FADE_OUT...; "Unknown scriptlet command: %s")
 0x00478e20  start_scriptlet              guess  (name): starts a scriptlet (a cutscene, e.g. city-macfadden_death_B); called by script_start_scriptlet; save_repair.rs calls it for --repair-items "scriptlet NAME"
 0x0047ab90  menu_text_width             sure   the width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances
+0x0047abe0  draw_menu_char               sure   draws one character of a menu font (thiscall; x, y floats, character, scale, colour, flag; ret 18h): set_texture, then draw_sprite; the advance in ST0; hooked (text_edges.rs)
 0x0047ad40  menu_font_new                guess  the menu font object's constructor (thiscall; name 0x51db34, 256, 256, -6): a 0x1418-byte object, made in build_main_menu
 0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
 0x0047b4e0  draw_text                    guess  draws a text on the text canvas (text_canvas) at x, y in a colour, with a shadow when asked (f_00435820 twice)

@@ -88,7 +88,6 @@ _(none yet)_
 
 ## Graphics
 
-- Render text at high resolution, even when upscaled [Medium]
 - Screen shake by game time: `location_frame` (`f_004205b0`) adds a random offset (`rand()%6` or `%4` while 0x59286c runs) on every drawn frame, so it shakes twice as fast at 60 frames a second as at 30, and again twice as fast at 120. Tie it to ticks and blend between them, keeping an `--original-…` switch. Found 2026-11-17 [Medium]
 
 ## Interface
