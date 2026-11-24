@@ -156,6 +156,7 @@ fn on() -> bool {
 /// draws nothing, and the next draw, the battle grid's marker, must not count as its).
 pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool {
     crate::state().wireframe_characters
+        && !crate::facing_arrows::drawing()
         && kind == 4
         && index_at == INDEX_LIST
         && PART.with_borrow(|p| p.as_ref().is_some_and(|p| indices.is_some_and(|i| i.len() == 3 * p.faces.iter().filter(|f| f.visible).count())))
@@ -412,7 +413,10 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         return None;
     }
     let part = PART.take()?;
-    if !crate::state().smooth_models {
+    // A facing arrow's quad is never a part, though a part noted but not drawn as expected may
+    // still be waiting: its clipped-draw path took the quad as the part and curved it (the user,
+    // 2026-11-24: the arrows looked bent). Dropped here.
+    if !crate::state().smooth_models || crate::facing_arrows::drawing() {
         return None;
     }
     let ix = indices?;

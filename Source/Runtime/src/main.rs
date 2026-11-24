@@ -89,6 +89,8 @@
 //!   --texture-scale <1|2|4>  Metal: the 3D textures upscaled by MetalFX that many times, with
 //!                      mipmaps, once they stay the same for 2 frames (default 4)
 //!   --original-textures  Metal: the 3D textures as the game made them (--texture-scale 1)
+//!   --original-arrows  Metal: the facing arrows (turning a hero) with the game's own texture,
+//!                      not our smooth, symmetrical one (arrow_texture.rs)
 //!   --original-text-edges  Metal: the 3D fonts' letters (turn texts, floating texts, menus)
 //!                      magnified as the game's texture is, not with sharp edges (text_edges.rs)
 //!   --soundtrack <folder>  where GOG's soundtrack release is looked for (default: Soundtrack
@@ -144,6 +146,7 @@
 
 mod aim;
 mod amstream;
+mod arrow_texture;
 mod audio;
 mod blood;
 mod clock;
@@ -287,6 +290,9 @@ pub struct State {
     /// --frame-arrows: the arrows around a hero being turned pulse once per drawn frame, as the
     /// original (facing_arrows.rs; by default once per tick, blended between ticks).
     pub frame_arrows: bool,
+    /// --original-arrows: the facing arrows drawn with the game's own texture (facing_arrows.rs;
+    /// by default our smooth, symmetrical one, arrow_texture.rs).
+    pub original_arrows: bool,
     /// --frame-shake: the screen shake counts down and jitters once per drawn frame, as the
     /// original (screen_shake.rs; by default once per tick, blended between ticks).
     pub frame_shake: bool,
@@ -715,6 +721,7 @@ fn game() {
             tick_effects: flag("--tick-effects"),
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
+            original_arrows: flag("--original-arrows"),
             frame_shake: flag("--frame-shake"),
             timer_flip: flag("--timer-flip"),
             paint_all: flag("--paint-all"),
@@ -968,6 +975,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0047_d6e0 => portrait::draw(c),
         blood::PARTICLE_HIT_INIT => blood::init(c),
         blood::PARTICLES_UPDATE | blood::PARTICLES_DRAW => blood::tick_or_draw(c, function),
+        facing_arrows::FACING_ARROWS_DRAW => facing_arrows::draw(c),
         effects::SPRITE_DRAW_WORLD | effects::MODEL_TRANSFORM_MATRIX | effects::SET_MODEL_TRANSFORM => effects::draw_call(c, function),
         0x0045_c6b0 => item_tooltip::show(c),
         text_edges::DRAW_MENU_CHAR => text_edges::draw_char(c),

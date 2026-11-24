@@ -82,6 +82,8 @@ pub struct TextureSource {
     pub height: u32,
     /// DDPIXELFORMAT: size, flags, FourCC, bits, then the red, green, blue and alpha masks.
     pub format: [u32; 8],
+    /// A facing arrow's draw (facing_arrows.rs): drawn with our own texture (arrow_texture.rs).
+    pub facing_arrow: bool,
 }
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
@@ -784,6 +786,8 @@ pub struct Renderer {
     samplers: HashMap<(u32, u32, u32, u32), Retained<ProtocolObject<dyn MTLSamplerState>>>,
     /// `--texture-scale` above 1: textures upscaled by MetalFX (texture_upscale.rs).
     texture_upscaler: Option<crate::texture_upscale::TextureUpscaler>,
+    /// Our facing arrow's texture with its mipmaps (arrow_texture.rs), made at its first draw.
+    arrow: Option<Texture>,
     /// `--dump-textures` (a study, texture_study.rs).
     texture_dump: Option<crate::texture_study::TextureDump>,
     clear_pipelines: [Pipeline; 3],
@@ -930,6 +934,7 @@ impl Renderer {
             samplers: HashMap::new(),
             texture_dump: crate::state().dump_textures.clone().map(crate::texture_study::TextureDump::new),
             texture_upscaler: Some(crate::state().texture_scale).filter(|&s| s > 1).map(crate::texture_upscale::TextureUpscaler::new),
+            arrow: None,
             clear_pipelines,
             paint,
             paint_depth,
@@ -1511,7 +1516,11 @@ impl Renderer {
         }
         let texture_surface = texture.as_ref().map(|t| t.surface);
         let texture_masks = texture.as_ref().map(|t| [t.format[4], t.format[5], t.format[6], t.format[7]]);
-        let texture = texture.map(|t| self.texture(t));
+        // A facing arrow: our texture instead of the game's (which is then not even uploaded).
+        let texture = match texture {
+            Some(t) if t.facing_arrow => self.arrow_texture().map(|a| (a, true, None)),
+            t => t.map(|t| self.texture(t)),
+        };
         // A 3D font's character: its distance fields and colours (text_edges.rs).
         let font = match (texture_surface, &texture) {
             (Some(surface), Some((_, true, _))) if crate::text_edges::drawing_char() => self.font_look(surface),
@@ -1790,6 +1799,28 @@ impl Renderer {
             }
         }
         (copy, e.alpha, None)
+    }
+
+    /// Our facing arrow's texture (arrow_texture.rs), with all its mipmap levels; made once.
+    fn arrow_texture(&mut self) -> Option<Texture> {
+        if self.arrow.is_none() {
+            let levels = crate::arrow_texture::levels();
+            let size = crate::arrow_texture::SIZE;
+            // SAFETY: plain descriptor setters; each level's region and bytes match its size.
+            let made = unsafe {
+                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, size, size, true);
+                d.setUsage(MTLTextureUsage::ShaderRead);
+                d.setStorageMode(MTLStorageMode::Shared);
+                self.device.newTextureWithDescriptor(&d)
+            }?;
+            for (level, (w, texels)) in levels.iter().enumerate() {
+                let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: *w, height: *w, depth: 1 } };
+                // SAFETY: `texels` holds w × w words, rows of w × 4 bytes; the level exists.
+                unsafe { made.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, level, NonNull::new(texels.as_ptr() as *mut _).unwrap(), w * 4) };
+            }
+            self.arrow = Some(made);
+        }
+        self.arrow.clone()
     }
 
     /// A font texture's look (text_edges.rs, `font_fields`): its distance fields, `text_edges::SCALE`

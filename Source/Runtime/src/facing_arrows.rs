@@ -12,8 +12,19 @@
 //! game's own `+= STEP` still runs, so we set it one STEP back. The phase is kept within one
 //! turn of the circle (the size only depends on its sine).
 //! `--frame-arrows` turns this off (the original).
+//!
+//! **A new texture:** the game's arrow texture is lopsided (a drop shadow on one side only) and
+//! shows its 32×32 texels at the window's size. A `replace` hook runs `facing_arrows_draw` as it
+//! is, marking its draws (`drawing`), and direct3d.rs draws them with our smooth, symmetrical
+//! arrow in the same style instead (arrow_texture.rs). `--original-arrows`: the game's texture.
 
-use crate::cpu::{rd32, wr32};
+use std::cell::Cell;
+
+use crate::cpu::{arg, rd32, wr32, Cpu};
+use crate::{call_guest, state};
+
+/// `facing_arrows_draw` (cdecl, two arguments; hooks.txt).
+pub const FACING_ARROWS_DRAW: u32 = 0x0045_3380;
 
 const PHASE: u32 = 0x0065_1c9c; // float, radians: the arrows' pulse
 const STEP: u32 = 0x0052_47a0; // float: what each drawing adds to PHASE (1.0)
@@ -28,6 +39,30 @@ fn phase(tick: u32, fraction: f32, step: f32) -> f32 {
 pub fn before_draw(tick: u32, fraction: f32) {
     let step = f32::from_bits(rd32(STEP));
     wr32(PHASE, (phase(tick, fraction, step) - step).to_bits());
+}
+
+thread_local! {
+    /// Inside `facing_arrows_draw`, run by `draw`.
+    static DRAWING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The draws now are the facing arrows', to be drawn with our texture (arrow_texture.rs).
+pub fn drawing() -> bool {
+    DRAWING.with(Cell::get)
+}
+
+/// `facing_arrows_draw` has been called: runs it with its draws marked. Returns true if our
+/// code did the work.
+pub fn draw(c: &mut Cpu) -> bool {
+    if state().original_arrows || drawing() {
+        return false;
+    }
+    let args = [arg(c, 0), arg(c, 1)];
+    DRAWING.with(|d| d.set(true));
+    call_guest(c, FACING_ARROWS_DRAW, &args);
+    DRAWING.with(|d| d.set(false));
+    c.esp += 4; // a plain `ret` (cdecl)
+    true
 }
 
 #[cfg(test)]

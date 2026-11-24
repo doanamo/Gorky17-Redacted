@@ -1310,7 +1310,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 // drawn on Metal (direct3d.rs).
                 let (kind, fvf, vertices, count) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
                 let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| (0..arg(c, 6)).map(|i| crate::cpu::rd16(arg(c, 5) + 2 * i)).collect());
-                let texture = dd.surface(dd.texture0).map(|t| crate::direct3d::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format });
+                let texture = dd.surface(dd.texture0).map(|t| crate::direct3d::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format, facing_arrow: crate::facing_arrows::drawing() });
                 match (read_vertices(fvf, vertices, count), dd.target_mems()) {
                     (Some(v), Some((t, d))) => {
                         if s.log_shadow {
