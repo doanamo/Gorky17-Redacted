@@ -46,7 +46,7 @@ use objc2::msg_send;
 use objc2_foundation::{CGSize, NSString};
 use objc2_metal::{
     MTLSharedEvent, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice,
-    MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
+    MTLBlendFactor, MTLCommandBufferStatus, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
     MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLViewport, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSize,
     MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
@@ -164,6 +164,12 @@ pub fn shown_width() -> u32 {
 /// The window's drawable size in pixels (width << 32 | height), set by `Display::resize`.
 static DRAWABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new((640 << 32) | 480);
 
+/// The window's drawable size in pixels (the fps overlay shows it).
+pub fn drawable_size() -> (u32, u32) {
+    let d = DRAWABLE.load(Ordering::Relaxed);
+    ((d >> 32) as u32, d as u32)
+}
+
 /// A Metal event both queues signal and wait for.
 pub type Event = Retained<ProtocolObject<dyn MTLSharedEvent>>;
 
@@ -245,6 +251,14 @@ fragment float4 fragment_main(Corner c [[stage_in]], texture2d<float> picture [[
 // is blown up by), from the drawn pixels only; where the nearest panel pixel is undrawn, the
 // frame shows through.
 struct LayerParams { float prescale; float used; float width; };
+
+// The fps overlay (fps_overlay.rs): its picture, p.size pixels of the texture, each a block
+// of screen pixels (the viewport is a whole multiple of it), blended over the frame.
+struct OverlayParams { float2 size; };
+fragment float4 fragment_overlay(Corner c [[stage_in]], texture2d<float> text [[texture(0)]],
+                                 constant OverlayParams &p [[buffer(0)]]) {
+    return text.read(uint2(min(c.uv * p.size, p.size - 1.0)));
+}
 fragment float4 fragment_layer(Corner c [[stage_in]], texture2d<float> panel [[texture(0)]],
                                constant LayerParams &p [[buffer(0)]]) {
     float last = p.width - 1.0;
@@ -951,7 +965,8 @@ pub fn submit_frame_with_video(picture: Vec<u16>, width: usize, video: Option<Vi
 fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
     {
         let mut last = LAST.lock().unwrap();
-        if last.as_deref() == Some(&picture[..]) {
+        // With the fps overlay a repeated picture is shown again (its text changes).
+        if last.as_deref() == Some(&picture[..]) && !crate::fps_overlay::enabled() {
             // The frame's panel layer goes with it (the one shown is the same panel).
             NEXT_LAYER.lock().unwrap().take();
             return;
@@ -1076,6 +1091,10 @@ pub struct Gpu {
     video: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     video_frame: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     upscale: std::cell::RefCell<VideoUpscale>,
+    /// The fps overlay (`draw_overlay`): its pipeline (blended), and its texture with the
+    /// picture's size and generation (fps_overlay.rs, `picture_since`), made anew when it changes.
+    overlay: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    overlay_texture: std::cell::RefCell<(u64, Option<(Retained<ProtocolObject<dyn MTLTexture>>, usize, usize)>)>,
 }
 
 /// MetalFX for the video layer: the scaler for the picture's and the rectangle's sizes, and its
@@ -1142,9 +1161,23 @@ impl Gpu {
         let video_frame = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_overlay")).ok_or("no fragment_overlay")?;
+        descriptor.setFragmentFunction(Some(&fragment));
+        // SAFETY: index 0 always exists; plain blend setters (the text box over the frame).
+        unsafe {
+            let a = descriptor.colorAttachments().objectAtIndexedSubscript(0);
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+            a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+            a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        }
+        let overlay = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_texture = Self::texture(&device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?;
-        Ok(Gpu { device, queue, pipeline, smooth, texture, layer, layer_texture, video, video_frame, upscale: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, texture, layer, layer_texture, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1253,6 +1286,69 @@ impl Gpu {
         }
         encoder.endEncoding();
         Some(commands)
+    }
+
+    /// The fps overlay (fps_overlay.rs) into `target`'s top right corner, in a render pass of
+    /// its own after the frame's in `commands`; nothing while it is off. Its pixels are blown up
+    /// by a whole number that grows with the drawable's height.
+    fn draw_overlay(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, target: &ProtocolObject<dyn MTLTexture>) {
+        if !crate::fps_overlay::enabled() {
+            return;
+        }
+        let generation = self.overlay_texture.borrow().0;
+        if let Some((generation, pixels, w, h)) = crate::fps_overlay::picture_since(generation) {
+            self.set_overlay(generation, &pixels, w, h);
+        }
+        self.draw_overlay_picture(commands, target);
+    }
+
+    /// The overlay's texture made from its picture (`w` × `h`, 0xAARRGGBB; none if empty).
+    fn set_overlay(&self, generation: u64, pixels: &[u32], w: usize, h: usize) {
+        let texture = (w > 0).then(|| {
+            // SAFETY: plain descriptor setters; the region matches the picture.
+            unsafe {
+                let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, w, h, false);
+                t.setUsage(MTLTextureUsage::ShaderRead);
+                t.setStorageMode(MTLStorageMode::Shared);
+                let texture = self.device.newTextureWithDescriptor(&t)?;
+                let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+                texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(pixels.as_ptr() as *mut _).unwrap(), w * 4);
+                Some((texture, w, h))
+            }
+        });
+        *self.overlay_texture.borrow_mut() = (generation, texture.flatten());
+    }
+
+    /// Draws the overlay's texture (`set_overlay`), if any (`draw_overlay`).
+    fn draw_overlay_picture(&self, commands: &ProtocolObject<dyn MTLCommandBuffer>, target: &ProtocolObject<dyn MTLTexture>) {
+        let cached = self.overlay_texture.borrow();
+        let Some((texture, w, h)) = cached.1.as_ref() else { return };
+        let (tw, th) = (target.width(), target.height());
+        let scale = (th / 400).max(1);
+        let margin = 4 * scale;
+        let (vw, vh) = (w * scale, h * scale);
+        if vw + margin > tw || vh + margin > th {
+            return;
+        }
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: index 0 always exists; the target is a live texture, its frame already drawn.
+        unsafe {
+            let color = pass.colorAttachments().objectAtIndexedSubscript(0);
+            color.setTexture(Some(target));
+            color.setLoadAction(MTLLoadAction::Load);
+            color.setStoreAction(MTLStoreAction::Store);
+        }
+        let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
+        encoder.setRenderPipelineState(&self.overlay);
+        encoder.setViewport(MTLViewport { originX: (tw - vw - margin) as f64, originY: margin as f64, width: vw as f64, height: vh as f64, znear: 0.0, zfar: 1.0 });
+        let params = [*w as f32, *h as f32];
+        // SAFETY: texture 0 is the shader's `text`, buffer 0 its `OverlayParams` (8 bytes).
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(texture), 0);
+            encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 8, 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
     }
 
     /// The video layer (`VideoPicture`): the picture, as large as fits at its shape (`fit_video`),
@@ -1379,6 +1475,11 @@ impl Gpu {
     }
 
     fn render_offscreen_full(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>) -> Result<Vec<u8>, String> {
+        self.render_offscreen_overlay(width, height, frame_width, layer, video, false)
+    }
+
+    /// The same, with the fps overlay's picture (`set_overlay`) over it if `overlay`.
+    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, overlay: bool) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
             let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
@@ -1388,6 +1489,9 @@ impl Gpu {
         };
         let columns = Columns { width: frame_width, of: crate::widescreen::WIDEST as usize };
         let commands = self.draw(&target, None, columns, layer, video).ok_or("cannot record the drawing")?;
+        if overlay {
+            self.draw_overlay_picture(&commands, &target);
+        }
         commands.commit();
         let mut pixels = vec![0u8; width * height * 4];
         let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height, depth: 1 } };
@@ -1423,6 +1527,8 @@ pub struct Display {
     /// The display link that paces the game's `Flip` (vsync.rs), started when the window is
     /// first shown (`start_refreshes`); None before, and where there is none.
     refreshes: Option<crate::vsync::Link>,
+    /// The fps overlay: the window's command buffers not yet counted (`count_gpu`).
+    timing: std::cell::RefCell<Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>>,
 }
 
 impl Display {
@@ -1450,7 +1556,7 @@ impl Display {
             let _: () = msg_send![view, setLayer: &*layer];
             let _: () = msg_send![view, setWantsLayer: true];
         }
-        let display = Display { gpu, layer, refreshes: None };
+        let display = Display { gpu, layer, refreshes: None, timing: Default::default() };
         display.resize(window);
         Some(display)
     }
@@ -1512,11 +1618,13 @@ impl Display {
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
             let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, video.as_ref())?;
+            self.gpu.draw_overlay(&commands, &target);
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
             Some(commands)
         });
         // The game may reuse this frame's texture (and every earlier one's) once the window's
         // queue gets here, drawn or skipped.
+        let presented = commands.is_some();
         let commands = match (commands, number) {
             (Some(c), _) => Some(c),
             (None, Some(_)) => self.gpu.queue.commandBuffer(),
@@ -1527,8 +1635,32 @@ impl Display {
                 commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.done), n);
             }
             commands.commit();
+            if presented && crate::fps_overlay::enabled() {
+                self.timing.borrow_mut().push(commands);
+            }
         }
+        self.count_gpu(presented);
         changed
+    }
+
+    /// The fps overlay: the GPU time of the window's command buffers finished so far, and one
+    /// more present if `presented` (fps_overlay.rs, `window_gpu`).
+    fn count_gpu(&self, presented: bool) {
+        let mut timing = self.timing.borrow_mut();
+        if !crate::fps_overlay::enabled() {
+            timing.clear();
+            return;
+        }
+        let mut busy = 0.0;
+        timing.retain(|c| {
+            if c.status() != MTLCommandBufferStatus::Completed {
+                return c.status() != MTLCommandBufferStatus::Error;
+            }
+            // SAFETY: GPU times of a completed command buffer (seconds).
+            busy += unsafe { c.GPUEndTime() - c.GPUStartTime() };
+            false
+        });
+        crate::fps_overlay::window_gpu(busy, presented as u32);
     }
 }
 
@@ -1610,6 +1742,34 @@ mod tests {
         // Without the layer the frame alone.
         let p = gpu.render_offscreen_with(w, h, 854, None).expect("render");
         assert_eq!((p[1439 * w * 4 + 2], p[1439 * w * 4 + 1]), (0, 255));
+    }
+
+    /// The fps overlay's box in the top right corner of a 1280 × 960 window, each of its
+    /// pixels a 2 × 2 block (960 / 400), 8 pixels from the edges; its text opaque, its
+    /// background a darkened frame; the rest of the frame untouched.
+    #[test]
+    fn the_fps_overlay_sits_in_the_top_right_corner() {
+        let gpu = Gpu::new().expect("Metal");
+        gpu.upload(&vec![0xffffu16; WIDTH * HEIGHT]);
+        let (pixels, ow, oh) = crate::fps_overlay::rasterize(&["FPS 60".to_string()]);
+        gpu.set_overlay(1, &pixels, ow, oh);
+        let (w, h) = (1280usize, 960usize);
+        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, true).expect("render");
+        let rgb = |x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            (p[i + 2], p[i + 1], p[i])
+        };
+        let (left, top) = (w - 8 - 2 * ow, 8);
+        assert_eq!(rgb(w - 1, 0), (255, 255, 255), "outside the box: the frame");
+        assert_eq!(rgb(left - 1, top), (255, 255, 255));
+        let dark = rgb(left, top);
+        assert!(dark.0 < 100 && dark.0 == dark.1 && dark.1 == dark.2, "the box darkens the frame: {dark:?}");
+        // The F's top left pixel (3, 3), the first line's colour, as a 2 x 2 block.
+        for (x, y) in [(6, 6), (7, 7)] {
+            assert_eq!(rgb(left + x, top + y), (0xff, 0xe0, 0x70), "at {x},{y}");
+        }
+        assert_eq!(rgb(left + 2 * ow - 1, top + 2 * oh - 1), dark, "the box's last pixel");
+        assert_eq!(rgb(left + 2 * ow, top + 2 * oh), (255, 255, 255));
     }
 
     /// The cinematics (640 × 180, line-doubled: 16:9) fill the width of a 16:10 screen and of

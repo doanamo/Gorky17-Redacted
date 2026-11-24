@@ -17,6 +17,8 @@
 //! console's `level NAME` would: a new game (`new_game_start`), then `change_location` to NAME;
 //! then `f_00416100` leaves the menu for the game's screen, as the menu's "new game" does.
 //! For repros and checks that need a place straight away (with `--skip-intro-videos`).
+//! The hook on `console_keys_update`, on its first call, also registers our own commands (`fps`:
+//! fps_overlay.rs).
 
 use crate::call_guest;
 use crate::cpu::{Cpu, rd8, wr32, wr8};
@@ -35,6 +37,8 @@ pub fn keys_update(c: &mut Cpu) -> bool {
     if RUNNING.load(Ordering::Relaxed) || crate::state().original_console {
         return false;
     }
+    // Our own commands, after the game's (registered by its start-up).
+    crate::fps_overlay::register_command();
     let this = c.ecx;
     let saved = rd8(DEBUG_FLAG);
     wr8(DEBUG_FLAG, 1);

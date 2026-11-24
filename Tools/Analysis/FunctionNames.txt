@@ -88,6 +88,7 @@
 0x0040efc0  music_crossfade_to           guess  starts the music player's change to a slot (thiscall: slot, speed): change_location calls it with slot 3 (screenoff4) and 30; its fade runs in f_0040eff0
 0x0040f180  play_speech                  guess  loads a sound file and plays it once at its own volume (x*127/100), centred: the dialogue's speech (MP3)
 0x0040fa10  game_init                    sure   the game's start-up: COM, Miles, registry options, the start-up videos
+0x0040fee0  fps_counter_draw             sure   the game's own frame counter, drawn by location_frame while the console variable fps (0x592794) is set: "%dfps, tm: %.1f MB (%d) %d, %d,  snd:%d" at 0, 0 and a count of the non-zero bytes at 0x63c0fc (512) at 400, 0 (seen in the port)
 0x00410920  console_heal                 sure   the developer console's "heal": the active hero (0x651cb0) gets its full health (the value at +0x248ac copied to +0x248a8)
 0x00410ef0  start_loading_animation      sure   stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack)
 0x00410f50  loading_animation_thread     sure   the loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped
@@ -165,6 +166,7 @@
 0x00434930  screen_rect_draw             sure   thiscall on the text canvas (x, y, buffer; ret 0Ch): draws a screen_rect_copy buffer (header: width, height; pixels from +0x10) at x, y, clipped to the canvas; hooked for game_over_draw's call (widescreen.rs)
 0x00434f70  blit_surface_rect            guess  copies a rectangle of a surface into the canvas (this): x, y, surface, source x, y, width, height (ret 1Ch); the slot picture
 0x00435200  canvas_draw_line             guess  thiscall on the text canvas: a line from x0, y0 to x1, y1 in a colour (ret 14h); draw_main_menu draws the picture's 1-pixel black border with four of them every frame
+0x004357b0  canvas_printf                guess  cdecl (canvas, x, y, format, ...): formats the text (f_004f6a3c, a vsprintf) and draws it on the text canvas at x, y (f_00435820, as draw_text); fps_counter_draw's lines
 0x00436940  create_video_stream          sure   creates DirectShow's multimedia stream (CoCreateInstance) for a video
 0x00436ae0  play_video                   sure   the only video player: plays an ASF file into a DirectDraw surface until its end or a key
 0x00437640  renderer_construct           sure   the renderer's constructor (one renderer object, 0x170 bytes)

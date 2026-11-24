@@ -1038,7 +1038,7 @@ impl Renderer {
 
     /// `--log-bridge`: `commands` was committed; its GPU time is counted at a Flip once done.
     fn committed(&mut self, what: &'static str, commands: &CommandBuffer) {
-        if self.log {
+        if self.log || crate::fps_overlay::enabled() {
             self.timing.0.push((what, commands.clone()));
         }
     }
@@ -1046,8 +1046,12 @@ impl Renderer {
     /// `--log-bridge`, at a Flip: the time since the last Flip, the time the CPU waited for the
     /// GPU in it, and the GPU's busy time of the command buffers finished since (summed, and
     /// from the first one's start to the last one's end).
+    /// The fps overlay (fps_overlay.rs) gets the same GPU and waiting times.
     fn log_timing(&mut self) {
-        if !self.log {
+        let overlay = crate::fps_overlay::enabled();
+        if !self.log && !overlay {
+            self.timing.0.clear();
+            self.timing.2 = std::time::Duration::ZERO;
             return;
         }
         let now = std::time::Instant::now();
@@ -1060,6 +1064,14 @@ impl Renderer {
         let busy: f64 = spans.iter().map(|(a, b)| b - a).sum();
         let first = spans.iter().map(|s| s.0).fold(f64::MAX, f64::min);
         let last = spans.iter().map(|s| s.1).fold(0.0, f64::max);
+        if overlay {
+            crate::fps_overlay::game_gpu(busy, self.timing.2);
+        }
+        if !self.log {
+            self.timing.1 = Some(now);
+            self.timing.2 = std::time::Duration::ZERO;
+            return;
+        }
         eprintln!(
             "bridge: timing frame {:.3} ms, cpu waited {:.3} ms, gpu busy {:.3} ms in {} buffers, span {:.3} ms ({}); window done {} of {}, {} copies made",
             frame.as_secs_f64() * 1e3,

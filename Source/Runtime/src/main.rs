@@ -37,6 +37,8 @@
 //!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
 //!                      half width (sounds right of x 640 play quieter and panned)
 //!   --original-menu    widescreen: the main and Escape menus stay a 640 frame with bars
+//!   --fps              the frame rate and timing overlay from the start (fps_overlay.rs; the
+//!                      console command fps turns it on and off)
 //!   --original-locks   Metal: the main menu's and the console's locks of the picture even when
 //!                      they write nothing (each shrinks the twin into memory: empty_locks.rs)
 //!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
@@ -172,6 +174,7 @@ mod hud_restore;
 mod heap;
 mod inventory_close;
 mod console;
+mod fps_overlay;
 mod item_list;
 mod item_reuse;
 mod item_tooltip;
@@ -631,6 +634,9 @@ fn main() {
     if std::env::args().any(|a| a == "--keep-background-rate") {
         vsync::NO_BACKGROUND_SLOWDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    if std::env::args().any(|a| a == "--fps") {
+        fps_overlay::set_enabled(true);
+    }
     if std::env::args().any(|a| a == "--low-power") {
         vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -890,7 +896,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !continue_game::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
+    if !clock::call(c, name) && !fps_overlay::call(c, name) && !continue_game::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

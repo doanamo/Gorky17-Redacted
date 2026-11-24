@@ -1166,12 +1166,15 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             // screen's next refresh, so the game draws one frame per refresh. Here the display's
             // own next refresh (vsync.rs), or where it isn't pacing us, deterministic runs and
             // with --timer-flip, the clock's 60 Hz (deterministic: moves on to it).
+            // How long the frame waits here (the fps overlay's VSYNC, fps_overlay.rs).
+            let waiting = std::time::Instant::now();
             if !s.clock.is_deterministic() {
                 crate::vsync::background_pause();
             }
             // In the background the display link runs at 10 Hz, slower than `wait` gives up (vsync.rs QUIET): the 100 ms pause above paces the frames and the timer lines them up.
             let display = if s.clock.is_deterministic() || s.timer_flip || crate::window::in_background() { None } else { crate::vsync::wait() };
             let refresh = display.unwrap_or_else(|| s.clock.wait_for_refresh());
+            let waited = waiting.elapsed();
             crate::cursor::frame_finished();
             crate::trap::game_frame();
             crate::shadow_map::end_frame();
@@ -1201,6 +1204,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     }
                 }
             }
+            crate::fps_overlay::frame_done(waited);
             if let Some((x, y, length, frame)) = s.find_pixels.filter(|f| f.3 == dd.frames) {
                 let _ = frame;
                 let screens: Vec<(u32, u32)> = dd.surfaces.iter().filter(|t| t.caps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER) != 0).map(|t| (t.pixels, t.pixels + t.pitch * t.height)).collect();

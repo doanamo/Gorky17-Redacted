@@ -160,6 +160,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - Quick save slot 31 (first in the lists; "continue" counts it): F5/Cmd+S, F9/Cmd+L in the game screen, a fading toast; hooks `debug_keys_update` (`f_004201d0`), `tooltip_draw`, `quick_save.rs`; repro `ReproQuickSave.sh`; slot 1 at y 299 (2026-11-16).
 - The window holds the cursor while active and the game is played, free in the main and Escape menus (`trap.rs`, screen 0x53d0c8 = 3); `--free-cursor` (2026-11-15).
 - The developer console opens with F11 or the ` ~ key without the developer switch, the rest of the developer mode (letter keys, game log) stays off: hook `console_keys_update` (`f_00417d20`), `console.rs`, `--original-console` for the original; `RUNTIME.md`, "The developer console" (2026-11-24, the user's wish).
+- Our console command `fps` (registered like the game's, `fps_overlay.rs`; `--fps` from the start) shows a timing overlay in the window's top right corner: frames a second and ms, the longest frame, the game thread's CPU time and its waits (vsync, GPU), GPU time (game queue + window queue), presents a second, the program's CPU %; `fps game` toggles the game's own counter (the variable `fps`, which our command hides); `RUNTIME.md`, "The fps overlay" (2026-11-24, the user's wish).
 
 ## Open questions
 
