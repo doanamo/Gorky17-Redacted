@@ -210,10 +210,10 @@ fn describe(s: &Stats, wall: f64, process: Option<f64>) -> Vec<String> {
     vec![
         format!("FPS {:4.0} {:7.2} MS (MAX {:7.2})", fps, ms(frame), ms(s.frame_max * 1e3)),
         match process {
-            Some(p) => format!("CPU {:12.2} MS ({:3.0}%)", ms(cpu), usage(p)),
+            Some(p) => format!("CPU {:12.2} MS (USAGE {:3.0}%)", ms(cpu), usage(p)),
             None => format!("CPU {:12.2} MS", ms(cpu)),
         },
-        format!("GPU {:12.2} MS ({:3.0}%)", ms(gpu), usage(gpu_usage)),
+        format!("GPU {:12.2} MS (USAGE {:3.0}%)", ms(gpu), usage(gpu_usage)),
     ]
 }
 
@@ -365,12 +365,12 @@ mod tests {
     fn describe_splits_the_frame() {
         let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.03, ..Stats::default() };
         let lines = describe(&stats, 0.5, None);
-        assert_eq!(lines, ["FPS   60   16.67 MS (MAX   20.00)", "CPU         5.67 MS", "GPU         0.00 MS (  0%)"]);
+        assert_eq!(lines, ["FPS   60   16.67 MS (MAX   20.00)", "CPU         5.67 MS", "GPU         0.00 MS (USAGE   0%)"]);
         let stats = Stats { frames: 1200, frame: 0.5, vsync: 0.0, gpu_wait: 0.0, gpu_spans: vec![(1.0, 1.05), (2.0, 2.01)], ..stats };
         let lines = describe(&stats, 0.5, Some(42.4));
         assert_eq!(lines[0], "FPS 2400    0.42 MS (MAX   20.00)");
-        assert_eq!(lines[1], "CPU         0.42 MS ( 42%)");
-        assert_eq!(lines[2], "GPU         0.05 MS ( 12%)");
+        assert_eq!(lines[1], "CPU         0.42 MS (USAGE  42%)");
+        assert_eq!(lines[2], "GPU         0.05 MS (USAGE  12%)");
     }
 
     #[test]
@@ -388,7 +388,7 @@ mod tests {
         let small = describe(&Stats { frames: 1, frame: 0.001, ..Stats::default() }, 0.5, Some(0.0));
         let big = Stats { frames: 100_000, frame: 2.0e6, frame_max: 50.0, gpu_spans: vec![(0.0, 2.0e6)], ..Stats::default() };
         let big = describe(&big, 0.5, Some(5000.0));
-        assert_eq!(big, ["FPS 9999 9999.99 MS (MAX 9999.99)", "CPU      9999.99 MS (999%)", "GPU      9999.99 MS (999%)"]);
+        assert_eq!(big, ["FPS 9999 9999.99 MS (MAX 9999.99)", "CPU      9999.99 MS (USAGE 999%)", "GPU      9999.99 MS (USAGE 999%)"]);
         for (a, b) in small.iter().zip(&big) {
             assert_eq!(a.len(), b.len(), "{a:?} / {b:?}");
         }
