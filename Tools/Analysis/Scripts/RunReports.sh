@@ -541,5 +541,17 @@ expect "battles: background pictures"     "$(num $L 'RESULT' 'battles=[0-9]+' | 
 expect "battles: wider than 640"          "$(num $L 'RESULT' 'wider-than-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 34
 expect "battles: exactly 640 wide"        "$(num $L 'RESULT' 'exactly-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 10
 expect "battles: size not read"           "$(num $L 'RESULT' 'unknown=[0-9]+' | grep -oE '[0-9]+')" 0
+# Items the game never hands out (DATAMINE.md).
+$P/UnusedItems.py > "$logs/UnusedItems.txt"
+L=$logs/UnusedItems.txt
+expect "items: templates"                 "$(num $L 'RESULT' 'templates=[0-9]+' | grep -oE '[0-9]+')" 65
+expect "items: weapon templates"          "$(num $L 'RESULT' ' weapons=[0-9]+' | grep -oE '[0-9]+')" 38
+expect "items: weapons never created"     "$(num $L 'RESULT' 'unused-weapons=[0-9]+' | grep -oE '[0-9]+')" 9
+expect "items: other items never created" "$(num $L 'RESULT' 'unused-items=[0-9]+' | grep -oE '[0-9]+')" 3
+expect "items: never created, model and picture" "$(num $L 'RESULT' 'unused-complete=[0-9]+' | grep -oE '[0-9]+')" 9
+expect "items: ammo with no weapon"       "$(num $L 'RESULT' 'orphan-ammo=[0-9]+' | grep -oE '[0-9]+')" 2
+expect "items: locations never loaded"    "$(num $L 'RESULT' 'unreached-locations=[0-9]+' | grep -oE '[0-9]+')" 0
+expect "items: revolver and flare ammo instances, rounds" "$(grep -cE 'ca_(flares|revolverammo)\.s id [0-9]+ "[^"]*": 7 instances, 0 rounds' $L | tr -d ' ')" 2
+expect "items: template names in the exe" "$(grep -c 'Template names found in gorky17.exe: none' $L | tr -d ' ')" 1
 
 expect_summary "RunReports"
