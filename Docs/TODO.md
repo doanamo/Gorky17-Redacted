@@ -88,13 +88,7 @@ _(none yet)_
 
 ## Graphics
 
-- Shadow maps: check them in other locations (indoors, other lights), in the zoom (Lucky's critical hits) and in widescreen; tune the strength and spread where they look wrong [Medium]
 - Render text at high resolution, even when upscaled [Medium]
-- Add detail where meshes stretch textures a lot [Medium] *(2026-11-19: the user: MetalFX upscaling did less than hoped, some meshes stretch textures on their vertices a lot. First try, dropped the same day: a detail grain where a triangle stretches its texture reached about 1% of the battle picture at 3.5× and was barely visible even at full strength; the user dropped it and the code is removed (`RUNTIME.md`, "a detail grain"). Which meshes the user means not yet known. Next ideas: an AI upscaler (Real-ESRGAN, cached per texture; a download), measuring the worst-stretched triangles)*
-- The in-game Escape menu shares screen 3 with the main menu, so it keeps MetalFX; give it the sharp filter like the rest of the interface (find what tells the two apart) [Low]
-- Higher precision into MetalFX for the video layer [Low] *(2026-11-19: idea: the denoised picture is rounded to 8 bits before MetalFX, so smooth dark gradients may band; measure first; the grain after MetalFX may already hide it)*
-- Light adaptive sharpening after MetalFX for the video layer [Low] *(2026-11-19: idea: win back crispness the denoise takes, without sharpening the grain)*
-- The video layer and denoise for the other videos [Low] *(2026-11-19: only the line-doubled 640×180 cinematics get the layer; check which others the game plays (topware 640×320, logo 480×256) and whether they'd gain; the user: later. 2026-11-19: topware and logo get the layer now (the bars bug above), with the same denoise and grain; whether those settings suit them not looked at. 2026-11-19: MetalFX gets the 1:1 videos at their own height (not doubled), so it scales them evenly; crops nearly the same as before)*
 
 ## Frame rate
 
