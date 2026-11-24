@@ -1,18 +1,21 @@
-//! The 3D text's letters with sharp edges at any size (Direct3D on Metal; `--original-text-edges`
-//! for the game's own). The game draws its "3D" fonts (the battle's floating texts and turn
-//! texts, `3d_msg`; the menus, `3d_menu`) one character at a time as a textured square
-//! (`draw_menu_char`, f_0047abe0, through `draw_sprite`). A font with alpha (ARGB 4444, letters
-//! about 25 texels tall, white with an antialiased edge one texel wide) gets its shape from that
-//! alpha, which MetalFX doesn't upscale (texture_upscale.rs): magnified (a turn text at scale 1.5
-//! on a 4x window is about 6 screen pixels a texel) the edge showed as blurred steps.
+//! The 3D text's letters with sharp, smooth edges at any size (Direct3D on Metal;
+//! `--original-text-edges` for the game's own). The game draws its "3D" fonts (the battle's
+//! floating texts and turn texts, `3d_msg`; the menus, `3d_menu`) one character at a time as a
+//! textured square (`draw_menu_char`, f_0047abe0, through `draw_sprite`). A font with alpha
+//! (ARGB 4444: letters about 25 texels tall, a white fill inside a grey outline about a texel wide,
+//! the shape in alpha with an antialiased edge) gets its shape from that alpha, which MetalFX
+//! doesn't upscale (texture_upscale.rs): magnified (a turn text at scale 1.5 on a 4x window is
+//! about 6 screen pixels a texel) its edges showed as blurred steps, and the outline as a soft band
+//! of uneven width.
 //!
 //! **The change:** while `draw_menu_char` runs (a replacement hook around the original), the
-//! texture the renderer draws with is marked a font (direct3d.rs, `TextureCopies::font`). A font
-//! texture's alpha is interpolated smoothly (Catmull-Rom) into a texture `SCALE` times as large
-//! (`smooth_alpha`), and the shader (`fragment_3d`, `texture_alpha` 3) turns its 0.5 level into an
-//! edge one screen pixel wide, whatever the magnification: the letter's outline is where the
-//! game's antialiasing puts it, without the texel steps. At 1:1 (an edge one texel = one pixel
-//! wide) that is the game's own ramp.
+//! texture the renderer draws with is marked a font (direct3d.rs, `TextureCopies::font`). From
+//! the font's own texels (`font_fields`) we make two signed distance fields, `SCALE` times as
+//! large as the texture: the shape (alpha's 0.5 level) and the fill (where the white fill meets
+//! the outline), and measure the font's fill and outline colours. The shader (`fragment_3d`,
+//! `texture_alpha` 3) draws each field's zero level as an edge one screen pixel wide, whatever the
+//! magnification, the outline between them in its colour: clean edges and an outline of even
+//! width.
 
 use crate::cpu::Cpu;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +23,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// `draw_menu_char` (f_0047abe0; thiscall, the font object in ecx; x, y floats, the character,
 /// scale, colour, flag; `ret 18h`, the advance in ST0).
 pub const DRAW_MENU_CHAR: u32 = 0x0047_abe0;
-/// How many times larger the smoothed alpha is than the font's texture.
+/// How many times larger the distance fields are than the font's texture.
 pub const SCALE: usize = 4;
+/// The fields are worked out on a grid this many times finer than the texture, then averaged
+/// down to `SCALE`.
+const FINE: usize = 8;
+/// The distances are smoothed by a Gaussian this wide (in texels): it irons out the wobble of
+/// the font's 16 alpha levels and the texel grid, rounding sharp corners only slightly.
+const SMOOTHING: f32 = 0.35;
+/// A field byte holds 128 + 32 × the distance in texels (± 4 texels, 1/32 texel steps).
+pub const UNITS_PER_TEXEL: f32 = 32.0;
 
 /// Inside our call of `draw_menu_char`: the texture drawn with is a font's.
 static DRAWING: AtomicBool = AtomicBool::new(false);
@@ -45,66 +56,272 @@ pub fn draw_char(c: &mut Cpu) -> bool {
     true
 }
 
-/// A font texture's alpha (`alpha`, width × height, 0-255) interpolated `SCALE` times larger by
-/// Catmull-Rom splines (clamped at the borders, the result clamped to 0-255), as BGRA words
-/// with the value in alpha and white colour. The spline passes through the texels' values, so
-/// its 0.5 level runs through the same places as bilinear's, but bends smoothly between them.
-pub fn smooth_alpha(alpha: &[u8], width: usize, height: usize) -> Vec<u32> {
+/// What the shader needs for a font: the fields (`SCALE` times the texture's size, BGRA words:
+/// the shape's distance in alpha, the fill's in red) and the colours (RGB and the mean opacity
+/// of the group's visible texels, 0-1).
+pub struct FontFields {
+    pub texels: Vec<u32>,
+    pub fill: [f32; 4],
+    pub outline: [f32; 4],
+    /// The outline's width in texels.
+    pub outline_width: f32,
+}
+
+/// A font texture's fields from its texels (`argb`, 0xAARRGGBB, width × height).
+pub fn font_fields(argb: &[u32], width: usize, height: usize) -> FontFields {
+    let alpha: Vec<f32> = argb.iter().map(|p| (p >> 24) as f32 / 255.0).collect();
+    let rgb = |p: u32| [(p >> 16 & 0xff) as f32 / 255.0, (p >> 8 & 0xff) as f32 / 255.0, (p & 0xff) as f32 / 255.0];
+    let luma = |p: u32| {
+        let [r, g, b] = rgb(p);
+        0.299 * r + 0.587 * g + 0.114 * b
+    };
+    // The visible texels' brightness falls into two groups: the fill and the outline (two means).
+    let visible: Vec<u32> = argb.iter().copied().filter(|p| p >> 24 >= 128).collect();
+    let (mut lo, mut hi) = visible.iter().fold((1.0f32, 0.0f32), |(lo, hi), &p| (lo.min(luma(p)), hi.max(luma(p))));
+    for _ in 0..16 {
+        let mid = (lo + hi) / 2.0;
+        let mean = |keep: &dyn Fn(f32) -> bool| {
+            let v: Vec<f32> = visible.iter().map(|&p| luma(p)).filter(|&l| keep(l)).collect();
+            if v.is_empty() { None } else { Some(v.iter().sum::<f32>() / v.len() as f32) }
+        };
+        let (l, h) = (mean(&|l| l < mid).unwrap_or(lo), mean(&|l| l >= mid).unwrap_or(hi));
+        (lo, hi) = (l, h);
+    }
+    // Each group's mean colour, and its mean opacity (the outline's texels are partly clear).
+    let average = |keep: &dyn Fn(f32) -> bool| {
+        let v: Vec<u32> = visible.iter().copied().filter(|&p| keep(luma(p))).collect();
+        let n = v.len().max(1) as f32;
+        let s = v.iter().fold([0.0; 4], |s, &p| {
+            let c = rgb(p);
+            [s[0] + c[0], s[1] + c[1], s[2] + c[2], s[3] + (p >> 24) as f32 / 255.0]
+        });
+        [s[0] / n, s[1] / n, s[2] / n, s[3] / n]
+    };
+    let mid = (lo + hi) / 2.0;
+    let outlined = hi - lo > 0.1;
+    let fill = average(&|l| !outlined || l >= mid);
+    let outline = if outlined { average(&|l| l < mid) } else { fill };
+    // Fillness: 1 in the fill, 0 in the outline and outside.
+    let fillness: Vec<f32> = argb
+        .iter()
+        .map(|&p| if !outlined { (p >> 24) as f32 / 255.0 } else if p >> 24 < 128 { 0.0 } else { ((luma(p) - lo) / (hi - lo)).clamp(0.0, 1.0) })
+        .collect();
+    let shape = distance_field(&alpha, width, height);
+    // The fill's edge from the texture's colours wobbles (the outline's texels vary in grey), so
+    // the fill is the shape inset by the outline's width: the median depth inside the shape at
+    // which the texture's fill begins. An outline of even width, its inner edge as smooth as the
+    // outer one.
+    let filled = distance_field(&fillness, width, height);
+    let w = width * SCALE;
+    let mut depths: Vec<f32> = (0..filled.len() - 1)
+        .filter(|&i| (i + 1) % w != 0 && (filled[i] >= 0.0) != (filled[i + 1] >= 0.0))
+        .map(|i| (shape[i] + shape[i + 1]) / 2.0)
+        .collect();
+    depths.sort_by(f32::total_cmp);
+    let outline_width = if outlined { depths.get(depths.len() / 2).copied().unwrap_or(0.0).max(0.0) } else { 0.0 };
+    let filled: Vec<f32> = shape.iter().map(|&d| d - outline_width).collect();
+    let byte = |d: f32| (128.0 + d * UNITS_PER_TEXEL).round().clamp(0.0, 255.0) as u32;
+    let texels = shape.iter().zip(&filled).map(|(&s, &f)| byte(s) << 24 | byte(f) << 16).collect();
+    FontFields { texels, fill, outline, outline_width }
+}
+
+/// The signed distance (in texels, positive inside) to `value`'s 0.5 level, `SCALE` times as
+/// large as the texture: the values interpolated `FINE` times by Catmull-Rom splines, split at
+/// 0.5, the exact Euclidean distances to the other side, smoothed (`SMOOTHING`), then averaged
+/// down.
+fn distance_field(value: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let (fw, fh) = (width * FINE, height * FINE);
+    let fine = catmull_rom(value, width, height, FINE);
+    let inside: Vec<bool> = fine.iter().map(|&v| v >= 0.5).collect();
+    let to_outside = distances(&inside, fw, fh, true);
+    let to_inside = distances(&inside, fw, fh, false);
+    // The boundary lies half a fine pixel from the pixels on either side of it.
+    let mut field: Vec<f32> = (0..fw * fh)
+        .map(|i| if inside[i] { to_outside[i] - 0.5 } else { 0.5 - to_inside[i] } / FINE as f32)
+        .collect();
+    gaussian(&mut field, fw, fh, SMOOTHING * FINE as f32);
+    let step = FINE / SCALE;
     let (ow, oh) = (width * SCALE, height * SCALE);
-    // The four weights of each output column (and row) and the texel they start at.
+    let mut out = vec![0f32; ow * oh];
+    for y in 0..oh {
+        for x in 0..ow {
+            let mut s = 0.0;
+            for dy in 0..step {
+                for dx in 0..step {
+                    s += field[(y * step + dy) * fw + x * step + dx];
+                }
+            }
+            out[y * ow + x] = s / (step * step) as f32;
+        }
+    }
+    out
+}
+
+/// `value` (width × height) interpolated `factor` times larger by Catmull-Rom splines, clamped
+/// at the borders. The spline passes through the texels' values, so its 0.5 level runs through
+/// the same places as bilinear's, but bends smoothly between them.
+fn catmull_rom(value: &[f32], width: usize, height: usize, factor: usize) -> Vec<f32> {
+    let (ow, oh) = (width * factor, height * factor);
     let taps = |out: usize| -> Vec<(isize, [f32; 4])> {
         (0..out)
             .map(|o| {
-                // Output pixel centres on the texture: (o + 0.5) / SCALE - 0.5 in texel units.
-                let p = (o as f32 + 0.5) / SCALE as f32 - 0.5;
+                let p = (o as f32 + 0.5) / factor as f32 - 0.5;
                 let i = p.floor();
                 let t = p - i;
                 let (t2, t3) = (t * t, t * t * t);
-                let w = [(-t3 + 2.0 * t2 - t) / 2.0, (3.0 * t3 - 5.0 * t2 + 2.0) / 2.0, (-3.0 * t3 + 4.0 * t2 + t) / 2.0, (t3 - t2) / 2.0];
-                (i as isize - 1, w)
+                (i as isize - 1, [(-t3 + 2.0 * t2 - t) / 2.0, (3.0 * t3 - 5.0 * t2 + 2.0) / 2.0, (-3.0 * t3 + 4.0 * t2 + t) / 2.0, (t3 - t2) / 2.0])
             })
             .collect()
     };
     let at = |v: isize, n: usize| v.clamp(0, n as isize - 1) as usize;
     let (cols, rows) = (taps(ow), taps(oh));
-    // Rows first: each input row interpolated across to the output width.
     let mut across = vec![0f32; ow * height];
     for y in 0..height {
-        let row = &alpha[y * width..(y + 1) * width];
+        let row = &value[y * width..(y + 1) * width];
         for (x, (start, w)) in cols.iter().enumerate() {
-            across[y * ow + x] = (0..4).map(|k| w[k] * row[at(start + k as isize, width)] as f32).sum();
+            across[y * ow + x] = (0..4).map(|k| w[k] * row[at(start + k as isize, width)]).sum();
         }
     }
-    let mut out = vec![0u32; ow * oh];
+    let mut out = vec![0f32; ow * oh];
     for (y, (start, w)) in rows.iter().enumerate() {
         for x in 0..ow {
-            let v: f32 = (0..4).map(|k| w[k] * across[at(start + k as isize, height) * ow + x]).sum();
-            let a = v.round().clamp(0.0, 255.0) as u32;
-            out[y * ow + x] = a << 24 | 0x00ff_ffff;
+            out[y * ow + x] = (0..4).map(|k| w[k] * across[at(start + k as isize, height) * ow + x]).sum();
         }
     }
     out
+}
+
+/// For every pixel, the Euclidean distance to the nearest pixel where `inside` is `!from_inside`
+/// (Felzenszwalb and Huttenlocher's exact transform: columns, then rows). Large where none.
+fn distances(inside: &[bool], w: usize, h: usize, from_inside: bool) -> Vec<f32> {
+    const FAR: f32 = 1e12;
+    let mut d: Vec<f32> = inside.iter().map(|&i| if i == from_inside { FAR } else { 0.0 }).collect();
+    let mut line = vec![0f32; w.max(h)];
+    let mut out = vec![0f32; w.max(h)];
+    for x in 0..w {
+        for y in 0..h {
+            line[y] = d[y * w + x];
+        }
+        squared_distances(&line[..h], &mut out[..h]);
+        for y in 0..h {
+            d[y * w + x] = out[y];
+        }
+    }
+    for y in 0..h {
+        line[..w].copy_from_slice(&d[y * w..(y + 1) * w]);
+        squared_distances(&line[..w], &mut out[..w]);
+        d[y * w..(y + 1) * w].copy_from_slice(&out[..w]);
+    }
+    d.iter().map(|v| v.sqrt()).collect()
+}
+
+/// The 1D squared distance transform of `f` (the lower envelope of parabolas).
+fn squared_distances(f: &[f32], out: &mut [f32]) {
+    let n = f.len();
+    let mut v = vec![0usize; n];
+    let mut z = vec![0f32; n + 1];
+    let mut k = 0;
+    z[0] = f32::NEG_INFINITY;
+    z[1] = f32::INFINITY;
+    let cross = |q: usize, p: usize| ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * q as f32 - 2.0 * p as f32);
+    for q in 1..n {
+        let mut s = cross(q, v[k]);
+        while s <= z[k] {
+            k -= 1;
+            s = cross(q, v[k]);
+        }
+        k += 1;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = f32::INFINITY;
+    }
+    k = 0;
+    for (q, o) in out.iter_mut().enumerate() {
+        while z[k + 1] < q as f32 {
+            k += 1;
+        }
+        let dq = q as f32 - v[k] as f32;
+        *o = dq * dq + f[v[k]];
+    }
+}
+
+/// A separable Gaussian blur (`sigma` in pixels), clamped at the borders.
+fn gaussian(field: &mut [f32], w: usize, h: usize, sigma: f32) {
+    if sigma <= 0.0 {
+        return;
+    }
+    let r = (sigma * 3.0).ceil() as isize;
+    let kernel: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+    let total: f32 = kernel.iter().sum();
+    let kernel: Vec<f32> = kernel.iter().map(|k| k / total).collect();
+    let mut tmp = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            tmp[y * w + x] = (-r..=r).map(|i| kernel[(i + r) as usize] * field[y * w + (x as isize + i).clamp(0, w as isize - 1) as usize]).sum();
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            field[y * w + x] = (-r..=r).map(|i| kernel[(i + r) as usize] * tmp[(y as isize + i).clamp(0, h as isize - 1) as usize * w + x]).sum();
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The smoothed alpha keeps a flat area's value and puts a hard edge's 0.5 level where
-    /// bilinear puts it (between the two texels), with a smooth rise around it.
+    /// A disc drawn into a small texture (white fill, grey outline ring, clear outside): the shape
+    /// field is zero at the disc's edge and the fill field at the ring's inner edge, both the same
+    /// distance from the centre in every direction (round, not stepped), and the colours are found.
     #[test]
-    fn smoothed_font_alpha_keeps_the_edge_in_place() {
-        // 4×1: two clear texels, two opaque ones.
-        let alpha = [0u8, 0, 255, 255];
-        let out = smooth_alpha(&alpha, 4, 1);
-        assert_eq!(out.len(), 16 * 4);
-        let a: Vec<u32> = out[..16].iter().map(|p| p >> 24).collect();
-        assert_eq!(a[0], 0);
-        assert_eq!(a[15], 255);
-        // The edge lies at texel coordinate 2.0, output pixels 7 | 8: below and above half.
-        assert!(a[7] < 128 && a[8] > 127, "{a:?}");
-        assert!(a.windows(2).all(|w| w[0] <= w[1]), "rises monotonically: {a:?}");
-        // White colour.
-        assert_eq!(out[0] & 0x00ff_ffff, 0x00ff_ffff);
+    fn font_fields_are_round_and_find_the_colours() {
+        let n = 32;
+        let (cx, cy, r) = (16.0f32, 16.0f32, 10.0f32);
+        let argb: Vec<u32> = (0..n * n)
+            .map(|i| {
+                let (x, y) = ((i % n) as f32 + 0.5, (i / n) as f32 + 0.5);
+                let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+                let a = ((r - d) + 0.5).clamp(0.0, 1.0);
+                let a = ((a * 15.0).round() * 17.0) as u32; // 4-bit alpha, as ARGB 4444
+                let c = if d < r - 1.5 { 0xff } else { 0x60 };
+                a << 24 | c << 16 | c << 8 | c
+            })
+            .collect();
+        let f = font_fields(&argb, n, n);
+        assert!(f.fill[0] > 0.95 && (f.outline[0] - 0x60 as f32 / 255.0).abs() < 0.02, "{:?} {:?}", f.fill, f.outline);
+        assert!(f.fill[3] > 0.99 && f.outline[3] > 0.5 && f.outline[3] < 1.0, "opacity {} {}", f.fill[3], f.outline[3]);
+        let s = SCALE as f32;
+        // Where along a ray from the centre each field crosses zero, in texels.
+        let crossing = |angle: f32, shift: u32| {
+            let field = |t: f32| {
+                let (x, y) = ((cx + t * angle.cos()) * s - 0.5, (cy + t * angle.sin()) * s - 0.5);
+                let v = f.texels[y.round() as usize * n * SCALE + x.round() as usize] >> shift & 0xff;
+                (v as f32 - 128.0) / UNITS_PER_TEXEL
+            };
+            let mut t = 0.0;
+            while field(t) > 0.0 {
+                t += 0.01;
+            }
+            t
+        };
+        for k in 0..16 {
+            let angle = k as f32 * std::f32::consts::TAU / 16.0;
+            let (shape, fill) = (crossing(angle, 24), crossing(angle, 16));
+            assert!((shape - r).abs() < 0.35, "shape edge at {shape} (angle {angle})");
+            assert!((fill - (r - 1.5)).abs() < 0.5, "fill edge at {fill} (angle {angle})");
+        }
+    }
+
+    /// The distance transform against brute force.
+    #[test]
+    fn distances_are_exact() {
+        let (w, h) = (9, 7);
+        let inside: Vec<bool> = (0..w * h).map(|i| (i * 7 + i / 3) % 5 == 0).collect();
+        let d = distances(&inside, w, h, false);
+        for i in 0..w * h {
+            let best = (0..w * h).filter(|&j| inside[j]).map(|j| (((i % w) as f32 - (j % w) as f32).powi(2) + ((i / w) as f32 - (j / w) as f32).powi(2)).sqrt()).fold(f32::INFINITY, f32::min);
+            assert!((d[i] - best).abs() < 1e-3, "{i}: {} vs {best}", d[i]);
+        }
     }
 }

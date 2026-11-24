@@ -140,9 +140,18 @@ struct TextureCopies {
     upscaled: Option<Texture>,
     /// The flip at which the content last changed.
     changed_at: u64,
-    /// A 3D font's (drawn by `draw_menu_char`): `current`'s alpha smoothed and larger, for sharp
-    /// letter edges (text_edges.rs); dropped at a change.
-    font_alpha: Option<Texture>,
+    /// A 3D font's (drawn by `draw_menu_char`): `current`'s distance fields and its fill and
+    /// outline colours, for sharp letter edges (text_edges.rs); dropped at a change.
+    font: Option<FontLook>,
+}
+
+/// A 3D font's look (text_edges.rs): its distance fields (shape in alpha, fill in red) and its
+/// fill and outline colours.
+#[derive(Clone)]
+struct FontLook {
+    fields: Texture,
+    fill: [f32; 4],
+    outline: [f32; 4],
 }
 
 struct TextureCopy {
@@ -256,9 +265,17 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 
 // texture_alpha: 0 none, 1 the texture's own, 2 from `alpha_tex` (an upscaled texture: MetalFX
 // gives colour only, its alpha comes from the game's texture; texture_upscale.rs), 3 a 3D font's:
-// `alpha_tex` is its alpha smoothed and larger, whose 0.5 level becomes an edge one screen pixel
-// wide (text_edges.rs; at 1:1 that is the game's own ramp).
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; };
+// `alpha_tex` holds its distance fields (alpha: the shape, red: the fill; 128 + 32 per texel,
+// positive inside), drawn as edges one screen pixel wide, the outline between them in its colour
+// and opacity (text_edges.rs). `fill` and `outline` are the font's (mode 3 only).
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; };
+
+// A distance field's coverage: its zero level as an edge one screen pixel wide.
+static float field_coverage(float v) {
+    float d = (v * 255.0 - 128.0) / 32.0;                   // texels, positive inside
+    float change = length(float2(dfdx(d), dfdy(d)));        // per screen pixel
+    return change > 0.0 ? saturate(d / change + 0.5) : step(0.0, d);
+}
 
 struct Shaded { float4 color [[color(0)]]; float depth [[depth(any)]]; };
 
@@ -270,9 +287,9 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         float4 t = tex.sample(smp, in.uv);
         if (s.texture_alpha == 2) t.a = alpha_tex.sample(smp, in.uv).a;
         if (s.texture_alpha == 3) {
-            float a = alpha_tex.sample(smp, in.uv).a;
-            float change = length(float2(dfdx(a), dfdy(a)));  // alpha's change per screen pixel
-            t.a = change > 0.0 ? saturate((a - 0.5) / change + 0.5) : step(0.5, a);
+            float4 f = alpha_tex.sample(smp, in.uv);
+            float inner = field_coverage(f.r);
+            t = mix(s.outline, s.fill, inner) * float4(1.0, 1.0, 1.0, field_coverage(f.a));
         }
         switch (s.blend) {                                  // D3DTEXTUREBLEND
             case 1: case 7: c = t; break;                   // decal, copy
@@ -1495,9 +1512,9 @@ impl Renderer {
         let texture_surface = texture.as_ref().map(|t| t.surface);
         let texture_masks = texture.as_ref().map(|t| [t.format[4], t.format[5], t.format[6], t.format[7]]);
         let texture = texture.map(|t| self.texture(t));
-        // A 3D font's character: its smoothed alpha (text_edges.rs).
-        let font_alpha = match (texture_surface, &texture) {
-            (Some(surface), Some((_, true, _))) if crate::text_edges::drawing_char() => self.font_alpha(surface),
+        // A 3D font's character: its distance fields and colours (text_edges.rs).
+        let font = match (texture_surface, &texture) {
+            (Some(surface), Some((_, true, _))) if crate::text_edges::drawing_char() => self.font_look(surface),
             _ => None,
         };
         let original = texture_surface.and_then(|s| self.textures.get(&s)).map(|e| e.copies[e.current].texture.clone());
@@ -1545,14 +1562,15 @@ impl Renderer {
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
-        struct Shading(u32, u32, u32, u32);
+        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4]);
         let texture_alpha = match &texture {
-            Some(_) if font_alpha.is_some() => 3,
+            Some(_) if font.is_some() => 3,
             Some((_, true, Some(_))) => 2,
             Some((_, true, None)) => 1,
             _ => 0,
         };
-        let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture_alpha);
+        let (fill, outline) = font.as_ref().map_or(([1.0; 4], [1.0; 4]), |f| (f.fill, f.outline));
+        let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
@@ -1574,10 +1592,10 @@ impl Renderer {
         unsafe {
             encoder.setVertexBuffer_offset_atIndex(Some(&vertex_buffer), 0, 0);
             encoder.setVertexBytes_length_atIndex(NonNull::from(&point_size).cast(), 4, 1);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&shading).cast(), 16, 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&shading).cast(), std::mem::size_of::<Shading>(), 0);
             encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
-            encoder.setFragmentTexture_atIndex(Some(font_alpha.as_ref().or(texture.as_ref().and_then(|t| t.2.as_ref())).unwrap_or(&self.white)), 1);
+            encoder.setFragmentTexture_atIndex(Some(font.as_ref().map(|f| &f.fields).or(texture.as_ref().and_then(|t| t.2.as_ref())).unwrap_or(&self.white)), 1);
             match &indices {
                 Some(i) => {
                     let index_buffer = buffer(&self.device, i);
@@ -1774,27 +1792,29 @@ impl Renderer {
         (copy, e.alpha, None)
     }
 
-    /// A font texture's alpha smoothed and `text_edges::SCALE` times larger (text_edges.rs), made
-    /// once from the texels its current copy holds. None before the copy was filled.
-    fn font_alpha(&mut self, surface: u32) -> Option<Texture> {
+    /// A font texture's look (text_edges.rs, `font_fields`): its distance fields, `text_edges::SCALE`
+    /// times larger, and colours, made once from the texels its current copy holds. None before
+    /// the copy was filled.
+    fn font_look(&mut self, surface: u32) -> Option<FontLook> {
         let e = self.textures.get_mut(&surface)?;
-        if let Some(t) = &e.font_alpha {
-            return Some(t.clone());
+        if let Some(f) = &e.font {
+            return Some(f.clone());
         }
         let held = &e.copies.get(e.current)?.held;
         if held.len() != e.width * e.height {
             return None;
         }
-        let alpha: Vec<u8> = held.iter().map(|&p| (convert_texel(p as u32, e.masks) >> 24) as u8).collect();
-        let smoothed = crate::text_edges::smooth_alpha(&alpha, e.width, e.height);
+        let argb: Vec<u32> = held.iter().map(|&p| convert_texel(p as u32, e.masks)).collect();
+        let made = crate::text_edges::font_fields(&argb, e.width, e.height);
         let (w, h) = (e.width * crate::text_edges::SCALE, e.height * crate::text_edges::SCALE);
-        let t = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
-        replace(&t, w, h, &smoothed);
+        let fields = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+        replace(&fields, w, h, &made.texels);
         if self.log {
-            eprintln!("bridge: texture {surface:#x} {}x{}: a font, its alpha smoothed to {w}x{h}", e.width, e.height);
+            eprintln!("bridge: texture {surface:#x} {}x{}: a font, distance fields {w}x{h}, fill {:.2?}, outline {:.2?} {:.2} texels wide", e.width, e.height, made.fill, made.outline, made.outline_width);
         }
-        e.font_alpha = Some(t.clone());
-        Some(t)
+        let look = FontLook { fields, fill: made.fill, outline: made.outline };
+        e.font = Some(look.clone());
+        Some(look)
     }
 
     /// A surface's texels into its current copy, unless already there (see `texture`).
@@ -1816,16 +1836,16 @@ impl Renderer {
                 *p = u16::from_le_bytes([b[0], b[1]]);
             }
         }
-        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font_alpha: None });
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None });
         if (entry.width, entry.height, entry.masks) != (w, h, masks) {
-            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font_alpha: None };
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None };
         }
         entry.stale = false;
         if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
             return;
         }
         entry.upscaled = None;
-        entry.font_alpha = None;
+        entry.font = None;
         entry.changed_at = frames;
         // A copy the GPU has finished with (the current one too), else a new one.
         let index = match entry.copies.iter().position(TextureCopy::free) {
