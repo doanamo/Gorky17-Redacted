@@ -107,7 +107,13 @@
 0x00416330  draw_main_menu               sure   draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels
 0x004169e0  load_sprite_set              sure   returns the sprite set (.spr) of that name, loading it the first time; later calls count references
 0x00417290  read_registry_value          guess  reads a value of the game's registry key into a buffer (rmode, 0x84 bytes)
-0x00417f40  console_lines_draw           guess  20 text lines at x 0, y 16-336 (this + 0xa4), when this + 0x76dc is set; drawn by draw_screen over every screen (a debug console?)
+0x00417750  console_run_variable         guess  the developer console: finds a variable by name (list 0x56f27c), prints its value with no argument, else sets it
+0x004177f0  console_run_command          sure   the developer console: finds a command by name (list 0x56f280, case-insensitive) and calls its function with the arguments
+0x004179e0  console_execute_line         sure   the developer console's Enter: splits the line into a keyword and arguments, tries the commands, then the variables, else prints "Keyword not found"
+0x00417d20  console_keys_update          sure   from screen_update, only with the debug flag 0x54c466: key 0x0b (F11) or 0x60 (` ~) opens and closes the console (this + 0x76dc); while open, typed keys, Enter, Backspace, Tab (completion), page and history keys
+0x00417f40  console_lines_draw           sure   the developer console's 20 text lines at x 0, y 16-336 (this + 0xa4), when this + 0x76dc is set (console_keys_update); drawn by draw_screen over every screen
+0x00418120  console_variable_register    guess  adds a tuning variable to the console's list 0x56f27c (through three typed wrappers); the first one loads adjust.dat, or the encrypted adjust.kdt
+0x00418ca0  console_command_register     sure   adds a command (name, function) to the console's list 0x56f280 (heal, level, gamma, vid_mode, help, list, ...)
 0x00418d50  shadow_frame_reset           guess  per frame: the casters' count and the cells' used flags to 0, each caster rectangle to 642 x 482 .. 0
 0x0041a8c0  shadow_fill_casters          guess  (thiscall, ret 8) after an object's draw, every registered caster's triangles projected from the light onto the ground into the shadow buffer (f_00446890); view_setup_c first, f_00438d50(1.0) last
 0x0041b920  draw_sprite_frame            sure   draws one frame of a sprite set (this) at x, y (frame, part rectangle or 0) into the target at 0x54c150, clipped to 0x54c170; the cursor is mouse.spr drawn at the mouse
