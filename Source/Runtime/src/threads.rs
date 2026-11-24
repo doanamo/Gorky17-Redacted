@@ -181,11 +181,16 @@ fn run(number: usize, start: u32, param: u32, stack: u32, size: u32, tib: u32) {
     if crate::state().trace {
         eprintln!("  thread {number} ended ({}, exit code {:#x})", if how == 1 { "ExitThread" } else { "returned" }, c.eax);
     }
-    end(number);
+    end(number, stack, tib);
 }
 
-/// Marks the thread ended and gives the turn on; its host thread then finishes.
-fn end(number: usize) {
+/// Marks the thread ended and gives the turn on; its host thread then finishes. Its stack and
+/// data block are given back, as Windows frees a thread's stack when it ends (the game never
+/// closes the thread's handle, but on Windows that keeps only the handle; ours is only a number).
+fn end(number: usize, stack: u32, tib: u32) {
+    let regions = &mut crate::state().k32.regions;
+    regions.release(stack);
+    regions.release(tib);
     let mut s = scheduler();
     s.threads[number].alive = false;
     OTHERS.fetch_sub(1, Ordering::Relaxed);

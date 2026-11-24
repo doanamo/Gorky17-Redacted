@@ -43,7 +43,7 @@ Study: `Tools/Analysis/Scripts/ThreadStudy.py` (raw bytes and the call graph), l
 | `0x54c794` | frame counter | the thread, once per loop |
 
 - **The thread** (`f_00410f50`, 64 KB stack): while no stop is requested, if drawing is enabled, an animation is loaded (`0x54c528`) and the game's window is in front (`GetForegroundWindow` = `[0x535880]`), it sets busy, draws one frame of the animation centred on the 640×480 screen (`f_004080c0`, `f_0040be30`, `f_0041b920`, `f_004081c0`: 11 functions in all through direct calls; their DirectDraw calls are COM methods, which the call graph doesn't follow), clears busy, then `Sleep(20)`. On a stop request it clears "alive" and calls `ExitThread`. Started from `f_0041f090` and stopped from there and from 0x41fe1b: a **loading animation** (inferred from this pattern; not yet seen running).
-- **Creator** `f_00410ef0`: waits (`Sleep(0)` loop) until an old thread is gone, then `CreateThread`. The handle is thrown away.
+- **Creator** `f_00410ef0`: waits (`Sleep(0)` loop) until an old thread is gone, then `CreateThread`. The handle is thrown away (never closed: one per loading screen on Windows, which frees the thread's stack when it ends and keeps only the handle). In the port a thread handle is only a number (`threads.rs`), and the thread's guest stack and data block are released when it ends (2026-11-24), so nothing is kept per loading screen; nothing to fix.
 - **Waiter** `f_004110a0`: disables drawing, requests the stop, then `Sleep(0)` until busy is clear and the thread is gone.
 - **Pausing the animation:** the loading functions clear "drawing enabled", call `f_0041cc00` (12 call sites in 2 functions) to make sure no frame is half drawn, do their work, and set it again.
 

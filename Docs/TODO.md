@@ -49,6 +49,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 ### In the port
 
+- **`TestRuntime.sh` breaks on an `--out` or `--baseline` folder whose path has a space:** the results paths (`$R`, 69 lines) are used unquoted, so their `grep`s split the path and the checks DIFFER with empty values (seen with `--out` in the worktree under `Gorky 17/`). Workaround: a folder without spaces [Process · Low]
 
 ### In the original game
 
@@ -56,7 +57,6 @@ Bugs in `gorky17.exe` itself (moved from `PROJECT.md`, 2026-11-17). The port kee
 
 - **1. Possible freeze during loading** (`f_0041cc00`, the jump at 0x41cc09): the main thread reads the loading thread's "busy drawing" byte (0x54c78c) once; if set, it jumps to itself forever (`while (busy) {}` on a plain variable). Hangs if a loading-screen frame is half drawn: rare. Found 2026-11-14 (`ThreadStudy.py`, `RUNTIME.md`). Kept: threads take turns, so it stays possible [Runtime · Low]
 - **2. Wrong routine patched** (0x43d506, copied code): the patcher of 0x43bd00 (`f_0043d880`) is applied to the copy of 0x43be40, which then runs (`f_0043a550`); four patches land on opcodes. Probably never runs (unconfirmed). Found 2026-11-14 (`analyzer code-copies`). The port stops with a fatal message if it ever runs (`rt_copied_code`) [Native · Low]
-- **3. Thread handle leaked** (`f_00410ef0`, minor): one per loading screen, never closed. Kept (our handles cost nothing) [Runtime · Low]
 - **4. A 1-pixel black frame around the 640×480 picture** (the game's own drawing, menu and some in-game screens): on the load/menu screen rows 0 and 479 and columns 0 and 639 are black; some screens have only a dark bottom row. The game writes it (an experiment with every untouched pixel magenta still gave black there). Seen as a thin dark line at the window's edge. Found 2026-11-16, frames in `RUNTIME.md`. Kept as drawn [Graphics · Low]
 
 ### Improvements to the original game
