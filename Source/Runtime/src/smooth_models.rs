@@ -204,6 +204,12 @@ fn model_name(model: u32) -> String {
     if (0x1_0000..0x7ff0_0000).contains(&model) { String::from_utf8_lossy(&crate::cpu::read_cstr(model)).chars().take(40).collect() } else { "?".into() }
 }
 
+/// `mesh_part_draw` (f_004c65c0, 0x4c65c0 up to its `ret` at 0x4c66d9): the object's parts, called
+/// only from `object_draw`. A call of `mesh_faces_a` or `mesh_faces_b` whose return address lies in
+/// it is a part's draw. Eleven other routines (enemy attack effects, the facing arrows) call them
+/// for their own meshes: those are never smoothed, whatever model or object was drawn before them.
+const MESH_PART_DRAW: std::ops::Range<u32> = 0x004c_65c0..0x004c_66da;
+
 /// At a mesh part's drawing (the hooks on `mesh_faces_a`, `mesh_faces_b`; the original runs after).
 pub fn note_part(c: &mut crate::cpu::Cpu) {
     if !on() {
@@ -211,6 +217,10 @@ pub fn note_part(c: &mut crate::cpu::Cpu) {
     }
     if crate::state().log_smooth {
         log_object(c);
+    }
+    if !MESH_PART_DRAW.contains(&rd32(c.esp)) {
+        PART.set(None);
+        return;
     }
     let object = rd32(0x59_2868);
     // A character's (or named actor's) own model only, not the weapon in its hands.

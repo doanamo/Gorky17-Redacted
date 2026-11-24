@@ -49,7 +49,6 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 ### In the port
 
-- **A character part noted by `smooth_models` but not drawn as expected waits for the next Direct3D draw:** `refine` takes it at whatever draw comes next, and its clipped-draw path (`clipped_draw`) can take a draw that isn't the part's as the part and curve it. Seen on the facing arrows (`01__port_trabant`, `Source/Runtime/TrabantFacing.txt`: the arrows bent; fixed for them alone by dropping the part at their draws, 2026-11-24); other draws that follow a character's (markers, effects) may catch it too. Fix: drop a waiting part at the end of the draw that noted it, or match the draw's vertex count. Found 2026-11-24 [Medium]
 - **`TestRuntime.sh` breaks on an `--out` or `--baseline` folder whose path has a space:** the results paths (`$R`, 69 lines) are used unquoted, so their `grep`s split the path and the checks DIFFER with empty values (seen with `--out` in the worktree under `Gorky 17/`). Workaround: a folder without spaces [Process · Low]
 
 ### In the original game
