@@ -3,15 +3,18 @@
 //! `--fps`.
 //!
 //! **What it shows**, averaged over half a second (a frame is one `Flip` of the game):
-//! - `FPS`: the game's frames a second, and the mean time between them; `MAX` the longest.
-//! - `CPU`: the game thread's own work a frame: the frame's time less its waits (below).
-//! - `WAIT`: the game thread waiting a frame: `VSYNC` for the display's next refresh (or the
-//!   60 Hz timer) at `Flip`, `GPU` for the GPU in the Direct3D path's read-backs (`Lock`).
+//! - `FPS`: the game's frames a second, the mean time between them, (`MAX`) the longest.
+//! - `CPU`: the game thread's own work a frame: the frame's time less its waits (`VSYNC`,
+//!   `WAIT`); in brackets the whole program's CPU use (all threads: game, window, sound) as a
+//!   share of one core.
 //! - `GPU`: the GPU's busy time a frame, the game's queue (Direct3D path, direct3d.rs; none with
 //!   the Software Renderer) plus the window's (display.rs), from the command buffers' own GPU
-//!   start and end times.
-//! - `SHOWN`: the window's presents a second; `PROC`: the whole program's CPU time (all threads:
-//!   game, window, sound) as a share of one core; the drawable's size in pixels.
+//!   start and end times; in brackets its share of the time; `WAIT` (Direct3D path) the game
+//!   thread waiting for the GPU in its read-backs (`Lock`).
+//! - `SHOWN`: the window's presents a second. `VSYNC`: the game thread idle at `Flip`, waiting
+//!   for the display's next refresh (or the 60 Hz timer): the headroom left in a frame; near 0
+//!   the game is about to miss refreshes.
+//! - The drawable's size in pixels.
 //!
 //! **The game's own counter** is a tuning variable also called `fps` (0x592794): when set,
 //! `location_frame` (`f_004205b0`) calls `fps_counter_draw` (`f_0040fee0`), which prints
@@ -180,24 +183,23 @@ fn describe(s: &Stats, wall: f64, process: Option<f64>, (width, height): (u32, u
     let frame = ms(s.frame);
     let (vsync, gpu_wait) = (ms(s.vsync), ms(s.gpu_wait));
     let cpu = (frame - vsync - gpu_wait).max(0.0);
-    let (game_gpu, window_gpu) = (ms(s.game_gpu), ms(s.window_gpu));
-    let mut lines = vec![
-        format!("FPS {:5.1}  {:6.2} MS", s.frames as f64 / wall, frame),
-        format!("MAX {:6.2} MS", s.frame_max * 1e3),
-        format!("CPU {:6.2} MS", cpu),
-        format!("WAIT VSYNC {:5.2} GPU {:5.2}", vsync, gpu_wait),
-    ];
-    lines.push(if s.game_gpu_seen {
-        format!("GPU {:6.2} MS ({:.2} + WIN {:.2})", game_gpu + window_gpu, game_gpu, window_gpu)
-    } else {
-        format!("GPU {:6.2} MS (WINDOW)", window_gpu)
-    });
-    let shown = s.window_presents as f64 / wall;
-    lines.push(match process {
-        Some(p) => format!("SHOWN {:3.0}  PROC {:3.0}%  {}X{}", shown, p, width, height),
-        None => format!("SHOWN {:3.0}  {}X{}", shown, width, height),
-    });
-    lines
+    let gpu = ms(s.game_gpu + s.window_gpu);
+    // The GPU's busy share of the period (both queues).
+    let gpu_usage = (s.game_gpu + s.window_gpu) / wall * 100.0;
+    vec![
+        format!("FPS {:5.1}  {:5.2} MS (MAX {:.2})", s.frames as f64 / wall, frame, s.frame_max * 1e3),
+        match process {
+            Some(p) => format!("CPU {:12.2} MS ({:.0}%)", cpu, p),
+            None => format!("CPU {:12.2} MS", cpu),
+        },
+        if s.game_gpu_seen {
+            format!("GPU {:12.2} MS ({:.0}%) WAIT {:.2}", gpu, gpu_usage, gpu_wait)
+        } else {
+            format!("GPU {:12.2} MS ({:.0}%)", gpu, gpu_usage)
+        },
+        format!("SHOWN {:3.0}  VSYNC {:5.2} MS", s.window_presents as f64 / wall, vsync),
+        format!("{}X{}", width, height),
+    ]
 }
 
 /// The program's CPU time so far, user and system, all threads (seconds).
@@ -343,9 +345,14 @@ mod tests {
     fn describe_splits_the_frame() {
         let stats = Stats { frames: 30, frame: 0.5, frame_max: 0.02, vsync: 0.3, gpu_wait: 0.03, window_presents: 30, ..Stats::default() };
         let lines = describe(&stats, 0.5, None, (640, 480));
-        assert_eq!(lines[0], "FPS  60.0   16.67 MS");
-        assert_eq!(lines[2], "CPU   5.67 MS");
-        assert_eq!(lines[3], "WAIT VSYNC 10.00 GPU  1.00");
-        assert_eq!(lines[4], "GPU   0.00 MS (WINDOW)");
+        assert_eq!(lines[0], "FPS  60.0  16.67 MS (MAX 20.00)");
+        assert_eq!(lines[1], "CPU         5.67 MS");
+        assert_eq!(lines[2], "GPU         0.00 MS (0%)");
+        assert_eq!(lines[3], "SHOWN  60  VSYNC 10.00 MS");
+        assert_eq!(lines[4], "640X480");
+        let stats = Stats { game_gpu: 0.05, window_gpu: 0.01, game_gpu_seen: true, ..stats };
+        let lines = describe(&stats, 0.5, Some(42.4), (640, 480));
+        assert_eq!(lines[1], "CPU         5.67 MS (42%)");
+        assert_eq!(lines[2], "GPU         2.00 MS (12%) WAIT 1.00");
     }
 }
