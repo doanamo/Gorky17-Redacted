@@ -175,7 +175,12 @@
 0x004387a0  pick_default_driver          guess  picks the default driver and device after the enumeration
 0x00438940  get_desktop_mode             guess  DirectDrawCreate and GetDisplayMode: the desktop's display mode
 0x004389f2  sdk_change_device_dialog     sure   the DirectX SDK framework's "change device" dialog; never called
+0x00438d50  set_stipple_opacity          sure   the Software Renderer's translucency: an opacity (float) picks the stipple pattern at 0x51fdf4: below 0 nothing (0x63e064), above 11 opaque (0x51fdd4), else one of the patterns at 0x51fe00
+0x00438e50  set_software_depth_test      sure   the Software Renderer's depth test on or off (byte 0x51fdf9; set_depth_test, pop_depth_test)
+0x00438e60  set_software_depth_write     sure   the Software Renderer's depth write on or off (byte 0x51fdf8; set_depth_write, pop_depth_write)
 0x0043ca40  draw_triangle_spans          sure   the software rasterizer: splits a triangle into lines drawn by the span routines
+0x0043d880  patch_span_lit_ztest_stipple sure   patches the copy of span routine 0x43bd00 (lit, z test, stippled) with a triangle's frame, z buffer, texture, light table and size
+0x0043d8d0  patch_span_lit_stipple       sure   patches the copy of span routine 0x43be40 (lit, stippled, no z) with a triangle's frame, texture, light table and size
 0x0043e100  shadow_buffer_triangle       guess  fills a triangle into the N x N byte shadow buffer (0x54bf04, side 0x54bf0c)
 0x0043e6e0  draw_triangle_flat           sure   the software rasterizer for flat-shaded triangles
 0x0043e780  init_surface_desc            guess  fills a DDSURFACEDESC2 for CreateSurface (size, flags, caps)

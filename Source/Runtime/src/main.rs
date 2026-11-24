@@ -182,6 +182,7 @@ mod smooth_models;
 mod shadow_penumbra;
 mod shadow_resolution;
 mod soundtrack;
+mod span_patch;
 mod registry;
 mod threads;
 mod trap;
@@ -347,6 +348,10 @@ pub struct State {
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
+    /// --original-span-patch: the Software Renderer's call at 0x43d506 applies the wrong patcher
+    /// to a copied span routine, as in the original; the copy check then stops the program
+    /// (span_patch.rs).
+    pub original_span_patch: bool,
     /// --original-inventory: an item held on the mouse vanishes when the inventory screen is
     /// closed with Escape, as in the original (inventory_close.rs).
     pub original_inventory: bool,
@@ -718,6 +723,7 @@ fn game() {
             original_picture_edges: flag("--original-picture-edges"),
             log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
             original_chests: flag("--original-chests"),
+            original_span_patch: flag("--original-span-patch"),
             original_inventory: flag("--original-inventory"),
             original_item_list_switch: flag("--original-item-list-switch"),
             original_hud: flag("--original-hud"),
@@ -983,6 +989,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         }
         0x0041_a8c0 => shadow_map::skip_game_fill(c),
         0x0045_70c0 => chest_take::take(c),
+        span_patch::PATCH_LIT_ZTEST_STIPPLE => span_patch::patch(c),
         0x0042_dd70 => inventory_close::close(c),
         0x004b_2c30 => panel_hero::hero_changed(c),
         video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),
