@@ -63,7 +63,9 @@ pub fn holding() -> bool {
 
 /// Flip (ddraw.rs, the game thread): the game's screen may have changed.
 pub fn game_frame() {
-    WANTED.store(holds_on_screen(crate::cpu::rd32(SCREEN)), Ordering::Relaxed);
+    let holds = holds_on_screen(crate::cpu::rd32(SCREEN));
+    WANTED.store(holds, Ordering::Relaxed);
+    crate::vsync::set_menu(!holds); // the menus (and the start-up) draw at most 60 a second
 }
 
 /// The display the window is on refreshes at this rate (millihertz; None or 0: not known, 60 Hz).

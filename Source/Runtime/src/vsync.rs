@@ -22,6 +22,11 @@
 //! 60 refreshes a second (`preferredFrameRateRange`), so the game draws at most 60 frames a
 //! second and a ProMotion display may run at 60 Hz itself. Looked at about once a second on the
 //! main thread (`look_at_power`), so turning it on or off takes effect while playing.
+//!
+//! **The menus** (the game's screen 3, the main menu and the Escape menu, and 0, the start-up
+//! before it): at most 60 frames a second too, as playing draws no more (the user, 2026-11-24);
+//! `Flip` says which screen it is (`set_menu`), the next refresh asks the link. Only the rate:
+//! multisampling and the filter stay as they are (`low_power_active` is not affected).
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject};
@@ -97,6 +102,27 @@ pub fn rate() -> f64 {
 pub static FORCE_LOW_POWER: AtomicBool = AtomicBool::new(false);
 /// Whether the display link is now asked for 60 a second (main thread).
 static CAPPED: AtomicBool = AtomicBool::new(false);
+/// The game is in a menu (Flip, the game thread): at most 60 frames a second.
+static IN_MENU: AtomicBool = AtomicBool::new(false);
+
+/// Flip (trap.rs `game_frame`, the game thread): whether the game's screen is a menu. The link's
+/// rate follows at the next refresh.
+pub fn set_menu(menu: bool) {
+    IN_MENU.store(menu, Ordering::Relaxed);
+}
+
+/// The display link's rate (0: the display's own): 10 a second in the background, 60 in Low Power
+/// Mode or a menu.
+fn wanted_rate(background: bool, low_power: bool, menu: bool) -> u32 {
+    if background {
+        BACKGROUND_FPS
+    } else if low_power || menu {
+        60
+    } else {
+        0
+    }
+}
+
 /// Refreshes since the last look at the power mode.
 static SINCE_LOOK: AtomicU32 = AtomicU32::new(0);
 /// Refreshes between two looks at the power mode (about a second at 60 to 120 Hz).
@@ -143,13 +169,14 @@ pub fn background_pause() {
     *last = Some(Instant::now());
 }
 
-/// The display link's rate set from the power mode and the window (main thread): 10 a second in
-/// the background, 60 in Low Power Mode, the display's own otherwise. `first`: set it even if
+/// The display link's rate set from the power mode, the window and the game's screen (main
+/// thread): `wanted_rate`. `first`: set it even if
 /// nothing changed. The power mode is asked about once in LOOK_EVERY refreshes.
 fn look_at_power(link: &AnyObject, first: bool) {
     let capped = if first || SINCE_LOOK.load(Ordering::Relaxed) == 0 { low_power() } else { CAPPED.load(Ordering::Relaxed) };
     let was = CAPPED.swap(capped, Ordering::Relaxed);
-    let want = if slow_background() { BACKGROUND_FPS } else if capped { 60 } else { 0 };
+    let menu = IN_MENU.load(Ordering::Relaxed);
+    let want = wanted_rate(slow_background(), capped, menu);
     if !first && capped == was && want == ASKED.load(Ordering::Relaxed) {
         return;
     }
@@ -165,6 +192,8 @@ fn look_at_power(link: &AnyObject, first: bool) {
         eprintln!("gorky17: window in the background: {BACKGROUND_FPS} frames a second");
     } else if capped {
         eprintln!("gorky17: Low Power Mode: at most 60 frames a second");
+    } else if menu {
+        eprintln!("gorky17: menu: at most 60 frames a second");
     } else if !first {
         eprintln!("gorky17: frames at the display's own rate");
     }
@@ -253,6 +282,14 @@ impl Drop for Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menus_at_60_a_second() {
+        assert_eq!(wanted_rate(false, false, false), 0, "playing: the display's own rate");
+        assert_eq!(wanted_rate(false, false, true), 60, "menu");
+        assert_eq!(wanted_rate(false, true, false), 60, "Low Power Mode");
+        assert_eq!(wanted_rate(true, false, true), BACKGROUND_FPS, "background wins");
+    }
 
     #[test]
     fn waits_for_the_next_refresh_or_gives_up() {
