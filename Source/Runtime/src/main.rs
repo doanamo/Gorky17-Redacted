@@ -118,6 +118,9 @@
 //!   --save-sound <file.wav>  record the game's sound (the mix, 44.1 kHz stereo, following the
 //!                      clock) and save it when --quit-after-frames ends the run: for listening
 //!                      to a deterministic run
+//!   --level <name>     start in a location or battle (a folder of dat/, e.g. 03_museum or
+//!                      04__city_hotelentrance) instead of the main menu: a new game, then
+//!                      that place, as the developer console's `level` (console.rs)
 //!   --skip-intro-videos  skip the start-up videos (topware, logo, intro): they look missing
 //!                      to the game, which goes straight on to the main menu; for quicker runs
 //!   --skip-videos-after <seconds>  every video ends after that long, as if it ended there
@@ -366,6 +369,9 @@ pub struct State {
     /// --original-console: the developer console (F11 or ` ~) opens only with the developer
     /// switch, as in the original (console.rs).
     pub original_console: bool,
+    /// --level NAME: the game starts in NAME (a folder of dat/) instead of the main menu, as the
+    /// console's `level NAME` (console.rs, `start_level`).
+    pub level: Option<String>,
     /// --original-item-list-switch: the battle panel's item list closes when the active hero
     /// changes, as in the original (panel_hero.rs).
     pub original_item_list_switch: bool,
@@ -646,7 +652,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--level", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -741,6 +747,7 @@ fn game() {
             original_span_patch: flag("--original-span-patch"),
             original_inventory: flag("--original-inventory"),
             original_console: flag("--original-console"),
+            level: value("--level"),
             original_item_list_switch: flag("--original-item-list-switch"),
             original_hud: flag("--original-hud"),
             original_item_use: flag("--original-item-use"),
@@ -949,7 +956,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         widescreen::GAME_OVER_START => widescreen::game_over_start(c),
         widescreen::DRAW_MENU_TEXT => widescreen::game_over_text(c),
         wide_menu::MENU_DRAW_ITEMS | wide_menu::MENU_DRAW_SHADOWS | wide_menu::MENU_DRAW_TITLE | wide_menu::MENU_DRAW_SOFTWARE => wide_menu::draw_wrapper(c, function),
-        wide_menu::MAIN_MENU_UPDATE => wide_menu::update(c),
+        wide_menu::MAIN_MENU_UPDATE => console::start_level(c) || wide_menu::update(c),
         wide_menu::MENU_SHADOW_OFFSET => wide_menu::shadow_offset(c),
         wide_menu::BLIT_SURFACE_RECT => wide_menu::slot_picture(c),
         wide_menu::DRAW_SPRITE => wide_menu::draw_sprite(c),
