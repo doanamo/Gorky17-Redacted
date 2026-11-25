@@ -198,6 +198,19 @@ struct Target {
     interface: bool,
 }
 
+/// The work buffers of `Renderer::paint_pixels`, kept between calls: per game pixel the masks
+/// of what the game wrote (`changed`), what the twin lacks (`needed`), what is painted with the
+/// neighbours (`painted`, `across`: `grow_into`'s middle step), and the values the pass reads.
+#[derive(Default)]
+struct PaintScratch {
+    changed: Vec<u8>,
+    needed: Vec<u8>,
+    painted: Vec<u8>,
+    across: Vec<u8>,
+    values: Vec<u32>,
+    row: Vec<u16>,
+}
+
 /// An open render pass into one target (and the depth twin).
 struct Pass {
     surface: u32,
@@ -870,6 +883,10 @@ pub struct Renderer {
     interface_next: bool,
     /// The next colour Lock is the location's background pass before the 3D (empty_locks.rs).
     background_next: bool,
+    /// `paint_pixels`' work buffers, and the opaque copy of its values that MetalFX reads
+    /// (`upscaled`).
+    paint_scratch: PaintScratch,
+    opaque_scratch: Vec<u32>,
     /// `--study-lock-fill`: the surfaces locked with the study's fill, until their Unlock.
     studied: std::collections::HashSet<u32>,
     /// The pictures handed to the window, copies of the front twin, each with the frame it last
@@ -1037,6 +1054,8 @@ impl Renderer {
             overlay_locked: std::collections::HashSet::new(),
             interface_next: false,
             background_next: false,
+            paint_scratch: PaintScratch::default(),
+            opaque_scratch: Vec::new(),
             studied: std::collections::HashSet::new(),
             shown: Vec::new(),
             frames: 0,
@@ -1209,33 +1228,57 @@ impl Renderer {
             },
             None => (0, H),
         };
+        // The work buffers are the renderer's, kept from one call to the next (a fresh 300 KB
+        // to 1.2 MB each time was page faults and zeroing: 5% of the game thread).
+        let mut s = std::mem::take(&mut self.paint_scratch);
+        let n = self.paint_pixels_with(&mut s, encoder, index, pixels, before, overlay, (y0, y1));
+        self.paint_scratch = s;
+        n
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_pixels_with(&mut self, s: &mut PaintScratch, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, (y0, y1): (usize, usize)) -> usize {
+        let total = cols() * H;
         // `changed`: the game wrote the pixel; `needed`: and the twin doesn't show that colour
         // already (painted with it and not drawn over since).
-        let mut changed = vec![0u8; cols() * H];
-        let mut needed = vec![0u8; cols() * H];
+        s.changed.clear();
+        s.changed.resize(total, 0);
+        s.needed.clear();
+        s.needed.resize(total, 0);
         let mut n = 0;
         let t = &self.targets[index];
         match before {
             Some(b) => {
-                for i in y0 * cols()..y1 * cols() {
-                    if pixels[i] != b[i] {
-                        changed[i] = 1;
-                        if self.paint_all || pixels[i] != t.painted[i] || t.drawn[i] {
-                            needed[i] = 1;
-                            n += 1;
-                        }
+                for y in y0..y1 {
+                    let row = y * cols()..(y + 1) * cols();
+                    if pixels[row.clone()] == b[row.clone()] {
+                        continue;
                     }
+                    let (px, bf) = (&pixels[row.clone()], &b[row.clone()]);
+                    let (pc, dr) = (&t.painted[row.clone()], &t.drawn[row.clone()]);
+                    let (ch, nd) = (&mut s.changed[row.clone()], &mut s.needed[row.clone()]);
+                    let all = self.paint_all;
+                    let mut count = 0usize;
+                    for i in 0..px.len() {
+                        let written = px[i] != bf[i];
+                        let need = written && (all || px[i] != pc[i] || dr[i]);
+                        ch[i] = written as u8;
+                        nd[i] = need as u8;
+                        count += need as usize;
+                    }
+                    n += count;
                 }
             }
             None => {
-                changed.fill(1);
-                needed.fill(1);
-                n = cols() * H;
+                s.changed.fill(1);
+                s.needed.fill(1);
+                n = total;
             }
         }
         if n == 0 {
             // Only `marked` changes: the game wrote what the twin already shows.
-            for (m, &c) in self.targets[index].marked.iter_mut().zip(&changed) {
+            let marked = &mut self.targets[index].marked;
+            for (m, &c) in marked[y0 * cols()..y1 * cols()].iter_mut().zip(&s.changed[y0 * cols()..y1 * cols()]) {
                 if c != 0 {
                     *m = false;
                 }
@@ -1245,16 +1288,13 @@ impl Renderer {
         let filter = self.paint_filter(index);
         // An overlay (the write-only Lock) paints only what the game wrote: the neighbours' own
         // colours in guest memory are the background's, not the GPU's picture.
-        let painted = if overlay {
-            needed.clone()
-        } else if before.is_some() {
-            grow(&needed, reach(filter), (y0, y1))
+        let painted: &[u8] = if overlay || before.is_none() {
+            &s.needed
         } else {
-            needed.clone()
+            grow_into(&s.needed, reach(filter), (y0, y1), &mut s.across, &mut s.painted);
+            &s.painted
         };
         let t = &mut self.targets[index];
-        let marked = &mut t.marked;
-        let (painted_colors, drawn) = (&mut t.painted, &mut t.drawn);
         let mut bounds = [cols(), H, 0, 0];
         // Right of the frame's width (a 640 screen such as the menu over a wide location), the
         // game's pixels are not part of the picture: neither painted (their bookkeeping stays, so
@@ -1264,55 +1304,68 @@ impl Renderer {
         // both showed as a thin light line at the menu's right edge. `--original-picture-edges`
         // keeps them.
         let active = if crate::state().original_picture_edges { cols() } else { (crate::widescreen::active() as usize).min(cols()) };
-        let values: Vec<u32> = pixels
-            .iter()
-            .zip(&changed)
-            .zip(&painted)
-            .zip(marked.iter_mut())
-            .zip(painted_colors.iter_mut().zip(drawn.iter_mut()))
-            .enumerate()
-            .map(|(i, ((((&p, &c), &painted), marked), (painted_color, drawn)))| {
-                if i % cols() >= active {
-                    if c != 0 {
-                        *marked = false;
-                    }
-                    return 0;
-                }
-                let p = if c != 0 {
-                    *marked = false;
-                    p
-                } else if *marked {
-                    p ^ MARK
-                } else {
-                    p
-                };
-                if painted != 0 {
-                    *painted_color = p;
-                    *drawn = false;
-                    let (x, y) = (i % cols(), i / cols());
-                    bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x + 1), bounds[3].max(y + 1)];
-                    0xff00_0000 | widen565(p)
-                } else {
-                    widen565(p)
-                }
-            })
-            .collect();
-        if n > 0 {
-            self.scissor.set(Some(bounds));
-            if overlay {
-                self.full_pass(encoder, &self.paint_overlay, &values, self.depth_state(8, false));
-            } else {
-                match if filter == Filter::MetalFx { self.upscaled(&values) } else { None } {
-                    Some(upscaled) => {
-                        // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
-                        unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
-                        self.full_pass(encoder, &self.paint_upscaled, &values, self.depth_state(8, false));
-                    }
-                    None => self.full_pass(encoder, &self.paint, &values, self.depth_state(8, false)),
-                }
-            }
-            self.scissor.set(None);
+        // One 0xAARRGGBB value per game pixel: alpha 0xff where painted. An overlay's shader
+        // reads only the alpha of the pixels it doesn't paint, so those stay 0 and only the
+        // changed rows are visited.
+        if overlay {
+            s.values.clear();
+            s.values.resize(total, 0);
+        } else if s.values.len() != total {
+            s.values.resize(total, 0);
         }
+        let rows = if overlay { y0..y1 } else { 0..H };
+        let end = active.min(cols());
+        s.row.resize(cols(), 0);
+        for y in rows {
+            let o = y * cols();
+            let (px, ch, pa) = (&pixels[o..o + cols()], &s.changed[o..o + cols()], &painted[o..o + cols()]);
+            let (mk, pc, dr) = (&mut t.marked[o..o + cols()], &mut t.painted[o..o + cols()], &mut t.drawn[o..o + cols()]);
+            let out = &mut s.values[o..o + cols()];
+            let row = &mut s.row[..];
+            // The colour the game sees at each pixel: its own where it wrote, else the shrunk
+            // colour with the mark taken off; a written pixel is no longer marked.
+            let end_row = &mut row[..end];
+            for (((r, &p), m), &c) in end_row.iter_mut().zip(&px[..end]).zip(mk[..end].iter_mut()).zip(&ch[..end]) {
+                let written = c != 0;
+                *r = p ^ if !written && *m { MARK } else { 0 };
+                *m = *m && !written;
+            }
+            // The values (alpha 0xff where painted; an overlay leaves the others 0, its shader
+            // reads only their alpha) and the painted pixels' bookkeeping, without branches.
+            let keep = if overlay { 0 } else { u32::MAX };
+            for ((((o, &r), &a), c), d) in out[..end].iter_mut().zip(&end_row[..]).zip(&pa[..end]).zip(pc[..end].iter_mut()).zip(dr[..end].iter_mut()) {
+                let is_painted = a != 0;
+                let v = widen565(r);
+                *c = if is_painted { r } else { *c };
+                *d = *d && !is_painted;
+                *o = if is_painted { 0xff00_0000 | v } else { v & keep };
+            }
+            for x in end..cols() {
+                if ch[x] != 0 {
+                    mk[x] = false;
+                }
+                out[x] = 0;
+            }
+            let lo = pa[..end].iter().position(|&v| v != 0).unwrap_or(cols());
+            let hi = pa[..end].iter().rposition(|&v| v != 0).map_or(0, |x| x + 1);
+            if hi > lo {
+                bounds = [bounds[0].min(lo), bounds[1].min(y), bounds[2].max(hi), bounds[3].max(y + 1)];
+            }
+        }
+        self.scissor.set(Some(bounds));
+        if overlay {
+            self.full_pass(encoder, &self.paint_overlay, &s.values, self.depth_state(8, false));
+        } else {
+            match if filter == Filter::MetalFx { self.upscaled(&s.values) } else { None } {
+                Some(upscaled) => {
+                    // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
+                    unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
+                    self.full_pass(encoder, &self.paint_upscaled, &s.values, self.depth_state(8, false));
+                }
+                None => self.full_pass(encoder, &self.paint, &s.values, self.depth_state(8, false)),
+            }
+        }
+        self.scissor.set(None);
         n
     }
 
@@ -1352,7 +1405,9 @@ impl Renderer {
             }
         }
         let u = self.upscaler.as_ref().expect("upscaler");
-        let opaque: Vec<u32> = values.iter().map(|v| v | 0xff00_0000).collect();
+        let mut opaque = std::mem::take(&mut self.opaque_scratch);
+        opaque.clear();
+        opaque.extend(values.iter().map(|v| v | 0xff00_0000));
         let size = (self.size.0 as usize, self.size.1 as usize);
         let (input, output) = match self.upscale_textures.take().filter(|(_, o)| (o.width(), o.height()) == size) {
             Some(pair) => pair,
@@ -1362,6 +1417,7 @@ impl Renderer {
             ),
         };
         replace(&input, cols(), H, &opaque);
+        self.opaque_scratch = opaque;
         let commands = u.encode(&self.queue, &input, &output);
         self.committed("upscale", &commands);
         // Free again when the open pass that reads the output is done (it runs after the upscale).
@@ -2569,36 +2625,55 @@ fn changed_rows(after: &[u16], before: &[u16]) -> Option<(usize, usize)> {
 
 /// A 640×480 mask (0 or 1 per pixel) grown by `r` pixels in every direction (a square around
 /// each set pixel). Only rows `y0..y1` may be set; the result is set at most `r` rows beyond.
-fn grow(mask: &[u8], r: usize, (y0, y1): (usize, usize)) -> Vec<u8> {
+#[cfg(test)]
+fn grow(mask: &[u8], r: usize, rows: (usize, usize)) -> Vec<u8> {
+    let (mut across, mut out) = (Vec::new(), Vec::new());
+    grow_into(mask, r, rows, &mut across, &mut out);
+    out
+}
+
+/// `grow` into `out` (all of it written) with `across` as the middle step's buffer, both kept by
+/// the caller so that they are not made again every time.
+fn grow_into(mask: &[u8], r: usize, (y0, y1): (usize, usize), across: &mut Vec<u8>, out: &mut Vec<u8>) {
     // Across: each row's set pixels spread r to the left and right (a running count over a
-    // window of 2r + 1).
-    let mut across = vec![0u8; cols() * H];
+    // window of 2r + 1). Only rows y0..y1 are written and read.
+    if across.len() != cols() * H {
+        across.resize(cols() * H, 0);
+    }
+    // Rows without a set pixel are skipped (`any`): `across` holds stale data there.
+    let mut any = [false; H];
     for y in y0..y1 {
-        let (line, out) = (&mask[y * cols()..(y + 1) * cols()], &mut across[y * cols()..(y + 1) * cols()]);
-        let mut count = 0usize;
-        for i in 0..cols() + r {
-            if i < cols() {
-                count += line[i] as usize;
+        let (line, row) = (&mask[y * cols()..(y + 1) * cols()], &mut across[y * cols()..(y + 1) * cols()]);
+        if !line.iter().any(|&v| v != 0) {
+            continue;
+        }
+        any[y] = true;
+        // Each pixel is the OR of the line's pixels within r on either side: shifted copies
+        // ORed together (bytes of 0 or 1), which the compiler turns into vector operations.
+        row.copy_from_slice(line);
+        for k in 1..=r.min(cols() - 1) {
+            for (o, v) in row[..cols() - k].iter_mut().zip(&line[k..]) {
+                *o |= v;
             }
-            if i >= 2 * r + 1 {
-                count -= line[i - 2 * r - 1] as usize;
-            }
-            if i >= r {
-                out[i - r] = (count > 0) as u8;
+            for (o, v) in row[k..].iter_mut().zip(&line[..cols() - k]) {
+                *o |= v;
             }
         }
     }
     // Down: each output row is the OR of the rows within r above and below.
-    let mut out = vec![0u8; cols() * H];
+    out.clear();
+    out.resize(cols() * H, 0);
     for y in y0.saturating_sub(r)..(y1 + r).min(H) {
         let row = &mut out[y * cols()..(y + 1) * cols()];
         for source in y.saturating_sub(r).max(y0)..(y + r + 1).min(y1) {
+            if !any[source] {
+                continue;
+            }
             for (o, a) in row.iter_mut().zip(&across[source * cols()..(source + 1) * cols()]) {
                 *o |= a;
             }
         }
     }
-    out
 }
 
 pub fn widen565(p: u16) -> u32 {
