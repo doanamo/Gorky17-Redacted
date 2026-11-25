@@ -23,7 +23,8 @@ Save what you learn right away, in one place only:
 - **`TODO.md`:** remove every bug and task the change fixes or does (git keeps them), update entries it changes, and add new bugs it found.
 - **`FEATURES.md`:** consider it for any new work. When a change adds, changes or removes a feature or fix the player can notice, update its entry, following the format at the top of that file. Read the file only then.
 - **`PROJECT.md`:** decisions in force (one line each, only those that constrain future work) and project conventions. No open questions: an unknown worth chasing is a `TODO.md` task.
-- **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md`): the details and numbers of each step. `PERFORMANCE.md`: update it with every performance change. `PROJECT.md` gets at most a pointer.
+- **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md`): the details and numbers of each step. `PROJECT.md` gets at most a pointer.
+- **`PERFORMANCE.md`:** the current state only. A change that moves a number replaces it there; no history or old data.
 - **This file:** only general rules for working here; keep it short.
 - Don't write facts that go stale (file sizes, timings, line counts) unless a check script verifies them.
 - The documents are for any agent. Tool-specific workflow notes go in that tool's own memory or settings.
