@@ -17,7 +17,8 @@
 //! shorter way round); after the drawing the tick's values are put back (unless the drawing
 //! changed them itself), so the game's decisions see the original's state. Not blended: a move
 //! of more than JUMP units or a turn of more than TURN radians in one tick (a character placed
-//! somewhere), several ticks between drawings, values changed outside a tick.
+//! somewhere), values changed outside a tick. Several ticks between drawings (a slow frame, up
+//! to MAX_GAP): the move over them is spread evenly (`after_gap`), so the blend goes on.
 //! `--tick-characters` turns this off (the original). With `--log-camera` (a study) a line per
 //! character and drawing: the tick's values and the ones shown.
 
@@ -36,6 +37,9 @@ const POSITION: [u32; 4] = [0x2_456c, 0x2_4570, 0x2_4574, 0x2_457c];
 const JUMP: f32 = 64.0;
 /// A larger turn in one tick is not blended (turning moves about 0.1 radians a tick).
 const TURN: f32 = 1.5;
+
+/// Most ticks between two drawings that are still taken as one slow stretch of walking.
+const MAX_GAP: u32 = 8;
 
 #[derive(Clone, Copy)]
 struct Track {
@@ -80,6 +84,24 @@ fn blend(previous: [f32; 4], current: [f32; 4], fraction: f32) -> [f32; 4] {
     v
 }
 
+/// The values a tick before `now`, when `gap` ticks passed since `old` was seen (drawings
+/// skipped them: a slow frame): the move spread evenly, so the blend goes on from where the
+/// last drawing left off. Without it the character showed the new values at once and then stood
+/// still until the next tick (a turning enemy stuttered). A move of more than JUMP or TURN over
+/// the whole gap is a placement: no blend.
+fn after_gap(old: [f32; 4], now: [f32; 4], gap: u32) -> [f32; 4] {
+    if jumped(old, now) {
+        return now;
+    }
+    let n = gap as f32;
+    let mut v = now;
+    for i in 0..3 {
+        v[i] = now[i] - (now[i] - old[i]) / n;
+    }
+    v[3] = now[3] - turn(old[3], now[3]) / n;
+    v
+}
+
 fn jumped(previous: [f32; 4], current: [f32; 4]) -> bool {
     (0..3).any(|i| (current[i] - previous[i]).abs() > JUMP) || turn(previous[3], current[3]).abs() > TURN
 }
@@ -110,10 +132,14 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 seen.push(here);
                 let now = at.map(|p| f32::from_bits(rd32(p)));
                 let t = tracks.entry(here).or_insert(Track { tick, previous: now, current: now });
-                if tick == t.tick.wrapping_add(1) {
+                let gap = tick.wrapping_sub(t.tick);
+                if gap == 1 {
                     t.previous = t.current;
                     t.current = now;
-                } else if !(tick == t.tick && now == t.current) {
+                } else if (2..=MAX_GAP).contains(&gap) {
+                    t.previous = after_gap(t.current, now, gap);
+                    t.current = now;
+                } else if !(gap == 0 && now == t.current) {
                     t.previous = now;
                     t.current = now;
                 }
@@ -158,7 +184,17 @@ pub fn after_draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{blend, jumped, turn};
+    use super::{after_gap, blend, jumped, turn};
+
+    #[test]
+    fn gap_spreads_the_move() {
+        let old = [100.0, 0.0, 0.0, 3.0];
+        let now = [110.0, 0.0, 0.0, 3.4];
+        let p = after_gap(old, now, 2);
+        assert_eq!(&p[..3], &[105.0, 0.0, 0.0]);
+        assert!((p[3] - 3.2).abs() < 1e-5);
+        assert_eq!(after_gap(old, [200.0, 0.0, 0.0, 3.0], 2), [200.0, 0.0, 0.0, 3.0]);
+    }
 
     #[test]
     fn blends_positions_and_angles() {
