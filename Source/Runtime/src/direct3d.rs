@@ -5,7 +5,7 @@
 //! triangle lists and fans and some lines, 16-bit textures, and D3D5-style render states. So the
 //! GPU only rasterizes; scaling the picture means scaling x and y, which are floats.
 //!
-//! **Layers** (DECISIONS.md 2026-11-16). The game also draws with its own code into the same
+//! **Layers** (PROJECT.md, decisions). The game also draws with its own code into the same
 //! back buffer and Z-buffer (about 5 `Lock`s a frame), and reads them back (the Z-buffer, in
 //! `measure_zbuffer_depths`). So each 640×480 surface the GPU draws into has a high-resolution
 //! twin here, as large as the picture's rectangle in the window (the Z-buffer one in 32-bit

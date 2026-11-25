@@ -97,7 +97,7 @@ Milestones, in order; each is done when its check is in `TestRuntime.sh`:
 - **Phase 3 — Runtime in Rust** (done 2026-11-15): R0–R6, the game is playable. `RUNTIME.md`
 - **Phase 4 — Playable** (done 2026-11-17): Mac window, cursor, menus, quick save, the user's fixes; the open items about the game moved to `TODO.md`, the rest dropped
 - **Phase 4b — Direct3D 6 on Metal** (done 2026-11-17): Metal the default, 4x MSAA, MetalFX, camera and characters drawn between ticks
-- **Phase 5 (re-implement in Rust) and 5b (modding):** dropped 2026-11-17, progressive hooking instead (`DECISIONS.md`)
+- **Phase 5 (re-implement in Rust) and 5b (modding):** dropped 2026-11-17, progressive hooking instead (`PROJECT.md`, decisions)
 - **Phase 6 — Release:** its items moved to `TODO.md` (Release), 2026-11-17
 - **Option (undecided), web version via WebAssembly:** moved to `TODO.md` (Release)
 

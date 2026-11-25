@@ -94,7 +94,7 @@ const FIND_DEVICE_RESULT_SIZE: u32 = 4 + 16 + 2 * DEVICE_DESC_SIZE;
 const MODE_WIDTH: u32 = 640;
 const MODE_HEIGHT: u32 = 480;
 const MODE_BITS: u32 = 16;
-/// RGB 565, the 16-bit format Apple GPUs read directly (B5G6R5, DECISIONS.md).
+/// RGB 565, the 16-bit format Apple GPUs read directly (B5G6R5).
 const RED_MASK: u32 = 0xf800;
 const GREEN_MASK: u32 = 0x07e0;
 const BLUE_MASK: u32 = 0x001f;

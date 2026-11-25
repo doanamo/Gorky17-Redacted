@@ -1,0 +1,84 @@
+# Features
+
+What the port adds to or changes in the original game, and the switch that brings the original back. Read and edit this file only when work adds, changes or removes a feature (`AGENTS.md`). How a feature works goes in `RUNTIME.md` (grep the module's name); what it costs goes in `PERFORMANCE.md`. Every switch is parsed in `Source/Runtime/src/main.rs`.
+
+**Entry format:** one line of at most 300 characters, with no dates and no history (git keeps those):
+`- **Name**: what the player gets. `module.rs`. Off: `--original-…` (tuning switches).`
+"Off: none" means there is no way back to the original. A new fix of the original game's behaviour must add an off switch (`PROJECT.md`, decisions).
+
+## Window and pacing
+- **Mac window**: any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.reg`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).
+- **Display-paced frames**: frames follow the display's refreshes, at most 120 a second; 60 in the menus and in Low Power Mode (which also drops multisampling). `vsync.rs`. Off: `--timer-flip` (`--low-power`).
+- **Background window**: a visible window that is not active runs at 10 frames a second with the sound faded out; a hidden window pauses the game. `vsync.rs`. Off: `--keep-background-rate` (rate only).
+- **Mac cursor**: the Mac's own cursor shows the game's cursor frames, without lag. `cursor.rs`. Off: `--software-cursor`.
+- **Cursor held in the window** while playing, free in the menus. `trap.rs`. Off: `--free-cursor`.
+
+## Drawn between ticks
+The game ticks 30 times a second; these are drawn at the display's rate, blended between the last two ticks.
+- **Interface at the mouse**: drawn where the mouse is now. `ui_mouse.rs`. Off: `--tick-mouse`.
+- **Camera**: in whole pixels; cuts are not blended. `camera.rs`. Off: `--tick-camera`.
+- **Characters**: position and angle. `characters.rs`. Off: `--tick-characters`.
+- **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--tick-effects`.
+- **Zoom** (Lucky's critical hits): the game's hardware zoom drawn on Metal at the window's size, blended. `zoom.rs`. Off: `--software-zoom`, `--tick-camera`.
+- **Facing arrows** pulse by game time. `facing_arrows.rs`. Off: `--frame-arrows`.
+- **Screen shake** by game time. `screen_shake.rs`. Off: `--frame-shake`.
+
+## Picture
+- **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX, the interface with the sharp filter. `direct3d.rs`, `display.rs`. Off: `--software` (`--msaa`, `--filter`, `--affine-textures`).
+- **Render scale**: 3D drawn at about 1440 lines (960 in Low Power Mode), upscaled bicubic; the interface stays native. `render_scale.rs`. Off: `--render-scale off` (`auto|RATIO|HEIGHTp`, `--metal-scale`).
+- **Upscaled textures**: 3D textures 4x by MetalFX with mipmaps. `texture_upscale.rs`. Off: `--original-textures` (`--texture-scale 1|2|4`).
+- **Smooth models**: characters and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly. `smooth_models.rs`, `loop_subdivision.rs`. Off: `--original-models` (`--smooth-*`, `--no-smooth-shading`).
+- **Shadow maps** (default): characters shade themselves, each other and the scenery, with a soft edge. `shadow_map.rs`. Off: `--original-shadows` (`--no-shadow-maps`, `--shadow-strength`, `--shadow-body`).
+- **Better game shadows** (with `--no-shadow-maps`): a 512² texture and a soft edge growing from the feet. `shadow_resolution.rs`, `shadow_penumbra.rs`. Off: `--original-shadows` (`--shadow-texture`, `--shadow-penumbra`).
+- **Sharp 3D text**: turn texts and floating battle texts with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall; the pixel fonts stay. `text_edges.rs`. Off: `--original-text-edges`.
+- **New facing-arrow texture**: smooth and symmetrical, in the game's style. `arrow_texture.rs`. Off: `--original-arrows`.
+- **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `direct3d.rs`. Off: `--original-picture-edges`.
+- **Blood spray**: many small drops, a mist and heavy drops; splats fade over ten seconds. `blood.rs`. Off: `--original-blood`.
+
+## Widescreen (full screen)
+- **Wide locations**: drawn at the screen's width; narrow maps zoomed to fit; popups, bars, fades and texts follow. `widescreen.rs`. Off: `--no-widescreen` (`--widescreen WIDTH`).
+- **Wide battle panel**: scaled to the width as a window layer. `widescreen.rs`. Off: `--centred-hud`.
+- **Wide menus**: main and Escape menus with a slowly panning background. `wide_menu.rs`. Off: `--original-menu`.
+- **Mouse over the whole width**: edge scrolling and ground clicks right of x 640. `widescreen.rs`. Off: `--original-mouse-bounds`.
+- **Camera centred** on the character in a wide frame, also in scripted moves. `widescreen.rs`. Off: `--original-camera-centre`.
+- **Tile picking under the cursor** in a battle zoomed to fit. `widescreen.rs`. Off: `--original-tile-picking`.
+- **Sounds centred** on the wide frame. `widescreen.rs`. Off: `--original-sound-centre`.
+- **Loading screen** without the previous picture's sprite beside the spinner. `widescreen.rs`. Off: `--original-loading-spinner`.
+- **Centred dialogue box**, following a change of width mid-dialogue. `widescreen.rs`. Off: `--original-dialogue-box`.
+- **Centred turn texts**. `widescreen.rs`. Off: `--original-turn-text`.
+- **Centred battle summary**. `widescreen.rs`. Off: `--original-battle-summary`.
+- **Centred victory text**. `widescreen.rs`. Off: `--original-victory-text`.
+- **Level-up screen** slides in to the middle. `widescreen.rs`. Off: `--original-level-up`.
+
+## Video and sound
+- **Video layer**: cinematics and start-up videos at their own shape, as wide as the screen, upscaled by MetalFX, deblocked, denoised, with fine grain. `display.rs`. Off: `--original-video-lines` (`--video-filter`, `--video-deblock`, `--video-lookahead`, `--video-nlmeans`, `--video-grain`).
+- **Video skip**: one key or click skips all the start-up videos; cinematics skip with Escape only. `video_skip.rs`. Off: `--original-video-skip`.
+- **Video volume** follows the effects volume. `amstream.rs`. Off: `--original-video-volume`.
+- **GOG soundtrack** plays instead of the game's music when present, at the game's loudness. `soundtrack.rs`. Off: `--original-music` (`--soundtrack`, `--soundtrack-levels`).
+
+## Interface
+- **Continue** in the main menu: loads the newest save. `continue_game.rs`. Off: none.
+- **Quick save and load**: F5/Cmd+S and F9/Cmd+L, slot 31, with a fading toast. `quick_save.rs`. Off: none.
+- **Item grid** in the battle panel: up to 30 items, weapons with charges show battery and count. `item_list.rs`. Off: none.
+- **Item list stays open** when the active hero changes. `panel_hero.rs`. Off: `--original-item-list-switch`.
+- **Item tooltips** show damage, level, shields or HP. `item_tooltip.rs`. Off: none.
+- **Tooltip at the right edge** goes left of the cursor, not over it. `item_tooltip.rs`. Off: `--original-tooltip-edge`.
+- **Portraits marked** in the battle panel while in the inventory. `portrait.rs`. Off: none.
+- **Click cancels a target mode** without the panel acting on it. `aim.rs`. Off: none.
+- **Hidden panel comes back** when a battle or cutscene starts or ends and after a location loads. `hud_restore.rs`. Off: `--original-hud`.
+- **Loading spinner** shows at least two full turns. `loading.rs`. Off: none.
+- **Developer console** opens with F11 or ` ~ without the developer switch. `console.rs`. Off: `--original-console`.
+- **Timing overlay**: console command `fps` (frames a second, longest frame, CPU and GPU time). `fps_overlay.rs`. Off: none (`--fps`).
+
+## Gameplay fixes
+- **Chest ammo kept** when the hero has no stack of it. `chest_take.rs`. Off: `--original-chests`.
+- **Held item kept** when the inventory closes. `inventory_close.rs`. Off: `--original-inventory`.
+- **Next bandage stays picked** after an item is used out of battle. `item_reuse.rs`. Off: `--original-item-use`.
+- **A leaving hero's items go to the leader** (Medusa's do not), also when the hero dies in a cutscene. `party.rs`. Off: none.
+- **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--original-span-patch`.
+
+## Less work for the same picture
+- **Empty locks skipped and the menu border not drawn**. `empty_locks.rs`. Off: `--original-locks`, `--original-border`.
+- **Unlock paints only changed pixels**. `direct3d.rs`. Off: `--paint-all`.
+- **Depth lock without a read-back**. `direct3d.rs`. Off: `--original-depth-lock`.
+- **Interface lock without a read-back**. `direct3d.rs`. Off: `--original-interface-lock`.

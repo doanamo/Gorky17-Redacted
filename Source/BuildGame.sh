@@ -18,7 +18,7 @@
 # RunReports.sh) and clang; for FFmpeg's first build curl, shasum, tar and make (all part of macOS
 # and its command line tools).
 #
-# FFmpeg: the minimal, LGPL-only FFmpeg the game's videos need (DECISIONS.md 2026-11-14):
+# FFmpeg: the minimal, LGPL-only FFmpeg the game's videos need (PROJECT.md, decisions):
 #   1. downloads the official release tarball from ffmpeg.org   -> Build/Downloads/ (shared by
 #      every build folder, so a test build doesn't download it again)
 #   2. checks its SHA-256 against the one recorded below

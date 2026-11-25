@@ -22,7 +22,7 @@ A finished task or bug is removed (git keeps it).
 
 A category gets a section only while it has an entry: add the section (in the order above) when its first task is filed, and remove it when its last one is done. Long sections are split into `###` groups by topic.
 
-**Categories** (the tools follow the folders in `AGENTS.md`; the port's own work is split by topic):
+**Categories** (the tools follow the folders in `PROJECT.md`, "Project layout"; the port's own work is split by topic):
 
 - **Analysis**: Ghidra work and analysis helpers (`Tools/Analysis/`)
 - **Recompiler**: the Rust recompiler (`Tools/Recompiler/`)
@@ -51,7 +51,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 ### In the original game
 
-Bugs in `gorky17.exe` itself (moved from `PROJECT.md`, 2026-11-17). The port keeps the original behaviour (or stops with a clear message) until a fix is made; every fix keeps a switch for the original (`--original-…`). Numbers stay as they were, since code and `RUNTIME.md` refer to them; a fixed bug is removed and its number not reused. Add every new find here.
+Bugs in `gorky17.exe` itself (how fixes are made: `PROJECT.md`, Conventions). Numbers stay as they were, since code and `RUNTIME.md` refer to them; a fixed bug is removed and its number not reused. Add every new find here.
 
 - **1. Possible freeze during loading** (`f_0041cc00`, the jump at 0x41cc09): the main thread reads the loading thread's "busy drawing" byte (0x54c78c) once; if set, it jumps to itself forever (`while (busy) {}` on a plain variable). Hangs if a loading-screen frame is half drawn: rare. Found 2026-11-14 (`ThreadStudy.py`, `RUNTIME.md`). Kept: threads take turns, so it stays possible [Runtime · Low]
 

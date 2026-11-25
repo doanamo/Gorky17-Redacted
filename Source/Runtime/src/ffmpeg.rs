@@ -1,4 +1,4 @@
-//! FFmpeg: decodes the game's videos (R5) and its MP3 sounds (R4, for miles.rs); DECISIONS.md,
+//! FFmpeg: decodes the game's videos (R5) and its MP3 sounds (R4, for miles.rs); decided
 //! 2026-11-14. The runtime calls
 //! FFmpeg's libraries (BuildGame.sh: a minimal LGPL-only build, linked dynamically) from this
 //! Rust code, through the declarations in ffmpeg_bindings.rs, which Tools/Bindings generates

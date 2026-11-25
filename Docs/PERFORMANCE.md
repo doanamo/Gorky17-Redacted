@@ -163,7 +163,7 @@ The map is fitted to the casters in the light's view (not aligned to the camera)
 
 ## Render scale (2026-11-25)
 
-The twins (the GPU's pictures, `direct3d.rs`) can be smaller than the window's picture rectangle: `--render-scale auto|off|RATIO|HEIGHTp` (`render_scale.rs`, default auto: about 1440 high, 960 in Low Power Mode, off when that would keep more than 0.8 of the output; left alone with `--metal-scale`), upscaled by the window's present pass (`fragment_upscale`: bicubic, `--upscale-filter bilinear|bicubic`, `--upscale-sharpness 0-1`). Plan: `RUNTIME.md`; decision: `DECISIONS.md`.
+The twins (the GPU's pictures, `direct3d.rs`) can be smaller than the window's picture rectangle: `--render-scale auto|off|RATIO|HEIGHTp` (`render_scale.rs`, default auto: about 1440 high, 960 in Low Power Mode, off when that would keep more than 0.8 of the output; left alone with `--metal-scale`), upscaled by the window's present pass (`fragment_upscale`: bicubic, `--upscale-filter bilinear|bicubic`, `--upscale-sharpness 0-1`). Plan: `RUNTIME.md`; feature: `FEATURES.md`.
 
 ### Measured: GPU cost against the twin's size (Trabant battle, `TRAB_SCALE=… ProfileTrabant.sh bridge`, unthrottled, 4× MSAA, two rounds each, ms a frame)
 
