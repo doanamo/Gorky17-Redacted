@@ -704,11 +704,16 @@ fn game() {
             render_scale::Policy::Auto
         }),
     };
-    render_scale::set(
-        render_policy,
-        value("--upscale-filter").as_deref() != Some("bilinear"),
-        value("--upscale-sharpness").and_then(|v| v.parse().ok()).unwrap_or(0.5),
-    );
+    let bicubic = match value("--upscale-filter").as_deref() {
+        None | Some("bicubic") => true,
+        Some("bilinear") => false,
+        Some(other) => {
+            eprintln!("gorky17: --upscale-filter {other}: expected bilinear or bicubic; using bicubic");
+            true
+        }
+    };
+    let sharpness = value("--upscale-sharpness").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.5);
+    render_scale::set(render_policy, bicubic, sharpness);
 
     cpu::check_layout();
     match ffmpeg::check() {

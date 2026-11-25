@@ -1654,6 +1654,7 @@ impl Renderer {
     /// `width`: the game pixels across it covers (the frame's width, widescreen.rs; the twin's
     /// columns past it are not shown).
     pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>, width: u32) {
+        self.drop_interface_layer();
         let picture = read_surface(source.pixels, source.pitch);
         let [x1, y1, x2, y2] = bounds.map(|v| v as usize);
         let cols = cols();
@@ -1798,6 +1799,7 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: clear {:#x} flags {flags:#x}", target.surface);
         }
+        self.drop_interface_layer();
         let pipeline = match flags & 3 {
             0 => return,
             1 => 0,
@@ -1850,12 +1852,7 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
-        if self.interface_on {
-            // Drawn after the interface pass, this would lie under the layer: the twin's own copy
-            // of the interface (in the right order) shows instead.
-            self.interface_on = false;
-            self.interface_layer.fill(0);
-        }
+        self.drop_interface_layer();
         if crate::state().log_slivers {
             log_sliver(kind, vertices, indices, states, texture.is_some());
         }
@@ -2299,6 +2296,10 @@ impl Renderer {
         if index.is_none() && !is_depth {
             return;
         }
+        if !is_depth && !interface {
+            // Another write into a twin after the interface pass (a Lock: the console, a fade).
+            self.drop_interface_layer();
+        }
         let drew = index.is_some_and(|i| self.targets[i].newer);
         // Any other Lock of a twin that lags behind memory (an interface painted over it
         // without a read-back) gets the picture first, as one the GPU drew into.
@@ -2691,6 +2692,16 @@ impl Renderer {
     /// window as a layer at its own resolution as well (`interface_layer`).
     fn layer_wanted(&self) -> bool {
         (self.size.1 as u32) < output_height(self.fixed_scale)
+    }
+
+    /// Something is written into a twin after the interface pass (a draw, a clear, a stretch, a
+    /// Lock): the layer would lie over it, so this frame shows the twin's own copy of the
+    /// interface, in the right order.
+    fn drop_interface_layer(&mut self) {
+        if self.interface_on {
+            self.interface_on = false;
+            self.interface_layer.fill(0);
+        }
     }
 
     /// The game's writes of the interface pass (`changed`, over the rows `y0..y1`) into the layer.

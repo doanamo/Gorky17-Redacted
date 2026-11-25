@@ -1,8 +1,9 @@
 //! Render scale: Direct3D's drawing (the location's 3D, its shadows, the background painted
 //! into the twins) at a lower internal resolution than the window's picture, then upscaled by
-//! the window's present pass (display.rs, `fragment_upscale`). About 90% of the GPU's work
-//! grows with the twins' pixel count (`PERFORMANCE.md`, "Render scale"), so fewer pixels is
-//! less GPU time, power and memory; the CPU side works on the game's 640×480 and does not change.
+//! the window's present pass (display.rs, `fragment_upscale`). Most of the GPU's work follows the
+//! twins' pixel count (about 60% of a Trabant battle frame's busy time at 4K-high, measured:
+//! `PERFORMANCE.md`, "Render scale"; the rest is fixed cost), so fewer pixels is less GPU time,
+//! power and memory; the CPU side works on the game's 640×480 and does not change.
 //!
 //! `--render-scale auto|off|RATIO|HEIGHTp` (default auto), `--upscale-filter bilinear|bicubic`
 //! (default bicubic) and `--upscale-sharpness 0-1` (default 0.5) set it. `--metal-scale` still
@@ -20,8 +21,8 @@ const AUTO_TARGET: u32 = 1440;
 const AUTO_TARGET_LOW_POWER: u32 = 960;
 /// Auto: never below this share of the output's height.
 const AUTO_MIN_RATIO: f32 = 0.5;
-/// Auto: a result above this share of the output is not worth the softer picture (the gain is
-/// under about 30%): the output's own size is kept.
+/// Auto: a result at or above this share of the output is not worth the softer picture (the gain
+/// is under about 30%): the output's own size is kept.
 const AUTO_OFF_ABOVE: f32 = 0.8;
 
 /// What `--render-scale` asked for.
@@ -98,9 +99,10 @@ fn height_for(policy: Policy, output: u32, fixed: bool, low_power: bool) -> u32 
 /// where that is within 10%, and the output's own height where that would keep more than
 /// `AUTO_OFF_ABOVE` of it.
 fn auto_height(output: u32, low_power: bool) -> u32 {
-    let mut h = if low_power { AUTO_TARGET_LOW_POWER } else { AUTO_TARGET.max((output as f32 * AUTO_MIN_RATIO).ceil() as u32) };
+    let minimum = if low_power { 0 } else { (output as f32 * AUTO_MIN_RATIO).ceil() as u32 };
+    let mut h = if low_power { AUTO_TARGET_LOW_POWER } else { AUTO_TARGET.max(minimum) };
     let whole = ((h as f32 / GAME_HEIGHT as f32).round() as u32).max(1) * GAME_HEIGHT;
-    if whole.abs_diff(h) * 10 <= h {
+    if whole.abs_diff(h) * 10 <= h && whole >= minimum {
         h = whole;
     }
     if h as f32 >= output as f32 * AUTO_OFF_ABOVE {
@@ -123,6 +125,7 @@ mod tests {
         assert_eq!(a(1440), 1440);
         assert_eq!(a(960), 960);
         assert_eq!(a(4320), 2160); // never below half of the output
+        assert_eq!(a(3000), 1500); // 1440 would be 0.48 of it: not snapped below the minimum
     }
 
     #[test]

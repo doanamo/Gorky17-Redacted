@@ -1592,7 +1592,10 @@ impl Gpu {
         self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, false)
     }
 
-    /// The same, with the fps overlay's picture (`set_overlay`) over it if `overlay`.
+    /// The same, with the fps overlay's picture (`set_overlay`) over it if `overlay`; `twin`: a
+    /// Direct3D twin (its texture and the game pixels it covers across) shown as the window
+    /// would, and `interface` the frame's interface layer over it (`save_shown`).
+    #[allow(clippy::too_many_arguments)]
     fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, overlay: bool) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
