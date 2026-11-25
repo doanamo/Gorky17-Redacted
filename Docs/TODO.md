@@ -123,6 +123,9 @@ _(none yet)_
 ## Optimisation
 
 - No new vectors per Unlock: `paint_pixels` and `paint_depths` build new 640×480 vectors every time (the changed mask, its grown copy, the values, MetalFX's opaque copy), about 9% of the game thread at 60 Hz (`RUNTIME.md`, "Power: what stays busy"); keep them in the renderer and reuse them [Low]
+- Per-frame Lock round trip in the battle: the game locks the render target every frame, which costs a 3.7 ms GPU shrink and about 43% of the game thread waiting (`PERFORMANCE.md`, Trabant battle); find which 2D draw causes it and whether the Lock can be skipped or the shrink made cheaper [Medium]
+- Shadow texture upload: 13% of the game thread in the Trabant battle (`shadow_texture_upload`, `f_0040d150`); `paint_pixels` has one `Vec` collect worth about 10% (`PERFORMANCE.md`) [Low]
+- Profile an enemy attack turn (beams, lightning, tile effects) in the Trabant battle; the idle profile does not cover it, and a better real-time CPU/GPU utilisation method (the `ioreg` readings did not separate settings) [Low]
 - Hidden window: the paused game's `WaitMessage` (`user32.rs`) polls every 10 ms (100 wakeups a second); make it block until a window event arrives [Low]
 - Check the background mode on screen (focus lost: 10 frames a second and the sound fades out in 0.6 s; covered or minimised: paused and fading; back in front: at once) and the display link's 10 Hz request on a ProMotion display [Low]
 
