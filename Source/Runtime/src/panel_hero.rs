@@ -1,6 +1,5 @@
 //! panel_hero.rs: the battle panel's item list (the backpack button) stays open when the player
-//! switches the active hero, showing the new hero's items, in walk mode and in combat (the
-//! user asked for it; TODO.md).
+//! switches the active hero, showing the new hero's items, in walk mode and in combat.
 //!
 //! **The original:** `set_active_hero` (`f_0045acb0`) stores the new hero at 0x651cb0 and calls
 //! `panel_hero_changed` (`f_004b2c30`, cdecl, one argument: the hero; its only caller, at

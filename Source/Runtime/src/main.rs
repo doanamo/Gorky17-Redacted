@@ -287,10 +287,10 @@ pub struct State {
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
-    /// --paint-all: every pixel the game writes is painted into the twin again, as before
-    /// 2026-11-17, even when the twin already shows its colour (direct3d.rs, `Target::painted`).
+    /// --paint-all: every pixel the game writes is painted into the twin again, even when the
+    /// twin already shows its colour (direct3d.rs, `Target::painted`).
     pub paint_all: bool,
-    /// --timer-flip: `Flip` waits for a 60 Hz timer, as before 2026-11-17, instead of the
+    /// --timer-flip: `Flip` waits for a 60 Hz timer instead of the
     /// display's own refreshes (vsync.rs).
     pub timer_flip: bool,
     /// --frame-arrows: the arrows around a hero being turned pulse once per drawn frame, as the
@@ -314,8 +314,7 @@ pub struct State {
     /// --log-smooth: counts of the smooth models' parts and triangles (smooth_models.rs).
     pub log_smooth: bool,
     /// The characters' 3D models drawn as curved surfaces, sharp edges rounded off (smooth_models.rs;
-    /// the default since 2026-11-21, the user's wish; off with --no-smooth-models or
-    /// --original-models).
+    /// the default; off with --no-smooth-models or --original-models).
     pub smooth_models: bool,
     /// The videos' sound at the game's effects volume (`mvolume`; amstream.rs); off with
     /// --original-video-volume (the original played it at full level).
@@ -333,27 +332,26 @@ pub struct State {
     /// pixels, measured when a part is first drawn; default 3; 0: always the level's count).
     pub smooth_detail: f32,
     /// --smooth-fill F: how close a rounded edge's band passes to the edge (0: cuts in, the shape
-    /// thins; 1: through the edge; default 1, the user's pick).
+    /// thins; 1: through the edge; default 1).
     pub smooth_fill: f32,
     /// Smooth shading of the smoothed models: the game's vertex colours averaged over smooth
-    /// faces and blended across rounded edges (smooth_models.rs `Shade`; the default since
-    /// 2026-11-23; off with --no-smooth-shading).
+    /// faces and blended across rounded edges (smooth_models.rs `Shade`; the default; off with
+    /// --no-smooth-shading).
     pub smooth_shading: bool,
-    /// Loop subdivision (loop_subdivision.rs; the default since 2026-11-23, the user's pick);
+    /// Loop subdivision (loop_subdivision.rs; the default);
     /// --smooth-method pn: PN triangles with rounded bands instead; --smooth-steps N Loop's steps
-    /// (1-3, default 1: two looked too smooth, the user).
+    /// (1-3, default 1: two look too smooth).
     pub smooth_loop: bool,
     pub smooth_steps: u32,
     /// --smooth-keep F: with Loop, rounds of making up its shrinking (0-8, default 3).
     pub smooth_keep: f32,
-    /// --smooth-crease DEGREES: faces bending by more than this meet at a sharp edge (default 150 since
-    /// 2026-11-23: boxes such as boots curve whole; 90 before, the user's pick: boxy heads round off).
+    /// --smooth-crease DEGREES: faces bending by more than this meet at a sharp edge (default 150:
+    /// boxes such as boots curve whole; at 90 boxy heads round off).
     pub smooth_crease: f32,
     /// --smooth-round F: sharp edges rounded off over this share of their faces (0-0.33, default
-    /// 0.33, the user's choice; 0 keeps them sharp).
+    /// 0.33; 0 keeps them sharp).
     pub smooth_round: f32,
-    /// --smooth-corner F: corners pushed in by F times the edges' rule (0-3, default 2, the user's
-    /// choice).
+    /// --smooth-corner F: corners pushed in by F times the edges' rule (0-3, default 2).
     pub smooth_corner: f32,
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
     /// (direct3d.rs; `RUNTIME.md`, "The window's own command queue").
@@ -412,8 +410,8 @@ pub struct State {
     pub shadow_texture: u32,
     /// The shadows' soft edge: the blur radius at a shadow's tip as a share of its length (shadow_penumbra.rs; 0 = off).
     pub shadow_penumbra: f32,
-    /// Shadows from shadow maps instead of the game's (shadow_map.rs; the default since
-    /// 2026-11-19, Direct3D path only): `--no-shadow-maps` keeps the game's with their soft edge,
+    /// Shadows from shadow maps instead of the game's (shadow_map.rs; the default, Direct3D path
+    /// only): `--no-shadow-maps` keeps the game's with their soft edge,
     /// `--original-shadows` the game's as they were.
     pub shadow_maps: bool,
     /// `--shadow-all-faces`: every caster face into the shadow map, not only those turned from

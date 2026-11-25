@@ -117,8 +117,7 @@ pub fn before_draw() {
     t.tick = Some(tick);
     // A cut in either the position or the zoom, or another map, is a cut in both: the battle's
     // end showed the location's first frame at the battle's zoom (1.36 for a 640 map zoomed to
-    // fit at 854, widescreen.rs) blending to 1.0, as the camera jumped (the user's report,
-    // 2026-11-23).
+    // fit at 854, widescreen.rs) blending to 1.0, as the camera jumped.
     let map = (rd32(CAMERA + 0x68) as i32, rd32(CAMERA + 0x6c) as i32);
     let jump = (t.current.0 - t.previous.0).abs() > JUMP || (t.current.1 - t.previous.1).abs() > JUMP;
     if jump || (t.zoom_current - t.zoom_previous).abs() > ZOOM_JUMP || map != t.map {
@@ -162,7 +161,7 @@ pub fn before_draw() {
         );
     }
     if screen == 1 {
-        // The characters between ticks too (characters.rs), after the study saw the game's values.
+        // The characters between ticks too (characters.rs).
         crate::characters::before_draw(tick, fraction, !s.tick_characters);
         crate::effects::before_draw(tick, fraction, !s.tick_effects);
         // The facing arrows' pulse by game time, not by frame (facing_arrows.rs).

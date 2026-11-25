@@ -12,8 +12,7 @@
 //! **The hook** (`replace` on `load_music`, the original always runs): when the original will
 //! load a track, its name is noted; Miles' `AIL_quick_load_mem` (miles.rs) then takes the note
 //! and, if the soundtrack has that track, decodes the OST file instead of the game's bytes.
-//! **At the game's loudness** (the user's choice, 2026-11-19, after first choosing the OST's own
-//! levels): the OST is mastered 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB
+//! **At the game's loudness:** the OST is mastered 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB
 //! quieter), which put the music too loud against the effects and speech, so each track is
 //! scaled to the same RMS as the game's track it replaces (never above full scale), measured
 //! once per track. `--soundtrack-levels` plays the OST as mastered.

@@ -1,5 +1,5 @@
-//! portrait.rs: the battle panel marks hero portraits as the inventory screen does (user
-//! request, Phase 4): bars across the portrait when the hero's turn record is set
+//! portrait.rs: the battle panel marks hero portraits as the inventory screen does: bars across
+//! the portrait when the hero's turn record is set
 //! (hero + 0x24610), and the portrait greyed when its points are also below the limit.
 //!
 //! The inventory screen's draw (`f_0042ed90`) gives a hero's portrait to `draw_portrait`

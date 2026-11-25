@@ -4,9 +4,8 @@
 //! one sound playing, with its volume for each side and how many times it plays. The mixer adds
 //! the voices at 44.1 kHz; the audio thread asks for samples at the device's own rate (usually
 //! 48 kHz) and channel count, so it mixes short pieces (CHUNK frames) and converts them with
-//! libswresample (`ffmpeg::OutputResampler`, a band-limited filter). Until 2026-11-19 the mixer
-//! took the nearest earlier sample instead, which added distortion only 32 dB below the music
-//! (`RUNTIME.md`, "Music: GOG's soundtrack").
+//! libswresample (`ffmpeg::OutputResampler`, a band-limited filter); taking the nearest earlier
+//! sample instead adds distortion only 32 dB below the music.
 //!
 //! **Deterministic runs open no device:** the voices are kept but nothing plays them (unless
 //! --save-sound records them, following the virtual clock), and

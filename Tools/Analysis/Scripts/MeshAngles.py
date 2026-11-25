@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The models' shapes (RUNTIME.md, "The models' shapes"; TODO.md, "Smooth models").
+"""The models' shapes (RUNTIME.md, "The models' shapes").
 
 Reads a game log made with --log-meshes (studies.rs `log_mesh`: every mesh part, whole, once per
 shape) and prints what smoothing the models would meet:

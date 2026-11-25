@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""The lowest faces of one mesh part (a character's feet; TODO.md, "Smooth models"; RUNTIME.md,
-"Loop subdivision").
+"""The lowest faces of one mesh part (a character's feet; RUNTIME.md, "Loop subdivision").
 
 Reads a game log made with --log-meshes (studies.rs `log_mesh`) and, for one mesh list's first
 shape, takes the faces whose corners all lie in the lowest SHARE of the part along the axis it is

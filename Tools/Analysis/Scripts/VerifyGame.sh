@@ -4,7 +4,7 @@
 #   2. no files were added that aren't on the list
 # Game/Game.sha256 itself, the placeholder PutGameFilesHere.txt and .DS_Store are ignored.
 # Usage (from the project folder):  Tools/Analysis/Scripts/VerifyGame.sh
-# The baseline is written by Installer/ExtractGame.sh right after extraction (ours: 2026-11-12).
+# The baseline is written by Installer/ExtractGame.sh right after extraction.
 set -u
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 list="$root/Game/Game.sha256"

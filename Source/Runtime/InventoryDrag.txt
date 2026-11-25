@@ -1,4 +1,4 @@
-# The inventory screen (the smear fix and the UI's tick rate, RUNTIME.md): loads
+# The inventory screen (the smear fix and the UI's tick rate, RUNTIME.md, "Inventory screen redraws"): loads
 # the battle repro save, opens the inventory with the backpack button, hovers two items, then
 # drags the pistol towards the hero with the mouse moving every frame.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.

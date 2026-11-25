@@ -49,7 +49,7 @@ enum Interface {
     /// The video stream: IMediaStream, extended by IDirectDrawMediaStream (one object, one
     /// vtable: IMediaStream's methods come first).
     VideoStream,
-    /// The audio stream: an IMediaStream that plays nothing until R4.
+    /// The audio stream: an IMediaStream; its sound plays through the mixer (`sound`).
     AudioStream,
     Sample,
 }

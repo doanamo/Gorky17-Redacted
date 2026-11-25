@@ -1,7 +1,7 @@
 //! chest_take.rs: ammo taken from a chest no longer vanishes when the hero has no stack of it.
 //!
-//! **The original's bug** (RUNTIME.md, "Darts vanish when
-//! taken from a chest"): `chest_take_items` (f_004570c0, fastcall, `this` = the chest window)
+//! **The original's bug** (RUNTIME.md, "Ammo taken from a chest"): `chest_take_items`
+//! (f_004570c0, fastcall, `this` = the chest window)
 //! walks the picked rows. For an item of kind 10 (ammo, a count in the item) it asks
 //! `find_owner_item_stack` (f_0047d880) for the active hero's own stack of the same item id, adds
 //! the count to it if there is one, and flags the chest's item deleted either way. A hero

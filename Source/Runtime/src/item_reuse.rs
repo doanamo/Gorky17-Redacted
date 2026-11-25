@@ -1,7 +1,6 @@
 //! item_reuse.rs: after an item is used on a hero (a bandage, a medikit), the next one of the same
 //! kind stays picked, so the player can use it on another hero without opening the item list
-//! again (TODO.md: "Using an item should keep that item as the active selected item"; the user
-//! asked for it).
+//! again.
 //!
 //! **The original:** out of battle, a click on an item in the item list (`item_list_update`,
 //! `f_004b0f90`, here item_list.rs; the list opens with the arrow right of the hand on the panel)
@@ -27,7 +26,7 @@
 //! **Not in battle:** there `battle_use_item_mode_update` (`f_00453ce0`, through
 //! `battle_use_healing_item` `f_0047ba50`) uses the item as the hero's action for the turn: the
 //! portrait is crossed out and the panel's buttons are disabled. Keeping that mode let a hero use
-//! four bandages in one turn (2026-11-23), so battles keep the original.
+//! four bandages in one turn, so battles keep the original.
 //! `--original-item-use` turns it off.
 
 use crate::cpu::{Cpu, rd32, read_cstr, wr32};

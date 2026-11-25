@@ -1,31 +1,30 @@
 //! vsync.rs: the game's `Flip` paced by the display's own refreshes.
 //!
 //! On Windows the game's `Flip` (with `DDFLIP_WAIT`) waited for the monitor's next refresh, so it
-//! drew one frame per refresh. Until 2026-11-17 the runtime copied that with a 60 Hz timer
-//! (clock.rs, `wait_for_refresh`), which knows nothing of the real display: a 120 Hz display
-//! showed every frame twice, and the timer drifted against the display's own refreshes, so a
-//! frame now and then came a refresh late (a small hitch).
+//! drew one frame per refresh. A 60 Hz timer (clock.rs, `wait_for_refresh`) knows nothing of the
+//! real display: a 120 Hz display shows every frame twice, and the timer drifts against the
+//! display's own refreshes, so a frame now and then comes a refresh late (a small hitch).
 //!
-//! **Now** a display link (`CADisplayLink`, from the window's view: macOS 14 and later) calls us
+//! **Instead** a display link (`CADisplayLink`, from the window's view: macOS 14 and later) calls us
 //! on the main thread at every refresh of the display the window is on, at its own rate, and
 //! follows the window to another display. Each call counts one refresh and wakes the game
 //! thread, whose `Flip` waits for the next one (`wait`).
 //!
 //! **Fallback to the timer:** when no refreshes come (no display link, a hidden or minimised
-//! window, `--background`), `wait` returns None and `Flip` uses the timer as before. That is
+//! window, `--background`), `wait` returns None and `Flip` uses the timer. That is
 //! decided at once if the last refresh is older than `QUIET`, and a wait that gets no refresh
 //! within `QUIET` gives up too, so the game never hangs on the display. Deterministic runs
 //! always use the timer's virtual clock (the tests' frames), and `--timer-flip` keeps the timer
-//! (the 60 frames a second of before).
+//! (60 frames a second).
 //!
 //! **Low Power Mode** (the Mac's battery setting, or `--low-power`): the display link asks for
 //! 60 refreshes a second (`preferredFrameRateRange`), so the game draws at most 60 frames a
 //! second and a ProMotion display may run at 60 Hz itself. Otherwise it asks for at most 120
-//! (`MAX_FPS`, since 2026-11-25: the game reaches it now). Looked at about once a second on the
+//! (`MAX_FPS`: the game reaches it). Looked at about once a second on the
 //! main thread (`look_at_power`), so turning it on or off takes effect while playing.
 //!
 //! **The menus** (the game's screen 3, the main menu and the Escape menu, and 0, the start-up
-//! before it): at most 60 frames a second too, as playing draws no more (the user, 2026-11-24);
+//! before it): at most 60 frames a second too, as playing draws no more;
 //! `Flip` says which screen it is (`set_menu`), the next refresh asks the link. Only the rate:
 //! multisampling and the filter stay as they are (`low_power_active` is not affected).
 
@@ -255,7 +254,7 @@ impl Link {
         // displayLinkWithTarget:selector: (macOS 14) and CADisplayLink's addToRunLoop:forMode:.
         // The mode must be Foundation's own NSRunLoopCommonModes object: CoreFoundation knows the
         // common modes by that object, not by its text, and a string with the same text is a
-        // mode of its own that never runs (no refreshes at all; checked 2026-11-17).
+        // mode of its own that never runs (no refreshes at all).
         unsafe {
             let can: bool = msg_send![view, respondsToSelector: sel!(displayLinkWithTarget:selector:)];
             if !can {

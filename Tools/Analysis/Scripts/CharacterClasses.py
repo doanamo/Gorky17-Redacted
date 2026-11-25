@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The object classes drawn as characters (smooth models, RUNTIME.md, "Smooth
-models: which classes"): every vtable whose draw entry (+0x50) is character_draw (f_0042a2e0),
+"""The object classes drawn as characters (smooth models, RUNTIME.md, "Which parts are
+smoothed"): every vtable whose draw entry (+0x50) is character_draw (f_0042a2e0),
 the function that stores it (its constructor or a factory), and the strings that function and the
 functions it calls push (push imm32 of an address inside a data section holding text): class
 and model names.

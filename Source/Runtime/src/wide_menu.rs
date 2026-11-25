@@ -13,7 +13,7 @@
 //! (160 at 854) are shown by a slow pan up and down (`view_y`).
 //!
 //! **The rest** keeps its 640 layout, centred (half the extra width to the right), except the
-//! logo (the user's choice: centred on top) and what follows the mouse, which may now go
+//! logo (centred on top) and what follows the mouse, which may go
 //! anywhere on the frame:
 //! - the items, their shadows, the submenus' titles and the load and save slots: four wrappers
 //!   of `draw_main_menu` draw them (`menu_draw_items` `f_00416200`, `menu_draw_shadows`

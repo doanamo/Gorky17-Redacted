@@ -1,7 +1,6 @@
 //! smooth_models.rs: the characters' 3D models drawn as curved surfaces, sharp edges rounded off
 //! (the default; `--no-smooth-models` or `--original-models` for the game's own;
-//! TODO.md, "Smooth models"; `RUNTIME.md`, "The models' shapes" and "Which parts are
-//! smoothed").
+//! `RUNTIME.md`, "The models' shapes" and "Which parts are smoothed").
 //!
 //! **What the game gives:** each mesh part is drawn by `mesh_faces_a` (`f_00446f20`) or
 //! `mesh_faces_b` (`f_00447460`): cdecl, the face list, the face count, a vertex callback. A face is
@@ -38,7 +37,7 @@
 //!    draw stays as the game made it. Colours, specular and texture coordinates are interpolated
 //!    across the original triangle.
 //!
-//! 5. **Shading** (2026-11-23): the game's vertex colours are shaded smoothly (`Shade`).
+//! 5. **Shading**: the game's vertex colours are shaded smoothly (`Shade`).
 //!
 //! Only heroes and fighters are smoothed, by their class, and animated scenery named in
 //! `SMOOTH_ACTORS`, not the rest of the scenery (`smoothed_object`; `--smooth-objects` for every
@@ -165,8 +164,8 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
 
 /// Where `character_draw_model` (f_0042a080) calls `object_draw` for the character's own model
 /// (the return address). The weapon in its hands is drawn by `character_draw_weapon` (f_004294f0,
-/// from 0x429768) and other objects' models from elsewhere: those are left alone (the user,
-/// 2026-11-21: weapons, mostly right angles, came out inflated).
+/// from 0x429768) and other objects' models from elsewhere: those are left alone (weapons,
+/// mostly right angles, come out inflated).
 const BODY_DRAW: u32 = 0x0042_a125;
 
 /// At `object_draw` (f_0044d310; the original runs after): the model whose parts follow (ecx; it
@@ -273,8 +272,8 @@ fn smoothed_object(c: &mut crate::cpu::Cpu, object: u32) -> bool {
 }
 
 /// `--log-smooth`: each object drawing meshes, once: its vtable, kind (+0x58), name (the vtable's
-/// name method, +0x18), whether it draws as a character, and its part's face count (which objects
-/// are crates, the user's report).
+/// name method, +0x18), whether it draws as a character, and its part's face count (to tell
+/// which objects are crates).
 fn log_object(c: &mut crate::cpu::Cpu) {
     thread_local! {
         static SEEN: RefCell<QuickMap<(u32, u32), ()>> = RefCell::new(QuickMap::default());
@@ -317,25 +316,25 @@ const CHARACTER_VTABLES: [u32; 17] = [
 ];
 
 /// The class of animated scenery (`.act` files, `actor_create`, f_00421cf0): left alone unless
-/// its name starts with one of `SMOOTH_ACTORS` (the user, 2026-11-21: some are creatures or
-/// rounded things, others may be flat panels). `--log-smooth` prints each actor's name once.
+/// its name starts with one of `SMOOTH_ACTORS` (some are creatures or rounded things, others
+/// may be flat panels). `--log-smooth` prints each actor's name once.
 const ACTOR_VTABLE: u32 = 0x0050_868c;
 // The game's 44 actors (Tools/Analysis/Scripts/ListActors.py, from each location's other.dat):
-// the people and creatures are smoothed (the user, 2026-11-21): the singing mutant, the thieves
+// the people and creatures are smoothed: the singing mutant, the thieves
 // (`thief_a`, `thief_b`), the hounds (`01ps_hound1`, `2`), the NATO soldiers (`nato1`..`5` in the
 // museum, `l_nato1`..`5` in the laboratory's cutscene), the Spetsnaz (`specnaz1`..`7`), the
-// corpses (`01ps_trup1`, `05ge_a_corpse1`, `05in_a_corpse1`); and the pontoon, the user's pick.
+// corpses (`01ps_trup1`, `05ge_a_corpse1`, `05in_a_corpse1`); and the pontoon.
 // Props stay as they are: pipes, logs, machines (`automat`), barriers, bathtubs, smoke.
 const SMOOTH_ACTORS: [&str; 10] = ["ponton", "singingmutant", "thief_", "01ps_hound", "nato", "l_nato", "specnaz", "01ps_trup", "05ge_a_corpse", "05in_a_corpse"];
 
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
 /// sharp-edge angle: `beczka` (Polish: barrel), the exploding barrels in battles (class 0x50e1f8,
-/// the crates' `.obs`, e.g. `05g3_barrel1`; the user's wish, 2026-11-21); 60°: their sides (about
+/// the crates' `.obs`, e.g. `05g3_barrel1`); 60°: their sides (about
 /// 50° apart) round into a cylinder, their rims (90°) stay edges, rounded along a band.
-/// Also models whose large plates swell when curved past 90° (the default `--smooth-crease` is 150°
-/// since 2026-11-23, so boxes such as boots round off): `sfinks`, the sphinx (`01b_sfinks`; the
-/// user: its head and hind paws grew and their texture stretched), with Loop's size correction
-/// at one round (`--smooth-keep`; its large convex head still grew a little at three, the user).
+/// Also models whose large plates swell when curved past 90° (the default `--smooth-crease` is
+/// 150°, so boxes such as boots round off): `sfinks`, the sphinx (`01b_sfinks`: else its head
+/// and hind paws grow and their texture stretches), with Loop's size correction at one round
+/// (`--smooth-keep`; at three its large convex head still grows a little).
 const SMOOTH_MODELS: [(&str, f32, Option<f32>); 2] = [("beczka", 60.0, None), ("sfinks", 90.0, Some(1.0))];
 
 /// A model named in `SMOOTH_MODELS`: its sharp-edge angle and size correction (the name read
@@ -366,7 +365,7 @@ fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
         return None;
     }
     // Which objects are smoothed is decided by `note_part` (`smoothed_object`: heroes, fighters
-    // and the named actors; the user, 2026-11-21: crates, barrels and other scenery are made of
+    // and the named actors: crates, barrels and other scenery are made of
     // flat panels the rounding bends; a list of what to smooth, not of what to leave). What a
     // character carries is drawn as part of it.
     let perspective = crate::cpu::rd8(0x64_2674) != 0;
@@ -395,8 +394,8 @@ fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
     Some(Part { list, faces, transform, perspective, crease: None, keep: None })
 }
 
-/// `--log-smooth`: how finely a new layout is cut (the user, 2026-11-21: some parts, the feet and
-/// limbs, were far denser than others): its pieces' steps per edge, its bands' steps across and
+/// `--log-smooth`: how finely a new layout is cut (some parts, the feet and
+/// limbs, can be far denser than others): its pieces' steps per edge, its bands' steps across and
 /// along.
 fn log_layout(layout: &Layout) {
     let n = layout.bands.len().max(1) as f64;
@@ -425,8 +424,8 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     }
     let part = PART.take()?;
     // A facing arrow's quad is never a part, though a part noted but not drawn as expected may
-    // still be waiting: its clipped-draw path took the quad as the part and curved it (the user,
-    // 2026-11-24: the arrows looked bent). Dropped here.
+    // still be waiting: its clipped-draw path would take the quad as the part and curve it.
+    // Dropped here.
     if !crate::state().smooth_models || crate::facing_arrows::drawing() {
         return None;
     }
@@ -455,7 +454,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         return None;
     }
     // One drawn triangle per visible face, in order (`one_per_face`); else the part was clipped
-    // at the screen's edge (the user, 2026-11-23: the Garcias half off the screen were left
+    // at the screen's edge (then characters half off the screen would be left
     // unsmoothed): `mesh_faces_b` (`f_00447460`) clips each face against the six view planes,
     // leaving out the faces wholly outside and drawing the ones across an edge as fans with new
     // vertices. Then each face's corners come from the game's vertex cache instead
@@ -581,7 +580,7 @@ pub struct Settings {
     /// at the edge to the other's (it cuts in, the shape loses volume); 1, through the edge itself
     /// (then the corners stay put, their fans with a few zero-area triangles).
     pub fill: f32,
-    /// Smooth shading (the user, 2026-11-23: boxes such as boots shaded face by face): the game's vertex colours averaged
+    /// Smooth shading (else boxes such as boots are shaded face by face): the game's vertex colours averaged
     /// over each corner's smooth faces, and across each rounded edge's band toward the average of
     /// both its faces at the edge (`Shade`; off with `--no-smooth-shading`).
     pub shading: bool,
@@ -1024,7 +1023,7 @@ fn ids_hash(faces: &[Face]) -> u64 {
     faces.iter().flat_map(|f| f.position).fold(0xcbf2_9ce4_8422_2325u64, |h, p| (h ^ p as u64).wrapping_mul(0x100_0000_01b3))
 }
 
-/// Rounds the sharp edges off (the user's wish, 2026-11-21: sharp edges smoothed only over the
+/// Rounds the sharp edges off (sharp edges smoothed only over the
 /// edge, corners kept but slightly softened). A manifold edge bending by more than the crease
 /// angle becomes a narrow band:
 /// - inside each of its two faces, a line parallel to it `round` of the way to the opposite corner
@@ -1457,7 +1456,7 @@ fn mix4(a: [f32; 4], b: [f32; 4], s: f32) -> [f32; 4] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * s)
 }
 
-/// Smooth shading (`Settings::shading`; the user, 2026-11-23: Trantigne's feet still looked like
+/// Smooth shading (`Settings::shading`; without it feet look like
 /// bricks). The game lights its models per vertex with the corners of a hard edge apart, so each
 /// face of a box keeps its own shade and a rounded edge showed it as a step in the middle of its
 /// band. Here every colour (diffuse and specular) comes from:

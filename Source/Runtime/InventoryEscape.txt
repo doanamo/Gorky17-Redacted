@@ -1,4 +1,4 @@
-# The original's lost held item (inventory_close.rs): the user's quick save (slot 31, 2026-11-17 12:33; use
+# The original's lost held item (inventory_close.rs): the user's quick save (slot 31; use
 # ReproSave.sh 31 700 --software --dump-items 690 with SAVE_INPUT=this file, and once more with
 # --original-inventory). Opens the inventory, switches to MacFadden, picks up his Uzi and presses
 # Escape with it on the mouse. Fixed: the Uzi is back in the bag (place 1); original: place 0.

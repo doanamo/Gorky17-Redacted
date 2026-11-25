@@ -1,5 +1,5 @@
-//! Shows the game's frames in the Mac window through Metal (decided 2026-11-14:
-//! Metal from the start, so the software picture and the later Direct3D path share this code).
+//! Shows the game's frames in the Mac window through Metal (so the software picture and the
+//! Direct3D path share this code).
 //!
 //! **How a frame gets on screen.** When the game flips (ddraw.rs, `Flip`), the game thread copies
 //! the front buffer, 640×480 pixels of RGB 565, into `FRAME` and asks the main thread to show it
@@ -31,10 +31,10 @@
 //! 640×480: it is drawn smoothly scaled into the same 4:3 rectangle.
 //!
 //! **Two command queues** on one Metal device (`metal`): the game's (direct3d.rs) and the
-//! window's (here). With one shared queue the GPU ran the window's present in between the game's
-//! work, the present waited for the display, and the game's next read-back (`shrink`) waited
-//! behind it: every frame was paced by the screen, the CPU waiting up to 6 ms (profile
-//! 2026-11-17, `RUNTIME.md`, "The window's own command queue"). Two shared events keep the
+//! window's (here). With one shared queue the GPU runs the window's present in between the game's
+//! work, the present waits for the display, and the game's next read-back (`shrink`) waits
+//! behind it: every frame is paced by the screen, the CPU waiting up to 6 ms (`RUNTIME.md`,
+//! "The window's own command queue"). Two shared events keep the
 //! queues in step without the game ever waiting for the window: `ready` (the game's queue has
 //! copied frame n into its texture; the window's queue waits for it before drawing it) and
 //! `done` (the window's queue has finished with every frame up to n, also signalled for frames
@@ -477,7 +477,7 @@ pub fn noise_level(pixels: &[u32], width: usize, height: usize) -> f32 {
 }
 
 /// `--video-nlmeans F`: the video layer's spatial denoise (`nlmeans`), its strength F × the
-/// noise level (f32 bits; 0 = off). 0.7 by default (`NLMEANS_DEFAULT`; RUNTIME.md, "Denoise, deblocking and grain").
+/// noise level (f32 bits; 0 = off). 0.7 by default (`NLMEANS_DEFAULT`).
 pub static VIDEO_NLMEANS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(NLMEANS_DEFAULT);
 const NLMEANS_DEFAULT: u32 = 0x3f33_3333; // 0.7f32.to_bits()
 
@@ -495,7 +495,7 @@ const REACH: i32 = 6;
 /// whose surroundings (the 5×5 patch around each) look alike: weight exp(-max(d² - 2σ², 0) /
 /// h²), d² the mean squared difference of the two patches per channel, σ the picture's noise
 /// level as decoded (`noise`, `noise_level`), h = `factor` × σ; the pixel itself weighs as much
-/// as its best match. Unlike a sigma filter (the first try, 2026-11-18), which averages a pixel
+/// as its best match. Unlike a sigma filter, which averages a pixel
 /// only with neighbours of a similar level and so flattens dark areas into patches ("painted"), texture
 /// is averaged with texture that matches it and survives, while the grain, which matches
 /// nothing in particular, is averaged away. The work is split by rows over the CPU's cores;
@@ -666,12 +666,12 @@ pub fn video_lookahead() -> usize {
 /// cancels out) differ from the centre's by up to `WINDOW_MOTION_FACTOR` × the noise level
 /// (within `WINDOW_MOTION_LIMITS`) and the pixel itself by up to `CHANGE_FACTOR` × the noise
 /// level; not at all from twice that. With pictures from both sides, nothing lags behind (a
-/// recursive filter, the first try, can only look back, so it must choose between smear and
-/// flicker: the user saw the city blur and the scarab trail; RUNTIME.md, "Denoise, deblocking and grain"), and
+/// recursive filter can only look back, so it must choose between smear and
+/// flicker), and
 /// the grain's blotches, which change from picture to picture, average out. A moving pixel keeps
-/// only the pictures where it didn't move. (Motion compensation, 8×8 block matching, was tried
-/// on 2026-11-19 and made the blotches worse, 0.56 against 0.44 levels: in grainy areas it
-/// matched blocks on the grain; RUNTIME.md, "Denoise, deblocking and grain".) The grain itself mostly stays from picture to
+/// only the pictures where it didn't move. (Motion compensation, 8×8 block matching, makes the
+/// blotches worse, 0.56 against 0.44 levels: in grainy areas it
+/// matches blocks on the grain.) The grain itself mostly stays from picture to
 /// picture (the compression copies unchanged blocks), so this calms its changes, the
 /// blotches, but removes little of it: that is the spatial filter's work.
 /// (The decoder computes each picture's means once and calls `denoise_window_with`.)
@@ -754,7 +754,7 @@ pub fn denoise_window_with(pictures: &[&[u32]], means: &[&[[f32; 3]]], center: u
 }
 
 /// `--video-deblock N`: the video layer's deblocking (`deblock`), smoothing steps of up to N
-/// levels at the compression's 8×8 block edges; 0 = off. 8 by default (RUNTIME.md, "Denoise, deblocking and grain").
+/// levels at the compression's 8×8 block edges; 0 = off. 8 by default.
 pub static VIDEO_DEBLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(8);
 
 /// How far a side of a block edge may vary (levels, per channel, over its 4 pixels) and still
@@ -763,7 +763,7 @@ const DEBLOCK_FLAT: i32 = 6;
 
 /// Deblocking: the cinematics are MS-MPEG-4 (8×8 DCT blocks, no deblocking filter of their
 /// own), and at their low bitrate a block's edge is often a small step in a flat area (1.3 to
-/// 1.5 times the steps inside the blocks, VideoBlocks.py; RUNTIME.md, "Denoise, deblocking and grain"), which non-local means
+/// 1.5 times the steps inside the blocks, VideoBlocks.py), which non-local means
 /// keeps as structure and MetalFX sharpens into a grid. Across each block edge (columns 7|8,
 /// rows 7|8 and so on) the 4 pixels on each side are taken; where both sides are flat (each
 /// varies by at most `DEBLOCK_FLAT` per channel) and the step between them is at most `limit`
@@ -827,7 +827,7 @@ const WINDOW_MOTION_FACTOR: f32 = 1.0;
 const WINDOW_MOTION_LIMITS: (f32, f32) = (1.5, 4.0);
 
 /// `--video-grain N`: film grain over the upscaled video, N levels at most, in the dark
-/// (`fragment_video`); 0 = none. 6 by default (the user's choice, 2026-11-19).
+/// (`fragment_video`); 0 = none. 6 by default.
 pub static VIDEO_GRAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(6);
 
 /// `--video-prescale N`: FFmpeg's bicubic scaler makes the video layer's picture N times larger

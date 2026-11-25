@@ -1,12 +1,12 @@
 #!/bin/bash
-# Compares settings of the smooth models side by side (RUNTIME.md, "Smooth models:
-# keeping the volume"): for each NAME=OPTIONS, a frame of two scenes at --metal-scale 6, cropped
+# Compares settings of the smooth models side by side (RUNTIME.md, "Smooth models"): for each
+# NAME=OPTIONS, a frame of two scenes at --metal-scale 6, cropped
 # and joined left to right in the order given:
 #   soldier: a NATO soldier in the laboratory's cutscene (frame 2000; the user's quick save,
 #            LabWalkUp.txt; SOLDIER_SAVES, default Build/Logs/Nato/Saves: a folder with
 #            SaveGame/31.*; skipped when missing),
 #   hero:    Sullivan in the battle repro (frame 1499; ReproBattle.sh),
-#   feet:    Trantigne in the same frame, his feet and helmet (the user, 2026-11-23: feet like bricks).
+#   feet:    Trantigne in the same frame, his feet and helmet.
 # Usage: Source/Runtime/CompareSmooth.sh NAME=OPTIONS ...   e.g. off=--no-smooth-models "fill0=--smooth-fill 0"
 # Output: Build/Logs/CompareSmooth/soldier.png, hero.png and feet.png (and each crop as NAME_scene.bmp).
 set -euo pipefail

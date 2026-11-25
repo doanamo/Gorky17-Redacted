@@ -12,7 +12,7 @@
 #          summary Trab-summary.txt (SummarizeSample.py). Pass --profile-shadows for the shadow
 #          stages (it waits for the GPU at each, so the sample then shows waits that a normal
 #          run doesn't have).
-# Settings sweep for Docs/PERFORMANCE.md: run `bridge` with no options, --no-smooth-models,
+# Settings sweep for Docs/PERFORMANCE.md, "Cost of the options": run `bridge` with no options, --no-smooth-models,
 # --no-shadow-maps, both, --msaa 1 and --filter sharp. All at 3.5x (--metal-scale 3.5), or at the
 # scale in the environment variable TRAB_SCALE (e.g. TRAB_SCALE=4.5 for a 4K-high picture).
 set -euo pipefail

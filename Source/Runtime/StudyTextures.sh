@@ -2,7 +2,7 @@
 # The Direct3D path's textures in the first battle (deterministic battle repro, ReproBattle.sh),
 # each upscaled 4 times: nearest, bilinear, MetalFX 2x, MetalFX 4x side by side, the alpha
 # below for textures with alpha (--dump-textures, texture_study.rs). A study for running the
-# models' textures through MetalFX (TODO.md).
+# models' textures through MetalFX.
 # Twins at 3.5 times 640×480 (the texture-cover lines scale with it).
 # Usage: Source/Runtime/StudyTextures.sh [frames, default 1200]
 # Output: Build/Logs/TextureStudy/tex_NNN_sheet.png (and _orig.png), Log.txt, Summary.txt

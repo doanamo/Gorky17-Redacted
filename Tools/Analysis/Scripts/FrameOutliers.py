@@ -5,7 +5,7 @@ Usage: Tools/Analysis/Scripts/FrameOutliers.py FOLDER FIRST LAST X Y WIDTH HEIGH
 
 FOLDER holds frame_NNNNNN_full.bmp files saved by the runtime (--save-screens with
 --screens-every 1, Direct3D path); X Y WIDTH HEIGHT is the region to compare, in that picture's
-pixels (a character, the user's report 2026-11-25: Garcia drawn differently for one frame). For
+pixels (e.g. a character drawn differently for one frame). For
 each frame n between FIRST and LAST, d(a, b) is the mean difference of the region's colours
 (every second pixel and row). A frame is an outlier when it is further from both neighbours
 than they are from each other: d(n-1, n+1) < min(d(n-1, n), d(n, n+1)) and that minimum is

@@ -5,7 +5,7 @@
 //! triangle lists and fans and some lines, 16-bit textures, and D3D5-style render states. So the
 //! GPU only rasterizes; scaling the picture means scaling x and y, which are floats.
 //!
-//! **Layers** (PROJECT.md, decisions). The game also draws with its own code into the same
+//! **Layers** (PROJECT.md, "Decisions in force"). The game also draws with its own code into the same
 //! back buffer and Z-buffer (about 5 `Lock`s a frame), and reads them back (the Z-buffer, in
 //! `measure_zbuffer_depths`). So each 640×480 surface the GPU draws into has a high-resolution
 //! twin here, as large as the picture's rectangle in the window (the Z-buffer one in 32-bit
@@ -94,8 +94,8 @@ pub(crate) type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
 
 /// Metal objects made again and again for a frame (the paints' 640×480 values, MetalFX's input
 /// and output): each is kept with the command buffer that last used it and given out again
-/// once the GPU has finished that command buffer, instead of being made new (profile
-/// 2026-11-17: making them was about a tenth of a frame).
+/// once the GPU has finished that command buffer, instead of being made new (making them costs
+/// about a tenth of a frame).
 pub(crate) struct Reuse<T> {
     items: Vec<(T, CommandBuffer)>,
 }
@@ -529,7 +529,7 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
     float camera_depth = character ? d / 0.998 : (scenery_z - s.offset) / s.slope;
     if (s.debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
     // On the characters only a share of the strength (`--shadow-body`): lit from behind, nearly
-    // all of a body the camera sees is turned from the light (the user: too dark, 2026-11-19).
+    // all of a body the camera sees is turned from the light (full strength is too dark).
     float strength = character ? s.strength * s.body : s.strength;
     // A character's own lighting from the shadows' light (shadow_map.rs, vertex_facing): n · L of
     // its smooth normals, from the facing buffer where its surface there is this pixel's (within
@@ -586,8 +586,8 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
     float2 per = map_uv(light_clip(s, p + toward * texel_world)) - map_uv(c0);
     float moved = length(per) * s.map_size;
     // Only on characters: the map holds only the casters, never the scenery, so the ground can't
-    // shade itself, and lifting it toward the light opened a gap between the feet and their
-    // shadow (the user, 2026-11-20; with the bias below).
+    // shade itself, and lifting it toward the light opens a gap between the feet and their
+    // shadow (with the bias below).
     if (character) p += toward * 1.5 * texel_world / max(moved, 1.0);
     float4 c = light_clip(s, p);
     if (c.w <= 0.0) return float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
@@ -636,8 +636,8 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
     // at this point. Whose shadow: the casters the map holds at points around this one on
     // screen (5 x 5 over the widest blur; each through the light on its own, as in the walk the
     // light sees the ground nearly edge-on), the one with the nearest feet; none found, the
-    // nearest feet of all. (Before, always the nearest feet: where one caster's shadow reached
-    // nearer another's feet its blur dropped at once, a line across it, the user, 2026-11-20.)
+    // nearest feet of all. (Always the nearest feet: where one caster's shadow reaches nearer
+    // another's feet its blur drops at once, a line across it.)
     float best = 1e30, length_ = 1.0;
     bool owned = false;
     if (!character && s.feet > 0) {
@@ -665,10 +665,10 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
     // Only on the scenery: a character's pixel is far from its feet on screen because it stands
     // higher, not because a long shadow reaches it, and what shades it (an arm, its own side)
     // is right beside it. Characters get the sharp test (one texel).
-    // Growing with the distance to the power 1.5 (the user, 2026-11-20: the cube left the lower
-    // half sharp, then the blur started; linear blurred too much too soon; the square was ok
-    // but should be more linear; a pixel of blur at the feet was worse than sharp feet; a blur
-    // from the blockers' distance (physical) too weak at the tip): `factor` x L at the tip,
+    // Growing with the distance to the power 1.5 (the cube leaves the lower half sharp, then
+    // the blur starts; linear blurs too much too soon; the square is close but should be more
+    // linear; a pixel of blur at the feet is worse than sharp feet; a blur from the blockers'
+    // distance (physical) is too weak at the tip): `factor` x L at the tip,
     // 0.35 of it halfway, 0 at the feet.
     float t = dist / max(length_, 1.0);
     float r = s.feet > 0 && !character ? min(s.factor * length_ * t * sqrt(t), s.max_radius) : 0.0;
@@ -708,7 +708,7 @@ fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[
     // that isn't whole a column or row on some boundaries counted here for one game pixel but
     // was painted from the one before: a character's depth left there was marked "mixed" on a
     // pixel whose painting never reached it, and stayed until the whole twin was painted again
-    // (a camera move): lit specks in the shadows (the user, 2026-11-20, at 4.72 x).
+    // (a camera move): lit specks in the shadows (seen at 4.72 x).
     uint2 from = uint2(max(ceil(game * per - 0.5), 0.0));
     uint2 to = max(uint2(ceil((game + 1.0) * per - 0.5)), from + 1);
     to = min(to, uint2(f.size));
@@ -1501,8 +1501,8 @@ impl Renderer {
     /// only for the location's background (screen 1, battles too, before the 3D picture is
     /// shrunk for the interface over it) and the main menu (screen 3, which is also the in-game
     /// menu); the interface (over the 3D scene, and every other screen: inventory, map,
-    /// dialogues, load and save) is pixel art, which the sharp filter shows truer (the user's
-    /// choice, 2026-11-17; it also saves MetalFX's second upscale of a battle frame).
+    /// dialogues, load and save) is pixel art, which the sharp filter shows truer (it also saves
+    /// MetalFX's second upscale of a battle frame).
     fn paint_filter(&self, index: usize) -> Filter {
         if self.filter != Filter::MetalFx {
             return self.filter;
@@ -2695,7 +2695,7 @@ impl Renderer {
 
     /// Low Power Mode (vsync.rs) turned on or off: the renderer is made again, without
     /// multisampling and with the sharp filter while it is on (about half the GPU's work at
-    /// 60 Hz, `RUNTIME.md`, "Painting only what changed"), as asked otherwise.
+    /// 60 Hz), as asked otherwise.
     /// Multisampling is part of the pipelines, so everything is made again; the twins are shrunk
     /// into guest memory first and made again from it, as for a new window size. The frame
     /// count and the window's copies carry over (the window's events count on them).
@@ -2890,7 +2890,7 @@ fn study(frame: u64, surface: u32, fill: &[u16], after: &[u16]) {
 /// so the pixels that pass all three are one run: its ends are worked out from the edges, then
 /// moved to where the per-pixel test agrees (the division rounds differently), so the run is
 /// exactly the pixels that pass it, without testing every pixel of the rectangle (that took about
-/// 9% of the game thread in a location: profile, 2026-11-20).
+/// 9% of the game thread in a location).
 fn covered_run(edges: &[(f32, f32, f32); 3], margin: f32, y: f32, x1: usize, x2: usize) -> Option<(usize, usize)> {
     if x1 >= x2 {
         return None;
@@ -3038,7 +3038,7 @@ fn texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: us
         if storage == MTLStorageMode::Shared {
             // Written or read by the CPU (uploads, MetalFX's input, the shrinks): without the GPU's
             // lossless compression, which the driver otherwise does on the CPU at every write and
-            // read (profile 2026-11-17: about a tenth of a frame).
+            // read (about a tenth of a frame).
             d.setAllowGPUOptimizedContents(false);
         }
         device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {w}x{h} texture"))

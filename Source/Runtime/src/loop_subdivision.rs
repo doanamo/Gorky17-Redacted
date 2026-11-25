@@ -1,8 +1,8 @@
 //! loop_subdivision.rs: the characters' models smoothed by Loop subdivision with sharp edges
-//! (the default since 2026-11-23; `--smooth-method pn` for the PN triangles; a child of smooth_models.rs, which picks the parts and hands over each
+//! (the default; `--smooth-method pn` for the PN triangles; a child of smooth_models.rs, which picks the parts and hands over each
 //! part's draw; `RUNTIME.md`, "Loop subdivision").
 //!
-//! **Why** (the user, 2026-11-23): PN triangles pass through the model's corners and push the
+//! **Why**: PN triangles pass through the model's corners and push the
 //! surface out along their normals, so large plates meeting at 90–150° (the sphinx's head and hind
 //! paws) swell, while lower sharp angles leave boxes (boots) as bricks. Loop subdivision (Loop,
 //! 1987) replaces every point by a weighted average of its neighbours: the surface stays inside
@@ -213,7 +213,7 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
         // numbers) falls short of it; the control points are moved out by that, again and again
         // (`keep` rounds; a fraction for the last), so the surface comes to pass through the
         // original points: no gaps open between overlapping shells (an arm and the body, a
-        // helmet and the head; the user, 2026-11-23).
+        // helmet and the head).
         let original = place.clone();
         let mut left = keep;
         while left > 0.0 {
@@ -268,8 +268,8 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
         }
     }
     // The faces the game culled next to a drawn one (sharing a position): the curved surface
-    // can turn them toward the camera along the outline, where they would leave holes (the user,
-    // 2026-11-23: holes at Trantigne's helmet and chest, Sullivan's armpits). Their texture
+    // can turn them toward the camera along the outline, where they would leave holes (at
+    // Trantigne's helmet and chest, Sullivan's armpits). Their texture
     // coordinates come from the model, their colours from the shading's averages (the game lights
     // only the faces it draws). Faces turned fully away are left out.
     let shade = shade.unwrap_or_else(|| Shade::new(&layout.shade, drawn, &visible, vertices));

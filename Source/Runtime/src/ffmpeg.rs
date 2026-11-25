@@ -1,5 +1,4 @@
-//! FFmpeg: decodes the game's videos (R5) and its MP3 sounds (R4, for miles.rs); decided
-//! 2026-11-14. The runtime calls
+//! FFmpeg: decodes the game's videos (R5) and its MP3 sounds (R4, for miles.rs). The runtime calls
 //! FFmpeg's libraries (BuildGame.sh: a minimal LGPL-only build, linked dynamically) from this
 //! Rust code, through the declarations in ffmpeg_bindings.rs, which Tools/Bindings generates
 //! with bindgen from that build's headers and which are committed.
@@ -469,7 +468,7 @@ const READY: usize = 4;
 
 /// A video file as the game plays it: a `Decoder` on its own thread decodes, converts and
 /// denoises the pictures ahead (up to `READY` finished), so the game's thread only copies them
-/// (the denoise costs about 14 ms a picture, RUNTIME.md, "Denoise, deblocking and grain"). `show` waits for the next picture if
+/// (the denoise costs about 14 ms a picture). `show` waits for the next picture if
 /// the worker hasn't finished it, and never skips one: the pictures and their order are the
 /// same as without the worker, so deterministic runs stay deterministic.
 pub struct Video {

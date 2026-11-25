@@ -1,6 +1,6 @@
-//! shadow_resolution.rs: the shadows (Direct3D path) at a higher resolution than the game's (the user
-//! found them blurry; 512 × 512 by default: the user chose 1024 first, then 512 once the soft
-//! edge (shadow_penumbra.rs) blurred most of the edges anyway, for a quarter of its cost).
+//! shadow_resolution.rs: the shadows (Direct3D path) at a higher resolution than the game's
+//! (512 × 512 by default: the soft edge, shadow_penumbra.rs, blurs most of the edges anyway, so
+//! 1024 would buy little for four times the cost).
 //!
 //! **The original:** `main_loop` (`f_00405ca0`) calls `shadow_texture_create`
 //! (`f_0040cc30`) with 0x100. It makes a 256 × 256 texture and a 512 × 512 byte buffer (side
@@ -26,10 +26,10 @@ use crate::cpu::{Cpu, rd32, wr32};
 
 /// The game's texture side.
 const ORIGINAL: u32 = 0x100;
-/// Ours, unless asked otherwise: twice as many texels each way. 1024 was the default until the
-/// soft edge: with it, 1024 costs about 1.5 ms a frame and 512 about 0.2 ms, and the blur hides
-/// the difference except right at the feet; `RUNTIME.md`, "The game's shadows sharper and
-/// soft-edged (`--no-shadow-maps`)".
+/// Ours, unless asked otherwise: twice as many texels each way. Not 1024: with the soft edge,
+/// 1024 costs about 1.5 ms a frame and 512 about 0.2 ms, and the blur hides the difference
+/// except right at the feet; `RUNTIME.md`, "The game's shadows sharper and soft-edged
+/// (`--no-shadow-maps`)".
 const DEFAULT: u32 = 0x200;
 
 /// The side from the options (main.rs): 256 with --original-shadows, else --shadow-texture's

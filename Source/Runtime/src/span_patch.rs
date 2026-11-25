@@ -1,7 +1,7 @@
 //! span_patch.rs: the Software Renderer's translucent lit spans get their own patcher.
 //!
-//! **The original's bug** (TODO.md, original-game bug 2; RUNTIME.md, "Wrong span routine
-//! patched"): `draw_triangle_spans` (f_0043ca40) patches a copied span routine with per-triangle
+//! **The original's bug** (RUNTIME.md, "Software Renderer: the wrong span patch"):
+//! `draw_triangle_spans` (f_0043ca40) patches a copied span routine with per-triangle
 //! values (copied_code.c) and then draws with it. Its single-level texture branch has a slip at
 //! 0x43d506: for a lit, textured, stippled (translucent) triangle without depth test or depth
 //! write it applies `patch_span_lit_ztest_stipple` (f_0043d880, 0x43bd00's patcher) to the copy

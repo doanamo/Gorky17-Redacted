@@ -1,6 +1,6 @@
 //! hud_restore.rs: the interface panel (the HUD) hidden with Space comes back by itself when a
-//! battle starts or ends, a cutscene starts or ends, or a new location has loaded (the user
-//! asked for it: pressed by accident, the hidden panel looked lost).
+//! battle starts or ends, a cutscene starts or ends, or a new location has loaded (pressed by
+//! accident, the hidden panel looks lost).
 //!
 //! **The original:** `game_keys_update` (`f_0045a870`) flips the "panel shown" byte 0x5247d0
 //! on Space. Only `load_interface_sprites` (`f_0045a190`, at start) and `f_004b23d0` (a panel

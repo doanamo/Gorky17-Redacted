@@ -1,5 +1,5 @@
-//! shadow_map.rs: shadow maps for the Direct3D path (in progress; TODO.md, "Shadow maps";
-//! `RUNTIME.md`, "Shadow maps"). So far: the scenery's depth line.
+//! shadow_map.rs: shadow maps for the Direct3D path (`RUNTIME.md`, "Shadow maps"). So far: the
+//! scenery's depth line.
 //!
 //! **Why a line is needed:** a character pixel's camera position follows exactly from its screen
 //! position and depth (camera z = −screen z). The scenery's depth is the location's depth
@@ -214,8 +214,8 @@ pub fn scenery_line() -> Line {
 // GPU draws them into a `MAP_SIZE`² depth texture (`Gpu`). `--dump-shadow-map DIR` saves every
 // 100th map as a picture (nearer the light darker, nothing white).
 
-/// The shadow map's side in texels. 1024 (2048 before, 2026-11-25: the map and its closing cost
-/// 1.1 → 0.7 ms of GPU in the Trabant battle; the user saw no real loss).
+/// The shadow map's side in texels. 1024: 2048 costs more GPU time in the Trabant battle with no
+/// visible gain.
 pub const MAP_SIZE: usize = 1024;
 
 /// The light this frame, from the casters (shadow_penumbra.rs): the battle's is a point (the
@@ -383,7 +383,7 @@ impl Drop for Timer {
 /// caster's depth with the perspective camera. The map is fitted that much wider, or the shadow
 /// pass (which takes every pixel outside the map as lit) cut the soft edge with a straight line
 /// where the map's edge crossed it: at a shadow's tip, beside the outermost caster, moving with
-/// the casters as the map was fitted around them anew each frame (the user, 2026-11-20).
+/// the casters as the map was fitted around them anew each frame.
 fn soft_edge_spare(points: &[[f32; 3]]) -> f32 {
     let across = 2.0 * crate::shadow_penumbra::MAX_RADIUS / 640.0;
     if crate::cpu::rd8(0x5a_5b80) == 0 {
@@ -696,13 +696,12 @@ fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9],
 /// How dark a fully shadowed pixel gets (the twin times 1 − this), and how far nearer the light
 /// than a receiver the map must be to shade it (camera units: against each surface shading
 /// itself). First guesses, to be tuned against the game's own shadows.
-/// One for the walk and battles: the user found the walk's 0.35 too faint, then its 0.55 too dark
-/// and the battle's 0.35 a bit light, and chose the middle (2026-11-19).
+/// One for the walk and battles: 0.35 is too faint for the walk, 0.55 too dark, and 0.45 suits
+/// both.
 const STRENGTH: f32 = 0.45;
 const BIAS: f32 = 0.003;
 /// The shadow maps' soft edge at a shadow's tip, times `--shadow-penumbra` (0.075): 0.15 of the
-/// shadow's length (0.2 until the user found it a bit strong, 2026-11-20; the game's shadows'
-/// soft edge keeps 0.075 and its square growth).
+/// shadow's length (the game's shadows' soft edge keeps 0.075 and its square growth).
 const TIP_SPREAD: f32 = 2.0;
 
 /// The shader's `ShadowParams` (direct3d.rs), 144 bytes.
@@ -732,7 +731,7 @@ struct ShadowParams {
 /// draw the game projects every caster's triangles from the light onto the ground into its
 /// shadow buffer, which only `shadow_texture_upload` reads. With shadow maps that upload is
 /// replaced (`shadow_pass_instead`), so the fill is skipped: about 7% of the game thread in a
-/// location (profile, 2026-11-20). Its two settings are still made as the original makes them,
+/// location. Its two settings are still made as the original makes them,
 /// `view_setup_c` (`f_0040d610`) first and `f_00438d50(1.0)` last. `--game-shadow-fill` keeps
 /// the fill.
 pub fn skip_game_fill(c: &mut crate::cpu::Cpu) -> bool {
@@ -849,8 +848,8 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
 /// This frame's light: the battle's point, or the mean of the walk's offsets (a direction).
 /// The casters' faces turned away from the light (wound outward by `mesh_faces`): the map holds
 /// the far side of each body ("second-depth" shadow mapping), so a body's own side turned from
-/// the light is not shaded by its other side (the game's lighting lights those, the user's hole
-/// in a head's shadow on a shoulder, 2026-11-19), while what lies between it and the light (a
+/// the light is not shaded by its other side (the game's lighting lights those; else a head's
+/// shadow leaves a hole on a shoulder), while what lies between it and the light (a
 /// head above a shoulder, another character) still shades it. `--shadow-all-faces`: every face.
 /// Each point with its caster's number in `w` (its place in this frame's feet, from 1; 0 for a
 /// caster without feet): the map keeps whose shadow each texel is (`Gpu::owner`).
@@ -976,8 +975,8 @@ kernel void min_next(texture2d<float, access::read> from [[texture(0)]], texture
 // 40245 x3, 40025 x4, ...: steps of 220 of 65535, each 3-4 game pixels tall), so the ground
 // rebuilt from them is a staircase and a shadow's edge jumps from step to step. Each depth becomes
 // the mean of those within REACH pixels across (`s.z` 1), then down (0), that lie within two steps
-// of it (so walls and kerbs keep their edges). 1.0 (nothing) stays. (On the CPU it cost 2.9 ms a
-// frame on one core, 0.9 on all: `--profile-shadows`, 2026-11-20.)
+// of it (so walls and kerbs keep their edges). 1.0 (nothing) stays. (On the CPU it costs 2.9 ms a
+// frame on one core, 0.9 on all: `--profile-shadows`.)
 kernel void smooth_depths(const device float *from [[buffer(0)]], device float *to [[buffer(1)]],
                           constant uint3 &s [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
     const int REACH = 4;
@@ -1281,8 +1280,8 @@ impl Gpu {
 
     /// The map closed into `closed`: a character's pieces (torso, limbs) part slightly at the
     /// joints as it moves, and the light through such a crack (a texel or two in the map, a long
-    /// line on the walk's nearly edge-on ground) showed as lit pixels running over the shadow
-    /// (the user, 2026-11-20). The nearest depth over 5 x 5 texels, then the farthest over 5 x 5
+    /// line on the walk's nearly edge-on ground) shows as lit pixels running over the shadow.
+    /// The nearest depth over 5 x 5 texels, then the farthest over 5 x 5
     /// of that: cracks up to 4 texels wide filled, the outlines where they were (the game's own
     /// shadows hid the cracks in their 256-texel buffer). Each square as a pass along the rows
     /// and one down the columns, through `between`.

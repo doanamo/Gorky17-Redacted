@@ -1,5 +1,5 @@
 # The user's quick save (slot 31; ReproSave.sh with SAVE_INPUT): "continue" loads it, then the
-# party walks down-left into a battle (the user's report on the shadow maps, 2026-11-19): the
+# party walks down-left into a battle (a shadow maps repro): the
 # battle location is up with Cole's "Just spread out and stay alert" by frame 1600.
 100 move 320 207    # onto "continue"
 200 click left      # loads the newest save (the quick save)

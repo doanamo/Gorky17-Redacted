@@ -19,7 +19,7 @@
 //! inside the scenery on any map at least that wide.
 //!
 //! **Maps narrower than the screen** (10 of the 44 battles are 640 wide, step 1's notes) are
-//! **zoomed to fit** (the user's choice): the game's own zoom (the critical hits' zoom, zoom.rs:
+//! **zoomed to fit**: the game's own zoom (the critical hits' zoom, zoom.rs:
 //! the scenery and the characters, not the interface) gets a base factor, `fit_scale(width, map)`
 //! (854 / 640 = 1.334), so the visible part is exactly the map's width and 480 / 1.334 = 360 of
 //! its rows, which the camera follows up and down within the map. The base lives inside the
@@ -597,8 +597,8 @@ pub fn battle_summary_place(c: &mut Cpu) -> bool {
 /// screen, and pin the message to the screen (+0x304 = 1); no other code sets +0x304. The draw
 /// (`message_draw`, thiscall, plain `ret`; reached only through the messages' vtable) reads x on
 /// every frame, so a pinned message is moved there, by the frame's width of that moment: a text
-/// that started in a wide frame stays centred when full screen is left (until 2026-11-23 the
-/// constructor's x argument was moved once, which kept the old width's place).
+/// that started in a wide frame stays centred when full screen is left (moving the
+/// constructor's x argument once would keep the old width's place).
 pub const MESSAGE_DRAW: u32 = 0x004c_8d50;
 const MESSAGE_X: u32 = 0x2fc;
 const MESSAGE_PINNED: u32 = 0x304;
@@ -646,7 +646,7 @@ pub fn message_draw(c: &mut Cpu) -> bool {
 /// (`f_00459b40`: the panel, portrait, name and lines) and `dialogue_box_draw` (`f_00459e60`: the
 /// box's rectangle). Both run with x moved by half the frame's extra width, worked out every frame,
 /// so the box stays centred when the width changes mid-dialogue (full screen entered or left).
-/// Until 2026-11-20 the x was a width patch at load, which kept the old width's place.
+/// (A width patch at load would keep the old width's place.)
 pub const DIALOGUE_DRAW: u32 = 0x0045_9b40;
 pub const DIALOGUE_BOX_DRAW: u32 = 0x0045_9e60;
 /// The box's x in the dialogue mode.
@@ -695,14 +695,14 @@ pub fn frame_extra() -> u32 {
 /// strips of closed buttons beside it (`panel_sides`), as before the panel was scaled.
 pub static CENTRED_HUD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the location's panel is scaled to the frame's width (the user's choice; the default
+/// Whether the location's panel is scaled to the frame's width (the default
 /// in a wide frame): it then fills the width and is as much taller, from the bottom up.
 fn scaled_hud() -> bool {
     frame_extra() > 0 && !CENTRED_HUD.load(Ordering::Relaxed)
 }
 
-/// The interface's place in a wide frame: centred, as if the frame were still 4:3 (the user's
-/// choice): half the extra width from the left.
+/// The interface's place in a wide frame: centred, as if the frame were still 4:3: half the
+/// extra width from the left.
 pub fn interface_offset() -> u32 {
     frame_extra() / 2
 }
@@ -1012,7 +1012,7 @@ fn cover(a: f32, len: f32, n: usize) -> ([usize; 2], [f32; 2]) {
     ([at(first), at(first + 1.0)], [in_first, 1.0 - in_first])
 }
 
-/// The closed button beside the scaled panel on each side (the user's idea, so the panel is
+/// The closed button beside the scaled panel on each side (so the panel is
 /// less tall): a cell of the small-button box (36 pixels) and its 3-pixel border, as
 /// `panel_sides` draws them. Only if the scratch picture is wide enough (`width()`).
 const SIDE: u32 = CELL as u32 + 3;
@@ -1052,7 +1052,7 @@ fn scratch(c: &mut Cpu, bytes: u32) -> u32 {
     aligned
 }
 
-/// The panel scaled to the frame's width (the user's choice): the original draws it as on a
+/// The panel scaled to the frame's width: the original draws it as on a
 /// 640 × 480 screen, but into a scratch picture (the camera's target +0x50, the locked
 /// picture 0x53d668 and the text canvas 0x54b1e4 moved there, as wide as 640); then the
 /// scratch's drawn pixels are scaled by width / 640 onto the frame, the picture's bottom edge
@@ -1437,7 +1437,7 @@ static WITHOUT_MMX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// picture, the scaled panel already in it and darkened with it. The battle's end draws the
 /// location once for that copy (`change_location`, before `screen_copy_for_fade`), which leaves
 /// that drawing's panel layer waiting for the next Flip: the first fade frame showed the panel at
-/// full brightness over the darkened picture, a flash (the user's report, 2026-11-23).
+/// full brightness over the darkened picture, a flash.
 pub fn without_mmx(c: &mut Cpu, function: u32) -> bool {
     if function == FADE_DRAW && !WITHOUT_MMX.load(Ordering::Relaxed) {
         crate::display::clear_layer();
@@ -1557,7 +1557,7 @@ const BUTTON_TOP: i32 = 21;
 const CELL: i32 = 36;
 const BUTTON_CLOSED: u32 = 9;
 
-/// The strips beside the centred panel (the user's idea): rows of the panel's small buttons with
+/// The strips beside the centred panel: rows of the panel's small buttons with
 /// their shutters closed, as the panel shows a button that can't be used, so the panel spans the
 /// frame. Without them the strips showed the rows below the map's bottom, which the camera
 /// scrolls into so the map's last rows clear the panel and which nothing draws (in 4:3 the

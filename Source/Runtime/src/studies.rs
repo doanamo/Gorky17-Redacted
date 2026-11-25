@@ -527,7 +527,7 @@ fn invert3(m: [f32; 9]) -> [f32; 9] {
     r.map(|x| (x / det) as f32)
 }
 
-/// `--log-meshes` (TODO.md, "Smooth models"; `RUNTIME.md`, "The models' shapes"):
+/// `--log-meshes` (`RUNTIME.md`, "The models' shapes"):
 /// each mesh part the game draws (`mesh_faces_a`, `f_00446f20`, or `mesh_faces_b`, `f_00447460`:
 /// cdecl, the face list, the face count, a vertex callback) is printed whole at its 1st, 300th and
 /// 600th drawing (a shape again only if its model-space positions changed: the poses are written

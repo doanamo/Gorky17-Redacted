@@ -1,5 +1,5 @@
 //! quick_save.rs: a "quick" save slot (slot 31) with keys: F5 / Cmd+S saves, F9 / Cmd+L loads
-//! (a deliberate addition to the original, Phase 4; the user asked for it).
+//! (a deliberate addition to the original).
 //!
 //! **No new save logic:** the slot is a 31st widget in the game's own load and save menus (the
 //! original builds 30 in a loop in `build_main_menu`, `f_004134e0`: a 0x7c-byte object, vtable

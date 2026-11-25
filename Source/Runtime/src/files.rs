@@ -1,4 +1,4 @@
-//! The game's files: its Windows paths mapped to the Mac's files (2026-11-14).
+//! The game's files: its Windows paths mapped to the Mac's files.
 //!
 //! Two folders, looked at in this order:
 //!   1. `Saves/` (project root): everything the game writes (saves, settings, profiles), so

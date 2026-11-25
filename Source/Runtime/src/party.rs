@@ -17,8 +17,8 @@
 //! (`find_object_by_name` `f_00431b40`) and sets its deleted mark (+0x60). The location's tick
 //! (`debug_keys_update` `f_004201d0`, 0x420365) then hands every marked object to
 //! `world_object_remove` (`f_00431ce0`: unlinked from the list, destructor), and for a hero sets
-//! 0x592864 so the party is rebuilt. Her items stay, owned by her name, out of reach (seen
-//! 2026-11-19, `ReproMacFadden.sh`: 23 items).
+//! 0x592864 so the party is rebuilt. Her items stay, owned by her name, out of reach
+//! (`ReproMacFadden.sh`: 23 items).
 //!
 //! **Here** `world_object_remove` is hooked at its start (the object is still whole): a hero
 //! who is in the party (flag 0) hands her items to the leader as below before she goes.
@@ -27,8 +27,8 @@
 //! hero's flag from the previous call; a hero whose flag has just gone from 0 to 1 passes every
 //! item it owns to the leader (the hero in the party with the lowest id). Exception: **Medusa
 //! gives nothing**: she cannot take items, only has her own attacks ("Medusa Long
-//! Attack" 0x3fc, "Medusa Short Attack" 0x3fd), which leave with her (the user, 2026-11-19; they
-//! went to Sullivan's bag when she turned hostile). Heroes who have not joined yet (flag 1 from
+//! Attack" 0x3fc, "Medusa Short Attack" 0x3fd), which leave with her (handed over, they would
+//! land in Sullivan's bag when she turns hostile). Heroes who have not joined yet (flag 1 from
 //! the start) never go from 0 to 1, so their items stay put.
 //!
 //! **Each item is handed over the way the game's own give does** (`item_count_transfer`

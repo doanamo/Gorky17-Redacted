@@ -29,7 +29,7 @@
 //! scrolls a whole column at a time (step = rows, range = the entries that do not fit, rounded up
 //! to whole columns). With four entries or fewer the panel is the original's, pixel for pixel.
 //!
-//! **Charges** (the user asked for them, 2026-11-17): a weapon with charges (Shocker, Flame
+//! **Charges**: a weapon with charges (Shocker, Flame
 //! Thrower, ...) shows them in its cell the way the battle panel shows them for the weapon in hand
 //! (`draw_charges`), which the original list never did.
 

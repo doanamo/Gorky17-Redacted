@@ -1,8 +1,8 @@
 """Measures what the runtime's sound path does to the music's quality (Source/Runtime/src/audio.rs,
 ffmpeg.rs). Usage:
   python3 -I Tools/Analysis/Scripts/MeasurePlayback.py <GameMusicDir> <SoundtrackDir> <WorkDir>
-1. Resampling: audio.rs played 44.1 kHz sounds on a 48 kHz device by taking the nearest sample
-   (until 2026-11-19; now libswresample, measured by audio.rs' unit test).
+1. Resampling: playing 44.1 kHz sounds on a 48 kHz device by taking the nearest sample (audio.rs
+   uses libswresample instead, measured by audio.rs' unit test).
    For pure tones (1, 5, 10, 15 kHz at -6 dBFS) it prints the error that adds against an exact
    resampling (the tone computed at 48 kHz), in dB below the tone, and the same with linear
    interpolation, for comparison.

@@ -1,6 +1,6 @@
 //! `analyzer code-copies`: routines the game copies out of `.text` into `.data` and runs there.
 //!
-//! The pattern (found 2026-11-14 while adding pointer-only code to the recompiler):
+//! The pattern:
 //!   mov esi, <routine in .text> ; mov ecx, <dwords> ; mov edi, <buffer> ; rep movsd [; movsw/movsb]
 //! The buffer is a fixed, 32-byte-aligned place in `.data` (`mov eax, X; and al, 0E0h`), or an
 //! argument; its address is kept in a global and later called through (`call [global]`, or passed

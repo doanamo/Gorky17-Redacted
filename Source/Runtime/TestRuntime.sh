@@ -519,20 +519,19 @@ group_direct3d() {
     expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' "$R" | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
     expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' "$R" | tr -d ' ')" 0
     expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
-    # The old hashes and what changed them are in this file's git history (before 2026-11-22).
     same "direct3d: picture at 1200" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
     expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' "$R" | tr -d ' ')" 0
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
-    # 2026-11-19: the "Enemy Turn" text's font is an ARGB 4444 texture; MetalFX gives opaque alpha,
-    # so upscaled it showed in black boxes: its alpha comes from the game's texture
+    # The "Enemy Turn" text's font is an ARGB 4444 texture; MetalFX gives opaque alpha,
+    # so upscaled it would show in black boxes: its alpha comes from the game's texture
     # (texture_upscale.rs). Its frame 1200 (BattleTurnText.txt).
     use_battle_save "$d/BattleLoadTurn"
     run "$d/direct3d_turn.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Runtime/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurn"
     same "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
-    # 2026-11-24: the 3D text's letters with sharp edges (text_edges.rs); --original-text-edges
-    # gives the game's magnified alpha (the picture before the change), so the two differ.
+    # The 3D text's letters with sharp edges (text_edges.rs); --original-text-edges
+    # gives the game's magnified alpha, so the two differ.
     use_battle_save "$d/BattleLoadTurnOriginal"
     run "$d/direct3d_turn_original.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --original-text-edges --input Source/Runtime/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurnOriginal"
     same "direct3d: Enemy Turn text, --original-text-edges" "$(frames "$d/direct3d_turn_original.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"

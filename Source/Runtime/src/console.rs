@@ -1,5 +1,5 @@
 //! console.rs: the game's developer console opens with F11 or the ` ~ key, without the rest of
-//! the developer mode (the user asked for it).
+//! the developer mode.
 //!
 //! **The original:** `console_keys_update` (`f_00417d20`, from `screen_update` every tick) runs
 //! only while the debug flag 0x54c466 is set, which only the command-line switch `anch760722`

@@ -1,6 +1,6 @@
 //! save_repair.rs: `--repair-items "FRAME;ACTION;ACTION..."` repairs the items of a loaded game at
-//! that flipped frame with the game's own functions, for saves hurt by a bug (the user's
-//! playthrough, 2026-11-17: RUNTIME.md, "Items of heroes who leave or die"). A save made after it
+//! that flipped frame with the game's own functions, for saves hurt by a bug (RUNTIME.md, "Items
+//! of heroes who leave or die"). A save made after it
 //! (F5, quick_save.rs) keeps the result. Actions:
 //!
 //! - `give HERO`: every item HERO owns goes to the party's leader, the way `party.rs` does it
@@ -13,7 +13,7 @@
 //!   owner (`set_item_owner`). The new object is named `repair_<n>_<script>`;
 //! - `equip SCRIPT OWNER`: the same, and the weapon is put into OWNER's hand as well (place 0xb,
 //!   hero +0x3250, then `hero_update_held`, f_0042b300), for repros that need a hero armed with
-//!   a weapon the party does not have yet (a rocket launcher for the effects study, 2026-11-23);
+//!   a weapon the party does not have yet (a rocket launcher for the effects study);
 //! - `ammo SCRIPT OWNER COUNT`: the same as `weapon`, with the item's count set (`ca_rockets.s`
 //!   for the rocket launcher), by `script_item_new` (`f_004c1f20`);
 //! - `scriptlet NAME`: starts the game's scriptlet NAME (e.g. `city-macfadden_death_B`), as the

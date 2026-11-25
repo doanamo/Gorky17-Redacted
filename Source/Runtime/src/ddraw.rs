@@ -17,7 +17,7 @@
 //! `f_00438400` enumerates the display modes (`EnumDisplayModes`) and reads the desktop's mode
 //! (`GetDisplayMode`).
 //!
-//! **What we report** (Phase 3 renders in software, PROJECT.md): one driver, the primary
+//! **What we report** (the software path): one driver, the primary
 //! display; one Direct3D device, Microsoft's software "RGB Emulation", which the game turns into
 //! its "Software Renderer" entry; one display mode, 640×480 at 16 bits (RGB 565), which is also
 //! the desktop's mode. The driver can draw in a window (DDCAPS2_CANRENDERWINDOWED): the game

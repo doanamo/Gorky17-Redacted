@@ -1,6 +1,5 @@
 //! inventory_close.rs: an item held on the mouse goes back to the bag when the inventory screen
-//! closes, instead of vanishing (an original-game bug; the user
-//! asked for it).
+//! closes, instead of vanishing (an original-game bug).
 //!
 //! **The original:** `inventory_update` (`f_0042dec0`) picks an item up by remembering it at
 //! 0x5a5c18 and setting its place (the pointer at item+0x344) to 0 (0x42e33a). Every way of

@@ -1,7 +1,6 @@
 //! `--dump-textures FOLDER` (a study; changes nothing): what the Direct3D path's textures
 //! (the models' skins and everything else drawn with a texture) would look like upscaled by
-//! MetalFX, before that is built into the renderer (`TODO.md`, "run character and object
-//! textures through MetalFX").
+//! MetalFX.
 //!
 //! The first time a texture surface is drawn with a content not seen before (at most
 //! `PER_SURFACE` contents per surface: the shadow changes every frame), it is saved as

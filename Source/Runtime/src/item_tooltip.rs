@@ -1,5 +1,5 @@
 //! item_tooltip.rs: the tooltip of an item (the item list, the inventory screen) gets a second row
-//! (a deliberate change from the original, Phase 4; the user asked for it).
+//! (a deliberate change from the original).
 //!
 //! **The original:** `item_tooltip_set` (`f_0045c6b0`, cdecl: item, hero) writes the tooltip's one
 //! line into the text buffer at 0x651b50: a healing item (kind 0x14, `[item+0x368]`'s first word)

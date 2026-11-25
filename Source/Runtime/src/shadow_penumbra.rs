@@ -1,7 +1,7 @@
 //! shadow_penumbra.rs: a soft edge (penumbra) on the shadows (Direct3D path), growing with the
 //! distance from the caster's feet: sharp where a character stands, softer toward the far end of
-//! a long shadow, as real shadows are (the user's choice: long shadows, cast where the light comes
-//! in at a narrow angle, looked too hard). Then (the user): sharper where it begins, a little
+//! a long shadow, as real shadows are (long shadows, cast where the light comes in at a narrow
+//! angle, look too hard without it); sharper where it begins, a little
 //! softer where it ends: the radius grows with the square of the distance, scaled by the shadow's
 //! own length (`radius_at`).
 //!

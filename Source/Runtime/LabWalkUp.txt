@@ -1,4 +1,4 @@
-# The user's quick save in the laboratory (slot 31, 2026-11-21): "continue" loads it, then the
+# The user's quick save in the laboratory (slot 31): "continue" loads it, then the
 # party walks up the walkway, which starts a cutscene with NATO soldiers (the user's report: their
 # heads stay blocky with the smooth models). Used with --log-smooth to see what they are.
 100 move 320 207    # onto "continue"

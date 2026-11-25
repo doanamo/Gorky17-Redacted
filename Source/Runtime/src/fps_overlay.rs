@@ -1,5 +1,5 @@
 //! fps_overlay.rs: a frame rate and timing overlay in the window's top right corner, turned on
-//! and off by our own console command `fps` (the user asked for it), or from the start with
+//! and off by our own console command `fps`, or from the start with
 //! `--fps`.
 //!
 //! **What it shows**, averaged over half a second (a frame is one `Flip` of the game):
