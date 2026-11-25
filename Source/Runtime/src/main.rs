@@ -392,6 +392,10 @@ pub struct State {
     pub original_item_use: bool,
     /// --original-blood: a hit's blood as the original's few large drops, not blood.rs's spray.
     pub original_blood: bool,
+    /// --original-depth-lock: a Z-buffer Lock after the GPU drew depths reads them back (a
+    /// shrink, the CPU waits for the GPU), as does a colour Lock; not painting every depth at
+    /// the Unlock instead (the game writes all of them, direct3d.rs `lock`).
+    pub original_depth_lock: bool,
     /// --original-text-edges: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
@@ -766,6 +770,7 @@ fn game() {
             original_item_use: flag("--original-item-use"),
             original_blood: flag("--original-blood"),
             original_text_edges: flag("--original-text-edges"),
+            original_depth_lock: flag("--original-depth-lock"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),

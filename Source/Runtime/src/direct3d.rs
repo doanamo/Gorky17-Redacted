@@ -659,6 +659,22 @@ fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[
     o.depth = float2(DEPTH_READ(middle, 0), high - low);
     return o;
 }
+
+// The same without the depths: a Lock that only needs the colours (the Z-buffer's depths are
+// read back, or painted afresh, at the Z-buffer's own Lock).
+fragment float4 fragment_shrink_color(Plain in [[stage_in]], texture2d<float> color [[texture(0)]],
+                                      constant Fit &f [[buffer(0)]]) {
+    float2 game = floor(in.position.xy);
+    float2 per = f.size / float2(GAME_W, 480.0);
+    uint2 from = uint2(max(ceil(game * per - 0.5), 0.0));
+    uint2 to = max(uint2(ceil((game + 1.0) * per - 0.5)), from + 1);
+    to = min(to, uint2(f.size));
+    float4 sum = 0.0;
+    for (uint y = from.y; y < to.y; y++)
+        for (uint x = from.x; x < to.x; x++)
+            sum += color.read(uint2(x, y));
+    return sum / float((to.x - from.x) * (to.y - from.y));
+}
 "#;
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
@@ -772,6 +788,8 @@ pub struct Renderer {
     /// Per game pixel: the depth twin's block holds different depths (seen at the last
     /// shrink, until painted over).
     depth_mixed: Vec<bool>,
+    /// The Z-buffer's `Lock` skipped its shrink: the next `Unlock` of it paints every depth.
+    depth_repaint: bool,
     /// While the game measures its Z-buffer (`measure_zbuffer_depths`): a 640×480 Z-buffer
     /// rasterized on the CPU with Direct3D 6's own rules, which the Z-buffer's `Lock` returns
     /// (`exact_depth_triangle`).
@@ -794,6 +812,7 @@ pub struct Renderer {
     paint: Pipeline,
     paint_depth: Pipeline,
     shrink: Pipeline,
+    shrink_color: Pipeline,
     /// The hardware zoom's stretch (`stretch`), and the same from MetalFX's picture.
     stretch: Pipeline,
     /// The shadow maps' pass (`shadow_pass`): multiplies the twin by the light.
@@ -884,6 +903,7 @@ impl Renderer {
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], false, MTLColorWriteMask::All)?;
         let stretch = pipeline("vertex_full", "fragment_stretch", &bgra, true, MTLColorWriteMask::All)?;
         let stretch_upscaled = pipeline("vertex_full", "fragment_stretch_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let shadow = {
@@ -926,6 +946,7 @@ impl Renderer {
             depth_ready: false,
             depth_newer: false,
             depth_mixed: vec![false; cols() * H],
+            depth_repaint: false,
             exact_depth: None,
             textures: HashMap::new(),
             texel_tables: HashMap::new(),
@@ -939,6 +960,7 @@ impl Renderer {
             paint,
             paint_depth,
             shrink,
+            shrink_color,
             stretch,
             stretch_upscaled,
             shadow,
@@ -1948,13 +1970,25 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: lock {:#x}{} newer {} depth_newer {}", surface.surface, if is_depth { " (Z)" } else { "" }, color_newer, self.depth_newer);
         }
+        let skip_depth_shrink = !crate::state().original_depth_lock;
         if color_newer || (is_depth && self.depth_newer) {
-            // Shrink the locked twin's colour (or any twin, for the Z-buffer) and the depths.
-            let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
-            self.shrink_into_memory(color.map(|i| (i, if is_depth { None } else { Some(surface) })), depth);
-            if let (Some(fill), false, Some(_)) = (crate::state().study_lock_fill, is_depth, index) {
-                write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
-                self.studied.insert(surface.surface);
+            if is_depth && skip_depth_shrink {
+                // The game writes every depth at this Lock (the lock study: all 307,200 at every
+                // Z-buffer Lock), so nothing is read back: every depth is painted at the Unlock
+                // (`depth_repaint`, and all blocks mixed), also where memory happens to equal it.
+                self.depth_mixed.fill(true);
+                self.depth_newer = false;
+                self.depth_repaint = true;
+            } else {
+                // Shrink the locked twin's colour (or any twin, for the Z-buffer) and the depths
+                // (a colour Lock leaves the depths to the next Z-buffer Lock unless the original
+                // way is asked for).
+                let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
+                self.shrink_into_memory(color.map(|i| (i, if is_depth { None } else { Some(surface) })), depth.filter(|_| !skip_depth_shrink || is_depth));
+                if let (Some(fill), false, Some(_)) = (crate::state().study_lock_fill, is_depth, index) {
+                    write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
+                    self.studied.insert(surface.surface);
+                }
             }
         }
         if let Some(exact) = self.exact_depth.as_ref().filter(|_| is_depth) {
@@ -2023,7 +2057,10 @@ impl Renderer {
             let rows = after.chunks_exact(cols()).zip(before.chunks_exact(cols())).filter(|(a, b)| a != b).count();
             eprintln!("bridge: unlock {:#x} changed {changed} rows {rows}", surface.surface);
         }
-        if after == before {
+        // A Z-buffer Lock that skipped its shrink has memory holding last frame's depths, so
+        // "unchanged" says nothing about the twin: paint every depth.
+        let repaint = depth.is_some_and(|d| d.surface == surface.surface) && std::mem::take(&mut self.depth_repaint);
+        if after == before && !repaint {
             return;
         }
         if depth.is_some_and(|d| d.surface == surface.surface) {
@@ -2044,7 +2081,8 @@ impl Renderer {
     fn shrink_into_memory(&mut self, index: Option<(usize, Option<Mem>)>, depth: Option<Mem>) {
         let Some((index, color)) = index else { return };
         self.end_pass();
-        let commands = self.encode_shrink(index, &self.shrunk_color, &self.shrunk_depth);
+        let want_depth = depth.is_some() && self.depth_newer;
+        let commands = self.encode_shrink(index, want_depth);
         commands.commit();
         self.committed("shrink", &commands);
         let waiting = std::time::Instant::now();
@@ -2059,7 +2097,7 @@ impl Renderer {
             self.targets[index].interface = true;
             self.targets[index].marked.fill(true);
         }
-        if let Some(d) = depth.filter(|_| self.depth_newer) {
+        if let Some(d) = depth.filter(|_| want_depth) {
             let mut z = vec![[0f32; 2]; cols() * H];
             // SAFETY: a 640x480 RG32Float texture into 640x480 pairs of floats.
             unsafe { self.shrunk_depth.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(z.as_mut_ptr().cast()).unwrap(), cols() * 8, region, 0) };
@@ -2072,13 +2110,14 @@ impl Renderer {
         }
     }
 
-    /// Encodes the shrink of target `index`'s twin and the depths into `color` and `depth`
-    /// (640×480, shared with the CPU); not committed.
-    fn encode_shrink(&self, index: usize, color: &Texture, depth: &Texture) -> CommandBuffer {
+    /// Encodes the shrink of target `index`'s twin into `shrunk_color`, and the depths into
+    /// `shrunk_depth` if `depths` (both 640×480, shared with the CPU); not committed.
+    fn encode_shrink(&self, index: usize, depths: bool) -> CommandBuffer {
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-        // SAFETY: attachments 0 and 1 exist; the textures are live.
+        // SAFETY: attachments 0 (and 1) exist; the textures are live.
         unsafe {
-            for (i, t) in [color, depth].into_iter().enumerate() {
+            let textures: &[&Texture] = if depths { &[&self.shrunk_color, &self.shrunk_depth] } else { &[&self.shrunk_color] };
+            for (i, t) in textures.iter().enumerate() {
                 let a = pass.colorAttachments().objectAtIndexedSubscript(i);
                 a.setTexture(Some(t));
                 a.setLoadAction(MTLLoadAction::DontCare);
@@ -2087,11 +2126,13 @@ impl Renderer {
         }
         let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
-        encoder.setRenderPipelineState(&self.shrink);
+        encoder.setRenderPipelineState(if depths { &self.shrink } else { &self.shrink_color });
         // SAFETY: textures 0 and 1 and buffer 0 as the shader declares them.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(&self.targets[index].color), 0);
-            encoder.setFragmentTexture_atIndex(Some(&self.depth), 1);
+            if depths {
+                encoder.setFragmentTexture_atIndex(Some(&self.depth), 1);
+            }
             let fit = self.fit();
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
