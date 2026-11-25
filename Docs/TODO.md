@@ -62,6 +62,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Gameplay · Low] *(2026-11-19: lowered to Low by the user)*
 - Sequaker performs two attacks in its animation but deals damage once (same as the Garcia monster's double slice, above) [Gameplay · Low]
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
+- An animation change (`animation_blend` `f_0044fdc0`, mode 2) holds the new animation's first keyframe for a tick at its end, and most changes (p7 from -1/9) start with a small step back; blending it over the whole change needs each change's start (17 of 77 start at p7 = 0): a stretch that assumed -1/9 was reverted (2026-11-25, `RUNTIME.md`, "The characters between ticks"); no visible stop measured with Garcia [Frame rate · Low]
 
 ## Runtime
 

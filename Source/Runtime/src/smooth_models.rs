@@ -13,7 +13,8 @@
 //! after a part whose triangle count is its visible count; `--log-smooth` counts them).
 //! Except at the screen's edge: `mesh_faces_b` clips the faces against the view planes (those
 //! wholly outside left out, those across drawn as fans with new vertices); then the corners come
-//! from the game's vertex cache (`clipped_draw`).
+//! from the game's vertex cache (`clipped_draw`). Which of the two a draw is, is told by that
+//! cache too (`one_per_face`), not by the triangle count, which a clipped draw can match.
 //!
 //! **How:** `note_part` (from the hooks, before the original runs) keeps the part's faces, which
 //! are visible, and its model-to-camera transform (camera = A · (B · p + b) + a, as shadow_map.rs).
@@ -430,7 +431,6 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         return None;
     }
     let ix = indices?;
-    let visible = part.faces.iter().filter(|f| f.visible).count();
     let count = |i: usize, n: u64| {
         if crate::state().log_smooth {
             COUNTS.with_borrow_mut(|c| {
@@ -454,16 +454,18 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         count(1, 1);
         return None;
     }
-    // One drawn triangle per visible face, in order; else the part was clipped at the screen's
-    // edge (the user, 2026-11-23: the Garcias half off the screen were left unsmoothed):
-    // `mesh_faces_b` (`f_00447460`) clips each face against the six view planes, leaving out the
-    // faces wholly outside and drawing the ones across an edge as fans with new vertices. Then
-    // each face's corners come from the game's vertex cache instead (`clipped_draw`).
+    // One drawn triangle per visible face, in order (`one_per_face`); else the part was clipped
+    // at the screen's edge (the user, 2026-11-23: the Garcias half off the screen were left
+    // unsmoothed): `mesh_faces_b` (`f_00447460`) clips each face against the six view planes,
+    // leaving out the faces wholly outside and drawing the ones across an edge as fans with new
+    // vertices. Then each face's corners come from the game's vertex cache instead
+    // (`clipped_draw`).
+    let drawn_at = vertex_cache(vertices.len());
     let clipped;
-    let (faces, drawn): (&[Face], Vec<[u16; 3]>) = if ix.len() == 3 * visible {
+    let (faces, drawn): (&[Face], Vec<[u16; 3]>) = if one_per_face(&part.faces, ix, &drawn_at) {
         (&part.faces, ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect())
     } else {
-        let Some(x) = clipped_draw(&part.faces, vertices.len()) else {
+        let Some(x) = clipped_draw(&part.faces, &drawn_at) else {
             count(1, 1);
             return None;
         };
@@ -518,18 +520,37 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
 const VERTEX_STAMP: u32 = 0x0064_ac70;
 const DRAW_NUMBER: u32 = 0x0064_2614;
 
-/// A clipped part's draw (`refine`): the faces with `visible` kept only for those whose three
-/// corners the game drew (in the vertex cache), and those faces' triangles in its vertices. The
-/// faces left out (wholly beyond the edge) are treated like culled ones. None if no face is whole.
-fn clipped_draw(faces: &[Face], vertex_count: usize) -> Option<(Vec<Face>, Vec<[u16; 3]>)> {
+/// The vertex cache of the draw in progress: where the draw put vertex `v` (a vertex's +0xC),
+/// an index among its `vertex_count` vertices, or None if it has not drawn it.
+fn vertex_cache(vertex_count: usize) -> impl Fn(u32) -> Option<u16> {
     let stamp = rd32(DRAW_NUMBER);
-    let drawn_at = |v: u32| -> Option<u16> {
+    move |v: u32| {
         if v > 0x10_0000 || rd32(VERTEX_STAMP + 8 * v) != stamp {
             return None;
         }
         let i = rd32(VERTEX_STAMP + 8 * v + 4);
         ((i as usize) < vertex_count).then_some(i as u16)
-    };
+    }
+}
+
+/// Whether the draw's triangles `ix` are the visible faces, one each and in face order, each with
+/// the corners the vertex cache gives its face: then drawn triangle t is visible face t. The count
+/// alone does not tell: a part clipped at the screen's edge can draw exactly as many triangles as
+/// it has visible faces (faces wholly outside left out, as many added by fans across the edge),
+/// and taken in order its triangles are not its faces: the projection fit failed and the part was
+/// drawn as the game made it (the user, 2026-11-25: Garcia, his head at the top of the screen,
+/// unsmoothed for single frames; RUNTIME.md, "Smooth models: a clipped part taken for a whole
+/// one").
+fn one_per_face(faces: &[Face], ix: &[u16], drawn_at: impl Fn(u32) -> Option<u16>) -> bool {
+    let visible = faces.iter().filter(|f| f.visible);
+    ix.len() == 3 * visible.clone().count() && visible.zip(ix.chunks_exact(3)).all(|(f, t)| (0..3).all(|k| drawn_at(f.vertex[k]) == Some(t[k])))
+}
+
+/// A clipped part's draw (`refine`): the faces with `visible` kept only for those whose three
+/// corners the game drew (`drawn_at`, the vertex cache), and those faces' triangles in its
+/// vertices. The faces left out (wholly beyond the edge) are treated like culled ones. None if no
+/// face is whole.
+fn clipped_draw(faces: &[Face], drawn_at: impl Fn(u32) -> Option<u16>) -> Option<(Vec<Face>, Vec<[u16; 3]>)> {
     let mut out = faces.to_vec();
     let mut drawn = Vec::new();
     for f in out.iter_mut().filter(|f| f.visible) {
@@ -1979,5 +2000,31 @@ mod tests {
                 assert!(v.iter().any(|x| x.diffuse == shade), "level {level}: {shade:08x} gone");
             }
         }
+    }
+
+    #[test]
+    fn a_clipped_draw_with_one_triangle_per_face_is_still_clipped() {
+        // The cube drawn indexed: vertex v (here its corner's position) at index v.
+        let mut faces = cube();
+        for f in &mut faces {
+            f.vertex = f.position;
+        }
+        let whole = |f: &Face| f.position.map(|p| p as u16);
+        let all = |v: u32| (v < 8).then_some(v as u16);
+        let straight: Vec<u16> = faces.iter().flat_map(whole).collect();
+        assert!(one_per_face(&faces, &straight, all));
+        // Corner 7 beyond the screen's edge: the faces at it are clipped, each drawn as a fan of
+        // new vertices, here as many triangles as were left out. The count still matches, the
+        // triangles do not: the vertex cache's faces are taken instead.
+        let cut = |v: u32| (v < 7).then_some(v as u16);
+        let at_7 = faces.iter().filter(|f| f.position.contains(&7)).count();
+        let mut clipped: Vec<u16> = faces.iter().filter(|f| !f.position.contains(&7)).flat_map(whole).collect();
+        clipped.extend((0..3 * at_7 as u16).map(|i| 8 + i));
+        assert_eq!(clipped.len(), straight.len());
+        assert!(!one_per_face(&faces, &clipped, cut));
+        let (kept, drawn) = clipped_draw(&faces, cut).expect("whole faces");
+        assert_eq!(drawn.len(), faces.len() - at_7);
+        let shown: Vec<[u16; 3]> = kept.iter().filter(|f| f.visible).map(whole).collect();
+        assert_eq!(drawn, shown);
     }
 }
