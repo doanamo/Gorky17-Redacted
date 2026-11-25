@@ -67,6 +67,10 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
 
+## Frame rate
+
+- Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
+
 ## Interface
 
 - Add camera panning with two fingers on the trackpad [Medium]
