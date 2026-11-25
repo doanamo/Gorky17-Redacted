@@ -41,6 +41,8 @@
 //!                      console command fps turns it on and off)
 //!   --original-locks   Metal: the main menu's and the console's locks of the picture even when
 //!                      they write nothing (each shrinks the twin into memory: empty_locks.rs)
+//!   --original-border  the main menu's 1-pixel black frame around the 640×480 picture, as the
+//!                      game draws it (empty_locks.rs)
 //!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
 //!                      frame (left of the middle), also in moves the scripts start
 //!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
@@ -561,6 +563,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-locks") {
         empty_locks::ORIGINAL_LOCKS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-border") {
+        empty_locks::ORIGINAL_BORDER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-menu") {
         wide_menu::ORIGINAL_MENU.store(true, std::sync::atomic::Ordering::Relaxed);

@@ -14,22 +14,27 @@
 //!   ret 4` as the main menu's item 0x414900). When every visible item's does, the lock is
 //!   skipped (as if it failed: the game then skips the pass). The load and save menus keep it.
 //! - `draw_main_menu` then locks to draw the picture's 1-pixel black border (four
-//!   `canvas_draw_line`, `f_00435200`, colour 0, at the frame's edges). Here the border is a
-//!   Direct3D target clear of the same four rectangles (guest memory and twin), and the lock is
-//!   skipped.
+//!   `canvas_draw_line`, `f_00435200`, colour 0, at the frame's edges). That lock is skipped
+//!   with either renderer, so the border is not drawn (TODO, original bugs, 4); with
+//!   `--original-border` and Metal the border is a Direct3D target clear of the same four
+//!   rectangles (guest memory and twin), and the Software Renderer draws it as the game does.
 //! - `draw_screen` (`f_00405e10`) locks on every screen for `console_lines_draw`
 //!   (`f_00417f40`), which draws only when its object's byte +0x76dc is set: skipped otherwise.
 //!   (Without this the menu's shrink would only move to this lock.)
 //!
 //! A skipped lock returns 0 without touching the pointer, pitch or size it would set: the
-//! callers test the result and use none of them then. The Software Renderer keeps every lock.
-//! `--original-locks` keeps them all.
+//! callers test the result and use none of them then. The Software Renderer keeps every lock
+//! but the border's. `--original-locks` keeps them all, the border's excepted (that one is
+//! `--original-border`).
 
 use crate::cpu::{rd32, rd8, Cpu};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `--original-locks`: every lock as the game makes it.
 pub static ORIGINAL_LOCKS: AtomicBool = AtomicBool::new(false);
+
+/// `--original-border`: the main menu's 1-pixel black frame, drawn as the game does.
+pub static ORIGINAL_BORDER: AtomicBool = AtomicBool::new(false);
 
 /// `lock_render_target` (`f_00407f50`, cdecl: pointer out, pitch out, two flags).
 pub const LOCK_RENDER_TARGET: u32 = 0x0040_7f50;
@@ -52,26 +57,30 @@ const FRAME_HEIGHT: u32 = 0x0051_cbc4;
 /// Replacement hook for `lock_render_target`: true (lock skipped, al = 0) at the calls above
 /// when they would write nothing but the border.
 pub fn lock(c: &mut Cpu) -> bool {
-    if ORIGINAL_LOCKS.load(Ordering::Relaxed) || crate::state().ddraw.metal.is_none() {
+    let from = rd32(c.esp);
+    let skip = if from == FROM_MENU_BORDER && !ORIGINAL_BORDER.load(Ordering::Relaxed) {
+        true // no border to draw: either renderer
+    } else if ORIGINAL_LOCKS.load(Ordering::Relaxed) || crate::state().ddraw.metal.is_none() {
         return false;
-    }
-    let skip = match rd32(c.esp) {
-        FROM_MENU_SOFTWARE => menu_items_draw_nothing(),
-        FROM_MENU_BORDER => border_on_gpu(),
-        FROM_CONSOLE => rd8(rd32(CONSOLE).wrapping_add(0x76dc)) == 0,
-        FROM_LOCATION_INTERFACE => {
-            if let Some(r) = crate::state().ddraw.metal.as_mut() {
-                r.next_lock_is_interface();
+    } else {
+        match from {
+            FROM_MENU_SOFTWARE => menu_items_draw_nothing(),
+            FROM_MENU_BORDER => border_on_gpu(),
+            FROM_CONSOLE => rd8(rd32(CONSOLE).wrapping_add(0x76dc)) == 0,
+            FROM_LOCATION_INTERFACE => {
+                if let Some(r) = crate::state().ddraw.metal.as_mut() {
+                    r.next_lock_is_interface();
+                }
+                false
             }
-            false
-        }
-        FROM_LOCATION_BACKGROUND => {
-            if let Some(r) = crate::state().ddraw.metal.as_mut() {
-                r.next_lock_is_background();
+            FROM_LOCATION_BACKGROUND => {
+                if let Some(r) = crate::state().ddraw.metal.as_mut() {
+                    r.next_lock_is_background();
+                }
+                false
             }
-            false
+            _ => false,
         }
-        _ => false,
     };
     if skip {
         c.eax &= !0xff;

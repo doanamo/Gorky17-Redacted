@@ -287,7 +287,7 @@ w=wave.open(sys.argv[1]); d=array.array("h",w.readframes(w.getnframes())); print
     expect "videos: intros hidden, none played" "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found \(hidden' "$R" | grep -oE '[a-z0-9]+\.asf' | paste -sd, -),$(grep -c '^gorky17: video "' "$R" | tr -d ' ')" "topware.asf,logo.asf,intro.asf,0"
     # Every Lock is matched by an Unlock (the run ends between frames). Each menu frame locks the
     # render target (lock_render_target, the Software Renderer draws into it).
-    expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' "$R" | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' "$R" | tr -d ' ')" "4754,4754"
+    expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' "$R" | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' "$R" | tr -d ' ')" "4075,4075"
     expect "no missing Windows function"       "$(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" 0
     # The game's message loop (0x403d00) runs: in deterministic mode the window is activated once
     # when shown, and the loop dispatches WM_ACTIVATEAPP and WM_ACTIVATE (both "active").
@@ -300,7 +300,7 @@ w=wave.open(sys.argv[1]); d=array.array("h",w.readframes(w.getnframes())); print
     # game's own Software Renderer into the locked back buffer, from frame 22 on; the lens flare
     # moves. Until the first input (frame 100) the pictures at frames 22 and 99
     # are compared with the baseline.
-    expect "main menu: frames, different pictures" "$(frames "$R" | sed -n '22,$p' | wc -l | tr -d ' '),$(frames "$R" | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,326"
+    expect "main menu: frames, different pictures" "$(frames "$R" | sed -n '22,$p' | wc -l | tr -d ' '),$(frames "$R" | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,330"
     same "main menu: pictures at frames 22, 99" "$(frames "$R" | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)"
     # Direct3D calls the Software Renderer still makes (set_texture_wrap 0x40a400 and set_specular
     # 0x40a470, not guarded by the Software Renderer flag): per menu frame, TEXTUREADDRESSU/V (44, 45)

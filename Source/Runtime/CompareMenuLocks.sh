@@ -22,7 +22,7 @@ run() { # setting mode options...
 }
 for setting in 2 3.5 3.95 wide854; do
     if [ "$setting" = wide854 ]; then opts=(--widescreen 854); else opts=(--metal-scale "$setting"); fi
-    run "$setting" original "${opts[@]}" --original-locks
+    run "$setting" original "${opts[@]}" --original-locks --original-border
     run "$setting" new "${opts[@]}"
     for f in 200 400; do
         a="$S/$setting/original/frame_000${f}_full.bmp"; b="$S/$setting/new/frame_000${f}_full.bmp"
