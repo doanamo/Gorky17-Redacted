@@ -214,8 +214,9 @@ pub fn scenery_line() -> Line {
 // GPU draws them into a `MAP_SIZE`² depth texture (`Gpu`). `--dump-shadow-map DIR` saves every
 // 100th map as a picture (nearer the light darker, nothing white).
 
-/// The shadow map's side in texels.
-pub const MAP_SIZE: usize = 2048;
+/// The shadow map's side in texels. 1024 (2048 before, 2026-11-25: the map and its closing cost
+/// 1.1 → 0.7 ms of GPU in the Trabant battle; the user saw no real loss).
+pub const MAP_SIZE: usize = 1024;
 
 /// The light this frame, from the casters (shadow_penumbra.rs): the battle's is a point (the
 /// same for every caster); the walk's is a fixed offset from each caster, about 21 units away
