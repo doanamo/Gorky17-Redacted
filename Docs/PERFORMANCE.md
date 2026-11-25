@@ -1,0 +1,82 @@
+# Performance
+
+What the port costs on the CPU and GPU today, where the time goes, and how it was measured. **Keep it current:** every performance fix or change updates the numbers and findings here (and the open items in `TODO.md`, Optimisation). History of earlier profiling sessions and their reasoning is in `RUNTIME.md` ("What a frame costs", "Power: what stays busy", "A location's frame", "Smooth models: the cost", "The shadow maps' cost").
+
+Numbers are from an Apple M-series Mac, `--background`, 3.5× window scale, 4× MSAA, MetalFX (the defaults). **The GPU's clock varies from run to run** (the same work 3–6× slower in some runs, `RUNTIME.md`), so compare runs from one session, two rounds each, and trust differences of about a millisecond or more only.
+
+## How to measure
+
+| Tool | Gives |
+|---|---|
+| `Source/Runtime/ProfileTrabant.sh bridge NAME [options]` | Trabant battle, deterministic and unthrottled: median frame time, CPU wait for the GPU, GPU busy time, over the last 300 of 2000 frames |
+| `Source/Runtime/ProfileTrabant.sh sample` | 10 s CPU sample of the game thread (+ `--profile-shadows`), summary in `Build/Logs/Profile/Trab-summary.txt`; drill down with `Tools/Analysis/Scripts/SampleChildren.py` |
+| `ProfileBridge.sh`, `ProfileRender.sh`, `ProfileShadows.sh` | The first-battle repro (`ReproBattle.sh`): bridge timing, ms a frame by resolution and MSAA, the shadow stages |
+| `ProfilePower.sh`, `ProfileMenu.sh` | Real time at 60 Hz: CPU % of one core and GPU utilisation (`ioreg`, system-wide) |
+| `--log-bridge` (game option) | Per-frame timing: frame, CPU wait, GPU busy, and each command buffer's GPU time |
+| `fps` console command / `--fps` | On-screen overlay: frames a second, longest frame, game thread CPU, GPU time |
+
+Deterministic runs are not paced (the virtual clock never waits), so wall time is the work. Real-time runs are paced at 60 Hz and show utilisation, not cost.
+
+## The Trabant battle (2026-11-25)
+
+Scene: `--level 01__port_trabant`, `TrabantFacing.txt` (idle battle, then a click that opens the facing arrows). Idle plus arrows only: **enemy attack turns (beams, lightning, tile effects) are not measured.**
+
+**A frame costs about 11 ms** (11.2 and 12.2 in two rounds), of which the GPU is busy about 8.7 ms and the game thread waits for it about 3.8 ms. It is well under the 16.7 ms of 60 Hz and over the 8.3 ms of 120 Hz.
+
+### GPU, per frame (`--log-bridge`, medians)
+
+| Stage | ms |
+|---|---|
+| Shrink of the 3D picture into the game's 640 × 480 memory | 3.7 |
+| Shadow (map, closing, facing buffer, Z-buffer smoothing) | 3.1 |
+| 3D draw passes | 0.3–0.6 and 0.9–1.0 |
+| MetalFX upscale | 0.4 |
+| Flip | 0.2 |
+| Busy in all (6 command buffers) | 8.7, span 10 |
+
+The shrink exists because the game locks the render target every frame (`lock_render_target`, `f_00407f50`) and wants the picture in CPU memory.
+
+### CPU, game thread (sample, 6298 samples)
+
+| Share | What |
+|---|---|
+| 43% | Waiting in `waitUntilCompleted`, almost all in `Renderer::lock` → `shrink_into_memory` (36.5%): the GPU's shrink and 3D work showing as CPU wait, not work the CPU could skip |
+| ~20% | `Unlock` (`unlock_render_target`, `f_004081e0`) → `paint_pixels` (18%, of which ~10% is one `Vec` collect building a per-pixel record each frame), `paint_depths` ~2% |
+| ~17% | The game's own mesh drawing (`object_draw` `f_0044d310` → `mesh_part_draw` `f_004c65c0`): Direct3D calls ~10%, mesh routines ~6% |
+| 13% | `shadow_texture_upload` (`f_0040d150`): the game rewrites the shadow texture every frame and we convert and upload it |
+| ~16% | All of `shadow_map` (984 samples, overlaps the upload above) |
+| 7% | `Renderer::draw` |
+| 2.8% | `smooth_models` |
+
+`--profile-shadows`: shadows cost 1.85 ms a frame: mesh faces 0.29 (CPU), map and closing 0.68 (GPU, waited), Z-buffer smoothing 0.30 (GPU), facing buffer 0.23 (GPU), Z-buffer read 0.18, pass encoding 0.11, map triangles 0.06.
+
+### Settings (frame / CPU wait / GPU busy, ms; two rounds)
+
+| Setting | Frame | CPU wait | GPU busy |
+|---|---|---|---|
+| default | 11.24, 12.17 | 3.81, 3.87 | 8.73, 8.88 |
+| `--no-smooth-models` | 11.26, 12.00 | 3.87, 3.89 | 8.85, 8.87 |
+| `--no-shadow-maps` | 10.96, 11.02 | 2.61, 2.47 | 5.13, 4.77 |
+| `--no-smooth-models --no-shadow-maps` | 10.28, 10.43 | 2.27, 2.56 | 4.46, 5.02 |
+| `--msaa 1` | 10.91, 11.00 | 3.06, 3.11 | 6.70, 6.89 |
+| `--filter sharp` | 11.36, 11.48 | 3.68, 3.69 | 7.84, 7.81 |
+
+### What it says
+
+- **The frame time does not follow the GPU's busy time:** shadows off take 3.8 ms off the GPU but about 0.3 ms off the frame. [INFERENCE] The CPU-side chain limits the frame: the game's draw code, the `paint_pixels` collect, the shadow upload, and the Lock → shrink → Unlock round trip that makes the CPU and GPU take turns.
+- **Largest single costs:** the per-frame Lock round trip (3.7 ms of GPU shrink plus the CPU wait), then the shadow maps (3.1 ms GPU, 13% CPU for the texture upload).
+- **Smooth models cost nothing measurable here** (2.8% of the thread, no frame difference).
+- **MSAA 4× is about 2 ms of GPU time** and 0.3 ms of frame time.
+
+## Other measurements (older, other scenes: see `RUNTIME.md` for method)
+
+- First-battle repro, 3.5× with 4× MSAA and MetalFX: GPU about 3.5 ms a frame after one MetalFX upscale a frame instead of two; CPU 40–43% of one core at 60 Hz; `--low-power` 16% GPU against 49%.
+- Smooth models (detail 3, band step 30°): about 1.1 ms a frame in the first battle; 13.2 µs a part, ~42 parts a frame.
+- Shadow texture side 256 / 512 / 1024: 7.95 / 7.57 / 10.44 ms a frame (1024 about +2.7 ms, the upload).
+- Main menu: GPU busy 2.0 ms a frame, no Lock.
+
+## Open items and cautions
+
+- Real-time utilisation in the Trabant battle gave CPU 43–49% of one core and GPU 47–59% for every setting including `--no-shadow-maps` and `--low-power`: the readings did not separate settings, so they are not recorded as findings. Needs a better method before use.
+- Which 2D draw causes the per-frame Lock in the battle was not identified, and skipping it was not tested.
+- Candidate fixes, none made yet (`TODO.md`, Optimisation): the `paint_pixels` collect (no new vectors per Unlock); the shadow texture upload; the Lock's shrink.
