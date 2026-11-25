@@ -1,6 +1,6 @@
 # Analysis results (Phase 1)
 
-The original analysis plan and the results of every step. The plan and the decisions in force are in `PROJECT.md`, the Phase 1 summary in `HISTORY.md`. Moved out of `PROJECT.md` on 2026-11-14, and from `Tools/Analysis/` to `Docs/` on 2026-11-23. The numbers here are checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `Tools/Analysis/Scripts/RunReports.sh`.
+The original analysis plan and the results of every step, with the Phase 1 summary at the end. The plan and the decisions in force are in `PROJECT.md`. Moved out of `PROJECT.md` on 2026-11-14, and from `Tools/Analysis/` to `Docs/` on 2026-11-23. The numbers here are checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `Tools/Analysis/Scripts/RunReports.sh`.
 
 ## Phase 1 analysis plan (historical: as written 2026-11-12)
 
@@ -450,3 +450,50 @@ Asked before choosing C or C++ for generated code: are exceptions real control f
   - FUN_00410bb0 (a named-resource cache): if creating an entry fails, frees the half-built entry and carries on.
   - FUN_0044d960 (mesh loader): `catch(MeshTemplate::Exception)` cleans up and continues.
 - **Conclusion:** exceptions are real control flow, not just a crash path: execution must continue in an older function after a `catch`, skipping several call frames. Only the **25 functions with try blocks** can be continuation targets, so only they need the recompiler's resume wrapper (Design section 9).
+
+## Code copied into `.data` (2026-11-14)
+
+Found after Phase 1; it corrects Step 10's "no self-modifying code". The port runs these routines as hand-written C (`RECOMPILER.md`, "Pointer-only code and copied code results"). `.text` is never written, but the game copies **20 routines** out of it into fixed, 32-byte-aligned buffers in `.data` (which Windows 98 executes), **patches** them and calls the copies through pointers. Study: `analyzer code-copies` (`Tools/Analysis/Analyzer/src/code_copies.rs`, log `Logs/CodeCopies.txt`, 14 checks in `RunReports.sh`).
+  - **Who copies:** `f_0043b500` 16 routines (0x43b6c0…0x43c780, 190–526 bytes, pointers in 0x63e0a4…0x63e0e0); `f_0040cba0` one of 3 by color depth (0x40ca20 / 0x40caa0 / 0x40cb20, pointer in 0x53d0e0, buffer 0x53d100, set up once by `f_0040cc30`); `f_00481090` the MMX routine 0x480f90 (249 bytes, pointer in 0x6b4c60, buffer 0x6b4b40).
+  - **What's patched:** all 20, **147 patches**: 58 immediates and 73 displacements (constants and table addresses burned into instructions: shift counts, masks, pitches, sizes), 12 ModRM bytes (0x480f90: each `psrlw`/`psllw mm, n` is switched between right and left shift by the pixel format), and **4 that land on opcodes**: at 0x43d506 the game applies 0x43bd00's patcher (`f_0043d880`) to the 0x43be40 copy and then runs it (`f_0043a550`). On Windows that would corrupt the copy: a game bug on a path that probably never runs (unconfirmed).
+  - **When:** the 16 table routines are patched right before each use by small patcher functions (`f_0043d6a0`…`f_0043db00`, `f_0043c920`/`9e0`/`a10`) with per-call values (positions, sizes, colors), then passed as argument 4 to 8 drawing functions that `call [esp+N]` (`f_00438eb0`, `f_004393e0`, `f_00439840`, `f_00439ca0`, `f_00439fa0`, `f_0043a550`, `f_0043a9d0`, `f_0043ae50`). The other 4 are patched at setup and called directly (`call [0x53d0e0]` at 0x40d2e7, `call [0x6b4c60]` at 0x4818d8). So the patched bytes are really the routines' **parameters**: this is how the game specializes its 16-bit drawing routines (565 vs 555 pixel formats, clipping, sizes). The 16 table routines are the span loops of the game's own triangle rasterizer, the "Software Renderer" (Step 12 correction).
+  - **Safe to move:** no routine has a relative jump or call that leaves it (0).
+  - Unexplained: one "passed as argument 7" to `f_0043d790` (likely a push sequence across a branch; doesn't change the picture).
+  - **Decided: option B**, hand-written C. Options considered: (A) the recompiler translates each routine as a **template** whose patched bytes are read from the copy at run time (`M32(copy + 0x9a)` instead of a constant; a ModRM switch becomes an `if`), and the runtime runs the template when the game calls a buffer address; before running, it compares the copy's unpatched bytes with the original and stops with a message if anything else changed (catches the 4 opcode patches if that path ever runs). Patch offsets come from the study, kept as a committed list. (B) hand-written C for each of the 20 routines (1,891 instructions, some MMX) reading the same patched values: more work, easy to get wrong. (C) an x86 interpreter for the copies: rejected direction (no emulation).
+
+## Phase 1 summary: go/no-go for the recompiler (2026-11-13)
+**Verdict: go.** `gorky17.exe` is a good candidate for static recompilation.
+
+**What we know:**
+- **Code map:** 8,351 functions; every byte of `.text` classified.
+  - 88.8% is code in functions, cross-checked by an independent decoder (99.8% identical boundaries).
+  - ~5% is dead code, ~5% padding.
+  - Parts: game 833 KB, libjpeg 6b 70 KB, MSVC C runtime 53 KB. All three get translated.
+- **How code is reached:** direct calls, 231 vtables, 944 callbacks, a 961-entry startup table, 373 exception handler stubs, 79 resolved switch tables, shared code (jumps into the middle of functions), tail calls.
+- **Instructions:** 289,583 reachable, 128 mnemonics. Almost all 386 integer code, plus x87 FPU (7.5%), a handful of MMX, a CPU check with `cpuid`. No self-modifying code in `.text` (but 20 routines are copied into `.data` and patched there: found 2026-11-14, see "Code copied into `.data`").
+- **C++ features:** exceptions on (35 throw sites, 29 catch blocks, 552 unwind pieces, `fs:[0]` chain); no RTTI.
+- **Windows surface:** 136 imported functions in use (80 by the game, 49 by the C runtime, 7 both; the AVIFile ones only by dead code), plus 4 loaded at run time. COM: DirectShow's multimedia stream (ASF cutscenes). **Graphics: DirectDraw + Direct3D 6 at 640×480, 16-bit.** Sound: 8 Miles "quick" functions, 44.1 kHz 16-bit stereo.
+
+**What the recompiler (Phase 2) must handle:**
+- all integer x86 with exact flags
+- the x87 FPU incl. rounding/control words
+- `rep` string instructions
+- `fs:[0]`
+- MMX moves and an emulated `cpuid`
+- indirect calls and jumps through a dispatch table, with a run-time check that logs unknown targets
+- jumps into the middle of functions
+- tail calls
+- C++ exception unwinding (in our runtime)
+
+**Still open (none blocks Phase 2):** the exact DirectDraw/Direct3D 6 methods used (answer by logging in Phase 3). Answered since: 16-bit color, rendering = DirectDraw + Direct3D 6 (implemented on Metal), video = DirectShow/ASF only, every unresolved indirect jump explained (Steps 12–13).
+
+**Rebuild:** `Tools/Analysis/Scripts/RebuildAnalysis.sh` rebuilds the Ghidra state; the read-only steps (8–11) are re-run with the commands in their sections.
+
+## Notes on reproducing the analysis
+
+- `RebuildAnalysis.sh` re-imports the exe and replays every step that changes the Ghidra project. **After each step it runs that stage's read-only reports** (some documented numbers describe intermediate states, e.g. step 4's orphan code after step 3).
+- `RunReports.sh` builds the Rust analyzer if needed and re-runs every report of steps 8–14.
+- Both compare each number with the value documented here and print `ok` or `DIFF` (shared helper `Tools/Analysis/Scripts/Expect.sh`). They exit with code 1 if anything differs.
+- Both take one optional output folder (default `Tools/Analysis/Output`), which receives everything: the Ghidra project in `GhidraProject/`, logs and step reports in `Logs/`, and the exports. For a test: `RebuildAnalysis.sh Tools/Analysis/Backup/RebuildTest`, then `RunReports.sh Tools/Analysis/Backup/RebuildTest` (retested 2026-11-14 after moving the project out of `Tools/Analysis/Ghidra/`: 29 + 49 checks ok, identical function list).
+- Full test from scratch on 2026-11-13: extraction identical to `Game/`, **29 + 39 checks ok**, rebuilt function list and call graph identical to the originals. Step 14 added later: rebuild in a separate folder, **29 + 49 checks ok**.
+- Supporting checks that used to be one-off commands are now scripts: `FindReferences.py` ("who refers to this address"), `OrphanBreakdown.py` (step 4), `DeadCodeCheck.py` (step 6), `UnreferencedTables.py` (step 7), `CheckSelfModifying.py` (step 10). They share the PE reader `ReadPE32.py`.

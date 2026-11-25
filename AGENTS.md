@@ -2,7 +2,7 @@
 
 **Before your first edit of any file (code, docs, scripts):** run `git branch --show-current`. If it says `main`, stop: create a worktree and branch first (see Git). Never edit the main checkout, however small the change.
 
-Then read `Docs/PROJECT.md`. It has the project's facts, conventions, test and run rules, layout, commands, decisions in force and open questions, and it says which other document holds what. Read those only when the task needs them.
+Then read `Docs/PROJECT.md`. It has the project's facts, conventions, test and run rules, layout, commands and decisions in force, and it says which other document holds what. Read those only when the task needs them.
 
 ## Never
 - **Modify `Game/` or `Installer/`** (read-only input, also for the running game). Everything the game writes goes to `Saves/`. Exceptions: `Game/Game.sha256` and the tracked placeholders and `Installer/ExtractGame.sh`.
@@ -22,7 +22,7 @@ Then read `Docs/PROJECT.md`. It has the project's facts, conventions, test and r
 Save what you learn right away, in one place only:
 - **`TODO.md`:** remove every bug and task the change fixes or does (git keeps them), update entries it changes, and add new bugs it found.
 - **`FEATURES.md`:** consider it for any new work. When a change adds, changes or removes a feature or fix the player can notice, update its entry, following the format at the top of that file. Read the file only then.
-- **`PROJECT.md`:** decisions in force (one line each, only those that constrain future work) and open questions. Answered questions move to `HISTORY.md`. Project conventions go here too.
+- **`PROJECT.md`:** decisions in force (one line each, only those that constrain future work) and project conventions. No open questions: an unknown worth chasing is a `TODO.md` task.
 - **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md`): the details and numbers of each step. `PERFORMANCE.md`: update it with every performance change. `PROJECT.md` gets at most a pointer.
 - **This file:** only general rules for working here; keep it short.
 - Don't write facts that go stale (file sizes, timings, line counts) unless a check script verifies them.
