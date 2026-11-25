@@ -49,10 +49,6 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 ## Bugs
 
-### In the port
-
-- **`TestRuntime.sh` breaks on an `--out` or `--baseline` folder whose path has a space:** the results paths (`$R`, 69 lines) are used unquoted, so their `grep`s split the path and the checks DIFFER with empty values (seen with `--out` in the worktree under `Gorky 17/`). Workaround: a folder without spaces [Process · Low]
-
 ### In the original game
 
 Bugs in `gorky17.exe` itself (moved from `PROJECT.md`, 2026-11-17). The port keeps the original behaviour (or stops with a clear message) until a fix is made; every fix keeps a switch for the original (`--original-…`). Numbers stay as they were, since code and `RUNTIME.md` refer to them; a fixed bug is removed and its number not reused. Add every new find here.

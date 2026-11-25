@@ -135,8 +135,8 @@ group_smoke() {
     use_battle_save "$d/BattleLoad"
     run "$d/battle.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/Battle.txt --quit-after-frames 400 --saves "$d/BattleLoad"
     local R="$d/battle.txt"
-    expect "save loaded: ends at frame 400, nothing missing" "$code $(grep -c 'not implemented yet: ' $R | tr -d ' ')" "4 0"
-    expect "save loaded: autosave, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' $R | paste -sd, -)" "316:,344:"
+    expect "save loaded: ends at frame 400, nothing missing" "$code $(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" "4 0"
+    expect "save loaded: autosave, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' "$R" | paste -sd, -)" "316:,344:"
 }
 
 group_build() {
@@ -204,14 +204,14 @@ group_start() {
     local R="$d/run.txt"
     # 2: stopped at a function without a stand-in (window active); 4: paused, ended by --quit-after.
     expect "real time: ends with a clear message" "$( [ "$code" = 2 ] || [ "$code" = 4 ] && echo yes || echo "no ($code)")" yes
-    expect "window opened"                     "$(grep '^gorky17: window ' $R)" 'gorky17: window "Gorky17": 640x480'
+    expect "window opened"                     "$(grep '^gorky17: window ' "$R")" 'gorky17: window "Gorky17": 640x480'
     # Metal set up in the window without complaint (display.rs prints "gorky17: Metal: ..." if not).
-    expect "Metal display set up"              "$(grep -c '^gorky17: Metal: ' $R | tr -d ' ')" 0
+    expect "Metal display set up"              "$(grep -c '^gorky17: Metal: ' "$R" | tr -d ' ')" 0
     # Messages Windows sends to the window procedure (0x403da0) while creating and showing it:
     # WM_CREATE (1), WM_SHOWWINDOW (0x18), WM_SIZE (5) with 640x480. (Then focus messages, which
     # depend on whether the Mac window gets the focus: checked in deterministic mode, `golden`.)
-    expect "messages sent to the window procedure" "$(messages $R | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
-    expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' $R | tr -d ' ')" 1
+    expect "messages sent to the window procedure" "$(messages "$R" | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
+    expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' "$R" | tr -d ' ')" 1
     # A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
     set +e
     "$P" --background --software --quit-after 60 --saves "$d/PanicSaves" Source/Runtime/BattleCursors.txt > "$d/panic.txt" 2>&1
@@ -232,18 +232,18 @@ group_golden() {
     run "$d/deterministic_run_1.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/GoldenRun.txt --quit-after-frames 700 --save-sound "$d/golden_1.wav" --saves "$d/Saves"
     wait $second || true
     local R="$d/deterministic_run_1.txt"
-    expect "deterministic: ends at frame 700"  "$code $(grep -c '^gorky17: quitting after 700 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
+    expect "deterministic: ends at frame 700"  "$code $(grep -c '^gorky17: quitting after 700 frames (--quit-after-frames)$' "$R" | tr -d ' ')" "4 1"
     # DirectDraw (ddraw.rs): one driver, one Direct3D device ("RGB Emulation"), one mode; every
     # method call is a "call DDRAW.DLL!Interface::Method" line.
-    expect "DirectDraw functions and methods used" "$(grep -oE '^call DDRAW\.DLL![A-Za-z0-9:]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" \
+    expect "DirectDraw functions and methods used" "$(grep -oE '^call DDRAW\.DLL![A-Za-z0-9:]+' "$R" | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" \
         "DirectDrawCreate,DirectDrawEnumerateA,IDirect3D3::CreateDevice,IDirect3D3::CreateViewport,IDirect3D3::EnumDevices,IDirect3D3::EnumZBufferFormats,IDirect3D3::FindDevice,IDirect3D3::Release,IDirect3DDevice3::AddViewport,IDirect3DDevice3::EnumTextureFormats,IDirect3DDevice3::GetCaps,IDirect3DDevice3::GetRenderTarget,IDirect3DDevice3::SetCurrentViewport,IDirect3DDevice3::SetRenderState,IDirect3DViewport3::Clear2,IDirect3DViewport3::SetViewport2,IDirectDraw4::CreateSurface,IDirectDraw4::EnumDisplayModes,IDirectDraw4::GetCaps,IDirectDraw4::GetDisplayMode,IDirectDraw4::QueryInterface,IDirectDraw4::Release,IDirectDraw4::SetCooperativeLevel,IDirectDraw4::SetDisplayMode,IDirectDraw4::TestCooperativeLevel,IDirectDraw::GetDisplayMode,IDirectDraw::QueryInterface,IDirectDraw::Release,IDirectDrawSurface4::AddAttachedSurface,IDirectDrawSurface4::AddRef,IDirectDrawSurface4::Flip,IDirectDrawSurface4::GetAttachedSurface,IDirectDrawSurface4::GetSurfaceDesc,IDirectDrawSurface4::Lock,IDirectDrawSurface4::QueryInterface,IDirectDrawSurface4::Release,IDirectDrawSurface4::Unlock"
     # Callbacks: driver, device, mode (enumeration), the renderer's Z-buffer format (0x437a20),
     # then texture formats (texture_format_callback 0x407a40) once per offered format (3).
-    expect "callbacks (enumeration, Z-buffer, texture formats)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' $R | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650,0x437a20,0x407a40,0x407a40,0x407a40"
+    expect "callbacks (enumeration, Z-buffer, texture formats)" "$(grep -oE '^  -> callback 0x[0-9a-f]+' "$R" | sed 's/.* //' | paste -sd, -)" "0x438780,0x438400,0x438650,0x437a20,0x407a40,0x407a40,0x407a40"
     # The driver dialog (dialog.rs): the game lists one entry, the runtime chooses it, OK.
-    expect "dialog: the game's list"           "$(grep -oE '^  list 1000: item .*' $R | paste -sd, -)" '  list 1000: item "Software Renderer"'
-    expect "dialog: chosen automatically"      "$(grep '^gorky17: dialog ' $R)" 'gorky17: dialog 0x65: chose "Software Renderer" (item 0 of 1)'
-    expect "dialog: result OK"                 "$(grep -c '^call USER32.DLL!DialogBoxParamA from 0x401612 -> 0x1$' $R | tr -d ' ')" 1
+    expect "dialog: the game's list"           "$(grep -oE '^  list 1000: item .*' "$R" | paste -sd, -)" '  list 1000: item "Software Renderer"'
+    expect "dialog: chosen automatically"      "$(grep '^gorky17: dialog ' "$R")" 'gorky17: dialog 0x65: chose "Software Renderer" (item 0 of 1)'
+    expect "dialog: result OK"                 "$(grep -c '^call USER32.DLL!DialogBoxParamA from 0x401612 -> 0x1$' "$R" | tr -d ' ')" 1
     # The game saves the choice as rmode (0x84 bytes): name, width, height, bits, hardware,
     # can draw in a window; full screen (+0x70), hardware zoom off (+0x71).
     rmode() { python3 -I -c 'import re,struct,sys
@@ -253,9 +253,9 @@ print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0
     expect "rmode saved by the game"           "$(rmode "$d/Saves/Registry.reg")" "132 Software Renderer 640 480 16 0 1 1 0"
     # Miles Sound System (miles.rs, R4): starts (no device in deterministic runs: silent, but
     # recorded with --save-sound), and the menu plays its music and an effect.
-    expect "sound: Miles started"              "$(grep '^gorky17: sound: Miles started' $R)" "gorky17: sound: Miles started (44100 Hz, 16 bits, 2 channels asked); no output device (deterministic or background run, or none found): silent"
-    expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' $R | sed 's/^call MSS32.DLL!//' | sort -u | paste -sd, -)" "_AIL_quick_halt@4,_AIL_quick_load_mem@8,_AIL_quick_play@8,_AIL_quick_set_volume@12,_AIL_quick_shutdown@0,_AIL_quick_startup@20,_AIL_quick_status@4,_AIL_quick_unload@4"
-    expect "sound: sounds loaded, played"      "$(grep -E '^  sound 0x[0-9a-f]+: ' $R | sed -E 's/^  sound 0x[0-9a-f]+: //' | paste -sd';' -)|$(grep -cE '^  sound 0x[0-9a-f]+ plays ' $R | tr -d ' ')" "MP3, 4845400 bytes, 302.84 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s|7"
+    expect "sound: Miles started"              "$(grep '^gorky17: sound: Miles started' "$R")" "gorky17: sound: Miles started (44100 Hz, 16 bits, 2 channels asked); no output device (deterministic or background run, or none found): silent"
+    expect "sound: Miles functions called"     "$(grep -oE '^call MSS32\.DLL![A-Za-z0-9_@]+' "$R" | sed 's/^call MSS32.DLL!//' | sort -u | paste -sd, -)" "_AIL_quick_halt@4,_AIL_quick_load_mem@8,_AIL_quick_play@8,_AIL_quick_set_volume@12,_AIL_quick_shutdown@0,_AIL_quick_startup@20,_AIL_quick_status@4,_AIL_quick_unload@4"
+    expect "sound: sounds loaded, played"      "$(grep -E '^  sound 0x[0-9a-f]+: ' "$R" | sed -E 's/^  sound 0x[0-9a-f]+: //' | paste -sd';' -)|$(grep -cE '^  sound 0x[0-9a-f]+ plays ' "$R" | tr -d ' ')" "MP3, 4845400 bytes, 302.84 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 8268 bytes, 0.19 s;WAV, 22050 Hz, 1 channel(s), 16 bits, 14156 bytes, 0.32 s|7"
     # The game applies its volume options itself, through Miles (mvolume: the effects' master,
     # cvolume: the music, vvolume: the speech): the same run with all three at 0 in the registry
     # (the first run's Registry.reg with them added) records no sound at all.
@@ -266,63 +266,63 @@ print(len(b), b[:0x54].split(b"\0")[0].decode(), *struct.unpack_from("<5I", b, 0
     peak() { python3 -I -c 'import wave,array,sys
 w=wave.open(sys.argv[1]); d=array.array("h",w.readframes(w.getnframes())); print(max(map(abs,d)))' "$1"; }
     expect "volumes: the registry's volumes at 0 silence the mix" "$(peak "$d/golden_1.wav" | awk '{print ($1>10000)}'),$(peak "$d/quiet.wav")" "1,0"
-    expect "sound: two runs, the same sound"   "$(cmp -s "$d/golden_1.wav" "$d/golden_2.wav" && echo same || echo differ),$(grep '^gorky17: sound saved: ' $R | sed 's/.*(//')" "same,11.7 s)"
+    expect "sound: two runs, the same sound"   "$(cmp -s "$d/golden_1.wav" "$d/golden_2.wav" && echo same || echo differ),$(grep '^gorky17: sound saved: ' "$R" | sed 's/.*(//')" "same,11.7 s)"
     # COM starts (ole32.rs). The game applies the chosen device: full screen (style WS_POPUP, the
     # screen's size: the 640x480 it already has), then its renderer's DirectDraw setup.
-    expect "COM started"                       "$(grep -c '^call OLE32.DLL!CoInitialize from 0x40fbb1 -> 0x0$' $R | tr -d ' ')" 1
-    expect "full screen: style, size"          "$(grep -c '^call USER32.DLL!SetWindowLongA from 0x4058df -> 0x80000000$' $R | tr -d ' '),$(grep -c '^call USER32.DLL!SetWindowPos from 0x405900 -> 0x1$' $R | tr -d ' ')" "1,1"
+    expect "COM started"                       "$(grep -c '^call OLE32.DLL!CoInitialize from 0x40fbb1 -> 0x0$' "$R" | tr -d ' ')" 1
+    expect "full screen: style, size"          "$(grep -c '^call USER32.DLL!SetWindowLongA from 0x4058df -> 0x80000000$' "$R" | tr -d ' '),$(grep -c '^call USER32.DLL!SetWindowPos from 0x405900 -> 0x1$' "$R" | tr -d ' ')" "1,1"
     # The renderer's setup (renderer_setup, f_004377b0; ddraw.rs) takes the full-screen branch:
     # exclusive full-screen level 0x813, the one display mode, a primary surface with a back buffer
     # (front 0x2238, back 0x201c: flip chain, 3D device), a 16-bit Z-buffer in system memory
     # (0x20800), the Direct3D device and a 640x480 viewport. Every setup call succeeds.
-    expect "renderer: cooperative level, mode, viewport" "$(grep -E '^  (cooperative level|display mode|viewport) ' $R | sed -E 's/^  //; s/ for window 0x[0-9a-f]+//' | paste -sd, -)" "cooperative level 0x813,display mode 640x480x16,viewport 0,0 640x480"
-    expect "renderer: surfaces"                "$(grep -E '^  surface 0x[0-9a-f]+: ' $R | sed -E 's/^  surface 0x[0-9a-f]+: //; s/, pixels at 0x[0-9a-f]+//' | paste -sd';' -)" "640x480, 16 bits, caps 0x2238;640x480, 16 bits, caps 0x201c;640x480, 16 bits, caps 0x20800"
+    expect "renderer: cooperative level, mode, viewport" "$(grep -E '^  (cooperative level|display mode|viewport) ' "$R" | sed -E 's/^  //; s/ for window 0x[0-9a-f]+//' | paste -sd, -)" "cooperative level 0x813,display mode 640x480x16,viewport 0,0 640x480"
+    expect "renderer: surfaces"                "$(grep -E '^  surface 0x[0-9a-f]+: ' "$R" | sed -E 's/^  surface 0x[0-9a-f]+: //; s/, pixels at 0x[0-9a-f]+//' | paste -sd';' -)" "640x480, 16 bits, caps 0x2238;640x480, 16 bits, caps 0x201c;640x480, 16 bits, caps 0x20800"
     # (DirectDraw calls that return a result code: AddRef returns a count, SetRect TRUE.)
-    expect "renderer: every setup call succeeds" "$(sed -n '/from 0x437845/,/from 0x437f2d/p' $R | grep -E '^call DDRAW' | grep -v '::AddRef ' | grep -vc ' -> 0x0$' | tr -d ' ')" 0
+    expect "renderer: every setup call succeeds" "$(sed -n '/from 0x437845/,/from 0x437f2d/p' "$R" | grep -E '^call DDRAW' | grep -v '::AddRef ' | grep -vc ' -> 0x0$' | tr -d ' ')" 0
     # The first frames: clear_screen (0x408710) through Direct3D's Clear2 and renderer_present
     # (0x437f50) through Flip. The start-up videos: logo1.asf, monolith.asf and presents.asf aren't
     # in the GOG release (the game skips them); topware.asf, logo.asf and intro.asf look missing
     # too (--skip-intro-videos, files.rs INTRO_VIDEOS), so none plays. Then the main menu.
-    expect "videos: missing ones skipped"      "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found' $R | grep -v '(hidden' | grep -oE '[a-z0-9]+\.asf' | paste -sd, -)" "logo1.asf,monolith.asf,presents.asf"
-    expect "videos: intros hidden, none played" "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found \(hidden' $R | grep -oE '[a-z0-9]+\.asf' | paste -sd, -),$(grep -c '^gorky17: video "' $R | tr -d ' ')" "topware.asf,logo.asf,intro.asf,0"
+    expect "videos: missing ones skipped"      "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found' "$R" | grep -v '(hidden' | grep -oE '[a-z0-9]+\.asf' | paste -sd, -)" "logo1.asf,monolith.asf,presents.asf"
+    expect "videos: intros hidden, none played" "$(grep -E '^  CreateFileA\(".*\.asf"\) -> not found \(hidden' "$R" | grep -oE '[a-z0-9]+\.asf' | paste -sd, -),$(grep -c '^gorky17: video "' "$R" | tr -d ' ')" "topware.asf,logo.asf,intro.asf,0"
     # Every Lock is matched by an Unlock (the run ends between frames). Each menu frame locks the
     # render target (lock_render_target, the Software Renderer draws into it).
-    expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' $R | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' $R | tr -d ' ')" "4754,4754"
-    expect "no missing Windows function"       "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
+    expect "frame: surfaces locked, unlocked"  "$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Lock .* -> 0x0$' "$R" | tr -d ' '),$(grep -cE '^call DDRAW.DLL!IDirectDrawSurface4?::Unlock .* -> 0x0$' "$R" | tr -d ' ')" "4754,4754"
+    expect "no missing Windows function"       "$(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" 0
     # The game's message loop (0x403d00) runs: in deterministic mode the window is activated once
     # when shown, and the loop dispatches WM_ACTIVATEAPP and WM_ACTIVATE (both "active").
-    expect "message loop: activation dispatched" "$(messages $R | cut -d, -f4-5)" "0x1c 0x1,0x6 0x1"
+    expect "message loop: activation dispatched" "$(messages "$R" | cut -d, -f4-5)" "0x1c 0x1,0x6 0x1"
     # Frames shown with Flip, in deterministic mode: first 21, all black (the same picture hash:
     # 640x480 pixels of 0): before, between and after the videos, which draw onto the screen.
-    expect "flipped frames: the first, all alike" "$(frames $R | awk '{print $NF}' | uniq -c | head -1 | awk '{print $1}')" 21
-    same "flipped frames: the first picture" "$(frames $R | head -1 | awk '{print $NF}')"
+    expect "flipped frames: the first, all alike" "$(frames "$R" | awk '{print $NF}' | uniq -c | head -1 | awk '{print $1}')" 21
+    same "flipped frames: the first picture" "$(frames "$R" | head -1 | awk '{print $NF}')"
     # Then the main menu (draw_screen 0x405e10, screen 3: draw_main_menu 0x416330), drawn by the
     # game's own Software Renderer into the locked back buffer, from frame 22 on; the lens flare
     # moves. Until the first input (frame 100) the pictures at frames 22 and 99
     # are compared with the baseline.
-    expect "main menu: frames, different pictures" "$(frames $R | sed -n '22,$p' | wc -l | tr -d ' '),$(frames $R | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,326"
-    same "main menu: pictures at frames 22, 99" "$(frames $R | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)"
+    expect "main menu: frames, different pictures" "$(frames "$R" | sed -n '22,$p' | wc -l | tr -d ' '),$(frames "$R" | sed -n '22,$p' | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "679,326"
+    same "main menu: pictures at frames 22, 99" "$(frames "$R" | grep -E '^  frame (22|99):' | awk '{print $NF}' | paste -sd, -)"
     # Direct3D calls the Software Renderer still makes (set_texture_wrap 0x40a400 and set_specular
     # 0x40a470, not guarded by the Software Renderer flag): per menu frame, TEXTUREADDRESSU/V (44, 45)
     # clamp (3) then wrap (1) and SPECULARENABLE (29) off, kept by ddraw.rs.
-    expect "main menu: render states set"      "$(grep '^  render state ' $R | sort | uniq -c | sed 's/^ *//; s/  render state //' | paste -sd, -)" "1358 29 = 0x0,1358 44 = 0x1,1358 44 = 0x3,1358 45 = 0x1,1358 45 = 0x3"
+    expect "main menu: render states set"      "$(grep '^  render state ' "$R" | sort | uniq -c | sed 's/^ *//; s/  render state //' | paste -sd, -)" "1358 29 = 0x0,1358 44 = 0x1,1358 44 = 0x3,1358 45 = 0x1,1358 45 = 0x3"
     # Flip waits for the screen's next refresh (60 a second, clock.rs; DDFLIP_WAIT), as on Windows:
     # the menu draws one frame per refresh, so frame 22 is at refresh 24 and frame 700 at 702,
     # with none skipped in between.
-    expect "refresh: one per menu frame"       "$(grep -oE '^  frame (22|700): .*refresh [0-9]+$' $R | awk '{print $NF}' | paste -sd, -),$(grep -oE '^  frame [0-9]+: .*refresh [0-9]+$' $R | awk '{print $NF}' | awk 'NR>=22{if(p && $1!=p+1)n++; p=$1} END{print n+0}')" "24,702,0"
+    expect "refresh: one per menu frame"       "$(grep -oE '^  frame (22|700): .*refresh [0-9]+$' "$R" | awk '{print $NF}' | paste -sd, -),$(grep -oE '^  frame [0-9]+: .*refresh [0-9]+$' "$R" | awk '{print $NF}' | awk 'NR>=22{if(p && $1!=p+1)n++; p=$1} END{print n+0}')" "24,702,0"
     # The span code the Software Renderer copies and calls (copied_code.c): traced once per address.
-    expect "main menu: copied span code used"  "$(grep -c '^call copied code 0x63da20 (hand-written C; first call, later ones not traced)$' $R | tr -d ' ')" 1
+    expect "main menu: copied span code used"  "$(grep -c '^call copied code 0x63da20 (hand-written C; first call, later ones not traced)$' "$R" | tr -d ' ')" 1
     # The golden run's input (GoldenRun.txt; input.rs): onto "options", click (the options menu),
     # Escape (back), click (the options menu again), onto "back", click (back). As Windows posts it:
     # WM_MOUSEMOVE 0x200, WM_LBUTTONDOWN/UP 0x201/0x202, WM_KEYDOWN/UP 0x100/0x101 with Escape's
     # scan code 1; TranslateMessage adds Escape's character (WM_CHAR 0x102, 0x1b). All reach the
     # window procedure (0x403da0), which hands them to the game's input queue (f_00404110).
-    expect "input: messages posted"            "$(grep '^  input: message' $R | awk '{print $3}' | tr -d , | paste -sd, -)" "0x200,0x201,0x202,0x100,0x101,0x201,0x202,0x200,0x201,0x202"
-    expect "input: Escape, as the game gets it" "$(grep -E '^  -> window procedure 0x403da0\(message 0x10[012], ' $R | sed 's/.*(message //; s/)$//' | paste -sd';' -)" "0x100, 0x1b, 0x10001;0x102, 0x1b, 0x10001;0x101, 0x1b, 0xc0010001"
+    expect "input: messages posted"            "$(grep '^  input: message' "$R" | awk '{print $3}' | tr -d , | paste -sd, -)" "0x200,0x201,0x202,0x100,0x101,0x201,0x202,0x200,0x201,0x202"
+    expect "input: Escape, as the game gets it" "$(grep -E '^  -> window procedure 0x403da0\(message 0x10[012], ' "$R" | sed 's/.*(message //; s/)$//' | paste -sd';' -)" "0x100, 0x1b, 0x10001;0x102, 0x1b, 0x10001;0x101, 0x1b, 0xc0010001"
     # What the input does, fixed by the pictures (looked at: the flare on "options" at 150; the
     # options menu at 250; the main menu at 350; the options menu with the flare on "back" at 550;
     # the main menu at 700).
-    same "input: pictures at 150, 250, 350, 550, 700" "$(frames $R | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)"
+    same "input: pictures at 150, 250, 350, 550, 700" "$(frames "$R" | grep -E '^  frame (150|250|350|550|700):' | awk '{print $NF}' | paste -sd, -)"
     expect "two deterministic runs with the window: same log" "$(cmp -s <(grep -v '^gorky17: sound saved: ' "$d/deterministic_run_1.txt") <(grep -v '^gorky17: sound saved: ' "$d/deterministic_run_2.txt") && echo same || echo differ)" same
 }
 
@@ -334,7 +334,7 @@ group_newgame() {
     # opening dialogue (frame 1000: Thiery Trantigne speaking).
     run "$d/new_game.txt" --trace --deterministic --skip-intro-videos --skip-videos-after 3 --input Source/Runtime/NewGame.txt --quit-after-frames 1000 --save-sound "$d/new_game.wav" --saves "$d/Saves"
     local R="$d/new_game.txt"
-    expect "new game: ends at frame 1000"      "$code $(grep -c '^gorky17: quitting after 1000 frames (--quit-after-frames)$' $R | tr -d ' ')" "4 1"
+    expect "new game: ends at frame 1000"      "$code $(grep -c '^gorky17: quitting after 1000 frames (--quit-after-frames)$' "$R" | tr -d ' ')" "4 1"
     # The cutscene's sound follows mvolume (amstream.rs): with all three volumes at 0 the run
     # records no sound, and with --original-video-volume only the cutscene's sound is left.
     mkdir -p "$d/SavesQuiet"
@@ -345,37 +345,37 @@ group_newgame() {
     peak() { python3 -I -c 'import wave,array,sys
 w=wave.open(sys.argv[1]); d=array.array("h",w.readframes(w.getnframes())); print(max(map(abs,d)))' "$1"; }
     expect "new game: the cutscene's sound follows mvolume" "$(peak "$d/quiet.wav"),$(peak "$d/full.wav" | awk '{print ($1>1000)}')" "0,1"
-    expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
-    expect "new game: cutscene played, 3 s"    "$(grep -E '^gorky17: video "' $R | sed 's/^gorky17: video //'),$(grep -oE '^  video ends after [0-9.]+ s of [0-9.]+ s' $R | sed 's/^  //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s, sound 114.0 s from 0.200 s,video ends after 3.0 s of 114.2 s'
+    expect "new game: no missing Windows function" "$(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" 0
+    expect "new game: cutscene played, 3 s"    "$(grep -E '^gorky17: video "' "$R" | sed 's/^gorky17: video //'),$(grep -oE '^  video ends after [0-9.]+ s of [0-9.]+ s' "$R" | sed 's/^  //')" '"c:\gorky17\avi\introkon.asf": 640x180, 114.2 s, sound 114.0 s from 0.200 s,video ends after 3.0 s of 114.2 s'
     # The video player (amstream.rs on FFmpeg): the game draws each picture straight onto the
     # screen (the primary surface); the pictures at screens 300, 600 and 900 are compared with the baseline.
-    expect "video: DirectShow calls"           "$(grep -oE '^call AMSTREAM\.DLL![A-Za-z0-9:]+' $R | sort -u | sed 's/^call AMSTREAM.DLL!//' | paste -sd, -)" \
+    expect "video: DirectShow calls"           "$(grep -oE '^call AMSTREAM\.DLL![A-Za-z0-9:]+' "$R" | sort -u | sed 's/^call AMSTREAM.DLL!//' | paste -sd, -)" \
         "IAMMultiMediaStream::AddMediaStream,IAMMultiMediaStream::AddRef,IAMMultiMediaStream::GetDuration,IAMMultiMediaStream::GetMediaStream,IAMMultiMediaStream::GetTime,IAMMultiMediaStream::Initialize,IAMMultiMediaStream::OpenFile,IAMMultiMediaStream::Release,IAMMultiMediaStream::SetState,IDirectDrawMediaStream::CreateSample,IDirectDrawMediaStream::QueryInterface,IDirectDrawMediaStream::Release,IDirectDrawStreamSample::GetSurface,IDirectDrawStreamSample::Release,IDirectDrawStreamSample::Update"
     # The video's picture goes through a surface of its size (caps 0x840), locked with the old
     # IDirectDrawSurface interface: the only user of those methods.
-    expect "video: its surface and methods"    "$(grep -E '^  surface 0x[0-9a-f]+: ' $R | sed -E 's/^  surface 0x[0-9a-f]+: //; s/, pixels at 0x[0-9a-f]+//' | tail -1),$(grep -oE '^call DDRAW\.DLL!IDirectDrawSurface::[A-Za-z]+' $R | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" "640x180, 16 bits, caps 0x840,IDirectDrawSurface::Lock,IDirectDrawSurface::Release,IDirectDrawSurface::Unlock"
-    expect "video: released"                   "$(grep -c 'multimedia stream .* released, its video closed' $R | tr -d ' ')" 1
+    expect "video: its surface and methods"    "$(grep -E '^  surface 0x[0-9a-f]+: ' "$R" | sed -E 's/^  surface 0x[0-9a-f]+: //; s/, pixels at 0x[0-9a-f]+//' | tail -1),$(grep -oE '^call DDRAW\.DLL!IDirectDrawSurface::[A-Za-z]+' "$R" | sed 's/^call DDRAW.DLL!//' | sort -u | paste -sd, -)" "640x180, 16 bits, caps 0x840,IDirectDrawSurface::Lock,IDirectDrawSurface::Release,IDirectDrawSurface::Unlock"
+    expect "video: released"                   "$(grep -c 'multimedia stream .* released, its video closed' "$R" | tr -d ' ')" 1
     # The video layer (display.rs, VideoPicture): the cutscene is found line-doubled from its
     # first screen and the layer ends with it (the window draws it; the game's pictures unchanged).
-    expect "video: layer on and off"           "$(grep -E '^  video layer (on|off) at screen' $R | sed 's/^  video layer //' | paste -sd, -)" "on at screen 1,off at screen 1000"
-    expect "video: screen pictures, different" "$(grep -c '^  screen [0-9]*:' $R | tr -d ' '),$(grep -oE '^  screen [0-9]+: picture [0-9a-f]+' $R | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "1039,73"
-    same "video: pictures at screens 300, 600, 900" "$(grep -E '^  screen (300|600|900):' $R | awk '{print $NF}' | paste -sd, -)"
+    expect "video: layer on and off"           "$(grep -E '^  video layer (on|off) at screen' "$R" | sed 's/^  video layer //' | paste -sd, -)" "on at screen 1,off at screen 1000"
+    expect "video: screen pictures, different" "$(grep -c '^  screen [0-9]*:' "$R" | tr -d ' '),$(grep -oE '^  screen [0-9]+: picture [0-9a-f]+' "$R" | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" "1039,73"
+    same "video: pictures at screens 300, 600, 900" "$(grep -E '^  screen (300|600|900):' "$R" | awk '{print $NF}' | paste -sd, -)"
     # After the cutscene's 3 s the location loads (the loading thread's first turn); the `save`
     # group skips the cutscene with Escape and gets there at 3.5 s.
-    expect "new game: location loads at"       "$(grep -m1 -oE '^  thread 0 -> thread 1 at [0-9]+ ms' $R | grep -oE '[0-9]+ ms')" "6516 ms"
-    expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: start 0x[0-9a-f]+|ended \([A-Za-z]+)' $R | sed 's/^  //' | paste -sd';' -),$(grep -c '^  thread [0-9] -> thread [0-9] at ' $R | tr -d ' ')" "thread 1 created: start 0x410f50;thread 1 ended (ExitThread,84"
+    expect "new game: location loads at"       "$(grep -m1 -oE '^  thread 0 -> thread 1 at [0-9]+ ms' "$R" | grep -oE '[0-9]+ ms')" "6516 ms"
+    expect "new game: loading thread, switches" "$(grep -oE '^  thread 1 (created: start 0x[0-9a-f]+|ended \([A-Za-z]+)' "$R" | sed 's/^  //' | paste -sd';' -),$(grep -c '^  thread [0-9] -> thread [0-9] at ' "$R" | tr -d ' ')" "thread 1 created: start 0x410f50;thread 1 ended (ExitThread,84"
     # The spinner stays for two full turns of its 20 frames (loading.rs): the counter must reach 40,
     # and the thread runs from the first to the last turn change for at least 800 ms (20 ms per
     # frame, 2 x 20 frames).
-    expect "new game: spinner shows 2 full turns" "$(grep -oE '^  loading animation: [0-9]+ frames, counter [0-9]+ -> [0-9]+' $R | sed 's/^  //'),$(grep -E '^  thread [0-9] -> thread [0-9] at ' $R | awk '{t=$(NF-1)+0; if (!f) f=t; l=t} END {print (l-f >= 800 ? "800+" : "short")}')" "loading animation: 20 frames, counter 0 -> 40,800+"
+    expect "new game: spinner shows 2 full turns" "$(grep -oE '^  loading animation: [0-9]+ frames, counter [0-9]+ -> [0-9]+' "$R" | sed 's/^  //'),$(grep -E '^  thread [0-9] -> thread [0-9] at ' "$R" | awk '{t=$(NF-1)+0; if (!f) f=t; l=t} END {print (l-f >= 800 ? "800+" : "short")}')" "loading animation: 20 frames, counter 0 -> 40,800+"
     # Sound (miles.rs): what the location loads and plays by frame 1000 (music, ambient loops,
     # effects, the dialogue's speech), and the recording's length.
     # Only that sound works, not what this release's language has (speech differs by language):
     # music or speech (MP3) and effects (WAV) were loaded, and the saved recording is there and
     # holds sound (non-zero bytes), not silence.
-    expect "new game: MP3 and WAV loaded"      "MP3 $([ "$(grep -cE '^  sound 0x[0-9a-f]+: MP3' $R)" -gt 0 ] && echo yes || echo no),WAV $([ "$(grep -cE '^  sound 0x[0-9a-f]+: WAV' $R)" -gt 0 ] && echo yes || echo no)" "MP3 yes,WAV yes"
-    expect "new game: recording has sound"     "$(grep -c '^gorky17: sound saved: ' $R | tr -d ' '),$([ "$(LC_ALL=C tr -d '\0' < "${R%.txt}.wav" | wc -c)" -gt 100000 ] && echo sound || echo silent)" "1,sound"
-    same "new game: pictures at 212, 1000" "$(frames $R | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)"
+    expect "new game: MP3 and WAV loaded"      "MP3 $([ "$(grep -cE '^  sound 0x[0-9a-f]+: MP3' "$R")" -gt 0 ] && echo yes || echo no),WAV $([ "$(grep -cE '^  sound 0x[0-9a-f]+: WAV' "$R")" -gt 0 ] && echo yes || echo no)" "MP3 yes,WAV yes"
+    expect "new game: recording has sound"     "$(grep -c '^gorky17: sound saved: ' "$R" | tr -d ' '),$([ "$(LC_ALL=C tr -d '\0' < "${R%.txt}.wav" | wc -c)" -gt 100000 ] && echo sound || echo silent)" "1,sound"
+    same "new game: pictures at 212, 1000" "$(frames "$R" | grep -E '^  frame (212|1000):' | awk '{print $NF}' | paste -sd, -)"
 }
 
 group_save() {
@@ -385,11 +385,11 @@ group_save() {
     expect "battle save: made in slot 1"       "$code $(ls "$d/BattleSaves/SaveGame" | paste -sd, -)" "4 1.bmp,1.sav,1.sav.dat"
     # The cutscene is skipped with Escape, scripted to wait for the video (input.rs, "video"): the
     # game's player stops on Escape, Space or a mouse button (play_video, f_00436ae0).
-    expect "battle save: Escape skips the cutscene" "$(grep -E '^  script at frame 200, in a video: |^gorky17: video "' $R | sed -E 's/^gorky17: video "[^"]*\\([a-z]+\.asf)".*/\1/; s/^  script at frame 200, in a video: //' | paste -sd, -)" "introkon.asf,Key(Escape, true),Key(Escape, false)"
+    expect "battle save: Escape skips the cutscene" "$(grep -E '^  script at frame 200, in a video: |^gorky17: video "' "$R" | sed -E 's/^gorky17: video "[^"]*\\([a-z]+\.asf)".*/\1/; s/^  script at frame 200, in a video: //' | paste -sd, -)" "introkon.asf,Key(Escape, true),Key(Escape, false)"
     # Skipped, the location loads at 3.5 s of game time (the loading thread's first turn), not after
     # the cutscene's 114 s (`newgame`).
-    expect "battle save: location loads at"   "$(grep -m1 -oE '^  thread 0 -> thread 1 at [0-9]+ ms' $R | grep -oE '[0-9]+ ms')" "3516 ms"
-    expect "battle save: no missing Windows function" "$(grep -c 'not implemented yet: ' $R | tr -d ' ')" 0
+    expect "battle save: location loads at"   "$(grep -m1 -oE '^  thread 0 -> thread 1 at [0-9]+ ms' "$R" | grep -oE '[0-9]+ ms')" "3516 ms"
+    expect "battle save: no missing Windows function" "$(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" 0
 }
 
 group_battle() {
@@ -401,12 +401,12 @@ group_battle() {
     use_battle_save "$d/BattleLoad"
     run "$d/battle.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/Battle.txt --quit-after-frames 1400 --saves "$d/BattleLoad"
     local R="$d/battle.txt"
-    expect "battle: ends at frame 1400, nothing missing" "$code $(grep -c 'not implemented yet: ' $R | tr -d ' ')" "4 0"
-    expect "battle: menu sorts saves by time"  "$(grep -c '^call KERNEL32.DLL!CompareFileTime ' $R | tr -d ' ')" 1
-    expect "battle: autosave, location, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' $R | paste -sd, -),$(grep -c '^  CreateFileA("C:\\GORKY17\\dat\\01__port_bulldozer\\sprite.dat") -> opened' $R | tr -d ' ')" "316:,344:,1"
-    expect "battle: generated converters (save picture, JPEG)" "$(grep '^call generated code ' $R | sed -E 's/^call generated code 0x[0-9a-f]+ \(//; s/; hand-written C.*//' | sort | uniq -c | sed 's/^ *//' | paste -sd'|' -)" \
+    expect "battle: ends at frame 1400, nothing missing" "$code $(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" "4 0"
+    expect "battle: menu sorts saves by time"  "$(grep -c '^call KERNEL32.DLL!CompareFileTime ' "$R" | tr -d ' ')" 1
+    expect "battle: autosave, location, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' "$R" | paste -sd, -),$(grep -c '^  CreateFileA("C:\\GORKY17\\dat\\01__port_bulldozer\\sprite.dat") -> opened' "$R" | tr -d ' ')" "316:,344:,1"
+    expect "battle: generated converters (save picture, JPEG)" "$(grep '^call generated code ' "$R" | sed -E 's/^call generated code 0x[0-9a-f]+ \(//; s/; hand-written C.*//' | sort | uniq -c | sed 's/^ *//' | paste -sd'|' -)" \
         "1 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff0000 >> 16 >> 3) & 0x1f|2 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff0000 >> 16 << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff >> 3) & 0x1f"
-    same "battle: pictures at 1000, 1400" "$(frames $R | grep -E '^  frame (1000|1400):' | awk '{print $NF}' | paste -sd, -)"
+    same "battle: pictures at 1000, 1400" "$(frames "$R" | grep -E '^  frame (1000|1400):' | awk '{print $NF}' | paste -sd, -)"
 }
 
 group_cursor() {
@@ -460,13 +460,13 @@ group_rocket() {
     run "$d/rocket_tick.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleRocket.txt --quit-after-frames 1600 --log-camera --tick-effects \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
     local R="$d/rocket.txt"
-    expect "rocket: the weapon and rockets made, equipped" "$(grep -E '^gorky17: repair: ' $R | sed 's/^gorky17: repair: //' | paste -sd'|' -)" \
+    expect "rocket: the weapon and rockets made, equipped" "$(grep -E '^gorky17: repair: ' "$R" | sed 's/^gorky17: repair: //' | paste -sd'|' -)" \
         "new cw_rocket_launcher.s for Sullivan|repair_0_cw_rocket_launcher equipped by Sullivan|new ca_rockets.s for Sullivan"
     # Each kind of place effects.rs blends: on how many drawings a moving one stood still, with
     # and without (projectile: the rocket, a class rule; particles: the hit spider's blood, 105
     # drops blood.rs makes for the game's 15, a rule on
     # their array; sprite: the smoke trail's puffs, through the sprite_draw_world hook).
-    counts() { echo "$(Tools/Analysis/Scripts/EffectsLog.py $R $1 | grep '^ALL' | sed 's/^ALL //') | $(Tools/Analysis/Scripts/EffectsLog.py "$d/rocket_tick.txt" $1 | grep '^ALL' | sed 's/^ALL //')"; }
+    counts() { echo "$(Tools/Analysis/Scripts/EffectsLog.py "$R" $1 | grep '^ALL' | sed 's/^ALL //') | $(Tools/Analysis/Scripts/EffectsLog.py "$d/rocket_tick.txt" $1 | grep '^ALL' | sed 's/^ALL //')"; }
     expect "rocket: projectile: still, moving (between ticks | --tick-effects)" "$(counts projectile)" "places=1 still=0 moving=36 | places=1 still=17 moving=35"
     expect "rocket: particles: still, moving (between ticks | --tick-effects)" "$(counts particles)" "places=105 still=0 moving=2663 | places=105 still=1174 moving=2453"
     expect "rocket: sprite: still, moving (between ticks | --tick-effects)" "$(counts sprite)" "places=9 still=0 moving=486 | places=9 still=234 moving=477"
@@ -484,8 +484,8 @@ group_aim() {
     run "$d/aim.txt" --trace --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Runtime/BattleAimPanel.txt --quit-after-frames 1200 --saves "$d/AimLoad"
     local R="$d/aim.txt"
     expect "aim: ends at frame 1200"          "$code" 4
-    expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' $R | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "mode 0x452520 is running|click on the battle panel in mode 0x452520, cancelled"
-    expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' $R | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
+    expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' "$R" | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "mode 0x452520 is running|click on the battle panel in mode 0x452520, cancelled"
+    expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' "$R" | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
         "1011: 45x45, hotspot 22,22|1041: 45x45, hotspot 22,22|1101: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
 }
 
@@ -500,9 +500,9 @@ group_items() {
     run "$d/items.txt" --trace --deterministic --skip-intro-videos --input Source/Runtime/BattleItemList.txt --quit-after-frames 1250 --saves "$d/ItemsLoad"
     local R="$d/items.txt"
     expect "items: ends at frame 1250"         "$code" 4
-    expect "items: 9 entries in 3 columns"     "$(grep -E '^gorky17: item list: ' $R | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
-    same "items: picture with the list open" "$(frames $R | grep -E '^  frame 1100:' | awk '{print $NF}')"
-    same "items: picture after the pick" "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')"
+    expect "items: 9 entries in 3 columns"     "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
+    same "items: picture with the list open" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
+    same "items: picture after the pick" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
 }
 
 group_direct3d() {
@@ -515,13 +515,13 @@ group_direct3d() {
     use_battle_save "$d/BattleLoad"
     run "$d/direct3d.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --save-screens "$d/Screens" --screens-every 1200 --saves "$d/BattleLoad"
     local R="$d/direct3d.txt"
-    expect "direct3d: ends at frame 1200, nothing missing" "$code $(grep -c 'not implemented yet: ' $R | tr -d ' ')" "4 0"
-    expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' $R | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
-    expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' $R | tr -d ' ')" 0
+    expect "direct3d: ends at frame 1200, nothing missing" "$code $(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" "4 0"
+    expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' "$R" | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
+    expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' "$R" | tr -d ' ')" 0
     expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
     # The old hashes and what changed them are in this file's git history (before 2026-11-22).
-    same "direct3d: picture at 1200" "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')"
-    expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' $R | tr -d ' ')" 0
+    same "direct3d: picture at 1200" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
+    expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' "$R" | tr -d ' ')" 0
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
@@ -542,8 +542,8 @@ group_direct3d() {
     use_battle_save "$d/BattleLoad32"
     run "$d/direct3d_32.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 3.2 --input Source/Runtime/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad32"
     R="$d/direct3d_32.txt"
-    expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' $R | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' $R | tr -d ' ')" "4 2048x1536 0"
-    same "direct3d 3.2x: picture at 1200" "$(frames $R | grep -E '^  frame 1200:' | awk '{print $NF}')"
+    expect "direct3d 3.2x: ends, size, calibrated" "$code $(grep -oE '^gorky17: Direct3D on Metal: [0-9]+x[0-9]+' "$R" | head -1 | awk '{print $NF}') $(grep -c 'DirectX initialization failure' "$R" | tr -d ' ')" "4 2048x1536 0"
+    same "direct3d 3.2x: picture at 1200" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
 }
 
 group_native() {
