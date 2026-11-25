@@ -6,7 +6,7 @@ The plan, the decisions in force and open questions: short enough to read at the
 - `DECISIONS.md`: every decision with its full reason (also the superseded ones). New decisions get a row there and one line here.
 - `HISTORY.md`: the finished phases (0–4b) and their checklists, the Phase 1 summary, answered questions, old status lines (the status section was removed 2026-11-23).
 - `ANALYSIS.md` (Phase 1 steps, "Step N"), `RECOMPILER.md` (Phase 2, M1–M7), `RUNTIME.md` (Phase 3–4, R0–R6 and later): detailed results with every number. `DATAMINE.md`: the game's content from its files (locations, combat encounters, monsters, characters, dialogues, weapons, items), cut content marked: among it 9 weapons no script creates (a finished Revolver and Flare Gun whose ammo every hero carries as an empty stack), the Shoggoth, 3 dialogues never shown and 9 cutscenes never started.
-- `PERFORMANCE.md`: what the port costs on the CPU and GPU now (Trabant battle profile: frame ~11 ms, GPU 8.7 ms busy, the per-frame Lock round trip and the shadow maps the largest parts), how to measure it (`ProfileTrabant.sh`). Updated with every performance change.
+- `PERFORMANCE.md`: what the port costs on the CPU and GPU now (Trabant battle: frame 11 → 5.5 ms unthrottled, GPU busy 8.7 → 6.6 ms, the CPU no longer waits for the GPU; the shadow pass is the largest part left), the changes made and how to measure it (`ProfileTrabant.sh`). Updated with every performance change.
 - `Tools/Recompiler/Design.md`: the recompiler's design (section 15: rules for Rust code between generated functions). `Tools/Analysis/Ghidra/SKILL.md`: general Ghidra know-how. `TODO.md`: the work list: the user's fixes and ideas, the bugs of the port and of the original game.
 
 ---
