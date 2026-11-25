@@ -396,6 +396,11 @@ pub struct State {
     /// shrink, the CPU waits for the GPU), as does a colour Lock; not painting every depth at
     /// the Unlock instead (the game writes all of them, direct3d.rs `lock`).
     pub original_depth_lock: bool,
+    /// --original-interface-lock: the location's interface pass after the 3D reads the GPU's
+    /// picture back (a shrink, the CPU waits) before the game draws over it, instead of the game
+    /// writing into the background it drew before and the written pixels going over the twin
+    /// (direct3d.rs `lock`, overlay).
+    pub original_interface_lock: bool,
     /// --original-text-edges: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
@@ -771,6 +776,7 @@ fn game() {
             original_blood: flag("--original-blood"),
             original_text_edges: flag("--original-text-edges"),
             original_depth_lock: flag("--original-depth-lock"),
+            original_interface_lock: flag("--original-interface-lock"),
             shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
             shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
             dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),

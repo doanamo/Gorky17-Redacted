@@ -34,10 +34,15 @@ pub static ORIGINAL_LOCKS: AtomicBool = AtomicBool::new(false);
 /// `lock_render_target` (`f_00407f50`, cdecl: pointer out, pitch out, two flags).
 pub const LOCK_RENDER_TARGET: u32 = 0x0040_7f50;
 /// Return addresses of the calls: `draw_main_menu`'s for `menu_draw_software` and for the border,
-/// `draw_screen`'s for `console_lines_draw`.
+/// `draw_screen`'s for `console_lines_draw`, and `location_frame`'s for the interface pass after
+/// the 3D (`FROM_LOCATION_INTERFACE`: not skipped, but written over the picture without a
+/// read-back, direct3d.rs `lock`).
 const FROM_MENU_SOFTWARE: u32 = 0x0041_6712;
 const FROM_MENU_BORDER: u32 = 0x0041_6949;
 const FROM_CONSOLE: u32 = 0x0040_5f0a;
+const FROM_LOCATION_INTERFACE: u32 = 0x0042_0a3a;
+/// `location_frame`'s Lock for the background before the 3D: the game writes the whole picture.
+const FROM_LOCATION_BACKGROUND: u32 = 0x0042_0837;
 
 const MENU: u32 = 0x0056_dde0; // the current menu (menu_draw_software's `this`)
 const CONSOLE: u32 = 0x0056_e260; // the console's object (console_lines_draw's `this`)
@@ -54,6 +59,18 @@ pub fn lock(c: &mut Cpu) -> bool {
         FROM_MENU_SOFTWARE => menu_items_draw_nothing(),
         FROM_MENU_BORDER => border_on_gpu(),
         FROM_CONSOLE => rd8(rd32(CONSOLE).wrapping_add(0x76dc)) == 0,
+        FROM_LOCATION_INTERFACE => {
+            if let Some(r) = crate::state().ddraw.metal.as_mut() {
+                r.next_lock_is_interface();
+            }
+            false
+        }
+        FROM_LOCATION_BACKGROUND => {
+            if let Some(r) = crate::state().ddraw.metal.as_mut() {
+                r.next_lock_is_background();
+            }
+            false
+        }
         _ => false,
     };
     if skip {

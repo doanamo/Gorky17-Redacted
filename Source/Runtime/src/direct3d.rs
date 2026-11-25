@@ -179,6 +179,10 @@ struct Target {
     samples: Option<Texture>,
     /// Drawn by the GPU since guest memory last got its picture.
     newer: bool,
+    /// The interface was painted over the picture without shrinking it first (`lock`, the
+    /// write-only Lock): guest memory lacks the GPU's drawing, so `sync` and a resize must
+    /// shrink this twin although `newer` is false.
+    lagging: bool,
     /// The guest pixels that still hold a shrunk colour (with `MARK`), not one the game wrote.
     marked: Vec<bool>,
     /// Per game pixel: the colour last painted into the twin there (`paint_pixels`), and
@@ -675,6 +679,43 @@ fragment float4 fragment_shrink_color(Plain in [[stage_in]], texture2d<float> co
             sum += color.read(uint2(x, y));
     return sum / float((to.x - from.x) * (to.y - from.y));
 }
+
+// The game's interface over the GPU's picture (the Lock after the 3D, `Renderer::lock`): the
+// pixels the game wrote (alpha 0xff) are blended over the twin, premultiplied, with the same
+// filters as `filtered` but the taps that the game did not write counting as transparent: the
+// twin's own pixels, not guest memory's, show through at the edges.
+float4 overlay_tap(const device uint *pixels, int2 p) {
+    p = clamp(p, int2(0), int2(GAME_LAST, 479));
+    uint v = pixels[p.y * GAME_COLS + p.x];
+    float a = (v >> 24) != 0 ? 1.0 : 0.0;
+    return float4(unpack_unorm4x8_to_float(v).zyx * a, a);
+}
+fragment float4 fragment_paint_overlay(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
+                                       constant Fit &f [[buffer(1)]]) {
+    float2 texel = game_position(in.position.xy, f);
+    uint2 n = game_pixel(texel);
+    if ((pixels[n.y * GAME_COLS + n.x] >> 24) == 0) discard_fragment();
+    if (f.smooth != 0.0) {
+        float2 t = texel - 0.5;
+        int2 i = int2(floor(t));
+        float2 g = t - floor(t);
+        float2 w[4] = { g * (-0.5 + g * (1.0 - 0.5 * g)), 1.0 + g * g * (-2.5 + 1.5 * g),
+                        g * (0.5 + g * (2.0 - 1.5 * g)), g * g * (-0.5 + 0.5 * g) };
+        float4 sum = 0.0;
+        for (int y = 0; y < 4; y++)
+            for (int x = 0; x < 4; x++)
+                sum += overlay_tap(pixels, i + int2(x - 1, y - 1)) * w[x].x * w[y].y;
+        return saturate(sum);
+    }
+    float2 d = fract(texel) - 0.5;
+    float range = 0.5 - 0.5 / f.prescale;
+    float2 t = floor(texel) + (d - clamp(d, -range, range)) * f.prescale;
+    int2 i = int2(floor(t));
+    float2 w = t - floor(t);
+    float4 top = mix(overlay_tap(pixels, i), overlay_tap(pixels, i + int2(1, 0)), w.x);
+    float4 bottom = mix(overlay_tap(pixels, i + int2(0, 1)), overlay_tap(pixels, i + int2(1, 1)), w.x);
+    return mix(top, bottom, w.y);
+}
 "#;
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
@@ -779,6 +820,7 @@ pub struct Renderer {
     /// --filter metalfx: the scaler for the twins' size (made when first needed).
     upscaler: Option<Upscaler>,
     paint_upscaled: Pipeline,
+    paint_overlay: Pipeline,
     targets: Vec<Target>,
     depth: Texture,
     /// The depth twin has been filled from guest memory (or cleared) at least once.
@@ -821,6 +863,13 @@ pub struct Renderer {
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
     locked: HashMap<u32, Vec<u16>>,
+    /// The surfaces locked write-only (`lock`) until their Unlock: the game's writes are painted
+    /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it.
+    overlay_locked: std::collections::HashSet<u32>,
+    /// The next colour Lock is the location's interface pass (empty_locks.rs).
+    interface_next: bool,
+    /// The next colour Lock is the location's background pass before the 3D (empty_locks.rs).
+    background_next: bool,
     /// `--study-lock-fill`: the surfaces locked with the study's fill, until their Unlock.
     studied: std::collections::HashSet<u32>,
     /// The pictures handed to the window, copies of the front twin, each with the frame it last
@@ -901,6 +950,24 @@ impl Renderer {
         ];
         let paint = pipeline("vertex_full", "fragment_paint", &bgra, true, MTLColorWriteMask::All)?;
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
+        let paint_overlay = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setRasterSampleCount(samples);
+            d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
+            d.setFragmentFunction(Some(&*function(&library, "fragment_paint_overlay")?));
+            // SAFETY: attachment 0 exists.
+            let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+            a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            // Premultiplied: the shader's colour plus what shows through its alpha.
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+            a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+            a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_paint_overlay: {e}"))?
+        };
+
         let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
         let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], false, MTLColorWriteMask::All)?;
@@ -941,6 +1008,7 @@ impl Renderer {
             filter,
             upscaler: None,
             paint_upscaled,
+            paint_overlay,
             targets: Vec::new(),
             depth,
             depth_ready: false,
@@ -966,6 +1034,9 @@ impl Renderer {
             shadow,
             pass: None,
             locked: HashMap::new(),
+            overlay_locked: std::collections::HashSet::new(),
+            interface_next: false,
+            background_next: false,
             studied: std::collections::HashSet::new(),
             shown: Vec::new(),
             frames: 0,
@@ -1009,7 +1080,7 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, newer: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], interface: false });
+            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], interface: false });
         }
         let index = self.target_index(target.surface).expect("target");
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -1046,7 +1117,7 @@ impl Renderer {
         self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone() });
         if new {
             let all = read_surface(target.pixels, target.pitch);
-            self.paint_pixels(&encoder, index, &all, None);
+            self.paint_pixels(&encoder, index, &all, None, false);
         }
         if !self.depth_ready {
             if let Some(d) = depth {
@@ -1129,7 +1200,7 @@ impl Renderer {
     /// tooltip or a dragged item drawn over the background, then the background back), the
     /// fringe must go too, or a ghost of the old picture stays (the inventory's smear). A
     /// neighbour that still holds a shrunk colour is painted with the mark taken off.
-    fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>) -> usize {
+    fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool) -> usize {
         // Only the rows between the first and the last changed one are compared and grown.
         let (y0, y1) = match before {
             Some(b) => match changed_rows(pixels, b) {
@@ -1172,7 +1243,15 @@ impl Renderer {
             return 0;
         }
         let filter = self.paint_filter(index);
-        let painted = if before.is_some() { grow(&needed, reach(filter), (y0, y1)) } else { needed.clone() };
+        // An overlay (the write-only Lock) paints only what the game wrote: the neighbours' own
+        // colours in guest memory are the background's, not the GPU's picture.
+        let painted = if overlay {
+            needed.clone()
+        } else if before.is_some() {
+            grow(&needed, reach(filter), (y0, y1))
+        } else {
+            needed.clone()
+        };
         let t = &mut self.targets[index];
         let marked = &mut t.marked;
         let (painted_colors, drawn) = (&mut t.painted, &mut t.drawn);
@@ -1220,13 +1299,17 @@ impl Renderer {
             .collect();
         if n > 0 {
             self.scissor.set(Some(bounds));
-            match if filter == Filter::MetalFx { self.upscaled(&values) } else { None } {
-                Some(upscaled) => {
-                    // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
-                    unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
-                    self.full_pass(encoder, &self.paint_upscaled, &values, self.depth_state(8, false));
+            if overlay {
+                self.full_pass(encoder, &self.paint_overlay, &values, self.depth_state(8, false));
+            } else {
+                match if filter == Filter::MetalFx { self.upscaled(&values) } else { None } {
+                    Some(upscaled) => {
+                        // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
+                        unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
+                        self.full_pass(encoder, &self.paint_upscaled, &values, self.depth_state(8, false));
+                    }
+                    None => self.full_pass(encoder, &self.paint, &values, self.depth_state(8, false)),
                 }
-                None => self.full_pass(encoder, &self.paint, &values, self.depth_state(8, false)),
             }
             self.scissor.set(None);
         }
@@ -1958,20 +2041,51 @@ impl Renderer {
         entry.current = index;
     }
 
+    /// The next `lock` is the location's interface pass after the 3D (empty_locks.rs).
+    pub fn next_lock_is_interface(&mut self) {
+        self.interface_next = true;
+    }
+
+    /// The next `lock` is the location's background pass before the 3D: it writes the whole
+    /// picture, so a twin that only lags behind memory (`Target::lagging`) needs no shrink.
+    pub fn next_lock_is_background(&mut self) {
+        self.background_next = true;
+    }
+
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,
     /// guest memory gets the shrunk picture first; then its memory is kept, for `unlock`.
     pub fn lock(&mut self, surface: Mem, depth: Option<Mem>) {
+        let interface = std::mem::take(&mut self.interface_next);
+        let background = std::mem::take(&mut self.background_next);
+        self.overlay_locked.remove(&surface.surface);
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
         let index = self.target_index(surface.surface);
         if index.is_none() && !is_depth {
             return;
         }
-        let color_newer = index.is_some_and(|i| self.targets[i].newer);
+        let drew = index.is_some_and(|i| self.targets[i].newer);
+        // Any other Lock of a twin that lags behind memory (an interface painted over it
+        // without a read-back) gets the picture first, as one the GPU drew into.
+        let color_newer = drew || index.is_some_and(|i| self.targets[i].lagging && !background);
+        // The location's interface pass after the 3D: the game only writes over the picture
+        // (the lock study), so it is not shrunk into memory; memory keeps the background it
+        // wrote before the 3D, with `MARK` flipped so that any write counts, and the Unlock
+        // paints the written pixels over the twin (`paint_pixels`, overlay). Not in widescreen.
+        let overlay = interface && drew && !is_depth && !crate::state().original_interface_lock && !crate::widescreen::enabled() && crate::state().study_lock_fill.is_none();
         if self.log {
             eprintln!("bridge: lock {:#x}{} newer {} depth_newer {}", surface.surface, if is_depth { " (Z)" } else { "" }, color_newer, self.depth_newer);
         }
         let skip_depth_shrink = !crate::state().original_depth_lock;
-        if color_newer || (is_depth && self.depth_newer) {
+        if overlay {
+            let i = index.expect("colour Lock");
+            xor_picture(surface.pixels, surface.pitch, MARK);
+            let t = &mut self.targets[i];
+            t.marked.fill(true);
+            t.interface = true;
+            t.newer = false;
+            t.lagging = true;
+            self.overlay_locked.insert(surface.surface);
+        } else if color_newer || (is_depth && self.depth_newer) {
             if is_depth && skip_depth_shrink {
                 // The game writes every depth at this Lock (the lock study: all 307,200 at every
                 // Z-buffer Lock), so nothing is read back: every depth is painted at the Unlock
@@ -2047,6 +2161,7 @@ impl Renderer {
         if let Some(t) = self.textures.get_mut(&surface.surface) {
             t.stale = true;
         }
+        let overlay = self.overlay_locked.remove(&surface.surface);
         let Some(before) = self.locked.remove(&surface.surface) else { return };
         let after = read_surface(surface.pixels, surface.pitch);
         if self.studied.remove(&surface.surface) {
@@ -2069,7 +2184,7 @@ impl Renderer {
         } else if self.target_index(surface.surface).is_some() {
             let encoder = self.encoder(surface, depth);
             let index = self.target_index(surface.surface).expect("target");
-            let needed = self.paint_pixels(&encoder, index, &after, Some(&before));
+            let needed = self.paint_pixels(&encoder, index, &after, Some(&before), overlay);
             if self.log {
                 eprintln!("bridge: painted {needed} pixels the twin did not show yet");
             }
@@ -2094,6 +2209,7 @@ impl Renderer {
             let pixels = read_shrunk_color(&self.shrunk_color);
             write_picture(m.pixels, m.pitch, &pixels);
             self.targets[index].newer = false;
+            self.targets[index].lagging = false;
             self.targets[index].interface = true;
             self.targets[index].marked.fill(true);
         }
@@ -2144,7 +2260,7 @@ impl Renderer {
     /// Guest memory of `surface` gets its twin's picture if the GPU drew since (for saving
     /// screens and hashes).
     pub fn sync(&mut self, surface: Mem) {
-        if let Some(i) = self.target_index(surface.surface).filter(|&i| self.targets[i].newer) {
+        if let Some(i) = self.target_index(surface.surface).filter(|&i| self.targets[i].newer || self.targets[i].lagging) {
             self.shrink_into_memory(Some((i, Some(surface))), None);
         }
     }
@@ -2298,7 +2414,7 @@ impl Renderer {
         for m in [front, back] {
             if let Some(i) = self.target_index(m.surface) {
                 let d = if self.depth_newer { depth } else { None };
-                if self.targets[i].newer || d.is_some() {
+                if self.targets[i].newer || self.targets[i].lagging || d.is_some() {
                     self.shrink_into_memory(Some((i, Some(m))), d);
                 }
             }
@@ -2613,6 +2729,18 @@ fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
         let dst = unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
         for (x, p) in row.iter().enumerate() {
             dst[2 * x..2 * x + 2].copy_from_slice(&p.to_le_bytes());
+        }
+    }
+}
+
+/// Flips `mask` in every pixel of the 640×480 16-bit picture in guest memory at `pixels`.
+fn xor_picture(pixels: u32, pitch: u32, mask: u16) {
+    for y in 0..H {
+        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
+        let row = unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
+        for p in row.chunks_exact_mut(2) {
+            let v = u16::from_le_bytes([p[0], p[1]]) ^ mask;
+            p.copy_from_slice(&v.to_le_bytes());
         }
     }
 }
