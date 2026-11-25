@@ -71,7 +71,7 @@ Things the original game does on purpose or by oversight that the port could do 
 ## Frame rate
 
 - Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
-- Find the actual frame rate cap, if any: the user saw 60 fps before the optimisations and now sees 120. Likely the display link's rate on a ProMotion display (`vsync.rs`: `Flip` waits for the next refresh, so a frame that fits in 8.3 ms shows at 120 and one that takes 8.4-16.7 ms drops to 60; Low Power Mode asks for 60), to be confirmed with `--fps` on screen. Also check that the game's speed does not depend on the frame rate, and whether to offer an option to cap it (60, 120, off) [Medium]
+- Frame rate cap: normal mode is capped at 120 a second, Low Power Mode and the menus at 60 (`vsync.rs`, 2026-11-25). Still to check with `--fps` on screen that a ProMotion display reaches 120, that the game's speed does not depend on the frame rate, and whether to offer an option to change the cap (60, 120, off) [Medium]
 
 ## Interface
 

@@ -20,7 +20,8 @@
 //!
 //! **Low Power Mode** (the Mac's battery setting, or `--low-power`): the display link asks for
 //! 60 refreshes a second (`preferredFrameRateRange`), so the game draws at most 60 frames a
-//! second and a ProMotion display may run at 60 Hz itself. Looked at about once a second on the
+//! second and a ProMotion display may run at 60 Hz itself. Otherwise it asks for at most 120
+//! (`MAX_FPS`, since 2026-11-25: the game reaches it now). Looked at about once a second on the
 //! main thread (`look_at_power`), so turning it on or off takes effect while playing.
 //!
 //! **The menus** (the game's screen 3, the main menu and the Escape menu, and 0, the start-up
@@ -111,17 +112,20 @@ pub fn set_menu(menu: bool) {
     IN_MENU.store(menu, Ordering::Relaxed);
 }
 
-/// The display link's rate (0: the display's own): 10 a second in the background, 60 in Low Power
-/// Mode or a menu.
+/// The display link's rate: 10 a second in the background, 60 in Low Power Mode or a menu, else
+/// at most 120 (a 60 Hz display still gets its 60).
 fn wanted_rate(background: bool, low_power: bool, menu: bool) -> u32 {
     if background {
         BACKGROUND_FPS
     } else if low_power || menu {
         60
     } else {
-        0
+        MAX_FPS
     }
 }
+
+/// Most frames a second when playing in normal power mode.
+const MAX_FPS: u32 = 120;
 
 /// Refreshes since the last look at the power mode.
 static SINCE_LOOK: AtomicU32 = AtomicU32::new(0);
@@ -181,9 +185,11 @@ fn look_at_power(link: &AnyObject, first: bool) {
         return;
     }
     ASKED.store(want, Ordering::Relaxed);
-    // 0, 0, 0 is CAFrameRateRangeDefault: the display's own rate.
+    // Playing may run anywhere from 60 to the cap (a 60 Hz display stays at its 60); the other
+    // rates are fixed.
     let f = want as f32;
-    let range = CAFrameRateRange { minimum: f, maximum: f, preferred: f };
+    let minimum = if want == MAX_FPS { 60.0 } else { f };
+    let range = CAFrameRateRange { minimum, maximum: f, preferred: f };
     // SAFETY: CADisplayLink's documented property (macOS 14), set on the main thread.
     unsafe {
         let _: () = msg_send![link, setPreferredFrameRateRange: range];
@@ -195,7 +201,7 @@ fn look_at_power(link: &AnyObject, first: bool) {
     } else if menu {
         eprintln!("gorky17: menu: at most 60 frames a second");
     } else if !first {
-        eprintln!("gorky17: frames at the display's own rate");
+        eprintln!("gorky17: at most {MAX_FPS} frames a second");
     }
 }
 
@@ -285,7 +291,7 @@ mod tests {
 
     #[test]
     fn menus_at_60_a_second() {
-        assert_eq!(wanted_rate(false, false, false), 0, "playing: the display's own rate");
+        assert_eq!(wanted_rate(false, false, false), 120, "playing: at most 120");
         assert_eq!(wanted_rate(false, false, true), 60, "menu");
         assert_eq!(wanted_rate(false, true, false), 60, "Low Power Mode");
         assert_eq!(wanted_rate(true, false, true), BACKGROUND_FPS, "background wins");
