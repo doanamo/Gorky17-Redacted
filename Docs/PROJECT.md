@@ -92,7 +92,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 
 ## Decisions in force
 
-Only decisions that constrain future work. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here. Older decisions and their reasons are in git (`Docs/DECISIONS.md`, removed 2026-11-25).
+Only decisions that constrain future work. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here. Older decisions and their reasons are in git (the removed `Docs/DECISIONS.md`).
 
 **Product and licensing**
 - Static recompilation, not Wine or a new engine.

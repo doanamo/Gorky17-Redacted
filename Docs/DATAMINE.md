@@ -69,7 +69,7 @@ Every location (23) and every battle (44) is loaded by some script that runs; no
 
 ### The developer console
 
-A console left in the exe, closed in normal play (read from the decompiled code and opened in the port, 2026-11-24):
+A console left in the exe, closed in normal play (read from the decompiled code and opened in the port):
 - **Opened** by `console_keys_update` (`f_00417d20`, from `screen_update` `f_00406040` every tick), only while the debug flag 0x54c466 is set (the command-line switch `anch760722`, as for the developer keys): game key 0x0b (**F11**, scan code 0x57) or 0x60 (**the ` ~ key**, scan code 0x29) opens and closes it (this + 0x76dc). While it is open the screen's own update does not run.
 - **Drawn** by `console_lines_draw` (`f_00417f40`): text lines at the top left over every screen. Typed keys, Enter runs the line (`console_execute_line` `f_004179e0`), Backspace, Tab completes, page up/down scroll, up/down recall earlier lines.
 - **Commands** (`console_command_register` `f_00418ca0`, run by `console_run_command` `f_004177f0`), among them `heal`, `level`, `LogicRateF`, `gamma`, `vid_mode`, `vid_describemodes`, `mvol`, `svol`, `GUI_Lang`, `shadow_intensity`, `setAmbient`, `setDirectional`, `Dialog_SetBlending`, `invalltex`, `showVals`, `list`, `help`, `index`.

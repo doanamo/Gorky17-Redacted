@@ -37,7 +37,7 @@ A category gets a section only while it has an entry: add the section (in the or
 - **Settings**: the game's options, where they are kept, and applying them
 - **Optimisation**: CPU, GPU and power cost
 - **Process**: docs, scripts, and how we work
-- **Release**: packaging and publishing the port (moved from `PROJECT.md`'s Phase 6, 2026-11-17)
+- **Release**: packaging and publishing the port
 
 **Priorities:**
 
@@ -53,16 +53,16 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 Bugs in `gorky17.exe` itself (how fixes are made: `PROJECT.md`, Conventions). Numbers stay as they were, since code and `RUNTIME.md` refer to them; a fixed bug is removed and its number not reused. Add every new find here.
 
-- **1. Possible freeze during loading** (`f_0041cc00`, the jump at 0x41cc09): the main thread reads the loading thread's "busy drawing" byte (0x54c78c) once; if set, it jumps to itself forever (`while (busy) {}` on a plain variable). Hangs if a loading-screen frame is half drawn: rare. Found 2026-11-14 (`ThreadStudy.py`, `RUNTIME.md`). Kept: threads take turns, so it stays possible [Runtime · Low]
+- **1. Possible freeze during loading** (`f_0041cc00`, the jump at 0x41cc09): the main thread reads the loading thread's "busy drawing" byte (0x54c78c) once; if set, it jumps to itself forever (`while (busy) {}` on a plain variable). Hangs if a loading-screen frame is half drawn: rare (`ThreadStudy.py`, `RUNTIME.md`). Kept: threads take turns, so it stays possible [Runtime · Low]
 
 ### Improvements to the original game
 
-Things the original game does on purpose or by oversight that the port could do better, for later (moved from Bugs by the user, 2026-11-22). Each change keeps a switch for the original (`--original-…`).
+Things the original game does on purpose or by oversight that the port could do better. Each change keeps a switch for the original (`--original-…`).
 
-- When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Gameplay · Low] *(2026-11-19: lowered to Low by the user)*
+- When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Gameplay · Low]
 - Sequaker performs two attacks in its animation but deals damage once (same as the Garcia monster's double slice, above) [Gameplay · Low]
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
-- An animation change (`animation_blend` `f_0044fdc0`, mode 2) holds the new animation's first keyframe for a tick at its end, and most changes (p7 from -1/9) start with a small step back; blending it over the whole change needs each change's start (17 of 77 start at p7 = 0): a stretch that assumed -1/9 was reverted (2026-11-25, `RUNTIME.md`, "The characters between ticks"); no visible stop measured with Garcia [Frame rate · Low]
+- An animation change (`animation_blend` `f_0044fdc0`, mode 2) holds the new animation's first keyframe for a tick at its end, and most changes (p7 from -1/9) start with a small step back; blending it over the whole change needs each change's start (17 of 77 start at p7 = 0), so a stretch that assumes -1/9 is wrong; no visible stop measured with Garcia [Frame rate · Low]
 
 ## Runtime
 
@@ -71,7 +71,7 @@ Things the original game does on purpose or by oversight that the port could do 
 ## Frame rate
 
 - Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
-- Frame rate cap: normal mode is capped at 120 a second, Low Power Mode and the menus at 60 (`vsync.rs`, 2026-11-25). Still to check with `--fps` on screen that a ProMotion display reaches 120, that the game's speed does not depend on the frame rate, and whether to offer an option to change the cap (60, 120, off) [Medium]
+- Frame rate cap: normal mode is capped at 120 a second, Low Power Mode and the menus at 60 (`vsync.rs`). Still to check with `--fps` on screen that a ProMotion display reaches 120, that the game's speed does not depend on the frame rate, and whether to offer an option to change the cap (60, 120, off) [Medium]
 
 ## Interface
 
@@ -80,7 +80,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - Show the damage range and hit chance when attacking enemies [Medium]
 - Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
-- Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses (found 2026-11-17); `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
+- Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses; `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
 - Frozen status text is missing (the wording was short: check which screen or label shows the frozen state and add its text) [Medium]
 
 ## Gameplay
@@ -135,7 +135,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Release
 
-Moved from `PROJECT.md`'s roadmap (Phase 6), 2026-11-17. Recompiled binaries are published only at release, never during development.
+Recompiled binaries are published only at release, never during development.
 
 - Settle two questions first: which exe versions the prebuilt binaries support (today one GOG `gorky17.exe`, the same in the English and Polish releases), and whether prebuilt binaries count as "the game's code in another form" (fallback: build on the user's Mac, which needs clang and `Functions.json`, today from Ghidra) [Low]
 - Setup and launcher app in Rust: provide the game (GOG installer or folder), verify it by checksum, run it with the prebuilt binaries, offer the start-up choices (device and options) [Low]
