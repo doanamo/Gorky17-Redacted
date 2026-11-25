@@ -88,33 +88,33 @@ pub struct TextureSource {
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
-type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
+pub(crate) type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 type Encoder = Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>;
-type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
+pub(crate) type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
 
 /// Metal objects made again and again for a frame (the paints' 640×480 values, MetalFX's input
 /// and output): each is kept with the command buffer that last used it and given out again
 /// once the GPU has finished that command buffer, instead of being made new (profile
 /// 2026-11-17: making them was about a tenth of a frame).
-struct Reuse<T> {
+pub(crate) struct Reuse<T> {
     items: Vec<(T, CommandBuffer)>,
 }
 
 impl<T> Reuse<T> {
     const KEPT: usize = 16;
 
-    fn new() -> Reuse<T> {
+    pub(crate) fn new() -> Reuse<T> {
         Reuse { items: Vec::new() }
     }
 
     /// One the GPU no longer uses, if any.
-    fn take(&mut self) -> Option<T> {
+    pub(crate) fn take(&mut self) -> Option<T> {
         let i = self.items.iter().position(|(_, c)| matches!(c.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))?;
         Some(self.items.swap_remove(i).0)
     }
 
     /// `item` is used by `commands` (committed, or to be).
-    fn keep(&mut self, item: T, commands: CommandBuffer) {
+    pub(crate) fn keep(&mut self, item: T, commands: CommandBuffer) {
         if self.items.len() >= Self::KEPT {
             self.items.remove(0);
         }
@@ -483,9 +483,10 @@ float4 light_clip(constant ShadowParams &s, float3 p) {
 float2 map_uv(float4 c) { return float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5); }
 fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                 depth2d<float> map [[texture(1)]], const device float *scenery [[buffer(0)]],
-                                constant ShadowParams &s [[buffer(1)]], const device float4 *feet [[buffer(2)]],
+                                constant ShadowParams &s [[buffer(1)]], constant float4 *feet [[buffer(2)]],
                                 constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]],
-                                texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]]) {
+                                texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]],
+                                texture2d<float> min_map [[texture(4)]]) {
     constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
     // Compares with the map and blends the 2 x 2 nearest texels' answers (hardware filtering):
     // 1 where the point is lit. Outside the map (and where no caster was drawn, depth 1) lit.
@@ -593,6 +594,32 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
     if (s.debug == 2 || s.debug == 6) {
         float m = map.sample(nearest, uv);
         return m >= 1.0 ? float4(0.3, 0.3, 1.0, 1.0) : (c.z - s.bias > m ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0));
+    }
+    // Early out: where no map texel within the taps' reach is nearer to the light than this point
+    // (less the smallest bias it can have), every tap answers lit and `shadowed` is 0. The
+    // closed map's minimum depths in a pyramid (`Gpu::close`: level l holds the minimum of
+    // 2^(l+1) texels square) are read over the texels the taps can touch, at most 2 x 2 blocks
+    // of one level. The same colour as the loop below returns with `shadowed` 0.
+    if (s.debug == 0) {
+        float r_cam_max = character ? 0.0 : s.max_radius * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
+        float4 c1 = light_clip(s, p + float3(r_cam_max, 0.0, 0.0));
+        float4 c2 = light_clip(s, p + float3(0.0, r_cam_max, 0.0));
+        if (c1.w > 0.0 && c2.w > 0.0) {
+            float reach = max(max(length(map_uv(c1) - uv), length(map_uv(c2) - uv)), 1.5 / s.map_size);
+            float bias_min = character ? s.bias : 1e-5;
+            float ref = min(c.z - bias_min, 1.0);
+            int last = int(s.map_size) - 1;
+            int2 lo = clamp(int2(floor((uv - reach) * s.map_size - 0.5)) - 1, int2(0), int2(last));
+            int2 hi = clamp(int2(floor((uv + reach) * s.map_size - 0.5)) + 2, int2(0), int2(last));
+            int span = max(hi.x - lo.x + 1, hi.y - lo.y + 1);
+            int level = clamp(int(ceil(log2(float(span)))) - 1, 0, 10);
+            int2 i0 = lo >> (level + 1), i1 = hi >> (level + 1);
+            float m = 1.0;
+            for (int y = i0.y; y <= i1.y; y++)
+                for (int x = i0.x; x <= i1.x; x++)
+                    m = min(m, min_map.read(uint2(x, y), uint(level)).r);
+            if (m >= ref) return float4(float3(1.0 - strength * (1.0 - min(1.0, lit_by))), 1.0);
+        }
     }
     // The soft edge: from the distance d to the feet of the caster whose shadow this is (screen
     // pixels, at most the shadow's length L), at most max_radius, turned into the map's units
@@ -932,6 +959,8 @@ pub struct Renderer {
     upscale_cache: Option<UpscaleCache>,
     /// The depths of the last all-depths paint and their values buffer (`paint_depths`).
     depth_cache: Option<(Vec<u16>, Buffer)>,
+    /// The Z-buffer read for the shadow pass (`scenery_values`), kept between frames.
+    scenery_scratch: Vec<u16>,
     vertex_arena: std::cell::RefCell<Arena>,
 }
 
@@ -1091,6 +1120,7 @@ impl Renderer {
             upscale_textures: Reuse::new(),
             upscale_cache: None,
             depth_cache: None,
+            scenery_scratch: Vec::new(),
             vertex_arena: std::cell::RefCell::new(Arena { current: None, pool: Reuse::new() }),
         })
     }
@@ -1169,6 +1199,12 @@ impl Renderer {
             self.depth_ready = true;
         }
         encoder
+    }
+
+    /// The shadow map's command buffers (shadow_map.rs): counted in the bridge timing like the
+    /// renderer's own.
+    pub fn note_committed(&mut self, what: &'static str, commands: &CommandBuffer) {
+        self.committed(what, commands);
     }
 
     /// `--log-bridge`: `commands` was committed; its GPU time is counted at a Flip once done.
@@ -1657,11 +1693,33 @@ impl Renderer {
         s
     }
 
+    /// The scenery's depths for the shadow pass (0..1 as floats, `cols()` × 480) from the Z-buffer
+    /// `z` in guest memory, as a values buffer: the one the last depth paint made, when it held
+    /// these depths (the game writes the same ones every frame while the camera stands still),
+    /// else a new one, which then stands in the depth cache. No allocation in steady state.
+    pub fn scenery_values(&mut self, z: Mem) -> Buffer {
+        crate::display::read_picture_rows_into(z.pixels, z.pitch, cols(), H, &mut self.scenery_scratch);
+        if let Some((_, b)) = self.depth_cache.as_ref().filter(|(d, _)| *d == self.scenery_scratch) {
+            return b.clone();
+        }
+        let values: Vec<f32> = self.scenery_scratch.iter().map(|&v| v as f32 / 65535.0).collect();
+        let b = buffer(&self.device, &values);
+        match self.depth_cache.as_mut() {
+            Some((d, old)) => {
+                std::mem::swap(d, &mut self.scenery_scratch);
+                *old = b.clone();
+            }
+            None => self.depth_cache = Some((std::mem::take(&mut self.scenery_scratch), b.clone())),
+        }
+        b
+    }
+
     /// The shadow maps' pass (shadow_map.rs): `target`'s twin multiplied by the light at each
     /// pixel (`fragment_shadow`), from the depth twin, the shadow `map`, the scenery's depths
-    /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480), the parameters (the
-    /// shader's `ShadowParams`) and the casters' feet (x, y, length, 0).
-    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &[f32], smooth: &ProtocolObject<dyn MTLBuffer>, params: &[u8], feet: &[[f32; 4]]) {
+    /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480, from `scenery_values`), the parameters (the
+    /// shader's `ShadowParams`), the casters' feet (x, y, length, 0) and the map's minimum-depth
+    /// pyramid (`min_map`).
+    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &Buffer, smooth: &ProtocolObject<dyn MTLBuffer>, min_map: &ProtocolObject<dyn MTLTexture>, params: &[u8], feet: &[[f32; 4]]) {
         let Some(index) = self.target_index(target.surface) else { return };
         if !self.depth_ready {
             return;
@@ -1688,8 +1746,9 @@ impl Renderer {
         let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setRenderPipelineState(&self.shadow);
-        let scenery_buffer = buffer(&self.device, scenery);
-        let feet_buffer = buffer(&self.device, if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet });
+        let feet = if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet };
+        let feet_bytes = std::mem::size_of_val(feet);
+        let feet_buffer = (feet_bytes > 4096).then(|| buffer(&self.device, feet));
         let fit = self.fit();
         // SAFETY: textures and buffers as the shader declares them.
         unsafe {
@@ -1697,9 +1756,13 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(map), 1);
             encoder.setFragmentTexture_atIndex(Some(facing), 2);
             encoder.setFragmentTexture_atIndex(Some(owner), 3);
-            encoder.setFragmentBuffer_offset_atIndex(Some(&scenery_buffer), 0, 0);
+            encoder.setFragmentTexture_atIndex(Some(min_map), 4);
+            encoder.setFragmentBuffer_offset_atIndex(Some(scenery), 0, 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::new(params.as_ptr() as *mut std::ffi::c_void).unwrap(), params.len(), 1);
-            encoder.setFragmentBuffer_offset_atIndex(Some(&feet_buffer), 0, 2);
+            match &feet_buffer {
+                Some(b) => encoder.setFragmentBuffer_offset_atIndex(Some(b), 0, 2),
+                None => encoder.setFragmentBytes_length_atIndex(NonNull::new(feet.as_ptr() as *mut std::ffi::c_void).unwrap(), feet_bytes, 2),
+            }
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 3);
             encoder.setFragmentBuffer_offset_atIndex(Some(smooth), 0, 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);

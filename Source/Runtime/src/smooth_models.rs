@@ -56,7 +56,7 @@ use std::cell::RefCell;
 /// A quick hash for the small integer keys here (position ids): the standard SipHash was a fifth
 /// of the smoothing's time.
 #[derive(Default)]
-struct QuickHash(u64);
+pub(crate) struct QuickHash(u64);
 
 impl std::hash::Hasher for QuickHash {
     fn finish(&self) -> u64 {
@@ -78,7 +78,7 @@ impl std::hash::Hasher for QuickHash {
     }
 }
 
-type QuickMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<QuickHash>>;
+pub(crate) type QuickMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<QuickHash>>;
 
 /// The game's index list for a mesh part's visible faces.
 const INDEX_LIST: u32 = 0x0063_e0e8;

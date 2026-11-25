@@ -880,15 +880,23 @@ pub fn read_picture_sized(pixels: u32, pitch: u32, width: usize) -> Vec<u16> {
 
 /// The same for a picture `height` rows high (a video's picture).
 pub fn read_picture_sized_rows(pixels: u32, pitch: u32, width: usize, height: usize) -> Vec<u16> {
-    let mut frame = vec![0u16; width * height];
-    for (y, row) in frame.chunks_exact_mut(width).enumerate() {
+    let mut frame = Vec::new();
+    read_picture_rows_into(pixels, pitch, width, height, &mut frame);
+    frame
+}
+
+/// The same into `out` (cleared and resized), for a caller that keeps the vector from frame to
+/// frame.
+pub fn read_picture_rows_into(pixels: u32, pitch: u32, width: usize, height: usize, out: &mut Vec<u16>) {
+    out.clear();
+    out.resize(width * height, 0);
+    for (y, row) in out.chunks_exact_mut(width).enumerate() {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
         let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((pixels + y as u32 * pitch) as usize) as *const u8, width * 2) };
         for (x, p) in row.iter_mut().enumerate() {
             *p = u16::from_le_bytes([src[2 * x], src[2 * x + 1]]);
         }
     }
-    frame
 }
 
 /// Where the frame shown now (`shown_width()` × 480) goes in a target of `width` × `height`

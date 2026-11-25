@@ -414,7 +414,7 @@ pub struct State {
     /// `--original-shadows` the game's as they were.
     pub shadow_maps: bool,
     /// `--shadow-all-faces`: every caster face into the shadow map, not only those turned from
-    /// the light (shadow_map.rs, `away_from_light`; for comparing).
+    /// the light (shadow_map.rs, `away_from_light_into`; for comparing).
     pub shadow_all_faces: bool,
     /// `--game-shadow-fill`: the game's shadow buffer is filled even with shadow maps, as the
     /// original (shadow_map.rs, `skip_game_fill`; nothing reads it then).

@@ -7,9 +7,11 @@
 #          2000 frames: frame time, the CPU's wait for the GPU, the GPU's busy time and span.
 #          Log in Build/Logs/Profile/Trab-NAME.txt.
 #        Source/Runtime/ProfileTrabant.sh sample [game options]
-#          a 10 s CPU sample (macOS `sample`) of the game thread from about frame 1200 on, with
-#          --profile-shadows; Build/Logs/Profile/Trab-sample.txt (the game's own log
-#          Trab-sampled.txt) and the summary Trab-summary.txt (SummarizeSample.py).
+#          a 10 s CPU sample (macOS `sample`) of the game thread from about frame 1200 on;
+#          Build/Logs/Profile/Trab-sample.txt (the game's own log Trab-sampled.txt) and the
+#          summary Trab-summary.txt (SummarizeSample.py). Pass --profile-shadows for the shadow
+#          stages (it waits for the GPU at each, so the sample then shows waits that a normal
+#          run doesn't have).
 # Settings sweep for Docs/PERFORMANCE.md: run `bridge` with no options, --no-smooth-models,
 # --no-shadow-maps, both, --msaa 1 and --filter sharp. All at 3.5x (--metal-scale 3.5).
 set -euo pipefail
@@ -31,16 +33,23 @@ bridge)
     run "$L/Trab-$name.txt" 2000 --log-bridge "$@" || true
     python3 -I - "$L/Trab-$name.txt" "$name" <<'PY'
 import re, sys, statistics as st
-rows = [[float(x) for x in re.findall(r"([\d.]+) ms", l.split("(")[0])]
-        for l in open(sys.argv[1]) if l.startswith("bridge: timing")][-300:]
+lines = [l for l in open(sys.argv[1]) if l.startswith("bridge: timing")][-300:]
+rows = [[float(x) for x in re.findall(r"([\d.]+) ms", l.split("(")[0])] for l in lines]
 if not rows:
     sys.exit("no bridge timing lines")
+buffers = {}
+for l in lines:
+    m = re.search(r"span [\d.]+ ms \((.*?)\); window", l)
+    for e in (m.group(1).split(", ") if m and m.group(1) else []):
+        name, _, ms = e.rpartition(" ")
+        buffers.setdefault(name, []).append(float(ms))
 m = lambda i: st.median(r[i] for r in rows)
 print(f"{sys.argv[2]:14s} frame {m(0):6.2f}  cpu-wait {m(1):5.2f}  gpu-busy {m(2):5.2f}  span {m(3):5.2f}")
+print("  buffers  " + "  ".join(f"{n} {st.median(v):.2f}" for n, v in buffers.items()))
 PY
     ;;
 sample)
-    run "$L/Trab-sampled.txt" 6000 --profile-shadows "$@" &
+    run "$L/Trab-sampled.txt" 6000 "$@" &
     pid=$!
     sleep 14
     game=$(pgrep -f "Build/gorky17 .*--saves Build/Repro/TrabantSaves" | tail -1)

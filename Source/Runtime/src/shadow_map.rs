@@ -561,8 +561,11 @@ fn mesh_faces_timed(c: &crate::cpu::Cpu) -> bool {
     let (ma, ta, mb, tb) = (m(0x64_8b50), v3(0x64_8b40), m(0x64_8c30), v3(0x64_8c20));
     let apply = |m: &[f32; 9], t: [f32; 3], p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r]) };
     let to_camera = |p: [f32; 3]| apply(&ma, ta, apply(&mb, tb, p));
-    let mut culled = Vec::new();
-    let mut model: Vec<[f32; 3]> = Vec::new();
+    // This call's points, in vectors kept between calls (cleared here; an early return below
+    // just drops them).
+    let (mut culled, mut model) = SCRATCH.with_borrow_mut(std::mem::take);
+    culled.clear();
+    model.clear();
     let mut culled_count = 0;
     let mut flipped = 0;
     for i in 0..count as u32 {
@@ -618,10 +621,18 @@ fn mesh_faces_timed(c: &crate::cpu::Cpu) -> bool {
     let facing = vertex_facing(&model, &ma, ta, &mb, tb, LAST_LIGHT.get());
     FRAME.with_borrow_mut(|fr| {
         fr.owners.extend(std::iter::repeat_n(object, culled.len()));
-        fr.triangles.extend(culled);
+        fr.triangles.extend(culled.drain(..));
         fr.facing.extend(facing);
     });
+    SCRATCH.set((culled, model));
     false
+}
+
+thread_local! {
+    /// `mesh_faces_timed`'s camera-space and model-space points.
+    static SCRATCH: std::cell::RefCell<(Vec<[f32; 3]>, Vec<[f32; 3]>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    /// `vertex_facing`'s sums of face normals by position.
+    static NORMAL_SUMS: std::cell::RefCell<crate::smooth_models::QuickMap<[u32; 3], [f32; 3]>> = std::cell::RefCell::new(Default::default());
 }
 
 fn mul3(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
@@ -652,7 +663,8 @@ fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9],
     let t = { let q = apply(ma, tb); [q[0] + ta[0], q[1] + ta[1], q[2] + ta[2]] };
     let sign = det.signum();
     let key = |p: [f32; 3]| p.map(f32::to_bits);
-    let mut sums: std::collections::HashMap<[u32; 3], [f32; 3]> = std::collections::HashMap::new();
+    let mut sums = NORMAL_SUMS.take();
+    sums.clear();
     for tri in model.chunks_exact(3) {
         let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0])).map(|x| x * sign);
         for &p in tri {
@@ -665,7 +677,7 @@ fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9],
         Light::Point(l) => Err(apply(&inv, sub(l, t))),
         Light::Direction(d) => Ok(unit(apply(&inv, d))),
     };
-    model
+    let facing = model
         .iter()
         .map(|&p| {
             let n = unit(sums[&key(p)]);
@@ -675,7 +687,9 @@ fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9],
             };
             dot(n, l)
         })
-        .collect()
+        .collect();
+    NORMAL_SUMS.set(sums);
+    facing
 }
 
 /// How dark a fully shadowed pixel gets (the twin times 1 − this), and how far nearer the light
@@ -743,22 +757,23 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
     let view = FRAME.with_borrow(|frame| {
         let light = frame_light(frame)?;
         LAST_LIGHT.set(Some(light));
-        let (view, away) = timed("map triangles (CPU)", || {
-            let view = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles))?;
-            Some((view, away_from_light(&frame.triangles, &frame.owners, light)))
-        })?;
+        let view = timed("map triangles (CPU)", || light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles)))?;
         GPU.with_borrow_mut(|gpu| {
             let g = gpu_or_new(gpu)?;
-            timed("map and closing (GPU, waited)", || g.draw(&away, &view));
+            let commands = timed("map and closing (GPU, waited)", || g.draw(&frame.triangles, &frame.owners, light, &view));
             g.maps += 1;
             dump(g, frame, light);
-            Some((view, light))
+            Some((view, light, commands))
         })
     });
     let s = crate::state();
-    if let (Some((view, light)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
+    if let (Some((view, light, map_commands)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
         let cols = crate::widescreen::width() as usize;
-        let scenery: Vec<f32> = timed("Z-buffer read (CPU)", || (0..cols * crate::display::HEIGHT).map(|i| rd16(z.pixels + (i / cols) as u32 * z.pitch + 2 * (i % cols) as u32) as f32 / 65535.0).collect());
+        let Some(m) = s.ddraw.metal.as_mut() else {
+            c.esp += 4;
+            return true;
+        };
+        let scenery = timed("Z-buffer values (CPU)", || m.scenery_values(z));
         let line = scenery_line();
         let feet = crate::shadow_penumbra::feet();
         if s.log_shadow {
@@ -803,14 +818,25 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
         };
         // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
         let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
-        let shade = timed("facing points (CPU)", || FRAME.with_borrow(|fr| fr.triangles.iter().zip(&fr.facing).map(|(p, &f)| [p[0], p[1], p[2], f]).collect::<Vec<[f32; 4]>>()));
         GPU.with_borrow_mut(|gpu| {
-            if let (Some(g), Some(m)) = (gpu.as_mut(), s.ddraw.metal.as_mut()) {
-                timed("facing buffer (GPU, waited)", || g.draw_facing(&shade, [params.frame_w, params.frame_h, params.k, f32::from_bits(params.perspective)]));
+            if let Some(g) = gpu.as_mut() {
+                if let Some(commands) = &map_commands {
+                    m.note_committed("shadow map", commands);
+                }
+                let facing_commands = FRAME.with_borrow(|fr| timed("facing buffer (GPU, waited)", || g.draw_facing(&fr.triangles, &fr.facing, [params.frame_w, params.frame_h, params.k, f32::from_bits(params.perspective)])));
+                if let Some(commands) = &facing_commands {
+                    m.note_committed("facing", commands);
+                }
                 let smooth = timed("Z-buffer smoothed (GPU, waited)", || g.smooth(&scenery, cols, crate::display::HEIGHT));
+                let smooth = smooth.map(|(buffer, commands)| {
+                    if let Some(commands) = &commands {
+                        m.note_committed("smooth", commands);
+                    }
+                    buffer
+                });
                 if let (Some(facing), Some(smooth)) = (g.facing.as_ref(), smooth) {
                     let _t = Timer::new("shadow pass encoded (CPU)");
-                    m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, bytes, &feet);
+                    m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet);
                 }
             }
         });
@@ -827,28 +853,30 @@ pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
 /// head above a shoulder, another character) still shades it. `--shadow-all-faces`: every face.
 /// Each point with its caster's number in `w` (its place in this frame's feet, from 1; 0 for a
 /// caster without feet): the map keeps whose shadow each texel is (`Gpu::owner`).
-fn away_from_light(triangles: &[[f32; 3]], owners: &[u32], light: Light) -> Vec<[f32; 4]> {
+/// Written into `out` (at least as long as `triangles`), the number of points written.
+fn away_from_light_into(triangles: &[[f32; 3]], owners: &[u32], light: Light, out: &mut [[f32; 4]]) -> usize {
     let objects = crate::shadow_penumbra::feet_objects();
     let number = |o: u32| objects.iter().position(|&f| f == o).map_or(0.0, |i| (i + 1) as f32);
-    triangles
-        .chunks_exact(3)
-        .zip(owners.chunks_exact(3))
-        .filter(|(t, _)| {
-            if crate::state().shadow_all_faces {
-                return true;
-            }
+    let all = crate::state().shadow_all_faces;
+    let mut n = 0;
+    for (t, o) in triangles.chunks_exact(3).zip(owners.chunks_exact(3)) {
+        if !all {
             let w = cross(sub(t[1], t[0]), sub(t[2], t[0]));
             let to_light = match light {
                 Light::Point(p) => sub(p, t[0]),
                 Light::Direction(d) => d,
             };
-            dot(w, to_light) <= 0.0
-        })
-        .flat_map(|(t, o)| {
-            let n = number(o[0]);
-            [[t[0][0], t[0][1], t[0][2], n], [t[1][0], t[1][1], t[1][2], n], [t[2][0], t[2][1], t[2][2], n]]
-        })
-        .collect()
+            if dot(w, to_light) > 0.0 {
+                continue;
+            }
+        }
+        let k = number(o[0]);
+        for p in t {
+            out[n] = [p[0], p[1], p[2], k];
+            n += 1;
+        }
+    }
+    n
 }
 
 fn frame_light(frame: &Frame) -> Option<Light> {
@@ -900,7 +928,7 @@ pub fn end_frame() {
     let Some(view) = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles)) else { return };
     GPU.with_borrow_mut(|gpu| {
         if let Some(g) = gpu_or_new(gpu) {
-            g.draw(&away_from_light(&frame.triangles, &frame.owners, light), &view);
+            g.draw(&frame.triangles, &frame.owners, light, &view);
             g.maps += 1;
             dump(g, &frame, light);
         }
@@ -923,6 +951,24 @@ vertex Lit shadow_vertex(uint id [[vertex_id]], const device float4 *p [[buffer(
 }
 // Whose shadow: the caster's number of the face nearest the light (`Gpu::owner`).
 fragment ushort shadow_fragment(Lit in [[stage_in]]) { return in.owner; }
+
+// The closed map's minimum depths as a pyramid (`Gpu::close`), for the shadow pass's early out:
+// level 0 holds the minimum of each 2 x 2 texels, each level above that of 2 x 2 of the one
+// below.
+kernel void min_first(depth2d<float> from [[texture(0)]], texture2d<float, access::write> to [[texture(1)]],
+                      uint2 at [[thread_position_in_grid]]) {
+    if (at.x >= to.get_width() || at.y >= to.get_height()) return;
+    uint2 b = at * 2;
+    float m = min(min(from.read(b), from.read(b + uint2(1, 0))), min(from.read(b + uint2(0, 1)), from.read(b + uint2(1, 1))));
+    to.write(float4(m), at);
+}
+kernel void min_next(texture2d<float, access::read> from [[texture(0)]], texture2d<float, access::write> to [[texture(1)]],
+                     uint2 at [[thread_position_in_grid]]) {
+    if (at.x >= to.get_width() || at.y >= to.get_height()) return;
+    uint2 b = at * 2;
+    float m = min(min(from.read(b).r, from.read(b + uint2(1, 0)).r), min(from.read(b + uint2(0, 1)).r, from.read(b + uint2(1, 1)).r));
+    to.write(float4(m), at);
+}
 
 // The scenery's depths without their terraces (`Gpu::smooth`): the locations' depth pictures
 // have only about 8 bits of precision (in the user's quick-save battle a column reads 40465 x3,
@@ -1018,9 +1064,21 @@ struct Gpu {
     /// (made for the frame's width).
     smooth_pipeline: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
     smoothed: Option<[Buffer; 2]>,
+    /// The input `smoothed`'s result was made from: the same buffer again needs no new work.
+    smoothed_from: Option<Buffer>,
+    /// Vertex buffers for the map's triangles and the facing points, given out again once the
+    /// GPU has finished the command buffer that used them (`vertex_buffer`).
+    vertices: crate::direct3d::Reuse<Buffer>,
     /// Beside the map: whose shadow each texel is (the caster's number in this frame's feet,
     /// from 1; 0 none), so the soft edge grows from that caster's feet.
     owner: Texture,
+    /// The closed map's minimum depths (`close`): R32Float at half the map's size with all its
+    /// mip levels, what the shadow pass reads; the kernels that make it, and one single-level
+    /// view of each level to write it through.
+    min_map: Texture,
+    min_levels: Vec<Texture>,
+    min_first: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
+    min_next: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
     /// Maps drawn so far.
     maps: u64,
     facing_pipeline: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>,
@@ -1096,20 +1154,55 @@ impl Gpu {
             d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no facing pipeline: {e}"))?
         };
+        let kernel = |name: &str| -> Result<_, String> {
+            device
+                .newComputePipelineStateWithFunction_error(&*library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| format!("no {name}"))?)
+                .map_err(|e| format!("no {name} pipeline: {e}"))
+        };
+        let (min_first, min_next) = (kernel("min_first")?, kernel("min_next")?);
+        // SAFETY: plain descriptor setters; views of single levels of the texture just made.
+        let (min_map, min_levels) = unsafe {
+            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R32Float, MAP_SIZE / 2, MAP_SIZE / 2, true);
+            d.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
+            d.setStorageMode(MTLStorageMode::Private);
+            let t = device.newTextureWithDescriptor(&d).ok_or("no minimum depth texture")?;
+            let levels = (0..t.mipmapLevelCount())
+                .map(|l| {
+                    t.newTextureViewWithPixelFormat_textureType_levels_slices(MTLPixelFormat::R32Float, MTLTextureType::MTLTextureType2D, objc2_foundation::NSRange { location: l, length: 1 }, objc2_foundation::NSRange { location: 0, length: 1 })
+                        .ok_or("no minimum depth level view")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (t, levels)
+        };
         eprintln!("gorky17: shadow map: {MAP_SIZE} x {MAP_SIZE}");
-        Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, smooth_pipeline, smoothed: None, owner, maps: 0, facing_pipeline, facing: None, facing_depth: None })
+        Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, smooth_pipeline, smoothed: None, smoothed_from: None, vertices: crate::direct3d::Reuse::new(), owner, min_map, min_levels, min_first, min_next, maps: 0, facing_pipeline, facing: None, facing_depth: None })
     }
 
-    /// The triangles (camera space, their caster's number in `w`) into the map as the light
-    /// sees them.
-    fn draw(&mut self, triangles: &[[f32; 4]], view: &LightView) {
+    /// A shared buffer of at least `bytes` bytes the GPU is not using: a finished one, or a new
+    /// one (rounded up to a power of two, 64 KB at least).
+    fn vertex_buffer(&mut self, bytes: usize) -> Option<Buffer> {
+        use objc2_metal::*;
+        if let Some(b) = self.vertices.take().filter(|b| b.length() >= bytes) {
+            return Some(b);
+        }
+        self.device.newBufferWithLength_options(bytes.next_power_of_two().max(65536), MTLResourceOptions::MTLResourceStorageModeShared)
+    }
+
+    /// The caster triangles (camera space) turned away from the light, into the map as the light
+    /// sees them, each point with its caster's number in `w` (`away_from_light_into`). Returns
+    /// the command buffer (the map and its closing).
+    fn draw(&mut self, triangles: &[[f32; 3]], owners: &[u32], light: Light, view: &LightView) -> Option<crate::direct3d::CommandBuffer> {
         use objc2_metal::*;
         use std::ptr::NonNull;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-        let bytes = std::mem::size_of_val(triangles);
+        let buffer = self.vertex_buffer(std::mem::size_of_val(triangles) / 3 * 4)?;
+        // SAFETY: the buffer holds at least triangles.len() float4s (`vertex_buffer`), is shared
+        // (page-aligned contents) and the GPU is done with it.
+        let out = unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr() as *mut [f32; 4], triangles.len()) };
+        let count = away_from_light_into(triangles, owners, light, out);
         let columns = view.columns();
-        // SAFETY: the attachments exist; `bytes` readable bytes at the triangles; the shader
-        // reads float4s and a float4x4 (16 floats, column-major).
+        // SAFETY: the attachments exist; the shader reads float4s (`count` of them written) and a
+        // float4x4 (16 floats, column-major).
         unsafe {
             let o = pass.colorAttachments().objectAtIndexedSubscript(0);
             o.setTexture(Some(&self.owner));
@@ -1121,48 +1214,51 @@ impl Gpu {
             d.setLoadAction(MTLLoadAction::Clear);
             d.setClearDepth(1.0);
             d.setStoreAction(MTLStoreAction::Store);
-            let Some(commands) = self.queue.commandBuffer() else { return };
-            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
+            let commands = self.queue.commandBuffer()?;
+            let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
             encoder.setRenderPipelineState(&self.pipeline);
             encoder.setDepthStencilState(Some(&self.depth_state));
             encoder.setCullMode(MTLCullMode::None);
-            let Some(buffer) = self.device.newBufferWithBytes_length_options(NonNull::new(triangles.as_ptr() as *mut std::ffi::c_void).unwrap(), bytes, MTLResourceOptions::MTLResourceStorageModeShared) else {
-                encoder.endEncoding();
-                return;
-            };
             encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
             encoder.setVertexBytes_length_atIndex(NonNull::from(&columns).cast(), 64, 1);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, triangles.len());
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, count);
             encoder.endEncoding();
             self.close(&commands);
             commands.commit();
             if crate::state().profile_shadows {
                 commands.waitUntilCompleted();
             }
+            self.vertices.keep(buffer, commands.clone());
+            Some(commands)
         }
     }
 
-    /// The scenery's depths (`w` × `h`, from the Z-buffer) smoothed on the GPU (the
-    /// `smooth_depths` kernel, across then down), for the shadow pass. Committed before the
-    /// frame's command buffer on the same queue, so done before the pass reads it.
-    fn smooth(&mut self, depths: &[f32], w: usize, h: usize) -> Option<Buffer> {
+    /// The scenery's depths (`from`, `w` × `h` floats: the Z-buffer, `Renderer::scenery_values`)
+    /// smoothed on the GPU (the `smooth_depths` kernel, across then down), for the shadow pass.
+    /// Committed before the frame's command buffer on the same queue, so done before the pass
+    /// reads it; the command buffer is returned (none when `from` is the buffer the last result
+    /// was made from: the Z-buffer did not change).
+    fn smooth(&mut self, from: &Buffer, w: usize, h: usize) -> Option<(Buffer, Option<crate::direct3d::CommandBuffer>)> {
         use objc2_metal::*;
         use std::ptr::NonNull;
-        let bytes = std::mem::size_of_val(depths);
-        if bytes == 0 || depths.len() != w * h {
+        let bytes = w * h * 4;
+        if bytes == 0 || from.length() != bytes {
             return None;
+        }
+        if let (Some(previous), Some([_, result])) = (&self.smoothed_from, &self.smoothed) {
+            if objc2::rc::Retained::as_ptr(previous) == objc2::rc::Retained::as_ptr(from) && result.length() == bytes {
+                return Some((result.clone(), None));
+            }
         }
         if self.smoothed.as_ref().is_none_or(|b| b[0].length() != bytes) {
             let make = || self.device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
             self.smoothed = Some([make()?, make()?]);
         }
         let [between, result] = self.smoothed.as_ref()?;
-        // SAFETY: `bytes` readable bytes at the depths; the kernel reads and writes w × h floats
-        // and a uint3.
+        // SAFETY: the kernel reads and writes w × h floats and a uint3.
         unsafe {
-            let from = self.device.newBufferWithBytes_length_options(NonNull::new(depths.as_ptr() as *mut std::ffi::c_void).unwrap(), bytes, MTLResourceOptions::MTLResourceStorageModeShared)?;
             let commands = self.queue.commandBuffer()?;
-            for (input, output, across) in [(&*from, &**between, 1u32), (&**between, &**result, 0u32)] {
+            for (input, output, across) in [(&**from, &**between, 1u32), (&**between, &**result, 0u32)] {
                 let encoder = commands.computeCommandEncoder()?;
                 encoder.setComputePipelineState(&self.smooth_pipeline);
                 let size = [w as u32, h as u32, across, 0];
@@ -1176,8 +1272,10 @@ impl Gpu {
             if crate::state().profile_shadows {
                 commands.waitUntilCompleted();
             }
+            let result = result.clone();
+            self.smoothed_from = Some(from.clone());
+            Some((result, Some(commands)))
         }
-        Some(result.clone())
     }
 
     /// The map closed into `closed`: a character's pieces (torso, limbs) part slightly at the
@@ -1214,17 +1312,31 @@ impl Gpu {
                 encoder.endEncoding();
             }
         }
+        // The minimum depths of the closed map as a pyramid (the shadow pass's early out).
+        let Some(encoder) = commands.computeCommandEncoder() else { return };
+        for (l, to) in self.min_levels.iter().enumerate() {
+            let (size, from) = (to.width(), if l == 0 { &self.closed } else { &self.min_levels[l - 1] });
+            encoder.setComputePipelineState(if l == 0 { &self.min_first } else { &self.min_next });
+            // SAFETY: the kernels read the texture at 0 and write the one at 1.
+            unsafe {
+                encoder.setTexture_atIndex(Some(from), 0);
+                encoder.setTexture_atIndex(Some(to), 1);
+                let side = size.min(8);
+                encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: size, height: size, depth: 1 }, MTLSize { width: side, height: side, depth: 1 });
+            }
+        }
+        encoder.endEncoding();
     }
 
     /// The characters' triangles (camera space, with n · L at each point) from the camera into
     /// the facing buffer: n · L and camera depth of the nearest surface (cleared to depth -1).
     /// `frame` is the game frame's width, height, k and the perspective flag (as bits).
-    fn draw_facing(&mut self, shade: &[[f32; 4]], frame: [f32; 4]) {
+    fn draw_facing(&mut self, triangles: &[[f32; 3]], facing_values: &[f32], frame: [f32; 4]) -> Option<crate::direct3d::CommandBuffer> {
         use objc2_metal::*;
         use std::ptr::NonNull;
         let (w, h) = (frame[0] as usize * LIT_SCALE, frame[1] as usize * LIT_SCALE);
         if w == 0 || h == 0 {
-            return;
+            return None;
         }
         if self.facing.as_ref().is_none_or(|t| t.width() != w || t.height() != h) {
             let make = |format, usage| {
@@ -1239,7 +1351,17 @@ impl Gpu {
             self.facing = make(MTLPixelFormat::RG32Float, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
             self.facing_depth = make(MTLPixelFormat::Depth32Float, MTLTextureUsage::RenderTarget);
         }
-        let (Some(facing), Some(depth)) = (self.facing.as_ref(), self.facing_depth.as_ref()) else { return };
+        // Each point as [x, y, z, n · L] straight into a reused buffer.
+        let count = triangles.len().min(facing_values.len());
+        let vertices = if count == 0 { None } else { self.vertex_buffer(count * 16) };
+        if let Some(buffer) = &vertices {
+            // SAFETY: the buffer holds at least `count` float4s (`vertex_buffer`), shared, and the GPU is done with it.
+            let out = unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr() as *mut [f32; 4], count) };
+            for ((o, p), &f) in out.iter_mut().zip(triangles).zip(facing_values) {
+                *o = [p[0], p[1], p[2], f];
+            }
+        }
+        let (Some(facing), Some(depth)) = (self.facing.as_ref(), self.facing_depth.as_ref()) else { return None };
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: the attachments exist; the vertex buffer holds `shade` (float4 each); the
         // parameters are four 4-byte values as FacingParams.
@@ -1254,23 +1376,29 @@ impl Gpu {
             d.setLoadAction(MTLLoadAction::Clear);
             d.setClearDepth(1.0);
             d.setStoreAction(MTLStoreAction::DontCare);
-            let Some(commands) = self.queue.commandBuffer() else { return };
-            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
+            let Some(commands) = self.queue.commandBuffer() else { return None };
+            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return None };
             encoder.setRenderPipelineState(&self.facing_pipeline);
             encoder.setDepthStencilState(Some(&self.depth_state));
             encoder.setCullMode(MTLCullMode::None);
-            if !shade.is_empty() {
-                if let Some(buffer) = self.device.newBufferWithBytes_length_options(NonNull::new(shade.as_ptr() as *mut std::ffi::c_void).unwrap(), std::mem::size_of_val(shade), MTLResourceOptions::MTLResourceStorageModeShared) {
-                    encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
-                    encoder.setVertexBytes_length_atIndex(NonNull::from(&frame).cast(), 16, 1);
-                    encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, shade.len());
+            if let Some(buffer) = vertices {
+                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
+                encoder.setVertexBytes_length_atIndex(NonNull::from(&frame).cast(), 16, 1);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, count);
+                encoder.endEncoding();
+                commands.commit();
+                if crate::state().profile_shadows {
+                    commands.waitUntilCompleted();
+                }
+                self.vertices.keep(buffer, commands.clone());
+            } else {
+                encoder.endEncoding();
+                commands.commit();
+                if crate::state().profile_shadows {
+                    commands.waitUntilCompleted();
                 }
             }
-            encoder.endEncoding();
-            commands.commit();
-            if crate::state().profile_shadows {
-                commands.waitUntilCompleted();
-            }
+            Some(commands)
         }
     }
 
