@@ -65,8 +65,10 @@ pub const HEIGHT: usize = 480;
 enum Frame {
     Picture(Vec<u16>, usize, Option<Layer>, Option<VideoPicture>),
     /// The texture, its frame number (`ready` and `done` in `Metal`) and the game pixels it
-    /// covers across, of which the frame shows the first `width` (widescreen.rs).
-    Texture(SharedTexture, u64, Columns, Option<Layer>),
+    /// covers across, of which the frame shows the first `width` (widescreen.rs); the panel
+    /// layer; and the interface pass's pixels (`columns.of` × 480, 0xAARRGGBB, alpha where the
+    /// game wrote) drawn at the window's resolution over it (render scale, direct3d.rs).
+    Texture(SharedTexture, u64, Columns, Option<Layer>, Option<Vec<u32>>),
 }
 
 /// The location's panel as its own layer over a wide frame (widescreen.rs, `draw_scaled`): the
@@ -345,6 +347,43 @@ fragment float4 fragment_smooth(Corner c [[stage_in]], texture2d<float> picture 
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     float last = p.used - 0.5 / picture.get_width();
     return float4(picture.sample(smooth, float2(min(c.uv.x * p.used, last), c.uv.y)).rgb, 1.0);
+}
+
+// The Direct3D path's picture when it is smaller than the rectangle (render_scale.rs): bicubic
+// (Mitchell-Netravali with B = 0 and C = p.c: 0.5 is Catmull-Rom, more is sharper) in nine
+// bilinear fetches, every tap kept inside the frame's first columns (p.used).
+struct UpscaleParams { float used; float c; };
+float2 cubic_near(float2 d, float c) { return ((2.0 - c) * d - (3.0 - c)) * d * d + 1.0; }
+float2 cubic_far(float2 d, float c) { return c * (((5.0 - d) * d - 8.0) * d + 4.0); }
+fragment float4 fragment_upscale(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
+                                 constant UpscaleParams &p [[buffer(0)]]) {
+    constexpr sampler linear_edge(filter::linear, address::clamp_to_edge);
+    float2 full = float2(picture.get_width(), picture.get_height());
+    float2 size = float2(full.x * p.used, full.y);
+    float2 pos = c.uv * size;
+    float2 base = floor(pos - 0.5) + 0.5;
+    float2 f = pos - base;
+    float2 w0 = cubic_far(1.0 + f, p.c);
+    float2 w1 = cubic_near(f, p.c);
+    float2 w2 = cubic_near(1.0 - f, p.c);
+    float2 w3 = cubic_far(2.0 - f, p.c);
+    float2 w12 = w1 + w2;
+    float2 lo = float2(0.5);
+    float2 hi = size - 0.5;
+    float2 a = clamp(base - 1.0, lo, hi);
+    float2 b = clamp(base + w2 / w12, lo, hi);
+    float2 d = clamp(base + 2.0, lo, hi);
+    float2 inv = 1.0 / full;
+    float3 rgb = picture.sample(linear_edge, float2(a.x, a.y) * inv).rgb * (w0.x * w0.y)
+               + picture.sample(linear_edge, float2(b.x, a.y) * inv).rgb * (w12.x * w0.y)
+               + picture.sample(linear_edge, float2(d.x, a.y) * inv).rgb * (w3.x * w0.y)
+               + picture.sample(linear_edge, float2(a.x, b.y) * inv).rgb * (w0.x * w12.y)
+               + picture.sample(linear_edge, float2(b.x, b.y) * inv).rgb * (w12.x * w12.y)
+               + picture.sample(linear_edge, float2(d.x, b.y) * inv).rgb * (w3.x * w12.y)
+               + picture.sample(linear_edge, float2(a.x, d.y) * inv).rgb * (w0.x * w3.y)
+               + picture.sample(linear_edge, float2(b.x, d.y) * inv).rgb * (w12.x * w3.y)
+               + picture.sample(linear_edge, float2(d.x, d.y) * inv).rgb * (w3.x * w3.y);
+    return float4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 "#;
 
@@ -992,10 +1031,10 @@ fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
 /// The game's queue signals `ready` with `frame` once the texture holds it (`Metal`).
 /// `columns`: the game pixels it covers across, and the frame's share of them.
-pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns) {
+pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>) {
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture), frame, columns, layer));
+    *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture), frame, columns, layer, interface));
     if !PENDING.swap(true, Ordering::AcqRel) {
         crate::window::request(crate::window::Request::Present);
     }
@@ -1026,6 +1065,23 @@ pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, vi
         let bytes: Vec<u8> = video.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
         if let Err(e) = save_bmp_bgra(&input, &bytes, video.full_width, video.full_height) {
             eprintln!("gorky17: warning: can't save {}: {e}", input.display());
+        }
+    });
+}
+
+/// `--save-screens` of Direct3D's twins: `texture` (the twin, shared storage) drawn as the window
+/// would show it in a `width` × `height` picture (the final upscale, render_scale.rs), as a
+/// 24-bit BMP at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
+/// has one. Drawn with a GPU side of its own on the calling thread.
+pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, width: usize, height: usize) {
+    thread_local! {
+        static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no shown pictures: {e}")).ok();
+    }
+    GPU.with(|gpu| {
+        let Some(gpu) = gpu else { return };
+        let result = gpu.render_offscreen_overlay(width, height, columns.width, None, None, Some((texture, columns.of)), interface, false).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
+        if let Err(e) = result {
+            eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
     });
 }
@@ -1091,10 +1147,16 @@ pub struct Gpu {
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     /// For the Direct3D path's finished textures (`fragment_smooth`).
     smooth: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    /// The same, upscaled by a bicubic filter (`fragment_upscale`), when the texture is smaller
+    /// than the picture's rectangle (render_scale.rs).
+    upscale_filter: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     /// The panel layer (`fragment_layer`) and its 640 × 480 BGRA texture.
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     layer_texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    /// The interface layer of a render-scaled frame (`fragment_layer` again): its WIDEST × 480
+    /// BGRA texture.
+    interface_texture: Retained<ProtocolObject<dyn MTLTexture>>,
     /// The video layer (`VideoPicture`): the picture itself (`fragment_video`) and the frame
     /// around it (`fragment_video_frame`).
     video: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -1155,6 +1217,11 @@ impl Gpu {
         let smooth = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_upscale")).ok_or("no fragment_upscale")?;
+        descriptor.setFragmentFunction(Some(&fragment));
+        let upscale_filter = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
         let fragment = library.newFunctionWithName(&NSString::from_str("fragment_layer")).ok_or("no fragment_layer")?;
         descriptor.setFragmentFunction(Some(&fragment));
         let layer = device
@@ -1186,7 +1253,8 @@ impl Gpu {
             .map_err(|e| format!("no render pipeline: {e}"))?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_texture = Self::texture(&device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?;
-        Ok(Gpu { device, queue, pipeline, smooth, texture, layer, layer_texture, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default() })
+        let interface_texture = Self::texture(&device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?;
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_texture, interface_texture, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1240,15 +1308,32 @@ impl Gpu {
         }
     }
 
+    /// Puts an interface layer (`columns.of` × 480, 0xAARRGGBB) into the interface texture.
+    pub fn upload_interface(&self, pixels: &[u32]) {
+        let width = pixels.len() / HEIGHT;
+        assert!(width <= crate::widescreen::WIDEST as usize && pixels.len() == width * HEIGHT);
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: HEIGHT, depth: 1 } };
+        // SAFETY: the texture is WIDEST x 480 BGRA (4 bytes, the value's byte order), the layer 480 rows of width * 4 bytes.
+        unsafe {
+            self.interface_texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                region,
+                0,
+                std::ptr::NonNull::new(pixels.as_ptr() as *mut _).unwrap(),
+                width * 4,
+            );
+        }
+    }
+
     /// Records drawing the texture into `target` (BGRA, any size; the picture where `fit` puts
     /// it, black around it) into a new command buffer, not yet committed. With `finished`: that
     /// texture (the Direct3D path's, frame n) instead, smoothly scaled, once the game's queue
     /// has signalled `ready` with n.
     /// `columns`: the frame's width in game pixels, of the texture's. `layer`: the panel layer
-    /// (`upload_layer`, that wide) goes over it.
+    /// (`upload_layer`, that wide) goes over it. `interface`: the interface layer
+    /// (`upload_interface`) goes over the picture, under the panel layer.
     /// `video`: a video picture the frame shows line-doubled, drawn as the video layer instead
     /// (`draw_video`; not with `--original-video-lines`).
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, video: Option<&VideoPicture>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, interface: bool, video: Option<&VideoPicture>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         if let (Some(video), None) = (video.filter(|_| !ORIGINAL_VIDEO_LINES.load(Ordering::Relaxed)), finished) {
             return self.draw_video(target, columns, video);
         }
@@ -1271,8 +1356,16 @@ impl Gpu {
             commands.encodeWaitForEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         }
         let finished = finished.map(|(t, _)| t);
+        // A twin smaller than the rectangle (render scale): bicubic, with its own parameters
+        // (`UpscaleParams`: the share of the width used, the filter's C).
+        let upscaled = crate::render_scale::bicubic() && finished.is_some_and(|t| (t.height() as u32) < h);
+        let params = if upscaled { [params[1], crate::render_scale::filter_c()] } else { params };
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
-        encoder.setRenderPipelineState(if finished.is_some() { &self.smooth } else { &self.pipeline });
+        encoder.setRenderPipelineState(match finished {
+            Some(_) if upscaled => &self.upscale_filter,
+            Some(_) => &self.smooth,
+            None => &self.pipeline,
+        });
         encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
         // SAFETY: texture index 0 is the shader's `picture`, buffer 0 its `Params` (8 bytes);
         // 3 vertices make the triangle.
@@ -1280,6 +1373,18 @@ impl Gpu {
             encoder.setFragmentTexture_atIndex(Some(finished.unwrap_or(&self.texture)), 0);
             encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 8, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        if interface {
+            // The game's interface pixels at the screen's resolution: sharp bilinear from the
+            // whole number of screen pixels a game pixel covers, from the written pixels only.
+            let params = [prescale, 1.0, columns.width as f32, 0.0];
+            encoder.setRenderPipelineState(&self.layer);
+            // SAFETY: as below, with the interface texture.
+            unsafe {
+                encoder.setFragmentTexture_atIndex(Some(&self.interface_texture), 0);
+                encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            }
         }
         if let Some(width) = layer {
             // The panel's pixels on the screen: w / width each way, sharp bilinear from the
@@ -1484,11 +1589,11 @@ impl Gpu {
     }
 
     fn render_offscreen_full(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>) -> Result<Vec<u8>, String> {
-        self.render_offscreen_overlay(width, height, frame_width, layer, video, false)
+        self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, false)
     }
 
     /// The same, with the fps overlay's picture (`set_overlay`) over it if `overlay`.
-    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, overlay: bool) -> Result<Vec<u8>, String> {
+    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, overlay: bool) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
             let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
@@ -1496,8 +1601,11 @@ impl Gpu {
             t.setStorageMode(MTLStorageMode::Shared);
             self.device.newTextureWithDescriptor(&t).ok_or("no texture")?
         };
-        let columns = Columns { width: frame_width, of: crate::widescreen::WIDEST as usize };
-        let commands = self.draw(&target, None, columns, layer, video).ok_or("cannot record the drawing")?;
+        let columns = Columns { width: frame_width, of: twin.map_or(crate::widescreen::WIDEST as usize, |(_, of)| of) };
+        if let Some(pixels) = interface {
+            self.upload_interface(pixels);
+        }
+        let commands = self.draw(&target, twin.map(|(t, _)| (t, 0)), columns, layer, interface.is_some(), video).ok_or("cannot record the drawing")?;
         if overlay {
             self.draw_overlay_picture(&commands, &target);
         }
@@ -1601,13 +1709,14 @@ impl Display {
     pub fn present(&self) -> bool {
         PENDING.store(false, Ordering::Release);
         let Some(frame) = FRAME.lock().unwrap().take() else { return false };
-        let (finished, columns, layer, video) = match frame {
+        let (finished, columns, layer, interface, video) = match frame {
             Frame::Picture(picture, width, layer, video) => {
                 self.gpu.upload_sized(&picture, width);
-                (None, Columns { width, of: crate::widescreen::WIDEST as usize }, layer, video)
+                (None, Columns { width, of: crate::widescreen::WIDEST as usize }, layer, None, video)
             }
-            Frame::Texture(t, n, columns, layer) => (Some((t.0, n)), columns, layer, None),
+            Frame::Texture(t, n, columns, layer, interface) => (Some((t.0, n)), columns, layer, interface, None),
         };
+        let interface = interface.map(|pixels| self.gpu.upload_interface(&pixels)).is_some();
         let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
             self.gpu.upload_layer(&l.pixels, l.width);
             l.width
@@ -1626,7 +1735,7 @@ impl Display {
         let commands = unsafe { self.layer.nextDrawable() }.and_then(|drawable| {
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
-            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, video.as_ref())?;
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, interface, video.as_ref())?;
             self.gpu.draw_overlay(&commands, &target);
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
             Some(commands)
@@ -1763,7 +1872,7 @@ mod tests {
         let (pixels, ow, oh) = crate::fps_overlay::rasterize(&["FPS 60".to_string()]);
         gpu.set_overlay(1, &pixels, ow, oh);
         let (w, h) = (1280usize, 960usize);
-        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, true).expect("render");
+        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, None, None, true).expect("render");
         let rgb = |x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])

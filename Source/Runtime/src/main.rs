@@ -189,6 +189,7 @@ mod panel_hero;
 mod party;
 mod portrait;
 mod quick_save;
+mod render_scale;
 mod save_repair;
 mod shadow_map;
 mod smooth_models;
@@ -673,7 +674,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--level", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--level", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -693,6 +694,21 @@ fn game() {
             std::process::exit(1);
         }
     };
+
+    // --render-scale auto|off|RATIO|HEIGHTp, --upscale-filter bilinear|bicubic, --upscale-sharpness 0-1
+    // (render_scale.rs): Direct3D's internal resolution and how the window upscales it.
+    let render_policy = match value("--render-scale") {
+        None => render_scale::Policy::Auto,
+        Some(v) => render_scale::Policy::parse(&v).unwrap_or_else(|| {
+            eprintln!("gorky17: --render-scale {v}: expected auto, off, a ratio below 1 or a height such as 1080p; using auto");
+            render_scale::Policy::Auto
+        }),
+    };
+    render_scale::set(
+        render_policy,
+        value("--upscale-filter").as_deref() != Some("bilinear"),
+        value("--upscale-sharpness").and_then(|v| v.parse().ok()).unwrap_or(0.5),
+    );
 
     cpu::check_layout();
     match ffmpeg::check() {

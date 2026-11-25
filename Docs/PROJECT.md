@@ -139,6 +139,7 @@ One line each; the reasons (and the superseded decisions) are in `DECISIONS.md`,
 - The window has its own Metal queue, in step with the game's through two shared events (`ready`, `done`); the game never waits for the window (`display.rs`, direct3d.rs `flip`) (2026-11-17).
 - With MetalFX (the default) only the location's background and the main menu are upscaled by MetalFX; the interface (over the 3D scene, other screens) uses the sharp filter (`paint_filter`) (2026-11-17).
 - An Unlock paints only the pixels the twin doesn't show yet (`direct3d.rs`, `Target::painted`/`drawn`; `--paint-all` for the old painting) (2026-11-17).
+- Render scale: the twins can be smaller than the window's picture (`--render-scale auto|off|RATIO|HEIGHTp`, default auto: about 1440 high, 960 in Low Power Mode; `render_scale.rs`), upscaled bicubic by the window's present pass, with the location's interface drawn as a native-resolution layer over it; `--metal-scale` keeps its twin size unless a render scale is asked for (2026-11-25).
 - Input as Windows messages; deterministic runs play a frame-based script (`--input`); the golden run checks the pictures (2026-11-15).
 - Video skip: one press of any key or mouse button skips all the start-up videos, straight to the main menu; in-game cinematics skip with Escape only (`video_skip.rs`; `--original-video-skip`) (2026-11-22; was one video at a time, 2026-11-19).
 - The loading spinner stays for at least 2 full turns (0.8 s) even when loading is done: hooks on `start_/stop_loading_animation`, `loading.rs` (2026-11-16).

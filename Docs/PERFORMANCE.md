@@ -143,3 +143,25 @@ Idea: mark as drawn over only the 3D's pixels and the 8×8 blocks of scenery whe
 
 ### Shadow map 1024² instead of 2048² (2026-11-25)
 The map is fitted to the casters in the light's view (not aligned to the camera), so its texels cover only the characters and their soft-edge margin. At 1024² the map and its closing take **0.7 ms of GPU instead of 1.1** (Trabant battle, `shadow map` buffer 0.69, 0.75 against 1.08, 1.09); the frame stays 4.7–5.0 ms (CPU-bound), GPU busy 6.7 → 6.0–6.2 ms. Pictures are no longer byte-identical: pixels differing by more than 24 (sum of channels) at 640×480: Trabant frame 1500 576, battle frames 600 and 300 68 and 92. The user compared frames and the game and chose to keep it ("mostly good"). Walk and shadow strength unchanged; the closing's 2 texels now cover twice the world distance.
+
+## Render scale (2026-11-25)
+
+The twins (the GPU's pictures, `direct3d.rs`) can be smaller than the window's picture rectangle: `--render-scale auto|off|RATIO|HEIGHTp` (`render_scale.rs`, default auto: about 1440 high, 960 in Low Power Mode, off when that would keep more than 0.8 of the output; left alone with `--metal-scale`), upscaled by the window's present pass (`fragment_upscale`: bicubic, `--upscale-filter bilinear|bicubic`, `--upscale-sharpness 0-1`). Plan: `RUNTIME.md`; decision: `DECISIONS.md`.
+
+### Measured: GPU cost against the twin's size (Trabant battle, `TRAB_SCALE=… ProfileTrabant.sh bridge`, unthrottled, 4× MSAA, two rounds each, ms a frame)
+
+| Twin (`--metal-scale`) | Frame | GPU busy | GPU span |
+|---|---|---|---|
+| 4.5 (2880×2160, 4K high) | 4.81, 5.23 | 8.54, 8.47 | 4.75, 4.77 |
+| 3.5 (2240×1680) | 4.73, 5.20 | 6.36, 6.59 | 3.00, 3.16 |
+| 3 (1920×1440) | 4.77, 5.43 | 5.76, 6.39 | 2.74, 3.07 |
+| 2.25 (1440×1080) | 4.75, 5.29 | 3.80, 4.21 | 1.72, 2.10 |
+| 2 (1280×960) | 4.73, 5.05 | 4.31, 5.00 | 1.87, 2.24 |
+| 1.5 (960×720) | 4.64, 4.89 | 3.66, 3.65 | 1.52, 1.53 |
+
+- **The frame does not change** (4.6–5.4 ms at every size, CPU wait 0): the CPU chain limits it, as before. What falls is the GPU's busy time and span: **4K-high → 1440 internal: busy −25 to −32%, span −37%; → 1080 internal: busy −50 to −55%, span −55%.** The floor is about 3.7 ms busy (the shadow map's 0.6–0.8, the passes' fixed costs).
+- The plan's linear model (13.1 ms at 4.5) overstated the absolute numbers (8.5 measured); the savings in per cent are about as modelled.
+- At 4.5 / 3: `--msaa 1` 6.5 / 5.5–5.9 busy, `--msaa 2` 6.5 / 6.1 (against 8.5 / 5.8–6.4 with 4×): MSAA is 2 ms of 8.5 at 4K-high, little at 3. `--no-shadow-maps`: 2.4–2.7 / 1.4 busy (the shadow pass is 6 ms of 8.5 at 4K-high).
+- The option itself (`TRAB_SCALE=4.5`, one round, busy / span): `--render-scale off` 7.27 / 4.17, 0.667 6.82 / 3.16, 0.5 5.94 / 2.70. The GPU clock moves between runs (the off case read 8.5 above): compare within a run only.
+- **Not included:** the window's present pass (bicubic, about 9 fetches a pixel at the output's size: estimated 0.1 ms, not measured: `--background` does not draw the window) and the interface layer (a 1.2 MB copy and upload a frame plus one more full-rectangle pass with a discard: estimated 0.1–0.2 ms GPU, 0.1 ms CPU, not measured). The twin still gets its own overlay paint, so the layer adds to the old cost instead of replacing it.
+- **Pictures** (Trabant frame 1500, 4.5 output, `frame_N_shown.bmp`, crops of a character joined side by side): 0.667 bicubic is hard to tell from native; 0.5 is a little softer; bilinear at 0.667 is softer than bicubic.

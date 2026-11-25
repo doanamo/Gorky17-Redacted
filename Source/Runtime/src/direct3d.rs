@@ -922,6 +922,16 @@ pub struct Renderer {
     /// The surfaces locked write-only (`lock`) until their Unlock: the game's writes are painted
     /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it.
     overlay_locked: std::collections::HashSet<u32>,
+    /// With a render scale (the twins smaller than the window's picture): the pixels the game
+    /// wrote in the frame's interface pass (0xAARRGGBB, alpha 0xff where written), which the window
+    /// draws as a layer at its own resolution over the upscaled picture (display.rs). The twin
+    /// holds them too (upscaled with the rest), so a draw after them, a Lock or a fade stays
+    /// right without the layer.
+    interface_layer: Vec<u32>,
+    /// `interface_layer` holds this frame's interface and no draw has come after it.
+    interface_on: bool,
+    /// `--save-screens`: the layer of the frame just flipped (`save_twin`).
+    saved_interface: Option<Vec<u32>>,
     /// The next colour Lock is the location's interface pass (empty_locks.rs).
     interface_next: bool,
     /// The next colour Lock is the location's background pass before the 3D (empty_locks.rs).
@@ -1101,6 +1111,9 @@ impl Renderer {
             pass: None,
             locked: HashMap::new(),
             overlay_locked: std::collections::HashSet::new(),
+            interface_layer: Vec::new(),
+            interface_on: false,
+            saved_interface: None,
             interface_next: false,
             background_next: false,
             paint_scratch: PaintScratch::default(),
@@ -1369,6 +1382,11 @@ impl Renderer {
                 s.needed.fill(1);
                 n = total;
             }
+        }
+        // The location's interface pass with a render scale: every pixel the game wrote also goes
+        // into the layer the window draws at its own resolution (those the twin shows already too).
+        if overlay && self.layer_wanted() {
+            self.fill_interface_layer(&s.changed, pixels, (y0, y1));
         }
         if n == 0 {
             // Only `marked` changes: the game wrote what the twin already shows.
@@ -1831,6 +1849,12 @@ impl Renderer {
     pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>) {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
+        }
+        if self.interface_on {
+            // Drawn after the interface pass, this would lie under the layer: the twin's own copy
+            // of the interface (in the right order) shows instead.
+            self.interface_on = false;
+            self.interface_layer.fill(0);
         }
         if crate::state().log_slivers {
             log_sliver(kind, vertices, indices, states, texture.is_some());
@@ -2496,6 +2520,17 @@ impl Renderer {
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
             copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0);
         }
+        // With a fixed `--metal-scale` and a render scale the twin is smaller than the output:
+        // the window's final upscale of it too (`frame_N_shown.bmp`, render_scale.rs).
+        if let Some(s) = self.fixed_scale {
+            let s = s.clamp(1.0, 8.0);
+            let (width, height) = ((crate::widescreen::active() as f32 * s).round() as usize, (H as f32 * s).round() as usize);
+            if height != h {
+                let columns = crate::display::Columns { width: (crate::widescreen::active() as usize).min(cols()), of: cols() };
+                let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
+                crate::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), width, height);
+            }
+        }
         let row = (w * 3 + 3) & !3;
         let mut out = Vec::with_capacity(54 + row * h);
         out.extend_from_slice(b"BM");
@@ -2580,7 +2615,10 @@ impl Renderer {
         self.log_timing();
         // The frame uses the first `active()` of the twin's columns (widescreen.rs).
         let columns = crate::display::Columns { width: (crate::widescreen::active() as usize).min(cols()), of: cols() };
-        crate::display::submit_texture(shown, frame, columns);
+        let interface = self.interface_on.then(|| std::mem::replace(&mut self.interface_layer, vec![0; cols() * H]));
+        self.interface_on = false;
+        self.saved_interface = interface.clone().filter(|_| crate::state().save_screens.is_some());
+        crate::display::submit_texture(shown, frame, columns, interface);
         self.follow_window(front, back, depth);
         self.follow_power(front, back, depth);
     }
@@ -2648,20 +2686,53 @@ impl Renderer {
         self.depth_mixed.fill(false);
         eprintln!("gorky17: Direct3D on Metal: now {}x{}", wanted.0, wanted.1);
     }
+
+    /// The twins are smaller than the window's picture (render scale): the interface goes to the
+    /// window as a layer at its own resolution as well (`interface_layer`).
+    fn layer_wanted(&self) -> bool {
+        (self.size.1 as u32) < output_height(self.fixed_scale)
+    }
+
+    /// The game's writes of the interface pass (`changed`, over the rows `y0..y1`) into the layer.
+    fn fill_interface_layer(&mut self, changed: &[u8], pixels: &[u16], (y0, y1): (usize, usize)) {
+        let total = cols() * H;
+        if self.interface_layer.len() != total {
+            self.interface_layer = vec![0; total];
+        }
+        let end = (crate::widescreen::active() as usize).min(cols());
+        for y in y0..y1 {
+            let o = y * cols();
+            for ((layer, &c), &p) in self.interface_layer[o..o + end].iter_mut().zip(&changed[o..o + end]).zip(&pixels[o..o + end]) {
+                if c != 0 {
+                    *layer = 0xff00_0000 | widen565(p);
+                }
+            }
+        }
+        self.interface_on = true;
+    }
 }
 
 /// The twins' size: the window's picture rectangle (at least 640×480, at most 8 times it), or
-/// 640×480 times a fixed scale.
+/// 640×480 times a fixed scale; then lowered by the render scale (render_scale.rs: the window
+/// upscales the twins to the rectangle, display.rs).
 fn wanted_size(fixed_scale: Option<f32>) -> (u32, u32) {
-    if let Some(s) = fixed_scale {
-        let s = s.clamp(1.0, 8.0);
-        return ((cols() as f32 * s).round() as u32, (H as f32 * s).round() as u32);
+    let output = output_height(fixed_scale);
+    let h = crate::render_scale::internal_height(output, fixed_scale.is_some(), crate::vsync::low_power_active());
+    if let (Some(s), true) = (fixed_scale, h == output) {
+        return ((cols() as f32 * s.clamp(1.0, 8.0)).round() as u32, output);
     }
     // The window's picture shows the frame's width (640 in a window); the twins cover all the
     // surfaces' columns at the same scale (widescreen.rs).
-    let h = crate::display::PICTURE_HEIGHT.load(std::sync::atomic::Ordering::Relaxed).clamp(H as u32, 8 * H as u32);
-    let w = (cols() as f64 * h as f64 / H as f64).round() as u32;
-    (w, h)
+    ((cols() as f64 * h as f64 / H as f64).round() as u32, h)
+}
+
+/// The height of the picture's rectangle the twins are shown in: the window's (at least 480, at
+/// most 8 times it), or 480 times a fixed scale.
+fn output_height(fixed_scale: Option<f32>) -> u32 {
+    match fixed_scale {
+        Some(s) => (H as f32 * s.clamp(1.0, 8.0)).round() as u32,
+        None => crate::display::PICTURE_HEIGHT.load(std::sync::atomic::Ordering::Relaxed).clamp(H as u32, 8 * H as u32),
+    }
 }
 
 /// Metal's primitive and the index list for a Direct3D primitive type; fans (which Metal

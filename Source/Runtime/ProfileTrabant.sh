@@ -13,7 +13,8 @@
 #          stages (it waits for the GPU at each, so the sample then shows waits that a normal
 #          run doesn't have).
 # Settings sweep for Docs/PERFORMANCE.md: run `bridge` with no options, --no-smooth-models,
-# --no-shadow-maps, both, --msaa 1 and --filter sharp. All at 3.5x (--metal-scale 3.5).
+# --no-shadow-maps, both, --msaa 1 and --filter sharp. All at 3.5x (--metal-scale 3.5), or at the
+# scale in the environment variable TRAB_SCALE (e.g. TRAB_SCALE=4.5 for a 4K-high picture).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
@@ -24,7 +25,7 @@ run() { # logfile frames options...
     local log=$1 frames=$2; shift 2
     rm -rf Build/Repro/TrabantSaves; mkdir -p Build/Repro/TrabantSaves
     Build/gorky17 --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
-        --level 01__port_trabant --input Source/Runtime/TrabantFacing.txt --metal-scale 3.5 \
+        --level 01__port_trabant --input Source/Runtime/TrabantFacing.txt --metal-scale "${TRAB_SCALE:-3.5}" \
         --quit-after-frames "$frames" "$@" Game/gorky17.exe > "$log" 2>&1
 }
 case $mode in
