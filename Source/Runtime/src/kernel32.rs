@@ -1,7 +1,7 @@
 //! KERNEL32 stand-ins: just enough of Windows 98 for the C runtime's startup and the static
 //! initializers to reach WinMain (milestone M7). Each behaves like Windows 98 where the game can
 //! tell (e.g. the "W" functions don't exist there, so the C runtime falls back to "A" ones).
-//! These are a stepping stone: in the long run the game uses macOS directly (decision log).
+//! These are a stepping stone: in the long run the game uses macOS directly.
 //!
 //! All are stdcall: arguments on the guest stack, the function removes them (`stdcall_return`).
 
@@ -65,7 +65,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         // ---- Process and module information ----
         "GetVersion" => stdcall_return(c, 0, VERSION_WINDOWS_98),
         "GetCommandLineA" => {
-            // Just the program name: the game takes no arguments (decision log).
+            // Just the program name: the game takes no arguments.
             if k.command_line == 0 {
                 k.command_line = k.string(b"gorky17.exe");
             }

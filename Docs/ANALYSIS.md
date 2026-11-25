@@ -414,7 +414,7 @@ Read-only. Tool: `Tools/Analysis/Scripts/FindKnownGuids.py`. It matches every 16
   - FUN_00406e10 sets the flag **0x54b150** = (chosen device entry == 0x53d538) at 0x407004 (`cmp ecx, 0x53d538; sete al`).
   - **4 triangle functions** call the game's rasterizers `f_0043ca40` (textured, lit, translucent…: it splits a triangle into lines and draws each with one of the span routines) and `f_0043e6e0` (flat-shaded). **All 4 read the flag; 3 of them also contain the Direct3D draw call** for the other mode: `f_0040a710` and `f_0040e780` call `DrawIndexedPrimitive` (method 0x74 of `IDirect3DDevice3`, triangle list), `f_0040c0d0` calls `DrawPrimitive` (method 0x70, triangle fan); 4 draw calls in all, each with the vertex format read from the global 0x51c9d0. The fourth, `f_0040d810`, has no Direct3D call; its other branch calls `f_0043e100` (open question).
   - **So:** flag 1 (Software Renderer) → the game draws triangles itself with the span routines, now hand-written C (`copied_spans.c`); flag 0 (any Direct3D device) → `DrawPrimitive`/`DrawIndexedPrimitive`.
-  - **Consequences:** the Metal decision stands (decision log). The software path needs DirectDraw surfaces to draw into, but not Direct3D's drawing; that could give a first 3D picture before Metal, and a reference for comparing the Metal output.
+  - **Consequences:** the Metal decision stands. The software path needs DirectDraw surfaces to draw into, but not Direct3D's drawing; that could give a first 3D picture before Metal, and a reference for comparing the Metal output.
 
 
 ## Step 13 results: closing the remaining gaps (2026-11-13)

@@ -132,7 +132,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
   - Cost: one `_setjmp` per call of those 25 functions (mostly WinMain and loaders), nothing elsewhere.
   - WebAssembly: Emscripten supports `setjmp`/`longjmp`.
 - **The catch: `longjmp` jumps over Rust functions** (`RaiseException`, and any Rust code that called back into generated code). See the rules in section 15.
-- **Implemented (M5, 2026-11-14), all in C** (decision log: too low level for Rust):
+- **Implemented (M5, 2026-11-14), all in C** (too low level for Rust):
   - **Analysis:** `Tools/Analysis/Scripts/ExportExceptions.py` writes `Exceptions.json`: the 25 functions with try blocks (found by the `push <handler stub>` in their prologue), their 29 catch funclets, and the C runtime's continuation jump (`jmp eax` at 0x4f62ae in `_JumpToContinuation`).
   - **Recompiler:** each catch funclet ends with `mov eax, <continuation>; ret`; the continuations (21, one per handler that resumes) are decoded as extra entry points of their function (Ghidra missed some: nothing but the C runtime jumps there). The **19** functions whose catches continue in them get the resume point shown above (the 6 others only rethrow); every exit drops it; a continuation that is a function of its own (0x410ce0) is called and returned from. The continuation jump becomes `rt_continue(c, c->eax)`. A function with a resume point must start with `push ebp; mov ebp, esp` (checked).
   - **Native C** (`Source/Native/src/exceptions.c`, built into `Build/Objects/native.o`): the resume stack (`Cpu.resume`) and `rt_continue`, which finds the catching function by its frame (`ebp + 4` = esp at entry) and `_longjmp`s there; Windows' `RaiseException` and `RtlUnwind` on the guest `fs:[0]` chain.

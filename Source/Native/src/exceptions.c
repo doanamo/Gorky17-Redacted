@@ -1,6 +1,6 @@
 /* exceptions.c: C++ exceptions and Windows SEH for the recompiled game (Design section 9).
  * Hand-written C, part of the native layer: too close to the CPU and the call stack for Rust
- * (decision log, 2026-11-14).
+ * (2026-11-14).
  *
  * How a throw reaches its catch, and which part does what:
  *   1. The game calls the C runtime's _CxxThrowException (recompiled game code), which calls

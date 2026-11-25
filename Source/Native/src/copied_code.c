@@ -4,7 +4,7 @@
  * the copies ("patches": loop counts, offsets, masks, shift directions) and calls the copies
  * through pointers. Late-90s speed trick: constants inside instructions instead of variables.
  * A static recompiler can't translate code that only exists at run time, so each routine is
- * written here in C (decision log 2026-11-14) and reads its patched values, which are really its
+ * written here in C (2026-11-14) and reads its patched values, which are really its
  * parameters, from the copy in guest memory: `M32(copy + 0x09)` where the original has a
  * constant there.
  *

@@ -30,5 +30,5 @@ raw-window-handle = "0.6"
 # The hardware cursor (window.rs, mac_cursor): an NSCursor sized in points; the version and
 # features winit 0.30 already uses, so nothing new is downloaded.
 objc2-app-kit = { version = "0.2", features = ["NSCursor", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
-# Sound output (audio.rs): Core Audio on its own audio thread (decision log, 2026-11-15).
+# Sound output (audio.rs): Core Audio on its own audio thread (2026-11-15).
 cpal = "0.18"
