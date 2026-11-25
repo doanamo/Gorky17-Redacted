@@ -211,6 +211,22 @@ struct PaintScratch {
     row: Vec<u16>,
 }
 
+/// The last picture MetalFX upscaled (opaque 0xAARRGGBB, 640×480) and its output: the same
+/// picture again needs no upscale (`Renderer::upscaled`).
+struct UpscaleCache {
+    opaque: Vec<u32>,
+    input: Texture,
+    output: Texture,
+    size: (usize, usize),
+}
+
+/// The arena `Renderer::upload` slices: the buffer being filled with the offset used and the
+/// command buffer of the pass using it, and the buffers waiting for their passes to finish.
+struct Arena {
+    current: Option<(Buffer, usize, CommandBuffer)>,
+    pool: Reuse<Buffer>,
+}
+
 /// An open render pass into one target (and the depth twin).
 struct Pass {
     surface: u32,
@@ -913,6 +929,10 @@ pub struct Renderer {
     value_buffers: std::cell::RefCell<Reuse<Buffer>>,
     /// MetalFX's input (640×480) and output (the twins' size) textures (`upscaled`), for reuse.
     upscale_textures: Reuse<(Texture, Texture)>,
+    upscale_cache: Option<UpscaleCache>,
+    /// The depths of the last all-depths paint and their values buffer (`paint_depths`).
+    depth_cache: Option<(Vec<u16>, Buffer)>,
+    vertex_arena: std::cell::RefCell<Arena>,
 }
 
 fn function(library: &ProtocolObject<dyn MTLLibrary>, name: &str) -> Result<Retained<ProtocolObject<dyn MTLFunction>>, String> {
@@ -1069,6 +1089,9 @@ impl Renderer {
             timing: (Vec::new(), None, std::time::Duration::ZERO),
             value_buffers: std::cell::RefCell::new(Reuse::new()),
             upscale_textures: Reuse::new(),
+            upscale_cache: None,
+            depth_cache: None,
+            vertex_arena: std::cell::RefCell::new(Arena { current: None, pool: Reuse::new() }),
         })
     }
 
@@ -1141,7 +1164,7 @@ impl Renderer {
         if !self.depth_ready {
             if let Some(d) = depth {
                 let all = read_surface(d.pixels, d.pitch);
-                self.paint_depths(&encoder, &all, None);
+                self.paint_depths(&encoder, &all, None, false);
             }
             self.depth_ready = true;
         }
@@ -1207,6 +1230,42 @@ impl Renderer {
             p.commands.commit();
             self.committed("pass", &p.commands);
         }
+    }
+
+    /// `values` in a shared buffer for the open pass: a slice of a big buffer (an arena, one per
+    /// pass at a time, given out again once the GPU is done with its pass) instead of a new
+    /// Metal buffer for every draw (about 5% of the game thread in the Trabant battle). Returns
+    /// the buffer and the offset (a multiple of 256).
+    fn arena_slice<T>(&self, values: &[T]) -> (Buffer, usize) {
+        const SIZE: usize = 1 << 20;
+        let bytes = std::mem::size_of_val(values);
+        let span = (bytes.max(4) + 255) & !255;
+        let Some(commands) = self.pass.as_ref().map(|p| p.commands.clone()) else { return (buffer(&self.device, values), 0) };
+        if span > SIZE {
+            return (buffer(&self.device, values), 0);
+        }
+        let mut arena = self.vertex_arena.borrow_mut();
+        let fits = arena.current.as_ref().is_some_and(|(b, used, last)| Retained::as_ptr(last) == Retained::as_ptr(&commands) && used + span <= b.length());
+        if !fits {
+            // The arena used so far belongs to an earlier pass (or is full): free again when that pass is done.
+            if let Some((b, _, last)) = arena.current.take() {
+                arena.pool.keep(b, last);
+            }
+            let fresh = match arena.pool.take() {
+                Some(b) => b,
+                None => self.device.newBufferWithLength_options(SIZE, MTLResourceOptions::MTLResourceStorageModeShared).expect("Direct3D on Metal: no buffer"),
+            };
+            arena.current = Some((fresh, 0, commands));
+        }
+        let (b, used, _) = arena.current.as_mut().expect("arena");
+        let offset = *used;
+        // SAFETY: `span` bytes at `offset` are inside the buffer (checked) and no draw of a
+        // pass the GPU still runs uses this arena's bytes there.
+        if bytes > 0 {
+            unsafe { std::ptr::copy_nonoverlapping(values.as_ptr() as *const u8, (b.contents().as_ptr() as *mut u8).add(offset), bytes) };
+        }
+        *used += span;
+        (b.clone(), offset)
     }
 
     /// Paints game pixels (RGB 565) into the open pass's twin (target `index`): all, or those
@@ -1409,6 +1468,13 @@ impl Renderer {
         opaque.clear();
         opaque.extend(values.iter().map(|v| v | 0xff00_0000));
         let size = (self.size.0 as usize, self.size.1 as usize);
+        // The same picture again (the background of a camera standing still): MetalFX's spatial
+        // upscale is a function of its input, so the last output serves.
+        if let Some(c) = self.upscale_cache.as_ref().filter(|c| c.size == size && c.opaque == opaque) {
+            let output = c.output.clone();
+            self.opaque_scratch = opaque;
+            return Some(output);
+        }
         let (input, output) = match self.upscale_textures.take().filter(|(_, o)| (o.width(), o.height()) == size) {
             Some(pair) => pair,
             None => (
@@ -1417,12 +1483,16 @@ impl Renderer {
             ),
         };
         replace(&input, cols(), H, &opaque);
-        self.opaque_scratch = opaque;
         let commands = u.encode(&self.queue, &input, &output);
         self.committed("upscale", &commands);
-        // Free again when the open pass that reads the output is done (it runs after the upscale).
-        if let Some(p) = &self.pass {
-            self.upscale_textures.keep((input, output.clone()), p.commands.clone());
+        // This picture and its output are the cache now; the pair it replaces is free again when
+        // the open pass that may read it is done (it runs after the upscale).
+        let new = UpscaleCache { opaque, input, output: output.clone(), size };
+        if let Some(old) = self.upscale_cache.replace(new) {
+            self.opaque_scratch = old.opaque;
+            if let Some(p) = &self.pass {
+                self.upscale_textures.keep((old.input, old.output), p.commands.clone());
+            }
         }
         Some(output)
     }
@@ -1432,7 +1502,24 @@ impl Renderer {
     /// game may have written exactly that, and the block's other depths (left from an earlier
     /// frame, a step nearer or farther) would make the next triangles on the ground fail the
     /// depth test in streaks.
-    fn paint_depths(&mut self, encoder: &Encoder, depths: &[u16], before: Option<&[u16]>) -> usize {
+    fn paint_depths(&mut self, encoder: &Encoder, depths: &[u16], before: Option<&[u16]>, repaint: bool) -> usize {
+        if repaint {
+            // Every depth is painted (the Z-buffer's Lock skipped its shrink): the game writes
+            // the same depths every frame while the camera stands still, so the last frame's
+            // values buffer (never written again, so the GPU may still read it) serves.
+            self.depth_mixed.fill(false);
+            let buffer = match self.depth_cache.as_ref().filter(|(d, _)| d.as_slice() == depths) {
+                Some((_, b)) => b.clone(),
+                None => {
+                    let values: Vec<f32> = depths.iter().map(|&z| z as f32 / 65535.0).collect();
+                    let b = buffer(&self.device, &values);
+                    self.depth_cache = Some((depths.to_vec(), b.clone()));
+                    b
+                }
+            };
+            self.encode_full(encoder, &self.paint_depth, &buffer, &self.fit(), self.depth_state(8, true));
+            return depths.len();
+        }
         let mut n = 0;
         let mixed = &mut self.depth_mixed;
         let values: Vec<f32> = depths
@@ -1475,6 +1562,12 @@ impl Renderer {
         if let Some(c) = commands {
             self.value_buffers.borrow_mut().keep(buffer.clone(), c);
         }
+        self.encode_full(encoder, pipeline, &buffer, params, depth);
+    }
+
+    /// The pass over the whole twin with `buffer` (640×480 values) as buffer 0 and `params` as
+    /// buffer 1.
+    fn encode_full<P>(&self, encoder: &Encoder, pipeline: &Pipeline, buffer: &Buffer, params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
         encoder.setRenderPipelineState(pipeline);
         encoder.setDepthStencilState(Some(&depth));
         // Only the twin pixels of the game pixels in `scissor` (one game pixel more on every
@@ -1490,7 +1583,7 @@ impl Renderer {
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         // SAFETY: buffer 0 is the shader's per-pixel values (640x480), buffer 1 its parameters.
         unsafe {
-            encoder.setFragmentBuffer_offset_atIndex(Some(&buffer), 0, 0);
+            encoder.setFragmentBuffer_offset_atIndex(Some(buffer), 0, 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of::<P>(), 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
@@ -1768,11 +1861,11 @@ impl Renderer {
             },
             false => vertices,
         };
-        let vertex_buffer = buffer(&self.device, vertices);
+        let (vertex_buffer, vertex_offset) = self.arena_slice(vertices);
         // SAFETY: buffers and textures as the shader declares them; indices below the vertex count
         // (checked in `primitive`).
         unsafe {
-            encoder.setVertexBuffer_offset_atIndex(Some(&vertex_buffer), 0, 0);
+            encoder.setVertexBuffer_offset_atIndex(Some(&vertex_buffer), vertex_offset, 0);
             encoder.setVertexBytes_length_atIndex(NonNull::from(&point_size).cast(), 4, 1);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&shading).cast(), std::mem::size_of::<Shading>(), 0);
             encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
@@ -1780,8 +1873,8 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(font.as_ref().map(|f| &f.fields).or(texture.as_ref().and_then(|t| t.2.as_ref())).unwrap_or(&self.white)), 1);
             match &indices {
                 Some(i) => {
-                    let index_buffer = buffer(&self.device, i);
-                    encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(primitive, i.len(), MTLIndexType::UInt16, &index_buffer, 0);
+                    let (index_buffer, index_offset) = self.arena_slice(i);
+                    encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(primitive, i.len(), MTLIndexType::UInt16, &index_buffer, index_offset);
                 }
                 None => encoder.drawPrimitives_vertexStart_vertexCount(primitive, 0, vertices.len()),
             }
@@ -2236,7 +2329,7 @@ impl Renderer {
         }
         if depth.is_some_and(|d| d.surface == surface.surface) {
             let encoder = self.encoder(target, depth);
-            self.paint_depths(&encoder, &after, Some(&before));
+            self.paint_depths(&encoder, &after, Some(&before), repaint);
         } else if self.target_index(surface.surface).is_some() {
             let encoder = self.encoder(surface, depth);
             let index = self.target_index(surface.surface).expect("target");
