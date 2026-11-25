@@ -2307,8 +2307,8 @@ impl Renderer {
         // The location's interface pass after the 3D: the game only writes over the picture
         // (the lock study), so it is not shrunk into memory; memory keeps the background it
         // wrote before the 3D, with `MARK` flipped so that any write counts, and the Unlock
-        // paints the written pixels over the twin (`paint_pixels`, overlay). Not in widescreen.
-        let overlay = interface && drew && !is_depth && !crate::state().original_interface_lock && !crate::widescreen::enabled() && crate::state().study_lock_fill.is_none();
+        // paints the written pixels over the twin (`paint_pixels`, overlay).
+        let overlay = interface && drew && !is_depth && !crate::state().original_interface_lock && crate::state().study_lock_fill.is_none();
         if self.log {
             eprintln!("bridge: lock {:#x}{} newer {} depth_newer {}", surface.surface, if is_depth { " (Z)" } else { "" }, color_newer, self.depth_newer);
         }

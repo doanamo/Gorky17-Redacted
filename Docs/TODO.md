@@ -74,7 +74,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - Show the damage range and hit chance when attacking enemies [Medium]
 - Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
-- Make hiding the interface panel easier to understand. In the original game Space hides and shows the panel without any message: `game_keys_update` (`f_0045a870`) flips the "panel shown" byte 0x5247d0 when `key_pressed` (`f_00404250`, 0x20) reports Space, except while `game_state_blocks_save` is true. The user has twice pressed it by accident, and the HUD looked lost; the inventory and menus still draw. Ideas: a short "Interface hidden: press Space" note on screen, a different or extra key, or an option to turn the toggle off; keep the original with an `--original-…` switch. Found 2026-11-17 [Low] *(2026-11-22: the panel now comes back by itself at battles, cutscenes and location changes, `hud_restore.rs`, which makes a hidden panel less lasting; a note on screen is still open)*
+- Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses (found 2026-11-17); `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
 - Frozen status text is missing (the wording was short: check which screen or label shows the frozen state and add its text) [Medium]
 
 ## Gameplay
@@ -102,10 +102,23 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### Rendering and GPU
 
-- `paint_pixels` repaints about 305,000 of 307,200 pixels every frame in the Trabant battle because the shadow pass ends with `drawn_over` of the whole twin. **Bounding it does not pay** (tried 2026-11-25, `PERFORMANCE.md`, "Shadow pass: second round"): fewer painted pixels (139,000) did not lower `paint_pixels`' CPU time (its row loops, value conversion and `grow_into` run over the whole picture whatever the count), the bound cost 0.3 ms, and MetalFX's output depends on the whole picture, so skipped pixels differ slightly from a whole repaint. Only a `paint_pixels` that does not visit unchanged rows would gain. Left apart: `full_pass` copies the values (1.2 MB) into a Metal buffer, `memmove` is 4–6% of the game thread: write them straight into the buffer [Low]
-- Shadow pass (its own topic; `PERFORMANCE.md`): done 2026-11-25: no CPU wait without `--profile-shadows`, no `Vec<f32>`, pooled buffers, smoothing cached, early-out pyramid (shadow buffer 3.0 → 2.3 ms). Left: the pass's fixed cost (MSAA load, store and resolve, about 1.7 ms with shading off: `--shadow-debug 3`), `shadow_texture_upload` (`f_0040d150`) and `mesh_faces` on the CPU, (fewer taps tried: no gain, `PERFORMANCE.md`) [Medium]
-- Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`): widescreen keeps the old interface Lock (frame 9.65 against 4.55–5.5 ms and a 2.7 ms CPU wait in the Trabant battle at `--metal-scale 3.5`: widescreen still takes the interface Lock the old way, `widescreen::enabled`; `PERFORMANCE.md`, "Not used"), and the interface there is the panel's copy under the native panel layer, so it looks right; look for interface pixels outside the panel (the carried item, dialogues) with a render scale; `--render-scale 0.5` busy time stays at 5.8 ms against 3.8–4.2 in the `--metal-scale 2.25` sweep (something does not shrink with the twin: find it); render scale also applies on the menu and other D3D screens (twins would be remade at each screen change: a hitch); the present pass's and the layer's cost measured in a visible window (the layer allocates and uploads 1.2 MB a frame: reuse the buffer, upload only written rows); a fade between locations, dialogues, the inventory and enemy attack effects looked at with a render scale; a test that runs `--render-scale` (all tests use a fixed `--metal-scale`, which auto leaves alone) and a GPU unit test of `fragment_upscale`; a comparison script with zoomed crops; MetalFX as an A/B final filter [High]
-- MSAA traffic: the three passes a frame (background, shadow, 3D) each load, store and resolve all 4 samples at twin size (the shadow pass's fixed cost is 1.7–1.9 ms at 3.5×); memoryless MSAA with merged passes could save an estimated 3–4 ms with no picture change; do it after render scale and measure what is left [Medium]
+- `paint_pixels` repaints about 305,000 of 307,200 pixels a frame in the Trabant battle (the shadow pass ends with `drawn_over` of the whole twin): make it skip unchanged rows. Bounding the painted area alone does not pay (`PERFORMANCE.md`, "Shadow pass: second round") [Low]
+- `full_pass` copies the values (1.2 MB) into a Metal buffer (`memmove` is 4–6% of the game thread): write them straight into the buffer [Low]
+- Shadow pass (`PERFORMANCE.md`): move `shadow_texture_upload` (`f_0040d150`) off the CPU [Medium]
+- Shadow pass: move `mesh_faces` off the CPU [Medium]
+- Look at the widescreen write-only interface Lock with the carried item, enemy attack effects and a fade between locations (`PERFORMANCE.md`, "The interface Lock without a read-back in widescreen") [Low]
+- MSAA traffic: the background, shadow and 3D passes each load, store and resolve all 4 samples at twin size (the shadow pass's fixed cost is 1.7–1.9 ms at 3.5×, `--shadow-debug 3`); use memoryless MSAA and merge the passes (estimated 3–4 ms saved, no picture change); do it after render scale and measure what is left [Medium]
+
+#### Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`)
+
+- Look for interface pixels outside the panel (the carried item, dialogues) with a render scale: the interface is the panel's copy under the native panel layer [High]
+- `--render-scale 0.5` busy time stays at 5.8 ms against 3.8–4.2 in the `--metal-scale 2.25` sweep: find what does not shrink with the twin [High]
+- Render scale also applies on the menu and other D3D screens: twins are remade at each screen change (a hitch); fix or limit it [High]
+- Measure the present pass's and the layer's cost in a visible window; the layer allocates and uploads 1.2 MB a frame: reuse the buffer, upload only written rows [High]
+- Look at a fade between locations, dialogues, the inventory and enemy attack effects with a render scale [High]
+- Add a test that runs `--render-scale` (all tests use a fixed `--metal-scale`, which auto leaves alone) and a GPU unit test of `fragment_upscale` [High]
+- Write a comparison script with zoomed crops for render-scale pictures [High]
+- Try MetalFX as an A/B final filter [High]
 
 ### Profiling and background mode
 
