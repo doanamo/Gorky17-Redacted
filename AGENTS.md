@@ -23,7 +23,7 @@ Save what you learn right away, in one place only:
 - **`TODO.md`:** remove every bug and task the change fixes or does (git keeps them), update entries it changes, and add new bugs it found.
 - **`FEATURES.md`:** consider it for any new work. When a change adds, changes or removes a feature or fix the player can notice, update its entry, following the format at the top of that file. Read the file only then.
 - **`PROJECT.md`:** decisions in force (one line each, only those that constrain future work) and project conventions. No open questions: an unknown worth chasing is a `TODO.md` task.
-- **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md`): how each part works now: facts, where they live in code, addresses, switches, limits, how to check them. `PROJECT.md` gets at most a pointer.
+- **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md`): hard facts the code doesn't show: what the original game does and relies on, platform constraints, why an approach was chosen, known limits and what is unverified, how to check it. No walkthroughs of our code, function or constant names, or addresses the reader doesn't need; name the module and let the code speak. `PROJECT.md` gets at most a pointer.
 - **`PERFORMANCE.md`:** current costs and how to measure them.
 - **This file:** only general rules for working here; keep it short.
 - **Every document describes the current state.** No dates, history, before/after numbers, step or milestone logs, or superseded approaches: git and commit messages keep those. When a change makes something untrue, rewrite it rather than append. Don't state facts that go stale (file sizes, timings, line counts) unless a check script verifies them.
