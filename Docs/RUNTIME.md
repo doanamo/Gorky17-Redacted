@@ -1434,7 +1434,7 @@ The user's report: the videos at start had double black bars. Only `intro.asf` (
 - **Seen** (`BattleTurnText.txt` frame 1200 at `--metal-scale 4`, "Tura przeciwnika", against the original and the first try): crisp, smooth outer and inner edges and an outline of even width. The letters read bolder than the original's: the outline shows at its designed strength, which the magnified blur had washed out.
 - **Tests:** `direct3d`: the Enemy Turn picture changes (`e241697bb20c438c` against `10a0c9d49d1263fe` on this machine); new: the same run with `--original-text-edges` gives the earlier picture (`10a0c9d49d1263fe`) and the two differ (12 checks). Every other `direct3d` and smoke picture as before; two new unit tests (`font_fields_are_round_and_find_the_colours`: a disc's fields cross zero at the same radius in 16 directions; `distances_are_exact`: the transform against brute force; 130).
 
-**Hitch at the first use (2026-11-25):** each font's fields cost 235 ms on the game thread at its first character (the first damage number in a battle); now 35 ms on worker threads, the letters drawn the game's way meanwhile; `PERFORMANCE.md`, "The 3D text's fields".
+**Hitch at the first use (2026-11-25):** each font's fields cost 235 ms on the game thread at its first character (the first damage number in a battle); now 35 ms on worker threads, started when the game makes the font (`menu_font_new`, hooked; its textures loaded ahead with the game's `texture_load`) and checked again at each loading screen, kept by the texels' hash for the run; `PERFORMANCE.md`, "The 3D text's fields".
 
 ## The menus at 60 frames a second (2026-11-24)
 The user: the main menu draws 120 frames a second (on their 120 Hz display), while playing draws at most 60; cut the menu to 60.

@@ -50,6 +50,7 @@
 0x00416270 replace menu_shadow_offset
 0x00416220 replace menu_draw_title
 0x0047abe0 replace draw_menu_char
+0x0047ad40 replace menu_font_new
 0x00416110 replace menu_draw_software
 0x00415ad0 replace main_menu_update
 0x0040c0d0 replace draw_sprite

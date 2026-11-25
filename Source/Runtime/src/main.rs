@@ -987,6 +987,8 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
             // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
             widescreen::before_loading(c);
             widescreen::after_draw();
+            // The 3D fonts' fields, if not made yet, while the screen shows (text_edges.rs).
+            text_edges::precache_fonts(c);
             loading::start()
         }
         0x0042_da80 => widescreen::location_frame_outside(c),
@@ -1022,6 +1024,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         effects::SPRITE_DRAW_WORLD | effects::MODEL_TRANSFORM_MATRIX | effects::SET_MODEL_TRANSFORM => effects::draw_call(c, function),
         0x0045_c6b0 => item_tooltip::show(c),
         text_edges::DRAW_MENU_CHAR => text_edges::draw_char(c),
+        text_edges::MENU_FONT_NEW => text_edges::font_new(c),
         0x0045_bef0 => widescreen::over_panel(c, |c| {
             quick_save::draw_toast(c);
             item_tooltip::draw(c)

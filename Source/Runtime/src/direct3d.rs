@@ -145,8 +145,9 @@ struct TextureCopies {
     /// A 3D font's (drawn by `draw_menu_char`): `current`'s distance fields and its fill and
     /// outline colours, for sharp letter edges (text_edges.rs); dropped at a change.
     font: Option<FontLook>,
-    /// The font's fields being worked out on another thread (`font_look`); dropped at a change.
-    font_pending: Option<std::sync::mpsc::Receiver<crate::text_edges::FontFields>>,
+    /// The hash of `current`'s texels as a font (`font_key`), the key into `Renderer::fonts`;
+    /// dropped at a change.
+    font_key: Option<u64>,
 }
 
 /// A 3D font's look (text_edges.rs): its distance fields (shape in alpha, fill in red) and its
@@ -156,6 +157,13 @@ struct FontLook {
     fields: Texture,
     fill: [f32; 4],
     outline: [f32; 4],
+}
+
+/// A font's fields (`Renderer::fonts`): being worked out on a thread (with the texture's width
+/// and height), or ready.
+enum FontMaking {
+    Pending(std::sync::mpsc::Receiver<crate::text_edges::FontFields>, usize, usize),
+    Ready(FontLook),
 }
 
 struct TextureCopy {
@@ -906,6 +914,10 @@ pub struct Renderer {
     texture_upscaler: Option<crate::texture_upscale::TextureUpscaler>,
     /// Our facing arrow's texture with its mipmaps (arrow_texture.rs), made at its first draw.
     arrow: Option<Texture>,
+    /// The 3D fonts' fields by their texels' hash (`font_key`): started ahead by `precache_font`
+    /// (text_edges.rs: when a font is made and at each loading screen), else at the font's first
+    /// character; kept for the run, so a font texture made again finds them ready.
+    fonts: HashMap<u64, FontMaking>,
     /// `--dump-textures` (a study, texture_study.rs).
     texture_dump: Option<crate::texture_study::TextureDump>,
     clear_pipelines: [Pipeline; 3],
@@ -1102,6 +1114,7 @@ impl Renderer {
             texture_dump: crate::state().dump_textures.clone().map(crate::texture_study::TextureDump::new),
             texture_upscaler: Some(crate::state().texture_scale).filter(|&s| s > 1).map(crate::texture_upscale::TextureUpscaler::new),
             arrow: None,
+            fonts: HashMap::new(),
             clear_pipelines,
             paint,
             paint_depth,
@@ -2177,39 +2190,86 @@ impl Renderer {
 
     /// A font texture's look (text_edges.rs, `font_fields`): its distance fields, `text_edges::SCALE`
     /// times larger, and colours, made once from the texels its current copy holds. None before
-    /// the copy was filled, and while the fields are worked out: that takes tens of milliseconds,
-    /// a stall of several frames at the first attack's damage number, so a thread makes them
-    /// and the letters are drawn the game's way until it is done. Deterministic runs wait for it.
+    /// the copy was filled, and while the fields are worked out (some 35 ms on other threads):
+    /// the letters are then drawn the game's way. The fonts the game makes are normally started
+    /// ahead (`precache_font`), so they are ready by the first character.
     fn font_look(&mut self, surface: u32) -> Option<FontLook> {
         let e = self.textures.get_mut(&surface)?;
         if let Some(f) = &e.font {
             return Some(f.clone());
         }
-        if e.font_pending.is_none() {
-            let held = &e.copies.get(e.current)?.held;
-            if held.len() != e.width * e.height {
-                return None;
+        let key = match e.font_key {
+            Some(key) => key,
+            None => {
+                let held = &e.copies.get(e.current)?.held;
+                if held.len() != e.width * e.height {
+                    return None;
+                }
+                let argb: Vec<u32> = held.iter().map(|&p| convert_texel(p as u32, e.masks)).collect();
+                let (width, height) = (e.width, e.height);
+                let key = font_key(&argb, width, height);
+                e.font_key = Some(key);
+                self.start_font(key, argb, width, height);
+                key
             }
-            let argb: Vec<u32> = held.iter().map(|&p| convert_texel(p as u32, e.masks)).collect();
-            let (width, height) = (e.width, e.height);
-            let (send, receive) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                crate::text_edges::utility_priority();
-                let _ = send.send(crate::text_edges::font_fields(&argb, width, height));
-            });
-            e.font_pending = Some(receive);
+        };
+        let look = self.finished_font(key)?;
+        if let Some(e) = self.textures.get_mut(&surface) {
+            e.font = Some(look.clone());
         }
-        let receive = e.font_pending.as_ref()?;
-        let made = if crate::state().clock.is_deterministic() { receive.recv().ok()? } else { receive.try_recv().ok()? };
-        e.font_pending = None;
-        let (w, h) = (e.width * crate::text_edges::SCALE, e.height * crate::text_edges::SCALE);
+        Some(look)
+    }
+
+    /// Starts working out a font texture's fields ahead of its first character (text_edges.rs,
+    /// `precache_fonts`): the surface's texels as they are in guest memory now. Textures without
+    /// alpha are no fonts. Returns whether the work was started (false: done or under way).
+    pub fn precache_font(&mut self, t: &TextureSource) -> bool {
+        let masks = [t.format[4], t.format[5], t.format[6], t.format[7]];
+        if masks[3] == 0 {
+            return false;
+        }
+        let (w, h) = (t.width.max(1) as usize, t.height.max(1) as usize);
+        let argb: Vec<u32> = guest_texels(t).into_iter().map(|p| convert_texel(p as u32, masks)).collect();
+        let key = font_key(&argb, w, h);
+        if self.fonts.contains_key(&key) {
+            return false;
+        }
+        self.start_font(key, argb, w, h);
+        true
+    }
+
+    /// A thread works out the fields of the font texels `argb` (`key`), unless already done or
+    /// under way.
+    fn start_font(&mut self, key: u64, argb: Vec<u32>, width: usize, height: usize) {
+        if self.fonts.contains_key(&key) {
+            return;
+        }
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            crate::text_edges::utility_priority();
+            let _ = send.send(crate::text_edges::font_fields(&argb, width, height));
+        });
+        self.fonts.insert(key, FontMaking::Pending(receive, width, height));
+    }
+
+    /// The font's look once its thread is done (deterministic runs wait for it), made into a
+    /// Metal texture the first time.
+    fn finished_font(&mut self, key: u64) -> Option<FontLook> {
+        let (made, width, height) = match self.fonts.get(&key)? {
+            FontMaking::Ready(look) => return Some(look.clone()),
+            FontMaking::Pending(receive, width, height) => {
+                let made = if crate::state().clock.is_deterministic() { receive.recv().ok()? } else { receive.try_recv().ok()? };
+                (made, *width, *height)
+            }
+        };
+        let (w, h) = (width * crate::text_edges::SCALE, height * crate::text_edges::SCALE);
         let fields = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
         replace(&fields, w, h, &made.texels);
         if self.log {
-            eprintln!("bridge: texture {surface:#x} {}x{}: a font, distance fields {w}x{h}, fill {:.2?}, outline {:.2?} {:.2} texels wide", e.width, e.height, made.fill, made.outline, made.outline_width);
+            eprintln!("bridge: font {key:016x} {width}x{height}: distance fields {w}x{h}, fill {:.2?}, outline {:.2?} {:.2} texels wide", made.fill, made.outline, made.outline_width);
         }
         let look = FontLook { fields, fill: made.fill, outline: made.outline };
-        e.font = Some(look.clone());
+        self.fonts.insert(key, FontMaking::Ready(look.clone()));
         Some(look)
     }
 
@@ -2224,17 +2284,10 @@ impl Renderer {
             }
         }
         // Guest memory as it is now.
-        let mut now = vec![0u16; w * h];
-        for (y, row) in now.chunks_exact_mut(w).enumerate() {
-            // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
-            let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((t.pixels + y as u32 * t.pitch) as usize) as *const u8, w * 2) };
-            for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
-                *p = u16::from_le_bytes([b[0], b[1]]);
-            }
-        }
-        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_pending: None });
+        let now = guest_texels(&t);
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_key: None });
         if (entry.width, entry.height, entry.masks) != (w, h, masks) {
-            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_pending: None };
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_key: None };
         }
         entry.stale = false;
         if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
@@ -2242,7 +2295,7 @@ impl Renderer {
         }
         entry.upscaled = None;
         entry.font = None;
-        entry.font_pending = None;
+        entry.font_key = None;
         entry.changed_at = frames;
         // A copy the GPU has finished with (the current one too), else a new one.
         let index = match entry.copies.iter().position(TextureCopy::free) {
@@ -2939,6 +2992,28 @@ pub fn widen565(p: u16) -> u32 {
 pub fn narrow565(v: u32) -> u16 {
     let (r, g, b) = ((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
     (((r * 31 + 127) / 255) << 11 | ((g * 63 + 127) / 255) << 5 | ((b * 31 + 127) / 255)) as u16
+}
+
+/// A texture surface's 16-bit texels as they are in guest memory now.
+fn guest_texels(t: &TextureSource) -> Vec<u16> {
+    let (w, h) = (t.width.max(1) as usize, t.height.max(1) as usize);
+    let mut texels = vec![0u16; w * h];
+    for (y, row) in texels.chunks_exact_mut(w).enumerate() {
+        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
+        let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((t.pixels + y as u32 * t.pitch) as usize) as *const u8, w * 2) };
+        for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
+            *p = u16::from_le_bytes([b[0], b[1]]);
+        }
+    }
+    texels
+}
+
+/// A font texture's key in `Renderer::fonts`: the hash of its size and texels (0xAARRGGBB).
+fn font_key(argb: &[u32], width: usize, height: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (width, height, argb).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// A 16-bit texel with channel masks (red, green, blue, alpha) to 0xAARRGGBB; no alpha mask:

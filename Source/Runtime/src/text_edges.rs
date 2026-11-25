@@ -16,9 +16,118 @@
 //! `texture_alpha` 3) draws each field's zero level as an edge one screen pixel wide, whatever the
 //! magnification, the outline between them in its colour: clean edges and an outline of even
 //! width.
+//!
+//! **Made ahead:** the fields take some 35 ms (on all cores; 235 ms on one, a stall at the first
+//! damage number of a battle). The game makes its fonts with `menu_font_new` (`3d_msg` at its
+//! start-up load, `3d_menu` with the main menu), each with two textures that `set_texture` only
+//! loads at their first use. Our hook on it notes the textures and starts their fields at once
+//! (`precache_fonts`), loading the textures with the game's own loader as that first use would;
+//! every loading screen does the same for any not made yet. The renderer keeps the fields by
+//! the texels' hash for the whole run (direct3d.rs, `Renderer::fonts`).
 
-use crate::cpu::Cpu;
+use crate::cpu::{Cpu, rd32};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// `menu_font_new` (f_0047ad40; thiscall, the font object in ecx; name, 256, 256, size;
+/// `ret 10h`, the object in eax): loads the font's two texture numbers into +0xc and +0x10.
+pub const MENU_FONT_NEW: u32 = 0x0047_ad40;
+/// The texture slots: `[TEXTURE_SLOTS + 4 × number]` a record, its Direct3D texture at +8 (0
+/// until `texture_load` made it), its file name at +0x24. 512 of them.
+const TEXTURE_SLOTS: u32 = 0x0054_a6cc;
+/// `texture_load` (f_004090c0, cdecl: number): reads a texture's file and makes its surface;
+/// `set_texture` calls it at the texture's first use.
+const TEXTURE_LOAD: u32 = 0x0040_90c0;
+
+/// The font textures `menu_font_new` loaded: number and file name (a slot freed or given to
+/// another texture since is skipped).
+static FONT_TEXTURES: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+/// Inside our call of `menu_font_new`.
+static MAKING_FONT: AtomicBool = AtomicBool::new(false);
+
+/// The sharp edges are on: Direct3D on Metal, not `--original-text-edges`.
+fn enabled() -> bool {
+    !crate::state().original_text_edges && crate::state().direct3d
+}
+
+/// Replacement hook for `menu_font_new`: runs the original, notes the font's textures and
+/// starts their fields.
+pub fn font_new(c: &mut Cpu) -> bool {
+    if !enabled() || MAKING_FONT.load(Ordering::Relaxed) {
+        return false;
+    }
+    let object = c.ecx;
+    let args: Vec<u32> = (1..=4).map(|i| rd32(c.esp + 4 * i)).collect();
+    MAKING_FONT.store(true, Ordering::Relaxed);
+    crate::call_guest(c, MENU_FONT_NEW, &args);
+    MAKING_FONT.store(false, Ordering::Relaxed);
+    c.esp += 4 + 4 * 4; // ret 10h
+    {
+        let mut fonts = FONT_TEXTURES.lock().expect("font textures");
+        for number in [rd32(object + 0xc), rd32(object + 0x10)] {
+            if let Some(name) = slot_name(number) {
+                if !fonts.iter().any(|(n, s)| (*n, s) == (number, &name)) {
+                    fonts.push((number, name));
+                }
+            }
+        }
+    }
+    precache_fonts(c);
+    c.eax = object;
+    true
+}
+
+/// A texture slot's file name; None for no texture or an empty slot.
+fn slot_name(number: u32) -> Option<String> {
+    if number >= 512 {
+        return None;
+    }
+    let record = rd32(TEXTURE_SLOTS + 4 * number);
+    let name = if record == 0 { 0 } else { rd32(record + 0x24) };
+    if name == 0 {
+        return None;
+    }
+    let bytes: Vec<u8> = (0..260).map(|i| crate::cpu::rd8(name + i)).take_while(|&b| b != 0).collect();
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Starts the fields of every font texture noted by `font_new` that the renderer has not yet
+/// got (when a font is made, and at each loading screen: `start_loading_animation`). A texture
+/// not loaded yet is loaded by the game's `texture_load`, as its first `set_texture` would.
+/// The registers are kept.
+pub fn precache_fonts(c: &mut Cpu) {
+    if !enabled() {
+        return;
+    }
+    let fonts = FONT_TEXTURES.lock().expect("font textures").clone();
+    let saved = (c.eax, c.ecx, c.edx, c.ebx, c.esi, c.edi, c.ebp);
+    for (number, name) in fonts {
+        if slot_name(number).as_ref() != Some(&name) {
+            continue;
+        }
+        if rd32(rd32(TEXTURE_SLOTS + 4 * number) + 8) == 0 {
+            crate::call_guest(c, TEXTURE_LOAD, &[number]);
+        }
+        let record = rd32(TEXTURE_SLOTS + 4 * number);
+        let texture = if record == 0 { 0 } else { rd32(record + 8) };
+        let dd = &mut crate::state().ddraw;
+        let Some(source) = dd.textures.get(&texture).copied().and_then(|s| dd.surface(s)).map(|t| crate::direct3d::TextureSource {
+            surface: t.addr,
+            pixels: t.pixels,
+            pitch: t.pitch,
+            width: t.width,
+            height: t.height,
+            format: t.format,
+            facing_arrow: false,
+        }) else {
+            continue;
+        };
+        if dd.metal.as_mut().is_some_and(|r| r.precache_font(&source)) {
+            eprintln!("gorky17: text edges: font texture {name} ({number}): fields started ahead");
+        }
+    }
+    (c.eax, c.ecx, c.edx, c.ebx, c.esi, c.edi, c.ebp) = saved;
+}
 
 /// `draw_menu_char` (f_0047abe0; thiscall, the font object in ecx; x, y floats, the character,
 /// scale, colour, flag; `ret 18h`, the advance in ST0).

@@ -64,6 +64,7 @@
 0x00408a90  push_blend_mode              sure   saves the blend mode (set_blend_mode) on a stack of 8
 0x00408ab0  pop_blend_mode               sure   restores the blend mode saved by push_blend_mode
 0x00408ad0  set_blend_mode               sure   sets one of six blend modes (0-5): texture blend and source/destination blend states, or the Software Renderer's own
+0x004090c0  texture_load                 guess  loads a texture by its number (cdecl): reads its file (name at the slot record +0x24), makes its surface and Direct3D texture (record +8); set_texture calls it at a texture's first use; called ahead for the fonts (text_edges.rs)
 0x0040a250  set_texture                  sure   makes a texture current by its number (SetTexture, or the Software Renderer's own); -1 for none
 0x0040a330  free_all_textures            sure   frees the 512 texture slots (0x54a6cc) and their surfaces; first IDirect3D3::EvictManagedTextures
 0x0040a400  set_texture_wrap             sure   texture addressing: 0 clamp, 1 wrap (TEXTUREADDRESSU/V); remembers it (0x51c9a4); unguarded, also for the Software Renderer
@@ -289,7 +290,7 @@
 0x00478e20  start_scriptlet              guess  (name): starts a scriptlet (a cutscene, e.g. city-macfadden_death_B); called by script_start_scriptlet; save_repair.rs calls it for --repair-items "scriptlet NAME"
 0x0047ab90  menu_text_width             sure   the width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances
 0x0047abe0  draw_menu_char               sure   draws one character of a menu font (thiscall; x, y floats, character, scale, colour, flag; ret 18h): set_texture, then draw_sprite; the advance in ST0; hooked (text_edges.rs)
-0x0047ad40  menu_font_new                guess  the menu font object's constructor (thiscall; name 0x51db34, 256, 256, -6): a 0x1418-byte object, made in build_main_menu
+0x0047ad40  menu_font_new                guess  a 3D font object's constructor (thiscall; name, 256, 256, size; ret 10h): a 0x1418-byte object, its two texture numbers at +0xc and +0x10 (loaded by name, not yet made); made in build_main_menu (3d_menu) and load_interface_sprites (3d_msg); hooked (text_edges.rs)
 0x0047b160  draw_menu_text               sure   draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending
 0x0047b4e0  draw_text                    guess  draws a text on the text canvas (text_canvas) at x, y in a colour, with a shadow when asked (f_00435820 twice)
 0x0047b640  draw_text_centred            guess  draws a text centred on x (its width from f_0047b5e0), via draw_text; the battle panel's HP numbers
