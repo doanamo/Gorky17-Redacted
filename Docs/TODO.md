@@ -108,6 +108,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### Rendering and GPU
 
+- Other frames over 40 ms in the first-battle repro before the first attack (frames 4, 22, 117, 119, 345, 347: 46 to 516 ms; `START=1 SurveyHitch.sh WEAPON` lists them): find what each one is (location load, the walk into the battle, a first draw) and whether the player sees it [Medium]
 - `paint_pixels` repaints about 305,000 of 307,200 pixels a frame in the Trabant battle (the shadow pass ends with `drawn_over` of the whole twin): make it skip unchanged rows. Bounding the painted area alone does not pay (`PERFORMANCE.md`, "Shadow pass: second round") [Low]
 - `full_pass` copies the values (1.2 MB) into a Metal buffer (`memmove` is 4–6% of the game thread): write them straight into the buffer [Low]
 - Shadow pass (`PERFORMANCE.md`): move `shadow_texture_upload` (`f_0040d150`) off the CPU [Medium]

@@ -145,6 +145,8 @@ struct TextureCopies {
     /// A 3D font's (drawn by `draw_menu_char`): `current`'s distance fields and its fill and
     /// outline colours, for sharp letter edges (text_edges.rs); dropped at a change.
     font: Option<FontLook>,
+    /// The font's fields being worked out on another thread (`font_look`); dropped at a change.
+    font_pending: Option<std::sync::mpsc::Receiver<crate::text_edges::FontFields>>,
 }
 
 /// A 3D font's look (text_edges.rs): its distance fields (shape in alpha, fill in red) and its
@@ -2175,18 +2177,31 @@ impl Renderer {
 
     /// A font texture's look (text_edges.rs, `font_fields`): its distance fields, `text_edges::SCALE`
     /// times larger, and colours, made once from the texels its current copy holds. None before
-    /// the copy was filled.
+    /// the copy was filled, and while the fields are worked out: that takes tens of milliseconds,
+    /// a stall of several frames at the first attack's damage number, so a thread makes them
+    /// and the letters are drawn the game's way until it is done. Deterministic runs wait for it.
     fn font_look(&mut self, surface: u32) -> Option<FontLook> {
         let e = self.textures.get_mut(&surface)?;
         if let Some(f) = &e.font {
             return Some(f.clone());
         }
-        let held = &e.copies.get(e.current)?.held;
-        if held.len() != e.width * e.height {
-            return None;
+        if e.font_pending.is_none() {
+            let held = &e.copies.get(e.current)?.held;
+            if held.len() != e.width * e.height {
+                return None;
+            }
+            let argb: Vec<u32> = held.iter().map(|&p| convert_texel(p as u32, e.masks)).collect();
+            let (width, height) = (e.width, e.height);
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                crate::text_edges::utility_priority();
+                let _ = send.send(crate::text_edges::font_fields(&argb, width, height));
+            });
+            e.font_pending = Some(receive);
         }
-        let argb: Vec<u32> = held.iter().map(|&p| convert_texel(p as u32, e.masks)).collect();
-        let made = crate::text_edges::font_fields(&argb, e.width, e.height);
+        let receive = e.font_pending.as_ref()?;
+        let made = if crate::state().clock.is_deterministic() { receive.recv().ok()? } else { receive.try_recv().ok()? };
+        e.font_pending = None;
         let (w, h) = (e.width * crate::text_edges::SCALE, e.height * crate::text_edges::SCALE);
         let fields = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
         replace(&fields, w, h, &made.texels);
@@ -2217,9 +2232,9 @@ impl Renderer {
                 *p = u16::from_le_bytes([b[0], b[1]]);
             }
         }
-        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None });
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_pending: None });
         if (entry.width, entry.height, entry.masks) != (w, h, masks) {
-            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None };
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_pending: None };
         }
         entry.stale = false;
         if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
@@ -2227,6 +2242,7 @@ impl Renderer {
         }
         entry.upscaled = None;
         entry.font = None;
+        entry.font_pending = None;
         entry.changed_at = frames;
         // A copy the GPU has finished with (the current one too), else a new one.
         let index = match entry.copies.iter().position(TextureCopy::free) {

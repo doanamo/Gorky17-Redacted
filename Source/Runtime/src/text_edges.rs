@@ -56,6 +56,17 @@ pub fn draw_char(c: &mut Cpu) -> bool {
     true
 }
 
+/// Puts the calling thread at macOS's utility quality of service: the font fields' workers (a
+/// dozen threads for some tens of milliseconds) must not take the cores from the game's thread.
+pub fn utility_priority() {
+    const QOS_CLASS_UTILITY: u32 = 0x11;
+    unsafe extern "C" {
+        fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+    }
+    // SAFETY: sets the calling thread's own quality of service.
+    unsafe { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0) };
+}
+
 /// What the shader needs for a font: the fields (`SCALE` times the texture's size, BGRA words:
 /// the shape's distance in alpha, the fill's in red) and the colours (RGB and the mean opacity
 /// of the group's visible texels, 0-1).
@@ -106,12 +117,15 @@ pub fn font_fields(argb: &[u32], width: usize, height: usize) -> FontFields {
         .iter()
         .map(|&p| if !outlined { (p >> 24) as f32 / 255.0 } else if p >> 24 < 128 { 0.0 } else { ((luma(p) - lo) / (hi - lo)).clamp(0.0, 1.0) })
         .collect();
-    let shape = distance_field(&alpha, width, height);
-    // The fill's edge from the texture's colours wobbles (the outline's texels vary in grey), so
-    // the fill is the shape inset by the outline's width: the median depth inside the shape at
-    // which the texture's fill begins. An outline of even width, its inner edge as smooth as the
-    // outer one.
-    let filled = distance_field(&fillness, width, height);
+    // The two fields are independent: worked out side by side (each also splits into bands).
+    let (shape, filled) = std::thread::scope(|s| {
+        let shape = s.spawn(|| {
+            utility_priority();
+            distance_field(&alpha, width, height)
+        });
+        let filled = distance_field(&fillness, width, height);
+        (shape.join().expect("distance field thread"), filled)
+    });
     let w = width * SCALE;
     let mut depths: Vec<f32> = (0..filled.len() - 1)
         .filter(|&i| (i + 1) % w != 0 && (filled[i] >= 0.0) != (filled[i + 1] >= 0.0))
@@ -133,28 +147,62 @@ fn distance_field(value: &[f32], width: usize, height: usize) -> Vec<f32> {
     let (fw, fh) = (width * FINE, height * FINE);
     let fine = catmull_rom(value, width, height, FINE);
     let inside: Vec<bool> = fine.iter().map(|&v| v >= 0.5).collect();
-    let to_outside = distances(&inside, fw, fh, true);
-    let to_inside = distances(&inside, fw, fh, false);
+    drop(fine);
+    let (to_outside, to_inside) = std::thread::scope(|s| {
+        let to_outside = s.spawn(|| {
+            utility_priority();
+            distances(&inside, fw, fh, true)
+        });
+        let to_inside = distances(&inside, fw, fh, false);
+        (to_outside.join().expect("distance thread"), to_inside)
+    });
     // The boundary lies half a fine pixel from the pixels on either side of it.
-    let mut field: Vec<f32> = (0..fw * fh)
-        .map(|i| if inside[i] { to_outside[i] - 0.5 } else { 0.5 - to_inside[i] } / FINE as f32)
-        .collect();
+    let mut field = vec![0f32; fw * fh];
+    bands(&mut field, fw, |first, band| {
+        for (j, o) in band.iter_mut().enumerate() {
+            let i = first * fw + j;
+            *o = if inside[i] { to_outside[i] - 0.5 } else { 0.5 - to_inside[i] } / FINE as f32;
+        }
+    });
     gaussian(&mut field, fw, fh, SMOOTHING * FINE as f32);
     let step = FINE / SCALE;
     let (ow, oh) = (width * SCALE, height * SCALE);
     let mut out = vec![0f32; ow * oh];
-    for y in 0..oh {
-        for x in 0..ow {
+    bands(&mut out, ow, |first, band| {
+        for (j, o) in band.iter_mut().enumerate() {
+            let (y, x) = (first + j / ow, j % ow);
             let mut s = 0.0;
             for dy in 0..step {
                 for dx in 0..step {
                     s += field[(y * step + dy) * fw + x * step + dx];
                 }
             }
-            out[y * ow + x] = s / (step * step) as f32;
+            *o = s / (step * step) as f32;
         }
-    }
+    });
     out
+}
+
+/// Runs `f(first_row, rows)` over `data`'s rows (`row_len` values each) split into one band of
+/// whole rows per core, each on its own thread: the font's fields are 2048² values, worked out
+/// the first time a character is drawn, so the time it takes is a hitch in the game.
+fn bands<T: Send>(data: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+    let rows = data.len() / row_len.max(1);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(rows);
+    if cores <= 1 || data.len() < 1 << 16 {
+        f(0, data);
+        return;
+    }
+    let per = rows.div_ceil(cores);
+    std::thread::scope(|s| {
+        for (i, band) in data.chunks_mut(per * row_len).enumerate() {
+            let f = &f;
+            s.spawn(move || {
+                utility_priority();
+                f(i * per, band)
+            });
+        }
+    });
 }
 
 /// `value` (width × height) interpolated `factor` times larger by Catmull-Rom splines, clamped
@@ -176,51 +224,81 @@ fn catmull_rom(value: &[f32], width: usize, height: usize, factor: usize) -> Vec
     let at = |v: isize, n: usize| v.clamp(0, n as isize - 1) as usize;
     let (cols, rows) = (taps(ow), taps(oh));
     let mut across = vec![0f32; ow * height];
-    for y in 0..height {
-        let row = &value[y * width..(y + 1) * width];
-        for (x, (start, w)) in cols.iter().enumerate() {
-            across[y * ow + x] = (0..4).map(|k| w[k] * row[at(start + k as isize, width)]).sum();
+    bands(&mut across, ow, |first, band| {
+        for (j, o) in band.chunks_exact_mut(ow).enumerate() {
+            let row = &value[(first + j) * width..(first + j + 1) * width];
+            for (x, (start, w)) in cols.iter().enumerate() {
+                o[x] = (0..4).map(|k| w[k] * row[at(start + k as isize, width)]).sum();
+            }
         }
-    }
+    });
     let mut out = vec![0f32; ow * oh];
-    for (y, (start, w)) in rows.iter().enumerate() {
-        for x in 0..ow {
-            out[y * ow + x] = (0..4).map(|k| w[k] * across[at(start + k as isize, height) * ow + x]).sum();
+    bands(&mut out, ow, |first, band| {
+        for (j, o) in band.chunks_exact_mut(ow).enumerate() {
+            let (start, w) = &rows[first + j];
+            for (x, v) in o.iter_mut().enumerate() {
+                *v = (0..4).map(|k| w[k] * across[at(start + k as isize, height) * ow + x]).sum();
+            }
         }
-    }
+    });
     out
 }
 
 /// For every pixel, the Euclidean distance to the nearest pixel where `inside` is `!from_inside`
 /// (Felzenszwalb and Huttenlocher's exact transform: columns, then rows). Large where none.
+/// The columns are worked on as the rows of a transposed copy (contiguous, one band per core).
 fn distances(inside: &[bool], w: usize, h: usize, from_inside: bool) -> Vec<f32> {
     const FAR: f32 = 1e12;
-    let mut d: Vec<f32> = inside.iter().map(|&i| if i == from_inside { FAR } else { 0.0 }).collect();
-    let mut line = vec![0f32; w.max(h)];
-    let mut out = vec![0f32; w.max(h)];
-    for x in 0..w {
-        for y in 0..h {
-            line[y] = d[y * w + x];
+    let mut t = vec![0f32; w * h]; // t[x * h + y]
+    bands(&mut t, h, |first, band| {
+        let mut out = vec![0f32; h];
+        let mut scratch = Scratch::new(h);
+        for (j, column) in band.chunks_exact_mut(h).enumerate() {
+            let x = first + j;
+            for (y, v) in column.iter_mut().enumerate() {
+                *v = if inside[y * w + x] == from_inside { FAR } else { 0.0 };
+            }
+            squared_distances(column, &mut out, &mut scratch);
+            column.copy_from_slice(&out);
         }
-        squared_distances(&line[..h], &mut out[..h]);
-        for y in 0..h {
-            d[y * w + x] = out[y];
+    });
+    let mut d = vec![0f32; w * h];
+    bands(&mut d, w, |first, band| {
+        let mut out = vec![0f32; w];
+        let mut line = vec![0f32; w];
+        let mut scratch = Scratch::new(w);
+        for (j, row) in band.chunks_exact_mut(w).enumerate() {
+            let y = first + j;
+            for (x, v) in line.iter_mut().enumerate() {
+                *v = t[x * h + y];
+            }
+            squared_distances(&line, &mut out, &mut scratch);
+            for (o, v) in row.iter_mut().zip(&out) {
+                *o = v.sqrt();
+            }
         }
+    });
+    d
+}
+
+/// The 1D transform's working arrays, made once per band.
+struct Scratch {
+    v: Vec<usize>,
+    z: Vec<f32>,
+}
+
+impl Scratch {
+    fn new(n: usize) -> Self {
+        Scratch { v: vec![0; n], z: vec![0.0; n + 1] }
     }
-    for y in 0..h {
-        line[..w].copy_from_slice(&d[y * w..(y + 1) * w]);
-        squared_distances(&line[..w], &mut out[..w]);
-        d[y * w..(y + 1) * w].copy_from_slice(&out[..w]);
-    }
-    d.iter().map(|v| v.sqrt()).collect()
 }
 
 /// The 1D squared distance transform of `f` (the lower envelope of parabolas).
-fn squared_distances(f: &[f32], out: &mut [f32]) {
+fn squared_distances(f: &[f32], out: &mut [f32], scratch: &mut Scratch) {
     let n = f.len();
-    let mut v = vec![0usize; n];
-    let mut z = vec![0f32; n + 1];
+    let (v, z) = (&mut scratch.v, &mut scratch.z);
     let mut k = 0;
+    v[0] = 0;
     z[0] = f32::NEG_INFINITY;
     z[1] = f32::INFINITY;
     let cross = |q: usize, p: usize| ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * q as f32 - 2.0 * p as f32);
@@ -255,16 +333,28 @@ fn gaussian(field: &mut [f32], w: usize, h: usize, sigma: f32) {
     let total: f32 = kernel.iter().sum();
     let kernel: Vec<f32> = kernel.iter().map(|k| k / total).collect();
     let mut tmp = vec![0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            tmp[y * w + x] = (-r..=r).map(|i| kernel[(i + r) as usize] * field[y * w + (x as isize + i).clamp(0, w as isize - 1) as usize]).sum();
+    let source = &*field;
+    bands(&mut tmp, w, |first, band| {
+        for (j, o) in band.chunks_exact_mut(w).enumerate() {
+            let row = &source[(first + j) * w..(first + j + 1) * w];
+            for (x, v) in o.iter_mut().enumerate() {
+                *v = (-r..=r).map(|i| kernel[(i + r) as usize] * row[(x as isize + i).clamp(0, w as isize - 1) as usize]).sum();
+            }
         }
-    }
-    for y in 0..h {
-        for x in 0..w {
-            field[y * w + x] = (-r..=r).map(|i| kernel[(i + r) as usize] * tmp[(y as isize + i).clamp(0, h as isize - 1) as usize * w + x]).sum();
+    });
+    bands(field, w, |first, band| {
+        for (j, o) in band.chunks_exact_mut(w).enumerate() {
+            let y = first + j;
+            o.fill(0.0);
+            for i in -r..=r {
+                let k = kernel[(i + r) as usize];
+                let row = &tmp[(y as isize + i).clamp(0, h as isize - 1) as usize * w..][..w];
+                for (v, t) in o.iter_mut().zip(row) {
+                    *v += k * t;
+                }
+            }
         }
-    }
+    });
 }
 
 #[cfg(test)]
