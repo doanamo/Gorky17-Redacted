@@ -356,7 +356,7 @@ pub struct State {
     /// choice).
     pub smooth_corner: f32,
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
-    /// (direct3d.rs; `RUNTIME.md`, "What a frame costs").
+    /// (direct3d.rs; `RUNTIME.md`, "The window's own command queue").
     pub log_bridge: bool,
     /// --log-slivers: a study (direct3d.rs): every Direct3D draw less than 2 pixels wide or tall.
     pub log_slivers: bool,
@@ -408,7 +408,7 @@ pub struct State {
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
-    /// --original-shadows), 512 or 1024 (the default; shadow_resolution.rs).
+    /// --original-shadows), 512 (the default; shadow_resolution.rs) or 1024.
     pub shadow_texture: u32,
     /// The shadows' soft edge: the blur radius at a shadow's tip as a share of its length (shadow_penumbra.rs; 0 = off).
     pub shadow_penumbra: f32,

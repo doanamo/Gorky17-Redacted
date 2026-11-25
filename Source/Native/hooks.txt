@@ -63,7 +63,7 @@
 # The developer console without the rest of the developer mode (console.rs).
 0x00417d20 replace console_keys_update
 0x004b2c30 replace panel_hero_changed
-# Video skip keys: any input skips one start-up video; in-game cinematics Escape only (video_skip.rs).
+# Video skip keys: any input skips all start-up videos; in-game cinematics Escape only (video_skip.rs).
 0x0045d620 replace play_video_file
 0x00404250 replace key_pressed
 0x00419970 replace shadow_project_caster

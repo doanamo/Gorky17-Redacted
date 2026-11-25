@@ -10,7 +10,7 @@
 //! runs (`Renderer::exact_depth`), so the table is the one the original's Z-buffer gave, at
 //! any window size. Without it the table depended on how the twins' pixels fell on the tiny
 //! triangles, and at many sizes characters showed in front of walls (RUNTIME.md,
-//! "Characters in front of scenery").
+//! "Characters behind scenery: the Z-buffer calibration").
 
 use crate::cpu::{Cpu, rd32};
 use std::sync::atomic::{AtomicBool, Ordering};

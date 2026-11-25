@@ -1,6 +1,6 @@
 //! Direct3D 6 on Metal (Phase 4b): the game's triangles drawn by the GPU at a higher resolution.
 //!
-//! **What the game sends** (RUNTIME.md, "Phase 4b, step 1"): pretransformed
+//! **What the game sends** (RUNTIME.md, "What the game draws through Direct3D"): pretransformed
 //! vertices only (screen x and y in 640×480 pixels, z, 1/w, two colours, texture coordinates),
 //! triangle lists and fans and some lines, 16-bit textures, and D3D5-style render states. So the
 //! GPU only rasterizes; scaling the picture means scaling x and y, which are floats.
@@ -200,7 +200,7 @@ struct Target {
     /// covers it: `drawn_over`). A pixel the game writes with the colour already painted and not
     /// drawn over since is not painted again: the game redraws its whole background every
     /// frame, so otherwise the whole twin was painted (and upscaled) every frame even with the
-    /// camera standing still (`RUNTIME.md`, "Power: what stays busy").
+    /// camera standing still (`RUNTIME.md`, "Painting only what changed").
     painted: Vec<u16>,
     drawn: Vec<bool>,
     /// The GPU's picture was shrunk into guest memory since this twin became the back buffer:
@@ -2695,7 +2695,7 @@ impl Renderer {
 
     /// Low Power Mode (vsync.rs) turned on or off: the renderer is made again, without
     /// multisampling and with the sharp filter while it is on (about half the GPU's work at
-    /// 60 Hz, `RUNTIME.md`, "Power: what stays busy"), as asked otherwise.
+    /// 60 Hz, `RUNTIME.md`, "Painting only what changed"), as asked otherwise.
     /// Multisampling is part of the pipelines, so everything is made again; the twins are shrunk
     /// into guest memory first and made again from it, as for a new window size. The frame
     /// count and the window's copies carry over (the window's events count on them).

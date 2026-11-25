@@ -1,7 +1,7 @@
 //! DirectShow's multimedia streams (AMSTREAM.DLL on Windows): how the game plays its videos,
 //! answered with FFmpeg (ffmpeg.rs) decoding into a DirectDraw surface.
 //!
-//! **What the game does** (RUNTIME.md, "The video player's DirectShow calls"):
+//! **What the game does** (RUNTIME.md, "DirectShow multimedia streams (`amstream.rs`)"):
 //! `create_video_stream` (`f_00436940`) creates the multimedia stream (`CoCreateInstance`, via
 //! ole32.rs), adds a video stream on its DirectDraw object and an audio stream, and opens the
 //! file. `play_video` (`f_00436ae0`) gets the video stream's `IDirectDrawMediaStream`, creates one

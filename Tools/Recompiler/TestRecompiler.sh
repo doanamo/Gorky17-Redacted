@@ -9,7 +9,7 @@
 # Needs Tools/Analysis/Output/Functions.json and Exceptions.json (RebuildAnalysis.sh, RunReports.sh).
 # The comparisons with real x86 instructions (flags, string instructions, x87) run x86_64 builds
 # under Rosetta; without Rosetta (macOS 27.2.1 removed it) those 19 checks are skipped. They all
-# passed while it was installed (RECOMPILER.md, M2-M4 results).
+# passed while it was installed (RECOMPILER.md, Tests).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"

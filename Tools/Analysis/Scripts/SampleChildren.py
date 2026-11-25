@@ -4,7 +4,7 @@
 Finds every node whose name contains NAME and adds up, over all of them, the counts of the
 functions called directly from it (one level down, or DEPTH levels), by name. Prints the
 heaviest, with the NAME nodes' own total. Used for the smooth models' cost
-(RUNTIME.md, "Smooth models: the cost"), with reports from
+(PERFORMANCE.md), with reports from
 Source/Runtime/ProfileRender.sh (PROFILE_SAMPLE=1).
 
 Usage: python3 -I Tools/Analysis/Scripts/SampleChildren.py SAMPLE.txt NAME [DEPTH (default 1)] [TOP (default 15)]

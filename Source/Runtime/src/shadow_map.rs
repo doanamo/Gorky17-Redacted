@@ -1,5 +1,5 @@
 //! shadow_map.rs: shadow maps for the Direct3D path (in progress; TODO.md, "Shadow maps";
-//! `RUNTIME.md`, "Shadow maps: the study"). So far: the scenery's depth line.
+//! `RUNTIME.md`, "Shadow maps"). So far: the scenery's depth line.
 //!
 //! **Why a line is needed:** a character pixel's camera position follows exactly from its screen
 //! position and depth (camera z = −screen z). The scenery's depth is the location's depth
@@ -406,7 +406,7 @@ pub const SCREEN_DEPTH: f32 = 0.998;
 /// A screen vertex (x, y in the frame's pixels, z the screen depth) in camera space: camera z =
 /// −z / `SCREEN_DEPTH`; with the perspective camera x = (2 x / W − 1) · camera z / k, y = (1 − 2 y / H) ·
 /// camera z / k; with the orthographic one x = 2 x / W − 1, y = 1 − 2 y / H
-/// (`RUNTIME.md`, "Shadow maps: the study").
+/// (`RUNTIME.md`, "Shadow maps").
 #[allow(dead_code)] // for the shadow pass's receivers (step 3); the unit tests use it now
 pub fn screen_to_camera(x: f32, y: f32, z: f32, w: f32, h: f32, perspective: Option<f32>) -> [f32; 3] {
     let cz = -z / SCREEN_DEPTH;

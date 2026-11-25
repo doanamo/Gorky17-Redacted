@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """How dark the game's shadows are, against the shadow maps' pass (RUNTIME.md,
-"Shadow maps: the study", step 3).
+"Shadow maps", step 3).
 
 Reads two 24-bit BMPs of the same frame: GAME (the game's shadows) and OURS (the shadow maps'
 pass, with STRENGTH), and NONE (the same frame without any shadow). Over the pixels where the

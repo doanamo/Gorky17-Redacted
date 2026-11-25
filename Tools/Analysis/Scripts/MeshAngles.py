@@ -17,7 +17,7 @@ shape) and prints what smoothing the models would meet:
 
 Usage: python3 -I Tools/Analysis/Scripts/MeshAngles.py LOG [--first-shape-only] [--list ADDRESS]
   --list ADDRESS: only that mesh list (e.g. the exploding barrel's, RUNTIME.md,
-  "Smooth models: barrels"), every angle printed
+  "Which parts are smoothed"), every angle printed
 """
 import math
 import sys

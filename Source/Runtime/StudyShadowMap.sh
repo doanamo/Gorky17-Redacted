@@ -1,5 +1,5 @@
 #!/bin/bash
-# The shadow map study (RUNTIME.md, "Shadow maps: the study"): plays the battle
+# The shadow map study (RUNTIME.md, "Shadow maps"): plays the battle
 # repro deterministically in the background with --log-shadow and fits, with
 # Tools/Analysis/Scripts/FitShadowDepth.py, how the screen depth of the characters' vertices and
 # of the scenery (the Z-buffer the game fills from the location's depth picture) relate to the

@@ -5,7 +5,7 @@ The project's facts, conventions and decisions in force. Read it at the start of
 **Other documents.** Read them only when a task needs them. Grep the large ones; don't read them whole.
 - `TODO.md`: the work list, with the user's fixes and ideas and the bugs of the port and of the original game.
 - `FEATURES.md`: what the port adds or fixes, with each feature's switch back to the original. Read it only when adding, changing or removing a feature.
-- `RUNTIME.md` (Phase 3 and later), `RECOMPILER.md` (Phase 2, M1–M7), `ANALYSIS.md` (Phase 1, "Step N"): detailed results with every number. `RUNTIME.md` is very large: grep it.
+- `RUNTIME.md` (how the runtime works, by topic), `RECOMPILER.md` (the recompiler and the hand-written C it relies on), `ANALYSIS.md` (what the static analysis found in the exe): facts of the current state. `RUNTIME.md` is large: grep it.
 - `DATAMINE.md`: the game's content found in its files (locations, encounters, monsters, characters, dialogues, items, the developer console), with cut content marked. Grep it when a task needs game data.
 - `PERFORMANCE.md`: the current CPU and GPU cost, where the time goes and how to measure it. Read it for any performance work.
 - `Tools/Recompiler/Design.md`: the recompiler's design (section 15: rules for Rust code between generated functions). `Tools/Analysis/Ghidra/SKILL.md`: general Ghidra know-how.

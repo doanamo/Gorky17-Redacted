@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The game's animated scenery (.act objects, class 0x50868c, actor_create f_00421cf0), for the
-smooth models' list of actors to round (RUNTIME.md, "Smooth models: the actors").
+smooth models' list of actors to round (RUNTIME.md, "Which parts are smoothed").
 
 Each location's Game/dat/<location>/other.dat (read only) holds its files uncompressed: a list
 of names (`singingmutant.act`, ...) and the files' text. An actor's script begins with

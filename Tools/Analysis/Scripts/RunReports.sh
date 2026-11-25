@@ -58,7 +58,7 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Effects.c" 0x49b6e0 0x49b6f0 0x49ca40 0x49bab0 0x49b980 0x49c3f0 0x49c620 0x49d440 0x4a8760 0x4a8990 0x49eec0 0x49ed60 0x49f520 0x49f360 0x4a49d0 0x49df20 0x4cd4a0 0x4cd2b0 0x4cce20 0x4cca30 0x4cc8b0 0x4c8d50 0x4c8c20 0x4cb8b0 0x4cb800 0x4cb9d0 0x4cc1b0 0x4cc040 0x4cfd70 0x4cfd50 0x4d0ea0 0x4d0df0 0x4260a0 0x425f10 0x4a6a70 0x4a7350 0x4a7260 0x4a7ac0 0x4a7a70 0x4aa7e0 0x4aa730 0x45e150 0x44f400 \
     -postScript Decompile.java "out=$out/Decompiled/EnemyEffects.c" 0x4863c0 0x49fdc0 0x4a0270 0x4a0bf0 0x4a0fb0 0x4a1840 0x4a18d0 0x4a2d00 0x4a3000 0x4a3ba0 0x4a3c30 0x4a4f00 0x4a4f80 0x4a5c80 0x4a6280 0x4a9030 0x4a9150 0x4a9820 0x4a9b90
 L=$logs/Reports.out.txt
-# The game's clock (RUNTIME.md, "The UI's 30 ticks a second"): main_loop starts
+# The game's clock (RUNTIME.md, "The tick and draw loop"): main_loop starts
 # the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
 # drawn frame, and 30 again), runs screen_update when game_tick returns 0 and draws otherwise,
 # with the fraction since the last tick in 0x535958, which only animation_blend reads.
@@ -67,7 +67,7 @@ expect "ticks: main_loop starts the clock at the rate" "$(grep -c 'FUN_00403e80(
 expect "ticks: screen_update sets 30 and 0" "$(grep -c '_DAT_0051c7c0 = 0x41f00000;\|_DAT_0051c7c0 = 0;' "$T" | tr -d ' ')" 2
 expect "ticks: the fraction, written and read" "$(grep -c 'DAT_00535958' "$T" | tr -d ' ')" 4
 expect "ticks: main_loop counts its ticks (0x54c46c)" "$(grep -c 'DAT_0054c46c = DAT_0054c46c + 1;' "$T" | tr -d ' ')" 1
-# The camera between ticks (RUNTIME.md, "The camera between ticks", camera.rs):
+# The camera between ticks (RUNTIME.md, "The camera", camera.rs):
 # draw_screen's screen 1 is location_frame, which rebuilds the 3D projection from the camera's
 # integers (0x54c158/0x54c15c) on every drawing, and adds the screen shake to them while it
 # draws and puts them back.
@@ -76,7 +76,7 @@ lf() { sed -n '/FUN_004205b0 @/,/FUN_00430200 @/p' "$C"; }
 expect "camera: draw_screen's screen 1 is location_frame" "$(grep -c 'thunk_FUN_004205b0();' "$C" | tr -d ' ')" 1
 expect "camera: location_frame rebuilds the projection" "$(lf | grep -c 'FUN_0042cf60();' | tr -d ' ')" 1
 expect "camera: location_frame's shake saves and restores" "$(lf | grep -c 'DAT_00591770 = DAT_0054c158;\|DAT_0054c158 = DAT_00591770;' | tr -d ' ')" 2
-# The characters between ticks (RUNTIME.md, "The characters between ticks",
+# The characters between ticks (RUNTIME.md, "Characters between ticks",
 # characters.rs): the character classes' draw entry (vtable +0x50) is character_draw, which
 # draws through character_draw_model; that reads x, y, z and the angle through the pointers at
 # +0x2456c/+0x24570/+0x24574/+0x2457c and sets the model's transform from them.
@@ -518,7 +518,7 @@ if [ -d Build/Generated ]; then
     expect "screen size: renderer size reads" "$(num $L 'RESULT' 'renderer-size-reads=[0-9]+' | grep -oE '[0-9]+')" 12
     expect "screen size: renderer size functions" "$(num $L 'RESULT' 'renderer-size-functions=[0-9]+' | grep -oE '[0-9]+')" 9
     expect "screen size: camera code with 320/240" "$(num $L 'RESULT' 'camera-centring=[0-9]+' | grep -oE '[0-9]+')" 5
-    # The interface (RUNTIME.md, "Widescreen: the interface centred").
+    # The interface (RUNTIME.md, "The battle panel").
     $P/ListCalls.py 004b1d50 > "$logs/PanelDrawCalls.txt"
     expect "interface: battle_panel_draw's calls" "$(num "$logs/PanelDrawCalls.txt" 'RESULT' 'calls=[0-9]+' | grep -oE '[0-9]+')" 34
     $P/FindCallers.py 004b1d50 > "$logs/PanelDrawCallers.txt"
@@ -526,8 +526,8 @@ if [ -d Build/Generated ]; then
 else
     skip "screen size and interface" 8 "no Build/Generated (run Source/BuildGame.sh)"
 fi
-# The battle summary (RUNTIME.md, "Widescreen: the battle summary and the cross-fade
-# after it"): the victory mode's vtable (its update plays "victory") and the summary's (its start).
+# The battle summary (RUNTIME.md, "Screen texts and boxes"): the victory mode's vtable (its
+# update plays "victory") and the summary's (its start).
 $P/FindVTable.py 0x004548f0 > "$logs/VictoryVTable.txt"
 expect "battle summary: the victory mode's vtable" "$(grep -oE '^vtable 0x[0-9a-f]+' "$logs/VictoryVTable.txt" | paste -sd, -)" "vtable 0x00508d34"
 $P/FindVTable.py 0x00451d70 > "$logs/SummaryVTable.txt"

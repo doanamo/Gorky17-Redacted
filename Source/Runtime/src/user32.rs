@@ -1,7 +1,7 @@
 //! USER32 (and GDI32's GetStockObject): window classes, the window, its messages and the
 //! cursor, on the game thread. The Mac window itself is window.rs, on the main thread.
 //!
-//! What the game does (RUNTIME.md, "R1: the window"): `f_00401020` registers
+//! What the game does (RUNTIME.md, "The window (winit)"): `f_00401020` registers
 //! one window class whose window procedure is `f_00403da0`, and creates one window: normally a
 //! borderless window the size of the screen (`GetSystemMetrics`), with the `debug` switch a
 //! 640×480 window with a title bar. Its own loop (`f_00403d00`) takes messages with

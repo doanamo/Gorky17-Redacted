@@ -144,7 +144,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 ## 10. Threads
 - The game calls `CreateThread` (purpose not known yet). Each guest thread becomes a real host thread with its own `Cpu`, guest stack and `fs:[0]` block. The memory is shared, as on Windows.
 - The game imports **no synchronization functions** at all: no critical sections, mutexes, events, semaphores, `WaitForSingleObject`, `Interlocked…` or thread-local storage. The only thread functions are `CreateThread` and `ExitThread` (checked 2026-11-13). So the threads coordinate through plain shared variables and `Sleep`. We keep real threads unless that causes trouble; logging will show what the thread does.
-- **Update 2026-11-14 (plan review):** one thread, created by `f_00410ef0`, body `f_00410f50`, probably a loading-screen animation. Recommended instead of freely running threads: only one runs at a time, switching at `Sleep`. Decided 2026-11-15 (`RUNTIME.md`, "How threads run").
+- **Update 2026-11-14 (plan review):** one thread, created by `f_00410ef0`, body `f_00410f50`, probably a loading-screen animation. Recommended instead of freely running threads: only one runs at a time, switching at `Sleep`. Decided 2026-11-15 (`RUNTIME.md`, "The second thread and how threads run").
 
 ## 11. Testing
 0. **Reference without downloads: Rosetta.** Apple's x86 translator is installed on this Mac. A test compiled for x86_64 runs the *real* instructions with inline assembly and compares them with our C helpers (`Source/Native/tests/test_flags.c`: 51 instruction/size combinations, about 20,700 cases each, all ok). It works for every integer instruction that exists in 64-bit mode; Unicorn may only be needed for x87 details and 32-bit-only instructions.

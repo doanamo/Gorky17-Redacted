@@ -5,7 +5,7 @@
 //! shrink the whole high-resolution twin into guest memory and wait for the GPU
 //! (direct3d.rs, `lock`), and an `Unlock` with changes paints and upscales again. The main menu
 //! did that twice a frame for next to nothing: at 3.5x the GPU was busy 11.3 ms a frame, the
-//! shrinks 6.1 of it (`RUNTIME.md`, "The main menu's cost: profile").
+//! shrinks 6.1 of it (`RUNTIME.md`, "Locks that skip the read-back").
 //!
 //! **The locks** (by the call's return address):
 //! - `draw_main_menu` (`f_00416330`) locks for `menu_draw_software` (`f_00416110`), which calls

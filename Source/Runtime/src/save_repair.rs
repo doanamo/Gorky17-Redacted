@@ -1,6 +1,6 @@
 //! save_repair.rs: `--repair-items "FRAME;ACTION;ACTION..."` repairs the items of a loaded game at
 //! that flipped frame with the game's own functions, for saves hurt by a bug (the user's
-//! playthrough, 2026-11-17: RUNTIME.md, "Missing weapons"). A save made after it
+//! playthrough, 2026-11-17: RUNTIME.md, "Items of heroes who leave or die"). A save made after it
 //! (F5, quick_save.rs) keeps the result. Actions:
 //!
 //! - `give HERO`: every item HERO owns goes to the party's leader, the way `party.rs` does it

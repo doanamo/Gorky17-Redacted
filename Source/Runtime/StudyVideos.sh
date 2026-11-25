@@ -1,5 +1,5 @@
 #!/bin/bash
-# The cinematics study (RUNTIME.md, "Cinematics: the video layer"): checks every
+# The cinematics study (RUNTIME.md, "Video layer"): checks every
 # number it documents. Decodes four videos with the built game (`--dump-video`: luma planes, in
 # Build/Video, read-only on Game/), measures them with VideoFields.py (picture rate, detail down
 # vs across, field shifts, grain), then plays the opening cutscene (ReproVideo.sh) and measures

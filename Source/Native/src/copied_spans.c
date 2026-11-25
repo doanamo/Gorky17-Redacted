@@ -4,7 +4,7 @@
  * before every use a small patcher (f_0043d6a0 ... f_0043db00, f_0043c920/9e0/a10) writes the
  * draw call's values into the copy, and one of 8 drawing functions (f_00438eb0 ... f_0043ae50)
  * calls it once per horizontal line of a triangle ("span"). See copied_code.c for the table,
- * the routing and the safety check; ANALYSIS.md ("Code copied into .data") for the study.
+ * the routing and the safety check; ANALYSIS.md ("Code copied into `.data`") for the study.
  *
  * Calling convention (all 16): ecx and edx point to the span's two end points, the stack holds
  * the row's offset (and for stippled spans a 32-bit pattern); `ret 4` or `ret 8`. ebx, esi,

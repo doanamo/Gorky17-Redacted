@@ -9,7 +9,7 @@
  * constant there.
  *
  * Study: `analyzer code-copies` (Tools/Analysis/Analyzer/src/code_copies.rs, ANALYSIS.md,
- * "Code copied into .data"). The table below lists, per routine, where the original
+ * "Code copied into `.data`"). The table below lists, per routine, where the original
  * is, where the game copies it, its size and the patch spots the study found. The
  * runtime calls rt_copied_code for every call to an address that isn't a recompiled function:
  * if it's one of the buffers, the routine that was copied there runs.
