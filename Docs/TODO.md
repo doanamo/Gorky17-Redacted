@@ -20,6 +20,8 @@ Bugs add their category before the priority:
 
 A finished task or bug is removed (git keeps it).
 
+A category gets a section only while it has an entry: add the section (in the order above) when its first task is filed, and remove it when its last one is done. Long sections are split into `###` groups by topic.
+
 **Categories** (the tools follow the folders in `AGENTS.md`; the port's own work is split by topic):
 
 - **Analysis**: Ghidra work and analysis helpers (`Tools/Analysis/`)
@@ -66,28 +68,9 @@ Things the original game does on purpose or by oversight that the port could do 
 - Sequaker performs two attacks in its animation but deals damage once (same as the Garcia monster's double slice, above) [Gameplay · Low]
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
 
-## Analysis
-
-_(none yet)_
-
-## Recompiler
-
-_(none yet)_
-
-## Bindings
-
-_(none yet)_
-
-## Native
-
-_(none yet)_
-
 ## Runtime
 
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
-
-## Graphics
-
 
 ## Interface
 
@@ -122,18 +105,19 @@ _(none yet)_
 
 ## Optimisation
 
+### Rendering and GPU
+
 - `paint_pixels` repaints about 305,000 of 307,200 pixels every frame in the Trabant battle because the shadow pass ends with `drawn_over` of the whole twin. **Bounding it does not pay** (tried 2026-11-25, `PERFORMANCE.md`, "Shadow pass: second round"): fewer painted pixels (139,000) did not lower `paint_pixels`' CPU time (its row loops, value conversion and `grow_into` run over the whole picture whatever the count), the bound cost 0.3 ms, and MetalFX's output depends on the whole picture, so skipped pixels differ slightly from a whole repaint. Only a `paint_pixels` that does not visit unchanged rows would gain. Left apart: `full_pass` copies the values (1.2 MB) into a Metal buffer, `memmove` is 4–6% of the game thread: write them straight into the buffer [Low]
 - Interface Lock without a read-back: done for the location's interface pass (`PERFORMANCE.md`, "Changes made": frame 10–11 → 6.7 ms unthrottled in the Trabant battle, CPU wait 3.3 → 0). Left: widescreen keeps the old way (`widescreen::enabled`); check dialogues, the inventory and the other Locks after 3D (menus keep the shrink); `fragment_shrink`'s cost where it is still used (a cheaper shader) [Low]
 - Shadow pass (its own topic; `PERFORMANCE.md`): done 2026-11-25: no CPU wait without `--profile-shadows`, no `Vec<f32>`, pooled buffers, smoothing cached, early-out pyramid (shadow buffer 3.0 → 2.3 ms). Left: the pass's fixed cost (MSAA load, store and resolve, about 1.7 ms with shading off: `--shadow-debug 3`), `shadow_texture_upload` (`f_0040d150`) and `mesh_faces` on the CPU, (fewer taps tried: no gain, `PERFORMANCE.md`) [Medium]
 - Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`): widescreen keeps the old interface Lock (frame 9.65 against 4.55–5.5 ms and a 2.7 ms CPU wait in the Trabant battle at `--metal-scale 3.5`: the same item as "Interface Lock without a read-back" above), and the interface there is the panel's copy under the native panel layer, so it looks right; look for interface pixels outside the panel (the carried item, dialogues) with a render scale; `--render-scale 0.5` busy time stays at 5.8 ms against 3.8–4.2 in the `--metal-scale 2.25` sweep (something does not shrink with the twin: find it); render scale also applies on the menu and other D3D screens (twins would be remade at each screen change: a hitch); the present pass's and the layer's cost measured in a visible window (the layer allocates and uploads 1.2 MB a frame: reuse the buffer, upload only written rows); a fade between locations, dialogues, the inventory and enemy attack effects looked at with a render scale; a test that runs `--render-scale` (all tests use a fixed `--metal-scale`, which auto leaves alone) and a GPU unit test of `fragment_upscale`; a comparison script with zoomed crops; MetalFX as an A/B final filter [High]
 - MSAA traffic: the three passes a frame (background, shadow, 3D) each load, store and resolve all 4 samples at twin size (the shadow pass's fixed cost is 1.7–1.9 ms at 3.5×); memoryless MSAA with merged passes could save an estimated 3–4 ms with no picture change; do it after render scale and measure what is left [Medium]
+
+### Profiling and background mode
+
 - Profile an enemy attack turn (beams, lightning, tile effects) in the Trabant battle; the idle profile does not cover it, and a better real-time CPU/GPU utilisation method (the `ioreg` readings did not separate settings) [Low]
 - Hidden window: the paused game's `WaitMessage` (`user32.rs`) polls every 10 ms (100 wakeups a second); make it block until a window event arrives [Low]
 - Check the background mode on screen (focus lost: 10 frames a second and the sound fades out in 0.6 s; covered or minimised: paused and fading; back in front: at once) and the display link's 10 Hz request on a ProMotion display [Low]
-
-## Process
-
-_(none yet)_
 
 ## Release
 
