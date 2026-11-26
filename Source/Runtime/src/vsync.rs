@@ -148,7 +148,7 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(object: *const std::ffi::c_void);
-    fn CFStringGetCString(s: *const std::ffi::c_void, buffer: *mut u8, size: isize, encoding: u32) -> u8;
+    fn CFStringGetCString(s: *const std::ffi::c_void, buffer: *mut std::ffi::c_char, size: isize, encoding: u32) -> u8;
 }
 
 /// Whether the Mac's power source is AC power (IOKit: "AC Power"; the other answers are "Battery
@@ -165,7 +165,7 @@ fn on_ac_power() -> bool {
         let mut buffer = [0u8; 32];
         let ac = if kind.is_null() {
             true
-        } else if CFStringGetCString(kind, buffer.as_mut_ptr(), buffer.len() as isize, 0x0800_0100) != 0 {
+        } else if CFStringGetCString(kind, buffer.as_mut_ptr().cast(), buffer.len() as isize, 0x0800_0100) != 0 {
             buffer.starts_with(b"AC Power\0")
         } else {
             true
