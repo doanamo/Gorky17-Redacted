@@ -17,14 +17,14 @@
 //! always use the timer's virtual clock (the tests' frames), and `--timer-flip` keeps the timer
 //! (60 frames a second).
 //!
-//! **Low Power Mode** (the Mac's battery setting, or `--low-power`): the display link asks for
-//! 60 refreshes a second (`preferredFrameRateRange`), so the game draws at most 60 frames a
-//! second and a ProMotion display may run at 60 Hz itself. Otherwise it asks for at most 120
-//! (`MAX_FPS`: the game reaches it). Looked at about once a second on the
-//! main thread (`look_at_power`), so turning it on or off takes effect while playing.
+//! **Power** (`wanted_rate`): the display link's `preferredFrameRateRange` asks for 30 refreshes a
+//! second in Low Power Mode (the Mac's setting, or `--low-power`), 60 on battery in the standard
+//! mode, and at most 120 (`MAX_FPS`) on AC power, so a ProMotion display may run at 30 or 60 Hz
+//! itself. Low Power Mode and the power source (IOKit, `on_ac_power`) are looked at about once a
+//! second on the main thread (`look_at_power`), so a change takes effect while playing.
 //!
 //! **The menus** (the game's screen 3, the main menu and the Escape menu, and 0, the start-up
-//! before it): at most 60 frames a second too, as playing draws no more;
+//! before it): at most 60 frames a second (30 in Low Power Mode), as playing draws no more;
 //! `Flip` says which screen it is (`set_menu`), the next refresh asks the link. Only the rate:
 //! multisampling and the filter stay as they are (`low_power_active` is not affected).
 
@@ -111,20 +111,69 @@ pub fn set_menu(menu: bool) {
     IN_MENU.store(menu, Ordering::Relaxed);
 }
 
-/// The display link's rate: 10 a second in the background, 60 in Low Power Mode or a menu, else
-/// at most 120 (a 60 Hz display still gets its 60).
-fn wanted_rate(background: bool, low_power: bool, menu: bool) -> u32 {
+/// The display link's rate: 10 a second in the background; else by power: 30 in Low Power Mode,
+/// 60 on battery, at most 120 on AC power (a 60 Hz display still gets its 60). Menus: at most 60.
+fn wanted_rate(background: bool, low_power: bool, on_ac: bool, menu: bool) -> u32 {
+    let power = if low_power {
+        LOW_POWER_FPS
+    } else if on_ac {
+        MAX_FPS
+    } else {
+        BATTERY_FPS
+    };
     if background {
         BACKGROUND_FPS
-    } else if low_power || menu {
-        60
+    } else if menu {
+        power.min(BATTERY_FPS)
     } else {
-        MAX_FPS
+        power
     }
 }
 
-/// Most frames a second when playing in normal power mode.
+/// Most frames a second in Low Power Mode.
+const LOW_POWER_FPS: u32 = 30;
+/// Most frames a second on battery in the standard power mode.
+const BATTERY_FPS: u32 = 60;
+/// Most frames a second on AC power in the standard power mode.
 const MAX_FPS: u32 = 120;
+
+/// Whether the Mac runs on AC power (as last looked at; a Mac without a battery always does).
+static ON_AC: AtomicBool = AtomicBool::new(true);
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOPSCopyPowerSourcesInfo() -> *const std::ffi::c_void;
+    fn IOPSGetProvidingPowerSourceType(snapshot: *const std::ffi::c_void) -> *const std::ffi::c_void;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: *const std::ffi::c_void);
+    fn CFStringGetCString(s: *const std::ffi::c_void, buffer: *mut u8, size: isize, encoding: u32) -> u8;
+}
+
+/// Whether the Mac's power source is AC power (IOKit: "AC Power"; the other answers are "Battery
+/// Power" and "UPS Power"). Unknown counts as AC.
+fn on_ac_power() -> bool {
+    // SAFETY: IOPowerSources' documented calls: the snapshot is ours to release, the string it
+    // yields belongs to it and is read before the release.
+    unsafe {
+        let info = IOPSCopyPowerSourcesInfo();
+        if info.is_null() {
+            return true;
+        }
+        let kind = IOPSGetProvidingPowerSourceType(info);
+        let mut buffer = [0u8; 32];
+        let ac = if kind.is_null() {
+            true
+        } else if CFStringGetCString(kind, buffer.as_mut_ptr(), buffer.len() as isize, 0x0800_0100) != 0 {
+            buffer.starts_with(b"AC Power\0")
+        } else {
+            true
+        };
+        CFRelease(info);
+        ac
+    }
+}
 
 /// Refreshes since the last look at the power mode.
 static SINCE_LOOK: AtomicU32 = AtomicU32::new(0);
@@ -137,7 +186,7 @@ pub fn low_power_active() -> bool {
     FORCE_LOW_POWER.load(Ordering::Relaxed) || CAPPED.load(Ordering::Relaxed)
 }
 
-/// Whether the game should draw at most 60 frames a second: the Mac's Low Power Mode is on (or
+/// Whether the game should draw at most 30 frames a second: the Mac's Low Power Mode is on (or
 /// `--low-power`).
 fn low_power() -> bool {
     // SAFETY: NSProcessInfo's documented class method and property (macOS 12).
@@ -176,15 +225,19 @@ pub fn background_pause() {
 /// thread): `wanted_rate`. `first`: set it even if
 /// nothing changed. The power mode is asked about once in LOOK_EVERY refreshes.
 fn look_at_power(link: &AnyObject, first: bool) {
-    let capped = if first || SINCE_LOOK.load(Ordering::Relaxed) == 0 { low_power() } else { CAPPED.load(Ordering::Relaxed) };
-    let was = CAPPED.swap(capped, Ordering::Relaxed);
+    if first || SINCE_LOOK.load(Ordering::Relaxed) == 0 {
+        ON_AC.store(on_ac_power(), Ordering::Relaxed);
+        CAPPED.store(low_power(), Ordering::Relaxed);
+    }
+    let capped = CAPPED.load(Ordering::Relaxed);
+    let on_ac = ON_AC.load(Ordering::Relaxed);
     let menu = IN_MENU.load(Ordering::Relaxed);
-    let want = wanted_rate(slow_background(), capped, menu);
-    if !first && capped == was && want == ASKED.load(Ordering::Relaxed) {
+    let want = wanted_rate(slow_background(), capped, on_ac, menu);
+    if !first && want == ASKED.load(Ordering::Relaxed) {
         return;
     }
     ASKED.store(want, Ordering::Relaxed);
-    // Playing may run anywhere from 60 to the cap (a 60 Hz display stays at its 60); the other
+    // Playing on AC power may run anywhere from 60 to the cap (a 60 Hz display stays at its 60); the other
     // rates are fixed.
     let f = want as f32;
     let minimum = if want == MAX_FPS { 60.0 } else { f };
@@ -196,11 +249,11 @@ fn look_at_power(link: &AnyObject, first: bool) {
     if want == BACKGROUND_FPS {
         eprintln!("gorky17: window in the background: {BACKGROUND_FPS} frames a second");
     } else if capped {
-        eprintln!("gorky17: Low Power Mode: at most 60 frames a second");
+        eprintln!("gorky17: Low Power Mode: at most {LOW_POWER_FPS} frames a second");
     } else if menu {
-        eprintln!("gorky17: menu: at most 60 frames a second");
+        eprintln!("gorky17: menu: at most {want} frames a second");
     } else if !first {
-        eprintln!("gorky17: at most {MAX_FPS} frames a second");
+        eprintln!("gorky17: {} at most {want} frames a second", if on_ac { "on AC power:" } else { "on battery:" });
     }
 }
 
@@ -290,10 +343,12 @@ mod tests {
 
     #[test]
     fn menus_at_60_a_second() {
-        assert_eq!(wanted_rate(false, false, false), 120, "playing: at most 120");
-        assert_eq!(wanted_rate(false, false, true), 60, "menu");
-        assert_eq!(wanted_rate(false, true, false), 60, "Low Power Mode");
-        assert_eq!(wanted_rate(true, false, true), BACKGROUND_FPS, "background wins");
+        assert_eq!(wanted_rate(false, false, true, false), 120, "AC power: at most 120");
+        assert_eq!(wanted_rate(false, false, false, false), 60, "battery");
+        assert_eq!(wanted_rate(false, true, true, false), 30, "Low Power Mode wins over AC");
+        assert_eq!(wanted_rate(false, false, true, true), 60, "menu on AC");
+        assert_eq!(wanted_rate(false, true, false, true), 30, "menu in Low Power Mode");
+        assert_eq!(wanted_rate(true, false, true, true), BACKGROUND_FPS, "background wins");
     }
 
     #[test]

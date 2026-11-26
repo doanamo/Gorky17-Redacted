@@ -103,7 +103,7 @@ Costs: `PERFORMANCE.md`.
 - **Run loop mode:** add the link with Foundation's `NSRunLoopCommonModes` object; a `"kCFRunLoopCommonModes"` string is a separate mode that never runs (no refreshes).
 
 ### Low Power Mode
-- **Caps at 60 fps** and drops to no multisampling plus the sharp filter.
+- **Caps at 30 fps** and drops to no multisampling plus the sharp filter. Standard mode caps at 60 fps on battery and 120 fps on AC power (IOKit power source, looked at about once a second).
 - **Not checked:** toggling the Mac's own setting while playing.
 
 ### Painting only what changed

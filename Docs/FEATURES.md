@@ -8,7 +8,7 @@ What the port adds to or changes in the original game, and the switch that bring
 
 ## Window and pacing
 - **Mac window**: any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.reg`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).
-- **Display-paced frames**: frames follow the display's refreshes, at most 120 a second; 60 in the menus and in Low Power Mode (which also drops multisampling). `vsync.rs`. Off: `--timer-flip` (`--low-power`).
+- **Display-paced frames**: frames follow the display's refreshes, at most 120 a second on AC power, 60 on battery, 30 in Low Power Mode (which also drops multisampling), 60 at most in the menus. `vsync.rs`. Off: `--timer-flip` (`--low-power`).
 - **Background window**: a visible window that is not active runs at 10 frames a second with the sound faded out; a hidden window pauses the game. `vsync.rs`. Off: `--keep-background-rate` (rate only).
 - **Mac cursor**: the Mac's own cursor shows the game's cursor frames, without lag. `cursor.rs`. Off: `--software-cursor`.
 - **Cursor held in the window** while playing, free in the menus. `trap.rs`. Off: `--free-cursor`.
