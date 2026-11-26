@@ -342,10 +342,10 @@
 0x004ae970  scroll_widget_position       guess  a scroll bar widget's position (this+0x34): the first item shown
 0x004aea50  scroll_widget_update         guess  a scroll bar widget's per-frame update (mouse on the track, handle drag, wheel and keys); used by the item list (this+0x28)
 0x004af020  weapon_skills_open           sure   opens the battle panel's weapon skills popup (thiscall on 0x6c5b58; x 5, y 0x28): it slides in from the left edge; battle_panel_update calls it for the pistol button, flag 0x6c6249
-0x004af110  weapon_skills_update         sure   the weapon skills popup's per-frame update (slide, scroll bar, mouse; 2 when closed); replaced (widescreen.rs: the frame's mouse in a wide frame)
+0x004af110  weapon_skills_update         sure   the weapon skills popup's per-frame update (slide, scroll bar, mouse; 2 when closed); replaced (popup_slide.rs: the slide on a timed curve; widescreen.rs: the frame's mouse in a wide frame)
 0x004af450  weapon_skills_draw           sure   draws the weapon skills popup (the hero's portrait and name, the weapons with their levels, a scroll bar); battle_panel_draw calls it first when 0x6c6249 is set
 0x004af780  stats_popup_open             sure   opens the battle panel's character stats popup (thiscall on 0x6c5fd0; x 450, y 60): it slides in from the right edge; battle_panel_update calls it for the chart button, flag 0x6c624a
-0x004af890  stats_popup_update           sure   the character stats popup's per-frame update (slide, mouse; 2 when closed); replaced (widescreen.rs: the frame's mouse in a wide frame)
+0x004af890  stats_popup_update           sure   the character stats popup's per-frame update (slide, mouse; 2 when closed); replaced (popup_slide.rs: the slide on a timed curve; widescreen.rs: the frame's mouse in a wide frame)
 0x004afe00  stats_popup_draw             sure   draws the character stats popup (portrait, name, level, experience, HP, walk range, luck, accuracy, counter attack, calmness bars); battle_panel_draw calls it when 0x6c624a is set
 0x004b0ed0  item_list_open               sure   opens the item list panel (item_list.spr at 83,185; sorts the entries, sets the scroll bar); vtable 0x50b698 entry 0
 0x004b0f90  item_list_update             sure   the item list's per-frame update: tooltip, a click uses or picks the item, right click closes, true when the mouse is over it; replaced (item_list.rs)

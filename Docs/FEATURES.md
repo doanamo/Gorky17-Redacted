@@ -22,6 +22,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Zoom** (Lucky's critical hits): the game's hardware zoom drawn on Metal at the window's size, blended. `zoom.rs`. Off: `--software-zoom`, `--tick-camera`.
 - **Facing arrows** pulse by game time. `facing_arrows.rs`. Off: `--frame-arrows`.
 - **Screen shake** by game time. `screen_shake.rs`. Off: `--frame-shake`.
+- **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--original-popup-slide`.
 
 ## Picture
 - **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX, the interface with the sharp filter. `direct3d.rs`, `display.rs`. Off: `--software` (`--msaa`, `--filter`, `--affine-textures`).

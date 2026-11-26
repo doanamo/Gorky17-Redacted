@@ -877,9 +877,9 @@ fn draw_popups(c: &mut Cpu, shown: [bool; 2], w: u32) {
 /// Inside our call of a popup update's original.
 static IN_POPUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Replacement hook for the popups' updates (thiscall, plain `ret`): inside `battle_panel_update`
-/// moved by `interface`, the original runs with the frame's mouse less the popup's shift (the
-/// place `draw_popups` draws it). False (the original as is) anywhere else.
+/// The popups' updates (thiscall, plain `ret`; called by popup_slide.rs's hook): inside
+/// `battle_panel_update` moved by `interface`, the original runs with the frame's mouse less the
+/// popup's shift (the place `draw_popups` draws it). False (the original as is) anywhere else.
 pub fn popup_update(c: &mut Cpu, function: u32) -> bool {
     // Our own call of the original runs the hook again: left alone.
     if IN_POPUP.load(Ordering::Relaxed) {

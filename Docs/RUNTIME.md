@@ -258,6 +258,15 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Repro:** `Source/Runtime/BattleSqueaker.txt` with level `04__city_hotelentrance`: five attacks, each counting 30 down one tick at a time.
 - **Not checked:** the two `EARTHQUAKE` cutscenes (no save near them).
 
+### The side popups and the level-up slide
+
+- **Original:** the weapon skills and stats popups (the stats one is also the level-up screen) slide in x once per tick: each tick moves a sixth of the whole-pixel distance to the state's target (an int table per state) and snaps onto it under 4 pixels, after a long slowing tail. Reaching the target in the closing state (weapon skills 0, stats 9) closes the popup. The stats popup slides only with +0x18 set and not while its +0x50 counter runs. The draws read the float x every frame, so at 60–120 fps a place also repeats two to four times. The weapon skills update places its weapon list in whole pixels, 117 off the popup.
+- **Openings** set x to the start (-150 for weapon skills, 700 for stats) and the open state (1, 10).
+- **Port** (`popup_slide.rs`): every slide runs 22 updates (0.73 s of game time, the original weapon skills opening with its snap) on `cubic-bezier(0.2, 0, 0, 1)`: a gentle start over about two ticks, then most of the way in the first third and a long slowing tail like the original's, stopping on the target without a snap. A new target, or x moved by the game, starts a new slide from x. Each update the game's own slide is made to land on the curve's whole pixel (x there and the open state's target there for that update, so a closing popup doesn't close early; both put back afterwards), so the list and the mouse tests follow the curve. Drawings put x on the curve at the updates plus the fraction of a tick, the list with it. The widescreen level-up shift is computed from that x.
+- **Known limit:** a state change made by the update itself (the level-up's Accept starts closing) is kept; any other state the game sets to the open one during an update would be put back.
+- **Checking:** `--log-camera` prints a `popup:` line per drawing during a slide; `ReproWidescreen.sh 1 1000 854 --level-up 600` with `INPUT=Source/Runtime/WideLevelUp.txt` logs the level-up's drawn x (`level-up popup x … drawn at`). `--original-popup-slide` gives the original.
+- **Not checked on screen.**
+
 ### The zoom
 
 - **Original:** one zoom factor (1.0–2.0) steps once per tick toward a target, set by the battle camera (e.g. Lucky's critical hits), the scriptlet `ZOOM` and debug keys. The `combat_zoom_*` and `zoom_disable` config names are registered but never read.

@@ -168,6 +168,10 @@ pub fn before_draw() {
         if !s.frame_arrows {
             crate::facing_arrows::before_draw(tick, fraction);
         }
+        // The side popups' and the level-up screen's slide (popup_slide.rs).
+        if !s.original_popup_slide {
+            crate::popup_slide::before_draw(fraction);
+        }
     }
     // The screen shake by game time, on top of the position shown (screen_shake.rs).
     if !s.frame_shake {
@@ -180,6 +184,7 @@ pub fn before_draw() {
 pub fn after_draw(c: &mut Cpu) {
     crate::characters::after_draw();
     crate::effects::after_draw();
+    crate::popup_slide::after_draw();
     let mut t = TRACK.with(Cell::get);
     // The shake's offset off first, so the position below is the one this file showed.
     let mut rebuild = crate::screen_shake::after_draw();

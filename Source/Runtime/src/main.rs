@@ -189,6 +189,7 @@ mod miles;
 mod ole32;
 mod panel_hero;
 mod party;
+mod popup_slide;
 mod portrait;
 mod quick_save;
 mod render_scale;
@@ -284,6 +285,10 @@ pub struct State {
     /// --tick-effects: flying projectiles drawn where the last tick left them, as the original
     /// (effects.rs; by default blended between the last two ticks).
     pub tick_effects: bool,
+    /// --original-popup-slide: the battle panel's side popups and the level-up screen slide as
+    /// the original, a sixth of the way each tick and a snap at the end (popup_slide.rs; by
+    /// default a timed curve with a gentle start and no snap, drawn between ticks).
+    pub original_popup_slide: bool,
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
@@ -758,6 +763,7 @@ fn game() {
             tick_camera: flag("--tick-camera"),
             tick_characters: flag("--tick-characters"),
             tick_effects: flag("--tick-effects"),
+            original_popup_slide: flag("--original-popup-slide"),
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
             original_arrows: flag("--original-arrows"),
@@ -1001,7 +1007,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
         0x004b_0f90 => widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || item_list::update(c),
         widescreen::PANEL_DRAW | widescreen::PANEL_UPDATE | widescreen::PANEL_PORTRAIT_AT_MOUSE => widescreen::interface(c, function),
-        widescreen::STATS_POPUP_UPDATE | widescreen::WEAPON_SKILLS_UPDATE => widescreen::popup_update(c, function),
+        widescreen::STATS_POPUP_UPDATE | widescreen::WEAPON_SKILLS_UPDATE => popup_slide::update(c, function),
         widescreen::STATS_POPUP_DRAW => widescreen::level_up_draw(c),
         widescreen::GAME_OVER_START => widescreen::game_over_start(c),
         widescreen::DRAW_MENU_TEXT => widescreen::game_over_text(c),

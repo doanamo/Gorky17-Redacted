@@ -72,6 +72,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
 - Frame rate cap: capped by power: 120 a second on AC power, 60 on battery, 30 in Low Power Mode, menus at most 60 (`vsync.rs`). Still to check with `--fps` on screen that a ProMotion display reaches 120 on AC and drops to 60 when unplugged, that 30 is held in Low Power Mode, that the game's speed does not depend on the frame rate, and whether to offer an option to change the cap (60, 120, off) [Medium]
+- Check on screen that the weapon skills, stats and level-up popups slide smoothly at 60 and 120 frames a second, opened, closed and switched between heroes, and tune the slide's length and curve (`popup_slide.rs`, 22 updates, `cubic-bezier(0.2, 0, 0, 1)`) [Medium]
 
 ## Interface
 
