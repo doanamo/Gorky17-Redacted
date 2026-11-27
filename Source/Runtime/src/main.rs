@@ -187,6 +187,7 @@ mod loader;
 mod loading;
 mod miles;
 mod ole32;
+mod pacing;
 mod panel_hero;
 mod party;
 mod popup_slide;
@@ -658,6 +659,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--fps") {
         fps_overlay::set_enabled(true);
+    }
+    if std::env::args().any(|a| a == "--log-pacing") {
+        pacing::set_enabled(true);
     }
     if std::env::args().any(|a| a == "--low-power") {
         vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);

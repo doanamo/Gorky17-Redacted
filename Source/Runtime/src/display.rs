@@ -1761,7 +1761,9 @@ impl Display {
             let mut presenter = Presenter { gpu, layer: sendable.0, timing: Vec::new() };
             // Until the window goes (`Display`'s drop ends the channel).
             while woken.recv().is_ok() {
+                let began = std::time::Instant::now();
                 let changed = presenter.present();
+                crate::pacing::present(began.elapsed());
                 if changed {
                     // A frame of another width (widescreen.rs: the location in full screen) sits
                     // elsewhere in the window, at another scale: the cursor follows.

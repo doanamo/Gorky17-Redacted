@@ -74,7 +74,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Frame rate cap: capped by power: 120 a second on AC power, 60 on battery, 30 in Low Power Mode, menus at most 60 (`vsync.rs`). Still to check with `--fps` on screen that a ProMotion display reaches 120 on AC and drops to 60 when unplugged, that 30 is held in Low Power Mode, that the game's speed does not depend on the frame rate, and whether to offer an option to change the cap (60, 120, off) [Medium]
 - Check on screen that the weapon skills, stats and level-up popups slide smoothly at 60 and 120 frames a second, opened, closed and switched between heroes, and tune the slide's length and curve (`popup_slide.rs`, 22 updates, `cubic-bezier(0.2, 0, 0, 1)`) [Medium]
 - Check on screen that the selection brackets stay on the walking hero at 60 and 120 frames a second, in locations and battles, and with widescreen (`selection_brackets.rs`; against `--tick-brackets`) [Medium]
-- Check on screen that carrying an item in full screen with a render scale keeps 120 frames a second, also after leaving full screen and coming back (the window's presenter thread, `display.rs`; `PERFORMANCE.md`, "Frame pacing") [High]
+- Check on screen that carrying an item in full screen with a render scale keeps 120 frames a second, also after leaving full screen and coming back (the window's presenter thread, `display.rs`; `PERFORMANCE.md`, "Frame pacing"; `--log-pacing` shows each frame's work, wait and drawing time) [High]
 
 ## Interface
 

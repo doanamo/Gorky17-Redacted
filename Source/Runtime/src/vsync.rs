@@ -275,6 +275,11 @@ declare_class!(
         fn refresh(&self, link: &AnyObject) {
             // SAFETY: CADisplayLink's documented properties (seconds, host time).
             let (now, next): (f64, f64) = unsafe { (msg_send![link, timestamp], msg_send![link, targetTimestamp]) };
+            if crate::pacing::enabled() {
+                // SAFETY: QuartzCore's clock, the display link's time base.
+                let late = unsafe { CACurrentMediaTime() } - now;
+                crate::pacing::refresh(Duration::try_from_secs_f64(late).unwrap_or_default());
+            }
             refresh(Duration::try_from_secs_f64(next - now).unwrap_or_default());
             let n = SINCE_LOOK.fetch_add(1, Ordering::Relaxed) + 1;
             SINCE_LOOK.store(if n >= LOOK_EVERY { 0 } else { n }, Ordering::Relaxed);
@@ -282,6 +287,11 @@ declare_class!(
         }
     }
 );
+
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {
+    fn CACurrentMediaTime() -> f64;
+}
 
 impl Target {
     fn new() -> Retained<Target> {

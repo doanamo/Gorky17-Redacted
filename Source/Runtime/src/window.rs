@@ -487,6 +487,9 @@ impl ApplicationHandler<Request> for App {
                 if let (Some(d), Some(w)) = (&self.display, &self.window) {
                     // Widescreen in full screen only: frames take the screen's shape (widescreen.rs).
                     let size = w.inner_size();
+                    if crate::pacing::enabled() {
+                        eprintln!("pacing: window {}x{} pixels, full screen {}", size.width, size.height, w.fullscreen().is_some());
+                    }
                     crate::widescreen::set_wanted(w.fullscreen().is_some(), size.width, size.height);
                     d.resize(w);
                 }
@@ -512,6 +515,7 @@ impl ApplicationHandler<Request> for App {
             }
             WindowEvent::CursorEntered { .. } => self.set_cursor(),
             WindowEvent::CursorMoved { position, .. } => {
+                let started = std::time::Instant::now();
                 self.set_cursor();
                 if let Some(w) = &self.window {
                     let size = w.inner_size();
@@ -521,6 +525,7 @@ impl ApplicationHandler<Request> for App {
                     let (x, y) = to_picture(edge(position.x, size.width), edge(position.y, size.height), size.width, size.height);
                     self.post(Event::MouseMove(x, y));
                 }
+                crate::pacing::mouse_move(started.elapsed());
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let b = match button {

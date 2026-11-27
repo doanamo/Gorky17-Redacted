@@ -15,6 +15,7 @@ Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3
 | `ProfilePower.sh`, `ProfileMenu.sh` | Real time at 60 Hz: CPU % of one core and GPU utilisation (`ioreg`, system-wide) |
 | `CompareShadowFrames.sh`, `CompareWideInterfaceLock.sh`, `DiffBmp.py` | Pictures before and after a change, to prove a change keeps the picture |
 | `--log-bridge` (game option) | Per frame: frame time, CPU wait, GPU busy, each command buffer's GPU time, painted pixels |
+| `--log-pacing` (game option) | Per frame, in a visible window: game thread work and wait for the refresh, refreshes counted, how late the main thread counted one, the presenter's drawing time, mouse moves; window sizes. `pacing.rs` |
 | `fps` console command / `--fps` | On-screen overlay: frames a second, longest frame, game thread CPU, GPU time |
 
 Deterministic runs are not paced (the virtual clock never waits), so their wall time is the work. Real-time runs are paced at 60 Hz and show utilisation, not cost. Real-time GPU utilisation is system-wide and follows the GPU's clock, so it does not tell settings apart.
@@ -84,7 +85,7 @@ The GPU's busy time follows the twin's size; the frame doesn't (4.6–5.4 ms at 
 
 ## Frame pacing
 
-A frame shows at the display refresh after its `Flip`: the game thread works, then waits for the next refresh, which the display link counts on the main thread (`vsync.rs`). At 120 Hz the game thread's work is 3–4 ms in a location.
+A frame shows at the display refresh after its `Flip`: the game thread works, then waits for the next refresh, which the display link counts on the main thread (`vsync.rs`). At 120 Hz the game thread's work is 3–4 ms in a location. Measure on screen with `--log-pacing`: a late frame shows either as `work` past a refresh or as 2 `refreshes` in one wait.
 
 - **The window draws on its own thread** (`display.rs`, the presenter). Taking a drawable (`nextDrawable`) blocks until one of the layer's 3 is free; in full screen with a render scale, carrying an item, that wait was one or two refreshes on most frames (8.1 or 16.4 ms). On the main thread it delayed the refresh count, `Flip` missed every other refresh, and 120 frames a second fell to 80. [INFERENCE] Why the window server holds the drawables longer there is not known.
 

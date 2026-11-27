@@ -1175,6 +1175,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             let display = if s.clock.is_deterministic() || s.timer_flip || crate::window::in_background() { None } else { crate::vsync::wait() };
             let refresh = display.unwrap_or_else(|| s.clock.wait_for_refresh());
             let waited = waiting.elapsed();
+            crate::pacing::frame(dd.frames, waiting, waited);
             crate::cursor::frame_finished();
             crate::trap::game_frame();
             crate::shadow_map::end_frame();
