@@ -27,7 +27,7 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 - **Frame 4.7–5.3 ms unthrottled, CPU wait 0, GPU busy 6.0–6.6 ms.** The frame is limited by the CPU side, not the GPU: GPU savings don't shorten it.
 - **Command buffers a frame:** background pass, shadow, 3D pass, flip, plus the shadow map's own (`shadow map` 0.7, `facing` 0.08, `smooth` 0.06 ms). The shadow buffer is 2.3 ms, of which 1.7–1.9 ms is the pass's fixed cost (MSAA load, store, resolve).
 - **Real time at 60 Hz** (`ProfilePower.sh`, battle repro): 31–32% of one core.
-- **Widescreen 854:** frame about 6.0 ms, about 1.4 ms over 4:3 (the twin is 854/640 wider).
+- **Widescreen 854:** frame 5.5–5.7 ms, about 0.9–1.0 ms over 4:3, on the CPU (the frame is CPU-bound; the twin's extra width only adds GPU busy time). The game draws more of the scene in the wider view, the Unlock paints wider rows, and the battle panel is scaled to the frame's width (`widescreen.rs`, `draw_scaled`: about 0.2 ms each time the panel is drawn, most of it `scale_onto`). Full screen's cost over a window is this, not the resolution: the render scale keeps the twin's height near a large window's.
 
 **Where the game thread's time goes** (`ProfileTrabant.sh sample`):
 

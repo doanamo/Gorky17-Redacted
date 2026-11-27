@@ -1078,10 +1078,8 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
     // The rows that land in the frame: from 480 − 480 × pw / w down.
     let top = HEIGHT - HEIGHT * pw / w;
     for y in top..HEIGHT {
-        let row = room + y * pitch;
-        for x in 0..pw {
-            wr16(row + 2 * x, KEY);
-        }
+        // SAFETY: the row lies in the scratch picture (`size` fits it, checked above).
+        unsafe { scratch_row(room + y * pitch, pw) }.fill(KEY);
     }
     let to = |p: u32| p - locked + room + 2 * side;
     wr32(CAMERA + 0x50, to(saved[0]));
@@ -1104,6 +1102,12 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
     }
     // Under the panel, as the original draws them first.
     draw_popups(c, shown, w);
+    // The panel and its item list fill only the bottom rows, most frames the panel's 68: the
+    // work below starts at the first drawn row, less one undrawn row, so a frame pixel across
+    // the drawn picture's top edge still mixes in an undrawn one (and is left alone).
+    // SAFETY: as above; no guest code runs while the rows are read.
+    let drawn = (top..HEIGHT).find(|&y| unsafe { scratch_row(room + y * pitch, pw) }.chunks(64).any(|c| c.iter().fold(0, |a, &p| a | (p ^ KEY)) != 0)).unwrap_or(HEIGHT);
+    let top = drawn.saturating_sub(1).max(top);
     scale_onto(room, locked, pitch, w, top, pw);
     // The window draws the panel again from its own pixels, scaled once to the screen's
     // (`display::Layer`): sharp there, where the frame's copy would be scaled twice.
@@ -1112,10 +1116,12 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
     // in the frame: its rows are left out of the layer, which the window draws over the frame.
     let bar_rows = panorama_bar_rows(w, pw);
     for y in top..HEIGHT - bar_rows {
-        for x in 0..pw {
-            let p = crate::cpu::rd16(room + y * pitch + 2 * x);
+        // SAFETY: as above.
+        let row = unsafe { scratch_row(room + y * pitch, pw) };
+        let out = &mut pixels[(y * pw) as usize..((y + 1) * pw) as usize];
+        for (o, &p) in out.iter_mut().zip(row.iter()) {
             if p != KEY {
-                pixels[(y * pw + x) as usize] = 0xff00_0000 | crate::direct3d::widen565(p);
+                *o = 0xff00_0000 | crate::direct3d::widen565(p);
             }
         }
     }
@@ -1125,6 +1131,12 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
     crate::display::set_layer(crate::display::Layer { pixels, width: pw as usize, frame_width: w as usize });
     *PANEL_PLACE.lock().unwrap() = Some(PanelPlace { locked, pitch, w, pw, first });
     r
+}
+
+/// The `len` pixels (2 bytes each) of a scratch picture row from guest address `at`.
+/// SAFETY: they lie in guest memory, and no guest code writes them while the slice lives.
+unsafe fn scratch_row<'a>(at: u32, len: u32) -> &'a mut [u16] {
+    unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add(at as usize) as *mut u16, len as usize) }
 }
 
 /// Where this frame's panel layer lies over the frame (`draw_scaled`): the locked picture and its
