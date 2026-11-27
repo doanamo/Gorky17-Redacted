@@ -50,9 +50,8 @@ struct Popup {
     state: u32,
     /// The states' target places (int x, int y; 8 bytes each).
     table: u32,
-    /// The state in which reaching the target closes it, and an open state used instead while
-    /// our slide runs.
-    closing: u32,
+    /// An open state, used instead of the current one while our slide runs (so reaching the
+    /// curve's pixel can't close the popup early).
     open: u32,
     /// Its flag in the battle panel (byte): shown.
     flag: u32,
@@ -67,7 +66,6 @@ const POPUPS: [Popup; 2] = [
         x: 0x14,
         state: 0x08,
         table: 0x0052_aaa8,
-        closing: 0,
         open: 1,
         flag: 0x006c_6249,
         list: Some(0x2c),
@@ -78,7 +76,6 @@ const POPUPS: [Popup; 2] = [
         x: 0x04,
         state: 0x28,
         table: 0x0052_ab40,
-        closing: 9,
         open: 10,
         flag: 0x006c_624a,
         list: None,
