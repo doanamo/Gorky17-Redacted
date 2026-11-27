@@ -13,11 +13,10 @@
 //! - **In-game cinematics** (the new game's opening and the others): Escape only, so a stray
 //!   key doesn't throw away a cutscene.
 
-use crate::cpu::{rd32, rd8, wr32, Cpu};
+use bridge::raw::{rd32, rd8, wr32, Cpu};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 pub const PLAY_VIDEO_FILE: u32 = 0x0045_d620;
-pub const KEY_PRESSED: u32 = 0x0040_4250;
 
 /// --original-video-skip: the game's own rules.
 pub static ORIGINAL_VIDEO_SKIP: AtomicBool = AtomicBool::new(false);
@@ -57,7 +56,7 @@ pub fn play_video_file(c: &mut Cpu) -> bool {
     }
     PLAYING.store(if startup { STARTUP } else { IN_GAME }, Ordering::Relaxed);
     CALLING.store(true, Ordering::Relaxed);
-    let skipped = crate::call_guest(c, PLAY_VIDEO_FILE, &args);
+    let skipped = bridge::raw::call_guest(c, PLAY_VIDEO_FILE, &args);
     CALLING.store(false, Ordering::Relaxed);
     PLAYING.store(NONE, Ordering::Relaxed);
     if skipped != 0 {

@@ -12,7 +12,7 @@
 //! triangles, and at many sizes characters showed in front of walls (RUNTIME.md,
 //! "Characters behind scenery: the Z-buffer calibration").
 
-use crate::cpu::{Cpu, rd32};
+use bridge::raw::{Cpu, rd32};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const MEASURE: u32 = 0x0040_bba0;
@@ -35,7 +35,7 @@ pub fn measure(c: &mut Cpu) -> bool {
     }
     exact(true);
     MEASURING.store(true, Ordering::Relaxed);
-    let result = crate::call_guest(c, MEASURE, &args);
+    let result = bridge::raw::call_guest(c, MEASURE, &args);
     MEASURING.store(false, Ordering::Relaxed);
     exact(false);
     c.eax = result;

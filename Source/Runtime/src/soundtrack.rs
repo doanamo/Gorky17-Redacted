@@ -23,7 +23,7 @@
 //! `--original-music` plays the game's own music (the tests do, so a soundtrack present doesn't
 //! change their sound).
 
-use crate::cpu::{Cpu, rd8, rd32};
+use bridge::raw::{Cpu, rd8, rd32};
 use std::collections::HashMap;
 use std::path::PathBuf;
 

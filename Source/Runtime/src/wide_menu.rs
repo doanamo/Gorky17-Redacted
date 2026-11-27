@@ -39,7 +39,7 @@
 //!
 //! `--original-menu` keeps the 640 frame with bars.
 
-use crate::cpu::{rd32, wr32, Cpu};
+use bridge::raw::{rd32, wr32, Cpu};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `--original-menu`: the menu stays a 640 frame (bars in widescreen), as in the original.
@@ -47,8 +47,8 @@ pub static ORIGINAL_MENU: AtomicBool = AtomicBool::new(false);
 
 const SCREEN: u32 = 0x0053_d0c8; // the current screen: 3 = the main (and Escape) menu
 const MENU_SCREEN: u32 = 3;
-/// `set_view_frustum` (`f_004416e0`, cdecl: left, right, bottom, top, near, far, eye).
-pub const SET_VIEW_FRUSTUM: u32 = 0x0044_16e0;
+// `set_view_frustum` (`f_004416e0`, cdecl: left, right, bottom, top, near, far, eye).
+
 /// The return address of `draw_main_menu`'s call of it (the background's view).
 const FROM_DRAW_MAIN_MENU: u32 = 0x0041_661f;
 
@@ -90,17 +90,14 @@ pub fn set_view_frustum(c: &mut Cpu) -> bool {
 
 const MOUSE_X: u32 = 0x0053_58b4;
 /// The draw wrappers and the menu's tick (all cdecl, no arguments, a plain `ret`).
-pub const MENU_DRAW_ITEMS: u32 = 0x0041_6200;
-pub const MENU_DRAW_TITLE: u32 = 0x0041_6220;
 pub const MENU_DRAW_SOFTWARE: u32 = 0x0041_6110;
-pub const MENU_DRAW_SHADOWS: u32 = 0x0041_62e0;
 /// `menu_shadow_offset` (`f_00416270`, cdecl: pointers to x and y) and its call for the logo's
 /// shadow (return address).
 pub const MENU_SHADOW_OFFSET: u32 = 0x0041_6270;
 const FROM_LOGO_SHADOW: u32 = 0x0041_6583;
 pub const MAIN_MENU_UPDATE: u32 = 0x0041_5ad0;
-/// `draw_sprite` (`f_0040c0d0`, cdecl: x, y, width, height, colour, ...).
-pub const DRAW_SPRITE: u32 = 0x0040_c0d0;
+// `draw_sprite` (`f_0040c0d0`, cdecl: x, y, width, height, colour, ...).
+
 /// `draw_main_menu`'s calls of `draw_sprite` (return addresses) for the logo's glow, the logo
 /// (Direct3D only, with its jitter) and the logo (both renderers), all at x 10.
 const LOGO_SPRITES: [u32; 3] = [0x0041_6542, 0x0041_65d5, 0x0041_66da];
@@ -133,7 +130,6 @@ const PART: u32 = 20;
 /// picture (`blit_surface_rect`, two: the screen's or the hovered save's). Both thiscall or
 /// cdecl with x first on the stack.
 const SLOT_PICTURE_CALLS: [u32; 4] = [0x0041_52f9, 0x0041_536e, 0x0041_5326, 0x0041_5352];
-pub const BLIT_SURFACE_RECT: u32 = 0x0043_4f70;
 
 /// How far each moves aside in a frame `extra` pixels wider than 640.
 fn part(extra: u32) -> u32 {
@@ -210,9 +206,9 @@ fn run_moved(c: &mut Cpu, function: u32, offset: u32, shift_target: bool) -> boo
     wr32(MOUSE_X, mouse.wrapping_sub(offset));
     INSIDE.store(true, Ordering::Relaxed);
     let result = if shift_target {
-        crate::widescreen::with_target_shifted(offset, || crate::call_guest(c, function, &[]))
+        crate::widescreen::with_target_shifted(offset, || bridge::raw::call_guest(c, function, &[]))
     } else {
-        crate::call_guest(c, function, &[])
+        bridge::raw::call_guest(c, function, &[])
     };
     INSIDE.store(false, Ordering::Relaxed);
     // The tick may set the mouse itself (a new screen): only a moved value is put back.
@@ -240,7 +236,7 @@ pub fn shadow_offset(c: &mut Cpu) -> bool {
     let mouse = rd32(MOUSE_X);
     wr32(MOUSE_X, (mouse as i32 - shift) as u32);
     INSIDE.store(true, Ordering::Relaxed);
-    c.eax = crate::call_guest(c, MENU_SHADOW_OFFSET, &args);
+    c.eax = bridge::raw::call_guest(c, MENU_SHADOW_OFFSET, &args);
     INSIDE.store(false, Ordering::Relaxed);
     wr32(MOUSE_X, mouse);
     c.esp += 4;

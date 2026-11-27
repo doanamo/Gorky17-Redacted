@@ -12,7 +12,7 @@
 //! The wait is fake in the sense that loading is already done; only the picture is kept. It uses
 //! `Sleep` (threads.rs), so in deterministic runs it takes virtual time, no real time.
 
-use crate::cpu::{rd8, rd32, wr8};
+use bridge::raw::{rd8, rd32, wr8};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The animation's frame counter (the thread adds one every 20 ms).

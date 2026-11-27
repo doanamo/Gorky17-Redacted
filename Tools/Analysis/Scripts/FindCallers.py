@@ -4,7 +4,7 @@
 Usage: python3 -I FindCallers.py ADDRESS... [--dir GENERATED_DIR]
 For each ADDRESS (hex): the function whose generated C holds the instruction at it, and every
 direct `call` of that function (caller function and call address), with names from
-Tools/Analysis/FunctionNames.txt. Ends with "RESULT addresses=N".
+the bridge's game_functions! entries (FunctionNames.py). Ends with "RESULT addresses=N".
 """
 import glob
 import os
@@ -12,17 +12,16 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import FunctionNames  # noqa: E402
+
 args = sys.argv[1:]
 gen = os.path.join(ROOT, "Build", "Generated")
 if "--dir" in args:
     i = args.index("--dir")
     gen = args[i + 1]
     del args[i:i + 2]
-names = {}
-for line in open(os.path.join(ROOT, "Tools", "Analysis", "FunctionNames.txt")):
-    p = line.split()
-    if len(p) >= 2 and p[0].startswith("0x"):
-        names[int(p[0], 16)] = p[1]
+names = FunctionNames.names()
 FUNC = re.compile(r"^(?:static )?void f_([0-9a-f]{8})\(Cpu \*c\)")
 INSN = re.compile(r"/\* ([0-9a-f]{8}): (.*?) \*/")
 holder, calls = {}, []

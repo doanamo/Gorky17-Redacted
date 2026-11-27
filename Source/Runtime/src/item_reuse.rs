@@ -29,8 +29,9 @@
 //! four bandages in one turn, so battles keep the original.
 //! `--original-item-use` turns it off.
 
-use crate::cpu::{Cpu, rd32, read_cstr, wr32};
-use crate::{call_guest, state};
+use bridge::raw::{Cpu, rd32, read_cstr, wr32};
+use crate::state;
+use bridge::raw::call_guest;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Set while our code calls the original update (rt_replaced then lets it run).

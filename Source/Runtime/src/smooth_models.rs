@@ -49,7 +49,7 @@
 #[path = "loop_subdivision.rs"]
 mod loop_subdivision;
 
-use crate::cpu::rd32;
+use bridge::raw::rd32;
 use crate::direct3d::Vertex;
 use std::cell::RefCell;
 
@@ -173,7 +173,7 @@ const BODY_DRAW: u32 = 0x0042_a125;
 /// At `object_draw` (f_0044d310; the original runs after): the model whose parts follow (ecx; it
 /// begins with its name), and whether it is a character's own body (`BODY_DRAW`), and whose:
 /// `character_draw_model`'s this, kept in edi from its start (0x42a084) across this call.
-pub fn note_model(c: &crate::cpu::Cpu) {
+pub fn note_model(c: &bridge::raw::Cpu) {
     if on() {
         MODEL.set(c.ecx);
         BODY.set(rd32(c.esp) == BODY_DRAW);
@@ -205,7 +205,7 @@ fn log_model(model: u32, from: u32) {
 }
 
 fn model_name(model: u32) -> String {
-    if (0x1_0000..0x7ff0_0000).contains(&model) { String::from_utf8_lossy(&crate::cpu::read_cstr(model)).chars().take(40).collect() } else { "?".into() }
+    if (0x1_0000..0x7ff0_0000).contains(&model) { String::from_utf8_lossy(&bridge::raw::read_cstr(model)).chars().take(40).collect() } else { "?".into() }
 }
 
 /// `mesh_part_draw` (f_004c65c0, 0x4c65c0 up to its `ret` at 0x4c66d9): the object's parts, called
@@ -215,7 +215,7 @@ fn model_name(model: u32) -> String {
 const MESH_PART_DRAW: std::ops::Range<u32> = 0x004c_65c0..0x004c_66da;
 
 /// At a mesh part's drawing (the hooks on `mesh_faces_a`, `mesh_faces_b`; the original runs after).
-pub fn note_part(c: &mut crate::cpu::Cpu) {
+pub fn note_part(c: &mut bridge::raw::Cpu) {
     if !on() {
         return;
     }
@@ -245,19 +245,19 @@ fn drawn_object() -> u32 {
 
 /// An object's name, from its class's name method (vtable +0x18, f_00431b20 for the characters'
 /// classes: a lookup of [[object + 8] + 0x98]).
-pub fn object_name(c: &mut crate::cpu::Cpu, object: u32) -> String {
+pub fn object_name(c: &mut bridge::raw::Cpu, object: u32) -> String {
     let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
     let saved = (c.ecx, c.eax, c.edx);
     c.ecx = object;
-    let name = crate::call_guest(c, rd32(rd32(object) + 0x18), &[]);
+    let name = bridge::raw::call_guest(c, rd32(rd32(object) + 0x18), &[]);
     (c.ecx, c.eax, c.edx) = saved;
-    if ok(name) { String::from_utf8_lossy(&crate::cpu::read_cstr(name)).into_owned() } else { "?".into() }
+    if ok(name) { String::from_utf8_lossy(&bridge::raw::read_cstr(name)).into_owned() } else { "?".into() }
 }
 
 /// Whether the object drawing is smoothed: a hero or fighter (`CHARACTER_VTABLES`), or animated
 /// scenery (`.act`, `ACTOR_VTABLE`) whose name starts with one of `SMOOTH_ACTORS`. An actor's
 /// answer is kept per object (and its +8, which names it), so its name is looked up once.
-fn smoothed_object(c: &mut crate::cpu::Cpu, object: u32) -> bool {
+fn smoothed_object(c: &mut bridge::raw::Cpu, object: u32) -> bool {
     thread_local! {
         static ACTORS: RefCell<QuickMap<(u32, u32), bool>> = RefCell::new(QuickMap::default());
     }
@@ -288,7 +288,7 @@ fn smoothed_object(c: &mut crate::cpu::Cpu, object: u32) -> bool {
 /// `--log-smooth`: each object drawing meshes, once: its vtable, kind (+0x58), name (the vtable's
 /// name method, +0x18), whether it draws as a character, and its part's face count (to tell
 /// which objects are crates).
-fn log_object(c: &mut crate::cpu::Cpu) {
+fn log_object(c: &mut bridge::raw::Cpu) {
     thread_local! {
         static SEEN: RefCell<QuickMap<(u32, u32), ()>> = RefCell::new(QuickMap::default());
     }
@@ -370,7 +370,7 @@ pub fn is_character(vtable: u32) -> bool {
     CHARACTER_VTABLES.contains(&vtable)
 }
 
-fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
+fn read_part(c: &bridge::raw::Cpu) -> Option<Part> {
     let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
     let f = |a: u32| f32::from_bits(rd32(a));
     let (list, count) = (rd32(c.esp + 4), rd32(c.esp + 8));
@@ -382,7 +382,7 @@ fn read_part(c: &crate::cpu::Cpu) -> Option<Part> {
     // and the named actors: crates, barrels and other scenery are made of
     // flat panels the rounding bends; a list of what to smooth, not of what to leave). What a
     // character carries is drawn as part of it.
-    let perspective = crate::cpu::rd8(0x64_2674) != 0;
+    let perspective = bridge::raw::rd8(0x64_2674) != 0;
     let eye = [f(eye_at), f(eye_at + 4), f(eye_at + 8)];
     let mut faces = Vec::with_capacity(count as usize);
     for i in 0..count {

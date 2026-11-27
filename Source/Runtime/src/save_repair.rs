@@ -22,8 +22,8 @@
 //!
 //! Prints `gorky17: repair: ...` lines.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd32, wr8, wr32};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd32, wr8, wr32};
 use std::sync::Mutex;
 
 /// `script_weapon_new` (f_004c2050): cdecl, (the script command's arguments: 8-byte entries
@@ -147,7 +147,7 @@ fn equip(c: &mut Cpu, name: &str, owner: &str) {
     while o != 0 {
         c.ecx = o;
         let n = call_guest(c, rd32(rd32(o) + 0x18), &[]);
-        if n > 0x1_0000 && crate::cpu::read_cstr(n).eq_ignore_ascii_case(name.as_bytes()) {
+        if n > 0x1_0000 && bridge::raw::read_cstr(n).eq_ignore_ascii_case(name.as_bytes()) {
             // The weapon held before goes back to the bag (place 1), as the game's own swap
             // does (item_list.rs), so it does not stay in the hand's place with nothing there.
             let held = rd32(hero + HAND);

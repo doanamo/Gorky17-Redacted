@@ -19,7 +19,7 @@
 //! exact one instead, from the camera's scale. The zoom also moves between ticks (camera.rs).
 //! `--software-zoom` keeps the CPU's way (no stretch-blits reported).
 
-use crate::cpu::rd32;
+use bridge::raw::rd32;
 
 /// The camera's scale (camera object 0x54c100, +0x54, a float): the zoom the frame is drawn at.
 const CAMERA_SCALE: u32 = 0x0054_c154;

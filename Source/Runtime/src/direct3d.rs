@@ -50,8 +50,7 @@ fn cols() -> usize {
     crate::widescreen::width() as usize
 }
 
-/// sprite_shadow_draw (`f_0041bdb0`): the carried item's soft shadow (`shadow_alpha`).
-pub const SPRITE_SHADOW_DRAW: u32 = 0x0041_bdb0;
+// sprite_shadow_draw (`f_0041bdb0`): the carried item's soft shadow (`shadow_alpha`).
 
 /// The rectangles (x0, y0, x1, y1) `sprite_shadow_draw` may darken since the interface Lock.
 static SHADOWS: std::sync::Mutex<Vec<[usize; 4]>> = std::sync::Mutex::new(Vec::new());
@@ -61,8 +60,8 @@ static SHADOWS: std::sync::Mutex<Vec<[usize; 4]>> = std::sync::Mutex::new(Vec::n
 /// taken as shadow. Elsewhere a drawn colour that happens to equal such a darkening of the
 /// background in memory showed the GPU's picture through the interface (the level-up screen
 /// over fire). The original then runs.
-pub fn shadow_drawn(c: &crate::cpu::Cpu) -> bool {
-    use crate::cpu::rd32;
+pub fn shadow_drawn(c: &bridge::raw::Cpu) -> bool {
+    use bridge::raw::rd32;
     let (x, y, frame) = (rd32(c.esp + 4) as i32 as i64, rd32(c.esp + 8) as i32 as i64 + 3, rd32(c.esp + 12));
     let size = rd32(rd32(c.ecx + 0xc) + 8 * frame + 4);
     let (w, h) = ((size & 0x7fff) as i64, (size >> 16) as i64);
@@ -1556,7 +1555,7 @@ impl Renderer {
         if self.filter != Filter::MetalFx {
             return self.filter;
         }
-        match crate::cpu::rd32(SCREEN) {
+        match bridge::raw::rd32(SCREEN) {
             MENU_SCREEN => Filter::MetalFx,
             LOCATION_SCREEN if !self.targets[index].interface => Filter::MetalFx,
             _ => Filter::Sharp,
@@ -2953,7 +2952,7 @@ fn study(frame: u64, surface: u32, fill: &[u16], after: &[u16]) {
             rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x + 1), rect[3].max(y + 1)];
         }
     }
-    eprintln!("gorky17: study: frame {frame} screen {} surface {surface:#x} written {n} rect {},{},{},{} hash {hash:016x}", crate::cpu::rd32(SCREEN), rect[0], rect[1], rect[2], rect[3]);
+    eprintln!("gorky17: study: frame {frame} screen {} surface {surface:#x} written {n} rect {},{},{},{} hash {hash:016x}", bridge::raw::rd32(SCREEN), rect[0], rect[1], rect[2], rect[3]);
     if let Some(dir) = crate::state().study_lock_dump.as_ref().filter(|_| frame % 100 == 0) {
         let bytes: Vec<u8> = after.iter().flat_map(|p| p.to_le_bytes()).collect();
         let path = dir.join(format!("frame-{frame:05}-lock-{lock:05}-surface-{surface:x}-{cols}.raw"));
@@ -3078,7 +3077,7 @@ fn guest_texels(t: &TextureSource) -> Vec<u16> {
     let mut texels = vec![0u16; w * h];
     for (y, row) in texels.chunks_exact_mut(w).enumerate() {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
-        let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((t.pixels + y as u32 * t.pitch) as usize) as *const u8, w * 2) };
+        let src = unsafe { std::slice::from_raw_parts(bridge::raw::base().add((t.pixels + y as u32 * t.pitch) as usize) as *const u8, w * 2) };
         for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
             *p = u16::from_le_bytes([b[0], b[1]]);
         }
@@ -3208,7 +3207,7 @@ fn read_surface(pixels: u32, pitch: u32) -> Vec<u16> {
 fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
     for (y, row) in picture.chunks_exact(cols()).enumerate() {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
-        let dst = unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
+        let dst = unsafe { std::slice::from_raw_parts_mut(bridge::raw::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
         for (x, p) in row.iter().enumerate() {
             dst[2 * x..2 * x + 2].copy_from_slice(&p.to_le_bytes());
         }
@@ -3219,7 +3218,7 @@ fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
 fn xor_picture(pixels: u32, pitch: u32, mask: u16) {
     for y in 0..H {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
-        let row = unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
+        let row = unsafe { std::slice::from_raw_parts_mut(bridge::raw::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
         for p in row.chunks_exact_mut(2) {
             let v = u16::from_le_bytes([p[0], p[1]]) ^ mask;
             p.copy_from_slice(&v.to_le_bytes());

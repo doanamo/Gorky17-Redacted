@@ -16,7 +16,7 @@
 //! section 15 applies (nothing that needs cleanup alive while it runs). The dialog's state lives
 //! in the runtime's state, not on the stack.
 
-use crate::cpu::{Cpu, arg, read_cstr, stdcall_return};
+use bridge::raw::{Cpu, arg, read_cstr, stdcall_return};
 
 /// The game's own rasterizer's list item: selected with --software; otherwise the first other
 /// item, the Direct3D device (drawn on Metal, Phase 4b).

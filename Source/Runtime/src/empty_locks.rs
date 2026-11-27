@@ -27,7 +27,7 @@
 //! but the border's. `--original-locks` keeps them all, the border's excepted (that one is
 //! `--original-border`).
 
-use crate::cpu::{rd32, rd8, Cpu};
+use bridge::raw::{rd32, rd8, Cpu};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `--original-locks`: every lock as the game makes it.
@@ -36,8 +36,8 @@ pub static ORIGINAL_LOCKS: AtomicBool = AtomicBool::new(false);
 /// `--original-border`: the main menu's 1-pixel black frame, drawn as the game does.
 pub static ORIGINAL_BORDER: AtomicBool = AtomicBool::new(false);
 
-/// `lock_render_target` (`f_00407f50`, cdecl: pointer out, pitch out, two flags).
-pub const LOCK_RENDER_TARGET: u32 = 0x0040_7f50;
+// `lock_render_target` (`f_00407f50`, cdecl: pointer out, pitch out, two flags).
+
 /// Return addresses of the calls: `draw_main_menu`'s for `menu_draw_software` and for the border,
 /// `draw_screen`'s for `console_lines_draw`, and `location_frame`'s for the interface pass after
 /// the 3D (`FROM_LOCATION_INTERFACE`: not skipped, but written over the picture without a

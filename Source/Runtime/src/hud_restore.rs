@@ -14,7 +14,7 @@
 //! battles and loaded saves included) does the same. Space still hides the panel as before
 //! between those moments. `--original-hud` turns this off.
 
-use crate::cpu::{rd32, wr8};
+use bridge::raw::{rd32, wr8};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The "panel shown" byte flipped by Space (1 shown, 0 hidden).
@@ -42,7 +42,7 @@ pub fn frame() {
 
 /// Shows the panel if Space had hidden it (unless `--original-hud`).
 pub fn restore(why: &str) {
-    if crate::state().original_hud || crate::cpu::rd8(PANEL_SHOWN) != 0 {
+    if crate::state().original_hud || bridge::raw::rd8(PANEL_SHOWN) != 0 {
         return;
     }
     wr8(PANEL_SHOWN, 1);

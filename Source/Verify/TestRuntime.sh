@@ -3,8 +3,9 @@
 # differs.
 #
 # Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
-#   no group: smoke   the quick check after any change (~15 s): builds, unit tests, start to WinMain,
-#                     the main menu, a save loaded into the first location; Game/ unchanged
+#   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime and bridge), the bridge's
+#                     boundary (CheckBoundary.sh), start to WinMain, the main menu, a save loaded
+#                     into the first location; Game/ unchanged
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
 #   start    the start up to WinMain in detail, the deterministic clock, the real-time start (window)
 #   golden   the golden run: start (intro videos hidden), main menu with scripted input, sound, twice
@@ -125,6 +126,19 @@ group_smoke() {
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
     expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "150 passed"
+    # The bridge's own tests (its calling conventions, on a stand-in for guest memory and dispatch).
+    set +e
+    cargo test --offline --quiet --manifest-path Source/Bridge/Cargo.toml > "$d/bridge_tests.txt" 2>&1
+    set -e
+    expect "bridge tests passed"               "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/bridge_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "1 passed"
+    # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
+    set +e
+    Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1
+    set -e
+    local boundary
+    boundary=$(grep -E '^  DIFF ' "$d/boundary.txt" | sed -E 's/^  DIFF +//; s/ +got / got /' | paste -sd';' - || true)
+    grep -qE '^CheckBoundary: all [0-9]+ checks ok' "$d/boundary.txt" || boundary="${boundary:-did not finish (log: $d/boundary.txt)}"
+    expect "bridge boundary kept (CheckBoundary.sh)"  "$boundary" ""
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).

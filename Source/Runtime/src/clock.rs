@@ -15,7 +15,7 @@
 //! it on by n ms without waiting. A game loop that waits for time to pass still gets there,
 //! and how far time moves depends only on what the game did, never on how fast the Mac is.
 
-use crate::cpu::{Cpu, arg, stdcall_return, wr16, wr32};
+use bridge::raw::{Cpu, arg, stdcall_return, wr16, wr32};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How far each reading moves the virtual clock on.

@@ -25,7 +25,7 @@
 //! against the game's own drawing: before each cursor draw it works out what the game will
 //! draw, and at the flip compares that with the picture.
 
-use crate::cpu::{Cpu, rd16, rd32};
+use bridge::raw::{Cpu, rd16, rd32};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};

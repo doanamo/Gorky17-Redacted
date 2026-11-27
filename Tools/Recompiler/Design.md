@@ -192,5 +192,6 @@ Applies to the Phase 3 runtime **and to every part re-implemented in Rust in Pha
 3. **Use the `extern "C-unwind"` ABI** for Rust functions called from generated C, and for C functions Rust calls that may jump, so the compiler doesn't assume nothing can leave them early.
 4. **A Rust function rewritten in Phase 5 that the game catches across** (it sits between a `throw` and its `catch`) either follows rule 2, or is rewritten together with its catching function, so the error becomes a normal Rust `Result` and no `longjmp` crosses it. The Step 14 list (`Tools/Analysis/Scripts/ExceptionUsage.py`) names the throwing and catching functions to watch.
 5. **Never `panic!` across generated code.** A Rust panic must not unwind through C frames: abort with a clear message, or catch it with `catch_unwind` at the boundary.
-6. **Test it:** M5's `test_exceptions` jumps over a C frame of the test (the "load method" standing in for runtime code that calls back into the game); add a test like it for each Rust function that may be jumped over.
+6. **In the port**, the bridge (`Source/Bridge`) is where Rust meets the generated C: its own frames hold nothing, and the hooks it calls follow rule 2 (`RUNTIME.md`, "The bridge and the hooks").
+7. **Test it:** M5's `test_exceptions` jumps over a C frame of the test (the "load method" standing in for runtime code that calls back into the game); add a test like it for each Rust function that may be jumped over.
 

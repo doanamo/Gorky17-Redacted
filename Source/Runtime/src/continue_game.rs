@@ -15,8 +15,8 @@
 //! numbered slot (`SaveGame\1.sav`-`30.sav` by last-write time, as the game's own search for the
 //! newest, `f_00412f70`; `battle.sav` is not a slot) and does what a click on that slot does.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd32, wr8, wr32, write_bytes};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd32, wr8, wr32, write_bytes};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 

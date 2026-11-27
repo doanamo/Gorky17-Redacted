@@ -15,12 +15,12 @@
 //! z buffer, texture, light table and texture size bits, in that order) and returns as the cdecl
 //! original. Every other call is the original's. `--original-span-patch` turns the hook off.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd32};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd32};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `patch_span_lit_ztest_stipple`, the patcher the slip calls.
-pub const PATCH_LIT_ZTEST_STIPPLE: u32 = 0x0043_d880;
+// `patch_span_lit_ztest_stipple`, the patcher the slip calls.
+
 /// `patch_span_lit_stipple`, the one it means.
 const PATCH_LIT_STIPPLE: u32 = 0x0043_d8d0;
 /// The return address of the call at 0x43d506.

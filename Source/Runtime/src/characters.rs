@@ -22,7 +22,7 @@
 //! `--tick-characters` turns this off (the original). With `--log-camera` (a study) a line per
 //! character and drawing: the tick's values and the ones shown.
 
-use crate::cpu::{rd32, wr32};
+use bridge::raw::{rd32, wr32};
 use std::cell::RefCell;
 use std::collections::HashMap;
 

@@ -22,7 +22,7 @@
 //! 0x100 becomes the side chosen (`--shadow-texture 256|512|1024`, default 512);
 //! `--original-shadows` keeps 0x100.
 
-use crate::cpu::{Cpu, rd32, wr32};
+use bridge::raw::{Cpu, rd32, wr32};
 
 /// The game's texture side.
 const ORIGINAL: u32 = 0x100;

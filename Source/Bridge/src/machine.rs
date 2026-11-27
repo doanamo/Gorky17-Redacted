@@ -1,8 +1,11 @@
-//! The guest CPU and guest memory, as the recompiled C sees them (Source/Native/include/guest.h).
+//! The guest CPU and guest memory, as the recompiled C sees them (Source/Native/include/guest.h),
+//! and calls into game code. The rest of the bridge builds its named items on these; the runtime
+//! reaches them only through `raw`, which goes away once every module is ported.
 //!
 //! `Cpu` is a copy of guest.h's struct. `check_layout` compares it with the C compiler's layout
 //! (native.o's rt_cpu_layout) at startup, so the two can't drift apart silently.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 
 /// The six arithmetic flags (guest.h `Flags`).
@@ -49,6 +52,8 @@ pub struct Cpu {
 
 unsafe extern "C-unwind" {
     fn rt_cpu_layout(out: *mut u32);
+    /// Generated (dispatch.c): call whatever lives at a guest address.
+    pub fn dispatch(c: *mut Cpu, addr: u32);
 }
 
 /// Stops the program if this copy of the struct doesn't match the C compiler's.
@@ -67,14 +72,14 @@ pub fn check_layout() {
     ];
     let rust: Vec<u32> = rust.iter().map(|&v| v as u32).collect();
     if rust != c {
-        eprintln!("Cpu struct differs between guest.h and cpu.rs: C {c:?}, Rust {rust:?}");
+        eprintln!("Cpu struct differs between guest.h and machine.rs: C {c:?}, Rust {rust:?}");
         std::process::exit(3);
     }
 }
 
 /// Start of the 4 GB guest memory; the recompiled code reads it as `mem` (guest.h).
 #[unsafe(no_mangle)]
-#[allow(non_upper_case_globals)]
+#[allow(non_upper_case_globals)] // the C name the recompiled code links against
 pub static mut mem: *mut u8 = std::ptr::null_mut();
 
 /// Guest memory access. The whole 4 GB is reserved; only 0x0-0xffff stops the program, like a
@@ -139,4 +144,72 @@ pub fn arg(c: &Cpu, n: u32) -> u32 {
 pub fn stdcall_return(c: &mut Cpu, args: u32, value: u32) {
     c.eax = value;
     c.esp += 4 + 4 * args;
+}
+
+/// Return address pushed when the runtime calls game code (a window procedure, a callback):
+/// the game's `ret` only pops it.
+pub const CALLBACK_RETURN: u32 = 0xfffe_0010;
+
+/// Calls game code from inside a Windows function or a raw hook: the arguments pushed right to
+/// left, then CALLBACK_RETURN; returns eax. The stack pointer is put back afterwards, whether the
+/// callee removed its arguments (stdcall) or not.
+/// Recompiler Design section 15: the caller holds nothing that needs cleanup meanwhile.
+pub fn call_guest(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
+    let saved_esp = c.esp;
+    for &a in args.iter().rev() {
+        push32(c, a);
+    }
+    push32(c, CALLBACK_RETURN);
+    unsafe { dispatch(c, addr) };
+    c.esp = saved_esp;
+    c.eax
+}
+
+thread_local! {
+    /// The registers of the game thread running on this thread: the bridge's own calls into
+    /// game code use them. Every entry from the C (hooks, Windows functions) sets it. Each game
+    /// thread keeps one `Cpu` for its whole life, so it never needs putting back, even when a
+    /// game exception jumps over the entry.
+    static CURRENT: Cell<*mut Cpu> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// Notes the registers of the game thread that has just called into Rust.
+pub fn enter(c: *mut Cpu) {
+    CURRENT.with(|current| current.set(c));
+}
+
+/// The current game thread's registers. The bridge only touches them through this raw pointer
+/// and never holds a reference across a call into game code: the callee may enter Rust again
+/// and use the same registers (hooks, Windows functions).
+pub(crate) fn current() -> *mut Cpu {
+    let c = CURRENT.with(|current| current.get());
+    if c.is_null() {
+        eprintln!("gorky17: fatal: the bridge was used outside a game thread");
+        std::process::exit(2);
+    }
+    c
+}
+
+/// Calls game code at `addr` on the current game thread: `ecx`/`edx` set for the register
+/// conventions, the stack arguments pushed as `call_guest` does. Returns eax.
+pub(crate) fn call(addr: u32, ecx: Option<u32>, edx: Option<u32>, stack: &[u32]) -> u32 {
+    let c = current();
+    unsafe {
+        if let Some(v) = ecx {
+            (*c).ecx = v;
+        }
+        if let Some(v) = edx {
+            (*c).edx = v;
+        }
+        let saved_esp = (*c).esp;
+        for &a in stack.iter().rev() {
+            (*c).esp = (*c).esp.wrapping_sub(4);
+            wr32((*c).esp, a);
+        }
+        (*c).esp = (*c).esp.wrapping_sub(4);
+        wr32((*c).esp, CALLBACK_RETURN);
+        dispatch(c, addr);
+        (*c).esp = saved_esp;
+        (*c).eax
+    }
 }

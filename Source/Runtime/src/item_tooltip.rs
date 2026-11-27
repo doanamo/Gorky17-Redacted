@@ -18,8 +18,8 @@
 //! `[[item+0x1a84]]`, `[[item+0x1a88]]` and `[[item+0x1a8c]]`. What the rows say is kept with the
 //! text written in the buffer; the draw shows it only while the buffer still holds that text.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd8, rd32, wr8};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd8, rd32, wr8};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 

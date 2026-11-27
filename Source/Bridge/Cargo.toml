@@ -1,0 +1,8 @@
+[package]
+name = "bridge"
+version = "0.1.0"
+edition = "2024"
+description = "Gorky 17 for macOS: the game's code and data as named Rust items, between the recompiled C and the runtime"
+
+# No dependencies: the bridge only wraps the guest CPU, guest memory and the calling conventions.
+[dependencies]

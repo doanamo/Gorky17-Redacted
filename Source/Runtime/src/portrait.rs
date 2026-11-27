@@ -13,8 +13,8 @@
 //! 0x52b3e8 + 16 * i): when the state is 2 and the same test holds for hero i, the state on the
 //! stack is changed to 3 and the original runs, so the game's own code draws the mark.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd32, wr32};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd32, wr32};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The panel's portrait rectangles (x, y, ... 16 bytes each), one per hero.

@@ -5,7 +5,7 @@
 //!
 //! All are stdcall: arguments on the guest stack, the function removes them (`stdcall_return`).
 
-use crate::cpu::{Cpu, arg, fill, rd16, read_cstr, stdcall_return, wr16, wr32, write_bytes};
+use bridge::raw::{Cpu, arg, fill, rd16, read_cstr, stdcall_return, wr16, wr32, write_bytes};
 use crate::heap::Heap;
 use crate::loader;
 use crate::virtual_memory::Regions;
@@ -94,7 +94,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let path = format!("{}gorky17.exe", crate::files::INSTALL_FOLDER).into_bytes();
             let n = (path.len() as u32).min(size.saturating_sub(1));
             write_bytes(buf, &path[..n as usize]);
-            crate::cpu::wr8(buf + n, 0);
+            bridge::raw::wr8(buf + n, 0);
             stdcall_return(c, 3, n)
         }
         "GetProcAddress" => {
@@ -195,7 +195,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let (src, len, out) = (arg(c, 2), arg(c, 3) as i32, arg(c, 4));
             let n = if len < 0 { read_cstr(src).len() as u32 + 1 } else { len as u32 };
             for i in 0..n {
-                wr16(out + 2 * i, ctype1(crate::cpu::rd8(src + i)));
+                wr16(out + 2 * i, ctype1(bridge::raw::rd8(src + i)));
             }
             stdcall_return(c, 5, 1)
         }
@@ -209,13 +209,13 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 0
             } else {
                 for i in 0..n {
-                    let b = crate::cpu::rd8(src + i);
+                    let b = bridge::raw::rd8(src + i);
                     let mapped = match flags & 0x300 {
                         LCMAP_LOWERCASE => to_lower(b),
                         LCMAP_UPPERCASE => to_upper(b),
                         _ => b,
                     };
-                    crate::cpu::wr8(dst + i, mapped);
+                    bridge::raw::wr8(dst + i, mapped);
                 }
                 n
             };
@@ -241,7 +241,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 0
             } else {
                 for i in 0..n {
-                    wr16(dst + 2 * i, crate::cpu::rd8(src + i) as u16);
+                    wr16(dst + 2 * i, bridge::raw::rd8(src + i) as u16);
                 }
                 n
             };
@@ -266,7 +266,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             } else {
                 for i in 0..n {
                     let ch = rd16(src + 2 * i);
-                    crate::cpu::wr8(dst + i, if ch < 0x100 { ch as u8 } else { b'?' });
+                    bridge::raw::wr8(dst + i, if ch < 0x100 { ch as u8 } else { b'?' });
                 }
                 n
             };
@@ -290,7 +290,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         }
         // The game's own debug messages: printed, so we see what it reports.
         "OutputDebugStringA" => {
-            let text = String::from_utf8_lossy(&crate::cpu::read_cstr(arg(c, 0))).trim_end().to_string();
+            let text = String::from_utf8_lossy(&bridge::raw::read_cstr(arg(c, 0))).trim_end().to_string();
             eprintln!("gorky17: game says: {text}");
             stdcall_return(c, 1, 0)
         }

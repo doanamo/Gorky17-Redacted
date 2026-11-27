@@ -74,6 +74,8 @@ The opening (`introkon`, 640×180, 15 pictures a second) with the defaults (`Pro
 
 At a 4.5× twin (4K-high, 2880×2160) the GPU is busy about 8.5 ms. There, the shadow pass is about 6 ms of it (`--no-shadow-maps`: 2.4–2.7 ms busy) and 4× MSAA about 2 ms (`--msaa 1` or `2`: 6.5 ms). At 3× MSAA costs little. Smooth models make no measurable difference to the Trabant frame.
 
+Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and two thread-locals per hooked call; `draw_sprite_frame`, `draw_menu_char` and the mesh hooks run thousands of times a frame) stays under the 0.5% self-time cut of the Trabant sample (`ProfileTrabant.sh sample`).
+
 ## Render scale
 
 The GPU's busy time follows the twin's size; the frame doesn't (4.6–5.4 ms at every size, CPU wait 0). `TRAB_SCALE=… ProfileTrabant.sh bridge`, two rounds each, ms a frame:

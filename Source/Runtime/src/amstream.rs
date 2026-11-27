@@ -23,7 +23,7 @@
 //! addresses are placeholders named "AMSTREAM.DLL!Interface::Method", so `--trace` logs every
 //! call and a method without a stand-in stops the run with its name.
 
-use crate::cpu::{Cpu, arg, rd16, rd32, stdcall_return, wr32};
+use bridge::raw::{Cpu, arg, rd16, rd32, stdcall_return, wr32};
 use crate::ddraw::{Guid, guid, guid_text, read_guid};
 use crate::heap::Heap;
 
@@ -441,7 +441,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             if let (Some(video), Some((pixels, pitch))) = (st.video.as_mut(), target) {
                 // SAFETY: the surface's pixels are `pitch * height` bytes of guest memory, made
                 // for this video's size (CreateSample).
-                let shown = unsafe { video.show(time, crate::cpu::base().add(pixels as usize), pitch as usize) };
+                let shown = unsafe { video.show(time, bridge::raw::base().add(pixels as usize), pitch as usize) };
                 if shown && trace {
                     eprintln!("  video picture at {time:.2} s");
                 }

@@ -175,7 +175,7 @@ pub fn note_feet(object: u32, x: f32, y: f32, depth: f32) {
 /// A Direct3D draw (ddraw.rs) into a target whose Z-buffer is `zbuffer`: if the object drawn is
 /// a caster whose feet wait, the scenery's depth under them becomes a sample.
 pub fn before_draw(zbuffer: &crate::direct3d::Mem) {
-    let object = crate::cpu::rd32(0x59_2868);
+    let object = bridge::raw::rd32(0x59_2868);
     with(|s| {
         let Some(i) = s.pending.iter().position(|p| p.0 == object) else {
             return;
@@ -186,7 +186,7 @@ pub fn before_draw(zbuffer: &crate::direct3d::Mem) {
             return;
         }
         let (px, py) = (x.round().min(w - 1.0) as u32, y.round().min(h - 1.0) as u32);
-        let z = crate::cpu::rd16(zbuffer.pixels + py * zbuffer.pitch + 2 * px) as f32 / 65535.0;
+        let z = bridge::raw::rd16(zbuffer.pixels + py * zbuffer.pitch + 2 * px) as f32 / 65535.0;
         s.calibration.add(x, y, depth, z);
         if crate::state().log_shadow {
             s.logged += 1;
@@ -386,10 +386,10 @@ impl Drop for Timer {
 /// the casters as the map was fitted around them anew each frame.
 fn soft_edge_spare(points: &[[f32; 3]]) -> f32 {
     let across = 2.0 * crate::shadow_penumbra::MAX_RADIUS / 640.0;
-    if crate::cpu::rd8(0x5a_5b80) == 0 {
+    if bridge::raw::rd8(0x5a_5b80) == 0 {
         return across;
     }
-    let k = f32::from_bits(crate::cpu::rd32(0x50_8558)).abs().max(1e-3);
+    let k = f32::from_bits(bridge::raw::rd32(0x50_8558)).abs().max(1e-3);
     let farthest = points.iter().map(|p| -p[2]).fold(0.0f32, f32::max);
     across * farthest / k
 }
@@ -451,7 +451,7 @@ thread_local! {
 
 /// A caster's light this frame (shadow_penumbra.rs, in camera space) and its feet.
 pub fn note_light(light: [f32; 3], feet: [f32; 3], object: u32) {
-    let perspective = crate::cpu::rd8(0x5a_5b80) != 0;
+    let perspective = bridge::raw::rd8(0x5a_5b80) != 0;
     FRAME.with_borrow_mut(|f| {
         f.casters.insert(object);
         if perspective {
@@ -465,7 +465,7 @@ pub fn note_light(light: [f32; 3], feet: [f32; 3], object: u32) {
 /// A Direct3D draw (ddraw.rs) of a caster's mesh: with `--log-shadow`, which way its triangles
 /// face on screen (how the culling was found). The map's triangles come from `mesh_faces`.
 pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<&[u16]>, states: &std::collections::BTreeMap<u32, u32>) {
-    use crate::cpu::rd32;
+    use bridge::raw::rd32;
     if !crate::state().log_shadow || vertices.len() <= 8 || states.get(&14) != Some(&1) {
         return;
     }
@@ -492,7 +492,7 @@ pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<
         // nearest point back from the screen.
         if crate::state().log_shadow {
             let (w, h) = (rd32(0x51_cbc0) as f32, rd32(0x51_cbc4) as f32);
-            let perspective = (crate::cpu::rd8(0x5a_5b80) != 0).then(|| f32::from_bits(rd32(0x50_8558)));
+            let perspective = (bridge::raw::rd8(0x5a_5b80) != 0).then(|| f32::from_bits(rd32(0x50_8558)));
             let e = f.nearest.entry(object).or_insert(([0.0, 0.0, -1e9], [0.0, 0.0, -1e9]));
             for v in vertices {
                 let p = screen_to_camera(v.x, v.y, v.z, w, h, perspective);
@@ -528,12 +528,12 @@ pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<
 /// map's triangles, through the same transform to camera space as the shadow code's (camera = A · (B · p + b) + a: A, a at
 /// 0x648b50, 0x648b40; B, b at 0x648c30, 0x648c20). The game's drawing is unchanged (both
 /// renderers).
-pub fn mesh_faces(c: &crate::cpu::Cpu) -> bool {
+pub fn mesh_faces(c: &bridge::raw::Cpu) -> bool {
     timed("mesh faces (CPU)", || mesh_faces_timed(c))
 }
 
-fn mesh_faces_timed(c: &crate::cpu::Cpu) -> bool {
-    use crate::cpu::{rd8, rd32};
+fn mesh_faces_timed(c: &bridge::raw::Cpu) -> bool {
+    use bridge::raw::{rd8, rd32};
     let f = |a: u32| f32::from_bits(rd32(a));
     let object = rd32(0x59_2868);
     // The Software Renderer has no use for a shadow map: its drawing stays exactly the game's.
@@ -734,14 +734,14 @@ struct ShadowParams {
 /// location. Its two settings are still made as the original makes them,
 /// `view_setup_c` (`f_0040d610`) first and `f_00438d50(1.0)` last. `--game-shadow-fill` keeps
 /// the fill.
-pub fn skip_game_fill(c: &mut crate::cpu::Cpu) -> bool {
+pub fn skip_game_fill(c: &mut bridge::raw::Cpu) -> bool {
     let s = crate::state();
     if !(s.shadow_maps && s.direct3d) || s.game_shadow_fill {
         return false;
     }
     let saved = (c.ecx, c.edx);
-    crate::call_guest(c, 0x0040_d610, &[]);
-    crate::call_guest(c, 0x0043_8d50, &[1.0f32.to_bits()]);
+    bridge::raw::call_guest(c, 0x0040_d610, &[]);
+    bridge::raw::call_guest(c, 0x0043_8d50, &[1.0f32.to_bits()]);
     (c.ecx, c.edx) = saved;
     c.esp += 12; // the return address and two arguments
     true
@@ -751,8 +751,8 @@ pub fn skip_game_fill(c: &mut crate::cpu::Cpu) -> bool {
 /// the 3D scene, where the game draws its shadow squares; cdecl): the casters drawn into the map,
 /// then the shadow pass over the frame instead of the game's squares (direct3d.rs,
 /// `shadow_pass`). Returns true: the game's own shadows are not drawn.
-pub fn shadow_pass_instead(c: &mut crate::cpu::Cpu) -> bool {
-    use crate::cpu::{rd8, rd16, rd32};
+pub fn shadow_pass_instead(c: &mut bridge::raw::Cpu) -> bool {
+    use bridge::raw::{rd8, rd16, rd32};
     PROFILE.with_borrow_mut(|p| p.frames += 1);
     let view = FRAME.with_borrow(|frame| {
         let light = frame_light(frame)?;

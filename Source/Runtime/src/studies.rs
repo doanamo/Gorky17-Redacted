@@ -11,7 +11,7 @@
 //!
 //! Prints `gorky17: find-pixels: …` lines and goes on.
 
-use crate::cpu::base;
+use bridge::raw::base;
 
 /// The parsed option: x, y, length, frame.
 pub fn parse(text: &str) -> Option<(u32, u32, u32, u32)> {
@@ -97,20 +97,20 @@ pub fn parse_frames(text: &str) -> Vec<u32> {
 /// `--victory FRAME`: a battle won, as the game's debug key F7 does (0x45535a: the victory mode
 /// 0x64fd68's start, `f_00454890`): the heroes' victory animation and music, then the battle
 /// summary (the mode 0x650460, `f_00451d70`), to see them in repros.
-pub fn victory(c: &mut crate::cpu::Cpu) {
+pub fn victory(c: &mut bridge::raw::Cpu) {
     let saved = (c.eax, c.ecx, c.edx);
     c.ecx = 0x0064_fd68;
-    crate::call_guest(c, 0x0045_4890, &[]);
+    bridge::raw::call_guest(c, 0x0045_4890, &[]);
     (c.eax, c.ecx, c.edx) = saved;
     eprintln!("gorky17: victory: started");
 }
 
 /// `--game-over FRAME`: the game over screen started as the game's debug key does (0x45537f:
 /// `game_over_start`, `f_00454350`, on the mode object 0x64fdc0), to see it in repros.
-pub fn game_over(c: &mut crate::cpu::Cpu) {
+pub fn game_over(c: &mut bridge::raw::Cpu) {
     let saved = (c.eax, c.ecx, c.edx);
     c.ecx = 0x0064_fdc0;
-    crate::call_guest(c, 0x0045_4350, &[]);
+    bridge::raw::call_guest(c, 0x0045_4350, &[]);
     (c.eax, c.ecx, c.edx) = saved;
     eprintln!("gorky17: game over: started");
 }
@@ -119,8 +119,8 @@ pub fn game_over(c: &mut crate::cpu::Cpu) {
 /// see its bars in repros: the flag 0x64eb14 set; the bars' height (0x64eafc, the setting
 /// gui_panorama_height, read at start by `f_0045a130`) left as it is.
 pub fn panorama() {
-    crate::cpu::wr32(0x0064_eb14, 1);
-    eprintln!("gorky17: panorama: on, bars {} rows", crate::cpu::rd32(0x0064_eafc));
+    bridge::raw::wr32(0x0064_eb14, 1);
+    eprintln!("gorky17: panorama: on, bars {} rows", bridge::raw::rd32(0x0064_eafc));
 }
 
 /// `--level-up FRAME`: the active hero (0x651cb0) gains a level the game's own way, to see the
@@ -128,8 +128,8 @@ pub fn panorama() {
 /// experience a level needs: `hero_level_experience`, `f_0048f9c0`, of the level at [+0x248cc];
 /// the experience at [+0x248c8]), then `hero_add_experience` (`f_0048fa30`), which opens the
 /// stats popup as a mode with 5 points to spend (`stats_popup_open`).
-pub fn level_up(c: &mut crate::cpu::Cpu) {
-    use crate::cpu::{rd32, wr32};
+pub fn level_up(c: &mut bridge::raw::Cpu) {
+    use bridge::raw::{rd32, wr32};
     let hero = rd32(0x0065_1cb0);
     if hero == 0 {
         eprintln!("gorky17: level-up: no active hero");
@@ -138,17 +138,17 @@ pub fn level_up(c: &mut crate::cpu::Cpu) {
     let saved = (c.eax, c.ecx, c.edx);
     let (experience, level) = (rd32(hero + 0x248c8), rd32(hero + 0x248cc));
     c.ecx = hero;
-    let needed = crate::call_guest(c, 0x0048_f9c0, &[rd32(level)]);
+    let needed = bridge::raw::call_guest(c, 0x0048_f9c0, &[rd32(level)]);
     let have = rd32(experience);
     wr32(hero + 0x245d4, needed.saturating_sub(have) + 1);
     c.ecx = hero;
-    crate::call_guest(c, 0x0048_fa30, &[]);
+    bridge::raw::call_guest(c, 0x0048_fa30, &[]);
     eprintln!("gorky17: level-up: hero {hero:#x} level {} experience {have} -> {} (needed {needed})", rd32(level), rd32(experience));
     (c.eax, c.ecx, c.edx) = saved;
 }
 
-pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
-    use crate::cpu::rd32;
+pub fn dump_items(c: &mut bridge::raw::Cpu, frame: u32) {
+    use bridge::raw::rd32;
     let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
     let number = |p: u32| if ok(p) { rd32(p) } else { 0xffff_ffff };
     let cstr = |p: u32| -> String {
@@ -170,12 +170,12 @@ pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
     while ok(it) && n < 5000 {
         let kind = number(rd32(it + 0x368));
         // Only an item (its kind readable) has a name id at +0x58.
-        let name = if kind != 0xffff_ffff { cstr(crate::call_guest(c, 0x0045_ba60, &[rd32(it + 0x58)])) } else { String::new() };
+        let name = if kind != 0xffff_ffff { cstr(bridge::raw::call_guest(c, 0x0045_ba60, &[rd32(it + 0x58)])) } else { String::new() };
         // Charges: only weapons (vtable 0x6c; other items' vtables are shorter) whose entry 0xd0
         // says they have them, as item_list.rs asks.
         let weapon = kind != 0xffff_ffff && {
             c.ecx = it;
-            crate::call_guest(c, rd32(rd32(it) + 0x6c), &[]) != 0
+            bridge::raw::call_guest(c, rd32(rd32(it) + 0x6c), &[]) != 0
         };
         let charges = if weapon && rd32(rd32(it) + 0xd0) != 0x004b_6310 { format!(" charges={}", rd32(it + 0x1ab4) as i32) } else { String::new() };
         eprintln!(
@@ -195,7 +195,7 @@ pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
             let hero = rd32(0x006b_4e78 + 4 * i);
             if !ok(hero) { return format!("<{hero:#x}>"); }
             c.ecx = hero;
-            let name = cstr(crate::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
+            let name = cstr(bridge::raw::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
             format!("{name} at {}", position(hero + 0x2_456c))
         })
         .collect();
@@ -206,7 +206,7 @@ pub fn dump_items(c: &mut crate::cpu::Cpu, frame: u32) {
         .into_iter()
         .map(|hero| {
             c.ecx = hero;
-            let name = cstr(crate::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
+            let name = cstr(bridge::raw::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
             format!("{name} flag={} deleted={}", crate::party::flag(hero), rd32(hero + 0x60))
         })
         .collect();
@@ -231,7 +231,7 @@ thread_local! {
 }
 
 pub fn log_objects(draw: u64, tick: u32) {
-    use crate::cpu::rd32;
+    use bridge::raw::rd32;
     let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
     let mut it = rd32(0x0063_bcb8);
     let mut n = 0;
@@ -279,7 +279,7 @@ pub fn log_objects(draw: u64, tick: u32) {
 /// the camera matrix) and its caster count (+0x2000), the projection scale (0x508558) and the
 /// perspective flag (0x5a5b80). Prints `gorky17: shadow:` lines and goes on.
 pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option<&[u16]>, states: &std::collections::BTreeMap<u32, u32>) {
-    use crate::cpu::rd32;
+    use bridge::raw::rd32;
     use std::sync::atomic::{AtomicU64, Ordering};
     static DRAWS: AtomicU64 = AtomicU64::new(0);
     let n = DRAWS.fetch_add(1, Ordering::Relaxed);
@@ -324,7 +324,7 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
         // the background's depths this frame (16 bits, 0..65535 = 0..1).
         let scenery = crate::state().ddraw.depth_mem().map(|z| {
             let (x, y) = (feet.screen.0.round() as u32, feet.screen.1.round() as u32);
-            crate::cpu::rd16(z.pixels + y * z.pitch + 2 * x) as f32 / 65535.0
+            bridge::raw::rd16(z.pixels + y * z.pitch + 2 * x) as f32 / 65535.0
         });
         if let Some(zs) = scenery {
             eprintln!("gorky17: shadow: scenery draw {n} obj {o:#x} feet {:.2} {:.2} camera z {:.5} scenery z {zs:.5} perspective {}", feet.screen.0, feet.screen.1, feet.camera[2], rd32(0x5a_5b80) & 0xff);
@@ -403,7 +403,7 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
 /// and every character's world position, for fitting the projection offline
 /// (Tools/Analysis/Scripts/FitProjection.py).
 pub fn log_shadow_camera(draw: u64) {
-    use crate::cpu::rd32;
+    use bridge::raw::rd32;
     let block = |name: &str, from: u32, to: u32| {
         let mut line = format!("gorky17: shadow: block {name} draw {draw}");
         for a in (from..to).step_by(4) {
@@ -440,8 +440,8 @@ pub fn log_shadow_camera(draw: u64) {
 /// address, ground height, two mesh words, the caster's bounding box min and max (pointers to
 /// 3 floats each), the object being drawn, the model). Logs the box in model units with the
 /// object's world position and the camera scroll, then lets the original run (returns false).
-pub fn log_shadow_caster(c: &crate::cpu::Cpu) -> bool {
-    use crate::cpu::rd32;
+pub fn log_shadow_caster(c: &bridge::raw::Cpu) -> bool {
+    use bridge::raw::rd32;
     if !crate::state().log_shadow {
         return false;
     }
@@ -469,11 +469,11 @@ pub fn log_shadow_caster(c: &crate::cpu::Cpu) -> bool {
 /// `--trace-sprites` (widescreen: which code draws the interface): each `draw_sprite_frame`
 /// call (thiscall: the sprite set; x, y, frame, clip) from a caller not seen before with that
 /// set is printed once, with its position and the screen (0x53d0c8).
-pub fn trace_sprite(c: &crate::cpu::Cpu) {
+pub fn trace_sprite(c: &bridge::raw::Cpu) {
     use std::collections::HashSet;
     use std::sync::Mutex;
     static SEEN: Mutex<Option<HashSet<(u32, u32)>>> = Mutex::new(None);
-    let rd = crate::cpu::rd32;
+    let rd = bridge::raw::rd32;
     let (caller, set) = (rd(c.esp), c.ecx);
     let mut seen = SEEN.lock().unwrap();
     if seen.get_or_insert_with(HashSet::new).insert((caller, set)) {
@@ -536,8 +536,8 @@ fn invert3(m: [f32; 9]) -> [f32; 9] {
 /// face's plane (normal, d) and, per corner, the position index (+8 of the vertex), the vertex
 /// index (+0xC) and the model-space position (behind the pointer at +0). Read by
 /// `Tools/Analysis/Scripts/MeshAngles.py`. Changes nothing.
-pub fn log_mesh(c: &crate::cpu::Cpu, function: u32) {
-    use crate::cpu::rd32;
+pub fn log_mesh(c: &bridge::raw::Cpu, function: u32) {
+    use bridge::raw::rd32;
     use std::cell::RefCell;
     use std::collections::HashMap;
     thread_local! {

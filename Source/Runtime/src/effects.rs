@@ -49,7 +49,7 @@
 //! `--tick-effects` turns all of this off (the original). With `--log-camera`, a line per drawing:
 //! the objects and places blended.
 
-use crate::cpu::{rd32, wr32, Cpu};
+use bridge::raw::{rd32, wr32, Cpu};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -422,7 +422,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
 /// Always lets the original run.
 pub fn draw_call(c: &mut Cpu, function: u32) -> bool {
     let Some((tick, fraction)) = DRAWING.with(Cell::get) else { return false };
-    let p = crate::cpu::arg(c, 0);
+    let p = bridge::raw::arg(c, 0);
     if !kept(p, c.esp) {
         return false;
     }

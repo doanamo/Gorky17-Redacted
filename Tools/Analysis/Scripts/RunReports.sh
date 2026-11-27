@@ -390,7 +390,7 @@ MN=$out/Decompiled/Menu.c
 # draw_screen (0x405e10) draws the screen 0x53d0c8 says; 3 is the main menu (draw_main_menu,
 # 0x416330), which loads the lens flare's four textures.
 expect "menu: drawn by screen 3"           "$(grep -A2 '  case 3:' "$MN" | grep -c 'FUN_00416330();' | tr -d ' ')" 1
-expect "menu: the lens flare's textures"   "$(grep -oE 's_(MenuFlare|white_circle|lens|lens2)_3df' "$MN" | sort -u | paste -sd, -)" "s_MenuFlare_3df,s_lens2_3df,s_lens_3df,s_white_circle_3df"
+expect "menu: the lens flare's textures"   "$(grep -oE 's_(MenuFlare|white_circle|lens|lens2)_3df' "$MN" | LC_ALL=C sort -u | paste -sd, -)" "s_MenuFlare_3df,s_lens2_3df,s_lens_3df,s_white_circle_3df"
 # set_texture_wrap (0x40a400) calls SetRenderState (0x58) without asking whether the Software
 # Renderer draws: TEXTUREADDRESSU/V (0x2c, 0x2d) clamp (3) or wrap (1). So the device must answer
 # it even then.
@@ -437,11 +437,11 @@ expect "sound: 3 means playing"            "$(sed -n '/FUN_004504b0 @/,/^}/p' "$
 # (load_music, 0x40eed0).
 expect "sound: effects WAV, music MP3"     "$(grep -c 's__s_wav_0051f964' "$PS" | tr -d ' '),$(sed -n '/FUN_0040eed0 @/,/^}/p' "$SN" | grep -c 's__s_mp3_0051cb28' | tr -d ' ')" "1,1"
 
-echo "== Our names for the game's functions (Tools/Analysis/FunctionNames.txt)"
-$P/CheckFunctionNames.py Tools/Analysis/FunctionNames.txt "$out/Functions.json" > "$logs/FunctionNames.txt"
+echo "== Our names for the game's functions (the bridge's game_functions! entries, Source/Bridge/src)"
+$P/CheckFunctionNames.py Source/Bridge/src "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
-expect "function names: well-formed, real, unique" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=390 sure=231 guess=159"
+expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=398 sure=231 guess=167"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"

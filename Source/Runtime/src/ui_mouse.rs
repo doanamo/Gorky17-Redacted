@@ -14,7 +14,7 @@
 //! what the tick decides (which item is under the mouse, a click) still waits for the tick.
 //! `--tick-mouse` turns this off (the original).
 
-use crate::cpu::{Cpu, rd32, wr32};
+use bridge::raw::{Cpu, rd32, wr32};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const DRAW_SCREEN: u32 = 0x0040_5e10;
@@ -46,7 +46,7 @@ pub fn draw_screen(c: &mut Cpu) -> bool {
     // The frame's width (widescreen.rs).
     crate::widescreen::before_draw();
     DRAWING.store(true, Ordering::Relaxed);
-    let result = crate::call_guest(c, DRAW_SCREEN, &[]);
+    let result = bridge::raw::call_guest(c, DRAW_SCREEN, &[]);
     DRAWING.store(false, Ordering::Relaxed);
     crate::widescreen::after_draw();
     crate::camera::after_draw(c);

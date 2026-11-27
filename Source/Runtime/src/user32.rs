@@ -22,7 +22,7 @@
 //! the rules of Recompiler Design section 15 apply: nothing that needs cleanup (Vec, String,
 //! locks) is alive while it runs.
 
-use crate::cpu::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32};
+use bridge::raw::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32};
 use crate::window::{self, Event, Request};
 use std::collections::VecDeque;
 
@@ -229,7 +229,7 @@ pub fn call_window_proc(c: &mut Cpu, window_proc: u32, hwnd: u32, message: u32, 
     if crate::state().trace {
         eprintln!("  -> window procedure {window_proc:#x}(message {message:#x}, {wparam:#x}, {lparam:#x})");
     }
-    crate::call_guest(c, window_proc, &[hwnd, message, wparam, lparam])
+    bridge::raw::call_guest(c, window_proc, &[hwnd, message, wparam, lparam])
 }
 
 /// A resource name: a number (MAKEINTRESOURCE) or a string.

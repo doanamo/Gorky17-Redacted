@@ -33,8 +33,9 @@
 //! Thrower, ...) shows them in its cell the way the battle panel shows them for the weapon in hand
 //! (`draw_charges`), which the original list never did.
 
-use crate::cpu::{Cpu, rd32, wr32};
-use crate::{call_guest, state};
+use bridge::raw::{Cpu, rd32, wr32};
+use crate::state;
+use bridge::raw::call_guest;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The entries and columns last printed (--trace).
@@ -82,7 +83,7 @@ const OPEN_FLAG: u32 = 0x006c_6248;
 const PICKING: u32 = 0x006c_624b;
 const USE_MODE: u32 = 0x0069_6ea0;
 
-// The game's functions this one calls (names: Tools/Analysis/FunctionNames.txt).
+// The game's functions this one calls (names: the bridge's `game_functions!` entries).
 const SCROLL_UPDATE: u32 = 0x004a_ea50;
 const SCROLL_SET: u32 = 0x004a_e8f0;
 const IS_RIGHT_OR_LEFT_DOWN: u32 = 0x0040_4810;
@@ -273,7 +274,7 @@ fn draw_background(l: &Layout, set: u32) {
                 continue;
             }
             if let Some(v) = f.pixels[row + corner(dx as i32, x, sy) as usize] {
-                crate::cpu::wr16(pixels.wrapping_add(py as u32 * pitch + 2 * px as u32), v);
+                bridge::raw::wr16(pixels.wrapping_add(py as u32 * pitch + 2 * px as u32), v);
             }
         }
     }
@@ -299,7 +300,7 @@ pub fn update(c: &mut Cpu) -> bool {
         wr32(hero + 0x32c4, rd32(widget + 0x34));
     }
     if call_guest(c, IS_RIGHT_OR_LEFT_DOWN, &[2]) != 0 {
-        crate::cpu::wr8(PICKING, 0);
+        bridge::raw::wr8(PICKING, 0);
         c.ecx = this;
         call_guest(c, CLOSE_PANEL, &[]);
         return done(c, 1);
@@ -321,9 +322,9 @@ pub fn update(c: &mut Cpu) -> bool {
             break;
         }
         call_guest(c, PLAY_SOUND, &[0x0051_f5f4, 0x0069_71f8, 0x3f80_0000]);
-        if crate::cpu::rd8(PICKING) != 0 {
-            crate::cpu::wr8(PICKING, 0);
-            crate::cpu::wr8(OPEN_FLAG, 0);
+        if bridge::raw::rd8(PICKING) != 0 {
+            bridge::raw::wr8(PICKING, 0);
+            bridge::raw::wr8(OPEN_FLAG, 0);
             call_guest(c, if rd32(USE_MODE) == 0 { 0x0045_b380 } else { 0x0045_b3a0 }, &[item]);
             return done(c, 1);
         }
@@ -348,7 +349,7 @@ pub fn update(c: &mut Cpu) -> bool {
         call_guest(c, 0x004a_dd00, &[0xb]);
         c.ecx = rd32(HERO);
         call_guest(c, 0x0042_b300, &[]);
-        crate::cpu::wr8(OPEN_FLAG, 0);
+        bridge::raw::wr8(OPEN_FLAG, 0);
         call_guest(c, 0x004b_2ca0, &[1]);
         break;
     }
@@ -447,7 +448,7 @@ pub fn draw(c: &mut Cpu) -> bool {
             call_guest(c, DRAW_TEXT, &[3, (r.2 - 14) as u32, (r.1 + 7) as u32, text, color, 1]);
         }
         draw_charges(c, item, r, text);
-        if crate::cpu::rd8(entry + 8) != 0 {
+        if bridge::raw::rd8(entry + 8) != 0 {
             wr32(rect, (r.0 - 1) as u32);
             call_guest(c, DRAW_ITEM, &[rect, rd32(MARK_SPRITES), 0x2b]);
         }

@@ -16,7 +16,7 @@
 //! blends something (`ui_mouse::drawing`). `--tick-brackets` turns this off (the original).
 //! With `--log-camera` a line per drawing: the tick's rectangle and the one drawn.
 
-use crate::cpu::{rd32, wr32, Cpu};
+use bridge::raw::{rd32, wr32, Cpu};
 use std::cell::Cell;
 
 pub const SELECTION_BRACKETS_DRAW: u32 = 0x0045_b920;
@@ -46,7 +46,7 @@ pub fn draw(c: &mut Cpu) -> bool {
     }
     let tick = FIELDS.map(|o| rd32(hero + o));
     c.ecx = hero;
-    crate::call_guest(c, CHARACTER_SCREEN_RECT, &[]);
+    bridge::raw::call_guest(c, CHARACTER_SCREEN_RECT, &[]);
     if crate::state().log_camera {
         let shown = FIELDS.map(|o| rd32(hero + o) as i32);
         eprintln!(
@@ -55,7 +55,7 @@ pub fn draw(c: &mut Cpu) -> bool {
         );
     }
     CALLING.with(|f| f.set(true));
-    crate::call_guest(c, SELECTION_BRACKETS_DRAW, &[]);
+    bridge::raw::call_guest(c, SELECTION_BRACKETS_DRAW, &[]);
     CALLING.with(|f| f.set(false));
     for (o, v) in FIELDS.iter().zip(tick) {
         wr32(hero + o, v);

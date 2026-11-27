@@ -21,7 +21,7 @@
 //! step (clock.rs, STEP), so a thread that waits in a Sleep(0) loop lets virtual time pass, as
 //! real time passes while it spins.
 
-use crate::cpu::{Cpu, arg, push32, stdcall_return, wr32};
+use bridge::raw::{Cpu, arg, push32, stdcall_return, wr32};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;

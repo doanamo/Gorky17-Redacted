@@ -18,7 +18,7 @@
 //! - Which pages are committed isn't tracked: guest memory is always usable, so touching a
 //!   reserved but uncommitted page works here where Windows would stop the program.
 
-use crate::cpu::{base, fill};
+use bridge::raw::{base, fill};
 use crate::free_ranges::FreeRanges;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -139,7 +139,7 @@ fn zero(addr: u32, len: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpu::{rd32, wr32};
+    use bridge::raw::{rd32, wr32};
 
     /// Each test gets its own 16 MB of guest memory, so tests can run in parallel.
     fn regions(n: u32) -> Regions {

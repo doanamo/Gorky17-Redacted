@@ -25,9 +25,9 @@
 //! swallows them; the request is carried out in the game thread at the start of the next frame's
 //! key handling (`f_004201d0`, hooked: ours first, then the original).
 
-use crate::call_guest;
+use bridge::raw::call_guest;
 use std::sync::Mutex;
-use crate::cpu::{Cpu, rd32, wr8, wr32, write_bytes};
+use bridge::raw::{Cpu, rd32, wr8, wr32, write_bytes};
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use winit::keyboard::KeyCode;
 

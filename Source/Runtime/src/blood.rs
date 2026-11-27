@@ -32,8 +32,9 @@
 //! `--original-blood` keeps the original particles. Hooks: hooks.txt, `replace` on `particle_hit_init`,
 //! `particles_update` and `particles_draw`.
 
-use crate::cpu::{arg, rd32, stdcall_return, wr32, wr8, Cpu};
-use crate::{call_guest, state};
+use bridge::raw::{arg, rd32, stdcall_return, wr32, wr8, Cpu};
+use crate::state;
+use bridge::raw::call_guest;
 use std::cell::Cell;
 
 /// `particle_hit_init` (f_004ccbe0): thiscall, 12 stack arguments (`ret 30h`).
@@ -55,10 +56,9 @@ const FADE_FROM: u32 = 0x006d_2ad4;
 const SLOW_END: u32 = 330;
 const SLOW_FADE_FROM: u32 = 30;
 
-/// `particles_update` (f_004cc8b0, shared by three classes) and `particles_draw` (f_004cce20):
-/// thiscall, no arguments.
-pub const PARTICLES_UPDATE: u32 = 0x004c_c8b0;
-pub const PARTICLES_DRAW: u32 = 0x004c_ce20;
+// `particles_update` (f_004cc8b0, shared by three classes) and `particles_draw` (f_004cce20):
+// thiscall, no arguments.
+
 /// ParticleHit's vtable.
 const PARTICLE_HIT: u32 = 0x0050_9b98;
 
@@ -194,7 +194,7 @@ fn spray(c: &mut Cpu, this: u32, args: &[u32]) {
     if array == 0 {
         return;
     }
-    crate::cpu::fill(array, bytes, 0);
+    bridge::raw::fill(array, bytes, 0);
     let r = Random;
     // Where the wound is, a little different each hit.
     let wound_z = height * r.range(0.85, 1.1);

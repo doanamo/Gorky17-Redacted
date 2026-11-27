@@ -149,6 +149,7 @@
 //! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
 
 mod aim;
+mod hooks;
 mod amstream;
 mod arrow_texture;
 mod audio;
@@ -156,7 +157,6 @@ mod blood;
 mod clock;
 mod chest_take;
 mod continue_game;
-mod cpu;
 mod cursor;
 mod ddraw;
 mod dialog;
@@ -223,12 +223,10 @@ mod wide_menu;
 mod window;
 mod zoom;
 
-use cpu::{Cpu, push32, rd32};
+use bridge::raw::{Cpu, push32, rd32};
 use std::ffi::{CStr, c_char};
 
 unsafe extern "C-unwind" {
-    /// Generated (dispatch.c): call whatever lives at a guest address.
-    fn dispatch(c: *mut Cpu, addr: u32);
     /// native.o: Windows' exception functions, and the handler of Windows' own record.
     fn rt_RaiseException(c: *mut Cpu);
     fn rt_RtlUnwind(c: *mut Cpu);
@@ -244,25 +242,6 @@ unsafe extern "C-unwind" {
 const RT_NESTED_HANDLER: u32 = 0xfffe_fff0;
 /// Return address given to the entry point: reaching it means the program returned.
 const PROGRAM_RETURNED: u32 = 0xfffe_0000;
-/// Return address pushed when the runtime calls game code (a window procedure, a callback):
-/// the game's `ret` only pops it.
-const CALLBACK_RETURN: u32 = 0xfffe_0010;
-
-/// Calls game code from inside a Windows function (a window procedure, an enumeration
-/// callback): the arguments pushed right to left, then CALLBACK_RETURN; returns eax. The stack
-/// pointer is put back afterwards, whether the callee removed its arguments (stdcall) or not.
-/// Recompiler Design section 15: the caller holds nothing that needs cleanup meanwhile.
-pub fn call_guest(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
-    let saved_esp = c.esp;
-    for &a in args.iter().rev() {
-        push32(c, a);
-    }
-    push32(c, CALLBACK_RETURN);
-    unsafe { dispatch(c, addr) };
-    c.esp = saved_esp;
-    c.eax
-}
-
 /// Everything the runtime keeps, used by the game thread only.
 pub struct State {
     /// Windows function names by placeholder (index = address - IMPORT_BASE): the exe's imports,
@@ -513,7 +492,6 @@ pub struct State {
     /// --skip-videos-after <seconds>: every video ends after that long (amstream.rs).
     pub skip_videos_after: Option<std::time::Duration>,
     stop_at_winmain: bool,
-    hooks: Vec<(u32, String)>,
     pub k32: kernel32::Kernel32,
     pub files: files::Files,
     pub clock: clock::Clock,
@@ -741,7 +719,7 @@ fn game() {
     let sharpness = value("--upscale-sharpness").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.5);
     render_scale::set(render_policy, bicubic, sharpness);
 
-    cpu::check_layout();
+    bridge::raw::check_layout();
     match ffmpeg::check() {
         Ok(versions) => eprintln!("gorky17: video: {versions}"),
         Err(e) => {
@@ -751,18 +729,7 @@ fn game() {
     }
     loader::reserve_memory();
     let image = loader::load(&exe);
-    // Hooks: the same list the recompiler used (Source/Native/hooks.txt): address, kind, name.
-    let hooks = include_str!("../../Native/hooks.txt")
-        .lines()
-        .map(|l| l.split('#').next().unwrap().trim())
-        .filter(|l| !l.is_empty())
-        .filter(|l| !l.contains(" width ")) // instruction patches, not functions
-        .map(|l| {
-            let mut parts = l.split_whitespace();
-            let addr = u32::from_str_radix(parts.next().unwrap().trim_start_matches("0x"), 16).unwrap();
-            (addr, parts.nth(1).unwrap_or("?").to_string())
-        })
-        .collect();
+    hooks::install();
     cursor::TRACE.store(flag("--trace-cursor"), std::sync::atomic::Ordering::Relaxed);
     cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
@@ -864,7 +831,6 @@ fn game() {
             save_sound: value("--save-sound").map(std::path::PathBuf::from),
             skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
             stop_at_winmain: flag("--stop-at-winmain"),
-            hooks,
             k32: kernel32::Kernel32::new(),
             files: {
                 let mut files = files::Files::new(game, saves);
@@ -887,7 +853,7 @@ fn game() {
     let mut c: Cpu = unsafe { std::mem::zeroed() };
     loader::setup_thread(&mut c);
     push32(&mut c, PROGRAM_RETURNED);
-    unsafe { dispatch(&mut c, entry) };
+    bridge::raw::dispatch(&mut c, entry);
     eprintln!("gorky17: the entry point returned (eax = {:#x})", c.eax);
 }
 
@@ -895,6 +861,7 @@ fn game() {
 /// Windows' own exception record, code the game copied into .data, or something unknown (fatal).
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
+    bridge::raw::enter(c);
     let c = unsafe { &mut *c };
     if addr == RT_NESTED_HANDLER {
         unsafe { rt_nested_handler(c) };
@@ -978,135 +945,6 @@ fn trace_call(name: &str, from: u32, result: Option<u32>) {
 #[unsafe(no_mangle)]
 pub extern "C" fn rt_frame_extra() -> u32 {
     widescreen::frame_extra()
-}
-
-/// A function in Source/Native/hooks.txt (`entry`) has started.
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn rt_entered(_c: *mut Cpu, function: u32) {
-    let s = state();
-    let name = s.hooks.iter().find(|h| h.0 == function).map(|h| h.1.as_str()).unwrap_or("?");
-    eprintln!("gorky17: entered {name} ({function:#010x})");
-    if s.stop_at_winmain && name == "WinMain" {
-        let (blocks, bytes) = s.k32.heap.in_use();
-        eprintln!("gorky17: heap at WinMain: {blocks} blocks in use, {bytes} bytes, {} warnings", s.k32.heap.warnings);
-        eprintln!("gorky17: stopping at WinMain (--stop-at-winmain)");
-        std::process::exit(0);
-    }
-}
-
-/// A function in Source/Native/hooks.txt (`replace`) has been called: 1 if our code did its
-/// work instead, 0 to run the original.
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
-    let c = unsafe { &mut *c };
-    let done = match function {
-        // The game's own cursor drawn by our call (widescreen.rs, draw_over_panel): as is.
-        0x0041_b920 if widescreen::calling_original(function) => false,
-        0x0041_b920 => {
-            if state().trace_sprites {
-                studies::trace_sprite(c);
-            }
-            wide_menu::slot_picture(c) || portrait::bars(c) || cursor::draw_sprite_frame(c)
-        }
-        0x0041_0ef0 => {
-            // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
-            widescreen::before_loading(c);
-            widescreen::after_draw();
-            // The 3D fonts' fields, if not made yet, while the screen shows (text_edges.rs).
-            text_edges::precache_fonts(c);
-            loading::start()
-        }
-        0x0042_da80 => widescreen::location_frame_outside(c),
-        0x0041_10a0 => {
-            // A location has loaded: the panel hidden with Space comes back (hud_restore.rs).
-            hud_restore::restore("location loaded");
-            loading::stop()
-        }
-        // The use mode's original, called by item_reuse.rs itself (aim.rs has already looked).
-        item_reuse::USE_ITEM_MODE_UPDATE if item_reuse::calling_original() => false,
-        item_reuse::USE_ITEM_MODE_UPDATE => aim::update(c, function) || item_reuse::update(c),
-        0x0045_2520 | 0x0045_2ac0 | 0x0045_2ec0 | 0x0045_0770 | 0x0045_36e0 | 0x0045_3ce0 => aim::update(c, function),
-        0x004b_0f90 => widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || item_list::update(c),
-        widescreen::PANEL_DRAW | widescreen::PANEL_UPDATE | widescreen::PANEL_PORTRAIT_AT_MOUSE => widescreen::interface(c, function),
-        widescreen::STATS_POPUP_UPDATE | widescreen::WEAPON_SKILLS_UPDATE => popup_slide::update(c, function),
-        widescreen::STATS_POPUP_DRAW => widescreen::level_up_draw(c),
-        widescreen::GAME_OVER_START => widescreen::game_over_start(c),
-        widescreen::DRAW_MENU_TEXT => widescreen::game_over_text(c),
-        wide_menu::MENU_DRAW_ITEMS | wide_menu::MENU_DRAW_SHADOWS | wide_menu::MENU_DRAW_TITLE | wide_menu::MENU_DRAW_SOFTWARE => wide_menu::draw_wrapper(c, function),
-        wide_menu::MAIN_MENU_UPDATE => console::start_level(c) || wide_menu::update(c),
-        wide_menu::MENU_SHADOW_OFFSET => wide_menu::shadow_offset(c),
-        wide_menu::BLIT_SURFACE_RECT => wide_menu::slot_picture(c),
-        wide_menu::DRAW_SPRITE => wide_menu::draw_sprite(c),
-        widescreen::SOUND_PLACE_VOLUME_PAN => widescreen::sound_centre(c),
-        widescreen::CAMERA_EASE_TO_POINT | widescreen::CAMERA_EASE_BETWEEN => widescreen::camera_ease(c, function),
-        widescreen::CAMERA_MOVE_TO_POINT | widescreen::CAMERA_MOVE_TO => widescreen::camera_move(c, function),
-        0x0048_1280 | 0x0048_1360 | 0x0048_15a0 | 0x0048_1810 => widescreen::without_mmx(c, function),
-        0x004b_12f0 => item_list::draw(c),
-        0x0047_d6e0 => portrait::draw(c),
-        direct3d::SPRITE_SHADOW_DRAW => direct3d::shadow_drawn(c),
-        blood::PARTICLE_HIT_INIT => blood::init(c),
-        blood::PARTICLES_UPDATE | blood::PARTICLES_DRAW => blood::tick_or_draw(c, function),
-        facing_arrows::FACING_ARROWS_DRAW => facing_arrows::draw(c),
-        selection_brackets::SELECTION_BRACKETS_DRAW => selection_brackets::draw(c),
-        effects::SPRITE_DRAW_WORLD | effects::MODEL_TRANSFORM_MATRIX | effects::SET_MODEL_TRANSFORM => effects::draw_call(c, function),
-        0x0045_c6b0 => item_tooltip::show(c),
-        text_edges::DRAW_MENU_CHAR => text_edges::draw_char(c),
-        text_edges::MENU_FONT_NEW => text_edges::font_new(c),
-        0x0045_bef0 => widescreen::over_panel(c, |c| {
-            quick_save::draw_toast(c);
-            item_tooltip::draw(c)
-        }),
-        widescreen::BATTLE_SUMMARY_START => widescreen::battle_summary_start(c),
-        widescreen::BATTLE_SUMMARY_UPDATE | widescreen::BATTLE_SUMMARY_DRAW => widescreen::battle_summary_place(c),
-        widescreen::MESSAGE_DRAW => widescreen::message_draw(c),
-        widescreen::SCREEN_RECT_DRAW => widescreen::game_over_picture(c),
-        widescreen::DIALOGUE_DRAW | widescreen::DIALOGUE_BOX_DRAW => widescreen::dialogue_draw(c, function),
-        widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
-        enemy_turn::ENEMY_TURN_MODE_UPDATE => enemy_turn::update(c),
-        0x0048_1ce0 => party::refresh(c),
-        0x0043_1ce0 => party::removed(c),
-        0x0041_34e0 => continue_game::build_menu(c),
-        0x0041_2f70 => quick_save::refresh_menu(c),
-        0x0042_01d0 => {
-            // The location's tick (zoom_step, the projection, actors): the base zoom first.
-            widescreen::sync_zoom();
-            quick_save::frame(c)
-        }
-        0x0040_5e10 => {
-            // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs).
-            hud_restore::frame();
-            ui_mouse::draw_screen(c)
-        }
-        0x0043_0070 => widescreen::update_view(c),
-        0x0042_0030 => widescreen::zoom_to(c),
-        widescreen::SCREEN_TO_GROUND => widescreen::screen_to_ground(c),
-        wide_menu::SET_VIEW_FRUSTUM => wide_menu::set_view_frustum(c),
-        empty_locks::LOCK_RENDER_TARGET => empty_locks::lock(c),
-        0x0040_bba0 => depth_calibration::measure(c),
-        0x0041_9970 => shadow_penumbra::caster(c),
-        0x0040_d150 => shadow_penumbra::upload(c),
-        0x0044_d310 => {
-            smooth_models::note_model(c);
-            false
-        }
-        0x0044_6f20 | 0x0044_7460 => {
-            studies::log_mesh(c, function);
-            smooth_models::note_part(c);
-            shadow_map::mesh_faces(c)
-        }
-        0x0041_a8c0 => shadow_map::skip_game_fill(c),
-        0x0045_70c0 => chest_take::take(c),
-        span_patch::PATCH_LIT_ZTEST_STIPPLE => span_patch::patch(c),
-        0x0042_dd70 => inventory_close::close(c),
-        console::CONSOLE_KEYS_UPDATE => console::keys_update(c),
-        0x004b_2c30 => panel_hero::hero_changed(c),
-        video_skip::PLAY_VIDEO_FILE => video_skip::play_video_file(c),
-        video_skip::KEY_PRESSED => video_skip::key_pressed(c),
-        0x0040_cc30 => shadow_resolution::create(c),
-        0x0040_eed0 => soundtrack::load_music(c),
-        _ => false,
-    };
-    done as i32
 }
 
 /// guest.h rt_fatal: something the original program would crash on, or a gap of ours.

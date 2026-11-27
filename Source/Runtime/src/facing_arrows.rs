@@ -20,8 +20,9 @@
 
 use std::cell::Cell;
 
-use crate::cpu::{arg, rd32, wr32, Cpu};
-use crate::{call_guest, state};
+use bridge::raw::{arg, rd32, wr32, Cpu};
+use crate::state;
+use bridge::raw::call_guest;
 
 /// `facing_arrows_draw` (cdecl, two arguments; hooks.txt).
 pub const FACING_ARROWS_DRAW: u32 = 0x0045_3380;

@@ -17,7 +17,7 @@
 //! Several heaps (HeapCreate) share one range; each block remembers its heap, so HeapDestroy
 //! frees exactly that heap's blocks. Owner 0 is the runtime itself (strings it hands the game).
 
-use crate::cpu::{copy, fill, rd8};
+use bridge::raw::{copy, fill, rd8};
 use crate::free_ranges::FreeRanges;
 use std::collections::HashMap;
 
@@ -169,7 +169,7 @@ impl Heap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpu::{rd32, wr32, wr8};
+    use bridge::raw::{rd32, wr32, wr8};
 
     /// Each test gets its own 16 MB of guest memory, so tests can run in parallel.
     fn heap(n: u32) -> Heap {

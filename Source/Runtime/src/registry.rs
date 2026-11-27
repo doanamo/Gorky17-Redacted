@@ -17,7 +17,7 @@
 //!   values, closes it), so settings survive a crash.
 //! - Key and value names don't care about case, as on Windows.
 
-use crate::cpu::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32, write_bytes};
+use bridge::raw::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32, write_bytes};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -347,7 +347,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         "RegSetValueExA" => {
             // (key, name, reserved, type, data, size)
             let (handle, name, kind, data, size) = (arg(c, 0), text(arg(c, 1)), arg(c, 3), arg(c, 4), arg(c, 5));
-            let bytes: Vec<u8> = (0..size).map(|i| crate::cpu::rd8(data + i)).collect();
+            let bytes: Vec<u8> = (0..size).map(|i| bridge::raw::rd8(data + i)).collect();
             let ok = r.set_value(handle, &name, kind, &bytes);
             drop(bytes);
             if crate::state().trace {

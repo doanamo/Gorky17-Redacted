@@ -26,7 +26,7 @@
 //! function is a placeholder address (kernel32.rs) that `rt_dispatch_external` hands to `call`.
 //! It is registered when the console first runs (console.rs), after the game's own.
 
-use crate::cpu::{Cpu, rd32, read_cstr, stdcall_return, wr32};
+use bridge::raw::{Cpu, rd32, read_cstr, stdcall_return, wr32};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -65,7 +65,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
     if name != COMMAND_FUNCTION {
         return false;
     }
-    let args = crate::cpu::arg(c, 0);
+    let args = bridge::raw::arg(c, 0);
     let line = if args == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(args)).trim().to_ascii_lowercase() };
     match line.as_str() {
         "on" | "1" => set_enabled(true),

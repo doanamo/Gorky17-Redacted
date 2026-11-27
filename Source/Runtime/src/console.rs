@@ -20,8 +20,8 @@
 //! The hook on `console_keys_update`, on its first call, also registers our own commands (`fps`:
 //! fps_overlay.rs; `weaken`: weaken.rs) with `add_command`.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd8, rd32, wr32, wr8, write_bytes};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd8, rd32, wr32, wr8, write_bytes};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `console_keys_update` (fastcall, this = the console in ecx, no stack arguments).

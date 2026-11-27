@@ -21,7 +21,7 @@
 //! is set as the original sets it; afterwards all three are put back.
 //! `--frame-shake` turns this off (the original).
 
-use crate::cpu::{rd32, rd8, wr32, wr8};
+use bridge::raw::{rd32, rd8, wr32, wr8};
 use std::cell::Cell;
 
 const SHAKE: u32 = 0x0059_286c; // the shake's counter (`shake_start`)

@@ -32,7 +32,7 @@
 //! `--tick-camera` turns this off (the original). `--log-camera` (a study) prints a line per
 //! drawing: tick count, fraction, the camera and the position shown.
 
-use crate::cpu::{rd32, wr32, Cpu};
+use bridge::raw::{rd32, wr32, Cpu};
 use std::cell::Cell;
 
 const SCREEN: u32 = 0x0053_d0c8; // the current screen: 1 = the location
@@ -193,7 +193,7 @@ pub fn after_draw(c: &mut Cpu) {
             // The tick's zoom back, into the camera's scale too (without clamping its position).
             wr32(crate::zoom::ZOOM, t.zoom_current.to_bits());
             c.ecx = CAMERA;
-            crate::call_guest(c, SET_SCALE, &[t.zoom_current.to_bits(), 0]);
+            bridge::raw::call_guest(c, SET_SCALE, &[t.zoom_current.to_bits(), 0]);
             rebuild = true;
         } else {
             t.zoom_previous = f32::from_bits(rd32(crate::zoom::ZOOM));
@@ -212,7 +212,7 @@ pub fn after_draw(c: &mut Cpu) {
         }
     }
     if rebuild {
-        crate::call_guest(c, BUILD_PROJECTION, &[]);
+        bridge::raw::call_guest(c, BUILD_PROJECTION, &[]);
     }
     TRACK.with(|c| c.set(t));
 }

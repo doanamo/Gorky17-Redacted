@@ -8,7 +8,8 @@ instruction) and lists, per game function, the instructions that
   - read or write the screen-size globals the camera uses (0x53d52c/0x53d530: the
     surface size; 0x51cbc0/0x51cbc4: the projection's size; 0x53d664/0x53d668).
 Immediates like 240 and 320 are common for other reasons, so only functions that also use 640
-or 480 (or a global) are listed. Names from Tools/Analysis/FunctionNames.txt are shown.
+or 480 (or a global) are listed. Names from the bridge's game_functions! entries
+(FunctionNames.py) are shown.
 
 Usage: python3 -I FindScreenSize.py [GENERATED_DIR] [OUT_FILE]
 Prints a summary line: functions with hits, instructions with hits.
@@ -19,6 +20,9 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import FunctionNames  # noqa: E402
+
 gen = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "Build", "Generated")
 out = sys.argv[2] if len(sys.argv) > 2 else None
 
@@ -28,13 +32,7 @@ GLOBALS = re.compile(r"\[(53D52Ch|53D530h|51CBC0h|51CBC4h|53D664h|53D668h)\]", r
 FUNC = re.compile(r"^(?:static )?void (f_[0-9a-f]{8})\(Cpu \*c\)")
 INSN = re.compile(r"/\* ([0-9a-f]{8}): (.*?) \*/")
 
-names = {}
-names_file = os.path.join(ROOT, "Tools", "Analysis", "FunctionNames.txt")
-if os.path.exists(names_file):
-    for line in open(names_file):
-        p = line.split()
-        if len(p) >= 2 and p[0].startswith("0x"):
-            names["f_" + p[0][2:].lower()] = p[1]
+names = {f"f_{a:08x}": n for a, n in FunctionNames.names().items()}
 
 funcs = {}
 order = []

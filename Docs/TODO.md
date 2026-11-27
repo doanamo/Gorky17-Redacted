@@ -28,6 +28,7 @@ A category gets a section only while it has an entry: add the section (in the or
 - **Recompiler**: the Rust recompiler (`Tools/Recompiler/`)
 - **Bindings**: the generated library bindings (`Tools/Bindings/`)
 - **Native**: hand-written C (`Source/Native/`)
+- **Bridge**: the layer between the generated C and the runtime (`Source/Bridge/`), and porting runtime modules onto it
 - **Runtime**: the Rust runtime (`Source/Runtime/`) itself; what it changes in the game goes in the sections below
 - **Verify**: the runtime tests, input scripts, repros and measurement runs (`Source/Verify/`)
 - **Graphics**: how the game looks: rendering, widescreen, models, shadows, filters, the video layer
@@ -67,8 +68,21 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
+- `RunReports.sh` fails in a worktree with its default output folder: Ghidra's headless analyzer refuses a project path with an element starting with `.` (`.worktrees`), and the absolute path fails too as it holds a space and `$logs` is unquoted. Workaround: pass a symlink without dot or space to `Tools/Analysis/Output` as the output folder [Analysis · Medium]
 - The shadow map's per-object code (`shadow_map.rs`: caster test, feet depth samples) takes the drawn object from the location's current object (0x592868), which the late drawing pass leaves at the main pass's last object, so a dying enemy's fade-out could be taken for that object (a hero, say, whose shadow then gains the fading body). Check with `ReproDeath.sh` and `--log-shadow`, and take the character as `smooth_models.rs` does if so [Graphics · Low]
 - After leaving full screen and coming back (render scale on), taking a drawable waits 7–8 ms on average on the presenter thread and about 1 frame in 10 is replaced before the window shows it (454 of 503); the game keeps 120. Find why the window server holds the drawables longer then (not at the first full screen: under 1 ms) [Frame rate · Medium]
+
+## Bridge
+
+- Port the battle interface off `bridge::raw` onto named declarations (`RUNTIME.md`, "The bridge and the hooks"; each ported module leaves `CheckBoundary.sh`'s allowlist): `item_reuse.rs`, `item_list.rs`, `item_tooltip.rs`, `facing_arrows.rs`, `selection_brackets.rs`, `portrait.rs`, `party.rs`, `panel_hero.rs`, `popup_slide.rs`, `cursor.rs` [Medium]
+- Port the world and camera features: `camera.rs`, `zoom.rs`, `screen_shake.rs`, `render_scale.rs`, `effects.rs`, `blood.rs`, `characters.rs`, `smooth_models.rs`, `shadow_map.rs`, `shadow_penumbra.rs`, `shadow_resolution.rs`, `depth_calibration.rs`, `span_patch.rs`, `empty_locks.rs` [Medium]
+- Port the menus, saves and loading: `wide_menu.rs`, `console.rs`, `quick_save.rs`, `continue_game.rs`, `save_repair.rs`, `text_edges.rs`, `loading.rs`, `hud_restore.rs`, `ui_mouse.rs`, `video_skip.rs`, `soundtrack.rs`, `studies.rs` [Medium]
+- Port `widescreen.rs` (the largest user of addresses) [Medium]
+- Port the Windows layer: decode Windows calls in the bridge (a `WinCall` with typed arguments and the result) and move `rt_dispatch_external` there; then `kernel32.rs`, `user32.rs`, `registry.rs`, `clock.rs`, `threads.rs`, `ddraw.rs`, `direct3d.rs`, `display.rs`, `miles.rs`, `amstream.rs`, `ole32.rs`, `fps_overlay.rs`, `weaken.rs`, `files.rs`, `heap.rs`, `virtual_memory.rs`, `loader.rs`, `dialog.rs`, `keys.rs`, `input.rs` [Medium]
+- Remove `bridge::raw` once nothing uses it, then `#![deny(unsafe_code)]` on the runtime with a commented allow only on the platform modules (Metal, FFmpeg, audio) [Low]
+- Declare each hook in one place: generate `hooks.txt`'s function lines from the bridge's declarations (a hook marker on the entry) [Low]
+- Tests: give `ReproChest.sh` a scenario that does not depend on the user's quick save and reaches the bug (a hero without a stack of some ammo: Medusa, or a stack lost with `--original-inventory`), so the chest hook's typed path (window rows, world objects, `find_owner_item_stack`, `original`) runs; it has not run since the port to the bridge [Medium]
+- Return values in st0: game functions returning `float`/`double` cannot be declared typed yet (`Register` covers 32-bit values only) [Low]
 
 ## Runtime
 

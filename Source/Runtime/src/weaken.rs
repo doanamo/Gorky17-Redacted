@@ -12,7 +12,7 @@
 //! In an input script: `<frame> key backquote`, `<frame> type weaken`, `<frame> key enter`,
 //! `<frame> key backquote` (`Source/Verify/Inputs/BattleKill.txt`).
 
-use crate::cpu::{Cpu, rd32, stdcall_return, wr32};
+use bridge::raw::{Cpu, rd32, stdcall_return, wr32};
 
 const OBJECTS: u32 = 0x0063_bcb8;
 const NEXT: u32 = 0x2c0;

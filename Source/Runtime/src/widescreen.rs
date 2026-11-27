@@ -34,7 +34,7 @@
 //! `--widescreen WIDTH` (for tests): that width in a window too (even, 640 to 960);
 //! `--widescreen-surfaces WIDTH`: surfaces that wide, frames 640 (a window on a wide display).
 
-use crate::cpu::{rd32, rd8, wr16, wr32, wr8, Cpu};
+use bridge::raw::{rd32, rd8, wr16, wr32, wr8, Cpu};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The game's screen height: always 480.
@@ -204,7 +204,7 @@ pub fn zoom_to(c: &mut Cpu) -> bool {
     }
     let args = [rd32(c.esp + 4), rd32(c.esp + 8)];
     IN_ZOOM_TO.store(true, Ordering::Relaxed);
-    let result = crate::call_guest(c, ZOOM_TO, &args);
+    let result = bridge::raw::call_guest(c, ZOOM_TO, &args);
     IN_ZOOM_TO.store(false, Ordering::Relaxed);
     let t = f32::from_bits(rd32(ZOOM_TARGET));
     if t.is_finite() {
@@ -215,17 +215,17 @@ pub fn zoom_to(c: &mut Cpu) -> bool {
     true
 }
 
-/// `screen_to_ground` (`f_00497b90`, cdecl: pointers to a screen x and y, overwritten with the
-/// ground point under it): the battle's tile picking, called by the movement, step, aim and
-/// target modes (hover and click; in the battle repro from 0x454ee7, 0x45574a, 0x4561c9). It adds
-/// the camera's view and unprojects through `f_00496790` (the battles take its perspective
-/// path, 0x5a5b80 set). Seen in the battle repro: the tile it picks is the one under the point
-/// of the *unzoomed* picture, so with the zoom (1.36) it was further from the frame's middle
-/// than the mouse (the zoom only stretches the finished picture around the middle;
-/// `f_00496a00`, the unit picking, undoes that stretch on the mouse itself). The original zooms
-/// only for critical hits, when nothing is picked; a map zoomed to fit a wide frame stays
-/// zoomed, so every hover and click on the battle grid was off.
-pub const SCREEN_TO_GROUND: u32 = 0x0049_7b90;
+// `screen_to_ground` (`f_00497b90`, cdecl: pointers to a screen x and y, overwritten with the
+// ground point under it): the battle's tile picking, called by the movement, step, aim and
+// target modes (hover and click; in the battle repro from 0x454ee7, 0x45574a, 0x4561c9). It adds
+// the camera's view and unprojects through `f_00496790` (the battles take its perspective
+// path, 0x5a5b80 set). Seen in the battle repro: the tile it picks is the one under the point
+// of the *unzoomed* picture, so with the zoom (1.36) it was further from the frame's middle
+// than the mouse (the zoom only stretches the finished picture around the middle;
+// `f_00496a00`, the unit picking, undoes that stretch on the mouse itself). The original zooms
+// only for critical hits, when nothing is picked; a map zoomed to fit a wide frame stays
+// zoomed, so every hover and click on the battle grid was off.
+
 /// `--original-tile-picking`: the battle's tiles picked as if the picture were not zoomed.
 pub static ORIGINAL_TILE_PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -262,7 +262,7 @@ fn wide_zoom_buffer(this: u32, c: &mut Cpu) {
     }
     let size = width() * HEIGHT * 2 + 0x40;
     let saved = (c.eax, c.ecx, c.edx);
-    let block = crate::call_guest(c, 0x0040_2950, &[size]);
+    let block = bridge::raw::call_guest(c, 0x0040_2950, &[size]);
     (c.eax, c.ecx, c.edx) = saved;
     if block == 0 {
         return;
@@ -406,14 +406,14 @@ pub fn before_loading(c: &mut Cpu) {
     }
     let (x, y, bw, bh) = centred_box(w, rd32(table + 4));
     let saved = (c.eax, c.ecx, c.edx, rd32(SCREEN_POINTER), rd32(SCREEN_PITCH));
-    if crate::call_guest(c, LOCK_SCREEN, &[SCREEN_POINTER, SCREEN_PITCH, 1]) & 0xff != 0 {
+    if bridge::raw::call_guest(c, LOCK_SCREEN, &[SCREEN_POINTER, SCREEN_PITCH, 1]) & 0xff != 0 {
         let (pixels, pitch) = (rd32(SCREEN_POINTER), rd32(SCREEN_PITCH));
         for row in y..y + bh {
             for col in x..x + bw {
                 wr16(pixels + row * pitch + col * 2, 0);
             }
         }
-        crate::call_guest(c, UNLOCK_SCREEN, &[]);
+        bridge::raw::call_guest(c, UNLOCK_SCREEN, &[]);
         if crate::state().log_camera {
             eprintln!("gorky17: widescreen: loading starts after a {w} wide frame: cleared the squeeze's sprite at {x},{y} {bw}x{bh}");
         }
@@ -434,7 +434,6 @@ pub fn after_draw() {
 /// (320.0; read only by the five places below).
 const CAMERA_CENTRE_X: u32 = 0x0050_8e34;
 pub const CAMERA_EASE_TO_POINT: u32 = 0x0045_c160;
-pub const CAMERA_EASE_BETWEEN: u32 = 0x0045_c270;
 /// `--original-camera-centre`: the camera puts the character at x 320 of a wide frame.
 pub static ORIGINAL_CAMERA_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Inside our call of an original with an `--original-…` switch (a camera ease, the battle
@@ -466,16 +465,16 @@ pub fn camera_ease(c: &mut Cpu, function: u32) -> bool {
     }
     let args: Vec<u32> = (1..=if function == CAMERA_EASE_TO_POINT { 2 } else { 1 }).map(|i| rd32(c.esp + 4 * i)).collect();
     IN_ORIGINAL.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, function, &args);
+    let r = bridge::raw::call_guest(c, function, &args);
     IN_ORIGINAL.store(false, Ordering::Relaxed);
     c.eax = r;
     c.esp += 4; // only the return address
     true
 }
 
-/// The script camera move's constructor (`f_004c8f40`, thiscall, `ret 8`): its arguments are a
-/// screen point (x, y), and the move's goal is the camera at x - 320 (`add eax,-140h`), y - 240.
-pub const CAMERA_MOVE_TO_POINT: u32 = 0x004c_8f40;
+// The script camera move's constructor (`f_004c8f40`, thiscall, `ret 8`): its arguments are a
+// screen point (x, y), and the move's goal is the camera at x - 320 (`add eax,-140h`), y - 240.
+
 /// `camera_move_to` (`f_00430200`, thiscall: x, y). The scriptlet runner (`f_00478980`) jumps the
 /// camera with it to an object's middle - 320 (`lea edx,[ecx+eax-140h]`), returning to 0x478cfb.
 pub const CAMERA_MOVE_TO: u32 = 0x0043_0200;
@@ -540,20 +539,19 @@ pub fn battle_summary_start(c: &mut Cpu) -> bool {
         return false;
     }
     IN_ORIGINAL.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, BATTLE_SUMMARY_START, &[]);
+    let r = bridge::raw::call_guest(c, BATTLE_SUMMARY_START, &[]);
     IN_ORIGINAL.store(false, Ordering::Relaxed);
     c.eax = r;
     c.esp += 4; // only the return address
     true
 }
 
-/// The summary's update and draw (vtable 0x508c40, `this` in ecx, plain `ret`):
-/// `battle_summary_update` (`f_00451f60`: the scroll bar, the Close button's rectangle under the
-/// mouse) and `battle_summary_draw` (`f_00452120`: the box from +0x260, +0x264, the Close text
-/// from the rectangle, the scroll bar). All were placed once by the start, for that moment's
-/// width, so a summary started in a wide frame stayed at x 117 when full screen was left.
-pub const BATTLE_SUMMARY_UPDATE: u32 = 0x0045_1f60;
-pub const BATTLE_SUMMARY_DRAW: u32 = 0x0045_2120;
+// The summary's update and draw (vtable 0x508c40, `this` in ecx, plain `ret`):
+// `battle_summary_update` (`f_00451f60`: the scroll bar, the Close button's rectangle under the
+// mouse) and `battle_summary_draw` (`f_00452120`: the box from +0x260, +0x264, the Close text
+// from the rectangle, the scroll bar). All were placed once by the start, for that moment's
+// width, so a summary started in a wide frame stayed at x 117 when full screen was left.
+
 /// The box's x in the summary, and the scroll bar's x (the scroll bar object at +0x268 keeps its
 /// place at +8: `f_004ae8d0`, given the box's x + 24Fh by the start).
 const SUMMARY_X: u32 = 0x260;
@@ -631,7 +629,7 @@ pub fn message_draw(c: &mut Cpu) -> bool {
     }
     wr32(at, moved);
     IN_MESSAGE_DRAW.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, MESSAGE_DRAW, &[]);
+    let r = bridge::raw::call_guest(c, MESSAGE_DRAW, &[]);
     IN_MESSAGE_DRAW.store(false, Ordering::Relaxed);
     wr32(at, x);
     c.eax = r;
@@ -639,16 +637,15 @@ pub fn message_draw(c: &mut Cpu) -> bool {
     true
 }
 
-/// The dialogue box (portrait and lines, e.g. before a battle): `dialogue_load` (`f_00458910`)
-/// centres it on the 640 screen once, when the dialogue loads: x = (280h - the box's width) / 2
-/// (0x458dfa; `f_00458ff0` sets 100 instead), y from 0x64f27c, at +0x2b0, +0x2b4. The dialogue
-/// mode's two draws read them (vtable 0x508df8, `this` in ecx, plain `ret`): `dialogue_draw`
-/// (`f_00459b40`: the panel, portrait, name and lines) and `dialogue_box_draw` (`f_00459e60`: the
-/// box's rectangle). Both run with x moved by half the frame's extra width, worked out every frame,
-/// so the box stays centred when the width changes mid-dialogue (full screen entered or left).
-/// (A width patch at load would keep the old width's place.)
-pub const DIALOGUE_DRAW: u32 = 0x0045_9b40;
-pub const DIALOGUE_BOX_DRAW: u32 = 0x0045_9e60;
+// The dialogue box (portrait and lines, e.g. before a battle): `dialogue_load` (`f_00458910`)
+// centres it on the 640 screen once, when the dialogue loads: x = (280h - the box's width) / 2
+// (0x458dfa; `f_00458ff0` sets 100 instead), y from 0x64f27c, at +0x2b0, +0x2b4. The dialogue
+// mode's two draws read them (vtable 0x508df8, `this` in ecx, plain `ret`): `dialogue_draw`
+// (`f_00459b40`: the panel, portrait, name and lines) and `dialogue_box_draw` (`f_00459e60`: the
+// box's rectangle). Both run with x moved by half the frame's extra width, worked out every frame,
+// so the box stays centred when the width changes mid-dialogue (full screen entered or left).
+// (A width patch at load would keep the old width's place.)
+
 /// The box's x in the dialogue mode.
 const DIALOGUE_X: u32 = 0x2b0;
 
@@ -669,7 +666,7 @@ pub fn dialogue_draw(c: &mut Cpu, function: u32) -> bool {
     let x = rd32(at);
     wr32(at, x.wrapping_add(shift));
     IN_DIALOGUE_DRAW.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, function, &[]);
+    let r = bridge::raw::call_guest(c, function, &[]);
     IN_DIALOGUE_DRAW.store(false, Ordering::Relaxed);
     wr32(at, x);
     c.eax = r;
@@ -707,13 +704,12 @@ pub fn interface_offset() -> u32 {
     frame_extra() / 2
 }
 
-/// The battle panel's drawing and its mouse (FunctionNames.txt): `battle_panel_draw` draws the
-/// panel and its popups (the item list); `battle_panel_update`, `panel_portrait_at_mouse` and
-/// `item_list_update` test the mouse against them. All end with a plain `ret` (no stack
+/// The battle panel's drawing and its mouse (the bridge's `panel` and `battle`):
+/// `battle_panel_draw` draws the panel and its popups (the item list); `battle_panel_update`,
+/// `panel_portrait_at_mouse` and `item_list_update` test the mouse against them. All end with a plain `ret` (no stack
 /// arguments popped); two take `this` in ecx.
 pub const PANEL_DRAW: u32 = 0x004b_1d50;
 pub const PANEL_UPDATE: u32 = 0x004b_2440;
-pub const PANEL_PORTRAIT_AT_MOUSE: u32 = 0x004b_1a20;
 pub const ITEM_LIST_UPDATE: u32 = 0x004b_0f90;
 /// The pixels the text canvas is made from (f_004084c0, with the width 0x53d52c).
 const CANVAS_PIXELS: u32 = 0x0054_b1e4;
@@ -765,7 +761,7 @@ pub fn interface(c: &mut Cpu, function: u32) -> bool {
         draw_scaled(c, function, &args)
     } else if function == PANEL_DRAW {
         let shown = hide_popups();
-        let r = with_target_shifted(offset, || crate::call_guest(c, function, &args));
+        let r = with_target_shifted(offset, || bridge::raw::call_guest(c, function, &args));
         draw_popups(c, shown, active());
         panel_sides(c, offset, active());
         r
@@ -782,7 +778,7 @@ pub fn interface(c: &mut Cpu, function: u32) -> bool {
         // The closed buttons are panel too: the mouse over them is not on the ground.
         let on_sides = function == PANEL_UPDATE && on_panel_sides(side());
         wr32(MOUSE_X, (px - side() as i32) as u32);
-        let mut r = crate::call_guest(c, function, &args);
+        let mut r = bridge::raw::call_guest(c, function, &args);
         wr32(MOUSE_X, x);
         wr32(MOUSE_X + 4, y);
         if on_sides && r & 0xff == 0 {
@@ -792,7 +788,7 @@ pub fn interface(c: &mut Cpu, function: u32) -> bool {
     } else {
         FRAME_MOUSE.store(((rd32(MOUSE_X + 4) as u64) << 32) | rd32(MOUSE_X) as u64, Ordering::Relaxed);
         wr32(MOUSE_X, rd32(MOUSE_X).wrapping_sub(offset));
-        let mut r = crate::call_guest(c, function, &args);
+        let mut r = bridge::raw::call_guest(c, function, &args);
         wr32(MOUSE_X, rd32(MOUSE_X).wrapping_add(offset));
         // The panel's sides are panel too: the mouse over them is not on the ground.
         if function == PANEL_UPDATE && r & 0xff == 0 && on_panel_sides(offset) {
@@ -866,7 +862,7 @@ fn draw_popups(c: &mut Cpu, shown: [bool; 2], w: u32) {
         wr32(LOCKED_WIDTH, NARROW.min(saved[5]));
         wr32(CANVAS_PIXELS, saved[6] + shift);
         c.ecx = popup.this;
-        crate::call_guest(c, popup.draw, &[]);
+        bridge::raw::call_guest(c, popup.draw, &[]);
     }
     c.ecx = ecx;
     for (a, v) in at.into_iter().zip(saved) {
@@ -898,7 +894,7 @@ pub fn popup_update(c: &mut Cpu, function: u32) -> bool {
     let moved = (rd32(MOUSE_X), rd32(MOUSE_X + 4));
     wr32(MOUSE_X, x.wrapping_sub(popup_shift(popup, NARROW + frame_extra())));
     wr32(MOUSE_X + 4, y);
-    let r = crate::call_guest(c, function, &[]);
+    let r = bridge::raw::call_guest(c, function, &[]);
     IN_POPUP.store(false, Ordering::Relaxed);
     wr32(MOUSE_X, moved.0);
     wr32(MOUSE_X + 4, moved.1);
@@ -974,7 +970,7 @@ pub fn level_up_draw(c: &mut Cpu) -> bool {
     }
     wr32(STATS_POPUP + 4, (f32::from_bits(x) + shift).to_bits());
     IN_POPUP.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, STATS_POPUP_DRAW, &[]);
+    let r = bridge::raw::call_guest(c, STATS_POPUP_DRAW, &[]);
     IN_POPUP.store(false, Ordering::Relaxed);
     wr32(STATS_POPUP + 4, x);
     c.eax = r;
@@ -995,7 +991,7 @@ fn level_up_update(c: &mut Cpu) -> bool {
     let x = rd32(MOUSE_X);
     wr32(MOUSE_X, (x as i32 - shift) as u32);
     IN_POPUP.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, STATS_POPUP_UPDATE, &[]);
+    let r = bridge::raw::call_guest(c, STATS_POPUP_UPDATE, &[]);
     IN_POPUP.store(false, Ordering::Relaxed);
     wr32(MOUSE_X, x);
     c.eax = r;
@@ -1045,7 +1041,7 @@ fn scratch(c: &mut Cpu, bytes: u32) -> u32 {
         return have;
     }
     let saved = (c.eax, c.ecx, c.edx);
-    let block = crate::call_guest(c, 0x0040_2950, &[bytes + 0x20]);
+    let block = bridge::raw::call_guest(c, 0x0040_2950, &[bytes + 0x20]);
     (c.eax, c.ecx, c.edx) = saved;
     let aligned = if block == 0 { 0 } else { (block + 0x1f) & !0x1f };
     SCRATCH.store(aligned, Ordering::Relaxed);
@@ -1071,7 +1067,7 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
         if crate::state().log_camera {
             eprintln!("gorky17: widescreen: panel not scaled: locked {locked:#x} pitch {pitch} target {:#x} canvas {:#x} scratch {room:#x}", saved[0], saved[6]);
         }
-        return crate::call_guest(c, function, args);
+        return bridge::raw::call_guest(c, function, args);
     }
     // The panel's picture: the panel `side` pixels from the left, a closed button each side.
     let (side, pw) = (side(), panel_width());
@@ -1090,7 +1086,7 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
     wr32(LOCKED_WIDTH, NARROW.min(saved[5]));
     wr32(CANVAS_PIXELS, to(saved[6]));
     let shown = hide_popups();
-    let r = crate::call_guest(c, function, args);
+    let r = bridge::raw::call_guest(c, function, args);
     if side > 0 {
         // The closed buttons, into the scratch's picture `pw` wide (its target from column 0).
         wr32(CAMERA + 0x50, to(saved[0]) - 2 * side);
@@ -1136,7 +1132,7 @@ fn draw_scaled(c: &mut Cpu, function: u32, args: &[u32; 4]) -> u32 {
 /// The `len` pixels (2 bytes each) of a scratch picture row from guest address `at`.
 /// SAFETY: they lie in guest memory, and no guest code writes them while the slice lives.
 unsafe fn scratch_row<'a>(at: u32, len: u32) -> &'a mut [u16] {
-    unsafe { std::slice::from_raw_parts_mut(crate::cpu::base().add(at as usize) as *mut u16, len as usize) }
+    unsafe { std::slice::from_raw_parts_mut(bridge::raw::base().add(at as usize) as *mut u16, len as usize) }
 }
 
 /// Where this frame's panel layer lies over the frame (`draw_scaled`): the locked picture and its
@@ -1187,10 +1183,10 @@ pub fn over_panel(c: &mut Cpu, draw: impl FnOnce(&mut Cpu) -> bool) -> bool {
     let start = (locked + first * pitch) as usize;
     let len = ((HEIGHT - first) * pitch) as usize;
     // SAFETY: the locked picture is `pitch` × 480 bytes in guest memory (`draw_scaled` checked it).
-    let before = unsafe { std::slice::from_raw_parts(crate::cpu::base().add(start), len).to_vec() };
+    let before = unsafe { std::slice::from_raw_parts(bridge::raw::base().add(start), len).to_vec() };
     let r = draw(c);
     // SAFETY: as above.
-    let after = unsafe { std::slice::from_raw_parts(crate::cpu::base().add(start), len) };
+    let after = unsafe { std::slice::from_raw_parts(bridge::raw::base().add(start), len) };
     if before == after {
         return r;
     }
@@ -1221,9 +1217,9 @@ pub fn over_panel(c: &mut Cpu, draw: impl FnOnce(&mut Cpu) -> bool) -> bool {
     r
 }
 
-/// `cursor_text_draw` (`f_00455d90`, stdcall, one argument): the text beside the mouse, drawn
-/// after the panel.
-pub const CURSOR_TEXT_DRAW: u32 = 0x0045_5d90;
+// `cursor_text_draw` (`f_00455d90`, stdcall, one argument): the text beside the mouse, drawn
+// after the panel.
+
 /// The function `draw_over_panel` is calling the original of (0: none).
 static OVER_PANEL_CALL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -1238,7 +1234,7 @@ pub fn draw_over_panel(c: &mut Cpu, function: u32, args: u32) -> bool {
     let values: Vec<u32> = (1..=args).map(|i| rd32(c.esp + 4 * i)).collect();
     over_panel(c, |c| {
         OVER_PANEL_CALL.store(function, Ordering::Relaxed);
-        let r = crate::call_guest(c, function, &values);
+        let r = bridge::raw::call_guest(c, function, &values);
         OVER_PANEL_CALL.store(0, Ordering::Relaxed);
         c.eax = r;
         c.esp += 4 + 4 * args; // the return address and the arguments
@@ -1258,7 +1254,6 @@ pub fn draw_over_panel(c: &mut Cpu, function: u32, args: u32) -> bool {
 /// the widest frame (the surfaces' width: the frame can widen during the wait, full screen), and
 /// the texts move right by half the extra width. The choices are picked by y alone.
 pub const GAME_OVER_START: u32 = 0x0045_4350;
-pub const DRAW_MENU_TEXT: u32 = 0x0047_b160;
 const GAME_OVER: u32 = 0x0064_fdc0;
 /// The victory mode (vtable 0x508d34): its draw (`f_004549c0`) writes the "victory" text (string
 /// 0x1f5) with `draw_menu_text` centred on x 320.0, like the game over's texts.
@@ -1278,14 +1273,14 @@ pub fn game_over_start(c: &mut Cpu) -> bool {
         return false;
     }
     IN_GAME_OVER_START.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, GAME_OVER_START, &[]);
+    let r = bridge::raw::call_guest(c, GAME_OVER_START, &[]);
     IN_GAME_OVER_START.store(false, Ordering::Relaxed);
     let old = rd32(GAME_OVER + 0x10);
     let bytes = 0x96064 + (width() - NARROW) * HEIGHT * 2;
     let saved = (c.eax, c.ecx, c.edx);
-    let block = crate::call_guest(c, OPERATOR_NEW, &[bytes]);
+    let block = bridge::raw::call_guest(c, OPERATOR_NEW, &[bytes]);
     if block != 0 {
-        crate::call_guest(c, OPERATOR_DELETE, &[old]);
+        bridge::raw::call_guest(c, OPERATOR_DELETE, &[old]);
         wr32(GAME_OVER + 0x10, block);
     }
     (c.eax, c.ecx, c.edx) = saved;
@@ -1297,11 +1292,11 @@ pub fn game_over_start(c: &mut Cpu) -> bool {
     true
 }
 
-/// `screen_rect_draw` (`f_00434930`, thiscall on the text canvas; x, y, the picture; `ret 0Ch`):
-/// draws a `screen_rect_copy` picture (header: width, height; pixels from +0x10) at x, y plus the
-/// canvas's origin (+0xc, +0x10), clipped to its rectangle (+0x14 left, +0x18 top, +0x1c right,
-/// +0x20 bottom, inclusive); rows at +0x24, +8 bytes apart, +0x28 bytes a pixel.
-pub const SCREEN_RECT_DRAW: u32 = 0x0043_4930;
+// `screen_rect_draw` (`f_00434930`, thiscall on the text canvas; x, y, the picture; `ret 0Ch`):
+// draws a `screen_rect_copy` picture (header: width, height; pixels from +0x10) at x, y plus the
+// canvas's origin (+0xc, +0x10), clipped to its rectangle (+0x14 left, +0x18 top, +0x1c right,
+// +0x20 bottom, inclusive); rows at +0x24, +8 bytes apart, +0x28 bytes a pixel.
+
 /// Where `game_over_draw` comes back to from its `screen_rect_draw`.
 const GAME_OVER_DRAW_RETURN: u32 = 0x0045_46f4;
 /// The game over picture's width when last logged.
@@ -1340,8 +1335,8 @@ pub fn game_over_picture(c: &mut Cpu) -> bool {
         let black = vec![0u8; (side as u32 * bytes) as usize];
         for y in top..=bottom {
             let row = pixels.wrapping_add(pitch.wrapping_mul(y as u32));
-            crate::cpu::write_bytes(row.wrapping_add(left as u32 * bytes), &black);
-            crate::cpu::write_bytes(row.wrapping_add((right + 1 - side) as u32 * bytes), &black);
+            bridge::raw::write_bytes(row.wrapping_add(left as u32 * bytes), &black);
+            bridge::raw::write_bytes(row.wrapping_add((right + 1 - side) as u32 * bytes), &black);
         }
     }
     false
@@ -1386,20 +1381,20 @@ pub fn sound_centre(c: &mut Cpu) -> bool {
     // With the camera log: what the original gives (the function only writes the two outputs).
     let original = if log {
         IN_SOUND.store(true, Ordering::Relaxed);
-        crate::call_guest(c, SOUND_PLACE_VOLUME_PAN, &args);
+        bridge::raw::call_guest(c, SOUND_PLACE_VOLUME_PAN, &args);
         IN_SOUND.store(false, Ordering::Relaxed);
         Some((f32::from_bits(rd32(args[1])), f32::from_bits(rd32(args[2]))))
     } else {
         None
     };
     let (centre, wide_near, wide_dead) = sound_widths(extra, f32::from_bits(near), f32::from_bits(dead));
-    crate::cpu::write_bytes(SOUND_CENTRE_X, &centre.to_le_bytes());
+    bridge::raw::write_bytes(SOUND_CENTRE_X, &centre.to_le_bytes());
     wr32(SOUND_NEAR, wide_near.to_bits());
     wr32(SOUND_DEAD_ZONE, wide_dead.to_bits());
     IN_SOUND.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, SOUND_PLACE_VOLUME_PAN, &args);
+    let r = bridge::raw::call_guest(c, SOUND_PLACE_VOLUME_PAN, &args);
     IN_SOUND.store(false, Ordering::Relaxed);
-    crate::cpu::write_bytes(SOUND_CENTRE_X, &320.0f64.to_le_bytes());
+    bridge::raw::write_bytes(SOUND_CENTRE_X, &320.0f64.to_le_bytes());
     wr32(SOUND_NEAR, near);
     wr32(SOUND_DEAD_ZONE, dead);
     if let Some((volume, pan)) = original {
@@ -1468,7 +1463,7 @@ pub fn without_mmx(c: &mut Cpu, function: u32) -> bool {
     let mmx = rd8(MMX);
     wr8(MMX, 0);
     WITHOUT_MMX.store(true, Ordering::Relaxed);
-    let r = crate::call_guest(c, function, &args);
+    let r = bridge::raw::call_guest(c, function, &args);
     WITHOUT_MMX.store(false, Ordering::Relaxed);
     wr8(MMX, mmx);
     c.eax = r;
@@ -1508,7 +1503,7 @@ fn scale_onto(room: u32, frame: u32, pitch: u32, w: u32, top: u32, pw: u32) {
     // SAFETY: both pictures are `pitch` × 480 bytes in guest memory (checked by the caller);
     // only rows top..480 are read and written.
     let (src, dst) = unsafe {
-        let base = crate::cpu::base();
+        let base = bridge::raw::base();
         (
             std::slice::from_raw_parts(base.add((room + top * pitch) as usize) as *const u16, rows * stride),
             std::slice::from_raw_parts_mut(base.add(frame as usize) as *mut u16, HEIGHT as usize * stride),
@@ -1594,7 +1589,7 @@ fn panel_sides(c: &mut Cpu, offset: u32, frame_width: u32) {
         wr32(CAMERA + 0x70, a as u32);
         wr32(CAMERA + 0x78, b as u32);
         c.ecx = set;
-        crate::call_guest(c, DRAW_SPRITE_FRAME, &[(x0 - source + px) as u32, py as u32, 0, 0]);
+        bridge::raw::call_guest(c, DRAW_SPRITE_FRAME, &[(x0 - source + px) as u32, py as u32, 0, 0]);
     };
     let mut buttons = Vec::new();
     // Left: the box's right border ends at the panel; cells (separator, button) leftwards.
@@ -1621,12 +1616,12 @@ fn panel_sides(c: &mut Cpu, offset: u32, frame_width: u32) {
     for bx in buttons {
         if bx + 33 > 0 && bx < w && (bx + 33 <= off || bx >= start) {
             c.ecx = set;
-            crate::call_guest(c, DRAW_SPRITE_FRAME, &[bx as u32, (py + BUTTON_TOP) as u32, BUTTON_CLOSED, 0]);
+            bridge::raw::call_guest(c, DRAW_SPRITE_FRAME, &[bx as u32, (py + BUTTON_TOP) as u32, BUTTON_CLOSED, 0]);
         } else if bx < off {
             // A button cut by the frame's left edge: drawn with the strip's clip.
             wr32(CAMERA + 0x78, (off - 1) as u32);
             c.ecx = set;
-            crate::call_guest(c, DRAW_SPRITE_FRAME, &[bx as u32, (py + BUTTON_TOP) as u32, BUTTON_CLOSED, 0]);
+            bridge::raw::call_guest(c, DRAW_SPRITE_FRAME, &[bx as u32, (py + BUTTON_TOP) as u32, BUTTON_CLOSED, 0]);
             wr32(CAMERA + 0x78, (w - 1) as u32);
         }
     }

@@ -6,7 +6,7 @@
 //! COM objects the runtime makes don't need COM's machinery (ddraw.rs and amstream.rs make
 //! their own), so starting and ending COM only counts, and `CoCreateInstance` knows one class.
 
-use crate::cpu::{Cpu, arg, stdcall_return, wr32};
+use bridge::raw::{Cpu, arg, stdcall_return, wr32};
 
 const S_OK: u32 = 0;
 const S_FALSE: u32 = 1;

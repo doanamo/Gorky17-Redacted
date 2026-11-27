@@ -16,7 +16,7 @@
 //! - deleting works only on files in `Saves/`: an original can't be deleted (access denied, with
 //!   a warning). Only the developer tool at 0x40ff70 deletes files.
 
-use crate::cpu::{Cpu, arg, fill, rd32, read_cstr, stdcall_return, wr32, write_bytes};
+use bridge::raw::{Cpu, arg, fill, rd32, read_cstr, stdcall_return, wr32, write_bytes};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -263,7 +263,7 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
         "WriteFile" => {
             // (handle, buffer, bytes to write, bytes written, overlapped)
             let (handle, buffer, n, written_out) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-            let data: Vec<u8> = (0..n).map(|i| crate::cpu::rd8(buffer + i)).collect();
+            let data: Vec<u8> = (0..n).map(|i| bridge::raw::rd8(buffer + i)).collect();
             let ok = f.file(handle).is_some_and(|file| file.write_all(&data).is_ok());
             drop(data);
             if written_out != 0 {
@@ -508,7 +508,7 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
         }
         "CompareFileTime" => {
             // (FILETIME*, FILETIME*): -1, 0 or 1. The load and save menus sort the saves by time.
-            let time = |a: u32| (crate::cpu::rd32(a.wrapping_add(4)) as u64) << 32 | crate::cpu::rd32(a) as u64;
+            let time = |a: u32| (bridge::raw::rd32(a.wrapping_add(4)) as u64) << 32 | bridge::raw::rd32(a) as u64;
             let order = time(arg(c, 0)).cmp(&time(arg(c, 1))) as i32;
             stdcall_return(c, 2, order as u32);
         }

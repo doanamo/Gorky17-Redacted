@@ -33,7 +33,7 @@
 //! mode are accepted without changing the Mac's screen. The Direct3D device and viewport only
 //! record what the game sets; nothing draws through them in software mode.
 
-use crate::cpu::{Cpu, arg, fill, rd32, stdcall_return, wr16, wr32, write_bytes};
+use bridge::raw::{Cpu, arg, fill, rd32, stdcall_return, wr16, wr32, write_bytes};
 use crate::heap::Heap;
 
 /// A GUID as its 16 bytes in memory (Data1..Data3 little-endian, then Data4).
@@ -426,7 +426,7 @@ impl Surface {
 /// A hash of a surface's pixels (FNV-1a, 64 bits, row by row without the padding), for checking
 /// frames in deterministic runs.
 pub fn picture_hash(s: &Surface) -> u64 {
-    fnv1a((0..s.height).flat_map(|y| (0..s.width * 2).map(move |x| crate::cpu::rd8(s.pixels + y * s.pitch + x))))
+    fnv1a((0..s.height).flat_map(|y| (0..s.width * 2).map(move |x| bridge::raw::rd8(s.pixels + y * s.pitch + x))))
 }
 
 fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
@@ -550,7 +550,7 @@ fn write_hardware_desc(p: u32) {
 pub fn read_guid(p: u32) -> Guid {
     let mut g = [0u8; 16];
     for (i, b) in g.iter_mut().enumerate() {
-        *b = crate::cpu::rd8(p + i as u32);
+        *b = bridge::raw::rd8(p + i as u32);
     }
     g
 }
@@ -568,7 +568,7 @@ fn callback(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
     if crate::state().trace {
         eprintln!("  -> callback {addr:#x}");
     }
-    crate::call_guest(c, addr, args)
+    bridge::raw::call_guest(c, addr, args)
 }
 
 /// Runs the DDRAW.DLL function or method `name`. False if it isn't one of these.
@@ -1010,7 +1010,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     let row: Vec<u32> = (0..dw).map(|x| x1 + x * (x2 - x1) / dw).collect();
                     let lines: Vec<Vec<u16>> = (0..dh).map(|y| {
                         let sy = y1 + y * (y2 - y1) / dh;
-                        row.iter().map(|&sx| crate::cpu::rd16(from.0 + sy * from.1 + 2 * sx)).collect()
+                        row.iter().map(|&sx| bridge::raw::rd16(from.0 + sy * from.1 + 2 * sx)).collect()
                     }).collect();
                     for (y, line) in lines.iter().enumerate() {
                         for (x, &p) in line.iter().enumerate() {
@@ -1314,7 +1314,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 // (this, type, vertex format, vertices, count, [indices, index count,] flags):
                 // drawn on Metal (direct3d.rs).
                 let (kind, fvf, vertices, count) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-                let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| (0..arg(c, 6)).map(|i| crate::cpu::rd16(arg(c, 5) + 2 * i)).collect());
+                let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| (0..arg(c, 6)).map(|i| bridge::raw::rd16(arg(c, 5) + 2 * i)).collect());
                 let texture = dd.surface(dd.texture0).map(|t| crate::direct3d::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format, facing_arrow: crate::facing_arrows::drawing() });
                 match (read_vertices(fvf, vertices, count), dd.target_mems()) {
                     (Some(v), Some((t, d))) => {

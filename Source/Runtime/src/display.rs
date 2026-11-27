@@ -942,7 +942,7 @@ pub fn read_picture_rows_into(pixels: u32, pitch: u32, width: usize, height: usi
     out.resize(width * height, 0);
     for (y, row) in out.chunks_exact_mut(width).enumerate() {
         // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
-        let src = unsafe { std::slice::from_raw_parts(crate::cpu::base().add((pixels + y as u32 * pitch) as usize) as *const u8, width * 2) };
+        let src = unsafe { std::slice::from_raw_parts(bridge::raw::base().add((pixels + y as u32 * pitch) as usize) as *const u8, width * 2) };
         for (x, p) in row.iter_mut().enumerate() {
             *p = u16::from_le_bytes([src[2 * x], src[2 * x + 1]]);
         }

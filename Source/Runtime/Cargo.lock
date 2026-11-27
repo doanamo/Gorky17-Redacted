@@ -92,6 +92,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bridge"
+version = "0.1.0"
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1024,6 +1028,7 @@ dependencies = [
 name = "runtime"
 version = "0.1.0"
 dependencies = [
+ "bridge",
  "cpal",
  "objc2 0.5.3",
  "objc2-app-kit",

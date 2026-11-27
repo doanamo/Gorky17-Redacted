@@ -17,8 +17,8 @@
 //! active hero's items and scroll position). Otherwise the original runs.
 //! `--original-item-list-switch` turns it off.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd32, rd8, wr32};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd32, rd8, wr32};
 
 /// The item list's open flag (byte).
 const OPEN_FLAG: u32 = 0x006c_6248;

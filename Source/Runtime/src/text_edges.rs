@@ -25,7 +25,7 @@
 //! every loading screen does the same for any not made yet. The renderer keeps the fields by
 //! the texels' hash for the whole run (direct3d.rs, `Renderer::fonts`).
 
-use crate::cpu::{Cpu, rd32};
+use bridge::raw::{Cpu, rd32};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -59,7 +59,7 @@ pub fn font_new(c: &mut Cpu) -> bool {
     let object = c.ecx;
     let args: Vec<u32> = (1..=4).map(|i| rd32(c.esp + 4 * i)).collect();
     MAKING_FONT.store(true, Ordering::Relaxed);
-    crate::call_guest(c, MENU_FONT_NEW, &args);
+    bridge::raw::call_guest(c, MENU_FONT_NEW, &args);
     MAKING_FONT.store(false, Ordering::Relaxed);
     c.esp += 4 + 4 * 4; // ret 10h
     {
@@ -87,7 +87,7 @@ fn slot_name(number: u32) -> Option<String> {
     if name == 0 {
         return None;
     }
-    let bytes: Vec<u8> = (0..260).map(|i| crate::cpu::rd8(name + i)).take_while(|&b| b != 0).collect();
+    let bytes: Vec<u8> = (0..260).map(|i| bridge::raw::rd8(name + i)).take_while(|&b| b != 0).collect();
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -106,7 +106,7 @@ pub fn precache_fonts(c: &mut Cpu) {
             continue;
         }
         if rd32(rd32(TEXTURE_SLOTS + 4 * number) + 8) == 0 {
-            crate::call_guest(c, TEXTURE_LOAD, &[number]);
+            bridge::raw::call_guest(c, TEXTURE_LOAD, &[number]);
         }
         let record = rd32(TEXTURE_SLOTS + 4 * number);
         let texture = if record == 0 { 0 } else { rd32(record + 8) };
@@ -157,9 +157,9 @@ pub fn draw_char(c: &mut Cpu) -> bool {
     if crate::state().original_text_edges || !crate::state().direct3d || DRAWING.load(Ordering::Relaxed) {
         return false;
     }
-    let args: Vec<u32> = (1..=6).map(|i| crate::cpu::rd32(c.esp + 4 * i)).collect();
+    let args: Vec<u32> = (1..=6).map(|i| bridge::raw::rd32(c.esp + 4 * i)).collect();
     DRAWING.store(true, Ordering::Relaxed);
-    crate::call_guest(c, DRAW_MENU_CHAR, &args);
+    bridge::raw::call_guest(c, DRAW_MENU_CHAR, &args);
     DRAWING.store(false, Ordering::Relaxed);
     c.esp += 4 + 4 * 6; // ret 18h
     true

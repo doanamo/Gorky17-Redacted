@@ -1,14 +1,19 @@
-"""Checks Tools/Analysis/FunctionNames.txt, our names for the game's functions: every line has an
-address, a name, sure|guess and a description; every address is a function entry in
+"""Checks our names for the game's functions, the bridge's game_functions! entries
+(Source/Bridge/src/*.rs, read by FunctionNames.py): every entry has the format (a one-line
+description, sure|guess, the address, a name); every address is a function entry in
 Functions.json; names are unique, lowercase_with_underscores and valid C and Rust identifiers
-(not keywords); the lines are sorted by address.
+(not keywords); addresses are unique; within a module the entries are sorted by address.
 
-Usage: python3 -I Tools/Analysis/Scripts/CheckFunctionNames.py <FunctionNames.txt> <Functions.json>
+Usage: python3 -I Tools/Analysis/Scripts/CheckFunctionNames.py <Source/Bridge/src> <Functions.json>
 Prints each problem and "RESULT names=N sure=N guess=N problems=N".
 """
 import json
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import FunctionNames  # noqa: E402
 
 KEYWORDS = {
     # C
@@ -21,38 +26,36 @@ KEYWORDS = {
     "mod", "move", "mut", "pub", "ref", "self", "super", "trait", "true", "type", "unsafe", "use",
     "where", "yield",
 }
-LINE = re.compile(r"^(0x[0-9a-f]{8})\s+([a-z][a-z0-9_]*)\s+(sure|guess)\s+(\S.*)$")
+NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 def main(args):
     if len(args) != 2:
         sys.exit(__doc__)
-    entries = {int(f["entry"], 16) for f in json.load(open(args[1]))}
-    problems, names, counts, last = [], set(), {"sure": 0, "guess": 0}, -1
-    for n, raw in enumerate(open(args[0]), 1):
-        line = raw.rstrip("\n")
-        if not line.strip() or line.startswith("#"):
-            continue
-        m = LINE.match(line)
-        if not m:
-            problems.append(f"line {n}: not 'address name sure|guess description': {line}")
-            continue
-        addr, name, kind, _ = m.groups()
-        a = int(addr, 16)
-        if a not in entries:
-            problems.append(f"line {n}: {addr} is not a function entry")
-        if name in names:
-            problems.append(f"line {n}: name {name} used twice")
-        if name in KEYWORDS:
-            problems.append(f"line {n}: name {name} is a C or Rust keyword")
-        if a <= last:
-            problems.append(f"line {n}: {addr} not in address order")
-        names.add(name)
-        counts[kind] += 1
-        last = a
+    found, problems = FunctionNames.read(args[0])
+    functions = {int(f["entry"], 16) for f in json.load(open(args[1]))}
+    names, addresses, counts, last = {}, {}, {"sure": 0, "guess": 0}, {}
+    for e in found:
+        where = f"{os.path.basename(e.path)}:{e.line}"
+        if not NAME.match(e.name):
+            problems.append(f"{where}: name {e.name} is not lowercase_with_underscores")
+        if e.name in KEYWORDS:
+            problems.append(f"{where}: name {e.name} is a C or Rust keyword")
+        if e.name in names:
+            problems.append(f"{where}: name {e.name} used twice (also {names[e.name]})")
+        if e.address in addresses:
+            problems.append(f"{where}: {e.address:#010x} declared twice (also {addresses[e.address]})")
+        if e.address not in functions:
+            problems.append(f"{where}: {e.address:#010x} is not a function entry")
+        if e.address <= last.get(e.module, -1):
+            problems.append(f"{where}: {e.address:#010x} not in address order in {e.module}")
+        names.setdefault(e.name, where)
+        addresses.setdefault(e.address, where)
+        last[e.module] = e.address
+        counts[e.kind] += 1
     for p in problems:
         print(p)
-    print(f"RESULT names={len(names)} sure={counts['sure']} guess={counts['guess']} problems={len(problems)}")
+    print(f"RESULT names={len(found)} sure={counts['sure']} guess={counts['guess']} problems={len(problems)}")
 
 
 if __name__ == "__main__":

@@ -44,8 +44,8 @@
 //!   equipped weapon or armour (hero+0x3250, +0x3258);
 //! - then `hero_update_held` (`f_0042b300`) on the leaving hero, as the give does, to update what it holds.
 
-use crate::call_guest;
-use crate::cpu::{Cpu, rd32, wr32};
+use bridge::raw::call_guest;
+use bridge::raw::{Cpu, rd32, wr32};
 use std::sync::Mutex;
 
 /// The first object of the level's list, and where the next one is.
@@ -110,7 +110,7 @@ pub fn flag(hero: u32) -> u32 {
 }
 
 fn same_name(a: u32, b: u32) -> bool {
-    a > 0x1_0000 && b > 0x1_0000 && crate::cpu::read_cstr(a).eq_ignore_ascii_case(&crate::cpu::read_cstr(b))
+    a > 0x1_0000 && b > 0x1_0000 && bridge::raw::read_cstr(a).eq_ignore_ascii_case(&bridge::raw::read_cstr(b))
 }
 
 /// Gives every item `hero` owns to `leader` the way the game's give does (see the top of the
@@ -118,7 +118,7 @@ fn same_name(a: u32, b: u32) -> bool {
 /// Also used by `save_repair.rs`.
 pub fn give_items(c: &mut Cpu, hero: u32, leader: u32) -> (u32, u32) {
     let name = vcall(c, hero, V_NAME);
-    if name > 0x1_0000 && crate::cpu::read_cstr(name).eq_ignore_ascii_case(KEEPS_ITEMS.as_bytes()) {
+    if name > 0x1_0000 && bridge::raw::read_cstr(name).eq_ignore_ascii_case(KEEPS_ITEMS.as_bytes()) {
         return (0, 0);
     }
     let leader_name = vcall(c, leader, V_NAME);
@@ -170,7 +170,7 @@ pub fn leader(c: &mut Cpu) -> Option<u32> {
 pub fn hero_named(c: &mut Cpu, name: &str) -> Option<u32> {
     heroes(c).into_iter().find(|&h| {
         let n = vcall(c, h, V_NAME);
-        n > 0x1_0000 && String::from_utf8_lossy(&crate::cpu::read_cstr(n)).eq_ignore_ascii_case(name)
+        n > 0x1_0000 && String::from_utf8_lossy(&bridge::raw::read_cstr(n)).eq_ignore_ascii_case(name)
     })
 }
 
@@ -195,8 +195,8 @@ pub fn refresh(c: &mut Cpu) -> bool {
         let (moved, merged) = give_items(c, hero, leader);
         eprintln!(
             "gorky17: {} left the party: {moved} items to {}, {merged} ammo stacks added to theirs",
-            String::from_utf8_lossy(&crate::cpu::read_cstr(name)),
-            String::from_utf8_lossy(&crate::cpu::read_cstr(leader_name))
+            String::from_utf8_lossy(&bridge::raw::read_cstr(name)),
+            String::from_utf8_lossy(&bridge::raw::read_cstr(leader_name))
         );
     }
     false
@@ -215,8 +215,8 @@ pub fn removed(c: &mut Cpu) -> bool {
     let (moved, merged) = give_items(c, hero, leader);
     eprintln!(
         "gorky17: {} was deleted in the party: {moved} items to {}, {merged} ammo stacks added to theirs",
-        String::from_utf8_lossy(&crate::cpu::read_cstr(name)),
-        String::from_utf8_lossy(&crate::cpu::read_cstr(leader_name))
+        String::from_utf8_lossy(&bridge::raw::read_cstr(name)),
+        String::from_utf8_lossy(&bridge::raw::read_cstr(leader_name))
     );
     false
 }

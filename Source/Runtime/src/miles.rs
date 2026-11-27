@@ -17,7 +17,7 @@
 //! **Shutdown keeps the loaded sounds** (stops them): the game starts Miles again after each
 //! video, and keeping its handles valid is the safe choice whether or not it loads them again.
 
-use crate::cpu::{Cpu, arg, rd8, stdcall_return};
+use bridge::raw::{Cpu, arg, rd8, stdcall_return};
 use std::sync::Arc;
 use std::time::Duration;
 

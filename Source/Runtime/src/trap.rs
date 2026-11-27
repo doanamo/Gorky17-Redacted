@@ -63,7 +63,7 @@ pub fn holding() -> bool {
 
 /// Flip (ddraw.rs, the game thread): the game's screen may have changed.
 pub fn game_frame() {
-    let holds = holds_on_screen(crate::cpu::rd32(SCREEN));
+    let holds = holds_on_screen(bridge::raw::rd32(SCREEN));
     WANTED.store(holds, Ordering::Relaxed);
     crate::vsync::set_menu(!holds); // the menus (and the start-up) draw at most 60 a second
 }

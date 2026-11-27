@@ -35,7 +35,7 @@
 //! `--shadow-penumbra F` (the radius at a shadow's tip as a share of its length; 0 = off),
 //! `--original-shadows` turns it off.
 
-use crate::cpu::{Cpu, rd8, rd32, wr16};
+use bridge::raw::{Cpu, rd8, rd32, wr16};
 use std::sync::Mutex;
 
 /// The blur radius at a shadow's tip, as a share of the shadow's length on screen, unless asked
@@ -170,7 +170,7 @@ pub fn caster(c: &mut Cpu) -> bool {
     let args: [u32; 7] = std::array::from_fn(|i| rd32(c.esp + 4 + 4 * i as u32));
     let before = rd32(this + 0x2000);
     STATE.lock().unwrap().calling = true;
-    crate::call_guest(c, SHADOW_PROJECT_CASTER, &args);
+    bridge::raw::call_guest(c, SHADOW_PROJECT_CASTER, &args);
     let mut s = STATE.lock().unwrap();
     s.calling = false;
     let after = rd32(this + 0x2000);
@@ -398,7 +398,7 @@ pub fn upload(c: &mut Cpu) -> bool {
     for y in area.y0..area.y1 {
         sums[y * t + area.x0..y * t + area.x1].fill(0);
     }
-    let mem = crate::cpu::base();
+    let mem = bridge::raw::base();
     let n = side as usize;
     for k in (0..64).filter(|&k| used[k]) {
         let (cx, cy) = ((k % 8) * cell, (k / 8) * cell);

@@ -520,8 +520,15 @@ Entry point `video_skip.rs`.
 - **The first battle** writes its own `SaveGame\battle.sav`, not a menu slot. Repro scripts: `BattleSave.txt`, `Battle.txt`.
 - **A game-thread panic exits with code 101** so unattended runs cannot hang in the event loop.
 
-### Replacement hooks
-- `Source/Native/hooks.txt` lists the game functions that call the runtime on entry; a hook that does the work must return exactly as the game function would (stack and eax). The `build` group checks the list.
+### The bridge and the hooks
+- **Layers:** the generated C calls the runtime only through the bridge (`Source/Bridge`): hooks (`rt_replaced`, `rt_entered`) and Windows functions (`rt_dispatch_external`, still in `main.rs` on `bridge::raw` until the Windows layer is ported). The bridge keeps the current game thread's `Cpu` (set at every entry from the C; each game thread keeps one `Cpu` for its life), so typed code calls the game without passing registers around.
+- **Declarations** (`Source/Bridge/src/macros.rs`): `game_functions!` (address, `sure`/`guess`, calling convention, typed signature or `untyped`), `game_struct!` (a handle type with its fields by offset, arrays, and vtable methods) and `Var` constants for globals. The runtime gets `Var`s and handles, never addresses: they have no public address or arithmetic, and the trait methods that read memory or turn a handle into a number take a `Token` only the bridge can make (their `Debug` output shows the address, for logs). A field not understood yet is still declared, with what is known.
+- **Hooks:** `Source/Native/hooks.txt` lists the hooked functions (the recompiler builds the calls from it); `Source/Runtime/src/hooks.rs` gives each exactly one hook, and the bridge stops the program at startup when the two disagree (a line without a hook, a hook without a line, a wrong kind, a function hooked twice). Features sharing a function are called in order by its one hook.
+- **Typed hooks** get the arguments as the convention passes them and return a `Flow`: `RunOriginal` (the bridge puts ecx and edx back first, as game calls inside the hook may change them) or `Done(result)` (eax set unless the function returns nothing; the return address popped, and the stack arguments too unless cdecl). `name::original(...)` calls the hooked function's own code once, past its hook.
+- **Raw hooks** (`raw::replace`) are for modules not yet ported: they get the `Cpu` and must return exactly as the game function would (stack and eax). `raw::legacy` hands a typed hook's call to a raw handler on the entry registers.
+- **Exceptions:** a game exception may `longjmp` over a hook that calls game code (`Tools/Recompiler/Design.md`, section 15), so such hooks keep no `Drop` values or lock guards across those calls (`chest_take.rs` uses fixed arrays for that reason).
+- **Checks:** the startup check above; the bridge's unit tests (smoke: each convention's arguments, result and stack on a stand-in for guest memory and the generated code); `CheckBoundary.sh` (smoke) for the ported modules, whose lists of unported and host-only modules may only shrink; the `build` group checks hooks.txt.
+- **Declarations are checked when built:** a typed entry with more than 16 arguments, or a thiscall without `this`, does not compile.
 
 ### The cursor
 - **The game draws its cursor into the frame** (sprite set `mouse.spr`), so it lags a frame; by default the port takes those draws and shows them as the Mac's cursor instead (`cursor.rs`). Deterministic and background runs keep the game's.
@@ -564,8 +571,8 @@ Entry point `video_skip.rs`.
 - Study tools: `Tools/Analysis/Scripts/CompareItems.py`, `ItemsByOwner.py`, `Tools/Analysis/Ghidra/Scripts/FindFieldUse.java`.
 
 ### Ammo taken from a chest
-- **Original bug:** taking ammo from a chest adds it to the hero's existing stack of that id and deletes the chest item either way, so ammo the hero has no stack for is lost. The port routes such items through the normal ownership path (`chest_take.rs`). Repro: `ReproChest.sh`, `DartsChest.txt`.
-- **Not determined:** how Cole's darts stack vanished from the save where this was found.
+- **Original bug:** taking ammo from a chest adds it to the hero's existing stack of that id and deletes the chest item either way, so ammo the hero has no stack for is lost. The port routes such items through the normal ownership path (`chest_take.rs`). Repro: `ReproChest.sh`, `DartsChest.txt`, which need the user's quick save of the time and no longer reach the bug: every hero's starting gear holds a stack of every ammo id (`DATAMINE.md`, "Ammo"), so it needs Medusa (who owns only her attacks) or a stack lost another way.
+- **Not determined:** how Cole's darts stack vanished from the save where this was found; a likely cause, not tested, is the inventory bug below followed by a location change.
 
 ### Items of heroes who leave or die
 - **The game drops a leaving hero's items**; the port gives them to the leader (`party.rs`). It does not repair saves where a hero already left (`save_repair.rs` can).
@@ -574,7 +581,7 @@ Entry point `video_skip.rs`.
 - **Not determined:** items found owned but at place 0 and position 0,0,0, which vanish at the next location change; one known cause is below, `Item_SetPlace` is another candidate.
 
 ### An item held on the mouse when the inventory closes
-- **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts it back in the bag (`inventory_close.rs`). Repro: `InventoryEscape.txt`.
+- **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts it back in the bag (`inventory_close.rs`). Repro: `INPUT=Source/Verify/Inputs/InventoryEscape.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 420 --dump-items 415 [--original-inventory]` (from the battle save: Cole's pistol picked up, then Escape); fixed: the log line and the pistol at place 1; original: no line, place 0.
 
 ### Using items one after another
 - **The original ends use mode after each item** (each bandage is its own object); out of battle the port picks up the next of the same id (`item_reuse.rs`). Repro: `ReproItemReuse.sh`.

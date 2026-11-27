@@ -11,7 +11,7 @@
 //!   0x7ffde000             the thread's data block (TIB): fs:[0] etc.
 //!   0xffff0000 + n         placeholder addresses of Windows functions (never real memory)
 
-use crate::cpu::{rd16, rd32, read_cstr, write_bytes, wr32};
+use bridge::raw::{rd16, rd32, read_cstr, write_bytes, wr32};
 use std::ffi::c_void;
 
 pub const STACK_LIMIT: u32 = 0x0020_0000;
@@ -49,7 +49,7 @@ pub fn reserve_memory() {
         std::process::exit(3);
     }
     unsafe {
-        crate::cpu::mem = p as *mut u8;
+        bridge::raw::mem = p as *mut u8;
         rt_guard_low_memory();
     }
 }
@@ -107,7 +107,7 @@ pub fn load(path: &str) -> Image {
 
 /// The main thread's data block: fs:[0] heads the exception handler chain (empty: -1),
 /// fs:[4] and fs:[8] are the stack's top and limit, fs:[0x18] points to the block itself.
-pub fn setup_thread(c: &mut crate::cpu::Cpu) {
+pub fn setup_thread(c: &mut bridge::raw::Cpu) {
     c.fs_base = TIB;
     wr32(TIB, 0xffff_ffff);
     wr32(TIB + 4, STACK_TOP);

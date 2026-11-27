@@ -28,7 +28,7 @@
 
 use std::cell::Cell;
 
-use crate::cpu::{rd32, rd8, wr32, Cpu};
+use bridge::raw::{rd32, rd8, wr32, Cpu};
 use crate::widescreen::{STATS_POPUP_UPDATE, WEAPON_SKILLS_UPDATE};
 
 /// The current mode (the level-up screen when it is the stats popup).
@@ -225,7 +225,7 @@ pub fn update(c: &mut Cpu, function: u32) -> bool {
     TRACKS.with(|c| c.set(tracks));
     UPDATING.with(|u| u.set(true));
     if !crate::widescreen::popup_update(c, function) {
-        c.eax = crate::call_guest(c, function, &[]);
+        c.eax = bridge::raw::call_guest(c, function, &[]);
         c.esp += 4; // only the return address
     }
     UPDATING.with(|u| u.set(false));
