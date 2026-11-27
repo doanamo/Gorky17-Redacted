@@ -104,7 +104,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Tranquilizers should stun for one round only [Medium]
 - Increase enemy health in hard mode (depends on the difficulty levels, Gameplay) [Medium]
 - The flammable status effect should last longer than one player turn [Medium]
-- Flammable has no effect on flame-resistant enemies, which also makes vodka's flammable setup useless against them. Decide whether resistance should reduce the effect rather than cancel it [Medium]
+- Items that make enemies flammable (e.g. vodka) do almost nothing: the status should clearly raise fire damage, also on enemies already weak to fire, and on flame-resistant enemies (where it now has no effect) it could remove or reduce the resistance instead of being cancelled by it [Medium]
 
 ## Settings
 
