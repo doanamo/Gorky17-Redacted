@@ -130,7 +130,7 @@ Costs: `PERFORMANCE.md`.
 ### The fps overlay
 - **The game has its own counter:** tuning variable `fps` prints a line in locations only (`DATAMINE.md`, "The developer console"; `FpsGame.txt`). Console commands are tried before variables, so our `fps` command hides it; `fps game` toggles the game's.
 - **GPU time is time, not load:** at a low GPU clock the same work takes longer.
-- **Why repeats aren't re-presented:** the video player hands over the same picture ~3000 times a second; presenting each starved the window thread of the video-skip keys.
+- **Why repeats aren't re-presented:** in deterministic runs the video player hands over the same picture ~3000 times a second (real time waits for the next picture, "DirectShow multimedia streams"); presenting each starved the window thread of the video-skip keys.
 - **Known gap:** `level 03_museum` typed in the main menu does not leave it.
 
 ## The picture: Direct3D on Metal
@@ -463,7 +463,8 @@ Entry point `soundtrack.rs`.
 
 ### DirectShow multimedia streams (`amstream.rs`)
 - **What the game uses:** `IAMMultiMediaStream` with the primary video on its DirectDraw object and audio on the default renderer; it pulls pictures with sample `Update`, polls `GetTime` against `GetDuration`, and copies rows from a locked first-version surface onto the screen itself.
-- **No `Flip` during videos:** pictures reach the window only on unlocks of the primary, hundreds per second; identical pictures are dropped so window events aren't starved.
+- **No `Flip` during videos:** pictures reach the window only on unlocks of the primary; identical pictures are dropped so window events aren't starved.
+- **The original player never waits:** `play_video` (`f_00436ae0`) loops `Update`, copy, unlock without a pause, so a new picture every 1/15 s is copied onto the screen thousands of times a second (a whole core). In real time `Update` sleeps when no new picture is due, until the next one, at most one refresh; deterministic runs keep the busy loop (their timing and screen counts stay as they are).
 - **Sound starts late in some files:** `topware` and `introkon` start audio 0.2 s after the first picture; the offset must be kept.
 - **FFmpeg's log is silenced:** its messages contain memory addresses that break deterministic logs.
 - **Check:** `TestRuntime.sh` (video log lines with sound length and start).
@@ -480,6 +481,7 @@ Entry point `soundtrack.rs`.
 ### Denoise, deblocking and grain
 - **The source grain** is ~3× stronger in dark areas and mostly carried over in still shots (the codec copies unchanged blocks until refresh, which flickers). It is almost all in luma.
 - **Why filter at all:** MetalFX sharpens raw grain into a zigzag texture and MS-MPEG-4 blocks (8×8, no in-loop deblocking) into a grid; so deblock, then temporal average where still, then non-local means, then add grain **after** MetalFX.
+- **Non-local means runs on the GPU** (a compute kernel on its own queue, the worker waiting for it): on the CPU it was the cutscenes' main cost, about two cores. Its pictures match the CPU filter's except ±1 in about 0.1% of luma values (float rounding, `exp`).
 - **Check:** `StudyVideos.sh` (`--processed` dumps; `Video*.py` scripts). Costs: `PERFORMANCE.md`.
 - **Not checked on screen:** the 12 in-game cinematics other than the opening.
 

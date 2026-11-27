@@ -437,6 +437,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let time = stream_time(started);
             let target = s.ddraw.surface(surface).map(|sf| (sf.pixels, sf.pitch));
             let st = s.amstream.stream(owner).expect("stream");
+            let mut pause = None;
             if let (Some(video), Some((pixels, pitch))) = (st.video.as_mut(), target) {
                 // SAFETY: the surface's pixels are `pitch * height` bytes of guest memory, made
                 // for this video's size (CreateSample).
@@ -444,6 +445,17 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 if shown && trace {
                     eprintln!("  video picture at {time:.2} s");
                 }
+                // Nothing new: the game's player (play_video, f_00436ae0) would copy the same
+                // picture onto the screen again at once, thousands of times a second (a core
+                // kept busy). In real time it waits here for the next picture instead, at most
+                // one refresh, so keys and the video's end are seen as soon as before.
+                if !shown {
+                    let left = video.next_time().map_or(f64::INFINITY, |next| next - time);
+                    pause = Some((left * 1000.0).ceil().clamp(1.0, (1000 / crate::clock::REFRESH_HZ) as f64) as u32);
+                }
+            }
+            if let Some(ms) = pause.filter(|_| !s.clock.is_deterministic()) {
+                crate::threads::sleep(ms);
             }
             stdcall_return(c, 5, S_OK);
         }

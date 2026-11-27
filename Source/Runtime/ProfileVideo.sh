@@ -1,9 +1,11 @@
 #!/bin/bash
-# How long the game's thread waits for video pictures (ffmpeg.rs, `Video`: a worker decodes and
-# denoises them ahead). A new game (NewGame.txt) in real time plays the opening cutscene
-# (introkon.asf) for 40 s (--skip-videos-after), then the run ends; --log-video-waits logs the
+# What a cinematic costs and how long the game's thread waits for its pictures (ffmpeg.rs,
+# `Video`: a worker decodes and denoises them ahead). A new game (NewGame.txt) in real time plays
+# the opening cutscene (introkon.asf) for 40 s (--skip-videos-after), then the run ends.
+# From 10 s to 30 s in: the process's CPU time (all threads, also those that have ended) as % of
+# one core, the GPU's utilisation (system-wide), and a 6 s CPU sample. --log-video-waits logs the
 # waits when the video closes. Background (60 frames a second by the timer, no window), fresh
-# saves folder; log in Build/Logs/Profile/Video-NAME.txt.
+# saves folder; log in Build/Logs/Profile/Video-NAME.txt, sample in Video-NAME-sample.txt.
 #
 # Usage: Source/Runtime/ProfileVideo.sh NAME [game options]   e.g. ProfileVideo.sh off --video-nlmeans 0
 set -euo pipefail
@@ -12,13 +14,31 @@ cd "$root"
 name=$1; shift
 L=Build/Logs/Profile
 mkdir -p "$L"
+if pgrep -f "Build/gorky17 .*--saves Build/Repro/ProfileVideoSaves" > /dev/null; then
+    echo "ProfileVideo: a profile game is already running; stop it first" >&2; exit 1
+fi
 rm -rf Build/Repro/ProfileVideoSaves
 mkdir -p Build/Repro/ProfileVideoSaves
-set +e
 Build/gorky17 --background --skip-intro-videos --saves Build/Repro/ProfileVideoSaves \
     --input Source/Runtime/NewGame.txt --skip-videos-after 40 --quit-after 55 --log-video-waits \
-    "$@" Game/gorky17.exe > "$L/Video-$name.txt" 2>&1
+    "$@" Game/gorky17.exe > "$L/Video-$name.txt" 2>&1 &
+game=$!
+trap 'kill $game 2> /dev/null || true' EXIT
+sleep 10
+# The process's CPU seconds (ps: [[h:]m:]s.cc).
+cpu() { ps -o time= -p $game | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }'; }
+gpu() { ioreg -r -c IOAccelerator -d 1 | grep -o '"Device Utilization %"=[0-9]*' | head -1 | cut -d= -f2; }
+before=$(cpu)
+sample $game 6 1 -file "$L/Video-$name-sample.txt" > /dev/null 2>&1 &
+g=0
+for i in $(seq 20); do sleep 1; g=$((g + $(gpu))); done
+after=$(cpu)
+set +e
+wait $game
 status=$?
 set -e
+trap - EXIT
 echo "ProfileVideo $name: exit $status (4: --quit-after, normal)"
+awk -v b="$before" -v a="$after" 'BEGIN { printf "  CPU: %.0f%% of one core\n", (a - b) / 20 * 100 }'
+echo "  GPU: device utilisation $((g / 20))% (mean of 20 readings)"
 grep -E "video \"|pictures shown|warning" "$L/Video-$name.txt" || true

@@ -122,6 +122,8 @@ Things the original game does on purpose or by oversight that the port could do 
 - Look at the widescreen write-only interface Lock with enemy attack effects and a fade between locations (`PERFORMANCE.md`, "How a frame's Locks work") [Low]
 - Widescreen battle panel: `scale_onto` costs about 0.15 ms each time the panel is drawn (its 68 rows at the frame's width, area sampling in floats); skip it when the panel's pixels are unchanged since the last draw, or make it integer (`PERFORMANCE.md`, "The Trabant battle") [Low]
 - MSAA traffic: the background, shadow and 3D passes each load, store and resolve all 4 samples at twin size (the shadow pass's fixed cost is 1.7–1.9 ms at 3.5×, `--shadow-debug 3`); use memoryless MSAA and merge the passes (estimated 3–4 ms saved, no picture change); do it after render scale and measure what is left [Medium]
+- Cinematics (`PERFORMANCE.md`, "Cinematics"): move the look-ahead denoise (`denoise_window_with`, `window_means`) to the GPU next to non-local means, or at least onto threads that last (it spawns fresh ones every picture) [Low]
+- Cinematics: non-local means computes each 5×5 patch distance in full (about 6 ms of GPU a picture); running sums in threadgroup memory would cut it [Low]
 
 #### Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`)
 

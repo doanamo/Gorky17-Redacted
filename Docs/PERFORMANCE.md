@@ -13,6 +13,8 @@ Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3
 | `SurveyHitch.sh WEAPON[:AMMO] ...`, `SampleHitch.sh` | Frames over 30 ms, and fonts made, while a hero fires each weapon in the first battle; a CPU sample through the first shot |
 | `ProfileBridge.sh`, `ProfileRender.sh`, `ProfileShadows.sh` | The first-battle repro (`ReproBattle.sh`): bridge timing, ms a frame by resolution and MSAA, the shadow stages |
 | `ProfilePower.sh`, `ProfileMenu.sh` | Real time at 60 Hz: CPU % of one core and GPU utilisation (`ioreg`, system-wide) |
+| `ProfileVideo.sh NAME [options]` | The opening cutscene in real time: CPU % of one core for the whole process (ended threads too), GPU utilisation, a 6 s CPU sample, how long the game waited for pictures |
+| `--dump-video FILE OUT --processed` (game option) | Every picture of a video through the video layer's filters as fast as possible: its wall time with and without a filter is that filter's cost |
 | `CompareShadowFrames.sh`, `CompareWideInterfaceLock.sh`, `DiffBmp.py` | Pictures before and after a change, to prove a change keeps the picture |
 | `--log-bridge` (game option) | Per frame: frame time, CPU wait, GPU busy, each command buffer's GPU time, painted pixels |
 | `--log-pacing` (game option) | Per frame, in a visible window: game thread work and wait for the refresh, refreshes counted, how late the main thread counted one, the presenter's drawing time, mouse moves; window sizes. `pacing.rs` |
@@ -59,6 +61,14 @@ The bridge between the game's CPU drawing and the GPU, and the usual place a fra
 - The map is 1024², fitted to the casters in the light's view.
 - The scenery's depths come from the renderer's depth cache. The map's triangles, facing points and feet go into pooled buffers.
 - What is left: the pass's fixed cost (above), and the shadow texture upload on the CPU (`TODO.md`).
+
+## Cinematics
+
+The opening (`introkon`, 640×180, 15 pictures a second) with the defaults (`ProfileVideo.sh`):
+- **About a third of one core** in all, the GPU 20–30% utilised (system-wide).
+- **Non-local means on the GPU: about 6 ms a picture**, the worker waiting for it (`--dump-video` of `guard2`, 553 pictures: about 4.2 s, 1.0 s with `--video-nlmeans 0`, both without deblocking and look-ahead). The kernel computes each 5×5 patch distance in full (25 lookups an offset).
+- **The rest is CPU:** the look-ahead denoise (`denoise_window_with`) and its 3×3 means are the biggest part, about a third of the total, with fresh threads for every picture; then FFmpeg's decoding and conversions, and the Unlock's painting of the video's frames.
+- **The game's thread** sleeps between pictures in real time (`RUNTIME.md`, "DirectShow multimedia streams"); in deterministic runs it copies the same picture thousands of times a second.
 
 ## Cost of the options
 

@@ -510,168 +510,153 @@ pub fn video_nlmeans() -> f32 {
 }
 
 /// `nlmeans`' patch radius (5×5 patches: the grain's blotches are bigger than a pixel, so the
-/// patches must be bigger still to tell them from texture) and search radius (pixels each way).
+/// patches must be bigger still to tell them from texture), as `NLMEANS_SHADER` has it; its
+/// search radius there is 6 pixels each way.
 const PATCH: usize = 2;
-const REACH: i32 = 6;
 
 /// Non-local means (Buades, Coll and Morel 2005) on a video picture (`width` × `height`,
-/// 0xAARRGGBB), in place: each pixel becomes the weighted mean of the pixels within `REACH`
+/// 0xAARRGGBB), in place: each pixel becomes the weighted mean of the pixels within 6 each way
 /// whose surroundings (the 5×5 patch around each) look alike: weight exp(-max(d² - 2σ², 0) /
 /// h²), d² the mean squared difference of the two patches per channel, σ the picture's noise
 /// level as decoded (`noise`, `noise_level`), h = `factor` × σ; the pixel itself weighs as much
 /// as its best match. Unlike a sigma filter, which averages a pixel
 /// only with neighbours of a similar level and so flattens dark areas into patches ("painted"), texture
 /// is averaged with texture that matches it and survives, while the grain, which matches
-/// nothing in particular, is averaged away. The work is split by rows over the CPU's cores;
-/// each offset's patch distances come from running sums (the cost doesn't grow with the patch).
+/// nothing in particular, is averaged away. Runs on the GPU (`NLMEANS_SHADER`, its own queue)
+/// and waits for it: on the CPU it took about two cores at the videos' 15 pictures a second.
+/// Without Metal the picture stays as it is (a warning, once).
 pub fn nlmeans(pixels: &mut [u32], width: usize, height: usize, noise: f32, factor: f32) {
     let n = width * height;
     if factor <= 0.0 || noise <= 0.0 || pixels.len() < n || width <= 2 * PATCH || height <= 2 * PATCH {
         return;
     }
-    // The channels as separate planes, padded by the reach and the patch on every side with
-    // the edge pixels repeated: no clamping in the loops below (the same values as clamping).
-    let pad = REACH as usize + PATCH;
-    let (pw, ph) = (width + 2 * pad, height + 2 * pad);
-    let mut planes = [vec![0.0f32; pw * ph], vec![0.0f32; pw * ph], vec![0.0f32; pw * ph]];
-    for py in 0..ph {
-        let y = py.saturating_sub(pad).min(height - 1);
-        for px in 0..pw {
-            let v = pixels[y * width + px.saturating_sub(pad).min(width - 1)];
-            planes[0][py * pw + px] = ((v >> 16) & 0xff) as f32;
-            planes[1][py * pw + px] = ((v >> 8) & 0xff) as f32;
-            planes[2][py * pw + px] = (v & 0xff) as f32;
-        }
+    static GPU: Mutex<Option<Result<NlmeansGpu, ()>>> = Mutex::new(None);
+    let mut gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = gpu.get_or_insert_with(|| NlmeansGpu::new().map_err(|e| eprintln!("gorky17: warning: no video denoise (non-local means): {e}")));
+    if let Ok(gpu) = gpu {
+        gpu.run(&mut pixels[..n], width, height, (factor * noise).powi(2), 2.0 * noise * noise);
     }
-    let h2 = (factor * noise).powi(2);
-    let s2 = 2.0 * noise * noise;
-    let area = ((2 * PATCH + 1) * (2 * PATCH + 1)) as f32;
-    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(16);
-    let band = height.div_ceil(threads);
-    let mut out = vec![0u32; n];
-    let exp_table = &*EXP_TABLE;
-    std::thread::scope(|scope| {
-        for (b, chunk) in out.chunks_mut(band * width).enumerate() {
-            let [p0, p1, p2] = &planes;
-            scope.spawn(move || {
-                let (y0, y1) = (b * band, (b * band + chunk.len() / width).min(height));
-                let rows = y1 - y0;
-                let cw = width + 2 * PATCH;
-                let mut sum = [vec![0.0f32; rows * width], vec![0.0f32; rows * width], vec![0.0f32; rows * width]];
-                let mut total = vec![0.0f32; rows * width];
-                let mut best = vec![0.0f32; rows * width];
-                // Per offset: each pixel's squared difference (summed over channels) for the rows
-                // the band's patches reach, summed down each column over the patch's height, then
-                // along each row over its width.
-                let reach_rows = rows + 2 * PATCH;
-                let mut diff = vec![0.0f32; reach_rows * width];
-                let mut column = vec![0.0f32; rows * cw];
-                let mut run = vec![0.0f32; width];
-                let mut window = vec![0.0f32; width];
-                for dy in -REACH..=REACH {
-                    for dx in -REACH..=REACH {
-                        if dx == 0 && dy == 0 {
-                            continue;
-                        }
-                        let shift = (dy * pw as i32 + dx) as isize;
-                        for r in 0..reach_rows {
-                            // Padded row of picture row y0 + r − PATCH.
-                            let a = (y0 + r + pad - PATCH) * pw + pad;
-                            let c = (a as isize + shift) as usize;
-                            let d = &mut diff[r * width..(r + 1) * width];
-                            let (a0, a1, a2) = (&p0[a..a + width], &p1[a..a + width], &p2[a..a + width]);
-                            let (c0, c1, c2) = (&p0[c..c + width], &p1[c..c + width], &p2[c..c + width]);
-                            for x in 0..width {
-                                d[x] = (a0[x] - c0[x]).powi(2) + (a1[x] - c1[x]).powi(2) + (a2[x] - c2[x]).powi(2);
-                            }
-                        }
-                        run.copy_from_slice(&diff[..width]);
-                        for r in 1..2 * PATCH + 1 {
-                            for (s, d) in run.iter_mut().zip(&diff[r * width..(r + 1) * width]) {
-                                *s += d;
-                            }
-                        }
-                        for r in 0..rows {
-                            let row = &mut column[r * cw..(r + 1) * cw];
-                            row[PATCH..PATCH + width].copy_from_slice(&run);
-                            row[..PATCH].fill(run[0]);
-                            row[PATCH + width..].fill(run[width - 1]);
-                            if r + 1 < rows {
-                                let (add, sub) = (&diff[(r + 2 * PATCH + 1) * width..][..width], &diff[r * width..][..width]);
-                                for x in 0..width {
-                                    run[x] += add[x] - sub[x];
-                                }
-                            }
-                        }
-                        for r in 0..rows {
-                            let row = &column[r * cw..(r + 1) * cw];
-                            let mut s: f32 = row[..2 * PATCH + 1].iter().sum();
-                            for x in 0..width {
-                                window[x] = s;
-                                if x + 1 < width {
-                                    s += row[x + 2 * PATCH + 1] - row[x];
-                                }
-                            }
-                            let c = ((y0 + r + pad) * pw + pad) as isize + shift;
-                            let c = c as usize;
-                            let (c0, c1, c2) = (&p0[c..c + width], &p1[c..c + width], &p2[c..c + width]);
-                            let i = r * width;
-                            let [s0, s1, s2_] = &mut sum;
-                            let (s0, s1, s2_) = (&mut s0[i..i + width], &mut s1[i..i + width], &mut s2_[i..i + width]);
-                            let (t, bst) = (&mut total[i..i + width], &mut best[i..i + width]);
-                            for x in 0..width {
-                                let d2 = window[x] / (3.0 * area);
-                                let e = (d2 - s2).max(0.0) / h2;
-                                let w = exp_table.weight(e);
-                                if w > 1e-4 {
-                                    s0[x] += w * c0[x];
-                                    s1[x] += w * c1[x];
-                                    s2_[x] += w * c2[x];
-                                    t[x] += w;
-                                    bst[x] = bst[x].max(w);
-                                }
-                            }
-                        }
-                    }
-                }
-                for r in 0..rows {
-                    let a = (y0 + r + pad) * pw + pad;
-                    for x in 0..width {
-                        let i = r * width + x;
-                        let own = [p0[a + x], p1[a + x], p2[a + x]];
-                        let w = best[i].max(1e-3);
-                        let t = total[i] + w;
-                        let v = |k: usize, shift: u32| (((sum[k][i] + w * own[k]) / t).round().clamp(0.0, 255.0) as u32) << shift;
-                        chunk[i] = 0xff00_0000 | v(0, 16) | v(1, 8) | v(2, 0);
-                    }
-                }
-            });
-        }
-    });
-    pixels[..n].copy_from_slice(&out);
 }
 
-/// exp(−e) for `nlmeans`' weights from a table, linearly interpolated (off by under 2·10⁻⁶, far
-/// below a level; the exp itself was most of the filter's time), 0 from e = 9.3 (under the
-/// 1e-4 the filter leaves out anyway).
-struct ExpTable(Vec<f32>);
-
-const EXP_STEPS: f32 = 256.0;
-const EXP_END: f32 = 9.3;
-
-static EXP_TABLE: std::sync::LazyLock<ExpTable> =
-    std::sync::LazyLock::new(|| ExpTable((0..=(EXP_END * EXP_STEPS) as usize + 1).map(|i| (-(i as f32) / EXP_STEPS).exp()).collect()));
-
-impl ExpTable {
-    #[inline]
-    fn weight(&self, e: f32) -> f32 {
-        if e >= EXP_END {
-            return 0.0;
+/// `nlmeans` on the GPU: one thread a pixel; each 16×16 group first loads its pixels and the 8
+/// around them (search plus patch radius), edges repeated, into threadgroup memory. A patch's
+/// columns are clamped to the picture before the offset is added, as the CPU filter's running
+/// sums had it (the same pictures up to rounding).
+const NLMEANS_SHADER: &str = r#"
+#include <metal_stdlib>
+using namespace metal;
+constant int PATCH = 2;
+constant int REACH = 6;
+constant int PAD = PATCH + REACH;
+constant int TILE = 16;
+constant int SPAN = TILE + 2 * PAD;
+struct NlmeansParams { uint width; uint height; float h2; float s2; };
+static float3 channels(uint v) { return float3(float((v >> 16) & 0xff), float((v >> 8) & 0xff), float(v & 0xff)); }
+kernel void nlmeans(device const uint *in [[buffer(0)]], device uint *out [[buffer(1)]],
+                    constant NlmeansParams &p [[buffer(2)]],
+                    uint2 group [[threadgroup_position_in_grid]], uint2 local [[thread_position_in_threadgroup]]) {
+    threadgroup float3 tile[SPAN][SPAN];
+    int w = int(p.width), h = int(p.height);
+    int2 origin = int2(group) * TILE - PAD;
+    for (int i = int(local.y) * TILE + int(local.x); i < SPAN * SPAN; i += TILE * TILE) {
+        int x = clamp(origin.x + i % SPAN, 0, w - 1), y = clamp(origin.y + i / SPAN, 0, h - 1);
+        tile[i / SPAN][i % SPAN] = channels(in[y * w + x]);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    int2 g = int2(group) * TILE + int2(local);
+    if (g.x >= w || g.y >= h) return;
+    int cx = int(local.x) + PAD, cy = int(local.y) + PAD;
+    int cols[2 * PATCH + 1];
+    for (int k = 0; k <= 2 * PATCH; k++) cols[k] = clamp(g.x + k - PATCH, 0, w - 1) - origin.x;
+    float3 sum = 0.0;
+    float total = 0.0, best = 0.0;
+    const float norm = 1.0 / (3.0 * float((2 * PATCH + 1) * (2 * PATCH + 1)));
+    for (int dy = -REACH; dy <= REACH; dy++) {
+        for (int dx = -REACH; dx <= REACH; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            float d = 0.0;
+            for (int py = -PATCH; py <= PATCH; py++) {
+                for (int k = 0; k <= 2 * PATCH; k++) {
+                    float3 e = tile[cy + py][cols[k]] - tile[cy + py + dy][cols[k] + dx];
+                    d += dot(e, e);
+                }
+            }
+            float wt = exp(-max(d * norm - p.s2, 0.0) / p.h2);
+            if (wt > 1e-4) {
+                sum += wt * tile[cy + dy][cx + dx];
+                total += wt;
+                best = max(best, wt);
+            }
         }
-        let f = e * EXP_STEPS;
-        let i = f as usize;
-        let t = f - i as f32;
-        self.0[i] + t * (self.0[i + 1] - self.0[i])
+    }
+    float own = max(best, 1e-3);
+    float3 v = clamp(round((sum + own * tile[cy][cx]) / (total + own)), 0.0, 255.0);
+    out[g.y * w + g.x] = 0xff000000u | uint(v.x) << 16 | uint(v.y) << 8 | uint(v.z);
+}
+"#;
+
+/// `NLMEANS_SHADER`'s kernel, its own command queue (the game's and the window's queues never
+/// wait for it), and shared buffers for the last picture size.
+struct NlmeansGpu {
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pipeline: Retained<ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
+    buffers: Option<(usize, [Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>; 2])>,
+}
+
+// SAFETY: Metal command queues, pipelines and buffers are thread-safe (Apple's documentation);
+// the buffers' contents are touched only under `nlmeans`' lock.
+unsafe impl Send for NlmeansGpu {}
+
+impl NlmeansGpu {
+    fn new() -> Result<NlmeansGpu, String> {
+        let device = &metal()?.device;
+        let library = device.newLibraryWithSource_options_error(&NSString::from_str(NLMEANS_SHADER), None).map_err(|e| format!("the shader doesn't compile: {e}"))?;
+        let function = library.newFunctionWithName(&NSString::from_str("nlmeans")).ok_or("no nlmeans")?;
+        let pipeline = device.newComputePipelineStateWithFunction_error(&function).map_err(|e| format!("no pipeline: {e}"))?;
+        let queue = device.newCommandQueue().ok_or("no command queue")?;
+        Ok(NlmeansGpu { queue, pipeline, buffers: None })
+    }
+
+    fn run(&mut self, pixels: &mut [u32], width: usize, height: usize, h2: f32, s2: f32) {
+        use objc2_metal::{MTLBuffer, MTLComputeCommandEncoder, MTLResourceOptions};
+        let bytes = std::mem::size_of_val(pixels);
+        if self.buffers.as_ref().is_none_or(|(size, _)| *size != bytes) {
+            let device = self.queue.device();
+            let make = || device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModeShared);
+            let (Some(input), Some(output)) = (make(), make()) else {
+                eprintln!("gorky17: warning: no buffers for the video denoise");
+                return;
+            };
+            self.buffers = Some((bytes, [input, output]));
+        }
+        let Some((_, [input, output])) = &self.buffers else { return };
+        let Some(commands) = self.queue.commandBuffer() else { return };
+        let Some(encoder) = commands.computeCommandEncoder() else { return };
+        #[repr(C)]
+        struct Params {
+            width: u32,
+            height: u32,
+            h2: f32,
+            s2: f32,
+        }
+        let params = Params { width: width as u32, height: height as u32, h2, s2 };
+        // SAFETY: both buffers hold `bytes` bytes; the kernel reads width × height pixels from
+        // the first and writes as many to the second, which is read only once the GPU is done.
+        unsafe {
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), input.contents().as_ptr() as *mut u32, pixels.len());
+            encoder.setComputePipelineState(&self.pipeline);
+            encoder.setBuffer_offset_atIndex(Some(input), 0, 0);
+            encoder.setBuffer_offset_atIndex(Some(output), 0, 1);
+            encoder.setBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 2);
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                MTLSize { width: width.div_ceil(16), height: height.div_ceil(16), depth: 1 },
+                MTLSize { width: 16, height: 16, depth: 1 },
+            );
+            encoder.endEncoding();
+            commands.commit();
+            commands.waitUntilCompleted();
+            std::ptr::copy_nonoverlapping(output.contents().as_ptr() as *const u32, pixels.as_mut_ptr(), pixels.len());
+        }
     }
 }
 
@@ -1033,9 +1018,10 @@ fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
     {
         let mut last = LAST.lock().unwrap();
         // With the fps overlay a repeated picture is shown again when the overlay's text has
-        // changed since (twice a second), so it updates; not every repeat: the start-up videos'
-        // player hands over the same picture about 3000 times a second, and presenting each
-        // kept the window's thread too busy for the keys that skip the video.
+        // changed since (twice a second), so it updates; not every repeat: in deterministic runs
+        // the videos' player hands over the same picture about 3000 times a second (real time
+        // waits for the next picture, amstream.rs), and presenting each kept the window's thread
+        // too busy for the keys that skip the video.
         let generation = crate::fps_overlay::generation();
         let new_text = crate::fps_overlay::enabled() && OVERLAY_SUBMITTED.swap(generation, Ordering::Relaxed) != generation;
         if last.as_deref() == Some(&picture[..]) && !new_text {

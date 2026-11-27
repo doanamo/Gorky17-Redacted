@@ -468,7 +468,8 @@ const READY: usize = 4;
 
 /// A video file as the game plays it: a `Decoder` on its own thread decodes, converts and
 /// denoises the pictures ahead (up to `READY` finished), so the game's thread only copies them
-/// (the denoise costs about 14 ms a picture). `show` waits for the next picture if
+/// (the denoise takes a few ms a picture, most of it waiting for the GPU's non-local means).
+/// `show` waits for the next picture if
 /// the worker hasn't finished it, and never skips one: the pictures and their order are the
 /// same as without the worker, so deterministic runs stay deterministic.
 pub struct Video {
@@ -536,6 +537,12 @@ impl Video {
     #[cfg(test)]
     pub fn ended(&self) -> bool {
         self.done && self.waiting.is_none()
+    }
+
+    /// The time of the next picture, received but not due yet; None if the worker hasn't sent
+    /// it yet or the video has ended.
+    pub fn next_time(&self) -> Option<f64> {
+        self.waiting.as_ref().map(|p| p.time)
     }
 
     /// Shows the video at `time` seconds: decodes every picture up to that time and converts the
