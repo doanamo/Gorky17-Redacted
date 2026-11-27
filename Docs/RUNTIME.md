@@ -475,6 +475,7 @@ Entry point `soundtrack.rs`.
 ### Video layer
 - **The cinematics are letterboxed 16:9 by line doubling:** the game writes each of 180 rows to every other screen row (rows 60–418), leaving black lines. The source is not interlaced (a 360-row render shrunk to 180), so the missing rows exist nowhere and must be upscaled.
 - **`topware` and `logo` are drawn 1:1, centred.**
+- **The game never clears the rows between:** they keep what the screen held. After the Direct3D bridge has drawn, that is its black as left in memory, marked (`0x0821`, `direct3d.rs`), not 0; whether and when it shows depends on timing (the opening after played start-up videos, at full speed). The layer takes both as black; without the layer the window shows the raw interlaced 640 picture.
 - **Check:** `StudyVideos.sh`, `ReproVideo.sh`; `newgame` group.
 - **Not checked on screen:** the 12 in-game cinematics other than the opening.
 

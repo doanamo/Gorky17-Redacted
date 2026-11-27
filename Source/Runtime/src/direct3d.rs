@@ -290,8 +290,8 @@ fn reach(filter: Filter) -> usize {
 }
 
 /// Flipped in every colour shrunk into guest memory: the lowest bit of red, green and blue
-/// (`shrink_into_memory`).
-const MARK: u16 = 0x0821;
+/// (`shrink_into_memory`). Black reads 0x0821 in memory until the game writes the pixel.
+pub const MARK: u16 = 0x0821;
 
 /// Render states the drawing reads (D3DRENDERSTATETYPE).
 const ZENABLE: u32 = 7;

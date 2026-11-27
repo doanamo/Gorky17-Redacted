@@ -71,6 +71,7 @@ Things the original game does on purpose or by oversight that the port could do 
 ## Runtime
 
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
+- Tests: the `newgame` group skips the start-up videos, so its opening never has the Direct3D bridge's marked black under the video (`RUNTIME.md`, "Video layer"); add a run that plays them briefly (`--skip-videos-after 3`) and checks the opening's video layer [Low]
 
 ## Frame rate
 

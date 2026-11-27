@@ -888,7 +888,9 @@ impl VideoPicture {
 /// The video picture (`video`, `video_width` × `video_height` RGB 565, as the game got it; `full`
 /// the same at full precision, with its height) if the frame (`frame`, `width` × 480) shows it
 /// where `play_video` puts it, centred across (or at column 0): line-doubled, its rows at rows
-/// `top`, `top + 2`, ... with `top` = 2 × ((480 − 2 × height) / 4) and the rows between black;
+/// `top`, `top + 2`, ... with `top` = 2 × ((480 − 2 × height) / 4) and the rows between black
+/// (the game leaves them as they were: black, or black as the Direct3D bridge left it in memory,
+/// `direct3d::MARK`);
 /// or 1:1 from row (480 − height) / 2. Checked on its first, middle and last rows (and the gaps
 /// after them); None for any other picture. The layer's picture: `full` for a line-doubled one
 /// (its height doubled for MetalFX, `video_full_size`); for a 1:1 one `source`, the same picture
@@ -903,7 +905,7 @@ pub fn find_video_picture(frame: &[u16], width: usize, video: &[u16], (full, ful
         checked.iter().all(|&r| {
             let y = top + rows * r;
             let screen = &frame[y * width + left..][..video_width];
-            let gap_black = rows == 1 || frame[(y + 1) * width + left..][..video_width].iter().all(|&p| p == 0);
+            let gap_black = rows == 1 || frame[(y + 1) * width + left..][..video_width].iter().all(|&p| p == 0 || p == crate::direct3d::MARK);
             screen == &video[r * video_width..][..video_width] && gap_black
         })
     };
@@ -2080,7 +2082,7 @@ mod tests {
     }
 
     /// A frame with a video's rows on every other line where `play_video` puts them is found
-    /// (centred, gaps black); one with a gap row drawn, or the rows elsewhere, is not.
+    /// (centred, gaps black or marked black); one with a gap row drawn, or the rows elsewhere, is not.
     #[test]
     fn line_doubled_video_is_found() {
         let (vw, vh) = (640usize, 180usize);
@@ -2102,6 +2104,12 @@ mod tests {
         let mut gap = draw(640, 0, 60);
         gap[61 * 640 + 5] = 0xffff;
         assert!(find_video_picture(&gap, 640, &video, (&full, vw, 2 * vh), &source, vw, vh).is_none(), "a gap row drawn: not line-doubled");
+        // Black the Direct3D bridge left in memory, marked: still black.
+        let mut marked = draw(640, 0, 60);
+        for r in 0..vh {
+            marked[(61 + 2 * r) * 640..][..640].fill(crate::direct3d::MARK);
+        }
+        assert!(find_video_picture(&marked, 640, &video, (&full, vw, 2 * vh), &source, vw, vh).is_some(), "marked black gaps");
         assert!(find_video_picture(&draw(640, 0, 62), 640, &video, (&full, vw, 2 * vh), &source, vw, vh).is_none(), "elsewhere: not the game's place");
         assert_eq!(found.rows, 2);
     }
