@@ -300,7 +300,7 @@ pub struct State {
     /// (default 33; enemy_turn.rs). `--original-enemy-pauses` keeps them whole (100).
     pub enemy_pauses: u32,
     /// `--enemy-gap PERCENT`: the pause after an attacking enemy, before the next one starts,
-    /// cut to that share of its 80 ticks (default 10; enemy_turn.rs). 100 with
+    /// cut to that share of its 80 ticks (default 0: none; enemy_turn.rs). 100 with
     /// `--original-enemy-pauses`.
     pub enemy_gap: u32,
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
@@ -783,7 +783,7 @@ fn game() {
             tick_effects: flag("--tick-effects"),
             original_popup_slide: flag("--original-popup-slide"),
             enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
-            enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(10) },
+            enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
             original_arrows: flag("--original-arrows"),

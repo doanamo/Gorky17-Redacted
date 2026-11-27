@@ -1,6 +1,6 @@
 //! enemy_turn.rs: shorter pauses in the enemies' turn. The game waits on fixed countdowns
 //! between the enemies' actions; each one it sets is cut to a share of its length (a third by
-//! default; the pause before the next enemy a tenth). Walking, attacks and their animations keep
+//! default; the pause before the next enemy removed). Walking, attacks and their animations keep
 //! their own timing.
 //!
 //! **The original** (`RUNTIME.md`, "Enemy turn pauses"): the enemy turn mode's update
@@ -15,7 +15,7 @@
 //!
 //! **The hook** (`replace` on `enemy_turn_mode_update`, the original always runs after it):
 //! each tick, a countdown that has gone up since the last tick was just set, and is cut to the
-//! share (at least 1 tick). The acting enemy's counter is cut only while its current action is
+//! share (at least 1 tick unless the share is 0). The acting enemy's counter is cut only while its current action is
 //! one of the two waits. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
 //! share of the pause after an attacking enemy (before the next one starts);
 //! `--original-enemy-pauses` keeps the original lengths.
@@ -71,7 +71,7 @@ fn shorten(seen: &mut (u32, i32), address: u32, share: u32, allowed: bool, what:
     let mut value = rd32(address) as i32;
     let set = seen.0 != address || value > seen.1;
     if set && allowed && value > 1 && share < 100 {
-        let cut = ((value as i64 * share as i64 + 99) / 100).max(1) as i32;
+        let cut = if share == 0 { 0 } else { ((value as i64 * share as i64 + 99) / 100).max(1) as i32 };
         wr32(address, cut as u32);
         eprintln!("gorky17: enemy turn: pause {what} {value} -> {cut} ticks");
         value = cut;

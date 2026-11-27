@@ -94,7 +94,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Add difficulty levels beyond the default Normal, including a harder one [Medium]
 - Add two active weapon slots that can be switched between quickly [Medium]
-- Check on screen that the shorter enemy-turn pauses (`enemy_turn.rs`) still let the player follow each enemy (the "Enemy Turn" text, the target shown before an attack, the damage after it) and tune the default shares (33%, 10% before the next enemy); see whether the heroes' own attacks have pauses worth the same [Medium]
+- Check on screen that the shorter enemy-turn pauses (`enemy_turn.rs`) still let the player follow each enemy (the "Enemy Turn" text, the target shown before an attack, the damage after it) and tune the default share (33%); see whether the heroes' own attacks have pauses worth the same [Medium]
 - Tranquilized human enemies should play the kneel animation, as when they defend [Low]
 - Invisible enemies should be introduced earlier in the game [Low]
 
