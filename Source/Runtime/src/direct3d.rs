@@ -747,14 +747,13 @@ fragment float4 fragment_shrink_color(Plain in [[stage_in]], texture2d<float> co
 }
 
 // The game's interface over the GPU's picture (the Lock after the 3D, `Renderer::lock`): the
-// pixels the game wrote (alpha 0xff) are blended over the twin, premultiplied, with the same
-// filters as `filtered` but the taps that the game did not write counting as transparent: the
-// twin's own pixels, not guest memory's, show through at the edges.
+// pixels the game wrote are blended over the twin, premultiplied (alpha 0xff: the game's
+// colour; less, with black: the carried item's shadow darkening the twin, `shadow_alpha`), with
+// the same filters as `filtered` but the taps that the game did not write counting as
+// transparent: the twin's own pixels, not guest memory's, show through at the edges.
 float4 overlay_tap(const device uint *pixels, int2 p) {
     p = clamp(p, int2(0), int2(GAME_LAST, 479));
-    uint v = pixels[p.y * GAME_COLS + p.x];
-    float a = (v >> 24) != 0 ? 1.0 : 0.0;
-    return float4(unpack_unorm4x8_to_float(v).zyx * a, a);
+    return unpack_unorm4x8_to_float(pixels[p.y * GAME_COLS + p.x]).zyxw;
 }
 fragment float4 fragment_paint_overlay(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
                                        constant Fit &f [[buffer(1)]]) {
@@ -1401,7 +1400,7 @@ impl Renderer {
         // The location's interface pass with a render scale: every pixel the game wrote also goes
         // into the layer the window draws at its own resolution (those the twin shows already too).
         if overlay && self.layer_wanted() {
-            self.fill_interface_layer(&s.changed, pixels, (y0, y1));
+            self.fill_interface_layer(&s.changed, pixels, before.expect("an overlay has its Lock's picture"), (y0, y1));
         }
         if n == 0 {
             // Only `marked` changes: the game wrote what the twin already shows.
@@ -1434,7 +1433,7 @@ impl Renderer {
         let active = if crate::state().original_picture_edges { cols() } else { (crate::widescreen::active() as usize).min(cols()) };
         // One 0xAARRGGBB value per game pixel: alpha 0xff where painted. An overlay's shader
         // reads only the alpha of the pixels it doesn't paint, so those stay 0 and only the
-        // changed rows are visited.
+        // changed rows are visited; the shadow's darkened pixels are black with less alpha.
         if overlay {
             s.values.clear();
             s.values.resize(total, 0);
@@ -1467,6 +1466,18 @@ impl Renderer {
                 *c = if is_painted { r } else { *c };
                 *d = *d && !is_painted;
                 *o = if is_painted { 0xff00_0000 | v } else { v & keep };
+            }
+            if let (true, Some(b)) = (overlay, before) {
+                // The carried item's shadow, darkening what the twin shows (the GPU's picture,
+                // not guest memory's background): drawn over again at the next paint.
+                let b = &b[o..o + cols()];
+                for x in 0..end {
+                    let k = if pa[x] != 0 { shadow_alpha(b[x], px[x]) } else { 0 };
+                    if k != 0 {
+                        out[x] = k << 24;
+                        dr[x] = true;
+                    }
+                }
             }
             for x in end..cols() {
                 if ch[x] != 0 {
@@ -2384,15 +2395,9 @@ impl Renderer {
         let skip_depth_shrink = !crate::state().original_depth_lock;
         if overlay {
             let i = index.expect("colour Lock");
-            if crate::carried_item::carried() {
-                // The carried item's shadow reads the picture under it (carried_item.rs): memory
-                // gets the GPU's picture, its colours flipped with `MARK` as every shrink's are.
-                self.shrink_into_memory(Some((i, Some(surface))), None);
-            } else {
-                xor_picture(surface.pixels, surface.pitch, MARK);
-                self.targets[i].marked.fill(true);
-            }
+            xor_picture(surface.pixels, surface.pitch, MARK);
             let t = &mut self.targets[i];
+            t.marked.fill(true);
             t.interface = true;
             t.newer = false;
             t.lagging = true;
@@ -2779,8 +2784,9 @@ impl Renderer {
         }
     }
 
-    /// The game's writes of the interface pass (`changed`, over the rows `y0..y1`) into the layer.
-    fn fill_interface_layer(&mut self, changed: &[u8], pixels: &[u16], (y0, y1): (usize, usize)) {
+    /// The game's writes of the interface pass (`changed`, over the rows `y0..y1`) into the layer,
+    /// but for the carried item's shadow (`shadow_alpha`: the twin shows it, darkened).
+    fn fill_interface_layer(&mut self, changed: &[u8], pixels: &[u16], before: &[u16], (y0, y1): (usize, usize)) {
         let total = cols() * H;
         if self.interface_layer.len() != total {
             self.interface_layer = vec![0; total];
@@ -2788,13 +2794,32 @@ impl Renderer {
         let end = (crate::widescreen::active() as usize).min(cols());
         for y in y0..y1 {
             let o = y * cols();
-            for ((layer, &c), &p) in self.interface_layer[o..o + end].iter_mut().zip(&changed[o..o + end]).zip(&pixels[o..o + end]) {
-                if c != 0 {
+            for (((layer, &c), &p), &b) in self.interface_layer[o..o + end].iter_mut().zip(&changed[o..o + end]).zip(&pixels[o..o + end]).zip(&before[o..o + end]) {
+                if c != 0 && shadow_alpha(b, p) == 0 {
                     *layer = 0xff00_0000 | widen565(p);
                 }
             }
         }
         self.interface_on = true;
+    }
+}
+
+/// The carried item's soft shadow (`sprite_shadow_draw`, `f_0041bdb0`) reads the pixels under
+/// the item and darkens each channel to ½, ⅝ or ¾ (shifts and masks of RGB 565). In the write-only
+/// interface Lock memory holds the background without the 3D picture, so its result is not what
+/// the screen should show: such a pixel is drawn as black of this alpha (255 × (1 − factor))
+/// over the twin instead, darkening the GPU's picture as much. 0: `after` is no such darkening of
+/// `before` (a colour the game drew). A drawn colour that happens to equal one counts as shadow.
+fn shadow_alpha(before: u16, after: u16) -> u32 {
+    let half = (before >> 1) & 0x7bef;
+    if after == half {
+        128
+    } else if after == half + ((before >> 3) & 0x18e3) {
+        96
+    } else if after == half + ((before >> 2) & 0x39e7) {
+        64
+    } else {
+        0
     }
 }
 

@@ -121,7 +121,7 @@ Things the original game does on purpose or by oversight that the port could do 
 #### Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`)
 
 - Look for interface pixels outside the panel (the carried item, dialogues) with a render scale: the interface is the panel's copy under the native panel layer [High]
-- Confirm on screen that the carried item leaves no trail and no bright pixels under it in full screen with widescreen (`LayerTextures`, `carried_item.rs`; `RUNTIME.md`, "Render scale and the interface layer", "Locks that skip the read-back"); no automated run shows the window's own drawing [High]
+- Confirm on screen that the carried item leaves no trail and no bright pixels under it in full screen with widescreen, at full frame rate (`LayerTextures`, `shadow_alpha`; `RUNTIME.md`, "Render scale and the interface layer", "Locks that skip the read-back"); no automated run shows the window's own drawing [High]
 - `--render-scale 0.5` busy time stays at 5.8 ms against 3.8–4.2 in the `--metal-scale 2.25` sweep: find what does not shrink with the twin [High]
 - Render scale also applies on the menu and other D3D screens: twins are remade at each screen change (a hitch); fix or limit it [High]
 - Measure the present pass's and the layer's cost in a visible window; the layer allocates and uploads 1.2 MB a frame: reuse the buffer, upload only written rows [High]

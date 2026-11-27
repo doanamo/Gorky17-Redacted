@@ -48,7 +48,7 @@ The bridge between the game's CPU drawing and the GPU, and the usual place a fra
 4. **Interface Lock** (0x420a3a): no read-back. Memory keeps the background, flipped with `MARK`, and only the pixels the game writes (about 39,000, the bottom rows) are blended over the twin (`--original-interface-lock` reads it back). The twin is then "lagging": any other Lock of it (save thumbnail, screen copy), `sync` (zoom, screenshots, hashes) or a resize reads it back first.
 
 - **A read-back costs about 3.4 ms**, mostly as a synchronisation point: its command buffer waits behind the 3D pass and the MSAA resolve. The shrink shader's own work is about 0.2 ms, so a cheaper shader doesn't help; only skipping the read-back does.
-- **The one known reader of the picture under the interface** is the carried item's soft shadow: its fringe darkens the pixels under the item. While an item is carried (a give or use mode, `carried_item.rs`) the interface Lock reads back first, so that read-back's cost comes only then.
+- **The one known reader of the picture under the interface** is the carried item's soft shadow (`sprite_shadow_draw` `f_0041bdb0`). No read-back for it: the Unlock recognises its darkened pixels and darkens the twin by the same factor on the GPU (`direct3d.rs`, `shadow_alpha`). A read-back on every frame with a carried item drops a 120 Hz frame rate to 60 (user report).
 - **`paint_pixels` repaints about 305,000 of 307,200 pixels every frame**, because the shadow pass ends with `drawn_over` of the whole twin (`TODO.md`).
 - **Main menu:** no read-back at all. Empty Locks are skipped and the border isn't drawn; GPU 2.0 ms a frame.
 

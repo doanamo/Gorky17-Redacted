@@ -124,6 +124,7 @@
 0x00418d50  shadow_frame_reset           guess  per frame: the casters' count and the cells' used flags to 0, each caster rectangle to 642 x 482 .. 0
 0x0041a8c0  shadow_fill_casters          guess  (thiscall, ret 8) after an object's draw, every registered caster's triangles projected from the light onto the ground into the shadow buffer (f_00446890); view_setup_c first, f_00438d50(1.0) last
 0x0041b920  draw_sprite_frame            sure   draws one frame of a sprite set (this) at x, y (frame, part rectangle or 0) into the target at 0x54c150, clipped to 0x54c170; the cursor is mouse.spr drawn at the mouse
+0x0041bdb0  sprite_shadow_draw           sure   a sprite frame's soft shadow: pixels the frame leaves uncovered but offset copies of its shape cover are darkened to 1/2, 5/8 or 3/4 per channel, read and written back (the carried item's, in the give and use modes' draws)
 0x0041c3a0  copy_pixels_mmx              sure   copies 16-bit pixels with MMX (8 bytes at a time); draw_sprite_row_mmx's copy
 0x0041c5a0  draw_sprite_row_mmx          sure   draw_sprite_row for CPUs with MMX (0x659114): the same pixels, copied by copy_pixels_mmx
 0x0041c8a0  draw_sprite_row              sure   draws one row of a compressed sprite frame: skip n pixels (< 0x8000), n times one color (0x8000), n pixels as they are (0xc000), 0 ends
