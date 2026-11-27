@@ -140,6 +140,7 @@
 0x004294f0  character_draw_weapon        guess  draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body
 0x0042a080  character_draw_model         sure   draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks
 0x0042a2e0  character_draw               sure   a character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model
+0x0042a930  character_screen_rect        sure   a character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into +0x64..+0x70 (left, top, right, bottom) and the nearest depth into +0x325c; selection_brackets.rs calls it again when drawing
 0x0042b140  find_hero                    sure   the hero object with the given name (0 if the name is not a hero)
 0x0042b250  hero_unequip_slot            sure   thiscall on a hero, (slot): 1 the hand (+0x3250), 2 the other slot (+0x324c), 3 both: clears the slot and the item's owner variable, then updates the held model
 0x0042b2d0  hero_unequip_item            sure   thiscall on a hero, (item): hero_unequip_slot for each slot holding that item
@@ -274,7 +275,7 @@
 0x0045acb0  set_active_hero              guess  makes a hero the active one (0x651cb0; refused for 0 and in some states), then calls panel_hero_changed (0x45ad05, its only caller)
 0x0045b1b0  player_turn_start            guess  starts the player's turn display: the "Player Turn" screen message (string 0x205, x 320, y 250, pinned to the screen) and a camera glide to a point (f_004c9100); from f_00498310, f_00498550 (was battle_message_glide)
 0x0045b3c0  victory_begin                guess  victory_start on the victory mode 0x64fd68 (from the battle's end f_00498200 and a script command)
-0x0045b920  selection_brackets_draw      guess  the four corner brackets around a unit (frames 0-3 of set 0x4000305c in the trace); scene-bound, called by mode draws
+0x0045b920  selection_brackets_draw      sure   the four corner brackets around the active hero (0x651cb0): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle +0x64..+0x70 (character_screen_rect); called by mode draws; hooked (selection_brackets.rs)
 0x0045ba60  get_string                  sure   the text for a string id (the game's language table; wraps 0x0040f370)
 0x0045bef0  tooltip_draw                 sure   draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row)
 0x0045bf90  game_state_blocks_save       guess  true while something forbids saving (0x68b154 set, or the current mode object is one of three at 0x651ad0, 0x64ef40, 0x64fdc0); the Escape menu's save item needs it false

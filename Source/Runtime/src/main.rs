@@ -208,6 +208,7 @@ mod camera;
 mod characters;
 mod effects;
 mod facing_arrows;
+mod selection_brackets;
 mod screen_shake;
 mod ui_mouse;
 mod user32;
@@ -282,6 +283,9 @@ pub struct State {
     /// --tick-characters: the characters drawn where the last tick left them, as the original
     /// (characters.rs; by default blended between the last two ticks).
     pub tick_characters: bool,
+    /// --tick-brackets: the brackets around the active hero drawn at the rectangle of the last
+    /// tick, as the original (selection_brackets.rs; by default where the hero is drawn).
+    pub tick_brackets: bool,
     /// --tick-effects: flying projectiles drawn where the last tick left them, as the original
     /// (effects.rs; by default blended between the last two ticks).
     pub tick_effects: bool,
@@ -762,6 +766,7 @@ fn game() {
             tick_mouse: flag("--tick-mouse"),
             tick_camera: flag("--tick-camera"),
             tick_characters: flag("--tick-characters"),
+            tick_brackets: flag("--tick-brackets"),
             tick_effects: flag("--tick-effects"),
             original_popup_slide: flag("--original-popup-slide"),
             software_zoom: flag("--software-zoom"),
@@ -1025,6 +1030,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         blood::PARTICLE_HIT_INIT => blood::init(c),
         blood::PARTICLES_UPDATE | blood::PARTICLES_DRAW => blood::tick_or_draw(c, function),
         facing_arrows::FACING_ARROWS_DRAW => facing_arrows::draw(c),
+        selection_brackets::SELECTION_BRACKETS_DRAW => selection_brackets::draw(c),
         effects::SPRITE_DRAW_WORLD | effects::MODEL_TRANSFORM_MATRIX | effects::SET_MODEL_TRANSFORM => effects::draw_call(c, function),
         0x0045_c6b0 => item_tooltip::show(c),
         text_edges::DRAW_MENU_CHAR => text_edges::draw_char(c),

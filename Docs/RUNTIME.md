@@ -233,6 +233,13 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Original:** characters (battles included) and ground items move only on ticks (about 5 units a tick walking; units ≈ map pixels); poses are blended, positions and facing are not.
 - **Port:** position and angle (shorter way round) are blended; a big move or turn in one tick is a placement. After slow frames (2–8 ticks) the move is spread over the gap; this is covered by a unit test only, and camera and effects still restart their tracks after a gap.
 
+### The selection brackets
+
+- **Original:** the four corner brackets around the active hero are sprites at the hero's screen rectangle, which the game works out only on a tick (`character_screen_rect`, vtable +0x5c, called per object by the location's tick) from the tick's position and camera. The brackets and the hero both moved on ticks, so they matched.
+- **Problem with blending:** with the characters and the camera drawn between ticks, the rectangle runs up to a tick ahead of the drawn hero (a few pixels walking) and jumps 30 times a second.
+- **Port:** the brackets' draw is hooked; inside a blended drawing it calls the game's rectangle function again for the hero, so it projects what this drawing shows, draws the brackets there, then puts back the tick's rectangle and nearest depth (+0x325c, also written by the function). The function restores the attachments' offset points itself.
+- **Checking:** `--log-camera` prints a `brackets:` line per drawing with the tick's rectangle and the one drawn; walking in `Source/Runtime/Battle.txt` (frames 210–330) shows them apart by up to about 10 pixels. Not checked on screen (`TODO.md`).
+
 ### Projectiles and effects between ticks
 
 - **Original:** effects draw in a late pass, each class with its own draw and layout (`Tools/Analysis/Scripts/ObjectClasses.py`). All projectiles share one base class and move on ticks.

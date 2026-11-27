@@ -18,6 +18,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Interface at the mouse**: drawn where the mouse is now. `ui_mouse.rs`. Off: `--tick-mouse`.
 - **Camera**: in whole pixels; cuts are not blended. `camera.rs`. Off: `--tick-camera`.
 - **Characters**: position and angle. `characters.rs`. Off: `--tick-characters`.
+- **Selection brackets** around the active hero follow the hero as drawn. `selection_brackets.rs`. Off: `--tick-brackets`.
 - **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--tick-effects`.
 - **Zoom** (Lucky's critical hits): the game's hardware zoom drawn on Metal at the window's size, blended. `zoom.rs`. Off: `--software-zoom`, `--tick-camera`.
 - **Facing arrows** pulse by game time. `facing_arrows.rs`. Off: `--frame-arrows`.

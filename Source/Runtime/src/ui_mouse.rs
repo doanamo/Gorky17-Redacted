@@ -24,6 +24,11 @@ const MOUSE_Y: u32 = 0x0053_58b8;
 /// Inside our call of the original: the hook lets it run.
 static DRAWING: AtomicBool = AtomicBool::new(false);
 
+/// True while `draw_screen` runs through this hook: the drawing shows blended values.
+pub fn drawing() -> bool {
+    DRAWING.load(Ordering::Relaxed)
+}
+
 /// `draw_screen` (f_00405e10) has been called. True: drawn here (through the original).
 pub fn draw_screen(c: &mut Cpu) -> bool {
     let s = crate::state();
