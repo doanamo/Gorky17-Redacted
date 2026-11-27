@@ -32,8 +32,9 @@
 //! f_004cc8b0: an array at +0x2e0 of +0x2d0 particles of 0x2c bytes, x, y, z and size), the
 //! sparks circling a character (`sparks_update` f_00425f10: 10 of 0x20 bytes at +0x348, angle
 //! and height), the battle messages such as damage numbers (`message_update` f_004c8c20: y in
-//! pixels +0x300, alpha +0x308), fading texts (`fading_text_update` f_004cc040: alphas +0x30c,
-//! +0x310), the energy beam (`energy_beam_update` f_004a7260: angle +0x2e8, alpha +0x2ec) and
+//! pixels +0x300, +0x308 an alpha or a colour by the stage +0x2f4), fading texts
+//! (`fading_text_update` f_004cc040: alphas +0x30c, +0x310), the energy beam
+//! (`energy_beam_update` f_004a7260: angle +0x2e8, alpha +0x2ec) and
 //! the enemies' attacks that move (made by `attack_effect_start` f_004863c0 by the attack's
 //! kind): the particle streams from the attacker's hands (`hand_stream_update` f_0049fdc0, up to
 //! 180 of 0x1c bytes at +0x2d0, count +0x16a4; `hand_spray_update` f_004a0bf0, up to 70 at
@@ -81,6 +82,12 @@ enum Value {
     Spin,
     /// A whole number of pixels (blended, then rounded).
     Pixels,
+    /// A float whose meaning depends on the object's stage, an int at this offset from the item
+    /// (a message's +0x308 is its alpha, but its colour while it flashes): blended only between
+    /// ticks of the same stage.
+    Staged(u32),
+    /// The stage tracked with a Staged value: any change is a jump.
+    Stage,
 }
 
 impl Value {
@@ -147,7 +154,7 @@ const RULES: &[Rule] = &[
     Rule {
         entry: 0x24,
         function: 0x004c_8c20,
-        layout: Layout::Object(&[Field { at: 0x300, value: Value::Pixels }, Field { at: 0x308, value: Value::Scalar }]),
+        layout: Layout::Object(&[Field { at: 0x300, value: Value::Pixels }, Field { at: 0x308, value: Value::Staged(0x2f4) }]),
         name: "message",
     },
     Rule {
@@ -242,7 +249,8 @@ fn jumped(kinds: &[Value], previous: &[f32], current: &[f32]) -> bool {
             let bad = match k {
                 Value::Point | Value::Pixels => !(d <= JUMP),
                 Value::Spin => !(d <= TURN),
-                Value::Angle | Value::Scalar => !d.is_finite(),
+                Value::Angle | Value::Scalar | Value::Staged(_) => !d.is_finite(),
+                Value::Stage => d != 0.0,
             };
             if bad {
                 return true;
@@ -327,8 +335,18 @@ fn blend_fields(base: u32, fields: &[Field], tick: u32, fraction: f32, name: &st
         let addresses: Vec<u32> = (0..n as u32).map(|i| base + field.at + 4 * i).collect();
         let now: Vec<f32> = addresses.iter().map(|&a| f32::from_bits(rd32(a))).collect();
         // Pixels are whole numbers in the object (an int): blended as floats, written back as ints.
-        let now_f: Vec<f32> = if field.value == Value::Pixels { addresses.iter().map(|&a| rd32(a) as i32 as f32).collect() } else { now.clone() };
-        let shown = track(base + field.at, &[field.value], &now_f, tick, fraction);
+        let mut now_f: Vec<f32> = if field.value == Value::Pixels { addresses.iter().map(|&a| rd32(a) as i32 as f32).collect() } else { now.clone() };
+        // A staged value is tracked with its stage, so that a new stage starts afresh.
+        let staged;
+        let kinds: &[Value] = match field.value {
+            Value::Staged(stage) => {
+                now_f.push(rd32(base + stage) as i32 as f32);
+                staged = [field.value, Value::Stage];
+                &staged
+            }
+            _ => std::slice::from_ref(&field.value),
+        };
+        let shown = track(base + field.at, kinds, &now_f, tick, fraction);
         if field.value == Value::Pixels {
             if shown[0] as i32 != now_f[0] as i32 {
                 let v = shown[0] as i32 as u32;
@@ -505,6 +523,11 @@ mod tests {
         let half = blend(&[Value::Angle], &[6.2], &[0.1], 0.5)[0];
         assert!((half - 6.2 - (0.1 + std::f32::consts::TAU - 6.2) / 2.0).abs() < 1e-4);
         assert_eq!(blend(&[Value::Pixels], &[100.0], &[103.0], 0.5)[0], 102.0);
+        // A message's colour fading to 0, then its alpha at 1 in the next stage: not blended
+        // (the blend would show the text nearly transparent for a tick).
+        let staged = [Value::Staged(0x2f4), Value::Stage];
+        assert!(jumped(&staged, &[0.03, 2.0], &[1.0, 3.0]));
+        assert!(!jumped(&staged, &[0.5, 2.0], &[0.4, 2.0]));
         assert!(jumped(&[Value::Spin], &[0.0], &[3.0]));
         assert!(!jumped(&[Value::Spin], &[0.0], &[0.5]));
     }
