@@ -1,0 +1,17 @@
+# Widescreen: the main menu in a wide frame (wide_menu.rs; ReproWidescreen.sh 1 1500 854 with
+# INPUT=Source/Verify/Inputs/WideMenu.txt): the items centred (x 427 at 854), the logo centred on top,
+# the mouse and the flare over the whole width, the load and options submenus, then "continue"
+# and the in-game Escape menu. Items with a save (continue first): continue y 207, new game 250,
+# load 296, options 345, exit game 390. Format: input.rs, parse_script.
+100 move 427 345    # onto "options", in the middle of the wide frame
+200 move 840 60     # top right, past 640: the flare there, its lenses mirrored to the left
+300 move 427 296    # onto "load"
+350 click left      # the load menu (the save's slot and picture)
+450 move 427 230    # over the slots
+600 key escape      # back
+700 move 427 345    # onto "options"
+750 click left      # the options menu
+850 key escape      # back
+900 move 427 207    # onto "continue"
+950 click left      # loads the save
+1400 key escape     # the in-game menu over the location

@@ -1,0 +1,17 @@
+# Turns Cole Sullivan in the first battle, so the facing arrows show around him (facing_arrows.rs):
+# loads the battle repro save, walks into the battle as Battle.txt does, then clicks the active
+# hero's tile: the step mode (`step_mode_update`, f_00452ec0), whose drawing (f_00453560) draws
+# the arrows (a double-click would enter and leave it). Frames are deterministic-run frames.
+# Usage: INPUT=Source/Verify/Inputs/BattleFacing.txt Source/Verify/Repro/ReproBattle.sh --background
+#   --deterministic --metal-scale 4 --save-screens DIR --screens-every 10 --screens-from 1170
+#   --quit-after-frames 1171 (the arrows at frame 1170; add --original-arrows for the game's texture)
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1100 move 372 255   # Sullivan, the active hero
+1110 click left     # the facing arrows around him
+1150 move 470 330   # the mouse away from him

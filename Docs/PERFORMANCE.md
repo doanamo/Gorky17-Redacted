@@ -8,8 +8,8 @@ Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3
 
 | Tool | Gives |
 |---|---|
-| `Source/Runtime/ProfileTrabant.sh bridge NAME [options]` | Trabant battle, deterministic and unthrottled: median frame time, CPU wait for the GPU, GPU busy time and each command buffer's median, over the last 300 of 2000 frames. `TRAB_SCALE=…` sets the twin's scale |
-| `Source/Runtime/ProfileTrabant.sh sample` | 10 s CPU sample of the game thread, summary in `Build/Logs/Profile/Trab-summary.txt`; drill down with `Tools/Analysis/Scripts/SampleChildren.py`. `--profile-shadows` times the shadow stages, but waits for the GPU at each, so the sample then shows waits a normal run doesn't have |
+| `Source/Verify/Measure/ProfileTrabant.sh bridge NAME [options]` | Trabant battle, deterministic and unthrottled: median frame time, CPU wait for the GPU, GPU busy time and each command buffer's median, over the last 300 of 2000 frames. `TRAB_SCALE=…` sets the twin's scale |
+| `Source/Verify/Measure/ProfileTrabant.sh sample` | 10 s CPU sample of the game thread, summary in `Build/Logs/Profile/Trab-summary.txt`; drill down with `Tools/Analysis/Scripts/SampleChildren.py`. `--profile-shadows` times the shadow stages, but waits for the GPU at each, so the sample then shows waits a normal run doesn't have |
 | `SurveyHitch.sh WEAPON[:AMMO] ...`, `SampleHitch.sh` | Frames over 30 ms, and fonts made, while a hero fires each weapon in the first battle; a CPU sample through the first shot |
 | `ProfileBridge.sh`, `ProfileRender.sh`, `ProfileShadows.sh` | The first-battle repro (`ReproBattle.sh`): bridge timing, ms a frame by resolution and MSAA, the shadow stages |
 | `ProfilePower.sh`, `ProfileMenu.sh` | Real time at 60 Hz: CPU % of one core and GPU utilisation (`ioreg`, system-wide) |

@@ -1,6 +1,6 @@
 # The recompiler
 
-How the x86 code of `gorky17.exe` becomes C, and the hand-written C it relies on. The design (memory model, CPU state, flags, control flow, x87, exceptions, threads) is in `Tools/Recompiler/Design.md`; this file holds facts of the current implementation the code doesn't show. Checks: `Tools/Recompiler/TestRecompiler.sh`, `Source/Native/TestCopiedCode.sh`, `Source/Runtime/TestRuntime.sh`.
+How the x86 code of `gorky17.exe` becomes C, and the hand-written C it relies on. The design (memory model, CPU state, flags, control flow, x87, exceptions, threads) is in `Tools/Recompiler/Design.md`; this file holds facts of the current implementation the code doesn't show. Checks: `Tools/Recompiler/TestRecompiler.sh`, `Source/Native/TestCopiedCode.sh`, `Source/Verify/TestRuntime.sh`.
 
 ## Commands, inputs and outputs
 - **Code:** `Tools/Recompiler/src/` (Rust, iced-x86); the PE reader and switch-table logic are shared with the analyzer. Commands: `translate` (named functions), `generate` (whole program plus `dispatch.c`; `BuildGame.sh` runs it with `Source/Native/hooks.txt`), `report` (coverage and the x87/MMX forms the game uses), `snippets` (test cases given as machine-code bytes; refuses bytes that don't decode to the named form).

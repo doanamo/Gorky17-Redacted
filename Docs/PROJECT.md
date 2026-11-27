@@ -38,7 +38,8 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Tools/Bindings/` | Generates the committed `Source/Runtime/src/*_bindings.rs` (bindgen) | Yes |
 | `Tools/LinkWorktree.sh` | Prepares a git worktree to build and run the game (what it links and clones: its header) | Yes |
 | `Source/Native/` | Hand-written C: `include/guest.h`, exceptions, copied and generated code, memory guard, `hooks.txt`; tests in `tests/` | Yes |
-| `Source/Runtime/` | The Rust runtime (builds `gorky17`; every switch in `src/main.rs`), `TestRuntime.sh`, input scripts, repro scripts | Yes |
+| `Source/Runtime/` | The Rust runtime (builds `gorky17`; every switch in `src/main.rs`) | Yes |
+| `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
 | `Source/BuildGame.sh` | Builds the game: recompile, compile, FFmpeg, runtime; skips what is up to date | Yes |
 | `RunGame.sh` | Builds when anything changed, then runs `Build/gorky17` with the given options | Yes |
 | `README.md` | The project's introduction (the user writes it; leave it to them) | Yes |
@@ -55,7 +56,7 @@ Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and la
 Source/BuildGame.sh                           # the game, incremental (cargo --offline)
 ./RunGame.sh [options]                        # builds when anything changed, then runs Build/gorky17 (build log: Build/Logs/BuildGame.txt)
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
-Source/Runtime/TestRuntime.sh [group|all]     # runtime tests: smoke by default; groups listed in its header
+Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
 ```
 All checking scripts print `ok`/`DIFF` (or `skip`) for each documented number (helper `Expect.sh`) and exit 1 on any difference.
 **Building while playing:** `Source/BuildGame.sh` may run while a game is open. It writes `Build/gorky17.new` and renames it over `Build/gorky17`. Never overwrite the program in place: macOS kills the running game.
@@ -76,7 +77,7 @@ In a worktree, analysis scripts write into the main checkout's `Tools/Analysis/O
 - **Tests:** after any change, run `TestRuntime.sh` (the smoke test) plus at most the one group that covers what changed. Run `all` only at the end of a larger change or when the user asks. If a change shifts deterministic timing, say which group's values will need updating.
 - **Pictures:** picture hashes are never committed (they change with the game's language and release). To see what a change does to the pictures, run the same groups first without it (in a worktree, the main checkout's `Build/Tests/Runtime`, or `--out Build/Tests/Baseline` before editing), then with it and `--baseline <that folder>`. Delete baseline runs afterwards.
 - **Game runs you start** use `--background` (never focused or shown, no sound) and skip videos (`--skip-intro-videos`; for later videos such as the new game's cutscene, an input-script line `<frame> video key escape`). Automated runs only read `Saves/`: the game gets `--saves` under `Build/`. Test saves, such as the kept battle save, live in `Build/Repro/`.
-- **The developer console** helps tests and repros. Open it with an input-script line `<frame> key backquote` (or `f11`), then `<frame> type COMMAND` and `<frame> key enter`; it stays open until `key backquote` again. Example: `Source/Runtime/ConsoleOpen.txt`. `level NAME` jumps to any location or battle, starting a new game first; `--level NAME` does the same from the command line. `heal` refills the active hero. Tuning variables can be read and set. A repro may add our own command when the game lacks one (register it as the game does, `console_command_register` `f_00418ca0`). Commands and caveats: `DATAMINE.md`, "The developer console".
+- **The developer console** helps tests and repros. Open it with an input-script line `<frame> key backquote` (or `f11`), then `<frame> type COMMAND` and `<frame> key enter`; it stays open until `key backquote` again. Example: `Source/Verify/Inputs/ConsoleOpen.txt`. `level NAME` jumps to any location or battle, starting a new game first; `--level NAME` does the same from the command line. `heal` refills the active hero. Tuning variables can be read and set. A repro may add our own command when the game lacks one (register it as the game does, `console_command_register` `f_00418ca0`). Commands and caveats: `DATAMINE.md`, "The developer console".
 
 ## How to run Ghidra here
 

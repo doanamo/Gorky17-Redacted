@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares two runs of Source/Runtime/StudyLockReads.sh (logs with --study-lock-fill lines).
+"""Compares two runs of Source/Verify/Measure/StudyLockReads.sh (logs with --study-lock-fill lines).
 
 Each studied Lock/Unlock logs: frame, screen, surface, the pixels the game wrote (different from
 the fill), their rectangle and a hash of their places and values. The runs are deterministic, so

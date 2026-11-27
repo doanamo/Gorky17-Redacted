@@ -1,4 +1,4 @@
-"""Summarizes one thread of a macOS `sample` report (Source/Runtime/ProfileRender.sh).
+"""Summarizes one thread of a macOS `sample` report (Source/Verify/Measure/ProfileRender.sh).
 
 Usage: python3 -I Tools/Analysis/Scripts/SummarizeSample.py REPORT [THREAD] [N]
   THREAD: a part of the thread's line (default "game"); N: lines per table (default 30).

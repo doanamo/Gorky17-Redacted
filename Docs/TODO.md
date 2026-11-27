@@ -29,6 +29,7 @@ A category gets a section only while it has an entry: add the section (in the or
 - **Bindings**: the generated library bindings (`Tools/Bindings/`)
 - **Native**: hand-written C (`Source/Native/`)
 - **Runtime**: the Rust runtime (`Source/Runtime/`) itself; what it changes in the game goes in the sections below
+- **Verify**: the runtime tests, input scripts, repros and measurement runs (`Source/Verify/`)
 - **Graphics**: how the game looks: rendering, widescreen, models, shadows, filters, the video layer
 - **Frame rate**: drawing faster than the game's 30 ticks a second, and what moves between ticks
 - **Interface**: menus, panels, text, tooltips, the mouse and the trackpad

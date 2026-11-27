@@ -10,7 +10,7 @@
 //! Prints `gorky17: weaken: NAME health A -> 1 (of MAX)` for each.
 //!
 //! In an input script: `<frame> key backquote`, `<frame> type weaken`, `<frame> key enter`,
-//! `<frame> key backquote` (`Source/Runtime/BattleKill.txt`).
+//! `<frame> key backquote` (`Source/Verify/Inputs/BattleKill.txt`).
 
 use crate::cpu::{Cpu, rd32, stdcall_return, wr32};
 

@@ -5,7 +5,7 @@
  *   guard_write  writes the last guarded byte, 0xffff    -> report, exit code 2
  *   first_free   reads 0x10000, just past the guard      -> prints "ok", exit code 0
  *   host_crash   reads native address 0, not guest memory -> the system's own crash (signal)
- * Run by Source/Runtime/TestRuntime.sh. */
+ * Run by Source/Verify/TestRuntime.sh. */
 #include "guest.h"
 
 #include <stdio.h>

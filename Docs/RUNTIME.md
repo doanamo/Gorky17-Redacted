@@ -220,7 +220,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 
 - **Original:** the game's mouse position updates only on a tick, so dragged items, tooltips and highlights lag the Mac cursor in 33 ms steps.
 - **Port:** the drawing uses the newest queued position (the one the next tick would set anyway); hit-testing and clicks still wait for the tick.
-- **Repro:** `Source/Runtime/InventoryDrag.txt`: with the original behaviour each drag picture repeats twice; blended, every one differs.
+- **Repro:** `Source/Verify/Inputs/InventoryDrag.txt`: with the original behaviour each drag picture repeats twice; blended, every one differs.
 
 ### The camera
 
@@ -239,7 +239,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Original:** the four corner brackets around the active hero are sprites at the hero's screen rectangle, which the game works out only on a tick (`character_screen_rect`, vtable +0x5c, called per object by the location's tick) from the tick's position and camera. The brackets and the hero both moved on ticks, so they matched.
 - **Problem with blending:** with the characters and the camera drawn between ticks, the rectangle runs up to a tick ahead of the drawn hero (a few pixels walking) and jumps 30 times a second.
 - **Port:** the brackets' draw is hooked; inside a blended drawing it calls the game's rectangle function again for the hero, so it projects what this drawing shows, draws the brackets there, then puts back the tick's rectangle and nearest depth (+0x325c, also written by the function). The function restores the attachments' offset points itself.
-- **Checking:** `--log-camera` prints a `brackets:` line per drawing with the tick's rectangle and the one drawn; walking in `Source/Runtime/Battle.txt` (frames 210–330) shows them apart by up to about 10 pixels. Not checked on screen (`TODO.md`).
+- **Checking:** `--log-camera` prints a `brackets:` line per drawing with the tick's rectangle and the one drawn; walking in `Source/Verify/Inputs/Battle.txt` (frames 210–330) shows them apart by up to about 10 pixels. Not checked on screen (`TODO.md`).
 
 ### Projectiles and effects between ticks
 
@@ -248,7 +248,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Tick-locked by design:** frames chosen by a counter or the tick count (explosions, fire), the burning-ground grid, lightning's random bolts, integer-counter growth, the enemies' growing beam (new jittered point each tick).
 - **Battle messages** (damage numbers, `message_update`/`message_draw`): stage 1 fades in (+0x308 is the alpha), stage 2 flashes opaque (+0x308 is a colour mix falling from 1 to 0, and the draw skips it at 0), stage 3 holds at alpha 1 and rises, stage 4 fades out. The value changes meaning with the stage, so it is blended only between ticks of one stage: across 2→3 the blend of the flash's last ~0 with the hold's 1 drew the text nearly transparent for a tick.
 - **Repro setup:** ammo must be made as an item, not with `Weapon_New` (that ends the game). The first battle has no enemy projectiles (melee only).
-- **Checking:** `TestRuntime.sh rocket`; `Source/Runtime/SurveyWeapon.sh`.
+- **Checking:** `TestRuntime.sh rocket`; `Source/Verify/Measure/SurveyWeapon.sh`.
 - **Not checked** (`TODO.md`): enemy attack effects on screen; which enemy uses which attack kind is unread.
 
 ### The facing arrows
@@ -257,14 +257,14 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Port:** phase is driven by ticks plus fraction: the original speed at 30 fps, smooth at any rate.
 - **Game texture:** 32×32 ARGB4444, binary alpha, a symmetrical arrow with a dark brown drop shadow on the right and bottom only. The game samples with wrap addressing, so our replacement (`arrow_texture.rs`, generated) keeps its edge texels clear.
 - **Smooth models:** an arrow's quad must never be taken for a pending character part; the general leak of a noted part is a bug in `TODO.md`.
-- **Repros:** `Source/Runtime/TrabantFacing.txt` (frame 1330); `Source/Runtime/BattleFacing.txt` via `ReproBattle.sh` (frame 1170).
+- **Repros:** `Source/Verify/Inputs/TrabantFacing.txt` (frame 1330); `Source/Verify/Inputs/BattleFacing.txt` via `ReproBattle.sh` (frame 1170).
 
 ### The screen shake
 
 - **Sources:** the scriptlet `EARTHQUAKE(n)` (tunnel blast, and probably Sullivan's rocket at the hotel doors) and the Squeaker's attack.
 - **Original:** counts down once per **drawn frame** with a fresh `rand()` offset (right and down only) each frame, disabling map clamping while drawing. `EARTHQUAKE(50)` lasts 1.7 s at 30 fps but 0.42 s at 120; fades between locations also step it.
 - **Port:** counts down per tick, offsets from a hash of the tick (no `rand()` call, so the game's random sequence doesn't depend on frame rate), blended between ticks.
-- **Repro:** `Source/Runtime/BattleSqueaker.txt` with level `04__city_hotelentrance`: five attacks, each counting 30 down one tick at a time.
+- **Repro:** `Source/Verify/Inputs/BattleSqueaker.txt` with level `04__city_hotelentrance`: five attacks, each counting 30 down one tick at a time.
 - **Not checked:** the two `EARTHQUAKE` cutscenes (no save near them).
 
 ### The side popups and the level-up slide
@@ -273,7 +273,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Openings** set x to the start (-150 for weapon skills, 700 for stats) and the open state (1, 10).
 - **Port** (`popup_slide.rs`): every slide runs 22 updates (0.73 s of game time, the original weapon skills opening with its snap) on `cubic-bezier(0.2, 0, 0, 1)`: a gentle start over about two ticks, then most of the way in the first third and a long slowing tail like the original's, stopping on the target without a snap. A new target, or x moved by the game, starts a new slide from x. Each update the game's own slide is made to land on the curve's whole pixel (x there and the open state's target there for that update, so a closing popup doesn't close early; both put back afterwards), so the list and the mouse tests follow the curve. Drawings put x on the curve at the updates plus the fraction of a tick, the list with it. The widescreen level-up shift is computed from that x.
 - **Known limit:** a state change made by the update itself (the level-up's Accept starts closing) is kept; any other state the game sets to the open one during an update would be put back.
-- **Checking:** `--log-camera` prints a `popup:` line per drawing during a slide; `ReproWidescreen.sh 1 1000 854 --level-up 600` with `INPUT=Source/Runtime/WideLevelUp.txt` logs the level-up's drawn x (`level-up popup x … drawn at`). `--original-popup-slide` gives the original.
+- **Checking:** `--log-camera` prints a `popup:` line per drawing during a slide; `ReproWidescreen.sh 1 1000 854 --level-up 600` with `INPUT=Source/Verify/Inputs/WideLevelUp.txt` logs the level-up's drawn x (`level-up popup x … drawn at`). `--original-popup-slide` gives the original.
 - **Not checked on screen.**
 
 ### The zoom
@@ -281,7 +281,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Original:** one zoom factor (1.0–2.0) steps once per tick toward a target, set by the battle camera (e.g. Lucky's critical hits), the scriptlet `ZOOM` and debug keys. The `combat_zoom_*` and `zoom_disable` config names are registered but never read.
 - **Two paths:** if the driver reports stretch-blit (and "Disable hardware zoom" is off), the game draws the background unscaled into an offscreen surface and stretch-`Blt`s the visible rectangle; otherwise it stretches on the CPU, nearest neighbour. Depths are always stretched on the CPU.
 - **Port:** reports stretch-blit on the Direct3D path and supports only the game's one `Blt` form, drawn on the GPU. The game truncates the visible rectangle to whole pixels; we use the exact one the 3D projection uses so the background sits under the characters. The factor is blended between ticks.
-- **Checking:** `Source/Runtime/ReproZoom.sh`; no test run zooms, so this path is checked only on screen.
+- **Checking:** `Source/Verify/Repro/ReproZoom.sh`; no test run zooms, so this path is checked only on screen.
 
 ## Shadows
 
@@ -324,10 +324,10 @@ Characters' models drawn as curved surfaces (`smooth_models.rs`, `loop_subdivisi
 - **Characters:** one body mesh (≈176–640 faces) plus 1–7 small parts (12–54 faces); other objects are small and boxy.
 - **Clean meshes:** each edge has one or two faces, no degenerate faces, one consistent winding. Several vertices on one position are texture seams, so neighbours must be found by position, not vertex.
 - **Vertex animation:** poses are written into the positions every frame, so normals change each frame; topology does not.
-- **No facet/crease gap:** bends spread evenly from 0° to over 100° (median ≈30°); an angle alone can't tell a modelled crease from a coarse curve. Check: `Source/Runtime/StudyMeshes.sh`.
+- **No facet/crease gap:** bends spread evenly from 0° to over 100° (median ≈30°); an angle alone can't tell a modelled crease from a coarse curve. Check: `Source/Verify/Measure/StudyMeshes.sh`.
 
 ### Which parts are smoothed
-- **Only the game's object-part draw:** the mesh routines also draw enemy attack effects and facing arrows; those must stay untouched, so the caller is checked (`Source/Runtime/SurveySmoothCallers.sh` counts per call site).
+- **Only the game's object-part draw:** the mesh routines also draw enemy attack effects and facing arrows; those must stay untouched, so the caller is checked (`Source/Verify/Measure/SurveySmoothCallers.sh` counts per call site).
 - **Whose body:** the character is `character_draw_model`'s own (its this, still in edi when it calls `object_draw` for the body), not the location's current object (0x592868). The location sets that only in its main pass; a dead enemy is drawn only in the late pass (class entry +0x54, `character_status_draw` → `character_draw_fading`) while its fade-out counter +0x311c falls from 255, with blend mode 2 and alpha +0x311c / 255, and there 0x592868 still names the main pass's last object (an item on the ground in the first battle). Repro: `ReproDeath.sh`, then `--wireframe-characters` (a smoothed part draws as lines).
 - **Body only:** weapons in hands (mostly right angles, they would inflate) and items on the ground are left alone.
 - **By class:** only heroes and fighters (`.hro`, `.ftr`); the shared character draw also draws scenery. (`CharacterClasses.py`).
@@ -352,7 +352,7 @@ Characters' models drawn as curved surfaces (`smooth_models.rs`, `loop_subdivisi
 - The game lights per vertex with hard-edge corners split, so each face has its own shade; corners are averaged over their smooth group to remove the steps.
 
 ### Checking
-- `Source/Runtime/CompareSmooth.sh`; `FrameOutliers.py` finds one-frame fallbacks to the coarse mesh.
+- `Source/Verify/Measure/CompareSmooth.sh`; `FrameOutliers.py` finds one-frame fallbacks to the coarse mesh.
 - `direct3d` test group hashes include smoothing; `TEST_OPTIONS=--no-smooth-models` runs without.
 - **Not done:** the shadow map and shadow-light character lighting use the coarse faces.
 
@@ -425,10 +425,10 @@ In full screen the location (walks and battles) and the main menu are as wide as
 ### Main menu
 - **Background is a 3D mesh** seen as x ±320, y ±240; wide frames keep x and narrow y, shown by a slow vertical pan.
 - **Logo** is centred, but eases back to its 4:3 place in load/save menus, where the slot picture sits right of it. Lens flares mirror the mouse through the frame centre.
-- **Check:** `ReproMenuWidths.sh`; `ReproWidescreen.sh 1 1500 854` with `INPUT=Source/Runtime/WideMenu.txt RENDERER=--metal`.
+- **Check:** `ReproMenuWidths.sh`; `ReproWidescreen.sh 1 1500 854` with `INPUT=Source/Verify/Inputs/WideMenu.txt RENDERER=--metal`.
 
 ### Study switches and repros
-- `ReproWidescreen.sh`, `ReproBattle.sh --widescreen 854` (with `--original-menu` for scripts made for the 640 menu); inputs `Source/Runtime/Wide*.txt`.
+- `ReproWidescreen.sh`, `ReproBattle.sh --widescreen 854` (with `--original-menu` for scripts made for the 640 menu); inputs `Source/Verify/Inputs/Wide*.txt`.
 - **Gap:** test groups run in the background at 640; widescreen is covered only by unit tests and repros.
 
 ## Sound and video
@@ -602,7 +602,7 @@ Entry point `video_skip.rs`.
 - **The original waits on fixed countdowns** in the enemies' turn (`enemy_turn_update` `f_00498650`, once per tick from `enemy_turn_mode_update` `f_00454c80`), ticks at 30 a second: 80 at the turn's start while "Enemy Turn" shows (0x6c4ea0; 90 after a spawning unit's turn), 80 after an enemy whose plan ends in an attack (0x6c4ea4, set by `enemy_plan` `f_00498d30`), 60 after each start- or end-of-turn effect on a unit (0x6c4ebc). Before an attack the enemy queues two wait actions, kind 0x32 (15 ticks) then 0x33 (45, the camera on the attacker and the target), counting down its +0x32bc. Between enemies it otherwise moves on the tick the last one's busy countdown (`unit_busy`, +0x319c) ends.
 - **Not pauses:** walking (action 0x11), turning (0x12) and the attack itself (0x16: a countdown of its animation's length, the hit and the damage inside it) are animation time.
 - **Port** (`enemy_turn.rs`): each countdown is cut to a share of its length (33% by default, at least 1 tick; the pause after an attacking enemy is removed by default, so the next enemy starts on the next tick as after any other enemy) on the first tick after the game sets it; the acting enemy's counter only while its action is 0x32 or 0x33, so heroes' actions keep their timing.
-- **Checking:** each cut logs `enemy turn: pause …`; run `--level 04__city_hotelentrance --skip-intro-videos --input Source/Runtime/BattleSqueaker.txt` with and without `--original-enemy-pauses`. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the one after an attacking enemy. The original also starts the next enemy at once after an attack when that pause is not set, with the damage number still fading.
+- **Checking:** each cut logs `enemy turn: pause …`; run `--level 04__city_hotelentrance --skip-intro-videos --input Source/Verify/Inputs/BattleSqueaker.txt` with and without `--original-enemy-pauses`. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the one after an attacking enemy. The original also starts the next enemy at once after an attack when that pause is not set, with the damage number still fading.
 - **Not checked on screen.**
 
 ### The developer console

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares the pictures two runs of Source/Runtime/StudyLockReads.sh left at their studied Unlocks.
+"""Compares the pictures two runs of Source/Verify/Measure/StudyLockReads.sh left at their studied Unlocks.
 
 Each run filled guest memory with one colour at the Lock (FILL_A, FILL_B) and saved, every 100th
 frame, what the picture held at the Unlock (--study-lock-dump; raw 16-bit, `cols` × 480). Per
