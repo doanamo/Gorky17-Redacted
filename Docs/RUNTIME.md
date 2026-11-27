@@ -183,8 +183,8 @@ The game's Direct3D 6 drawing runs on Metal (`direct3d.rs`) at the window's reso
 - Studies: `MenuEdge.txt`, `EdgeProfile.py`.
 
 ### Locks that skip the read-back
-- **Measured** (`StudyLockReads.sh`: fill memory with two colours, compare): at every Z-buffer Lock the game writes all depths; colour Locks only write, except the battle item list, which darkens a small area by reading the pixel under it.
-- **So** Z-buffer Locks and the location's interface pass don't read back; the interface pass paints over the twin and computes the item list's darkening from the background without the 3D.
+- **Measured** (`StudyLockReads.sh`: fill memory with two colours, compare): at every Z-buffer Lock the game writes all depths; colour Locks only write, except in the battle item list run (`BattleItemList.txt`, which ends picking an item), where a small area is darkened by reading the pixel under it. The carried item's soft shadow does that; whether the open list itself reads anything was not separated.
+- **So** Z-buffer Locks and the location's interface pass don't read back, and the interface pass paints over the twin; while an item is carried (`carried_item.rs`) it reads back first. Without that, the shadow darkened the background without the 3D and the GPU's shadows: bright pixels under the item over characters and in dark places. Check: carry an item over the party and compare the strip under it with `--original-interface-lock` (`CompareBmp.py`).
 - **Skipped Locks** (`empty_locks.rs`): the main menu's Lock when no visible item draws anything, the console's when it is closed, and the 1-pixel black border (original bug). A skipped Lock returns failure and the game skips that drawing, so the main menu frame is pure GPU work. Repro: `CompareMenuLocks.sh`.
 
 ### Render scale and the interface layer

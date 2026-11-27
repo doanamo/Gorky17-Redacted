@@ -115,13 +115,13 @@ Things the original game does on purpose or by oversight that the port could do 
 - `full_pass` copies the values (1.2 MB) into a Metal buffer (`memmove` is 4–6% of the game thread): write them straight into the buffer [Low]
 - Shadow pass (`PERFORMANCE.md`): move `shadow_texture_upload` (`f_0040d150`) off the CPU [Medium]
 - Shadow pass: move `mesh_faces` off the CPU [Medium]
-- Look at the widescreen write-only interface Lock with the carried item, enemy attack effects and a fade between locations (`PERFORMANCE.md`, "How a frame's Locks work") [Low]
+- Look at the widescreen write-only interface Lock with enemy attack effects and a fade between locations (`PERFORMANCE.md`, "How a frame's Locks work") [Low]
 - MSAA traffic: the background, shadow and 3D passes each load, store and resolve all 4 samples at twin size (the shadow pass's fixed cost is 1.7–1.9 ms at 3.5×, `--shadow-debug 3`); use memoryless MSAA and merge the passes (estimated 3–4 ms saved, no picture change); do it after render scale and measure what is left [Medium]
 
 #### Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`)
 
 - Look for interface pixels outside the panel (the carried item, dialogues) with a render scale: the interface is the panel's copy under the native panel layer [High]
-- Confirm on screen that the carried item leaves no trail in full screen with widescreen (`LayerTextures`, `RUNTIME.md`, "Render scale and the interface layer"); no automated run shows the window's own drawing [High]
+- Confirm on screen that the carried item leaves no trail and no bright pixels under it in full screen with widescreen (`LayerTextures`, `carried_item.rs`; `RUNTIME.md`, "Render scale and the interface layer", "Locks that skip the read-back"); no automated run shows the window's own drawing [High]
 - `--render-scale 0.5` busy time stays at 5.8 ms against 3.8–4.2 in the `--metal-scale 2.25` sweep: find what does not shrink with the twin [High]
 - Render scale also applies on the menu and other D3D screens: twins are remade at each screen change (a hitch); fix or limit it [High]
 - Measure the present pass's and the layer's cost in a visible window; the layer allocates and uploads 1.2 MB a frame: reuse the buffer, upload only written rows [High]

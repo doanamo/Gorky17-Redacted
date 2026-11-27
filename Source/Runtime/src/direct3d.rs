@@ -2384,9 +2384,15 @@ impl Renderer {
         let skip_depth_shrink = !crate::state().original_depth_lock;
         if overlay {
             let i = index.expect("colour Lock");
-            xor_picture(surface.pixels, surface.pitch, MARK);
+            if crate::carried_item::carried() {
+                // The carried item's shadow reads the picture under it (carried_item.rs): memory
+                // gets the GPU's picture, its colours flipped with `MARK` as every shrink's are.
+                self.shrink_into_memory(Some((i, Some(surface))), None);
+            } else {
+                xor_picture(surface.pixels, surface.pitch, MARK);
+                self.targets[i].marked.fill(true);
+            }
             let t = &mut self.targets[i];
-            t.marked.fill(true);
             t.interface = true;
             t.newer = false;
             t.lagging = true;

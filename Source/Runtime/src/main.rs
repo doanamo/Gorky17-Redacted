@@ -153,6 +153,7 @@ mod amstream;
 mod arrow_texture;
 mod audio;
 mod blood;
+mod carried_item;
 mod clock;
 mod chest_take;
 mod continue_game;
