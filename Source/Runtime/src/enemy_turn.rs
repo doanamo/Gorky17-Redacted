@@ -1,6 +1,7 @@
 //! enemy_turn.rs: shorter pauses in the enemies' turn. The game waits on fixed countdowns
 //! between the enemies' actions; each one it sets is cut to a share of its length (a third by
-//! default). Walking, attacks and their animations keep their own timing.
+//! default; the pause before the next enemy a tenth). Walking, attacks and their animations keep
+//! their own timing.
 //!
 //! **The original** (`RUNTIME.md`, "Enemy turn pauses"): the enemy turn mode's update
 //! (`enemy_turn_mode_update` `f_00454c80`, once per tick) runs the turn's controller
@@ -15,8 +16,9 @@
 //! **The hook** (`replace` on `enemy_turn_mode_update`, the original always runs after it):
 //! each tick, a countdown that has gone up since the last tick was just set, and is cut to the
 //! share (at least 1 tick). The acting enemy's counter is cut only while its current action is
-//! one of the two waits. `--enemy-pauses PERCENT` sets the share; `--original-enemy-pauses`
-//! keeps the original lengths.
+//! one of the two waits. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
+//! share of the pause after an attacking enemy (before the next one starts);
+//! `--original-enemy-pauses` keeps the original lengths.
 
 use crate::cpu::{Cpu, rd32, wr32};
 use std::sync::Mutex;
@@ -45,13 +47,13 @@ static SEEN: Mutex<[(u32, i32); 4]> = Mutex::new([(0, 0); 4]);
 /// Hook on `enemy_turn_mode_update`: cuts the countdowns set since the last tick. Always lets
 /// the original run.
 pub fn update(_c: &mut Cpu) -> bool {
-    let share = crate::state().enemy_pauses;
-    if share >= 100 {
+    let (share, gap) = (crate::state().enemy_pauses, crate::state().enemy_gap);
+    if share >= 100 && gap >= 100 {
         return false;
     }
     let mut seen = SEEN.lock().unwrap();
     shorten(&mut seen[0], START_WAIT, share, true, "turn start");
-    shorten(&mut seen[1], AFTER_ATTACK_WAIT, share, true, "after an attack");
+    shorten(&mut seen[1], AFTER_ATTACK_WAIT, gap, true, "before the next enemy");
     shorten(&mut seen[2], EFFECT_WAIT, share, true, "effect");
     let unit = rd32(ACTING);
     if unit != 0 {
@@ -68,7 +70,7 @@ pub fn update(_c: &mut Cpu) -> bool {
 fn shorten(seen: &mut (u32, i32), address: u32, share: u32, allowed: bool, what: &str) {
     let mut value = rd32(address) as i32;
     let set = seen.0 != address || value > seen.1;
-    if set && allowed && value > 1 {
+    if set && allowed && value > 1 && share < 100 {
         let cut = ((value as i64 * share as i64 + 99) / 100).max(1) as i32;
         wr32(address, cut as u32);
         eprintln!("gorky17: enemy turn: pause {what} {value} -> {cut} ticks");
