@@ -82,6 +82,12 @@ The GPU's busy time follows the twin's size; the frame doesn't (4.6–5.4 ms at 
 - **Not measured:** the window's present pass (bicubic upscale, estimated 0.1 ms) and the interface layer (estimated 0.1–0.2 ms GPU, 0.1 ms CPU). The twin still gets its own overlay paint, so the layer adds to the cost.
 - **Picture:** at 0.667 bicubic is hard to tell from native; 0.5 is a little softer; bilinear is softer than bicubic.
 
+## Frame pacing
+
+A frame shows at the display refresh after its `Flip`: the game thread works, then waits for the next refresh, which the display link counts on the main thread (`vsync.rs`). At 120 Hz the game thread's work is 3–4 ms in a location.
+
+- **The window draws on its own thread** (`display.rs`, the presenter). Taking a drawable (`nextDrawable`) blocks until one of the layer's 3 is free; in full screen with a render scale, carrying an item, that wait was one or two refreshes on most frames (8.1 or 16.4 ms). On the main thread it delayed the refresh count, `Flip` missed every other refresh, and 120 frames a second fell to 80. [INFERENCE] Why the window server holds the drawables longer there is not known.
+
 ## Hitches
 
 - **3D fonts:** each font's distance fields take 34–37 ms on worker threads. They are made ahead when the game makes the font and at each loading screen, so the first damage number doesn't stall. A font not made ahead draws the game's way until its fields are ready.

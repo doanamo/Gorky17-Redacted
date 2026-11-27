@@ -2,10 +2,17 @@
 //! Direct3D path share this code).
 //!
 //! **How a frame gets on screen.** When the game flips (ddraw.rs, `Flip`), the game thread copies
-//! the front buffer, 640×480 pixels of RGB 565, into `FRAME` and asks the main thread to show it
-//! (`Request::Present`). The main thread (window.rs) uploads the pixels into a Metal texture of
-//! the same format (`B5G6R5Unorm`, which Apple GPUs read directly: no conversion on the CPU) and
-//! draws one triangle, sampling that texture, into the window's `CAMetalLayer`.
+//! the front buffer, 640×480 pixels of RGB 565, into `FRAME` and wakes the window's presenter
+//! thread (`Display`). That thread uploads the pixels into a Metal texture of the same format
+//! (`B5G6R5Unorm`, which Apple GPUs read directly: no conversion on the CPU) and draws one
+//! triangle, sampling that texture, into the window's `CAMetalLayer`.
+//!
+//! **Its own thread, not the main one:** `nextDrawable` blocks until the layer has a free
+//! drawable (at most 3), up to a display refresh or two when the window server holds them
+//! longer (full screen with a render scale). On the main thread that also held up the display
+//! link counting refreshes (vsync.rs) and the mouse: `Flip` missed every other refresh, 120
+//! frames a second fell to 80 (`PERFORMANCE.md`, "Frame pacing"). The main thread only sizes
+//! the layer (`resize`); the presenter alone takes drawables and draws.
 //!
 //! **Any window size, the game's shape kept.** The window can be resized and made full screen;
 //! the picture stays 640×480 inside and is drawn as large as fits at 4:3, centred, with black
@@ -21,7 +28,7 @@
 //! samples its first columns only; `fit` and the mouse use the shown frame's width.
 //!
 //! Only the newest frame matters: if the game flips faster than the screen shows, frames in
-//! between are skipped (one request at a time, `PENDING`).
+//! between are skipped (one wake-up at a time, `PENDING`).
 //!
 //! The shader is compiled from source when the window opens (Metal's own compiler, part of
 //! macOS), so building needs no Xcode tools.
@@ -148,7 +155,12 @@ pub struct Columns {
 pub struct SharedTexture(pub Retained<ProtocolObject<dyn MTLTexture>>);
 unsafe impl Send for SharedTexture {}
 
-/// The newest frame from the game thread, waiting for the main thread.
+/// The window's layer handed to the presenter thread. A CAMetalLayer's drawables may be taken
+/// and presented from any thread (Apple's documentation); the main thread only sets its size.
+struct SendLayer(Retained<CAMetalLayer>);
+unsafe impl Send for SendLayer {}
+
+/// The newest frame from the game thread, waiting for the presenter thread.
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 /// The width in pixels of the picture's rectangle in the window (`fit`), for the Direct3D
 /// path's choice of resolution (direct3d.rs).
@@ -170,7 +182,7 @@ static DRAWABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 pub type Event = Retained<ProtocolObject<dyn MTLSharedEvent>>;
 
 /// The one Metal device, the game's command queue (the Direct3D path, game thread) and the
-/// window's (main thread), and the events that keep them in step (the module's comment).
+/// window's (the presenter thread), and the events that keep them in step (the module's comment).
 pub struct Metal {
     pub device: Retained<ProtocolObject<dyn MTLDevice>>,
     pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -201,12 +213,24 @@ pub fn metal() -> Result<&'static Metal, String> {
         .as_ref()
         .map_err(|e| e.clone())
 }
-/// The last picture handed to the main thread (`submit_picture` drops repeats).
+/// The last picture handed to the presenter (`submit_picture` drops repeats).
 static LAST: Mutex<Option<Vec<u16>>> = Mutex::new(None);
 /// The fps overlay's text generation last handed over with a picture (`submit_frame`).
 static OVERLAY_SUBMITTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
-/// Whether a `Request::Present` is on its way (so only one is queued).
+/// Whether the presenter has been woken for a frame it hasn't taken yet (so only one wake-up).
 static PENDING: AtomicBool = AtomicBool::new(false);
+/// Wakes the presenter thread (`Display`); None while there is no window.
+static PRESENTER: Mutex<Option<std::sync::mpsc::Sender<()>>> = Mutex::new(None);
+
+/// The presenter shows the newest frame (`FRAME`) once it is free.
+fn wake_presenter() {
+    if !PENDING.swap(true, Ordering::AcqRel) {
+        let sent = PRESENTER.lock().unwrap().as_ref().is_some_and(|p| p.send(()).is_ok());
+        if !sent {
+            PENDING.store(false, Ordering::Release);
+        }
+    }
+}
 
 const SHADER: &str = r#"
 #include <metal_stdlib>
@@ -388,7 +412,7 @@ fragment float4 fragment_upscale(Corner c [[stage_in]], texture2d<float> picture
 "#;
 
 /// Called on the game thread by `Flip`: copies the front buffer (guest memory at `pixels`,
-/// `pitch` bytes per row) and asks the main thread to show it.
+/// `pitch` bytes per row) and has the presenter thread show it.
 pub fn submit(pixels: u32, pitch: u32) {
     submit_with_video(pixels, pitch, None);
 }
@@ -988,9 +1012,9 @@ pub fn test_picture() -> Vec<u16> {
 
 /// Shows `picture` (640×480 RGB 565) as the next frame, from any thread. A picture equal to
 /// the last one is dropped: the video player redraws the same video frame hundreds of times a
-/// second (21,126 screen updates, 905 different pictures in the start-up videos), and asking the
-/// main thread to show each one kept it too busy for the window's own events (keys, full
-/// screen) until the video ended.
+/// second (21,126 screen updates, 905 different pictures in the start-up videos), and showing
+/// each one kept the window's thread too busy for the window's own events (keys, full screen)
+/// until the video ended.
 pub fn submit_picture(picture: Vec<u16>) {
     submit_picture_sized(picture, WIDTH);
 }
@@ -1023,9 +1047,7 @@ fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
     }
     let layer = NEXT_LAYER.lock().unwrap().take();
     *FRAME.lock().unwrap() = Some(Frame::Picture(picture, width, layer, video));
-    if !PENDING.swap(true, Ordering::AcqRel) {
-        crate::window::request(crate::window::Request::Present);
-    }
+    wake_presenter();
 }
 
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
@@ -1035,9 +1057,7 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
     *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture), frame, columns, layer, interface));
-    if !PENDING.swap(true, Ordering::AcqRel) {
-        crate::window::request(crate::window::Request::Present);
-    }
+    wake_presenter();
 }
 
 /// The size of the window `--save-screens` draws a video layer into (`save_video_window`):
@@ -1680,27 +1700,34 @@ fn new_texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w
     }
 }
 
-/// Metal in one window (main thread only): the GPU side and the window's layer.
+/// Metal in one window: the layer (main thread: made and sized here), the display link, and the
+/// presenter thread that draws the frames into the layer (the module's comment).
 pub struct Display {
-    gpu: Gpu,
     layer: Retained<CAMetalLayer>,
     /// The display link that paces the game's `Flip` (vsync.rs), started when the window is
     /// first shown (`start_refreshes`); None before, and where there is none.
     refreshes: Option<crate::vsync::Link>,
-    /// The fps overlay: the window's command buffers not yet counted (`count_gpu`).
-    timing: std::cell::RefCell<Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>>,
+    presenter: Option<std::thread::JoinHandle<()>>,
+}
+
+/// The presenter thread's side: the GPU side, the layer it takes drawables from, and the fps
+/// overlay's window command buffers not yet counted (`count_gpu`).
+struct Presenter {
+    gpu: Gpu,
+    layer: Retained<CAMetalLayer>,
+    timing: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
 }
 
 impl Display {
-    /// Sets up Metal in `window`: a CAMetalLayer as the view's layer. None (with a message) if
-    /// anything is missing.
+    /// Sets up Metal in `window`: a CAMetalLayer as the view's layer, and the presenter thread.
+    /// None (with a message) if anything is missing.
     pub fn new(window: &Window) -> Option<Display> {
         let fail = |what: &str| {
             eprintln!("gorky17: Metal: {what}; frames won't be shown");
             None
         };
-        let gpu = match Gpu::new() {
-            Ok(g) => g,
+        let device = match metal() {
+            Ok(m) => m.device.clone(),
             Err(e) => return fail(&e),
         };
         let Ok(handle) = window.window_handle() else { return fail("no window handle") };
@@ -1710,13 +1737,46 @@ impl Display {
         // SAFETY: the view is the window's live NSView, on the main thread; setLayer/setWantsLayer
         // make it a layer-hosting view with our Metal layer.
         unsafe {
-            layer.setDevice(Some(&gpu.device));
+            layer.setDevice(Some(&device));
             layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
             layer.setFramebufferOnly(true);
             let _: () = msg_send![view, setLayer: &*layer];
             let _: () = msg_send![view, setWantsLayer: true];
         }
-        let display = Display { gpu, layer, refreshes: None, timing: Default::default() };
+        // The presenter makes its GPU side itself (Gpu's objects stay on its thread) and says
+        // whether that worked.
+        let (wake, woken) = std::sync::mpsc::channel::<()>();
+        let (started, start) = std::sync::mpsc::channel::<Result<(), String>>();
+        let sendable = SendLayer(layer.clone());
+        let thread = std::thread::Builder::new().name("present".into()).spawn(move || {
+            let sendable = sendable;
+            let gpu = match Gpu::new() {
+                Ok(g) => g,
+                Err(e) => {
+                    started.send(Err(e)).ok();
+                    return;
+                }
+            };
+            started.send(Ok(())).ok();
+            let mut presenter = Presenter { gpu, layer: sendable.0, timing: Vec::new() };
+            // Until the window goes (`Display`'s drop ends the channel).
+            while woken.recv().is_ok() {
+                let changed = presenter.present();
+                if changed {
+                    // A frame of another width (widescreen.rs: the location in full screen) sits
+                    // elsewhere in the window, at another scale: the cursor follows.
+                    crate::window::request(crate::window::Request::FrameWidthChanged);
+                }
+            }
+        });
+        let Ok(thread) = thread else { return fail("no presenter thread") };
+        match start.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return fail(&e),
+            Err(_) => return fail("the presenter thread ended"),
+        }
+        *PRESENTER.lock().unwrap() = Some(wake);
+        let display = Display { layer, refreshes: None, presenter: Some(thread) };
         display.resize(window);
         Some(display)
     }
@@ -1739,17 +1799,30 @@ impl Display {
         PICTURE_WIDTH.store(w, Ordering::Relaxed);
         PICTURE_HEIGHT.store(h, Ordering::Relaxed);
         DRAWABLE.store(((size.width as u64) << 32 | size.height as u64) as _, Ordering::Relaxed);
-        // SAFETY: plain layer setters on the main thread.
+        // SAFETY: plain layer setters on the main thread (the presenter takes drawables of the
+        // size set last).
         unsafe {
             self.layer.setContentsScale(window.scale_factor());
             self.layer.setDrawableSize(CGSize::new(size.width as f64, size.height as f64));
         }
     }
+}
 
-    /// Shows the newest frame, if one is waiting (main thread, on `Request::Present`). Returns
+impl Drop for Display {
+    /// The window goes: the presenter ends after the frame it may be drawing.
+    fn drop(&mut self) {
+        PRESENTER.lock().unwrap().take();
+        if let Some(t) = self.presenter.take() {
+            t.join().ok();
+        }
+    }
+}
+
+impl Presenter {
+    /// Shows the newest frame, if one is waiting (when woken, `wake_presenter`). Returns
     /// whether the frame's width differs from the last one's (the cursor's scale and the mouse's
     /// mapping change with it: window.rs).
-    pub fn present(&self) -> bool {
+    fn present(&mut self) -> bool {
         PENDING.store(false, Ordering::Release);
         let Some(frame) = FRAME.lock().unwrap().take() else { return false };
         let (finished, columns, layer, interface, video) = match frame {
@@ -1797,7 +1870,7 @@ impl Display {
             }
             commands.commit();
             if presented && crate::fps_overlay::enabled() {
-                self.timing.borrow_mut().push(commands);
+                self.timing.push(commands);
             }
         }
         self.count_gpu();
@@ -1806,8 +1879,8 @@ impl Display {
 
     /// The fps overlay: the GPU time of the window's command buffers finished so far
     /// (fps_overlay.rs, `window_gpu`).
-    fn count_gpu(&self) {
-        let mut timing = self.timing.borrow_mut();
+    fn count_gpu(&mut self) {
+        let timing = &mut self.timing;
         if !crate::fps_overlay::enabled() {
             timing.clear();
             return;

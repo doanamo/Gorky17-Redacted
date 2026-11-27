@@ -59,8 +59,8 @@ pub enum Request {
     CursorVisible(bool),
     /// The cursor picture the game draws now (cursor.rs, hardware cursor); None: no cursor.
     Cursor(Option<crate::cursor::Picture>),
-    /// Show the newest frame (display.rs).
-    Present,
+    /// The shown frame's width changed (display.rs's presenter): the cursor's scale follows.
+    FrameWidthChanged,
     Destroy,
 }
 
@@ -471,13 +471,7 @@ impl ApplicationHandler<Request> for App {
                 self.cursor = picture;
                 self.make_cursor();
             }
-            Request::Present => {
-                // A frame of another width (widescreen.rs: the location in full screen) sits
-                // elsewhere in the window, at another scale: the cursor follows.
-                if self.display.as_ref().is_some_and(|d| d.present()) {
-                    self.make_cursor();
-                }
-            }
+            Request::FrameWidthChanged => self.make_cursor(),
             Request::Destroy => {
                 self.display = None;
                 self.window = None;
