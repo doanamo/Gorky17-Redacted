@@ -190,6 +190,7 @@ The game's Direct3D 6 drawing runs on Metal (`direct3d.rs`) at the window's reso
 ### Render scale and the interface layer
 - **Render scale** (`render_scale.rs`): the twins (MetalFX, shadows, 3D) can be smaller than the window and are upscaled at the end. Costs: `PERFORMANCE.md`, "Render scale".
 - **Interface layer:** pixels the game writes in the interface pass are also drawn at output size, so text stays sharp under a render scale; any later write into the twin that frame falls back to the twin's copy to keep order. Unverified: a fade between locations. Compare: `CompareWideInterfaceLock.sh`.
+- **Layer textures are never rewritten while a recorded frame may still read them** (`display.rs`, `LayerTextures`): the window's command buffer for a Direct3D frame waits on the game's queue and can run after the next frame's layers are uploaded. With one texture that frame showed the next frame's interface over its own picture, which held the interface where it was a frame before: a carried item and its text left a faint trail at fast mouse moves, in full screen only. `--save-screens` composes each frame on the spot and never showed it; check on screen.
 
 ### Sharp edges for the 3D text
 - **Scope:** only the 3D battle text (`3d_msg`: a 256×256 ARGB 4444 texture, white letters ~25 texels tall in a grey outline, shape in alpha). Pixel fonts stay pixelated; `3d_menu` has no alpha and is left to MetalFX.
@@ -585,6 +586,7 @@ Entry point `video_skip.rs`.
 
 ### Inventory screen redraws
 - **The inventory repaints only changed pixels**, at 30 fps while flipping at 60; filtered output must repaint neighbours as far as the filter reads, or tooltip and drag fringes stay behind (`direct3d.rs`).
+- **Check:** `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.bmp`) with its game picture scaled by the sharp filter; a drag of `InventoryDrag.txt` leaves no stale pixel, in widescreen and in real time too.
 
 ### Blood from a hit
 - **The game's rand() sequence also decides hits**, so the original particle init must still run; the extra drops use our own generator (`blood.rs`).

@@ -1151,12 +1151,12 @@ pub struct Gpu {
     /// than the picture's rectangle (render_scale.rs).
     upscale_filter: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
-    /// The panel layer (`fragment_layer`) and its 640 × 480 BGRA texture.
+    /// The panel layer (`fragment_layer`) and its 640 × 480 BGRA textures.
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    layer_texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    layer_textures: std::cell::RefCell<LayerTextures>,
     /// The interface layer of a render-scaled frame (`fragment_layer` again): its WIDEST × 480
-    /// BGRA texture.
-    interface_texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    /// BGRA textures.
+    interface_textures: std::cell::RefCell<LayerTextures>,
     /// The video layer (`VideoPicture`): the picture itself (`fragment_video`) and the frame
     /// around it (`fragment_video_frame`).
     video: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -1176,6 +1176,63 @@ struct VideoUpscale {
     scaler: Option<crate::direct3d::Upscaler>,
     output: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     failed: bool,
+}
+
+/// The textures of one window layer (the panel's, the interface's). The CPU writes a layer at
+/// once (`replaceRegion`), but the command buffer that draws the last frame may not have run
+/// yet: a Direct3D frame's waits on the game's queue (`ready`), which can be more than a frame
+/// behind. Into the same texture, that frame showed the next frame's layer over its own picture,
+/// whose copy of the interface (painted into the twin) sat where it was a frame before: a
+/// carried item and its text left a faint trail behind them, at fast mouse moves, only in full
+/// screen (the interface layer needs a render scale). So each upload goes into a texture no
+/// recorded command buffer still reads (`current`, then `used_by` the one that draws it).
+struct LayerTextures {
+    /// Each texture with the last command buffer that reads it.
+    textures: Vec<(Retained<ProtocolObject<dyn MTLTexture>>, Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>)>,
+    current: usize,
+}
+
+impl LayerTextures {
+    /// More are made while all are in use; past this many the oldest is dropped (Metal keeps
+    /// it alive for its command buffer).
+    const KEPT: usize = 4;
+
+    fn new(device: &ProtocolObject<dyn MTLDevice>) -> Result<LayerTextures, String> {
+        Ok(LayerTextures { textures: vec![(Gpu::texture(device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?, None)], current: 0 })
+    }
+
+    /// `width` × 480 values (0xAARRGGBB) into the first columns of a texture no command buffer
+    /// still reads, which becomes `current`.
+    fn upload(&mut self, device: &ProtocolObject<dyn MTLDevice>, pixels: &[u32], width: usize) {
+        assert!(width <= crate::widescreen::WIDEST as usize && pixels.len() == width * HEIGHT);
+        let free = |c: &Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>| c.as_ref().is_none_or(|c| matches!(c.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error));
+        self.current = match self.textures.iter().position(|(_, c)| free(c)) {
+            Some(i) => i,
+            None => {
+                if self.textures.len() >= Self::KEPT {
+                    self.textures.remove(0);
+                }
+                self.textures.push((Gpu::texture(device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead).expect("Metal: no layer texture"), None));
+                self.textures.len() - 1
+            }
+        };
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: HEIGHT, depth: 1 } };
+        // SAFETY: the texture is WIDEST x 480 BGRA (4 bytes, the value's byte order), the layer
+        // 480 rows of width * 4 bytes; no recorded command buffer reads it.
+        unsafe {
+            self.textures[self.current].0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(pixels.as_ptr() as *mut _).unwrap(), width * 4);
+        }
+    }
+
+    /// The texture of the last upload.
+    fn current(&self) -> Retained<ProtocolObject<dyn MTLTexture>> {
+        self.textures[self.current].0.clone()
+    }
+
+    /// `commands` draws the current texture: it is not written again before they are done.
+    fn used_by(&mut self, commands: &Retained<ProtocolObject<dyn MTLCommandBuffer>>) {
+        self.textures[self.current].1 = Some(commands.clone());
+    }
 }
 
 /// Where a video picture `width` wide covering `frame_rows` frame rows (`VideoPicture::frame_rows`;
@@ -1252,9 +1309,9 @@ impl Gpu {
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
-        let layer_texture = Self::texture(&device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?;
-        let interface_texture = Self::texture(&device, MTLPixelFormat::BGRA8Unorm, MTLTextureUsage::ShaderRead)?;
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_texture, interface_texture, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default() })
+        let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
+        let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1293,35 +1350,14 @@ impl Gpu {
         }
     }
 
-    /// Puts a panel layer (`width` × 480, 0xAARRGGBB) into the layer texture's first columns.
+    /// Puts a panel layer (`width` × 480, 0xAARRGGBB) into a layer texture's first columns.
     pub fn upload_layer(&self, pixels: &[u32], width: usize) {
-        assert!(width <= crate::widescreen::WIDEST as usize && pixels.len() == width * HEIGHT);
-        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: HEIGHT, depth: 1 } };
-        // SAFETY: the texture is WIDEST x 480 BGRA (4 bytes, the value's byte order), the layer 480 rows of width * 4 bytes.
-        unsafe {
-            self.layer_texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                std::ptr::NonNull::new(pixels.as_ptr() as *mut _).unwrap(),
-                width * 4,
-            );
-        }
+        self.layer_textures.borrow_mut().upload(&self.device, pixels, width);
     }
 
-    /// Puts an interface layer (`columns.of` × 480, 0xAARRGGBB) into the interface texture.
+    /// Puts an interface layer (`columns.of` × 480, 0xAARRGGBB) into an interface texture.
     pub fn upload_interface(&self, pixels: &[u32]) {
-        let width = pixels.len() / HEIGHT;
-        assert!(width <= crate::widescreen::WIDEST as usize && pixels.len() == width * HEIGHT);
-        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: HEIGHT, depth: 1 } };
-        // SAFETY: the texture is WIDEST x 480 BGRA (4 bytes, the value's byte order), the layer 480 rows of width * 4 bytes.
-        unsafe {
-            self.interface_texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                std::ptr::NonNull::new(pixels.as_ptr() as *mut _).unwrap(),
-                width * 4,
-            );
-        }
+        self.interface_textures.borrow_mut().upload(&self.device, pixels, pixels.len() / HEIGHT);
     }
 
     /// Records drawing the texture into `target` (BGRA, any size; the picture where `fit` puts
@@ -1379,9 +1415,11 @@ impl Gpu {
             // whole number of screen pixels a game pixel covers, from the written pixels only.
             let params = [prescale, 1.0, columns.width as f32, 0.0];
             encoder.setRenderPipelineState(&self.layer);
+            let mut textures = self.interface_textures.borrow_mut();
+            textures.used_by(&commands);
             // SAFETY: as below, with the interface texture.
             unsafe {
-                encoder.setFragmentTexture_atIndex(Some(&self.interface_texture), 0);
+                encoder.setFragmentTexture_atIndex(Some(&textures.current()), 0);
                 encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
@@ -1391,9 +1429,11 @@ impl Gpu {
             // whole number below it; `used`: width / the frame's width.
             let params = [(w as f32 / width as f32).floor().max(1.0), width as f32 / columns.width as f32, width as f32, 0.0];
             encoder.setRenderPipelineState(&self.layer);
+            let mut textures = self.layer_textures.borrow_mut();
+            textures.used_by(&commands);
             // SAFETY: as above, with the layer's texture.
             unsafe {
-                encoder.setFragmentTexture_atIndex(Some(&self.layer_texture), 0);
+                encoder.setFragmentTexture_atIndex(Some(&textures.current()), 0);
                 encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
