@@ -1,4 +1,4 @@
-"""Checks our names for the game's functions, the bridge's game_functions! entries
+"""Checks our names for the game's functions, the bridge's #[game_function] declarations
 (Source/Bridge/src/*.rs, read by FunctionNames.py): every entry has the format (a one-line
 description, sure|guess, the address, a name); every address is a function entry in
 Functions.json; names are unique, lowercase_with_underscores and valid C and Rust identifiers

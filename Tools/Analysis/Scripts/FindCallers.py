@@ -4,7 +4,7 @@
 Usage: python3 -I FindCallers.py ADDRESS... [--dir GENERATED_DIR]
 For each ADDRESS (hex): the function whose generated C holds the instruction at it, and every
 direct `call` of that function (caller function and call address), with names from
-the bridge's game_functions! entries (FunctionNames.py). Ends with "RESULT addresses=N".
+the bridge's #[game_function] declarations (FunctionNames.py). Ends with "RESULT addresses=N".
 """
 import glob
 import os

@@ -437,7 +437,7 @@ expect "sound: 3 means playing"            "$(sed -n '/FUN_004504b0 @/,/^}/p' "$
 # (load_music, 0x40eed0).
 expect "sound: effects WAV, music MP3"     "$(grep -c 's__s_wav_0051f964' "$PS" | tr -d ' '),$(sed -n '/FUN_0040eed0 @/,/^}/p' "$SN" | grep -c 's__s_mp3_0051cb28' | tr -d ' ')" "1,1"
 
-echo "== Our names for the game's functions (the bridge's game_functions! entries, Source/Bridge/src)"
+echo "== Our names for the game's functions (the bridge's #[game_function] declarations, Source/Bridge/src)"
 $P/CheckFunctionNames.py Source/Bridge/src "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"

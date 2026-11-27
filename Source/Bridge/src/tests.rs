@@ -3,6 +3,7 @@
 //! on `Done`, what it puts back on `RunOriginal` and before a raw handler, and what the call
 //! wrappers pass and restore.
 
+use bridge_macros::game_function;
 use crate::function::{self, Hook};
 use crate::machine::{self, CALLBACK_RETURN, Cpu, rd32, wr32};
 use crate::{Flow, Var};
@@ -17,18 +18,25 @@ const HOOKED: u32 = 0x1010;
 const STACK: u32 = 0x8000;
 const CALLER: u32 = 0xdead;
 
-game_functions! {
-    /// cdecl: the three arguments' sum.
-    sure 0x1000 cdecl fn sum3(a: u32, b: u32, c: u32) -> u32;
-    /// stdcall: a - b.
-    sure 0x1004 stdcall fn diff(a: u32, b: u32) -> u32;
-    /// thiscall: this + a.
-    sure 0x1008 thiscall fn this_plus(this: u32, a: u32) -> u32;
-    /// fastcall: a * b + c, and it clobbers ecx and edx.
-    sure 0x100c fastcall fn fast3(a: u32, b: u32, c: u32) -> u32;
-    /// thiscall, hooked: this + a + 1000 when its own code runs.
-    sure 0x1010 thiscall fn hooked(this: u32, a: u32) -> u32;
-}
+/// cdecl: the three arguments' sum.
+#[game_function(0x1000, cdecl, sure)]
+pub fn sum3(a: u32, b: u32, c: u32) -> u32;
+
+/// stdcall: a - b.
+#[game_function(0x1004, stdcall, sure)]
+pub fn diff(a: u32, b: u32) -> u32;
+
+/// thiscall: this + a.
+#[game_function(0x1008, thiscall, sure)]
+pub fn this_plus(this: u32, a: u32) -> u32;
+
+/// fastcall: a * b + c, and it clobbers ecx and edx.
+#[game_function(0x100c, fastcall, sure)]
+pub fn fast3(a: u32, b: u32, c: u32) -> u32;
+
+/// thiscall, hooked: this + a + 1000 when its own code runs.
+#[game_function(0x1010, thiscall, sure)]
+pub fn hooked(this: u32, a: u32) -> u32;
 
 unsafe extern "C-unwind" {
     fn rt_replaced(c: *mut Cpu, function: u32) -> i32;

@@ -1,19 +1,22 @@
 //! Items: in a hero's bag or hands, in a chest, on the ground. An item is a world object
 //! (`WorldObject::as_item`).
 
+use bridge_macros::{game_function, game_struct};
 use crate::{GameStr, Var};
 use crate::world::WorldObject;
 
-game_struct! {
-    /// An item object.
-    pub struct Item {
-        /// Its item id (the same for every item of one sort, such as one ammo type).
-        0x58 id: u32;
-        /// Where it is: points at a place number (`PLACE_BAG`, ...); 0 while held on the mouse.
-        0x344 place: Option<Var<u32>>;
-        /// Points at its kind number (`KIND_AMMO`, ...). Several items share one kind number.
-        0x368 kind: Option<Var<u32>>;
-    }
+/// An item object.
+#[game_struct]
+pub struct Item {
+    /// Its item id (the same for every item of one sort, such as one ammo type).
+    #[at(0x58)]
+    id: u32,
+    /// Where it is: points at a place number (`PLACE_BAG`, ...); 0 while held on the mouse.
+    #[at(0x344)]
+    place: Option<Var<u32>>,
+    /// Points at its kind number (`KIND_AMMO`, ...). Several items share one kind number.
+    #[at(0x368)]
+    kind: Option<Var<u32>>,
 }
 
 /// The place number of a hero's bag.
@@ -46,19 +49,30 @@ impl Item {
     }
 }
 
-game_functions! {
-    /// (user, target hero, item): a healing item (kind 0x14) applied by hero_apply_healing_item, then out of the user's hand and marked deleted (+0x60); 1 if used.
-    sure 0x0047_b900 untyped use_healing_item;
-    /// (hero, item): true for ammo (kind 10) or when another item with the same id and owner exists; the give modes open the count dialog then.
-    sure 0x0047_d810 untyped hero_has_more_of_item;
-    /// The item object with a given item id (+0x58) owned by a given hero name (+0x354), searching the global item list; null if none.
-    sure 0x0047_d880 cdecl fn find_owner_item_stack(id: u32, owner: GameStr) -> Option<Item>;
-    /// Reads the item's script variable "Owner" into +0x354 (a default name if it has none).
-    sure 0x004a_d240 untyped item_owner_from_script;
-    /// Sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it.
-    sure 0x004a_dad0 untyped set_item_owner;
-    /// Draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c.
-    guess 0x004a_db20 untyped item_draw;
-    /// Thiscall on an item, (place): 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
-    sure 0x004a_dd00 untyped item_set_place;
-}
+/// (user, target hero, item): a healing item (kind 0x14) applied by hero_apply_healing_item, then out of the user's hand and marked deleted (+0x60); 1 if used.
+#[game_function(0x0047_b900, untyped, sure)]
+pub fn use_healing_item();
+
+/// (hero, item): true for ammo (kind 10) or when another item with the same id and owner exists; the give modes open the count dialog then.
+#[game_function(0x0047_d810, untyped, sure)]
+pub fn hero_has_more_of_item();
+
+/// The item object with a given item id (+0x58) owned by a given hero name (+0x354), searching the global item list; null if none.
+#[game_function(0x0047_d880, cdecl, sure)]
+pub fn find_owner_item_stack(id: u32, owner: GameStr) -> Option<Item>;
+
+/// Reads the item's script variable "Owner" into +0x354 (a default name if it has none).
+#[game_function(0x004a_d240, untyped, sure)]
+pub fn item_owner_from_script();
+
+/// Sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it.
+#[game_function(0x004a_dad0, untyped, sure)]
+pub fn set_item_owner();
+
+/// Draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c.
+#[game_function(0x004a_db20, untyped, guess)]
+pub fn item_draw();
+
+/// Thiscall on an item, (place): 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
+#[game_function(0x004a_dd00, untyped, sure)]
+pub fn item_set_place();

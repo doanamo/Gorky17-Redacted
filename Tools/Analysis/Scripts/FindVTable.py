@@ -3,7 +3,7 @@
 
 Usage: python3 -I FindVTable.py ADDRESS [VTABLES_JSON]
 Reads Tools/Analysis/Output/VTables.json (RebuildAnalysis.sh) and prints, for every vtable with
-ADDRESS among its entries: its address, its entries (names from the bridge's game_functions!
+ADDRESS among its entries: its address, its entries (names from the bridge's #[game_function]
 entries, FunctionNames.py) and the instructions that refer to it (a constructor stores it in the
 object). Ends with "RESULT vtables=N".
 """

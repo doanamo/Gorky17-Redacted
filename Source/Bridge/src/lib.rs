@@ -7,7 +7,8 @@
 //! code and stays safe Rust.
 //!
 //! - `machine`: the guest CPU and memory, and calls into game code (private).
-//! - `value`, `function`: the typed building blocks; `macros`: how area modules declare items.
+//! - `value`, `function`: the typed building blocks. Area modules declare items with the
+//!   attributes of `bridge_macros` (Source/Bridge/macros: `game_function`, `game_struct`, `vtable`).
 //! - the area modules (`battle`, `camera`, `menu`, `renderer`, `sound`, ...): the game's
 //!   functions, globals and object types, grouped by what they are about. Every game function we
 //!   can name is declared in one, typed or `untyped` (the analysis scripts read them,
@@ -18,8 +19,6 @@
 //! it needs gets a declaration here, with a doc comment, even when the name is a guess. Pointers
 //! are fine: the runtime holds, passes and compares handles.
 
-#[macro_use]
-mod macros;
 mod machine;
 mod value;
 mod function;

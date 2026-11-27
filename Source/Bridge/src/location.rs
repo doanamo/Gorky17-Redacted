@@ -1,30 +1,55 @@
 //! The location screen (screen 1): changing location, the loading screen, drawing a frame, the caption.
 
-game_functions! {
-    /// Stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack).
-    sure 0x0041_0ef0 untyped start_loading_animation;
-    /// The loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped.
-    sure 0x0041_0f50 untyped loading_animation_thread;
-    /// Tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has.
-    sure 0x0041_10a0 untyped stop_loading_animation;
-    /// Leaves the location (autosave, a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in.
-    guess 0x0041_f090 untyped change_location;
-    /// Every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first.
-    sure 0x0042_01d0 untyped debug_keys_update;
-    /// Draws a location frame (draw_screen's screen 1, battles too): screen shake (while the counter 0x59286c is not 0: saves the camera, sets the no-clamp flag 0x59283d, adds rand()%6, or %4 from 10 down, to x and y; afterwards puts them back and takes one from the counter), camera set-up, actors, drawing.
-    sure 0x0042_05b0 untyped location_frame;
-    /// Jumps to location_frame (draw_screen's screen 1; the fades call it too); hooked (widescreen.rs).
-    sure 0x0042_da80 untyped location_frame_thunk;
-    /// Stretches one row of 16-bit pixels, nearest neighbour, with a 16.16 fixed-point step (draw_background_scaled's rows).
-    sure 0x0042_fd10 untyped stretch_row;
-    /// Draws the location's background into the locked target stretched by the camera's scale (+0x54), row by row with stretch_row: the zoom on the CPU at 640x480 (whenever the hardware zoom is not drawing).
-    sure 0x0042_ff30 untyped draw_background_scaled;
-    /// Shows the location caption (the Signature command): frame n of intro.spr (loaded once into 0x651cd4) at 0x651cdc, sets 0x651cd8 and the start time.
-    guess 0x0045_a960 untyped signature_show;
-    /// Ends the location caption: clears 0x651cb4 and 0x651cd8 and releases intro.spr when its count reaches 0.
-    guess 0x0045_a9b0 untyped signature_hide;
-    /// The location caption's translucent rectangle (draw_rect_quad) at x 0, y 440, the size of intro.spr's frame n, fading in and out by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame (was timed_bar_draw).
-    guess 0x0045_aad0 untyped signature_draw;
-    /// location_frame's last step: the current mode's draw (CURRENT_MODE, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches.
-    sure 0x0045_ac10 untyped location_mode_draw;
-}
+use bridge_macros::game_function;
+
+/// Stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack).
+#[game_function(0x0041_0ef0, untyped, sure)]
+pub fn start_loading_animation();
+
+/// The loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped.
+#[game_function(0x0041_0f50, untyped, sure)]
+pub fn loading_animation_thread();
+
+/// Tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has.
+#[game_function(0x0041_10a0, untyped, sure)]
+pub fn stop_loading_animation();
+
+/// Leaves the location (autosave, a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in.
+#[game_function(0x0041_f090, untyped, guess)]
+pub fn change_location();
+
+/// Every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first.
+#[game_function(0x0042_01d0, untyped, sure)]
+pub fn debug_keys_update();
+
+/// Draws a location frame (draw_screen's screen 1, battles too): screen shake (while the counter 0x59286c is not 0: saves the camera, sets the no-clamp flag 0x59283d, adds rand()%6, or %4 from 10 down, to x and y; afterwards puts them back and takes one from the counter), camera set-up, actors, drawing.
+#[game_function(0x0042_05b0, untyped, sure)]
+pub fn location_frame();
+
+/// Jumps to location_frame (draw_screen's screen 1; the fades call it too); hooked (widescreen.rs).
+#[game_function(0x0042_da80, untyped, sure)]
+pub fn location_frame_thunk();
+
+/// Stretches one row of 16-bit pixels, nearest neighbour, with a 16.16 fixed-point step (draw_background_scaled's rows).
+#[game_function(0x0042_fd10, untyped, sure)]
+pub fn stretch_row();
+
+/// Draws the location's background into the locked target stretched by the camera's scale (+0x54), row by row with stretch_row: the zoom on the CPU at 640x480 (whenever the hardware zoom is not drawing).
+#[game_function(0x0042_ff30, untyped, sure)]
+pub fn draw_background_scaled();
+
+/// Shows the location caption (the Signature command): frame n of intro.spr (loaded once into 0x651cd4) at 0x651cdc, sets 0x651cd8 and the start time.
+#[game_function(0x0045_a960, untyped, guess)]
+pub fn signature_show();
+
+/// Ends the location caption: clears 0x651cb4 and 0x651cd8 and releases intro.spr when its count reaches 0.
+#[game_function(0x0045_a9b0, untyped, guess)]
+pub fn signature_hide();
+
+/// The location caption's translucent rectangle (draw_rect_quad) at x 0, y 440, the size of intro.spr's frame n, fading in and out by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame (was timed_bar_draw).
+#[game_function(0x0045_aad0, untyped, guess)]
+pub fn signature_draw();
+
+/// location_frame's last step: the current mode's draw (CURRENT_MODE, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches.
+#[game_function(0x0045_ac10, untyped, sure)]
+pub fn location_mode_draw();

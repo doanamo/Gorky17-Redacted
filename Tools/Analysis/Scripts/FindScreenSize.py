@@ -8,7 +8,7 @@ instruction) and lists, per game function, the instructions that
   - read or write the screen-size globals the camera uses (0x53d52c/0x53d530: the
     surface size; 0x51cbc0/0x51cbc4: the projection's size; 0x53d664/0x53d668).
 Immediates like 240 and 320 are common for other reasons, so only functions that also use 640
-or 480 (or a global) are listed. Names from the bridge's game_functions! entries
+or 480 (or a global) are listed. Names from the bridge's #[game_function] declarations
 (FunctionNames.py) are shown.
 
 Usage: python3 -I FindScreenSize.py [GENERATED_DIR] [OUT_FILE]

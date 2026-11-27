@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """FunctionNames.py: our names for the game's functions, read from the bridge's declarations.
 
-Every game function we know (or can guess) the purpose of has a `game_functions!` entry in one of
-the bridge's area modules (Source/Bridge/src/*.rs, not tests.rs; the format is in macros.rs; each
-`game_functions! {` starts a line and its block ends at the first line starting with `}`): one or more `///`
-lines, the first saying in one line what the function does, then on one line `sure|guess ADDRESS`
-and either a typed signature (`cdecl fn name(...) -> T;`) or `untyped name;`.
+Every game function we know (or can guess) the purpose of has a `#[game_function]` declaration in
+one of the bridge's area modules (Source/Bridge/src/*.rs, not tests.rs; the format is in
+Source/Bridge/macros/src/lib.rs), each at the start of its lines: one or more `///` lines, the
+first saying in one line what the function does, then `#[game_function(ADDRESS, CONVENTION,
+sure|guess)]` on one line (CONVENTION: cdecl, stdcall, thiscall, fastcall or untyped), then the
+`pub fn NAME(...)` line.
   sure   its purpose is established (decompiled and read, or seen in a run)
   guess  a good guess from its calls, strings or callers; confirm or rename later
 
@@ -28,13 +29,12 @@ SRC = os.path.join(ROOT, "Source", "Bridge", "src")
 
 Entry = collections.namedtuple("Entry", "address name kind description module path line")
 
-START = re.compile(r"^game_functions!\s*\{\s*$")
-HEADER = re.compile(
-    r"^\s*(sure|guess)\s+(0x[0-9a-f]{4}_[0-9a-f]{4})\s+"
-    r"(?:untyped\s+([A-Za-z_]\w*)\s*;|(?:cdecl|stdcall|thiscall|fastcall)\s+fn\s+([A-Za-z_]\w*)\s*\(.*\)\s*(?:->.*)?;)\s*$"
+ATTRIBUTE = re.compile(
+    r"^#\[game_function\((0x[0-9a-f]{4}_[0-9a-f]{4}), (cdecl|stdcall|thiscall|fastcall|untyped), (sure|guess)\)\]$"
 )
-LOOKS_LIKE_HEADER = re.compile(r"^\s*(sure|guess)\b")
-DOC = re.compile(r"^\s*///\s?(.*)$")
+LOOKS_LIKE_ATTRIBUTE = re.compile(r"game_function\b")
+FUNCTION = re.compile(r"^pub fn ([A-Za-z_]\w*)\(")
+DOC = re.compile(r"^///\s?(.*)$")
 
 
 def read(src=None):
@@ -44,38 +44,34 @@ def read(src=None):
         module = os.path.splitext(os.path.basename(path))[0]
         if module == "tests":
             continue  # the bridge's unit tests declare fake functions of their own
-        inside, doc = False, []
+        doc, pending = [], None  # pending: the attribute just read, waiting for its `pub fn` line
         for n, raw in enumerate(open(path, encoding="utf-8"), 1):
             line = raw.rstrip("\n")
             where = f"{os.path.basename(path)}:{n}"
-            if not inside:
-                inside = bool(START.match(line))
-                if not inside and re.search(r"game_functions!\s*\{", line) and not line.lstrip().startswith("//"):
-                    problems.append(f"{where}: a game_functions! block not at the start of a line, which this reader skips")
-                continue
-            if line.startswith("}"):
-                if doc:
-                    problems.append(f"{where}: doc comment without an entry at the end of game_functions!")
-                inside, doc = False, []
+            if pending:
+                address, kind, attr_line = pending
+                pending = None
+                m = FUNCTION.match(line)
+                if not m:
+                    problems.append(f"{where}: the line after #[game_function] is not `pub fn NAME(`: {line.strip()}")
+                    doc = []
+                    continue
+                if not doc or not doc[0]:
+                    problems.append(f"{where}: {m.group(1)} has no one-line description (/// before it)")
+                entries.append(Entry(int(address.replace("_", ""), 16), m.group(1), kind, doc[0] if doc else "", module, path, attr_line))
+                doc = []
                 continue
             d = DOC.match(line)
             if d:
                 doc.append(d.group(1).strip())
                 continue
-            m = HEADER.match(line)
+            m = ATTRIBUTE.match(line)
             if m:
-                kind, address, untyped, typed = m.groups()
-                if not doc or not doc[0]:
-                    problems.append(f"{where}: {untyped or typed} has no one-line description (/// before it)")
-                entries.append(Entry(int(address.replace("_", ""), 16), untyped or typed, kind,
-                                     doc[0] if doc else "", module, path, n))
-                doc = []
-            elif LOOKS_LIKE_HEADER.match(line):
-                problems.append(f"{where}: not 'sure|guess 0xXXXX_XXXX untyped NAME;' or a typed signature: {line.strip()}")
-                doc = []
-            elif line.strip():
-                problems.append(f"{where}: not an entry line: {line.strip()}")
-                doc = []
+                pending = (m.group(1), m.group(3), n)
+                continue
+            if LOOKS_LIKE_ATTRIBUTE.search(line) and line.lstrip().startswith("#["):
+                problems.append(f"{where}: not '#[game_function(0xXXXX_XXXX, CONVENTION, sure|guess)]' at the start of a line: {line.strip()}")
+            doc = []
     return entries, problems
 
 

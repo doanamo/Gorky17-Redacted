@@ -80,7 +80,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Port `widescreen.rs` (the largest user of addresses) [Medium]
 - Port the Windows layer: decode Windows calls in the bridge (a `WinCall` with typed arguments and the result) and move `rt_dispatch_external` there; then `kernel32.rs`, `user32.rs`, `registry.rs`, `clock.rs`, `threads.rs`, `ddraw.rs`, `direct3d.rs`, `display.rs`, `miles.rs`, `amstream.rs`, `ole32.rs`, `fps_overlay.rs`, `weaken.rs`, `files.rs`, `heap.rs`, `virtual_memory.rs`, `loader.rs`, `dialog.rs`, `keys.rs`, `input.rs` [Medium]
 - Remove `bridge::raw` once nothing uses it, then `#![deny(unsafe_code)]` on the runtime with a commented allow only on the platform modules (Metal, FFmpeg, audio) [Low]
-- Declare each hook in one place: generate `hooks.txt`'s function lines from the bridge's declarations (a hook marker on the entry) [Low]
+- Declare each hook in one place: a `hook` argument in `#[game_function]` (`Source/Bridge/macros`), with `hooks.txt`'s function lines generated from the declarations [Low]
 - Tests: give `ReproChest.sh` a scenario that does not depend on the user's quick save and reaches the bug (a hero without a stack of some ammo: Medusa, or a stack lost with `--original-inventory`), so the chest hook's typed path (window rows, world objects, `find_owner_item_stack`, `original`) runs; it has not run since the port to the bridge [Medium]
 - Return values in st0: game functions returning `float`/`double` cannot be declared typed yet (`Register` covers 32-bit values only) [Low]
 

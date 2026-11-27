@@ -4,7 +4,7 @@
 Usage: python3 -I ListCalls.py FUNCTION_ADDRESS [GENERATED_DIR]
 Reads the recompiler's output (Build/Generated/code_*.c, whose comments keep each x86
 instruction) and prints each `call` of the function (address: target name), names from
-the bridge's game_functions! entries (FunctionNames.py). Ends with "RESULT calls=N".
+the bridge's #[game_function] declarations (FunctionNames.py). Ends with "RESULT calls=N".
 """
 import glob
 import os

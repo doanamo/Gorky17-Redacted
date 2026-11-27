@@ -1,0 +1,15 @@
+[package]
+name = "bridge_macros"
+version = "0.1.0"
+edition = "2024"
+description = "Gorky 17 for macOS: the bridge's declaration attributes (game_function, game_struct, vtable); runs in the compiler only"
+
+[lib]
+proc-macro = true
+
+# syn and quote parse the declarations and write the bridge's code; the versions winit's
+# dependencies already use, so nothing new is downloaded.
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

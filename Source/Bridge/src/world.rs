@@ -1,19 +1,23 @@
 //! The objects of the current location or battle: characters, items, effects.
 
+use bridge_macros::{game_function, game_struct, vtable};
 use crate::Var;
 use crate::items::Item;
 
-game_struct! {
-    /// Any object of the location: a character, an item, an effect. Items are world objects
-    /// (`as_item`).
-    pub struct WorldObject {
-        /// The next object in `OBJECTS`.
-        0x2c0 next: Option<WorldObject>;
-    }
-    virtual {
-        /// True when the object is an item (vtable +0x68).
-        0x68 fn is_item() -> bool;
-    }
+/// Any object of the location: a character, an item, an effect. Items are world objects
+/// (`as_item`).
+#[game_struct]
+pub struct WorldObject {
+    /// The next object in `OBJECTS`.
+    #[at(0x2c0)]
+    next: Option<WorldObject>,
+}
+
+#[vtable]
+impl WorldObject {
+    /// True when the object is an item (vtable +0x68).
+    #[slot(0x68)]
+    pub fn is_item(self) -> bool;
 }
 
 impl WorldObject {
@@ -33,13 +37,18 @@ pub fn objects(limit: usize) -> impl Iterator<Item = WorldObject> {
     std::iter::successors(OBJECTS.get(), |o| o.next().get()).take(limit)
 }
 
-game_functions! {
-    /// Makes an object from its file by extension: .act actor_create, .obs obstacle_create (crates), .obs_i obstacle_i_create, .itm, .are, .hro and .ftr character_create, .wpn, .lev, .ba, .aba.
-    guess 0x0043_10f0 untyped object_load;
-    /// (name) -> the level's object of that name; the scriptlet command DELETEOBJECT (0x477cab) sets the deleted mark (+0x60) of what it returns.
-    guess 0x0043_1b40 untyped find_object_by_name;
-    /// Puts an object at the head of the list OBJECTS (prev +0x2bc, next +0x2c0), then calls its vtable +0x20 and +0x34; sounds and effects (ground_point_act).
-    guess 0x0043_1c10 untyped world_object_add;
-    /// Unlinks an object from the list OBJECTS (prev +0x2bc, next +0x2c0) and calls its destructor (vtable +0x1c, 1); its two callers (the location tick 0x420397, change_location 0x41f16f) pass only objects with the deleted mark +0x60; hooked (party.rs: a deleted hero's items to the leader).
-    sure 0x0043_1ce0 untyped world_object_remove;
-}
+/// Makes an object from its file by extension: .act actor_create, .obs obstacle_create (crates), .obs_i obstacle_i_create, .itm, .are, .hro and .ftr character_create, .wpn, .lev, .ba, .aba.
+#[game_function(0x0043_10f0, untyped, guess)]
+pub fn object_load();
+
+/// (name) -> the level's object of that name; the scriptlet command DELETEOBJECT (0x477cab) sets the deleted mark (+0x60) of what it returns.
+#[game_function(0x0043_1b40, untyped, guess)]
+pub fn find_object_by_name();
+
+/// Puts an object at the head of the list OBJECTS (prev +0x2bc, next +0x2c0), then calls its vtable +0x20 and +0x34; sounds and effects (ground_point_act).
+#[game_function(0x0043_1c10, untyped, guess)]
+pub fn world_object_add();
+
+/// Unlinks an object from the list OBJECTS (prev +0x2bc, next +0x2c0) and calls its destructor (vtable +0x1c, 1); its two callers (the location tick 0x420397, change_location 0x41f16f) pass only objects with the deleted mark +0x60; hooked (party.rs: a deleted hero's items to the leader).
+#[game_function(0x0043_1ce0, untyped, sure)]
+pub fn world_object_remove();

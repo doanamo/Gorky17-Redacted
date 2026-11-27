@@ -83,7 +83,7 @@ const OPEN_FLAG: u32 = 0x006c_6248;
 const PICKING: u32 = 0x006c_624b;
 const USE_MODE: u32 = 0x0069_6ea0;
 
-// The game's functions this one calls (names: the bridge's `game_functions!` entries).
+// The game's functions this one calls (names: the bridge's `#[game_function]` declarations).
 const SCROLL_UPDATE: u32 = 0x004a_ea50;
 const SCROLL_SET: u32 = 0x004a_e8f0;
 const IS_RIGHT_OR_LEFT_DOWN: u32 = 0x0040_4810;

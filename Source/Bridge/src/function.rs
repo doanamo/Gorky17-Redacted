@@ -52,14 +52,7 @@ impl Convention {
     }
 }
 
-/// Stops the build on a declaration the hooks cannot handle: more arguments than a hook reads,
-/// or a thiscall without its `this`.
-pub(crate) const fn check_signature(convention: Convention, args: usize) {
-    assert!(args <= MAX_ARGS, "a game function declared with more than 16 arguments");
-    assert!(!matches!(convention, Convention::Thiscall) || args >= 1, "a thiscall game function declared without `this`");
-}
-
-/// The most arguments a typed hook reads.
+/// The most arguments a typed hook reads (bridge_macros refuses declarations with more).
 const MAX_ARGS: usize = 16;
 
 /// A game function: its entry address and its name in the bridge.
