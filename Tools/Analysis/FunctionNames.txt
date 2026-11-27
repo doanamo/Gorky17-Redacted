@@ -136,6 +136,9 @@
 0x004205a0  shake_start                  sure   sets the screen shake's counter 0x59286c (its one argument, in drawn frames); called by the scriptlet command EARTHQUAKE (run_scriptlet_command) and attack kind 27 (attack_effect_start, attack_sq_life)
 0x004205b0  location_frame               sure   draws a location frame (draw_screen's screen 1, battles too): screen shake (while the counter 0x59286c is not 0: saves the camera, sets the no-clamp flag 0x59283d, adds rand()%6, or %4 from 10 down, to x and y; afterwards puts them back and takes one from the counter), camera set-up, actors, drawing
 0x00421cf0  actor_create                 guess  makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery)
+0x00422590  unit_busy                    sure   a unit's busy countdown (+0x319c) above 0: 3 while it moves, then counts down; enemy_turn_update waits on the acting enemy until it is 0
+0x00423680  unit_action_start            guess  starts a unit's current action (+0x24568) by its kind; the wait actions 0x32 and 0x33 set the countdown +0x32bc to 15 and 45 and the camera mode 0x6c4eac to 90 (enemy_turn.rs)
+0x00424df0  unit_action_done             guess  one tick of a unit's current action, true when it is done: kind 0x16 counts down its own ticks (an animation's length), 0x32 and 0x33 the countdown +0x32bc
 0x00425f10  sparks_update                guess  tick of the sparks circling a character (class 0x5087a0, +0x24): 10 sparks of 0x20 bytes at +0x348, angle += speed (within one turn), height += rising speed
 0x004260a0  sparks_draw                  guess  late draw of class 0x5087a0 (+0x54): a model at +0x330 and the 10 sparks as sprites at points computed from their angle and height
 0x004294f0  character_draw_weapon        guess  draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body
@@ -260,6 +263,7 @@
 0x004548f0  victory_update               guess  the victory mode's update: counts down, plays the music 'victory', then (or on a click) victory_end
 0x00454a70  victory_end                  guess  leaves the victory mode for the battle summary (battle_summary_start on 0x650460)
 0x00454b10  enemy_turn_text              guess  starts the enemy's turn display: makes the "Enemy Turn" screen message (string 0x206) at x 320 (push 140h), y 250, scale 1.5, pinned to the screen
+0x00454c80  enemy_turn_mode_update       sure   the enemy turn mode's per-tick update (vtable 0x508d40): f_00454df0, then enemy_turn_update; hooked (enemy_turn.rs: shorter pauses)
 0x00455340  debug_keys                   guess  the developer keys (flag 0x54c466): F7 wins the battle (victory_start), numpad 7 the game over (game_over_start)
 0x00455490  unit_select                  guess  makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action
 0x00455d90  cursor_text_draw             guess  draws the text buffer 0x651b50 beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen)
@@ -318,6 +322,10 @@
 0x00491510  character_hit_blood          guess  sprays a hit character's blood: a ParticleHit (particle_hit_init) at the wound, along the line from the attacker, with the character's blood_particle_count, _size, blood_vspeed, blood_speed (and deltas)
 0x00492340  hero_object_init             guess  stores the hero class's vtable 0x50a244 in an object (35 bytes; a constructor's tail)
 0x00497b90  screen_to_ground             guess  battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first)
+0x00498310  enemy_turn_start             sure   (opening) starts the enemies' turn: the EnemyStartTurn script, the turn's flags, the start countdown 0x6c4ea0 (80 ticks; 0 when opening is set: the battle's first turn, the enemies appearing)
+0x00498550  enemy_turn_end               guess  ends the enemies' turn: counters cleared, player_turn_start unless it was the opening turn (returns 1 then)
+0x00498650  enemy_turn_update            sure   the enemies' turn, one tick: waits on the countdowns 0x6c4ea0 (start), 0x6c4ea4 (after an attacker), 0x6c4ebc (turn effects) and the acting enemy (0x6c4e8c, unit_busy); picks the next enemy
+0x00498d30  enemy_plan                   guess  fastcall (enemy): plans the enemy's move and attack and queues its actions (vtable 0xe4); sets 0x6c4ea4 to 80 when the plan ends in an attack
 0x0049b6e0  projectile_setup             guess  +0x20 of every projectile class (thrown and fired weapons, 13 classes; a thunk to f_004310e0): effects.rs names projectiles by it
 0x0049b6f0  projectile_update            guess  tick of a straight projectile (+0x24): x, y, z at +0x2e0 += direction x speed, spin +0x320 += +0x344, hit when past the target distance
 0x0049b980  projectile_draw_model        guess  3D draw of a projectile (+0x50): its model at +0x2e0, turned by the spin +0x320 (model_transform_matrix)

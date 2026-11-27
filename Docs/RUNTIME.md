@@ -597,6 +597,13 @@ Entry point `video_skip.rs`.
 - **Fade timing is shared by all particle systems**, so it is changed only while a hit's particles tick or draw.
 - Repro: `ReproBlood.sh`; the `rocket` group.
 
+### Enemy turn pauses
+- **The original waits on fixed countdowns** in the enemies' turn (`enemy_turn_update` `f_00498650`, once per tick from `enemy_turn_mode_update` `f_00454c80`), ticks at 30 a second: 80 at the turn's start while "Enemy Turn" shows (0x6c4ea0; 90 after a spawning unit's turn), 80 after an enemy whose plan ends in an attack (0x6c4ea4, set by `enemy_plan` `f_00498d30`), 60 after each start- or end-of-turn effect on a unit (0x6c4ebc). Before an attack the enemy queues two wait actions, kind 0x32 (15 ticks) then 0x33 (45, the camera on the attacker and the target), counting down its +0x32bc. Between enemies it otherwise moves on the tick the last one's busy countdown (`unit_busy`, +0x319c) ends.
+- **Not pauses:** walking (action 0x11), turning (0x12) and the attack itself (0x16: a countdown of its animation's length, the hit and the damage inside it) are animation time.
+- **Port** (`enemy_turn.rs`): each countdown is cut to a share of its length (33% by default, at least 1 tick) on the first tick after the game sets it; the acting enemy's counter only while its action is 0x32 or 0x33, so heroes' actions keep their timing.
+- **Checking:** each cut logs `enemy turn: pause …`; run `--level 04__city_hotelentrance --skip-intro-videos --input Source/Runtime/BattleSqueaker.txt` with and without `--original-enemy-pauses`. `--enemy-pauses PERCENT` sets the share.
+- **Not checked on screen.**
+
 ### The developer console
 - **The game's debug flag comes only from a secret command-line switch** and also arms developer keys and a log file; the port sets it only while the console runs (`console.rs`). See `DATAMINE.md`. Developer keys read from the decompiled code, not each tried.
 - `--level` starts a level with the new game's party and writes no save.

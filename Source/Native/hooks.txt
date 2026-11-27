@@ -38,6 +38,7 @@
 0x004cce20 replace particles_draw
 0x00453380 replace facing_arrows_draw
 0x00481ce0 replace party_refresh
+0x00454c80 replace enemy_turn_mode_update
 0x00431ce0 replace world_object_remove
 0x00412f70 replace menu_refresh
 0x004134e0 replace build_main_menu

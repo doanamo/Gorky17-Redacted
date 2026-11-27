@@ -77,6 +77,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Held item kept** when the inventory closes. `inventory_close.rs`. Off: `--original-inventory`.
 - **Next bandage stays picked** after an item is used out of battle. `item_reuse.rs`. Off: `--original-item-use`.
 - **A leaving hero's items go to the leader** (Medusa's do not), also when the hero dies in a cutscene. `party.rs`. Off: none.
+- **Shorter enemy-turn pauses**: the waits at the enemy turn's start, before and after an enemy's attack and after turn effects cut to a third; walking and attacks keep their timing. `enemy_turn.rs`. Off: `--original-enemy-pauses` (`--enemy-pauses PERCENT`).
 - **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--original-span-patch`.
 
 ## Less work for the same picture

@@ -161,6 +161,7 @@ mod cursor;
 mod ddraw;
 mod dialog;
 mod empty_locks;
+mod enemy_turn;
 mod direct3d;
 mod display;
 mod ffmpeg;
@@ -294,6 +295,10 @@ pub struct State {
     /// the original, a sixth of the way each tick and a snap at the end (popup_slide.rs; by
     /// default a timed curve with a gentle start and no snap, drawn between ticks).
     pub original_popup_slide: bool,
+    /// `--enemy-pauses PERCENT`: the pauses in the enemies' turn (at its start, after an
+    /// attacking enemy, before an attack, after a turn effect) cut to that share of their length
+    /// (default 33; enemy_turn.rs). `--original-enemy-pauses` keeps them whole (100).
+    pub enemy_pauses: u32,
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
@@ -773,6 +778,7 @@ fn game() {
             tick_brackets: flag("--tick-brackets"),
             tick_effects: flag("--tick-effects"),
             original_popup_slide: flag("--original-popup-slide"),
+            enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
             software_zoom: flag("--software-zoom"),
             frame_arrows: flag("--frame-arrows"),
             original_arrows: flag("--original-arrows"),
@@ -1050,6 +1056,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         widescreen::SCREEN_RECT_DRAW => widescreen::game_over_picture(c),
         widescreen::DIALOGUE_DRAW | widescreen::DIALOGUE_BOX_DRAW => widescreen::dialogue_draw(c, function),
         widescreen::CURSOR_TEXT_DRAW => widescreen::draw_over_panel(c, function, 1),
+        enemy_turn::ENEMY_TURN_MODE_UPDATE => enemy_turn::update(c),
         0x0048_1ce0 => party::refresh(c),
         0x0043_1ce0 => party::removed(c),
         0x0041_34e0 => continue_game::build_menu(c),
