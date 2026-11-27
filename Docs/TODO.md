@@ -64,6 +64,10 @@ Things the original game does on purpose or by oversight that the port could do 
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
 - An animation change (`animation_blend` `f_0044fdc0`, mode 2) holds the new animation's first keyframe for a tick at its end, and most changes (p7 from -1/9) start with a small step back; blending it over the whole change needs each change's start (17 of 77 start at p7 = 0), so a stretch that assumes -1/9 is wrong; no visible stop measured with Garcia [Frame rate · Low]
 
+### In the port
+
+- After switching from full screen to a window and back, moving the mouse while carrying an item drops the frame rate from 120 to about 80; dragging in the first full screen after the start keeps 120. Measure with `--fps` (CPU or GPU) and `--log-bridge` (twin size, waits) before and after the switch [Optimisation · High]
+
 ## Runtime
 
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
@@ -121,7 +125,7 @@ Things the original game does on purpose or by oversight that the port could do 
 #### Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`)
 
 - Look for interface pixels outside the panel (the carried item, dialogues) with a render scale: the interface is the panel's copy under the native panel layer [High]
-- Confirm on screen that the carried item leaves no trail and no bright pixels under it in full screen with widescreen, at full frame rate (`LayerTextures`, `shadow_alpha`; `RUNTIME.md`, "Render scale and the interface layer", "Locks that skip the read-back"); no automated run shows the window's own drawing [High]
+- Confirm on screen that the carried item leaves no trail and no bright pixels under it in full screen with widescreen (`LayerTextures`, `shadow_alpha`; `RUNTIME.md`, "Render scale and the interface layer", "Locks that skip the read-back"); no automated run shows the window's own drawing [High]
 - `--render-scale 0.5` busy time stays at 5.8 ms against 3.8–4.2 in the `--metal-scale 2.25` sweep: find what does not shrink with the twin [High]
 - Render scale also applies on the menu and other D3D screens: twins are remade at each screen change (a hitch); fix or limit it [High]
 - Measure the present pass's and the layer's cost in a visible window; the layer allocates and uploads 1.2 MB a frame: reuse the buffer, upload only written rows [High]
