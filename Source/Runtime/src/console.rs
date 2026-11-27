@@ -18,10 +18,10 @@
 //! then `f_00416100` leaves the menu for the game's screen, as the menu's "new game" does.
 //! For repros and checks that need a place straight away (with `--skip-intro-videos`).
 //! The hook on `console_keys_update`, on its first call, also registers our own commands (`fps`:
-//! fps_overlay.rs).
+//! fps_overlay.rs; `weaken`: weaken.rs) with `add_command`.
 
 use crate::call_guest;
-use crate::cpu::{Cpu, rd8, wr32, wr8};
+use crate::cpu::{Cpu, rd8, rd32, wr32, wr8, write_bytes};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `console_keys_update` (fastcall, this = the console in ecx, no stack arguments).
@@ -37,8 +37,12 @@ pub fn keys_update(c: &mut Cpu) -> bool {
     if RUNNING.load(Ordering::Relaxed) || crate::state().original_console {
         return false;
     }
-    // Our own commands, after the game's (registered by its start-up).
-    crate::fps_overlay::register_command();
+    // Our own commands, after the game's (registered by its start-up), once.
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+    if !REGISTERED.swap(true, Ordering::Relaxed) {
+        crate::fps_overlay::register_command();
+        crate::weaken::register_command();
+    }
     let this = c.ecx;
     let saved = rd8(DEBUG_FLAG);
     wr8(DEBUG_FLAG, 1);
@@ -85,4 +89,29 @@ pub fn start_level(c: &mut Cpu) -> bool {
     c.esp = ret;
     c.esp += 4; // pops the return address (main_menu_update has no stack arguments)
     true
+}
+
+/// The console's command list (`console_command_register`): nodes of name, function, previous,
+/// next.
+const COMMAND_LIST: u32 = 0x0056_f280;
+
+/// Puts our own command `name` at the head of the console's command list, its function the
+/// runtime's placeholder `function` (cdecl, one argument: the rest of the line; answered by the
+/// module's `call`). Game thread; each command once.
+pub fn add_command(name: &str, function: &str) {
+    let heap = &mut crate::state().k32.heap;
+    let (Some(node), Some(text)) = (heap.alloc(0, 16, true), heap.alloc(0, name.len() as u32 + 1, true)) else {
+        eprintln!("gorky17: warning: no guest memory for the console command {name}");
+        return;
+    };
+    write_bytes(text, &name.bytes().chain(std::iter::once(0)).collect::<Vec<u8>>());
+    let head = rd32(COMMAND_LIST);
+    wr32(node, text);
+    wr32(node + 4, crate::kernel32::placeholder(function));
+    wr32(node + 8, 0);
+    wr32(node + 0xc, head);
+    if head != 0 {
+        wr32(head + 8, node);
+    }
+    wr32(COMMAND_LIST, node);
 }

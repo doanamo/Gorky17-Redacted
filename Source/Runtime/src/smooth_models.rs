@@ -135,6 +135,8 @@ thread_local! {
     static PART: RefCell<Option<Part>> = const { RefCell::new(None) };
     static MODEL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The character whose body the model is (`BODY`), 0 otherwise.
+    static BODY_OF: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The rounded layouts of the parts seen, by face list.
     static LAYOUTS: RefCell<QuickMap<u32, Layout>> = RefCell::new(QuickMap::default());
     /// `--smooth-method loop`: each part's subdivision, by its face list.
@@ -169,11 +171,13 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
 const BODY_DRAW: u32 = 0x0042_a125;
 
 /// At `object_draw` (f_0044d310; the original runs after): the model whose parts follow (ecx; it
-/// begins with its name), and whether it is a character's own body (`BODY_DRAW`).
+/// begins with its name), and whether it is a character's own body (`BODY_DRAW`), and whose:
+/// `character_draw_model`'s this, kept in edi from its start (0x42a084) across this call.
 pub fn note_model(c: &crate::cpu::Cpu) {
     if on() {
         MODEL.set(c.ecx);
         BODY.set(rd32(c.esp) == BODY_DRAW);
+        BODY_OF.set(if BODY.get() { c.edi } else { 0 });
         if crate::state().log_smooth {
             log_model(c.ecx, rd32(c.esp));
         }
@@ -222,16 +226,26 @@ pub fn note_part(c: &mut crate::cpu::Cpu) {
         PART.set(None);
         return;
     }
-    let object = rd32(0x59_2868);
+    let object = drawn_object();
     // A character's (or named actor's) own model only, not the weapon in its hands.
     let model_crease = if BODY.get() { smoothed_model(MODEL.get()) } else { None };
     let smoothed = crate::state().smooth_objects || (BODY.get() && (model_crease.is_some() || smoothed_object(c, object)));
     PART.set(if smoothed { read_part(c).map(|p| Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), ..p }) } else { None });
 }
 
+/// The object whose part is drawn: for a character's body the character itself (`BODY_OF`),
+/// else the location's current object (0x592868). The location sets that only in its main
+/// drawing pass (`location_frame`, f_004205b0, 0x4209a4, and only with shadows on); a dying
+/// enemy's fade-out is drawn in the later pass (class entry +0x54, f_004dc700, then f_0042a620:
+/// blend mode 2, alpha from its counter +0x311c falling from 255), where 0x592868 still names the
+/// main pass's last object (an item on the ground, say), and the fading body went unsmoothed.
+fn drawn_object() -> u32 {
+    if BODY.get() && BODY_OF.get() != 0 { BODY_OF.get() } else { rd32(0x59_2868) }
+}
+
 /// An object's name, from its class's name method (vtable +0x18, f_00431b20 for the characters'
 /// classes: a lookup of [[object + 8] + 0x98]).
-fn object_name(c: &mut crate::cpu::Cpu, object: u32) -> String {
+pub fn object_name(c: &mut crate::cpu::Cpu, object: u32) -> String {
     let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
     let saved = (c.ecx, c.eax, c.edx);
     c.ecx = object;
@@ -279,7 +293,7 @@ fn log_object(c: &mut crate::cpu::Cpu) {
         static SEEN: RefCell<QuickMap<(u32, u32), ()>> = RefCell::new(QuickMap::default());
     }
     let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
-    let object = rd32(0x59_2868);
+    let object = drawn_object();
     let faces = rd32(c.esp + 8);
     if SEEN.with_borrow_mut(|s| s.insert((object, faces), ()).is_some()) {
         return;
@@ -352,7 +366,7 @@ fn smoothed_model(model: u32) -> Option<(f32, Option<f32>)> {
     answer
 }
 
-fn is_character(vtable: u32) -> bool {
+pub fn is_character(vtable: u32) -> bool {
     CHARACTER_VTABLES.contains(&vtable)
 }
 

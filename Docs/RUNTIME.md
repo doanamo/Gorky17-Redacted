@@ -328,6 +328,7 @@ Characters' models drawn as curved surfaces (`smooth_models.rs`, `loop_subdivisi
 
 ### Which parts are smoothed
 - **Only the game's object-part draw:** the mesh routines also draw enemy attack effects and facing arrows; those must stay untouched, so the caller is checked (`Source/Runtime/SurveySmoothCallers.sh` counts per call site).
+- **Whose body:** the character is `character_draw_model`'s own (its this, still in edi when it calls `object_draw` for the body), not the location's current object (0x592868). The location sets that only in its main pass; a dead enemy is drawn only in the late pass (class entry +0x54, `character_status_draw` → `character_draw_fading`) while its fade-out counter +0x311c falls from 255, with blend mode 2 and alpha +0x311c / 255, and there 0x592868 still names the main pass's last object (an item on the ground in the first battle). Repro: `ReproDeath.sh`, then `--wireframe-characters` (a smoothed part draws as lines).
 - **Body only:** weapons in hands (mostly right angles, they would inflate) and items on the ground are left alone.
 - **By class:** only heroes and fighters (`.hro`, `.ftr`); the shared character draw also draws scenery. (`CharacterClasses.py`).
 - **Named actors:** actors (`.act`, animated scenery) include people, creatures, corpses and the pontoon, which are smoothed by name; props (pipes, logs, machines, barriers, bathtubs) are not. `ListActors.py` lists all 44 actors. Unverified in a run: thieves, hounds, museum soldiers, Spetsnaz, corpses.
@@ -607,6 +608,7 @@ Entry point `video_skip.rs`.
 ### The developer console
 - **The game's debug flag comes only from a secret command-line switch** and also arms developer keys and a log file; the port sets it only while the console runs (`console.rs`). See `DATAMINE.md`. Developer keys read from the decompiled code, not each tried.
 - `--level` starts a level with the new game's party and writes no save.
+- **Our own commands** go at the head of the game's command list (`console.rs`, `add_command`): `fps` (the timing overlay) and `weaken` (`weaken.rs`: every enemy fighter left at 1 health point, so the next hit kills it by the game's own death: fall, fade-out, removal). Health is an int behind the pointer at +0x248a8, its maximum behind +0x248ac. Repro: `BattleKill.txt` with `ReproDeath.sh`.
 - Repro: `ConsoleOpen.txt` with `ReproSave.sh`.
 
 ### Tests and repros

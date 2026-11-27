@@ -1,0 +1,24 @@
+# Kills the spider in the first battle (ReproDeath.sh): the battle repro save, into the battle as
+# Battle.txt does, then the console's `weaken` (weaken.rs) leaves every enemy at 1 health point
+# and Sullivan (a rocket launcher and five rockets from ReproDeath.sh's --repair-items at frame
+# 1000) steps aside, aims and fires at the spider, as BattleRocket.txt does. The hit kills it by
+# the game's own death: it falls, then fades out in frames 1662-1829 (drawn only in the late pass
+# then; RUNTIME.md, "Which parts are smoothed"), and the battle is won.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1010 key backquote  # opens the console
+1020 type weaken
+1030 key enter      # every enemy at 1 health point
+1040 key backquote  # closes it
+1050 move 300 330   # a tile next to Cole Sullivan
+1060 click left     # he walks there
+1250 move 125 445   # the attack box (now the rocket launcher)
+1260 click left     # attack mode
+1300 move 90 250    # on the spider
+1340 click left     # fires

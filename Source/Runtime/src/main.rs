@@ -218,6 +218,7 @@ mod virtual_memory;
 mod video_skip;
 mod vsync;
 mod widescreen;
+mod weaken;
 mod wide_menu;
 mod window;
 mod zoom;
@@ -957,7 +958,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
         }
         _ => {}
     }
-    if !clock::call(c, name) && !fps_overlay::call(c, name) && !continue_game::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
+    if !clock::call(c, name) && !fps_overlay::call(c, name) && !weaken::call(c, name) && !continue_game::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

@@ -26,7 +26,7 @@
 //! function is a placeholder address (kernel32.rs) that `rt_dispatch_external` hands to `call`.
 //! It is registered when the console first runs (console.rs), after the game's own.
 
-use crate::cpu::{Cpu, rd32, read_cstr, stdcall_return, wr32, write_bytes};
+use crate::cpu::{Cpu, rd32, read_cstr, stdcall_return, wr32};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -34,8 +34,6 @@ use std::time::{Duration, Instant};
 /// Whether the overlay is shown (`fps`, `--fps`).
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// The console's command list (`console_command_register`).
-const COMMAND_LIST: u32 = 0x0056_f280;
 /// The game's own `fps` tuning variable (an int, 0 = off).
 const GAME_FPS: u32 = 0x0059_2794;
 /// The placeholder name of our command's function.
@@ -58,25 +56,7 @@ pub fn set_enabled(on: bool) {
 
 /// Puts our `fps` command at the head of the console's command list (game thread; once).
 pub fn register_command() {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let heap = &mut crate::state().k32.heap;
-    let (Some(node), Some(name)) = (heap.alloc(0, 16, true), heap.alloc(0, 4, true)) else {
-        eprintln!("gorky17: warning: no guest memory for the console command fps");
-        return;
-    };
-    write_bytes(name, b"fps\0");
-    let head = rd32(COMMAND_LIST);
-    wr32(node, name);
-    wr32(node + 4, crate::kernel32::placeholder(COMMAND_FUNCTION));
-    wr32(node + 8, 0);
-    wr32(node + 0xc, head);
-    if head != 0 {
-        wr32(head + 8, node);
-    }
-    wr32(COMMAND_LIST, node);
+    crate::console::add_command("fps", COMMAND_FUNCTION);
 }
 
 /// Our command's function (cdecl, one argument: the rest of the line). `fps` toggles the
