@@ -50,6 +50,35 @@ fn cols() -> usize {
     crate::widescreen::width() as usize
 }
 
+/// sprite_shadow_draw (`f_0041bdb0`): the carried item's soft shadow (`shadow_alpha`).
+pub const SPRITE_SHADOW_DRAW: u32 = 0x0041_bdb0;
+
+/// The rectangles (x0, y0, x1, y1) `sprite_shadow_draw` may darken since the interface Lock.
+static SHADOWS: std::sync::Mutex<Vec<[usize; 4]>> = std::sync::Mutex::new(Vec::new());
+
+/// sprite_shadow_draw is called (thiscall: ecx = the sprite set; x, y, frame): notes the
+/// rectangle it may darken, the frame's own moved 3 rows down, so that only pixels there can be
+/// taken as shadow. Elsewhere a drawn colour that happens to equal such a darkening of the
+/// background in memory showed the GPU's picture through the interface (the level-up screen
+/// over fire). The original then runs.
+pub fn shadow_drawn(c: &crate::cpu::Cpu) -> bool {
+    use crate::cpu::rd32;
+    let (x, y, frame) = (rd32(c.esp + 4) as i32 as i64, rd32(c.esp + 8) as i32 as i64 + 3, rd32(c.esp + 12));
+    let size = rd32(rd32(c.ecx + 0xc) + 8 * frame + 4);
+    let (w, h) = ((size & 0x7fff) as i64, (size >> 16) as i64);
+    let clamp = |v: i64, max: usize| v.clamp(0, max as i64) as usize;
+    let r = [clamp(x, cols()), clamp(y, H), clamp(x + w, cols()), clamp(y + h, H)];
+    if r[0] < r[2] && r[1] < r[3] {
+        SHADOWS.lock().unwrap().push(r);
+    }
+    false
+}
+
+/// Pixel (x, y) lies in one of `shadows`' rectangles.
+fn shadowed(shadows: &[[usize; 4]], x: usize, y: usize) -> bool {
+    shadows.iter().any(|r| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y))
+}
+
 /// A vertex as our shader reads it (32 bytes): the game's vertex in any format is converted to
 /// this (ddraw.rs). Colours are Direct3D's 0xAARRGGBB.
 #[repr(C)]
@@ -947,6 +976,9 @@ pub struct Renderer {
     saved_interface: Option<Vec<u32>>,
     /// The next colour Lock is the location's interface pass (empty_locks.rs).
     interface_next: bool,
+    /// The rectangles sprite_shadow_draw darkened in the interface Lock being painted
+    /// (`SHADOWS`, taken at its Unlock).
+    shadows: Vec<[usize; 4]>,
     /// The next colour Lock is the location's background pass before the 3D (empty_locks.rs).
     background_next: bool,
     /// `paint_pixels`' work buffers, and the opaque copy of its values that MetalFX reads
@@ -1129,6 +1161,7 @@ impl Renderer {
             interface_on: false,
             saved_interface: None,
             interface_next: false,
+            shadows: Vec::new(),
             background_next: false,
             paint_scratch: PaintScratch::default(),
             opaque_scratch: Vec::new(),
@@ -1471,11 +1504,13 @@ impl Renderer {
                 // The carried item's shadow, darkening what the twin shows (the GPU's picture,
                 // not guest memory's background): drawn over again at the next paint.
                 let b = &b[o..o + cols()];
-                for x in 0..end {
-                    let k = if pa[x] != 0 { shadow_alpha(b[x], px[x]) } else { 0 };
-                    if k != 0 {
-                        out[x] = k << 24;
-                        dr[x] = true;
+                for r in self.shadows.iter().filter(|r| (r[1]..r[3]).contains(&y)) {
+                    for x in r[0]..r[2].min(end) {
+                        let k = if pa[x] != 0 { shadow_alpha(b[x], px[x]) } else { 0 };
+                        if k != 0 {
+                            out[x] = k << 24;
+                            dr[x] = true;
+                        }
                     }
                 }
             }
@@ -2395,6 +2430,7 @@ impl Renderer {
         let skip_depth_shrink = !crate::state().original_depth_lock;
         if overlay {
             let i = index.expect("colour Lock");
+            SHADOWS.lock().unwrap().clear();
             xor_picture(surface.pixels, surface.pitch, MARK);
             let t = &mut self.targets[i];
             t.marked.fill(true);
@@ -2479,6 +2515,10 @@ impl Renderer {
             t.stale = true;
         }
         let overlay = self.overlay_locked.remove(&surface.surface);
+        self.shadows.clear();
+        if overlay {
+            std::mem::swap(&mut self.shadows, &mut *SHADOWS.lock().unwrap());
+        }
         let Some(before) = self.locked.remove(&surface.surface) else { return };
         let after = read_surface(surface.pixels, surface.pitch);
         if self.studied.remove(&surface.surface) {
@@ -2794,8 +2834,8 @@ impl Renderer {
         let end = (crate::widescreen::active() as usize).min(cols());
         for y in y0..y1 {
             let o = y * cols();
-            for (((layer, &c), &p), &b) in self.interface_layer[o..o + end].iter_mut().zip(&changed[o..o + end]).zip(&pixels[o..o + end]).zip(&before[o..o + end]) {
-                if c != 0 && shadow_alpha(b, p) == 0 {
+            for (x, ((layer, &c), &p)) in self.interface_layer[o..o + end].iter_mut().zip(&changed[o..o + end]).zip(&pixels[o..o + end]).enumerate() {
+                if c != 0 && !(shadowed(&self.shadows, x, y) && shadow_alpha(before[o + x], p) != 0) {
                     *layer = 0xff00_0000 | widen565(p);
                 }
             }
@@ -2809,7 +2849,8 @@ impl Renderer {
 /// interface Lock memory holds the background without the 3D picture, so its result is not what
 /// the screen should show: such a pixel is drawn as black of this alpha (255 × (1 − factor))
 /// over the twin instead, darkening the GPU's picture as much. 0: `after` is no such darkening of
-/// `before` (a colour the game drew). A drawn colour that happens to equal one counts as shadow.
+/// `before` (a colour the game drew). Asked only inside the rectangles the shadow was drawn in
+/// (`shadow_drawn`); a colour drawn there over it that happens to equal one counts as shadow.
 fn shadow_alpha(before: u16, after: u16) -> u32 {
     let half = (before >> 1) & 0x7bef;
     if after == half {

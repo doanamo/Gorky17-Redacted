@@ -1031,6 +1031,7 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
         0x0048_1280 | 0x0048_1360 | 0x0048_15a0 | 0x0048_1810 => widescreen::without_mmx(c, function),
         0x004b_12f0 => item_list::draw(c),
         0x0047_d6e0 => portrait::draw(c),
+        direct3d::SPRITE_SHADOW_DRAW => direct3d::shadow_drawn(c),
         blood::PARTICLE_HIT_INIT => blood::init(c),
         blood::PARTICLES_UPDATE | blood::PARTICLES_DRAW => blood::tick_or_draw(c, function),
         facing_arrows::FACING_ARROWS_DRAW => facing_arrows::draw(c),

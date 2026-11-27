@@ -13,6 +13,7 @@
 #   of 2 bytes; x1/2: a centre, the extra width being even) adds that much of the extra width.
 0x004012a0 entry   WinMain
 0x0041b920 replace draw_sprite_frame
+0x0041bdb0 replace sprite_shadow_draw
 0x00410ef0 replace start_loading_animation
 0x004110a0 replace stop_loading_animation
 0x00452520 replace aim_mode_update
