@@ -341,7 +341,9 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // gives colour only, its alpha comes from the game's texture; texture_upscale.rs), 3 a 3D font's:
 // `alpha_tex` holds its distance fields (alpha: the shape, red: the fill; 128 + 32 per texel,
 // positive inside), drawn as edges one screen pixel wide, the outline between them in its colour
-// and opacity (text_edges.rs). `fill` and `outline` are the font's (mode 3 only).
+// and opacity (text_edges.rs); 4 the same, its colour premultiplied by its opacity: for a blend
+// that ignores the source's alpha (additive, the battle's status labels), where the game's font is
+// black outside its letters. `fill` and `outline` are the font's (modes 3 and 4 only).
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; };
 
 // A distance field's coverage: its zero level as an edge one screen pixel wide.
@@ -360,10 +362,11 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     if (s.textured != 0) {
         float4 t = tex.sample(smp, in.uv);
         if (s.texture_alpha == 2) t.a = alpha_tex.sample(smp, in.uv).a;
-        if (s.texture_alpha == 3) {
+        if (s.texture_alpha >= 3) {
             float4 f = alpha_tex.sample(smp, in.uv);
             float inner = field_coverage(f.r);
             t = mix(s.outline, s.fill, inner) * float4(1.0, 1.0, 1.0, field_coverage(f.a));
+            if (s.texture_alpha == 4) t.rgb *= t.a;
         }
         switch (s.blend) {                                  // D3DTEXTUREBLEND
             case 1: case 7: c = t; break;                   // decal, copy
@@ -1983,8 +1986,11 @@ impl Renderer {
         encoder.setTriangleFillMode(if state(FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
         struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4]);
+        // A font drawn with a blend that ignores the source's alpha (the status labels' additive
+        // one) must be black outside its letters, as the game's texture is.
+        let premultiplied = !(blend.enabled && matches!(blend.source, 5 | 6 | 11));
         let texture_alpha = match &texture {
-            Some(_) if font.is_some() => 3,
+            Some(_) if font.is_some() => 3 + premultiplied as u32,
             Some((_, true, Some(_))) => 2,
             Some((_, true, None)) => 1,
             _ => 0,

@@ -32,7 +32,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Smooth models**: characters and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly. `smooth_models.rs`, `loop_subdivision.rs`. Off: `--original-models` (`--smooth-*`, `--no-smooth-shading`).
 - **Shadow maps** (default): characters shade themselves, each other and the scenery, with a soft edge. `shadow_map.rs`. Off: `--original-shadows` (`--no-shadow-maps`, `--shadow-strength`, `--shadow-body`).
 - **Better game shadows** (with `--no-shadow-maps`): a 512² texture and a soft edge growing from the feet. `shadow_resolution.rs`, `shadow_penumbra.rs`. Off: `--original-shadows` (`--shadow-texture`, `--shadow-penumbra`).
-- **Sharp 3D text**: turn texts and floating battle texts with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall; the pixel fonts stay. `text_edges.rs`. Off: `--original-text-edges`.
+- **Sharp 3D text**: turn texts, floating battle texts and status labels with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall; the pixel fonts stay. `text_edges.rs`. Off: `--original-text-edges`.
 - **New facing-arrow texture**: smooth and symmetrical, in the game's style. `arrow_texture.rs`. Off: `--original-arrows`.
 - **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `direct3d.rs`. Off: `--original-picture-edges`.
 - **Blood spray**: many small drops, a mist and heavy drops; splats fade over ten seconds. `blood.rs`. Off: `--original-blood`.

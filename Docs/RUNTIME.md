@@ -194,7 +194,7 @@ The game's Direct3D 6 drawing runs on Metal (`direct3d.rs`) at the window's reso
 
 ### Sharp edges for the 3D text
 - **Scope:** only the 3D battle text (`3d_msg`: a 256×256 ARGB 4444 texture, white letters ~25 texels tall in a grey outline, shape in alpha). Pixel fonts stay pixelated; `3d_menu` has no alpha and is left to MetalFX.
-- **Method** (`text_edges.rs`): signed distance fields for fill and outline, drawn one screen pixel sharp at any size; letters read bolder than the original's blurred ones. Fields are built ahead on worker threads (`PERFORMANCE.md`, "Hitches"). Repro: `BattleTurnText.txt`.
+- **Method** (`text_edges.rs`): signed distance fields for fill and outline, drawn one screen pixel sharp at any size; letters read bolder than the original's blurred ones. The game's texture is black outside its letters, and the status labels over characters (`character_status_draw`) draw additively (ONE, ONE), which ignores alpha; for a blend whose source factor is not the source's alpha the shader premultiplies the colour by the coverage, or each letter's square showed as a box (checked by setting a character's stunned flag +0x248f4 before its draw; no console command sets a status). Fields are built ahead on worker threads (`PERFORMANCE.md`, "Hitches"). Repro: `BattleTurnText.txt`.
 
 ### The game's other per-frame work on this path
 - **Shadow fill skipped:** with shadow maps nothing reads the game's CPU shadow buffer, so filling it is skipped; its settings are still made.

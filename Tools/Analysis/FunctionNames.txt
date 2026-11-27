@@ -391,3 +391,4 @@
 0x004cd2b0  smoke_trail_update           guess  tick of a smoke trail (class 0x5094b0, behind rockets and missiles): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps
 0x004cd3d0  smoke_trail_add              guess  adds a puff at a point to a smoke trail's ring (called by the rocket's tick with its exhaust point)
 0x004cd4a0  smoke_trail_draw             guess  late draw of a smoke trail: each puff of the ring with sprite_draw_world, size and alpha falling along the trail
+0x004dc700  character_status_draw        sure   a character's status over it (vtable +0x54 of the character classes): the "Flame" sprite when +0x248dc and +0x3130 are set, then the label (string.tab 526-530: +0x248f4 stunned, +0x248e4 and +0x248e8 poisoned, +0x248ec flammable, +0x248fc enraged) in the 3d_msg font at half scale, additive (blend mode 1)

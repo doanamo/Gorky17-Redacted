@@ -88,7 +88,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Show the damage range and hit chance when attacking enemies [Medium]
 - Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses; `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
-- Frozen status text is missing (the wording was short: check which screen or label shows the frozen state and add its text) [Medium]
+- Frozen status text is missing: the label over a character (`character_status_draw` `f_004dc700`) has texts only for stunned, poisoned, flammable and enraged (`string.tab` 526-530); find the frozen state's flag and add a text for it [Medium]
 
 ## Gameplay
 
