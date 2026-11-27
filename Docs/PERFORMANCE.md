@@ -87,7 +87,7 @@ The GPU's busy time follows the twin's size; the frame doesn't (4.6–5.4 ms at 
 
 A frame shows at the display refresh after its `Flip`: the game thread works, then waits for the next refresh, which the display link counts on the main thread (`vsync.rs`). At 120 Hz the game thread's work is 3–4 ms in a location. Measure on screen with `--log-pacing`: a late frame shows either as `work` past a refresh or as 2 `refreshes` in one wait.
 
-- **The window draws on its own thread** (`display.rs`, the presenter). Taking a drawable (`nextDrawable`) blocks until one of the layer's 3 is free; in full screen with a render scale, carrying an item, that wait was one or two refreshes on most frames (8.1 or 16.4 ms). On the main thread it delayed the refresh count, `Flip` missed every other refresh, and 120 frames a second fell to 80. [INFERENCE] Why the window server holds the drawables longer there is not known.
+- **The window draws on its own thread** (`display.rs`, the presenter). Taking a drawable (`nextDrawable`) blocks until one of the layer's 3 is free; after leaving full screen and coming back (render scale on) that wait is 7–8 ms on average, up to 25 ms. On the main thread it delayed the refresh count, `Flip` missed every other refresh, and 120 frames a second fell to 80; on the presenter the game keeps 120 (0 missed refreshes in 500 frames, `--log-pacing`) and about 1 frame in 10 is replaced before the window shows it. [INFERENCE] Why the window server holds the drawables longer then is not known (`TODO.md`).
 
 ## Hitches
 
