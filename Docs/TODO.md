@@ -61,8 +61,6 @@ Bugs in `gorky17.exe` itself (how fixes are made: `PROJECT.md`, Conventions). Nu
 
 Things the original game does on purpose or by oversight that the port could do better. Each change keeps a switch for the original (`--original-…`).
 
-- When the Garcia monster performs a melee attack, it slices twice but damage is applied once [Gameplay · Low]
-- Sequaker performs two attacks in its animation but deals damage once (same as the Garcia monster's double slice, above). A fix for either doubles that attack's damage: lower its line in `enemy_damage.txt` to match [Gameplay · Low]
 - Mutated Dobrovsky's "Schizo Attack 2 Gas" starts no state: unlike the gas grenades, it poisons nobody (`RUNTIME.md`, "Enemy attack damage") [Gameplay · Low]
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
 - An animation change (`animation_blend` `f_0044fdc0`, mode 2) holds the new animation's first keyframe for a tick at its end, and most changes (p7 from -1/9) start with a small step back; blending it over the whole change needs each change's start (17 of 77 start at p7 = 0), so a stretch that assumes -1/9 is wrong; no visible stop measured with Garcia [Frame rate · Low]

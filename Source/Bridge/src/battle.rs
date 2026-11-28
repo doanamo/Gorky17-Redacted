@@ -480,15 +480,25 @@ pub struct BattleSummary {
 pub const SUMMARY_CLOSE_RECT: crate::sprites::Rect = crate::sprites::Rect(crate::value::fixed(0x0052_4788));
 pub const SUMMARY_CLOSE_RECT_UNMOVED: Var<u32> = Var::at(0x0052_479c);
 
-/// A battle message (the turn texts, the texts at map points).
+/// A battle message (the turn texts, the texts at map points such as damage numbers).
 #[game_struct]
 pub struct ScreenMessage {
-    /// The point its text is centred on.
+    /// The point its text is centred on, in pixels (a map point's are the camera's plus the
+    /// screen's).
     #[at(0x2fc)]
     x: i32,
+    #[at(0x300)]
+    y: i32,
     /// Set when pinned to the screen (only the turn texts), else at a map point.
     #[at(0x304)]
     pinned: u32,
+}
+
+impl crate::world::WorldObject {
+    /// The object as a battle message, when it is one (its draw, vtable +0x54, is message_draw).
+    pub fn as_screen_message(self) -> Option<ScreenMessage> {
+        self.has_entry(0x54, message_draw::FUNCTION).then(|| ScreenMessage(self.0))
+    }
 }
 
 /// The game over mode's update: after the wait fades the location out, copies the screen's 640 x 480 into the buffer (screen_rect_copy; widened by a width patch), then the YES/NO choice by the mouse's y (above 340: yes) and keys.
@@ -718,6 +728,6 @@ pub fn weapon_targets();
 #[game_function(0x004c_ed30, untyped, sure)]
 pub fn weapon_attack_roll();
 
-/// Thiscall on a weapon (vtable 0xf0): one impact: each unit hit takes the rolled damage (vtable 0xdc, mostly fighter_hit) or shows a miss; then the damage for the next impact varies by -17, -10, +10 or +17 percent.
-#[game_function(0x004c_f210, untyped, sure)]
-pub fn weapon_hit();
+/// Thiscall on a weapon (vtable 0xf0), (attacker, its x, y, target x, y, apply): one impact: unless the roll missed (rolled damage below 0), each unit weapon_targets lists takes the rolled damage (+0x1a9c, `Item::rolled_damage`) through the weapon's hit method (vtable 0xdc, mostly fighter_hit with `apply`) or shows a miss (+0x1a94 set); then the damage for the next impact varies by -17, -10, +10 or +17 percent. attack_effect_start calls it at the attack's effect (melee kinds at once, projectiles on arrival); 0 when it missed; hooked (double_hit.rs).
+#[game_function(0x004c_f210, thiscall, sure, hook = replace)]
+pub fn weapon_hit(this: Item, attacker: u32, x: i32, y: i32, to_x: i32, to_y: i32, apply: u32) -> u32;

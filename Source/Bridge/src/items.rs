@@ -60,6 +60,10 @@ pub struct Item {
     /// Points at the percentage of its damage that heavy armour stops (a weapon).
     #[at(0x1a8c)]
     heavy_armour_stops: Option<Var<i32>>,
+    /// The damage the attack's roll gave (`weapon_attack_roll`), what `weapon_hit` deals each
+    /// unit it hits; below 0 for a miss.
+    #[at(0x1a9c)]
+    rolled_damage: i32,
 }
 
 /// Where an item on the ground is drawn (`item_draw`): x, y, z and the angle, through pointers.

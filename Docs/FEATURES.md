@@ -89,6 +89,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **No wait for fading bodies**: in the enemies' turn, a unit killed by a poison or fire effect holds the turn only for its death animation; the next effect starts while the body fades. `death_wait.rs`. Off: `--original-death-wait`.
 - **Tougher enemies**: every enemy, the minions of boss fights too, starts a battle with 30% more health, rounded up to tens; the bosses and Medusa keep theirs. `enemy_health.rs`. Off: `--original-enemy-health` (`--enemy-health SCALE`, `--boss-health SCALE`).
 - **Balanced enemy damage**: 22 enemy attacks deal the damage of a built-in table, `enemy_damage.txt`: those weak for their stage of the game hit harder (RC28 25, Needle 20), bosses only a little more, the Fang's blast less. `enemy_damage.rs`. Off: `--original-enemy-damage` (`--enemy-damage FILE`).
+- **Damage at both strikes**: Garcia's two-slash attack and the Squeaker's double strike deal half their damage at each strike, with a number for each, instead of all of it at the first. `double_hit.rs`. Off: `--original-double-hits`.
 - **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--original-span-patch`.
 
 ## Less work for the same picture
