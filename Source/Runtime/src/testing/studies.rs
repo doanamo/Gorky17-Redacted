@@ -97,9 +97,9 @@ fn text(s: Option<GameStr>) -> String {
 /// id, owner name (empty for loot in a chest or on the ground), kind (10 = ammo with a count),
 /// count, where it is kept (1 in the bag, 0xb the ammo slot, 0xd the armour slot, from
 /// `inventory_update`), the deleted flag, for weapons the id of the ammo they use (-1 = none:
-/// the weapon is thrown itself), the name (`get_string` of the item id, as the tooltip shows it), the
+/// the weapon is thrown itself) and its damage, the name (`get_string` of the item id, as the tooltip shows it), the
 /// position `item_draw` (`f_004adb20`) draws it at and, for weapons with charges, the charges.
-/// Then the party: each hero's name and position, and every hero object with its party flag and
+/// Then the party: each hero's name, position and health, and every hero object with its party flag and
 /// deleted mark. Prints `gorky17: items frame N:` lines and goes on.
 pub fn dump_items(frame: u32) {
     let number = |v: Option<Var<u32>>| v.map_or(0xffff_ffff, |v| v.get());
@@ -110,7 +110,7 @@ pub fn dump_items(frame: u32) {
         let Some(item) = object.as_item() else { continue };
         let charges = if item.weapon() != 0 && item.has_charges() != 0 { format!(" charges={}", item.charges()) } else { String::new() };
         eprintln!(
-            "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={:?} pos={}{charges}",
+            "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x} damage={} name={:?} pos={}{charges}",
             place(item),
             text(object.name()),
             item.id().get(),
@@ -120,6 +120,7 @@ pub fn dump_items(frame: u32) {
             number(item.place().get_checked()),
             item.deleted().get(),
             if item.weapon() != 0 { item.ammo_id().unwrap_or(0xffff_ffff) } else { 0xffff_ffff },
+            if item.weapon() != 0 { item.damage().get_checked().map_or("-".into(), |d| d.get().to_string()) } else { "-".into() },
             text(Some(get_string(item.id().get()))),
             item.placement().map_or("-".into(), |p| position(&p)),
         );
@@ -128,8 +129,10 @@ pub fn dump_items(frame: u32) {
     let party: Vec<String> = (0..PARTY.count().get().min(8))
         .map(|i| match PARTY.hero(i).get() {
             Some(hero) => {
-                let at = hero.object().as_character().and_then(|c| c.placement()).map_or("-".into(), |p| position(&p));
-                format!("{} at {at}", text(hero.name()))
+                let character = hero.object().as_character();
+                let at = character.and_then(|c| c.placement()).map_or("-".into(), |p| position(&p));
+                let health = character.and_then(|c| c.health().get_checked()).map_or("-".into(), |h| h.get().to_string());
+                format!("{} at {at} hp {health}", text(hero.name()))
             }
             None => "<0x0>".into(),
         })

@@ -1,7 +1,33 @@
 //! The game's scripts and scriptlets (cutscenes), and the script commands.
 
 use bridge_macros::{game_function, game_struct};
-use crate::GameStr;
+use crate::{GameStr, TextBuffer, Var};
+
+/// (file, found): appends a script file's lines to the script text (`script_text`), each
+/// `#include` or `#inherit` line replaced by that file's own lines, in place (recursively, so a
+/// `.wpn` file's `#include wp_x.ss` puts the template inside its `init` function); `found` is a
+/// 128-byte buffer of script_compile's (passed on to the file's opening); "Unable to load script
+/// file %s"; hooked (enemy_damage.rs).
+#[game_function(0x0044_b570, cdecl, sure, hook = replace)]
+pub fn script_preprocess_file(file: GameStr, found: u32);
+
+/// (name, file): registers a named script ("Scripter %s already registered"): allocates the
+/// script text (`script_text`), fills it with script_preprocess_file, compiles it (f_0044abe0,
+/// which frees the text) and adds the script to the list at 0x64d450.
+#[game_function(0x0044_b8a0, untyped, guess)]
+pub fn script_compile();
+
+/// Where script_compile keeps the script text it builds: a pointer to a block from the game's
+/// heap, left behind when the compiler frees it.
+const SCRIPT_TEXT: Var<Option<GameStr>> = Var::at(0x0064_e3f4);
+/// The size script_compile allocates for the script text.
+const SCRIPT_TEXT_SIZE: u32 = 0x1_0000;
+
+/// The text of the script being built, while script_compile runs (inside
+/// script_preprocess_file); outside it the pointer is a freed block's.
+pub fn script_text() -> Option<TextBuffer> {
+    SCRIPT_TEXT.get_checked().map(|text| TextBuffer::of(text, SCRIPT_TEXT_SIZE))
+}
 
 /// Runs one scriptlet command by name (WALKAREA, SETHERO, SOUND, DOLLY, ZOOM, FADE_OUT...; "Unknown scriptlet command: %s").
 #[game_function(0x0047_63f0, untyped, guess)]

@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_preview, death_wait, enemy_ai, enemy_health, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards};
+use crate::game::battle::{aim, attack_preview, death_wait, enemy_ai, enemy_damage, enemy_health, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards};
 use crate::game::items::{chest_take, inventory_close, item_badges, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -21,7 +21,7 @@ use crate::state;
 use crate::testing::studies;
 use bridge::{
     Flow, battle, canvas, characters, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
-    renderer, shadows, software, sound, sprites, video, with_game_str, world,
+    renderer, script, shadows, software, sound, sprites, video, with_game_str, world,
 };
 
 /// A mesh part's faces: `--log-meshes` prints it, the smoothing notes the part, the shadow maps
@@ -54,6 +54,7 @@ pub fn install() {
         location::level_init::entry(enemy_health::level_made),
         battle::victory_start::replace(enemy_health::won),
         heroes::fighter_start_state::replace(stun_turns::start),
+        script::script_preprocess_file::replace(enemy_damage::preprocess),
         battle::threat_at::replace(enemy_ai::threat),
         battle::path_distance::replace(enemy_ai::distance),
         battle::grid_cell_free::replace(enemy_ai::cell_free),

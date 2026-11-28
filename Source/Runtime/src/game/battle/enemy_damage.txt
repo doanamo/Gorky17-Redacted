@@ -1,0 +1,44 @@
+# Enemy attack damage that differs from the game's own (enemy_damage.rs). One line each: the
+# attack template (a wp_*.ss file in common's other.dat, DATAMINE.md "Monster attacks"), its
+# damage, then an optional note after #. Attacks not listed keep their template's damage.
+# `--enemy-damage FILE` reads a file in this format instead (playtesting without a build);
+# `--original-enemy-damage` keeps every template's damage.
+#
+# How the values were chosen: an attack's damage is what a hero loses after the vest takes its
+# flat share off every hit (Vest 3, Bulletproof Vest 5, Kevlar Vest 7). The party's usual
+# armour: little in the Port, light, light and medium in the Museum, medium, medium and heavy
+# in the Laboratory. Swarms (40 HP or less, three or more in a fight) only poke; regular
+# enemies take about 20 after armour, rising through the game; attacks that hit several tiles
+# or start a state take a little less; bosses get small raises, since their fights are about
+# outlasting their health. Attacks that only start a state (Reverend Insect, Stinger Long) do
+# no damage and are left out. The original values are in the notes.
+
+# Port
+wp_rc28short.ss        25   # 10: slow, 75 HP
+wp_hornet.ss           25   # 20
+wp_fanglong.ss         30   # 35: a 9-tile blast at range 5, early in the game
+
+# Museum
+wp_jetelmer_short.ss   25   # 15: 100 HP
+wp_jetelmer_long.ss    20   # 15: hits 4 tiles
+wp_paingod.ss          20   # 15: up to 9 in one battle
+wp_headnail.ss         20   # 10
+wp_sinershort.ss       25   # 20
+wp_lucyshort.ss        25   # 15
+wp_medusashort.ss      25   # 20: tranquilizes, then waits 4 turns
+wp_guard1.ss           25   # 20: boss, right arm
+wp_guard3.ss           25   # 20: boss, left arm
+wp_fatmanshort.ss      25   # 20: boss
+wp_stingershort.ss     35   # 30: boss, 400 HP
+
+# City
+wp_needle.ss           20   # 10: tranquilizes, has trouble reaching the heroes
+wp_c_specnaz.ss        25   # 20: seven in one battle, so no more
+wp_messiahleft.ss      25   # 20: boss, hits 9 tiles
+wp_messiahright.ss     25   # 20: boss, hits 9 tiles
+wp_cripple.ss          45   # 35: boss, 400 HP
+wp_puppet.ss           40   # 30: boss, 450 HP
+
+# Laboratory
+wp_c_nato.ss           28   # 25: the Lamare battle leads into the last one without healing
+wp_harvester.ss        30   # 20: 100 HP

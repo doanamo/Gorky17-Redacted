@@ -385,6 +385,7 @@ def main():
     table(["Template", "Name", "Model", "HP", "Level", "Armor", "Moves", "Attacks", "Placed (in battles)", "Status"], rows)
 
     print("### Monster attacks\n")
+    print("Min dmg is None (not set) in every used template: an attack's damage is its Max dmg, and its reach, area and state come from its class in the exe (`RUNTIME.md`, \"Enemy attack damage\"). The port changes some of them (`enemy_damage.txt`).\n")
     rows = []
     for t in wp_templates:
         text = templates[t]

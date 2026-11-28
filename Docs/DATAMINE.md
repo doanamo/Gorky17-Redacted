@@ -214,6 +214,8 @@ Boss fights (their `.lev` sets `bossmonsterLevel = 1`; the game plays boss music
 
 ### Monster attacks
 
+Min dmg is None (not set) in every used template: an attack's damage is its Max dmg, and its reach, area and state come from its class in the exe (`RUNTIME.md`, "Enemy attack damage"). The port changes some of them (`enemy_damage.txt`).
+
 | Template | Name | Min dmg | Max dmg | Range | Max range | Given | Status |
 |---|---|---|---|---|---|---|---|
 | `wp_barrel_explode.ss` | Barrel Explosion | None | 40 | None | None | 22 | used |

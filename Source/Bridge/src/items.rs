@@ -198,3 +198,18 @@ pub fn item_draw();
 /// Sets an item's place: 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
 #[game_function(0x004a_dd00, thiscall, sure)]
 pub fn item_set_place(this: Item, place: u32);
+
+/// Makes a weapon (.wpn; object_load) by its script's classType: 72 classes, 0x01-0x18 the
+/// heroes' weapons, 0x65-0x7f and 0x3e9-0x3fc the monsters' attacks (one class each, 0x7e the
+/// pistols and 0x7f the rifles of the human enemies), each a constructor that calls
+/// weapon_init, then fills the weapon's reach list (tiles, shape, range efficiency) and its
+/// hit areas.
+#[game_function(0x004b_4c10, untyped, guess)]
+pub fn weapon_create();
+
+/// The weapon classes' shared constructor: binds the script variables classType (the attack
+/// kind, +0x1a68), secondaryWeapon, max_damage (the damage, +0x1a70), longAttack,
+/// attackEffectDelay, ammoUsed, extraExperience, lightArmor, mediumArmor and heavyArmor (the
+/// armour shares, +0x1a84-0x1a8c) by pointer, so a script's later assignment is what counts.
+#[game_function(0x004c_de30, untyped, guess)]
+pub fn weapon_init();

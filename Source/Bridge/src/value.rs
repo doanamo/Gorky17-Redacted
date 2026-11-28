@@ -414,6 +414,28 @@ impl TextBuffer {
     pub(crate) const fn at(address: u32, capacity: u32) -> Self {
         TextBuffer { text: GameStr(fixed(address)), capacity }
     }
+    /// The buffer a string of the game's starts, `capacity` bytes long (the bridge's
+    /// declarations only).
+    pub(crate) fn of(text: GameStr, capacity: u32) -> Self {
+        TextBuffer { text, capacity }
+    }
+    /// The length of its text, in bytes.
+    pub fn len(self) -> usize {
+        let start = self.text.0.get();
+        (0..self.capacity - 1).take_while(|&i| crate::machine::rd8(start + i) != 0).count()
+    }
+    /// Adds `text` at the end of its text, zero-terminated; false (and nothing written) when
+    /// it would not fit.
+    pub fn append(self, text: &[u8]) -> bool {
+        let len = self.len();
+        if len + text.len() >= self.capacity as usize {
+            return false;
+        }
+        let end = self.text.0.get() + len as u32;
+        crate::machine::write_bytes(end, text);
+        crate::machine::wr8(end + text.len() as u32, 0);
+        true
+    }
     /// Its text as a string the game's functions take.
     pub fn text(self) -> GameStr {
         self.text
