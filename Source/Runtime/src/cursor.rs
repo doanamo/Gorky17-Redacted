@@ -9,7 +9,7 @@
 //! screen a frame or two after the mouse moved, and feels laggy.
 //!
 //! **Hardware cursor** (the default in the window): draw_sprite_frame is a replacement hook
-//! (Source/Native/hooks.txt). A call that draws from mouse.spr over the mouse point is not drawn;
+//! (hooks.rs). A call that draws from mouse.spr over the mouse point is not drawn;
 //! the frame and where it sits relative to the mouse are kept. At each flip the frames kept
 //! since the last one become one picture with its hotspot (the mouse point), sent to the window
 //! (window.rs) when it changed; macOS then moves it with the mouse at once. A flip with no

@@ -34,8 +34,9 @@ How the x86 code of `gorky17.exe` becomes C, and the hand-written C it relies on
 - Continuations are decoded from the funclets (some only the C runtime jumps to, e.g. 0x403e2b, 0x40fdc0).
 - While a handler runs, a record of Windows' own sits on top of the `fs:[0]` chain; the C runtime depends on it (Design section 9).
 
-## Hooks and width patches (`Source/Native/hooks.txt`)
-- One line each: address, kind (`entry`, `replace`, `width`), name for the log. `generate` and the runtime read the same file. A bad line, an address that isn't a function entry or instruction, or a `width` literal not found in the instruction stops `generate` (exit 2).
+## Hooks and width patches
+- **Hooked functions** are the bridge's declarations with `hook = entry` or `hook = replace` (`Source/Bridge/src`); `generate` reads them with `Source/Bridge/declared_hooks.rs`, the same scanner the bridge's build script uses for its startup check, so the calls and the hooks come from one list. A hooked address that isn't a function entry stops `generate` (exit 2).
+- **Width patches** are `Source/Native/hooks.txt`: one line each, the instruction's address, `width`, the literal, an optional multiplier, a name. A bad line, an address that isn't an instruction, or a literal not found in the instruction stops `generate` (exit 2).
 - **`replace`:** the runtime may do the work instead, or decline and run the original.
 - **`width`:** the instruction's immediate gets the frame's extra width added (optionally scaled), so fixed screen widths and edges follow the frame. Which patches exist and why: `RUNTIME.md` (widescreen sections).
 

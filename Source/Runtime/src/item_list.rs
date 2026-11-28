@@ -15,7 +15,7 @@
 //! the tooltip of the item under the mouse, lets a click use the item (or, in a target mode,
 //! pick it), closes the panel on a right click and answers whether the mouse is over the panel.
 //!
-//! **Here** both functions are replaced (hooks.txt), doing what the original does with the cells
+//! **Here** both functions are replaced (hooks.rs), doing what the original does with the cells
 //! laid out in a grid that grows with the entries: up to 4 entries the original's four rows and
 //! one column; more, five rows, and one column for every five entries, at most `MAX_COLS`. A
 //! column fills from top to bottom and the next one continues to the right, so the game's

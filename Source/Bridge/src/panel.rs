@@ -221,7 +221,7 @@ pub fn scroll_widget_update(this: ScrollWidget);
 pub fn weapon_skills_open();
 
 /// The weapon skills popup's per-frame update (slide, scroll bar, mouse; 2 when closed); replaced (popup_slide.rs: the slide on a timed curve; widescreen.rs: the frame's mouse in a wide frame).
-#[game_function(0x004a_f110, thiscall, sure)]
+#[game_function(0x004a_f110, thiscall, sure, hook = replace)]
 pub fn weapon_skills_update(this: WeaponSkillsPopup) -> u32;
 
 /// Draws the weapon skills popup (the hero's portrait and name, the weapons with their levels, a scroll bar); battle_panel_draw calls it first when 0x6c6249 is set.
@@ -233,11 +233,11 @@ pub fn weapon_skills_draw(this: WeaponSkillsPopup);
 pub fn stats_popup_open();
 
 /// The character stats popup's per-frame update (slide, mouse; 2 when closed); replaced (popup_slide.rs: the slide on a timed curve; widescreen.rs: the frame's mouse in a wide frame).
-#[game_function(0x004a_f890, thiscall, sure)]
+#[game_function(0x004a_f890, thiscall, sure, hook = replace)]
 pub fn stats_popup_update(this: StatsPopup) -> u32;
 
 /// Draws the character stats popup (portrait, name, level, experience, HP, walk range, luck, accuracy, counter attack, calmness bars); battle_panel_draw calls it when 0x6c624a is set.
-#[game_function(0x004a_fe00, thiscall, sure)]
+#[game_function(0x004a_fe00, thiscall, sure, hook = replace)]
 pub fn stats_popup_draw(this: StatsPopup);
 
 /// Opens the item list panel (item_list.spr at 83,185; sorts the entries, sets the scroll bar); vtable 0x50b698 entry 0.
@@ -245,7 +245,7 @@ pub fn stats_popup_draw(this: StatsPopup);
 pub fn item_list_open(this: ItemList);
 
 /// The item list's per-frame update: tooltip, a click uses or picks the item, right click closes, true when the mouse is over it; replaced (item_list.rs).
-#[game_function(0x004b_0f90, thiscall, sure)]
+#[game_function(0x004b_0f90, thiscall, sure, hook = replace)]
 pub fn item_list_update(this: ItemList) -> u32;
 
 /// Closes the item list: clears ITEM_LIST_OPEN and lets go of its sprite set.
@@ -253,7 +253,7 @@ pub fn item_list_update(this: ItemList) -> u32;
 pub fn item_list_close(this: ItemList);
 
 /// Draws the item list: background, scroll bar, the items with their counts; replaced (item_list.rs).
-#[game_function(0x004b_12f0, thiscall, sure)]
+#[game_function(0x004b_12f0, thiscall, sure, hook = replace)]
 pub fn item_list_draw(this: ItemList);
 
 /// Fills the item list with the items the active hero owns (stacks counted), then orders them (usable weapons first, ...).
@@ -265,11 +265,11 @@ pub fn item_list_fill_and_sort();
 pub fn panel_close_popups();
 
 /// Draws the battle panel: open popups (item list), portraits with HP bars, the pressed button, the weapon in hand with its ammo (frame 0x2c) and charges (item vtable 0xd0 has charges, 0xd8 how many; frames 0x2d/0x2e).
-#[game_function(0x004b_1d50, cdecl, sure)]
+#[game_function(0x004b_1d50, cdecl, sure, hook = replace)]
 pub fn battle_panel_draw();
 
 /// The battle panel after a hero change: closes the item list (0x4b2c3a), reopens an open stats or weapon skills popup for a new hero, panel_ammo_refresh(true), LAST_HERO; replaced (panel_hero.rs: the list stays open).
-#[game_function(0x004b_2c30, cdecl, sure)]
+#[game_function(0x004b_2c30, cdecl, sure, hook = replace)]
 pub fn panel_hero_changed(hero: Hero);
 
 /// Refreshes the ammo count shown for the active hero's weapon in hand (0x6c624c, from the hero's own stack of its ammo id): every 16th call, or at once when `now`.

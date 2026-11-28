@@ -140,7 +140,7 @@ group_smoke() {
     grep -qE '^CheckBoundary: all [0-9]+ checks ok' "$d/boundary.txt" || boundary="${boundary:-did not finish (log: $d/boundary.txt)}"
     expect "bridge boundary kept (CheckBoundary.sh)"  "$boundary" ""
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
-    expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered WinMain (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
+    expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered win_main (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
     run "$d/menu.txt" --trace --deterministic --skip-intro-videos --quit-after-frames 30 --saves "$d/Saves"
     same "main menu: picture at frame 22" "$(frames "$d/menu.txt" | grep -E '^  frame 22:' | awk '{print $NF}')"
@@ -165,9 +165,10 @@ group_build() {
     # The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg.
     cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$B" "$root/$d/ffmpeg_bindings.rs" > "$d/bindings.txt" 2>&1 || true
     expect "FFmpeg bindings up to date"        "$(cmp -s "$d/ffmpeg_bindings.rs" Source/Runtime/src/ffmpeg_bindings.rs && echo same || echo differ)" same
-    # Hooks (Source/Native/hooks.txt): the recompiler writes the call to rt_replaced (replace) or
-    # rt_entered (entry) at the start of each listed function, and nowhere else.
-    hooks_listed() { awk -v k="$1" '/^0x/ && $2 == k { sub(/^0x0*/, "", $1); print $1 }' Source/Native/hooks.txt | sort | paste -sd' ' -; }
+    # Hooks (the bridge's declarations with `hook = replace` or `hook = entry`): the recompiler
+    # writes the call to rt_replaced or rt_entered at the start of each, and nowhere else. The
+    # declarations are read here by FunctionNames.py, apart from the build's own reader.
+    hooks_listed() { python3 -I -c 'import sys; sys.path.insert(0, "Tools/Analysis/Scripts"); import FunctionNames as F; print(" ".join(sorted("%x" % e.address for e in F.entries() if e.hook == sys.argv[1])))' "$1"; }
     hooks_generated() { grep -ho "$1(c, 0x[0-9a-f]*u)" "$B/Generated/"code_*.c | sed -E 's/.*0x0*([0-9a-f]+)u\)/\1/' | sort | paste -sd' ' -; }
     expect "replacement hooks generated as listed" "$(hooks_generated rt_replaced)" "$(hooks_listed replace)"
     expect "entry hooks generated as listed"       "$(hooks_generated rt_entered)" "$(hooks_listed entry)"
@@ -178,7 +179,7 @@ group_start() {
     run "$d/to_winmain.txt" --trace --stop-at-winmain --saves "$d/Saves"
     local L="$d/to_winmain.txt"
     expect "exit code at WinMain"              "$code" 0
-    expect "entered WinMain"                   "$(grep -c '^gorky17: entered WinMain (0x004012a0)$' $L | tr -d ' ')" 1
+    expect "entered WinMain"                   "$(grep -c '^gorky17: entered win_main (0x004012a0)$' $L | tr -d ' ')" 1
     expect "FFmpeg loaded, compatible with bindings" "$(grep '^gorky17: video: ' $L | sed 's/^gorky17: video: //')" \
         "FFmpeg (LGPL version 2.1 or later): libavformat 63.1.102, libavcodec 63.1.102, libavutil 61.1.102, libswscale 10.1.102, libswresample 7.1.102; bindings from FFmpeg 9.0.2"
     expect "Windows calls before WinMain"      "$(grep -c '^call ' $L | tr -d ' ')" 965

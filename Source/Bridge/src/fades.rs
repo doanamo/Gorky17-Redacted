@@ -27,19 +27,19 @@ pub fn screen_copy_alloc();
 pub fn screen_copy_free();
 
 /// Copies the locked screen (at most 640 x 480, rows of 1280 bytes) into the copy buffer (the squeeze transition's picture).
-#[game_function(0x0048_1280, cdecl, guess)]
+#[game_function(0x0048_1280, cdecl, guess, hook = replace)]
 pub fn screen_copy() -> u32;
 
 /// Copies the screen into the copy buffer and prepares the second picture 614400 bytes in (f_00480c70), for fading (change_location).
-#[game_function(0x0048_1360, cdecl, guess)]
+#[game_function(0x0048_1360, cdecl, guess, hook = replace)]
 pub fn screen_copy_for_fade(first: u32) -> u32;
 
 /// The same as screen_copy_for_fade (fade_out_location's).
-#[game_function(0x0048_15a0, cdecl, guess)]
+#[game_function(0x0048_15a0, cdecl, guess, hook = replace)]
 pub fn screen_copy_for_fade_2(first: u32) -> u32;
 
 /// (level, ...) draws the copy darkened by the level into the locked screen, at most 640 x 480 (fade_row; with MMX the row code at 0x480f90 through the pointer 0x6b4c60).
-#[game_function(0x0048_1810, cdecl, guess)]
+#[game_function(0x0048_1810, cdecl, guess, hook = replace)]
 pub fn fade_draw(level: u32, second: u32) -> u32;
 
 /// The location fade's level (1 the picture, 0 black).

@@ -36,7 +36,7 @@ pub const LOADING_THREAD_ALIVE: Var<bool> = Var::at(0x0054_c790);
 pub const LOADING_DRAWING: Var<bool> = Var::at(0x0054_c78b);
 
 /// Stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack).
-#[game_function(0x0041_0ef0, cdecl, sure)]
+#[game_function(0x0041_0ef0, cdecl, sure, hook = replace)]
 pub fn start_loading_animation();
 
 /// The loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped.
@@ -44,7 +44,7 @@ pub fn start_loading_animation();
 pub fn loading_animation_thread();
 
 /// Tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has.
-#[game_function(0x0041_10a0, cdecl, sure)]
+#[game_function(0x0041_10a0, cdecl, sure, hook = replace)]
 pub fn stop_loading_animation();
 
 /// Leaves the location (autosave, a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in.
@@ -52,7 +52,7 @@ pub fn stop_loading_animation();
 pub fn change_location();
 
 /// Every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first.
-#[game_function(0x0042_01d0, cdecl, sure)]
+#[game_function(0x0042_01d0, cdecl, sure, hook = replace)]
 pub fn debug_keys_update();
 
 /// Draws a location frame (draw_screen's screen 1, battles too): screen shake (while the counter 0x59286c is not 0: saves the camera, sets the no-clamp flag 0x59283d, adds rand()%6, or %4 from 10 down, to x and y; afterwards puts them back and takes one from the counter), camera set-up, actors, drawing.
@@ -60,7 +60,7 @@ pub fn debug_keys_update();
 pub fn location_frame();
 
 /// Jumps to location_frame (draw_screen's screen 1; the fades call it too); hooked (widescreen.rs).
-#[game_function(0x0042_da80, cdecl, sure)]
+#[game_function(0x0042_da80, cdecl, sure, hook = replace)]
 pub fn location_frame_thunk();
 
 /// Stretches one row of 16-bit pixels, nearest neighbour, with a 16.16 fixed-point step (draw_background_scaled's rows).

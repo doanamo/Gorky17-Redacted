@@ -128,7 +128,7 @@ pub fn hero_update_held(this: Hero);
 pub fn set_active_hero();
 
 /// Draws a hero portrait sprite in a rectangle; state 2 normal, 3 with the bars of a hero who has acted; hooked (portrait.rs) so the battle panel marks heroes as the inventory does.
-#[game_function(0x0047_d6e0, cdecl, guess)]
+#[game_function(0x0047_d6e0, cdecl, guess, hook = replace)]
 pub fn draw_portrait(rect: Option<Rect>, sprite: Option<SpriteSet>, state: u32);
 
 /// The state of `draw_portrait` for a portrait as it is.
@@ -137,7 +137,7 @@ pub const PORTRAIT_NORMAL: u32 = 2;
 pub const PORTRAIT_ACTED: u32 = 3;
 
 /// Rebuilds the party (PARTY) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader).
-#[game_function(0x0048_1ce0, cdecl, sure)]
+#[game_function(0x0048_1ce0, cdecl, sure, hook = replace)]
 pub fn party_refresh();
 
 /// True if the item (by id) is in the hero's list in table 0x5270a0 (heroes 29 and 24; Uzi, Shotgun and other weapons, not Medusa's attacks); its callers skip a held-weapon step when true.

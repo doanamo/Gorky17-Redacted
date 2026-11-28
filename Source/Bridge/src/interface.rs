@@ -13,7 +13,7 @@ pub const MOUSE_SPRITES: Var<Option<SpriteSet>> = Var::at(0x0065_1b4c);
 pub const TOOLTIP_TEXT: TextBuffer = TextBuffer::at(0x0065_1b50, 0x100);
 
 /// Draws TOOLTIP_TEXT beside the mouse (x + 40; stdcall, one argument), after the panel; kept left of x 638 (fixed: the 640 screen).
-#[game_function(0x0045_5d90, stdcall, guess)]
+#[game_function(0x0045_5d90, stdcall, guess, hook = replace)]
 pub fn cursor_text_draw(first: u32);
 
 /// Loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, MOUSE_SPRITES).
@@ -25,9 +25,9 @@ pub fn load_interface_sprites();
 pub fn game_keys_update();
 
 /// Draws TOOLTIP_TEXT at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row).
-#[game_function(0x0045_bef0, cdecl, sure)]
+#[game_function(0x0045_bef0, cdecl, sure, hook = replace)]
 pub fn tooltip_draw();
 
 /// Writes an item's tooltip into the buffer: healing item (kind 0x14) "Name +N HP", weapon with a level "Name Lv.N", else the name; replaced (item_tooltip.rs).
-#[game_function(0x0045_c6b0, cdecl, sure)]
+#[game_function(0x0045_c6b0, cdecl, sure, hook = replace)]
 pub fn item_tooltip_set(item: Option<Item>, hero: Option<Hero>);

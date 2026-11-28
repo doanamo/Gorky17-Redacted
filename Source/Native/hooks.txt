@@ -1,116 +1,21 @@
-# Hooks: game functions that call our code when they start (guest.h). BuildGame.sh passes this
-# file to `recompiler generate`, which writes the call at the start of each function; the
-# runtime reads the same file for the names (main.rs).
-# One function per line: address, kind, then a name for the log.
-#   entry    rt_entered(c, address): tells the runtime the function has started; it then runs
-#   replace  if (rt_replaced(c, address)) return; our code may do the function's work instead
-#            (it must then return as the function would: pop the return address and the
-#            arguments, set eax). When it returns 0 the original runs as usual.
-# Width patches: an instruction whose immediate is a fixed screen width or edge (the game's 640).
+# Width patches: BuildGame.sh passes this file to `recompiler generate`, with the bridge's
+# declarations (Source/Bridge/src), whose hooked functions (`hook = replace` or `hook = entry`,
+# Source/Bridge/macros/src/lib.rs) get the call to our code at their start.
+# One instruction per line whose immediate is a fixed screen width or edge (the game's 640).
 #   0x0045165a width 0x280 name: the immediate 0x280 is emitted as (0x280u + rt_frame_extra()),
 #   the frame's width beyond 640 added (widescreen.rs); 0 without widescreen, so the original.
 #   An optional multiplier after the value (x2: a row's bytes; x960: a 16-bit picture's, 480 rows
 #   of 2 bytes; x1/2: a centre, the extra width being even) adds that much of the extra width.
-0x004012a0 entry   WinMain
-0x0041b920 replace draw_sprite_frame
-0x0041bdb0 replace sprite_shadow_draw
-0x00410ef0 replace start_loading_animation
-0x004110a0 replace stop_loading_animation
-0x00452520 replace aim_mode_update
-0x00452ac0 replace target_ground_mode_update
-0x00452ec0 replace step_mode_update
-0x00450770 replace give_item_mode_update
-0x00450af0 replace use_item_mode_update
-0x004536e0 replace battle_give_item_mode_update
-0x00453ce0 replace battle_use_item_mode_update
-0x004b0f90 replace item_list_update
-0x004b12f0 replace item_list_draw
-0x0047d6e0 replace draw_portrait
-0x0045c6b0 replace item_tooltip_set
-0x0045bef0 replace tooltip_draw
-0x00455d90 replace cursor_text_draw
-0x0045b920 replace selection_brackets_draw
-0x0045e150 replace sprite_draw_world
-0x0044f400 replace model_transform_matrix
-0x0044f260 replace set_model_transform
-0x004ccbe0 replace particle_hit_init
-0x004cc8b0 replace particles_update
-0x004cce20 replace particles_draw
-0x00453380 replace facing_arrows_draw
-0x00481ce0 replace party_refresh
-0x00454c80 replace enemy_turn_mode_update
-0x00431ce0 replace world_object_remove
-0x00412f70 replace menu_refresh
-0x004134e0 replace build_main_menu
-0x004201d0 replace debug_keys_update
-0x00405e10 replace draw_screen
-0x00430070 replace camera_update_view
-0x00420030 replace zoom_to
-0x00497b90 replace screen_to_ground
-0x004416e0 replace set_view_frustum
-0x00416200 replace menu_draw_items
-0x004162e0 replace menu_draw_shadows
-0x00416270 replace menu_shadow_offset
-0x00416220 replace menu_draw_title
-0x0047abe0 replace draw_menu_char
-0x0047ad40 replace menu_font_new
-0x00416110 replace menu_draw_software
-0x00415ad0 replace main_menu_update
-0x0040c0d0 replace draw_sprite
-0x00434f70 replace blit_surface_rect
-0x00407f50 replace lock_render_target
-0x0040bba0 replace measure_zbuffer_depths
-0x004570c0 replace chest_take_items
-0x0043d880 replace patch_span_lit_ztest_stipple
-0x0042dd70 replace inventory_close
-# The developer console without the rest of the developer mode (console.rs).
-0x00417d20 replace console_keys_update
-0x004b2c30 replace panel_hero_changed
-# Video skip keys: any input skips all start-up videos; in-game cinematics Escape only (video_skip.rs).
-0x0045d620 replace play_video_file
-0x00404250 replace key_pressed
-0x00419970 replace shadow_project_caster
-0x0040cc30 replace shadow_texture_create
-# Shadows: a soft edge growing with the distance from the feet (shadow_penumbra.rs).
-0x0040d150 replace shadow_texture_upload
-# Shadow maps: the faces the game culls itself go to the shadow map too (shadow_map.rs).
-0x00446f20 replace mesh_faces_a
-# Smooth models: which model's parts are drawn (smooth_models.rs `note_model`: carried weapons are
-# models of their own, left alone).
-0x0044d310 replace object_draw
-# Shadow maps: the game's own shadow buffer is not filled (nothing reads it then).
-0x0041a8c0 replace shadow_fill_casters
-0x00447460 replace mesh_faces_b
-0x0040eed0 replace load_music
-# Widescreen: the location drawn for a fade (outside draw_screen) gets its wide frame.
-0x0042da80 replace location_frame_thunk
-# Widescreen: the battle panel centred in a wide frame (widescreen.rs, interface).
-0x004b1d50 replace battle_panel_draw
-0x004b2440 replace battle_panel_update
-0x004b1a20 replace panel_portrait_at_mouse
-# Widescreen: the panel's side popups at the frame's edges (widescreen.rs, popup_update).
-0x004af110 replace weapon_skills_update
-0x004af890 replace stats_popup_update
-0x004afe00 replace stats_popup_draw
 # Widescreen: the mouse right of 640 (widescreen.rs, frame_extra).
 0x0045c573 width 0x26c edge_scroll_jump_right_edge
 0x0045165a width 0x280 ground_point_act_right_bound
 0x00455dbd width 0x27e cursor_text_draw_right_edge
+0x00455dc5 width 0x27e cursor_text_draw_right_edge_set
 # Widescreen: the cutscene letterbox bars (PANORAMA_ON) as wide as the frame (location_mode_draw).
 0x0045ac39 width 0x280 panorama_top_bar_width
 0x0045ac5b width 0x280 panorama_bottom_bar_width
 # Widescreen: the game over screen as wide as the frame (widescreen.rs, game_over_start).
 0x004543e4 width 0x280 game_over_copy_width
-0x00454350 replace game_over_start
-0x0047b160 replace draw_menu_text
-0x00432a70 replace sound_place_volume_pan
-# Widescreen: the screen copies and the fade without MMX when the width isn't a multiple of 4
-# (widescreen.rs, without_mmx: their MMX rows do 4 pixels a step and missed the last 2 at 854).
-0x00481280 replace screen_copy
-0x00481360 replace screen_copy_for_fade
-0x004815a0 replace screen_copy_for_fade_2
-0x00481810 replace fade_draw
-0x00455dc5 width 0x27e cursor_text_draw_right_edge_set
 # Widescreen: the fades between locations copy and darken the whole wide frame (widescreen.rs):
 # the screen copies (f_00481280, f_00481360, f_004815a0) and the fade (f_00481810, its rows
 # f_00480e40 and f_00480f90) cap the width at 640, step 1280 bytes a row through the copy buffer
@@ -179,39 +84,16 @@
 # sets to the wide frame's centre): both centres move with the frame.
 0x0045c16e width 0x140 x1/2 camera_ease_centre
 0x0045c313 width 0x140 x1/2 camera_ease_between_centre
-0x0045c160 replace camera_ease_to_point
-0x0045c270 replace camera_ease_between
-# The script camera move (f_004c8f40) and the scriptlet runner's camera jump (f_00478980, through
-# camera_move_to) aim at a point minus 320 (as -140h): widescreen.rs moves the point left by half
-# the extra width first.
-0x004c8f40 replace camera_move_to_point
-0x00430200 replace camera_move_to
 # The battle summary (after a won battle) puts its box at x 10 (mov eax,0Ah), from which it places
 # its scroll bar and Close button: + half the extra width centres it. Its start's hook undoes an
 # earlier summary's move of the button and keeps --original-battle-summary; its update and draw
 # move the box, scroll bar and button again when the frame's width changes (widescreen.rs).
 0x00451d8a width 0xa x1/2 battle_summary_x
-0x00451d70 replace battle_summary_start
-0x00451f60 replace battle_summary_update
-0x00452120 replace battle_summary_draw
-# The turn texts ("Enemy Turn", "Player Turn") are screen messages made at x 320 (push 140h) by
-# their two callers, pinned to the screen: the messages' draw moves a pinned one right by half the
-# frame's extra width, every frame (widescreen.rs).
-0x004c8d50 replace message_draw
-# The game over's picture is taken once, at that moment's width: game_over_draw's
-# screen_rect_draw centres it when the frame's width has changed since (widescreen.rs).
-0x00434930 replace screen_rect_draw
-# The dialogue box (portrait and lines) is centred on the 640 screen once, when a dialogue loads
-# (x = (280h - its width) / 2 at 0x458dfa). Its two draws (the dialogue mode's vtable 0x508df8:
-# dialogue_draw, and the box's rectangle) run with x moved by half the frame's extra width, every
-# frame, so a change of width mid-dialogue moves it too; --original-dialogue-box (widescreen.rs).
-0x00459b40 replace dialogue_draw
-0x00459e60 replace dialogue_box_draw
-# The cross-fade after it (change_location: screen_copy_for_fade's mode 2, fade_draw's mode 1)
+# The cross-fade between locations (change_location: screen_copy_for_fade's mode 2, fade_draw's mode 1)
 # keeps four pictures in the copy buffer: the old one, its prepared copy, the new one two pictures
 # in (12C000h) and its copy. In a wide frame the pictures are 960 bytes longer per extra column, so
-# the buffer (4 pictures + 64) and the step to the third grow with them (the earlier patches only
-# had the first two pictures: the third was read and written at 640 sizes, past the buffer's end).
+# the buffer (4 pictures + 64) and the step to the third grow with them (at 640 sizes the third
+# would be read and written past the buffer's end).
 0x00481235 width 0x258040 x3840 screen_copy_alloc_size
 0x00481465 width 0x12c000 x1920 screen_copy_2_third
 0x0048152a width 0x12c000 x1920 screen_copy_2_third_b

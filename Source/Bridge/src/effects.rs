@@ -319,7 +319,7 @@ pub fn fading_text_update();
 pub fn particles_init();
 
 /// Tick of a particle system (classes 0x509ad4, 0x509b98, 0x50f3e0): +0x2d0 particles of 0x2c bytes at +0x2e0, x, y, z += velocity, size x shrink factor.
-#[game_function(0x004c_c8b0, thiscall, guess)]
+#[game_function(0x004c_c8b0, thiscall, guess, hook = replace)]
 pub fn particles_update(this: Particles) -> u32;
 
 /// Late draw of classes 0x509ad4, 0x50f3e0: each live particle as a sprite at its own x, y, z.
@@ -327,7 +327,7 @@ pub fn particles_update(this: Particles) -> u32;
 pub fn particles_draw_flat();
 
 /// Constructor of a ParticleHit (class 0x509b98, the blood of a hit; 12 args: wound, direction point, count, size, spread, vspeed, delta, speed, delta, sprite, 2 counters): each particle at the wound, a random angle in the fan, one random speed (blood.rs reseeds it).
-#[game_function(0x004c_cbe0, thiscall, guess)]
+#[game_function(0x004c_cbe0, thiscall, guess, hook = replace)]
 pub fn particle_hit_init(
     this: Particles,
     wound: Point,
@@ -345,7 +345,7 @@ pub fn particle_hit_init(
 ) -> u32;
 
 /// Late draw of class 0x509b98: each live particle as a sprite at the origin +0x2e4 plus its x, y, z scaled (computed on the stack).
-#[game_function(0x004c_ce20, thiscall, guess)]
+#[game_function(0x004c_ce20, thiscall, guess, hook = replace)]
 pub fn particles_draw(this: Particles) -> u32;
 
 /// Tick of a smoke trail (class 0x5094b0, behind rockets and missiles): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps.

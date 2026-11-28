@@ -79,7 +79,7 @@ echo "== Translate gorky17.exe into C"
 # Always regenerated (under a second); what changed is found below by each file's contents.
 rm -rf "$build/Generated"
 mkdir -p "$build/Objects/Native"
-$RC generate "$EXE" "$FUNCS" "$EXCEPTIONS" "$build/Generated" Source/Native/hooks.txt | tee "$build/Objects/generate.txt"
+$RC generate "$EXE" "$FUNCS" "$EXCEPTIONS" "$build/Generated" Source/Native/hooks.txt Source/Bridge/src | tee "$build/Objects/generate.txt"
 
 # Only what changed is compiled again. Each object <name>.o has a key file <name>.key: a
 # fingerprint (MD5) of the compiler options, every header and its own C file. An object whose key

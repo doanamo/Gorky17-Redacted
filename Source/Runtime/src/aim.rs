@@ -24,7 +24,7 @@
 //!   `f_00453ce0`; item_reuse.rs also hooks `f_00450af0`).
 //!   A click on a portrait is a target on purpose, so those clicks are left to the game.
 //!
-//! **The hook** (each update is a replacement hook, Source/Native/hooks.txt): on a left click (bit
+//! **The hook** (each update is a replacement hook, hooks.rs): on a left click (bit
 //! 1 of the "pressed this frame" mask `MOUSE_PRESSED`, what `f_00404810(1)` tests) with the panel
 //! shown (`PANEL_SHOWN`), and not on a portrait in a unit mode, it calls `battle_panel_update`, as
 //! the normal mode does.

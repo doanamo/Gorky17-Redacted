@@ -157,7 +157,7 @@ pub fn end_frame();
 /// GetRenderTarget and Lock (DDSURFACEDESC2): sets the drawing pointer, pitch and size.
 ///
 /// Its arguments: where to put the pointer and the pitch, and two flags; false when the lock failed (the callers then skip their drawing and use none of what it would set).
-#[game_function(0x0040_7f50, cdecl, sure)]
+#[game_function(0x0040_7f50, cdecl, sure, hook = replace)]
 pub fn lock_render_target(pointer: u32, pitch: u32, first_flag: u32, second_flag: u32) -> bool;
 
 /// Locks the primary surface (the screen) for drawing straight onto it: its pixels and pitch into the two variables (the game passes LOCKED_PIXELS and LOCKED_PITCH); false if it did not lock.
@@ -295,7 +295,7 @@ pub fn view_setup_b();
 /// Direct3D only: draws 256x256 one-pixel triangles at known depths with the Z-buffer on, reads the Z-buffer back into the table 0x571764 (65536 16-bit values) that turns background depths into Z values; callers retry 10 times, then "DirectX initialization failure"; hooked (depth_calibration.rs) to answer as a 640x480 Z-buffer.
 ///
 /// Its arguments: the table (0x571764), the doubles A and B of Z = A · value / 65536 + B (each as its low and high word), and 0.
-#[game_function(0x0040_bba0, cdecl, sure)]
+#[game_function(0x0040_bba0, cdecl, sure, hook = replace)]
 pub fn measure_zbuffer_depths(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, offset_high: u32, last: u32) -> u32;
 
 /// Clips a horizontal run (start, length) to the renderer's width (+8).

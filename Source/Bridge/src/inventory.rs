@@ -14,7 +14,7 @@ pub const INVENTORY_SPRITES_FILE: GameStr = GameStr(fixed(0x0051_f5cc));
 pub const HELD_ITEM: Var<Option<Item>> = Var::at(0x005a_5c18);
 
 /// Closes the inventory screen (Exit, Escape); does not put back an item held on the mouse (HELD_ITEM, the original's bug); hooked (inventory_close.rs).
-#[game_function(0x0042_dd70, cdecl, sure)]
+#[game_function(0x0042_dd70, cdecl, sure, hook = replace)]
 pub fn inventory_close();
 
 /// The inventory screen's tick (screen 2): its widgets, the dragged item, tooltips.

@@ -4,13 +4,15 @@
 //!   recompiler translate <gorky17.exe> <Functions.json> <Exceptions.json> <Out.c> <address>...
 //!       Translates the given functions into one C file. Exit code 1 if any instruction
 //!       couldn't be translated (the C file still compiles; those places call rt_fatal).
-//!   recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir> [hooks.txt]
+//!   recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir> [hooks.txt [BridgeSrc]]
 //!       Translates every function: OutDir/functions.h (all prototypes), OutDir/code_NNN.c, and
-//!       OutDir/dispatch.c (guest address -> C function, for indirect calls). Functions listed in
-//!       the hooks file ("0x004012a0 entry WinMain" per line, # for comments) start with a call
-//!       to the runtime: `entry` rt_entered(c, address), so the runtime knows when they run;
-//!       `replace` if (rt_replaced(c, address)) return;, so our code can do their work instead.
-//!       A `width` line ("0x0045165a width 0x280 name") names an instruction whose immediate or
+//!       OutDir/dispatch.c (guest address -> C function, for indirect calls). The functions the
+//!       bridge's declarations in BridgeSrc (Source/Bridge/src) mark hooked start with a call to
+//!       the runtime: `hook = entry` rt_entered(c, address), so the runtime knows when they run;
+//!       `hook = replace` if (rt_replaced(c, address)) return;, so our code can do their work
+//!       instead (Source/Bridge/declared_hooks.rs reads them, as the bridge itself does).
+//!       The hooks file has the width patches (# for comments): a line
+//!       ("0x0045165a width 0x280 name") names an instruction whose immediate or
 //!       displacement is a fixed screen width or edge: it is emitted as `(0x280u + rt_frame_extra())`,
 //!       the frame's width beyond 640 added (widescreen); with a multiplier ("0x004812f5 width 0x500
 //!       x2 name": a row's bytes) `(0x500u + 2u * rt_frame_extra())`, or a fraction ("x1/2": a
@@ -25,6 +27,8 @@
 //!       The bytes are decoded as 32-bit code; one of the instructions must have the named form.
 //!       Prints "form <form>" for each case. Exit code 1 on any mismatch or untranslatable code.
 
+#[path = "../../../Source/Bridge/declared_hooks.rs"]
+mod declared_hooks;
 mod function;
 mod instruction;
 
@@ -299,7 +303,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let usage = || -> ! {
         eprintln!("usage: recompiler translate <gorky17.exe> <Functions.json> <Exceptions.json> <Out.c> <address>...");
-        eprintln!("       recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir> [hooks.txt]");
+        eprintln!("       recompiler generate <gorky17.exe> <Functions.json> <Exceptions.json> <OutDir> [hooks.txt [BridgeSrc]]");
         eprintln!("       recompiler report <gorky17.exe> <Functions.json> <Exceptions.json>");
         eprintln!("       recompiler snippets <Cases.h> <Out.c>");
         std::process::exit(2);
@@ -311,7 +315,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some("generate") if args.len() == 6 || args.len() == 7 => {
+        Some("generate") if (6..=8).contains(&args.len()) => {
             let (img, mut p) = load(&args);
             if let Some(path) = args.get(6) {
                 let text = fs::read_to_string(path).expect("cannot read the hooks file");
@@ -343,16 +347,23 @@ fn main() {
                         p.width_patches.insert(addr, (value, times, divisor));
                         continue;
                     }
-                    let known = match kind {
-                        Some("entry") => { p.entry_hooks.insert(addr); true }
-                        Some("replace") => { p.replace_hooks.insert(addr); true }
-                        _ => false,
-                    };
-                    if !known || !p.functions.iter().any(|f| f.entry == addr) {
-                        eprintln!("hooks file: bad line (address of a function, then entry or replace): {line}");
+                    eprintln!("hooks file: bad line (an instruction's address, then width; hooked functions are declared in the bridge): {line}");
+                    std::process::exit(2);
+                }
+            }
+            if let Some(src) = args.get(7) {
+                let hooks = declared_hooks::declared_hooks(std::path::Path::new(src)).unwrap_or_else(|e| {
+                    eprintln!("hooked functions: {e}");
+                    std::process::exit(2);
+                });
+                for h in hooks {
+                    if !p.functions.iter().any(|f| f.entry == h.address as u64) {
+                        eprintln!("hooked functions: {} ({:#010x}) is not a function's start", h.name, h.address);
                         std::process::exit(2);
                     }
+                    if h.replace { p.replace_hooks.insert(h.address as u64) } else { p.entry_hooks.insert(h.address as u64) };
                 }
+                println!("hooked functions: {} replace, {} entry", p.replace_hooks.len(), p.entry_hooks.len());
             }
             // Every width patch must name an instruction of some function.
             for addr in p.width_patches.keys() {

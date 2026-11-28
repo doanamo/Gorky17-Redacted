@@ -19,23 +19,23 @@ const STACK: u32 = 0x8000;
 const CALLER: u32 = 0xdead;
 
 /// cdecl: the three arguments' sum.
-#[game_function(0x1000, cdecl, sure)]
+#[game_function(0x1000, cdecl, sure, hook = replace)]
 pub fn sum3(a: u32, b: u32, c: u32) -> u32;
 
 /// stdcall: a - b.
-#[game_function(0x1004, stdcall, sure)]
+#[game_function(0x1004, stdcall, sure, hook = replace)]
 pub fn diff(a: u32, b: u32) -> u32;
 
 /// thiscall: this + a.
-#[game_function(0x1008, thiscall, sure)]
+#[game_function(0x1008, thiscall, sure, hook = replace)]
 pub fn this_plus(this: u32, a: u32) -> u32;
 
 /// fastcall: a * b + c, and it clobbers ecx and edx.
-#[game_function(0x100c, fastcall, sure)]
+#[game_function(0x100c, fastcall, sure, hook = replace)]
 pub fn fast3(a: u32, b: u32, c: u32) -> u32;
 
 /// thiscall, hooked: this + a + 1000 when its own code runs.
-#[game_function(0x1010, thiscall, sure)]
+#[game_function(0x1010, thiscall, sure, hook = replace)]
 pub fn hooked(this: u32, a: u32) -> u32;
 
 unsafe extern "C-unwind" {
@@ -108,7 +108,7 @@ fn calling_conventions() {
     assert_eq!(this_plus(100, 5), 105);
     assert_eq!(fast3(6, 7, 8), 50);
     assert_eq!(esp(c), STACK);
-    // `original` of a function with no hook is a plain call.
+    // `original` of a function with no hook installed is a plain call.
     assert_eq!((sum3::original(1, 2, 3), diff::original(10, 3), this_plus::original(100, 5), fast3::original(6, 7, 8)), (6, 7, 105, 50));
 
     // A typed hook's Done: the arguments as read, eax, and what is popped.

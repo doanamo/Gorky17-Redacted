@@ -93,7 +93,7 @@ pub struct Rect {
     bottom: i32,
 }
 /// Draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer.
-#[game_function(0x0040_c0d0, cdecl, sure)]
+#[game_function(0x0040_c0d0, cdecl, sure, hook = replace)]
 pub fn draw_sprite(x: i32, y: i32, width: i32, height: i32, colour: u32, u0: f32, v0: f32, u1: f32, v1: f32, flag: u32);
 
 /// A filled, translucent rectangle (x, y, w, h, alpha) as a Direct3D quad (the location's fade at 0x420b55; the timed bar of f_0045aad0 at y 440).
@@ -105,11 +105,11 @@ pub fn draw_rect_quad();
 pub fn load_sprite_set(this: SpriteLibrary, file: GameStr) -> Option<SpriteSet>;
 
 /// Draws one frame of a sprite set (this) at x, y (frame, part rectangle or 0) into the target at 0x54c150, clipped to 0x54c170; the cursor is mouse.spr drawn at the mouse.
-#[game_function(0x0041_b920, thiscall, sure)]
+#[game_function(0x0041_b920, thiscall, sure, hook = replace)]
 pub fn draw_sprite_frame(this: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>);
 
 /// A sprite frame's soft shadow: pixels the frame leaves uncovered but offset copies of its shape cover are darkened to 1/2, 5/8 or 3/4 per channel, read and written back (the carried item's, in the give and use modes' draws).
-#[game_function(0x0041_bdb0, untyped, sure)]
+#[game_function(0x0041_bdb0, untyped, sure, hook = replace)]
 pub fn sprite_shadow_draw();
 
 /// Copies 16-bit pixels with MMX (8 bytes at a time); draw_sprite_row_mmx's copy.
@@ -125,7 +125,7 @@ pub fn draw_sprite_row_mmx();
 pub fn draw_sprite_row();
 
 /// Thiscall on a sprite set: draws a frame as a camera-facing sprite at a world position (float[3] pointer) with size, alpha and colour; hooked (effects.rs blends the position, size and alpha between ticks).
-#[game_function(0x0045_e150, thiscall, guess)]
+#[game_function(0x0045_e150, thiscall, guess, hook = replace)]
 pub fn sprite_draw_world(this: SpriteSet, point: Option<Point>, frame: u32, size: f32, alpha: f32, red: u32, green: u32, blue: u32);
 
 /// Fits a sprite frame into a rectangle (rect, sprite set, frame): the frame's width and height, then f_0047d6a0(rect, width, height).

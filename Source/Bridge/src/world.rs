@@ -95,5 +95,5 @@ pub fn find_object_by_name();
 pub fn world_object_add();
 
 /// Unlinks an object from the list OBJECTS (prev +0x2bc, next +0x2c0) and calls its destructor (vtable +0x1c, 1); its two callers (the location tick 0x420397, change_location 0x41f16f) pass only objects with the deleted mark +0x60; hooked (party.rs: a deleted hero's items to the leader).
-#[game_function(0x0043_1ce0, cdecl, sure)]
+#[game_function(0x0043_1ce0, cdecl, sure, hook = replace)]
 pub fn world_object_remove(object: WorldObject);

@@ -106,11 +106,11 @@ pub fn write_surface_bmp(file: GameFile, surface: Surface);
 pub fn screen_rect_copy();
 
 /// Thiscall on the text canvas (x, y, buffer; ret 0Ch): draws a screen_rect_copy buffer (header: width, height; pixels from +0x10) at x, y, clipped to the canvas; hooked for game_over_draw's call (widescreen.rs).
-#[game_function(0x0043_4930, thiscall, sure)]
+#[game_function(0x0043_4930, thiscall, sure, hook = replace)]
 pub fn screen_rect_draw(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture);
 
 /// Copies a rectangle of a surface into the canvas (this): x, y, surface, source x, y, width, height (ret 1Ch); the slot picture.
-#[game_function(0x0043_4f70, thiscall, guess)]
+#[game_function(0x0043_4f70, thiscall, guess, hook = replace)]
 pub fn blit_surface_rect(this: Surface, x: i32, y: i32, surface: Option<Surface>, source_x: i32, source_y: i32, width: i32, height: i32);
 
 /// Thiscall on the text canvas: a line from x0, y0 to x1, y1 in a colour (ret 14h); draw_main_menu draws the picture's 1-pixel black border with four of them every frame.
@@ -130,15 +130,15 @@ pub fn get_string(id: u32) -> GameStr;
 pub fn menu_text_width(this: MenuFont, text: GameStr) -> f64;
 
 /// Draws one character of a menu font (thiscall; x, y floats, character, scale, colour, flag; ret 18h): set_texture, then draw_sprite; the advance in ST0; hooked (text_edges.rs).
-#[game_function(0x0047_abe0, thiscall, sure)]
+#[game_function(0x0047_abe0, thiscall, sure, hook = replace)]
 pub fn draw_menu_char(this: MenuFont, x: f32, y: f32, character: u32, scale: f32, colour: u32, flag: u32) -> f64;
 
 /// A 3D font object's constructor (thiscall; name, 256, 256, size; ret 10h): a 0x1418-byte object, its two texture numbers at +0xc and +0x10 (loaded by name, not yet made); made in build_main_menu (3d_menu) and load_interface_sprites (3d_msg); hooked (text_edges.rs).
-#[game_function(0x0047_ad40, thiscall, guess)]
+#[game_function(0x0047_ad40, thiscall, guess, hook = replace)]
 pub fn menu_font_new(this: MenuFont, name: GameStr, width: u32, height: u32, size: i32) -> MenuFont;
 
 /// Draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending.
-#[game_function(0x0047_b160, thiscall, sure)]
+#[game_function(0x0047_b160, thiscall, sure, hook = replace)]
 pub fn draw_menu_text(this: MenuFont, x: f32, y: f32, text: GameStr, scale: f32, colour: u32, flag: u32);
 
 /// Draws a text in a font on the text canvas (text_canvas) at x, y in a colour (the screen's pixel format), with a shadow when asked (f_00435820 twice).

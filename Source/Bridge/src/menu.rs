@@ -132,7 +132,7 @@ pub fn release_menu_thumbnail();
 pub fn menu_add(this: Menu, item: MenuItem);
 
 /// Refreshes the load/save menu (this = menu): finds the newest save (item i = file i+1), selects it and scrolls to it; hooked (quick_save.rs) to run without our quick slot.
-#[game_function(0x0041_2f70, thiscall, sure)]
+#[game_function(0x0041_2f70, thiscall, sure, hook = replace)]
 pub fn menu_refresh(this: Menu);
 
 /// The main menu's "new game": plays introkon.asf, new_game_start, change_location to the start, then menu_to_game.
@@ -144,7 +144,7 @@ pub fn menu_new_game();
 pub fn capture_menu_thumbnail();
 
 /// Builds the menu screen's root menu (0x56e204) and its submenus (load 0x56e20c, save 0x56e208, options 0x56e210); items: text, callback or submenu.
-#[game_function(0x0041_34e0, cdecl, sure)]
+#[game_function(0x0041_34e0, cdecl, sure, hook = replace)]
 pub fn build_main_menu();
 
 /// Sets a menu item's text (a copy).
@@ -164,7 +164,7 @@ pub fn slot_draw_picture();
 pub fn save_slot_save();
 
 /// One tick of the menu screen (screen_update's case 3): the mouse and keys against the current menu's items.
-#[game_function(0x0041_5ad0, cdecl, sure)]
+#[game_function(0x0041_5ad0, cdecl, sure, hook = replace)]
 pub fn main_menu_update();
 
 /// Leaves the menu for the game: f_00415de0, then screen_request(1); the end of menu_new_game (used by --level, console.rs).
@@ -172,23 +172,23 @@ pub fn main_menu_update();
 pub fn menu_to_game();
 
 /// draw_main_menu's pass in the locked picture: each item's +0x20 (the load and save slots' picture and text).
-#[game_function(0x0041_6110, cdecl, guess)]
+#[game_function(0x0041_6110, cdecl, guess, hook = replace)]
 pub fn menu_draw_software();
 
 /// draw_main_menu's pass over the current menu (f_00413070): each item's +0xc, the text in the menu font at x 320.
-#[game_function(0x0041_6200, cdecl, guess)]
+#[game_function(0x0041_6200, cdecl, guess, hook = replace)]
 pub fn menu_draw_items();
 
 /// Draws the current menu's title in the menu font centred on x 320, then f_004130c0 (each item's +0x10 and +0x18).
-#[game_function(0x0041_6220, cdecl, guess)]
+#[game_function(0x0041_6220, cdecl, guess, hook = replace)]
 pub fn menu_draw_title();
 
 /// Moves a point (pointers to x, y) away from the mouse: by (point - mouse) * 0x56de4c / 256, clamped to 0x56e044; the menu's shadows.
-#[game_function(0x0041_6270, cdecl, sure)]
+#[game_function(0x0041_6270, cdecl, sure, hook = replace)]
 pub fn menu_shadow_offset(x: Var<i32>, y: Var<i32>);
 
 /// Draws the current menu's visible items' shadows (each item's +0x14, at y 0x56e05c in steps of 0x56e074).
-#[game_function(0x0041_62e0, cdecl, sure)]
+#[game_function(0x0041_62e0, cdecl, sure, hook = replace)]
 pub fn menu_draw_shadows();
 
 /// Draws a frame of the main menu: the lens flare (MenuFlare, white_circle, lens, lens2 .3df) and the panels.

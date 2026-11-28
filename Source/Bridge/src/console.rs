@@ -39,7 +39,7 @@ pub fn console_run_command();
 pub fn console_execute_line();
 
 /// From screen_update, only with the debug flag 0x54c466: key 0x0b (F11) or 0x60 (` ~) opens and closes the console (this + 0x76dc); while open, typed keys, Enter, Backspace, Tab (completion), page and history keys.
-#[game_function(0x0041_7d20, thiscall, sure)]
+#[game_function(0x0041_7d20, thiscall, sure, hook = replace)]
 pub fn console_keys_update(this: Console);
 
 /// The developer console's 20 text lines at x 0, y 16-336 (this + 0xa4), when this + 0x76dc is set (console_keys_update); drawn by draw_screen over every screen.

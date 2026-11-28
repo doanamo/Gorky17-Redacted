@@ -150,9 +150,11 @@ pub struct Program {
     pub resume: HashMap<u64, BTreeSet<u64>>,
     /// The C runtime's jump to a continuation (`jmp eax` in _JumpToContinuation).
     pub continuation_jumps: HashSet<u64>,
-    /// Functions that tell the runtime when they start (`rt_entered`), from the hooks file.
+    /// Functions that tell the runtime when they start (`rt_entered`): `hook = entry` in the
+    /// bridge's declarations.
     pub entry_hooks: HashSet<u64>,
-    /// Functions our code may do instead (`rt_replaced`), from the hooks file.
+    /// Functions our code may do instead (`rt_replaced`): `hook = replace` in the bridge's
+    /// declarations.
     pub replace_hooks: HashSet<u64>,
     /// Instructions whose immediate or displacement (the value) is a fixed screen width, edge or
     /// size: emitted as that value plus a multiple (times / divisor: 1 for a width, 2 for a
@@ -610,10 +612,10 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
         code.push_str("    f = c->flags; /* this function reads flags its caller set */\n");
     }
     if p.entry_hooks.contains(&f.entry) {
-        writeln!(code, "    rt_entered(c, 0x{:x}u); /* entry hook (hooks.txt) */", f.entry).unwrap();
+        writeln!(code, "    rt_entered(c, 0x{:x}u); /* entry hook (declared in the bridge) */", f.entry).unwrap();
     }
     if p.replace_hooks.contains(&f.entry) {
-        writeln!(code, "    if (rt_replaced(c, 0x{:x}u)) return; /* replacement hook (hooks.txt) */", f.entry).unwrap();
+        writeln!(code, "    if (rt_replaced(c, 0x{:x}u)) return; /* replacement hook (declared in the bridge) */", f.entry).unwrap();
     }
     if let Some(targets) = continuations {
         // Resume point (Design section 9): 0 when the function starts; after a catch in this

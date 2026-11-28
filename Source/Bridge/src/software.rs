@@ -22,7 +22,7 @@ pub fn set_software_depth_write();
 pub fn draw_triangle_spans();
 
 /// Patches the copy of span routine 0x43bd00 (lit, z test, stippled) with a triangle's frame, z buffer, texture, light table and size (a shift); hooked (span_patch.rs).
-#[game_function(0x0043_d880, cdecl, sure)]
+#[game_function(0x0043_d880, cdecl, sure, hook = replace)]
 pub fn patch_span_lit_ztest_stipple(copy: u32, frame: u32, z_buffer: u32, texture: u32, light_table: u32, size_shift: u32);
 
 /// Patches the copy of span routine 0x43be40 (lit, stippled, no z) with a triangle's frame, texture, light table and size: the same arguments as patch_span_lit_ztest_stipple, z_buffer unused.

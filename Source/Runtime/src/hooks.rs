@@ -1,5 +1,6 @@
-//! The hooks: which runtime code runs when a game function starts (Source/Native/hooks.txt
-//! lists the functions; the bridge checks at startup that every one has exactly one hook here).
+//! The hooks: which runtime code runs when a game function starts (the functions declared with
+//! `hook = replace` or `hook = entry` in the bridge; it checks at startup that every one has
+//! exactly one hook here).
 //!
 //! A typed hook gets the function's arguments and answers with a `Flow`: `RunOriginal` lets the
 //! game's code run, `Done(result)` returns from the game function. When several features want
@@ -14,7 +15,7 @@
 
 use crate::*;
 use bridge::{
-    Flow, Hook, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
+    Flow, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
     raw, renderer, shadows, software, sound, sprites, video, world,
 };
 
@@ -37,7 +38,7 @@ fn tooltip() {
 /// Puts every hook in place (once, at startup).
 pub fn install() {
     bridge::install(vec![
-        Hook::entry(program::win_main::FUNCTION, win_main_started),
+        program::win_main::entry(win_main_started),
         inventory::inventory_close::replace(inventory_close::close),
         chest::chest_take_items::replace(chest_take::take),
         battle::enemy_turn_mode_update::replace(|_mode| enemy_turn::update()),

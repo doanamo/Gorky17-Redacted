@@ -109,7 +109,7 @@ pub extern "C" fn rt_shadow_texels(dst: u32, src: u32, steps: u32) -> i32 {
 }
 
 /// (Direct3D path) makes the shadow texture (the argument's side; 0x100 from main_loop) and the N x N byte buffer its texels come from (N = 0x54bf0c, twice the side), and the 8 x 8 screen cells (shadow_cells_make).
-#[game_function(0x0040_cc30, cdecl, guess)]
+#[game_function(0x0040_cc30, cdecl, guess, hook = replace)]
 pub fn shadow_texture_create(side: u32) -> u32;
 
 /// The 64 shadow cells at 0x54b200 (0x34 bytes: used, ..., screen x0 y0 x1 y1 at +0x14, texture u0 v0 u1 v1): 80 x 60 pixels each, a 640 x 480 screen (widescreen spreads them).
@@ -117,7 +117,7 @@ pub fn shadow_texture_create(side: u32) -> u32;
 pub fn shadow_cells_make();
 
 /// (Direct3D path) locks the shadow texture, turns each used cell's 2 x 2 buffer blocks into texels (the copied routine at 0x53d100) and draws the used cells as textured squares.
-#[game_function(0x0040_d150, cdecl, guess)]
+#[game_function(0x0040_d150, cdecl, guess, hook = replace)]
 pub fn shadow_texture_upload();
 
 /// One shadow triangle, from the view's -1..1 scaled by N x 0.5, into the shadow buffer (f_0043e100; the Software Renderer: f_0043e6e0).
@@ -129,7 +129,7 @@ pub fn shadow_fill_triangle();
 pub fn shadow_frame_reset();
 
 /// Registers a shadow caster and projects its bounding box for the shadow buffer (thiscall on the shadow object: ground height, two mesh words, the box's min and max, the object, the model; ret 1Ch); hooked (shadow_penumbra.rs notes the caster's feet).
-#[game_function(0x0041_9970, thiscall, guess)]
+#[game_function(0x0041_9970, thiscall, guess, hook = replace)]
 pub fn shadow_project_caster(
     this: ShadowCasters,
     ground: f32,
@@ -142,7 +142,7 @@ pub fn shadow_project_caster(
 ) -> u32;
 
 /// (thiscall, ret 8) after an object's draw, every registered caster's triangles projected from the light onto the ground into the shadow buffer (f_00446890); view_setup_c first, f_00438d50(1.0) last.
-#[game_function(0x0041_a8c0, thiscall, guess)]
+#[game_function(0x0041_a8c0, thiscall, guess, hook = replace)]
 pub fn shadow_fill_casters(this: ShadowCasters, first: u32, second: u32);
 
 /// Fills a triangle into the N x N byte shadow buffer (0x54bf04, side 0x54bf0c).

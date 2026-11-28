@@ -101,7 +101,7 @@ pub const CAMERA_UNCLAMPED: Var<u8> = Var::at(0x0059_283d);
 pub fn zoom_step();
 
 /// Starts a zoom: target clamped to 1.0-2.0 (0x51dff0) and step per tick (0x592848); the scriptlet command ZOOM (percent 100-200) and debug keys call it.
-#[game_function(0x0042_0030, cdecl, sure)]
+#[game_function(0x0042_0030, cdecl, sure, hook = replace)]
 pub fn zoom_to(target: f32, step: f32);
 
 /// Sets the screen shake's counter 0x59286c (its one argument, in drawn frames); called by the scriptlet command EARTHQUAKE (run_scriptlet_command) and attack kind 27 (attack_effect_start, attack_sq_life).
@@ -117,11 +117,11 @@ pub fn camera_build_projection();
 pub fn camera_keys();
 
 /// Camera object 0x54c100: visible rectangle from the screen size and scale (+0x54, float), clamps the position (+0x58/+0x5c).
-#[game_function(0x0043_0070, thiscall, guess)]
+#[game_function(0x0043_0070, thiscall, guess, hook = replace)]
 pub fn camera_update_view(this: Camera, clamp: u32);
 
 /// Camera object 0x54c100 (this): sets its position (+0x58 x, +0x5c y, whole pixels) clamped to the map, then camera_build_projection.
-#[game_function(0x0043_0200, thiscall, sure)]
+#[game_function(0x0043_0200, thiscall, sure, hook = replace)]
 pub fn camera_move_to(this: Camera, x: i32, y: i32);
 
 /// Sets the camera's scale (the zoom) and calls camera_update_view, which clamps the position when `clamp` is not 0.
@@ -129,11 +129,11 @@ pub fn camera_move_to(this: Camera, x: i32, y: i32);
 pub fn camera_set_scale(this: Camera, scale: f32, clamp: u32);
 
 /// Eases the camera to a point (cdecl, 2 arguments), putting it at x 320 of the screen (the float the camera's follow code subtracts, and a centre of camera + 140h); hooked (widescreen.rs).
-#[game_function(0x0045_c160, cdecl, guess)]
+#[game_function(0x0045_c160, cdecl, guess, hook = replace)]
 pub fn camera_ease_to_point(first: u32, second: u32) -> u32;
 
 /// Eases the camera between two points (cdecl, 3 arguments, a character first; the others not studied), putting their middle at x 320 of the screen as camera_ease_to_point does; hooked (widescreen.rs).
-#[game_function(0x0045_c270, cdecl, guess)]
+#[game_function(0x0045_c270, cdecl, guess, hook = replace)]
 pub fn camera_ease_between(character: u32, second: u32, third: u32) -> u32;
 
 /// Moves the camera 25 pixels when the mouse (0x5358b4/b8) is within 15-20 pixels of a screen edge; the right edge is a fixed x > 620 (widescreen: fires in the middle of a wide frame), the smooth one uses 0x51cbc0.
@@ -145,7 +145,7 @@ pub fn edge_scroll_jump();
 pub fn edge_scroll_smooth();
 
 /// Constructor of a camera glide (this, x, y: a map point): goal x - 320 (as -140h), y - 240, done at once if near; widescreen.rs moves x by half the extra width.
-#[game_function(0x004c_8f40, thiscall, guess)]
+#[game_function(0x004c_8f40, thiscall, guess, hook = replace)]
 pub fn camera_glide_init(this: CameraGlide, x: i32, y: i32) -> u32;
 
 /// Allocates a camera glide (0x2e8 bytes) and constructs it (camera_glide_init) for a map point (x, y).

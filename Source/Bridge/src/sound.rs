@@ -27,7 +27,7 @@ pub fn music_player_set_voice_volume();
 pub fn music_player_set_music_volume();
 
 /// Loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem).
-#[game_function(0x0040_eed0, thiscall, sure)]
+#[game_function(0x0040_eed0, thiscall, sure, hook = replace)]
 pub fn load_music(this: MusicPlayer, slot: u32, name: Option<GameStr>, once: u32);
 
 /// The music player object (load_music's `this`).
@@ -74,7 +74,7 @@ pub fn positional_sound_update();
 pub fn sound_slot_play(name: GameStr, place: Var<f32>, volume: f32) -> i32;
 
 /// A positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0); full volume within 320 px, no pan within 320 px across.
-#[game_function(0x0043_2a70, cdecl, sure)]
+#[game_function(0x0043_2a70, cdecl, sure, hook = replace)]
 pub fn sound_place_volume_pan(place: Point, volume: Var<f32>, pan: Var<f32>);
 
 /// The sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem).

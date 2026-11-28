@@ -15,9 +15,9 @@ pub struct DialogueMode {
 pub fn dialogue_load();
 
 /// The dialogue mode's draw (vtable 0x508df8): the battle panel, then the box, the speaker's portrait, name and wrapped lines (395 wide) from x, y at +0x2b0, +0x2b4.
-#[game_function(0x0045_9b40, thiscall, guess)]
+#[game_function(0x0045_9b40, thiscall, guess, hook = replace)]
 pub fn dialogue_draw(this: DialogueMode);
 
 /// The dialogue mode's second draw (vtable 0x508df8, slot 4): the box's rectangle (f_0040c7d0) at x, y (+0x2b0, +0x2b4), the box's width (0x64f264) and colour.
-#[game_function(0x0045_9e60, thiscall, guess)]
+#[game_function(0x0045_9e60, thiscall, guess, hook = replace)]
 pub fn dialogue_box_draw(this: DialogueMode);

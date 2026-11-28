@@ -1,4 +1,4 @@
-//! Game functions: calling them, and hooking them (Source/Native/hooks.txt).
+//! Game functions: calling them, and hooking them (declared with `hook = replace|entry`).
 //!
 //! A hook is a Rust function the recompiled C calls when a game function starts. `replace` hooks
 //! return a `Flow`: `RunOriginal` lets the game's own code run, `Done(result)` returns from the
@@ -150,7 +150,7 @@ pub(crate) fn call_float_original(function: Function, convention: Convention, ar
     machine::pop_st0()
 }
 
-/// A hook, made by a function's `replace` (or `raw::replace`) or by `Hook::entry`, and put in
+/// A hook, made by a function's `replace` or `entry` (or `raw::replace`), and put in
 /// place with `install`.
 pub struct Hook {
     function: Function,
@@ -165,9 +165,9 @@ enum Kind {
 }
 
 impl Hook {
-    /// A hook told when `function` starts (an `entry` line in hooks.txt). The bridge logs the
-    /// start; `handler` runs after.
-    pub fn entry(function: Function, handler: fn()) -> Hook {
+    /// A hook told when `function` starts (a declaration's `hook = entry`, whose `entry` makes
+    /// it). The bridge logs the start; `handler` runs after.
+    pub(crate) fn entry(function: Function, handler: fn()) -> Hook {
         Hook { function, kind: Kind::Entry(handler) }
     }
 
@@ -237,34 +237,30 @@ impl Hook {
 /// The hooks in place, sorted by address.
 static HOOKS: OnceLock<Vec<Hook>> = OnceLock::new();
 
-/// One function line of hooks.txt: address, kind, the name logged.
+/// One hooked function, as declared (`hook = replace` or `hook = entry`): address, kind, name.
 struct Line {
     address: u32,
     replace: bool,
     name: &'static str,
 }
 
+/// The hooked functions, from the declarations (build.rs, declared_hooks.rs: the same list the
+/// recompiler built the calls from).
 fn hook_lines() -> Vec<Line> {
-    include_str!("../../Native/hooks.txt")
+    include_str!(concat!(env!("OUT_DIR"), "/hooks.txt"))
         .lines()
-        .map(|l| l.split('#').next().unwrap_or("").trim())
-        .filter(|l| !l.is_empty())
         .filter_map(|l| {
             let mut parts = l.split_whitespace();
             let address = u32::from_str_radix(parts.next()?.trim_start_matches("0x"), 16).ok()?;
-            let kind = parts.next()?;
-            let name = parts.next().unwrap_or("?");
-            match kind {
-                "entry" | "replace" => Some(Line { address, replace: kind == "replace", name }),
-                _ => None, // width patches: instructions, not functions
-            }
+            let replace = parts.next()? == "replace";
+            Some(Line { address, replace, name: parts.next()? })
         })
         .collect()
 }
 
-/// Puts the hooks in place, once at startup. Stops the program when they don't match
-/// Source/Native/hooks.txt (what the recompiler built the calls for): each function line there
-/// needs exactly one hook of its kind, and each hook a line.
+/// Puts the hooks in place, once at startup. Stops the program when they don't match the
+/// declared hooks (what the recompiler built the calls for): each needs exactly one hook of its
+/// kind, and each hook a declaration.
 pub fn install(mut hooks: Vec<Hook>) {
     let lines = hook_lines();
     hooks.sort_by_key(|h| h.function.address);
@@ -277,14 +273,14 @@ pub fn install(mut hooks: Vec<Hook>) {
     for hook in &hooks {
         let replace = matches!(hook.kind, Kind::Replace(_));
         match lines.iter().find(|l| l.address == hook.function.address) {
-            None => problems.push(format!("{} has a hook but no line in hooks.txt", hook.function)),
+            None => problems.push(format!("{} has a hook but is not declared with `hook = ...`", hook.function)),
             Some(l) if l.replace != replace => problems.push(format!("{} is hooked as the wrong kind", hook.function)),
             Some(_) => {}
         }
     }
     for line in &lines {
         if !hooks.iter().any(|h| h.function.address == line.address) {
-            problems.push(format!("hooks.txt's {} ({:#010x}) has no hook", line.name, line.address));
+            problems.push(format!("{} ({:#010x}) is declared hooked but has no hook", line.name, line.address));
         }
     }
     if !problems.is_empty() {
@@ -299,7 +295,7 @@ pub fn install(mut hooks: Vec<Hook>) {
     }
 }
 
-/// Puts hooks in place without the hooks.txt check (the bridge's tests).
+/// Puts hooks in place without the declarations check (the bridge's tests).
 #[cfg(test)]
 pub(crate) fn install_unchecked(mut hooks: Vec<Hook>) {
     hooks.sort_by_key(|h| h.function.address);
@@ -311,7 +307,7 @@ fn find(function: u32) -> Option<&'static Hook> {
     hooks.binary_search_by_key(&function, |h| h.function.address).ok().map(|i| &hooks[i])
 }
 
-/// A function in Source/Native/hooks.txt (`entry`) has started.
+/// A function declared with `hook = entry` has started.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_entered(c: *mut Cpu, function: u32) {
     machine::enter(c);
@@ -322,8 +318,8 @@ pub extern "C-unwind" fn rt_entered(c: *mut Cpu, function: u32) {
     }
 }
 
-/// A function in Source/Native/hooks.txt (`replace`) has been called: 1 if our code did its
-/// work instead, 0 to run the original.
+/// A function declared with `hook = replace` has been called: 1 if our code did its work
+/// instead, 0 to run the original.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
     machine::enter(c);

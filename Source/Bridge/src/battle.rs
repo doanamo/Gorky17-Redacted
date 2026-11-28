@@ -90,7 +90,7 @@ pub fn unit_action_start();
 pub fn unit_action_done();
 
 /// Out of battle, the mode giving an item (the panel's give button, then an item from the list; tooltip 0x1f7/0x20a; this+0x68 the item): a left click on another hero gives it (or opens the count dialog when the hero has more of it), right click cancels; hooked (aim.rs).
-#[game_function(0x0045_0770, thiscall, sure)]
+#[game_function(0x0045_0770, thiscall, sure, hook = replace)]
 pub fn give_item_mode_update(mode: BattleMode) -> u32;
 
 /// Leaves the give mode: back to the previous mode.
@@ -102,7 +102,7 @@ pub fn give_item_mode_cancel(mode: BattleMode);
 pub fn use_item_mode_enter();
 
 /// Out of battle, the mode using an item (picked in the item list or the hand; tooltip 0x12 healing or 0x4, 0x20b; this+0x68 the item, +0x6c the previous mode): a left click on a hero calls use_healing_item, then the mode ends; hooked (aim.rs, item_reuse.rs: the next item of the kind stays picked).
-#[game_function(0x0045_0af0, thiscall, sure)]
+#[game_function(0x0045_0af0, thiscall, sure, hook = replace)]
 pub fn use_item_mode_update(mode: BattleMode) -> u32;
 
 /// Fastcall on the use mode: the previous mode (+0x6c) becomes current again.
@@ -118,19 +118,19 @@ pub fn battle_mode_update();
 pub fn ground_point_act();
 
 /// Starts the battle summary (mode 0x650460, vtable 0x508c40): box at x 10 (a width patch: centred), y 50, the heroes' rows, the scroll bar, the Close rectangle 0x524788 moved once; hooked (widescreen.rs).
-#[game_function(0x0045_1d70, thiscall, sure)]
+#[game_function(0x0045_1d70, thiscall, sure, hook = replace)]
 pub fn battle_summary_start(this: BattleSummary);
 
 /// The battle summary's per-frame update (its rows, scroll bar, the Close button at 0x524788); hooked: the box, scroll bar and button re-placed when the frame's width changes (widescreen.rs).
-#[game_function(0x0045_1f60, thiscall, sure)]
+#[game_function(0x0045_1f60, thiscall, sure, hook = replace)]
 pub fn battle_summary_update(this: BattleSummary) -> u32;
 
 /// Draws the battle summary from its x, y (+0x260, +0x264): frame, each hero's row (portrait, name, results), Close; hooked as the update.
-#[game_function(0x0045_2120, thiscall, sure)]
+#[game_function(0x0045_2120, thiscall, sure, hook = replace)]
 pub fn battle_summary_draw(this: BattleSummary);
 
 /// The attack aiming mode's per-frame update: right click cancels, left click attacks the tile under the mouse; hooked (aim.rs) so a click on the battle panel cancels.
-#[game_function(0x0045_2520, thiscall, sure)]
+#[game_function(0x0045_2520, thiscall, sure, hook = replace)]
 pub fn aim_mode_update(mode: BattleMode) -> u32;
 
 /// Draws the aiming mode's panel and the crosshair at the mouse (frame 6 + hit chance / 10).
@@ -142,7 +142,7 @@ pub fn aim_mode_draw();
 pub fn aim_mode_cancel(mode: BattleMode);
 
 /// Per-frame update of a ground-click mode (cursor frame 5, tooltip 0x1fa): right click cancels; hooked (aim.rs).
-#[game_function(0x0045_2ac0, thiscall, guess)]
+#[game_function(0x0045_2ac0, thiscall, guess, hook = replace)]
 pub fn target_ground_mode_update(mode: BattleMode) -> u32;
 
 /// Leaves the ground-click mode: back to the previous mode.
@@ -150,7 +150,7 @@ pub fn target_ground_mode_update(mode: BattleMode) -> u32;
 pub fn target_ground_mode_cancel(mode: BattleMode);
 
 /// Per-frame update of the mode entered by clicking the active hero: a click on a tile next to it acts; calls the panel but does not stop for it; hooked (aim.rs).
-#[game_function(0x0045_2ec0, thiscall, guess)]
+#[game_function(0x0045_2ec0, thiscall, guess, hook = replace)]
 pub fn step_mode_update(mode: BattleMode) -> u32;
 
 /// Draws one pulsing arrow (a quad) on the field next to the hero being turned (side 0-3), sized by sin of FACING_ARROW_PHASE.
@@ -158,7 +158,7 @@ pub fn step_mode_update(mode: BattleMode) -> u32;
 pub fn facing_arrow_draw();
 
 /// Draws facingArrow.3df on the free fields around the hero being turned (its field, from the active hero's +0x24600 and +0x24604); adds FACING_ARROW_STEP to FACING_ARROW_PHASE per call (facing_arrows.rs).
-#[game_function(0x0045_3380, cdecl, sure)]
+#[game_function(0x0045_3380, cdecl, sure, hook = replace)]
 pub fn facing_arrows_draw(field_x: i32, field_y: i32);
 
 /// The facing arrows' pulse, in radians: their size swings with its sine.
@@ -171,7 +171,7 @@ pub const FACING_ARROW_STEP: Var<f32> = Var::at(0x0052_47a0);
 pub fn step_mode_cancel(mode: BattleMode);
 
 /// give_item_mode_update in a battle (this+0x6c the item, +0x68 the previous mode), with a distance check; hooked (aim.rs).
-#[game_function(0x0045_36e0, thiscall, sure)]
+#[game_function(0x0045_36e0, thiscall, sure, hook = replace)]
 pub fn battle_give_item_mode_update(mode: BattleMode) -> u32;
 
 /// Leaves the battle give mode: back to the previous mode.
@@ -179,7 +179,7 @@ pub fn battle_give_item_mode_update(mode: BattleMode) -> u32;
 pub fn battle_give_item_mode_cancel(mode: BattleMode);
 
 /// use_item_mode_update in a battle (this+0x6c the item, +0x68 the previous mode): battle_use_healing_item, the hero's action for the turn; hooked (aim.rs).
-#[game_function(0x0045_3ce0, thiscall, sure)]
+#[game_function(0x0045_3ce0, thiscall, sure, hook = replace)]
 pub fn battle_use_item_mode_update(mode: BattleMode) -> u32;
 
 /// Leaves the battle use mode: back to the previous mode.
@@ -187,7 +187,7 @@ pub fn battle_use_item_mode_update(mode: BattleMode) -> u32;
 pub fn battle_use_item_mode_cancel(mode: BattleMode);
 
 /// Makes the game over screen (object 0x64fdc0, vtable 0x508d10) the current mode, 90 ticks to wait, and allocates its picture buffer (0x96064 bytes, 640 x 480); also the debug key 0x67; hooked (widescreen.rs: a buffer for the widest frame).
-#[game_function(0x0045_4350, thiscall, sure)]
+#[game_function(0x0045_4350, thiscall, sure, hook = replace)]
 pub fn game_over_start(this: BattleMode);
 
 /// The game over mode.
@@ -259,7 +259,7 @@ pub fn victory_end();
 pub fn enemy_turn_text();
 
 /// The enemy turn mode's per-tick update (vtable 0x508d40): f_00454df0, then enemy_turn_update; hooked (enemy_turn.rs: shorter pauses).
-#[game_function(0x0045_4c80, thiscall, sure)]
+#[game_function(0x0045_4c80, thiscall, sure, hook = replace)]
 pub fn enemy_turn_mode_update(mode: BattleMode) -> u32;
 
 /// Makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action.
@@ -295,7 +295,7 @@ pub fn enter_battle_use_item_mode(item: Item);
 pub fn enter_aim_mode(item: Item);
 
 /// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle (character_screen_rect); called by mode draws; hooked (selection_brackets.rs).
-#[game_function(0x0045_b920, cdecl, sure)]
+#[game_function(0x0045_b920, cdecl, sure, hook = replace)]
 pub fn selection_brackets_draw();
 
 /// Thiscall on the battle grid, (user x, y, target x, y, item): as use_healing_item when the target is near enough, then the user's action is spent; 1 when in reach.
@@ -303,7 +303,7 @@ pub fn selection_brackets_draw();
 pub fn battle_use_healing_item();
 
 /// Battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first).
-#[game_function(0x0049_7b90, cdecl, guess)]
+#[game_function(0x0049_7b90, cdecl, guess, hook = replace)]
 pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> u32;
 
 /// (opening) starts the enemies' turn: the EnemyStartTurn script, the turn's flags, the start countdown 0x6c4ea0 (80 ticks; 0 when opening is set: the battle's first turn, the enemies appearing).
@@ -323,11 +323,11 @@ pub fn enemy_turn_update();
 pub fn enemy_plan();
 
 /// The hero whose portrait on the battle panel is under the mouse (0 if none or the panel is hidden).
-#[game_function(0x004b_1a20, cdecl, sure)]
+#[game_function(0x004b_1a20, cdecl, sure, hook = replace)]
 pub fn panel_portrait_at_mouse() -> Option<Hero>;
 
 /// The battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel.
-#[game_function(0x004b_2440, cdecl, sure)]
+#[game_function(0x004b_2440, cdecl, sure, hook = replace)]
 pub fn battle_panel_update() -> bool;
 
 /// Constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init).
@@ -343,5 +343,5 @@ pub fn message_init();
 pub fn message_update();
 
 /// Draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set (pinned: only the turn texts), faded by its state; hooked: pinned ones centred in the frame's width every frame (widescreen.rs).
-#[game_function(0x004c_8d50, thiscall, sure)]
+#[game_function(0x004c_8d50, thiscall, sure, hook = replace)]
 pub fn message_draw(this: ScreenMessage);

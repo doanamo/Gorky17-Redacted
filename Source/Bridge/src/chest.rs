@@ -35,5 +35,5 @@ pub struct ChestRow {
 }
 
 /// The chest window's Take All / Take Selected (script "invgive", "takeitems1"): for each picked item, an ammo stack (kind 10) is added to the active hero's own stack of that item id (find_owner_item_stack) and the chest's item is then always flagged deleted, so the count is lost if the hero has no such stack; any other item gets SetOwner (set_item_owner).
-#[game_function(0x0045_70c0, fastcall, sure)]
+#[game_function(0x0045_70c0, fastcall, sure, hook = replace)]
 pub fn chest_take_items(window: ChestWindow) -> u32;

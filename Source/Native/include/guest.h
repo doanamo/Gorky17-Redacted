@@ -102,10 +102,10 @@ void dispatch(Cpu *c, uint32_t addr);
  * their placeholder addresses), or a fatal error for an unknown address. */
 void rt_dispatch_external(Cpu *c, uint32_t addr);
 
-/* Runtime: a function listed in Source/Native/hooks.txt as `entry` has started (e.g. WinMain). */
+/* Runtime: a function declared with `hook = entry` in the bridge has started (e.g. WinMain). */
 void rt_entered(Cpu *c, uint32_t function);
 
-/* Runtime: a function listed in Source/Native/hooks.txt as `replace` has been called. Returns 1
+/* Runtime: a function declared with `hook = replace` in the bridge has been called. Returns 1
  * if our code did its work instead (and returned as it would: return address and arguments
  * popped), 0 to run the original. */
 int rt_replaced(Cpu *c, uint32_t function);

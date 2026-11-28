@@ -45,7 +45,7 @@ pub const RIGHT_BUTTON: u32 = 2;
 pub fn input_message_handler();
 
 /// True if the key with this game key number (by scan code, init_key_names: 0x0e Escape, 0x20 Space) was pressed this tick (bitmap 0x535724, cleared by game_tick).
-#[game_function(0x0040_4250, cdecl, sure)]
+#[game_function(0x0040_4250, cdecl, sure, hook = replace)]
 pub fn key_pressed(key: u32) -> u32;
 
 /// True if one of the mask's mouse buttons (1 left, 2 right; 0 any) was pressed since the last frame (MOUSE_PRESSED).

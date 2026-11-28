@@ -16,7 +16,7 @@ pub const TICK_FRACTION: Var<f32> = Var::at(0x0053_5958);
 pub const GAME_RUNNING: Var<u32> = Var::at(0x0059_2840);
 
 /// WinMain: builds the device list, shows the driver dialog, runs the game.
-#[game_function(0x0040_12a0, untyped, sure)]
+#[game_function(0x0040_12a0, untyped, sure, hook = entry)]
 pub fn win_main();
 
 /// Handles the window messages waiting (called by game_tick, also while paused).
@@ -48,7 +48,7 @@ pub fn read_tick_rate();
 pub fn main_loop();
 
 /// Draws the current screen (0x53d0c8: 3 = the main menu), saves a screenshot if asked (scr%05d.bmp), shows the frame.
-#[game_function(0x0040_5e10, cdecl, sure)]
+#[game_function(0x0040_5e10, cdecl, sure, hook = replace)]
 pub fn draw_screen();
 
 /// One tick of the current screen (0x53d0c8: 1 location, 2 inventory, 3 main menu, 5, 6); debug keys 8/7 set the tick rate to 0/30.

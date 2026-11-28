@@ -3,7 +3,8 @@
 //! (calls, hooks, field accessors). Only the bridge uses them; the game program never contains
 //! this crate.
 //!
-//! **`#[game_function(ADDRESS, CONVENTION, sure|guess)]`** on a function without a body:
+//! **`#[game_function(ADDRESS, CONVENTION, sure|guess[, hook = replace|entry])]`** on a function
+//! without a body:
 //! ```ignore
 //! /// The battle panel's update: hover, buttons, hero portraits; true when the mouse is over it.
 //! #[game_function(0x004b_2440, cdecl, sure)]
@@ -18,10 +19,16 @@
 //! `guess`: a good guess from its calls, strings or callers. The analysis scripts read these
 //! declarations too (Tools/Analysis/Scripts/FunctionNames.py), so each keeps this shape: `///`
 //! lines (the first says in one line what the function does), the attribute on one line, then
-//! the `pub fn` line. A typed declaration makes:
+//! the `pub fn` line. `hook = replace` or `hook = entry` marks a hooked function: the recompiler
+//! writes the call to our code at its start (Source/Bridge/declared_hooks.rs reads these
+//! declarations for it and for the bridge's startup check, which wants exactly one hook in
+//! hooks.rs for each). A typed declaration makes:
 //! - `name(args) -> result`: calls the function;
-//! - `name::original(args)`: calls it without its replace hook (from inside that hook);
-//! - `name::replace(|args| -> Flow<result>)`: a replace hook, for `install`.
+//! - with `hook = replace`, `name::original(args)`: calls it without its replace hook (from
+//!   inside that hook), and `name::replace(|args| -> Flow<result>)`: the hook, for `install`.
+//!
+//! Any declaration with `hook = entry` makes `name::entry(handler)`: the hook told when the
+//! function starts.
 //!
 //! A float result is declared `f64`: it comes in st0, as the emulator holds it (a double).
 //! - `name::FUNCTION`: the `Function` (its name, and the address for `raw` hooks).
@@ -86,11 +93,19 @@ fn expand(f: impl FnOnce() -> syn::Result<Tokens>) -> TokenStream {
     f().unwrap_or_else(Error::into_compile_error).into()
 }
 
-/// `ADDRESS, CONVENTION, sure|guess`.
+/// A declaration's `hook = replace` or `hook = entry`.
+#[derive(Clone, Copy, PartialEq)]
+enum HookKind {
+    Replace,
+    Entry,
+}
+
+/// `ADDRESS, CONVENTION, sure|guess` and optionally `, hook = replace|entry`.
 struct FunctionArgs {
     address: LitInt,
     convention: Ident,
     sure: bool,
+    hook: Option<HookKind>,
 }
 
 impl Parse for FunctionArgs {
@@ -109,7 +124,21 @@ impl Parse for FunctionArgs {
             "guess" => false,
             _ => return Err(Error::new(certainty.span(), "expected sure or guess")),
         };
-        Ok(FunctionArgs { address, convention, sure })
+        let mut hook = None;
+        if input.parse::<Option<Token![,]>>()?.is_some() {
+            let key: Ident = input.parse()?;
+            if key != "hook" {
+                return Err(Error::new(key.span(), "expected `hook = replace` or `hook = entry`"));
+            }
+            input.parse::<Token![=]>()?;
+            let kind: Ident = input.parse()?;
+            hook = Some(match kind.to_string().as_str() {
+                "replace" => HookKind::Replace,
+                "entry" => HookKind::Entry,
+                _ => return Err(Error::new(kind.span(), "expected replace or entry")),
+            });
+        }
+        Ok(FunctionArgs { address, convention, sure, hook })
     }
 }
 
@@ -154,14 +183,23 @@ fn parameters<'a>(inputs: impl Iterator<Item = &'a FnArg>) -> syn::Result<(Vec<I
 }
 
 fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
-    let FunctionArgs { address, convention, sure } = syn::parse2(args)?;
+    let FunctionArgs { address, convention, sure, hook } = syn::parse2(args)?;
     let function: ForeignItemFn = syn::parse2(item)?;
     let docs = docs(&function.attrs);
     let vis = &function.vis;
     let name = &function.sig.ident;
     let name_text = name.to_string();
+    let entry = (hook == Some(HookKind::Entry)).then(|| {
+        quote! {
+            /// The entry hook on this function (told when it starts), for `install`.
+            pub fn entry(handler: fn()) -> crate::Hook {
+                crate::Hook::entry(FUNCTION, handler)
+            }
+        }
+    });
     let descriptor = quote! {
         pub const FUNCTION: crate::Function = crate::Function::new(#address, #name_text, #sure);
+        #entry
     };
     if convention == "untyped" {
         if !function.sig.inputs.is_empty() || !matches!(function.sig.output, ReturnType::Default) {
@@ -206,14 +244,23 @@ fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             quote! { crate::Register::from_reg(crate::function::call_original(FUNCTION, #convention, args), crate::value::TOKEN) },
         )
     };
-    let replace = quote! {
-        /// A replace hook on this function, for `install`.
-        pub fn replace(handler: impl Fn(#(#types),*) -> crate::Flow<#result> + Send + Sync + 'static) -> crate::Hook {
-            crate::Hook::typed(FUNCTION, #convention, #count, move |_values: &[u32]| {
-                handler(#(<#types as crate::Register>::from_reg(_values[#index], crate::value::TOKEN)),*)
-            })
+    // `original` and `replace` only on a replace-hooked function: the others have no hook to
+    // skip or to make.
+    let replace = (hook == Some(HookKind::Replace)).then(|| {
+        quote! {
+            /// Calls the game's own code, skipping the replace hook (for use inside that hook).
+            pub fn original(#(#names: #types),*) -> #result {
+                let args: &[u32] = &[#(crate::Register::to_reg(#names, crate::value::TOKEN)),*];
+                #call_original
+            }
+            /// A replace hook on this function, for `install`.
+            pub fn replace(handler: impl Fn(#(#types),*) -> crate::Flow<#result> + Send + Sync + 'static) -> crate::Hook {
+                crate::Hook::typed(FUNCTION, #convention, #count, move |_values: &[u32]| {
+                    handler(#(<#types as crate::Register>::from_reg(_values[#index], crate::value::TOKEN)),*)
+                })
+            }
         }
-    };
+    });
     Ok(quote! {
         #(#docs)*
         #vis fn #name(#(#names: #types),*) -> #result {
@@ -225,11 +272,6 @@ fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             #[allow(unused_imports)] // the argument types are named in the parent module
             use super::*;
             #descriptor
-            /// Calls the game's own code, skipping the replace hook (for use inside that hook).
-            pub fn original(#(#names: #types),*) -> #result {
-                let args: &[u32] = &[#(crate::Register::to_reg(#names, crate::value::TOKEN)),*];
-                #call_original
-            }
             #replace
         }
     })

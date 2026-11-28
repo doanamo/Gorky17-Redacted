@@ -37,5 +37,4 @@ fn main() {
     // called through the Objective-C runtime, so no binding crate.
     println!("cargo:rustc-link-lib=framework=MetalFX");
     println!("cargo:rerun-if-env-changed=GORKY_OBJECTS");
-    println!("cargo:rerun-if-changed=../Native/hooks.txt");
 }

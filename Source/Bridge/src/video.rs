@@ -16,7 +16,7 @@ pub fn play_video();
 pub fn play_avi_file();
 
 /// Picks a video (.avi -> .asf), stops Miles around it, calls play_video.
-#[game_function(0x0045_d620, cdecl, sure)]
+#[game_function(0x0045_d620, cdecl, sure, hook = replace)]
 pub fn play_video_file(name: Option<GameStr>, second: u32, third: u32, fourth: u32) -> u32;
 
 /// Where play_video returns to after its three key_pressed calls (keys 0x0e, 0x20, 0x80).

@@ -37,7 +37,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Tools/Recompiler/` | The recompiler (Rust), `Design.md`, `TestRecompiler.sh` | Yes |
 | `Tools/Bindings/` | Generates the committed `Source/Runtime/src/*_bindings.rs` (bindgen) | Yes |
 | `Tools/LinkWorktree.sh` | Prepares a git worktree to build and run the game (what it links and clones: its header) | Yes |
-| `Source/Native/` | Hand-written C: `include/guest.h`, exceptions, copied and generated code, memory guard, `hooks.txt`; tests in `tests/` | Yes |
+| `Source/Native/` | Hand-written C: `include/guest.h`, exceptions, copied and generated code, memory guard, `hooks.txt` (width patches); tests in `tests/` | Yes |
 | `Source/Bridge/` | The bridge (Rust): the guest CPU and memory, and the game's functions, globals and objects as named, typed items (`src/lib.rs`; the game's function names live here); `macros/`: its declaration attributes (syn, quote) | Yes |
 | `Source/Runtime/` | The Rust runtime (builds `gorky17`; every switch in `src/main.rs`, every hook in `src/hooks.rs`) | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
@@ -112,7 +112,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - Layers: Native (C) ↔ Bridge ↔ Runtime. Only the bridge touches the guest CPU, the stack, calling conventions and raw guest memory; the runtime uses its named items, so it reads like the game's own code. Feature code is safe Rust; `unsafe` stays in the bridge and in the platform modules (Metal, FFmpeg, audio).
 - The runtime names no game address (game code, the C runtime, unknown code, globals) and no struct offset: each gets a declaration in the bridge, with a doc comment, even when only guessed. Pointers are fine, as the bridge's typed handles. `CheckBoundary.sh` enforces it for ported modules; the rest still use `bridge::raw`, to be ported (`TODO.md`, Bridge).
 - Code the game copies (20 routines) or generates at run time (pixel converters) runs as hand-written C that reads the patched values.
-- No re-implementation: the game stays recompiled C, and changes come by progressive hooking. `Source/Native/hooks.txt` has the kinds `entry` and `replace` and `width` patches; each hooked function has exactly one hook in `Source/Runtime/src/hooks.rs` (the bridge checks it at startup).
+- No re-implementation: the game stays recompiled C, and changes come by progressive hooking. A hooked function is declared with `hook = entry` or `hook = replace` in its bridge declaration (the recompiler writes the call from that), and has exactly one hook in `Source/Runtime/src/hooks.rs` (the bridge checks it at startup); `Source/Native/hooks.txt` has the `width` patches.
 - The recompiler is touched only when the game shows a mistake. No Unicorn; Rosetta stays removed.
 - Builds are incremental, by contents: an object is recompiled only when its key (MD5 of compiler options, headers and C file) changes, and links rerun only when their inputs changed.
 
