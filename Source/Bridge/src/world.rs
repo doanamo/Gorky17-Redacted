@@ -15,9 +15,14 @@ pub struct WorldObject {
     /// Its number (kind and instance; heroes and items have their own meaning for it).
     #[at(0x58)]
     id: u32,
-    /// Not 0 while the location draws the object.
+    /// 1 while the object is in play (the location draws it), 0 while not: the script commands
+    /// EnableObject and DisableObject set it (a character the party has not met yet is disabled).
     #[at(0x5c)]
-    drawn: u32,
+    enabled: u32,
+    /// Non-zero once it is marked deleted (the scriptlet command DELETEOBJECT, a used-up item);
+    /// the location's tick then removes it (`world_object_remove`).
+    #[at(0x60)]
+    deleted: u32,
     /// The next object in `OBJECTS`.
     #[at(0x2c0)]
     next: Option<WorldObject>,

@@ -105,7 +105,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
             let mut written = written.borrow_mut();
             written.clear();
             for here in objects(10_000) {
-                if here.drawn().get() == 0 {
+                if here.enabled().get() == 0 {
                     continue;
                 }
                 let Some(at) = here.as_character().and_then(|c| c.placement()) else {

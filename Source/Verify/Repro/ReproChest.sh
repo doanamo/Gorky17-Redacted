@@ -1,18 +1,30 @@
 #!/bin/bash
-# Repro for chest_take.rs (ammo taken from a chest vanishing). Loads quick save slot 31 from
-# Saves/SaveGame (copied; the original is never touched), walks Cole to the "Box", opens it and
-# presses Take All (DartsChest.txt), once with the fix and once with --original-chests. The fix
-# gives the 5 darts the hero has no stack for to the hero ("gorky17: chest: ..." in the log); the
-# original loses them. Background, deterministic; logs in Build/Repro/Chest-fixed.txt and
-# Build/Repro/Chest-original.txt (copies of ReproSave.sh's Save-31-software.txt).
+# Repro for chest_take.rs (ammo taken from a chest vanishing when the hero has no stack of it).
+# Starts in 01_port_store (--level: a new game, Sullivan alone), deletes Sullivan's rifle and Uzi
+# ammo stacks (--repair-items `delete`, as a stack lost to a bug), then opens the store's chest
+# and takes all (StoreChest.txt): four rifle ammo items of 6 and one Uzi ammo of 6. Once with the
+# fix and once with --original-chests; the items are listed before (2900) and after (3250). The
+# fix gives Sullivan a rifle stack of 24 and an Uzi stack of 6 ("gorky17: chest: 2 ammo item(s)
+# ..."); the original loses them. Background, deterministic; logs in Build/Repro/Chest-fixed.txt
+# and Build/Repro/Chest-original.txt.
 # Usage: Source/Verify/Repro/ReproChest.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-[ -f Saves/SaveGame/31.sav ] || { echo "ReproChest: needs the quick save in Saves/SaveGame (slot 31)" >&2; exit 1; }
+mkdir -p Build/Repro/ChestSaves/SaveGame
 for mode in fixed original; do
-    opt=""; [ $mode = original ] && opt="--original-chests"
-    SAVE_INPUT=Source/Verify/Inputs/DartsChest.txt SAVE_EVERY=500 Source/Verify/Repro/ReproSave.sh 31 1200 --software $opt > /dev/null
-    cp Build/Repro/Save-31-software.txt "Build/Repro/Chest-$mode.txt"
-    printf '%-9s chest lines: %s, fatal: %s\n' "$mode" "$(grep -c 'gorky17: chest:' "Build/Repro/Chest-$mode.txt")" "$(grep -c 'fatal' "Build/Repro/Chest-$mode.txt")"
+    opt=(); [ $mode = original ] && opt=(--original-chests)
+    log="Build/Repro/Chest-$mode.txt"
+    set +e
+    Build/gorky17 --background --software --deterministic --skip-intro-videos --saves Build/Repro/ChestSaves \
+        --level 01_port_store --input Source/Verify/Inputs/StoreChest.txt --quit-after-frames 3300 \
+        --repair-items "1900;delete su_am_rifle;delete su_am_chaingun" --dump-items 2900,3250 ${opt[@]+"${opt[@]}"} \
+        Game/gorky17.exe > "$log" 2>&1
+    code=$?
+    set -e
+    # Sullivan's ammo from the chest after Take All.
+    taken=$(awk '/items frame 3250:$/{f=1;next} /items frame 3250: /{f=0} f' "$log" | grep -E ' 01st_(rifle|uzi)_ammo[0-9]+ .*owner=sullivan' \
+        | sed -E 's/^ *item [^ ]+ ([^ ]+) .* count=([0-9]+) .*/\1 \2/' | paste -sd, - || true)
+    printf '%-9s exit %s, chest lines: %s, Sullivan has from the chest: %s, fatal: %s\n' "$mode" "$code" \
+        "$(grep -c 'gorky17: chest:' "$log")" "${taken:-nothing}" "$(grep -c 'fatal' "$log")"
 done

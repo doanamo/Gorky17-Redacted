@@ -16,7 +16,7 @@
 //! `f_00431b40`) and sets its deleted mark. The location's tick (`debug_keys_update`
 //! `f_004201d0`) then hands every marked object to `world_object_remove` (`f_00431ce0`: unlinked
 //! from the list, destructor), and for a hero has the party rebuilt. Her items stay, owned by her name, out of reach
-//! (`ReproMacFadden.sh`: 23 items).
+//! (`ReproMacFadden.sh`: her 4 items and 9 ammo stacks).
 //!
 //! **Here** `world_object_remove` is hooked at its start (the object is still whole): a hero
 //! who is in the party (flag 0) hands her items to the leader as below before she goes.

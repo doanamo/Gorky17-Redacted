@@ -93,7 +93,7 @@ fn text(s: Option<GameStr>) -> String {
     s.map_or("<0x0>".into(), |s| String::from_utf8_lossy(&s.to_bytes().into_iter().take(40).collect::<Vec<u8>>()).into_owned())
 }
 
-/// `--dump-items`: lists the game's item objects (the location's objects that are items): item
+/// `--dump-items`: lists the game's item objects (the location's objects that are items): its object name, item
 /// id, owner name (empty for loot in a chest or on the ground), kind (10 = ammo with a count),
 /// count, where it is kept (1 in the bag, 0xb the ammo slot, 0xd the armour slot, from
 /// `inventory_update`), the deleted flag, for weapons the id of the ammo they use (-1 = none:
@@ -110,8 +110,9 @@ pub fn dump_items(frame: u32) {
         let Some(item) = object.as_item() else { continue };
         let charges = if item.weapon() != 0 && item.has_charges() != 0 { format!(" charges={}", item.charges()) } else { String::new() };
         eprintln!(
-            "  item {:#x} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={:?} pos={}{charges}",
+            "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={:?} pos={}{charges}",
             place(item),
+            text(Some(object.name())),
             item.id().get(),
             text(item.owner().get_checked()),
             number(item.kind().get_checked()),
@@ -177,7 +178,7 @@ pub fn log_objects(draw: u64, tick: u32) {
     eprintln!("gorky17: objects: draw {draw} tick {tick}");
     OBJECTS.with(|o| {
         let mut o = o.borrow_mut();
-        for it in objects(5000).filter(|it| it.drawn().get() != 0) {
+        for it in objects(5000).filter(|it| it.enabled().get() != 0) {
             let now = bridge::study::object_bytes(it, OBJECT_BYTES);
             let mut line = format!("gorky17: objects: draw {draw} obj {:#x} vt {:#x}", place(it), word(&now, 0));
             if let Some(p) = placement(it) {
@@ -326,7 +327,7 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
 /// (Tools/Analysis/Scripts/FitProjection.py).
 pub fn log_shadow_camera(draw: u64) {
     bridge::study::log_camera_blocks(draw);
-    for it in objects(5000).filter(|it| it.drawn().get() != 0) {
+    for it in objects(5000).filter(|it| it.enabled().get() != 0) {
         if let Some(p) = it.as_character().and_then(|c| c.placement()) {
             eprintln!("gorky17: shadow: char draw {draw} obj {:#x} pos {},{},{}", place(it), p[0].get(), p[1].get(), p[2].get());
         }

@@ -324,7 +324,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     let fraction = if blend_now { fraction } else { 1.0 };
     let mut count = 0;
     for object in objects(10_000) {
-        if object.drawn().get() == 0 {
+        if object.enabled().get() == 0 {
             continue;
         }
         let Some(effect) = object.as_effect() else { continue };

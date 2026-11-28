@@ -1,0 +1,11 @@
+# The chest in 01_port_store (ReproChest.sh: --level 01_port_store, Sullivan's rifle and Uzi ammo
+# stacks deleted first): click the chest, let Sullivan walk there, right-click it, Open, Take All.
+# The chest holds an Uzi, Uzi ammo, four rifle ammo items of 6 and adhesive tape.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+2000 move 487 262   # the chest ("Skrzynia")
+2010 click left     # Sullivan walks to it
+2600 click right    # its menu
+2660 move 314 211   # "Open"
+2680 click left
+2950 move 314 326   # "Take All"
+2970 click left

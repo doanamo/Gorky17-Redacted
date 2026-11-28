@@ -18,7 +18,16 @@
 //!   for the rocket launcher), by `script_item_new` (`f_004c1f20`);
 //! - `scriptlet NAME`: starts the game's scriptlet NAME (e.g. `city-macfadden_death_B`), as the
 //!   script command `StartScriptlet` does (its handler `f_004bf560` calls `start_scriptlet`
-//!   `f_00478e20`): a repro shortcut to a cutscene (ReproMacFadden.sh).
+//!   `f_00478e20`): a repro shortcut to a cutscene;
+//! - `delete NAME`: marks the level's object NAME deleted, as the scriptlet command DELETEOBJECT
+//!   does (MacFadden's death cutscene ends with it), and the location's tick then removes it
+//!   through `world_object_remove`: a repro shortcut to a hero's death (ReproMacFadden.sh) or to
+//!   an item lost (a hero's ammo stack, `su_am_rifle`: ReproChest.sh);
+//! - `enable NAME`: puts the level's object NAME in play, as the script command EnableObject
+//!   does (02_serwers enables MacFadden when the party meets her, before she joins);
+//! - `leave HERO`: HERO leaves the party, as the script command `SETHERO(HERO, 0)` does: the
+//!   party flag set, then `party_refresh` (ReproParty.sh); `join HERO` the other way, as
+//!   `SETHERO(HERO, 1)` (ReproMacFadden.sh: MacFadden in the party before she dies).
 //!
 //! Prints `gorky17: repair: ...` lines.
 
@@ -36,6 +45,10 @@ pub enum Action {
     Equip(String, String),
     Ammo(String, String, u32),
     Scriptlet(String),
+    Delete(String),
+    Leave(String),
+    Join(String),
+    Enable(String),
 }
 
 /// The parsed option: the frame and its actions (None if it does not parse).
@@ -49,6 +62,10 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
             ["equip", script, owner] => Some(Action::Equip(script.to_string(), owner.to_string())),
             ["ammo", script, owner, count] => Some(Action::Ammo(script.to_string(), owner.to_string(), count.parse().ok()?)),
             ["scriptlet", name] => Some(Action::Scriptlet(name.to_string())),
+            ["delete", name] => Some(Action::Delete(name.to_string())),
+            ["leave", hero] => Some(Action::Leave(hero.to_string())),
+            ["join", hero] => Some(Action::Join(hero.to_string())),
+            ["enable", name] => Some(Action::Enable(name.to_string())),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -106,6 +123,31 @@ pub fn run(actions: &[Action]) {
                 let Some(text) = GameStr::lasting(name.as_bytes()) else { return };
                 start_scriptlet(text);
                 eprintln!("gorky17: repair: scriptlet {name} started");
+            }
+            Action::Delete(name) | Action::Enable(name) => match objects(100_000).find(|o| o.name().eq_ignore_ascii_case(name.as_bytes())) {
+                Some(object) if matches!(action, Action::Delete(_)) => {
+                    object.deleted().set(1);
+                    eprintln!("gorky17: repair: {name} marked deleted");
+                }
+                Some(object) => {
+                    object.enabled().set(1);
+                    eprintln!("gorky17: repair: {name} enabled");
+                }
+                None => eprintln!("gorky17: repair: {name}: no such object"),
+            },
+            Action::Leave(name) | Action::Join(name) => {
+                // The party flag: 0 in the party, 1 not.
+                let (flag, done) = if matches!(action, Action::Join(_)) { (0, "joined") } else { (1, "left") };
+                match crate::party::hero_named(name) {
+                    Some(hero) if crate::party::flag(hero) != flag => {
+                        if let Some(var) = hero.party_flag().get() {
+                            var.set(flag);
+                        }
+                        bridge::heroes::party_refresh();
+                        eprintln!("gorky17: repair: {name} {done} the party");
+                    }
+                    _ => eprintln!("gorky17: repair: {name}: no such hero, or {done} the party already"),
+                }
             }
         }
     }

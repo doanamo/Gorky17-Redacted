@@ -571,13 +571,13 @@ Entry point `video_skip.rs`.
 - Study tools: `Tools/Analysis/Scripts/CompareItems.py`, `ItemsByOwner.py`, `Tools/Analysis/Ghidra/Scripts/FindFieldUse.java`.
 
 ### Ammo taken from a chest
-- **Original bug:** taking ammo from a chest adds it to the hero's existing stack of that id and deletes the chest item either way, so ammo the hero has no stack for is lost. The port routes such items through the normal ownership path (`chest_take.rs`). Repro: `ReproChest.sh`, `DartsChest.txt`, which need the user's quick save of the time and no longer reach the bug: every hero's starting gear holds a stack of every ammo id (`DATAMINE.md`, "Ammo"), so it needs Medusa (who owns only her attacks) or a stack lost another way.
+- **Original bug:** taking ammo from a chest adds it to the hero's existing stack of that id and deletes the chest item either way, so ammo the hero has no stack for is lost. The port routes such items through the normal ownership path (`chest_take.rs`). Every hero's starting gear holds a stack of every ammo id (`DATAMINE.md`, "Ammo"), so the bug needs Medusa (who owns only her attacks) or a stack lost another way. Repro: `ReproChest.sh` (`--level 01_port_store`, Sullivan's rifle and Uzi stacks deleted with `--repair-items`, then the store's chest: four rifle ammo items and one Uzi ammo).
 - **Not determined:** how Cole's darts stack vanished from the save where this was found; a likely cause, not tested, is the inventory bug below followed by a location change.
 
 ### Items of heroes who leave or die
 - **The game drops a leaving hero's items**; the port gives them to the leader (`party.rs`). It does not repair saves where a hero already left (`save_repair.rs` can).
 - **Medusa has nothing to give:** only her own attacks.
-- **Death is a deletion, not a departure:** scripts `DELETEOBJECT` the hero; the party flag stays 0. A level load does not go through the removal path. Repro: `ReproParty.sh`, `ReproMacFadden.sh`.
+- **Death is a deletion, not a departure:** scripts `DELETEOBJECT` the hero; the party flag stays 0. A level load does not go through the removal path. Repro: `ReproParty.sh` (Ovitz leaves in 01_port), `ReproMacFadden.sh` (MacFadden joins and is deleted in 02_serwers); both start from `--level` and act with `--repair-items` as the script commands do.
 - **Not determined:** items found owned but at place 0 and position 0,0,0, which vanish at the next location change; one known cause is below, `Item_SetPlace` is another candidate.
 
 ### An item held on the mouse when the inventory closes
