@@ -36,9 +36,9 @@ pub static ORIGINAL_ITEM_BADGES: AtomicBool = AtomicBool::new(false);
 
 /// The badges' font (the small one of the ammo and charges numbers).
 const FONT: u32 = 2;
-/// Where the damage is, from the rectangle's left and top: its left edge in line with the
-/// ammo or charges icon at the lower left (the battery frame drawn at 3, its pixels from 4).
-const DAMAGE_X: i32 = 4;
+/// Where the damage is, from the rectangle's left and top: its left edge over the middle of the
+/// ammo or charges icon at the lower left (the battery frame drawn at 3, its pixels 4 to 18).
+const DAMAGE_X: i32 = 8;
 const DAMAGE_Y: i32 = 7;
 /// Where the level is: its right edge this far from the rectangle's right, and at the height
 /// of the ammo or charges number (drawn at the rectangle's top + 43 on the panel and in the
