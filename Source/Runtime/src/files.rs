@@ -16,7 +16,8 @@
 //! - deleting works only on files in `Saves/`: an original can't be deleted (access denied, with
 //!   a warning). Only the developer tool at 0x40ff70 deletes files.
 
-use bridge::raw::{Cpu, arg, fill, rd32, read_cstr, stdcall_return, wr32, write_bytes};
+use bridge::raw::{fill, rd32, read_cstr, wr32, write_bytes};
+use bridge::windows::WinCall;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -211,13 +212,13 @@ impl Files {
 }
 
 /// Runs the file function `function` (a KERNEL32 name). False if it isn't one of these.
-pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
+pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
     let f = &mut crate::state().files;
     match function {
         "CreateFileA" => {
             // (name, access, share, security, creation, flags, template)
-            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
-            let (write, disposition) = (arg(c, 1) & GENERIC_WRITE != 0, arg(c, 4));
+            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let (write, disposition) = (c.arg(1) & GENERIC_WRITE != 0, c.arg(4));
             let file_name = name.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
             let hidden = !write && f.hidden.contains(&file_name.as_str());
             let opened = if hidden { Err(ERROR_FILE_NOT_FOUND) } else { f.open(&name, write, disposition) };
@@ -235,14 +236,14 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                 };
                 eprintln!("  CreateFileA(\"{name}\") -> {what}");
             }
-            stdcall_return(c, 7, result);
+            c.ret(7, result);
         }
         "ReadFile" => {
             // (handle, buffer, bytes to read, bytes read, overlapped)
-            let (handle, buffer, wanted, read_out) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+            let (handle, buffer, wanted, read_out) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
             let Some(file) = f.file(handle) else {
                 *last_error = ERROR_INVALID_HANDLE;
-                stdcall_return(c, 5, 0);
+                c.ret(5, 0);
                 return true;
             };
             let mut data = vec![0u8; wanted as usize];
@@ -258,11 +259,11 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             if read_out != 0 {
                 wr32(read_out, got as u32);
             }
-            stdcall_return(c, 5, 1);
+            c.ret(5, 1);
         }
         "WriteFile" => {
             // (handle, buffer, bytes to write, bytes written, overlapped)
-            let (handle, buffer, n, written_out) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+            let (handle, buffer, n, written_out) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
             let data: Vec<u8> = (0..n).map(|i| bridge::raw::rd8(buffer + i)).collect();
             let ok = f.file(handle).is_some_and(|file| file.write_all(&data).is_ok());
             drop(data);
@@ -272,51 +273,51 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             if !ok {
                 *last_error = ERROR_ACCESS_DENIED; // a read-only handle, or the disk failed
             }
-            stdcall_return(c, 5, ok as u32);
+            c.ret(5, ok as u32);
         }
         "SetEndOfFile" => {
             // The file ends at the current position.
-            let ok = f.file(arg(c, 0)).is_some_and(|file| file.stream_position().and_then(|p| file.set_len(p)).is_ok());
+            let ok = f.file(c.arg(0)).is_some_and(|file| file.stream_position().and_then(|p| file.set_len(p)).is_ok());
             if !ok {
                 *last_error = ERROR_INVALID_HANDLE;
             }
-            stdcall_return(c, 1, ok as u32);
+            c.ret(1, ok as u32);
         }
         "FlushFileBuffers" => {
             // Writes go straight to macOS (no buffer of ours), so there's nothing to flush.
-            let ok = f.file(arg(c, 0)).is_some();
-            stdcall_return(c, 1, ok as u32);
+            let ok = f.file(c.arg(0)).is_some();
+            c.ret(1, ok as u32);
         }
         "DeleteFileA" => {
-            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
+            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
             let result = f.delete(&name);
             if let Err(e) = result {
                 *last_error = e;
             }
-            stdcall_return(c, 1, result.is_ok() as u32);
+            c.ret(1, result.is_ok() as u32);
         }
         "CreateDirectoryA" => {
             // (name, security)
-            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
+            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
             let result = f.create_folder(&name);
             if let Err(e) = result {
                 *last_error = e;
             }
-            stdcall_return(c, 2, result.is_ok() as u32);
+            c.ret(2, result.is_ok() as u32);
         }
         "SetFileAttributesA" => {
             // (name, attributes): Mac files have no read-only/hidden/archive flags of Windows'
             // kind; succeeds for an existing file and changes nothing.
-            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
+            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
             let ok = f.locate(&name).is_some();
             if !ok {
                 *last_error = ERROR_FILE_NOT_FOUND;
             }
-            stdcall_return(c, 2, ok as u32);
+            c.ret(2, ok as u32);
         }
         "SetFilePointer" => {
             // (handle, low 32 bits, address of the high 32 bits or 0, from: 0 start, 1 current, 2 end)
-            let (handle, low, high_ptr, method) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+            let (handle, low, high_ptr, method) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
             let distance = if high_ptr != 0 { ((rd32(high_ptr) as u64) << 32 | low as u64) as i64 } else { low as i32 as i64 };
             let from = match method {
                 0 => SeekFrom::Start(distance as u64),
@@ -335,11 +336,11 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                     0xffff_ffff
                 }
             };
-            stdcall_return(c, 4, result);
+            c.ret(4, result);
         }
         "GetFileSize" => {
             // (handle, address of the high 32 bits or 0)
-            let (handle, high_ptr) = (arg(c, 0), arg(c, 1));
+            let (handle, high_ptr) = (c.arg(0), c.arg(1));
             let size = f.file(handle).and_then(|file| file.metadata().ok()).map(|m| m.len());
             let result = match size {
                 Some(size) => {
@@ -353,11 +354,11 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                     0xffff_ffff
                 }
             };
-            stdcall_return(c, 2, result);
+            c.ret(2, result);
         }
         "CreateFileMappingA" => {
             // (file, security, protection, size high, size low, name): read-only mappings only.
-            let (handle, protection) = (arg(c, 0), arg(c, 2));
+            let (handle, protection) = (c.arg(0), c.arg(2));
             let result = if f.file(handle).is_some() && protection == PAGE_READONLY {
                 f.mappings.push(Some(handle));
                 MAPPING_HANDLES + 4 * (f.mappings.len() as u32 - 1)
@@ -366,13 +367,13 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                 *last_error = ERROR_ACCESS_DENIED;
                 0
             };
-            stdcall_return(c, 6, result);
+            c.ret(6, result);
         }
         "MapViewOfFile" => {
             // (mapping, access, offset high, offset low, bytes or 0 = to the end): the file's
             // contents copied into a new region of guest memory. For a read-only view that's
             // what the game sees on Windows too.
-            let (mapping, offset, wanted) = (arg(c, 0), (arg(c, 2) as u64) << 32 | arg(c, 3) as u64, arg(c, 4));
+            let (mapping, offset, wanted) = (c.arg(0), (c.arg(2) as u64) << 32 | c.arg(3) as u64, c.arg(4));
             let i = mapping.wrapping_sub(MAPPING_HANDLES) / 4;
             let file_handle = f.mappings.get(i as usize).copied().flatten();
             let data = file_handle.and_then(|h| f.file(h)).and_then(|file| {
@@ -399,19 +400,19 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                     0
                 }
             };
-            stdcall_return(c, 5, result);
+            c.ret(5, result);
         }
         "UnmapViewOfFile" => {
             // The view's region is released (zeroed, its address space reused).
-            let ok = crate::state().k32.regions.release(arg(c, 0));
-            stdcall_return(c, 1, ok as u32)
+            let ok = crate::state().k32.regions.release(c.arg(0));
+            c.ret(1, ok as u32)
         }
         "CloseHandle" => {
-            let handle = arg(c, 0);
+            let handle = c.arg(0);
             if (MAPPING_HANDLES..MAPPING_HANDLES + 0x1_0000).contains(&handle) {
                 let i = (handle - MAPPING_HANDLES) / 4;
                 let ok = f.mappings.get_mut(i as usize).and_then(|m| m.take()).is_some();
-                stdcall_return(c, 1, ok as u32);
+                c.ret(1, ok as u32);
                 return true;
             }
             let i = handle.wrapping_sub(FILE_HANDLES) / 4;
@@ -419,16 +420,16 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             if !ok {
                 *last_error = ERROR_INVALID_HANDLE;
             }
-            stdcall_return(c, 1, ok as u32);
+            c.ret(1, ok as u32);
         }
         "GetFileType" => {
             // The C runtime checks every handle it opens: a disk file (1) for ours; the standard
             // handles (a windowed program on Windows 98 has none) are unknown (0).
-            let handle = arg(c, 0);
-            stdcall_return(c, 1, if f.file(handle).is_some() { 1 } else { 0 });
+            let handle = c.arg(0);
+            c.ret(1, if f.file(handle).is_some() { 1 } else { 0 });
         }
         "GetFileAttributesA" => {
-            let name = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
+            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
             let result = match f.locate(&name) {
                 Some(p) if p.is_dir() => FILE_ATTRIBUTE_DIRECTORY,
                 Some(_) => FILE_ATTRIBUTE_ARCHIVE,
@@ -437,12 +438,12 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
                     0xffff_ffff
                 }
             };
-            stdcall_return(c, 1, result);
+            c.ret(1, result);
         }
         "FindFirstFileA" => {
             // (pattern, WIN32_FIND_DATAA): the folder's entries matching the last part.
-            let pattern = String::from_utf8_lossy(&read_cstr(arg(c, 0))).into_owned();
-            let data = arg(c, 1);
+            let pattern = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let data = c.arg(1);
             let (folder, wildcard) = match pattern.rfind(['\\', '/']) {
                 Some(i) => (&pattern[..i], &pattern[i + 1..]),
                 None => ("", pattern.as_str()),
@@ -475,15 +476,15 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             }
             if entries.is_empty() {
                 *last_error = if found_folder { ERROR_FILE_NOT_FOUND } else { ERROR_PATH_NOT_FOUND };
-                stdcall_return(c, 2, INVALID_HANDLE_VALUE);
+                c.ret(2, INVALID_HANDLE_VALUE);
                 return true;
             }
             write_find_data(data, &entries[0]);
             f.finds.push(Some((entries, 1)));
-            stdcall_return(c, 2, FIND_HANDLES + 4 * (f.finds.len() as u32 - 1));
+            c.ret(2, FIND_HANDLES + 4 * (f.finds.len() as u32 - 1));
         }
         "FindNextFileA" => {
-            let (handle, data) = (arg(c, 0), arg(c, 1));
+            let (handle, data) = (c.arg(0), c.arg(1));
             let i = handle.wrapping_sub(FIND_HANDLES) / 4;
             let next = f.finds.get_mut(i as usize).and_then(|s| s.as_mut()).and_then(|(entries, next)| {
                 let e = entries.get(*next).cloned();
@@ -493,24 +494,24 @@ pub fn call(c: &mut Cpu, function: &str, last_error: &mut u32) -> bool {
             match next {
                 Some(e) => {
                     write_find_data(data, &e);
-                    stdcall_return(c, 2, 1);
+                    c.ret(2, 1);
                 }
                 None => {
                     *last_error = ERROR_NO_MORE_FILES;
-                    stdcall_return(c, 2, 0);
+                    c.ret(2, 0);
                 }
             }
         }
         "FindClose" => {
-            let i = arg(c, 0).wrapping_sub(FIND_HANDLES) / 4;
+            let i = c.arg(0).wrapping_sub(FIND_HANDLES) / 4;
             let ok = f.finds.get_mut(i as usize).and_then(|s| s.take()).is_some();
-            stdcall_return(c, 1, ok as u32);
+            c.ret(1, ok as u32);
         }
         "CompareFileTime" => {
             // (FILETIME*, FILETIME*): -1, 0 or 1. The load and save menus sort the saves by time.
             let time = |a: u32| (bridge::raw::rd32(a.wrapping_add(4)) as u64) << 32 | bridge::raw::rd32(a) as u64;
-            let order = time(arg(c, 0)).cmp(&time(arg(c, 1))) as i32;
-            stdcall_return(c, 2, order as u32);
+            let order = time(c.arg(0)).cmp(&time(c.arg(1))) as i32;
+            c.ret(2, order as u32);
         }
         _ => return false,
     }

@@ -15,6 +15,11 @@ pub fn replace(function: Function, handler: impl Fn(&mut Cpu) -> bool + Send + S
     Hook::replace_raw(function, Box::new(move |c: *mut Cpu| handler(unsafe { &mut *c })))
 }
 
+/// The registers of a Windows function call, for modules not yet ported.
+pub fn cpu(call: &mut crate::windows::WinCall) -> &mut Cpu {
+    call.raw_cpu()
+}
+
 /// The function's entry address, for raw code that compares or calls it.
 pub fn address(function: Function) -> u32 {
     function.address()

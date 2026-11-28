@@ -16,7 +16,8 @@
 //! section 15 applies (nothing that needs cleanup alive while it runs). The dialog's state lives
 //! in the runtime's state, not on the stack.
 
-use bridge::raw::{Cpu, arg, read_cstr, stdcall_return};
+use bridge::raw::read_cstr;
+use bridge::windows::WinCall;
 
 /// The game's own rasterizer's list item: selected with --software; otherwise the first other
 /// item, the Direct3D device (drawn on Metal, Phase 4b).
@@ -115,7 +116,7 @@ impl Dialog {
 
 /// Calls the dialog procedure (stdcall: dialog, message, wParam, lParam), like a window
 /// procedure.
-fn call_dialog_proc(c: &mut Cpu, dialog_proc: u32, message: u32, wparam: u32, lparam: u32) -> u32 {
+fn call_dialog_proc(c: &mut WinCall, dialog_proc: u32, message: u32, wparam: u32, lparam: u32) -> u32 {
     crate::user32::call_window_proc(c, dialog_proc, DIALOG_HANDLE, message, wparam, lparam)
 }
 
@@ -124,17 +125,17 @@ fn text(p: u32) -> String {
 }
 
 /// Runs the dialog function `function` (USER32, without the DLL name). False if it isn't one.
-pub fn call(c: &mut Cpu, function: &str) -> bool {
+pub fn call(c: &mut WinCall, function: &str) -> bool {
     let s = crate::state();
     let trace = s.trace;
     let open = &mut s.user32.dialog;
     match function {
         "DialogBoxParamA" => {
             // (instance, template, parent, procedure, init parameter): the dialog's result.
-            let (template, dialog_proc, param) = (arg(c, 1), arg(c, 3), arg(c, 4));
+            let (template, dialog_proc, param) = (c.arg(1), c.arg(3), c.arg(4));
             if open.is_some() {
                 eprintln!("gorky17: warning: DialogBoxParamA: a dialog is already open");
-                stdcall_return(c, 5, u32::MAX);
+                c.ret(5, u32::MAX);
                 return true;
             }
             *open = Some(Dialog::default());
@@ -159,41 +160,41 @@ pub fn call(c: &mut Cpu, function: &str) -> bool {
             if result.is_none() {
                 eprintln!("gorky17: warning: dialog {template:#x}: OK didn't end it");
             }
-            stdcall_return(c, 5, result.unwrap_or(u32::MAX));
+            c.ret(5, result.unwrap_or(u32::MAX));
         }
         "EndDialog" => {
-            let result = arg(c, 1);
+            let result = c.arg(1);
             if let Some(d) = open {
                 d.result = Some(result);
             }
-            stdcall_return(c, 2, open.is_some() as u32);
+            c.ret(2, open.is_some() as u32);
         }
         "SetWindowTextA" | "SetDlgItemTextA" => {
             // The dialog's title and button texts: nothing is shown.
             let n = if function == "SetWindowTextA" { 2 } else { 3 };
             if trace {
-                eprintln!("  {function}: \"{}\"", text(arg(c, n - 1)));
+                eprintln!("  {function}: \"{}\"", text(c.arg(n - 1)));
             }
-            stdcall_return(c, n, 1);
+            c.ret(n, 1);
         }
         "CheckDlgButton" => {
-            let (id, state) = (arg(c, 1), arg(c, 2));
+            let (id, state) = (c.arg(1), c.arg(2));
             if let Some(d) = open {
                 d.buttons.retain(|(k, _)| *k != id);
                 d.buttons.push((id, state));
             }
-            stdcall_return(c, 3, 1);
+            c.ret(3, 1);
         }
         "IsDlgButtonChecked" => {
-            let id = arg(c, 1);
+            let id = c.arg(1);
             let state = open.as_ref().and_then(|d| d.buttons.iter().find(|(k, _)| *k == id)).map_or(0, |b| b.1);
-            stdcall_return(c, 2, state);
+            c.ret(2, state);
         }
         "SendDlgItemMessageA" => {
             // (dialog, control, message, wParam, lParam): only list box messages so far.
-            let (id, message, wparam, lparam) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
+            let (id, message, wparam, lparam) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
             let Some(d) = open else {
-                stdcall_return(c, 5, 0);
+                c.ret(5, 0);
                 return true;
             };
             let l = d.list_box(id);
@@ -213,7 +214,7 @@ pub fn call(c: &mut Cpu, function: &str) -> bool {
                     0
                 }
             };
-            stdcall_return(c, 5, result);
+            c.ret(5, result);
         }
         _ => return false,
     }

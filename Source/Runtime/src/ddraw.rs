@@ -6,7 +6,7 @@
 //! vtable pointer and nothing else; what we know about them stays in Rust (`Object`). Each
 //! vtable holds *placeholder addresses* (kernel32::placeholder), the same kind the exe's
 //! imports get, named "DDRAW.DLL!IDirectDraw4::GetCaps" and so on. So a method call takes the
-//! same road as a Windows function: rt_dispatch_external looks the name up and `call` below
+//! same road as a Windows function: the bridge looks the name up (bridge::windows) and `call` below
 //! runs it; `--trace` logs every one, which answers which methods the game uses; a method
 //! without a stand-in stops the program with its name.
 //!
@@ -33,7 +33,8 @@
 //! mode are accepted without changing the Mac's screen. The Direct3D device and viewport only
 //! record what the game sets; nothing draws through them in software mode.
 
-use bridge::raw::{Cpu, arg, fill, rd32, stdcall_return, wr16, wr32, write_bytes};
+use bridge::raw::{fill, rd32, wr16, wr32, write_bytes};
+use bridge::windows::WinCall;
 use crate::heap::Heap;
 
 /// A GUID as its 16 bytes in memory (Data1..Data3 little-endian, then Data4).
@@ -564,33 +565,33 @@ pub fn guid_text(g: &Guid) -> String {
 }
 
 /// Calls one of the game's enumeration callbacks; its result (1: go on, 0: stop).
-fn callback(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
+fn callback(c: &mut WinCall, addr: u32, args: &[u32]) -> u32 {
     if crate::state().trace {
         eprintln!("  -> callback {addr:#x}");
     }
-    bridge::raw::call_guest(c, addr, args)
+    c.callback(addr, args)
 }
 
 /// Runs the DDRAW.DLL function or method `name`. False if it isn't one of these.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     let Some(function) = name.strip_prefix("DDRAW.DLL!") else { return false };
     let s = crate::state();
     let (dd, heap) = (&mut s.ddraw, &mut s.k32.heap);
     match function {
         "DirectDrawEnumerateA" => {
             // (callback, context): one driver, the primary display (GUID null).
-            let (cb, context) = (arg(c, 0), arg(c, 1));
+            let (cb, context) = (c.arg(0), c.arg(1));
             let description = dd.string(heap, "Primary Display Driver");
             let driver = dd.string(heap, "display");
             callback(c, cb, &[0, description, driver, context]);
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         "DirectDrawCreate" => {
             // (driver GUID, out, outer unknown): an IDirectDraw for the primary display.
-            let out = arg(c, 1);
+            let out = c.arg(1);
             let obj = dd.create(heap, Interface::DirectDraw);
             wr32(out, obj);
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         _ => {
             let Some((interface, method)) = function.split_once("::") else { return false };
@@ -601,68 +602,68 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
 }
 
 /// A method of one of our objects (arg 0 is the object).
-fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
+fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
     let s = crate::state();
     let (dd, heap) = (&mut s.ddraw, &mut s.k32.heap);
-    let this = arg(c, 0);
+    let this = c.arg(0);
     if s.direct3d {
         *dd.census.entry(format!("{interface}::{method}")).or_default() += 1;
     }
     let Some(obj) = dd.object(this) else {
         eprintln!("gorky17: warning: {interface}::{method} on {this:#x}, not one of our objects");
-        stdcall_return(c, 1, DDERR_INVALIDOBJECT);
+        c.ret(1, DDERR_INVALIDOBJECT);
         return true;
     };
     match method {
-        "QueryInterface" if obj.interface == Interface::Surface4 && read_guid(arg(c, 1)) == IID_IDIRECT3DTEXTURE2 => {
+        "QueryInterface" if obj.interface == Interface::Surface4 && read_guid(c.arg(1)) == IID_IDIRECT3DTEXTURE2 => {
             // (this, interface id, out): the surface as a texture (Direct3D path).
-            let out = arg(c, 2);
+            let out = c.arg(2);
             let texture = dd.create(heap, Interface::Texture2);
             dd.textures.insert(texture, this);
             wr32(out, texture);
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "GetDDInterface" if interface == "IDirectDrawSurface4" => {
             // (this, out): the DirectDraw object that made the surface: the live IDirectDraw4,
             // with a reference for the caller.
-            let out = arg(c, 1);
+            let out = c.arg(1);
             let owner = dd.objects.iter_mut().rev().find(|o| o.interface == Interface::DirectDraw4 && o.refs > 0);
             let addr = owner.map(|o| {
                 o.refs += 1;
                 o.addr
             });
             wr32(out, addr.unwrap_or(0));
-            stdcall_return(c, 2, if addr.is_some() { DD_OK } else { DDERR_INVALIDOBJECT });
+            c.ret(2, if addr.is_some() { DD_OK } else { DDERR_INVALIDOBJECT });
         }
         "QueryInterface" => {
             // (this, interface id, out). The DirectDraw objects and Direct3D are one object on
             // Windows, so each gives the others.
-            let (iid, out) = (read_guid(arg(c, 1)), arg(c, 2));
+            let (iid, out) = (read_guid(c.arg(1)), c.arg(2));
             let family = Interface::DIRECTDRAW_FAMILY.contains(&obj.interface);
             match Interface::from_iid(&iid).filter(|_| family) {
                 Some(wanted) => {
                     let obj = dd.create(heap, wanted);
                     wr32(out, obj);
-                    stdcall_return(c, 3, DD_OK);
+                    c.ret(3, DD_OK);
                 }
                 None if iid == IID_IDIRECTDRAWGAMMACONTROL => {
                     if s.trace {
                         eprintln!("  {interface}::QueryInterface: IDirectDrawGammaControl not offered (no brightness control yet)");
                     }
                     wr32(out, 0);
-                    stdcall_return(c, 3, E_NOINTERFACE);
+                    c.ret(3, E_NOINTERFACE);
                 }
                 None => {
                     eprintln!("gorky17: warning: {interface}::QueryInterface: interface {} not known yet", guid_text(&iid));
                     wr32(out, 0);
-                    stdcall_return(c, 3, E_NOINTERFACE);
+                    c.ret(3, E_NOINTERFACE);
                 }
             }
         }
         "AddRef" => {
             obj.refs += 1;
             let refs = obj.refs;
-            stdcall_return(c, 1, refs);
+            c.ret(1, refs);
         }
         "Release" => {
             // The object stays in memory at 0 references (nothing reuses it), so a late call is
@@ -677,11 +678,11 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     r.forget_texture(this); // a texture's surface: its GPU copy goes too
                 }
             }
-            stdcall_return(c, 1, refs);
+            c.ret(1, refs);
         }
         "GetCaps" if interface == "IDirectDraw4" => {
             // (this, hardware caps, emulation caps): DDCAPS, size set by the game.
-            for (p, hardware) in [(arg(c, 1), true), (arg(c, 2), false)] {
+            for (p, hardware) in [(c.arg(1), true), (c.arg(2), false)] {
                 if p == 0 {
                     continue;
                 }
@@ -696,25 +697,25 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     }
                 }
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "EnumDisplayModes" if interface == "IDirectDraw4" => {
             // (this, flags, filter, context, callback): the one mode.
-            let (context, cb) = (arg(c, 3), arg(c, 4));
+            let (context, cb) = (c.arg(3), c.arg(4));
             let mode = dd.block(heap, "display mode", SURFACE_DESC2_SIZE, |_| {});
             write_mode(mode, SURFACE_DESC2_SIZE); // fresh for every call: the callback may change it
             callback(c, cb, &[mode, context]);
-            stdcall_return(c, 5, DD_OK);
+            c.ret(5, DD_OK);
         }
         "GetDisplayMode" if interface == "IDirectDraw" || interface == "IDirectDraw4" => {
             // (this, desc): the desktop's mode, in the size the game set (0x6c or 0x7c).
-            let p = arg(c, 1);
+            let p = c.arg(1);
             let size = if p == 0 { 0 } else { rd32(p) };
             if size == SURFACE_DESC_SIZE || size == SURFACE_DESC2_SIZE {
                 write_mode(p, size);
-                stdcall_return(c, 2, DD_OK);
+                c.ret(2, DD_OK);
             } else {
-                stdcall_return(c, 2, DDERR_INVALIDPARAMS);
+                c.ret(2, DDERR_INVALIDPARAMS);
             }
         }
         "EnumDevices" if interface == "IDirect3D3" => {
@@ -722,7 +723,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             // software desc, context) per device, until it returns 0. Unless --software, first a
             // hardware device (Phase 4b, drawn on Metal); always Microsoft's software device,
             // which the game copies into its Software Renderer entry.
-            let (cb, context) = (arg(c, 1), arg(c, 2));
+            let (cb, context) = (c.arg(1), c.arg(2));
             let mut devices = Vec::new();
             if s.direct3d {
                 let device = dd.block(heap, "HAL device GUID", 16, |p| write_bytes(p, &IID_IDIRECT3DHALDEVICE));
@@ -747,39 +748,39 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     break;
                 }
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "SetCooperativeLevel" if interface == "IDirectDraw4" => {
             // (this, window, level): recorded; the Mac window stays a window (decided).
-            let (window, level) = (arg(c, 1), arg(c, 2));
+            let (window, level) = (c.arg(1), c.arg(2));
             dd.cooperative_level = (level, window);
             if s.trace {
                 eprintln!("  cooperative level {level:#x} for window {window:#x}");
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "TestCooperativeLevel" if interface == "IDirectDraw4" => {
             // (this): DD_OK, the game still owns its screen (on Windows another program could
             // take it and lose the surfaces; here nothing can).
-            stdcall_return(c, 1, DD_OK);
+            c.ret(1, DD_OK);
         }
         "SetDisplayMode" if interface == "IDirectDraw4" => {
             // (this, width, height, bits, refresh rate, flags): only the one mode; the Mac's
             // screen isn't changed.
-            let (w, h, bits) = (arg(c, 1), arg(c, 2), arg(c, 3));
+            let (w, h, bits) = (c.arg(1), c.arg(2), c.arg(3));
             let ok = (w, h, bits) == (MODE_WIDTH, MODE_HEIGHT, MODE_BITS);
             if !ok {
                 eprintln!("gorky17: warning: SetDisplayMode {w}x{h}x{bits}: only {MODE_WIDTH}x{MODE_HEIGHT}x{MODE_BITS} exists");
             } else if s.trace {
                 eprintln!("  display mode {w}x{h}x{bits}");
             }
-            stdcall_return(c, 6, if ok { DD_OK } else { DDERR_INVALIDMODE });
+            c.ret(6, if ok { DD_OK } else { DDERR_INVALIDMODE });
         }
         "CreateSurface" if interface == "IDirectDraw4" => {
             // (this, DDSURFACEDESC2, out, outer unknown).
-            let (desc, out) = (arg(c, 1), arg(c, 2));
+            let (desc, out) = (c.arg(1), c.arg(2));
             if rd32(desc) != SURFACE_DESC2_SIZE {
-                stdcall_return(c, 4, DDERR_INVALIDPARAMS);
+                c.ret(4, DDERR_INVALIDPARAMS);
                 return true;
             }
             let flags = rd32(desc + 0x04);
@@ -800,12 +801,12 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 }
             } else {
                 eprintln!("gorky17: warning: CreateSurface without a size (flags {flags:#x}, caps {caps:#x})");
-                stdcall_return(c, 4, DDERR_INVALIDPARAMS);
+                c.ret(4, DDERR_INVALIDPARAMS);
                 return true;
             };
             if format[3] != 16 {
                 eprintln!("gorky17: warning: CreateSurface: {}-bit surfaces not supported yet", format[3]);
-                stdcall_return(c, 4, DDERR_UNSUPPORTED);
+                c.ret(4, DDERR_UNSUPPORTED);
                 return true;
             }
             // A flipping chain: the primary is the front buffer, with back buffers attached.
@@ -821,68 +822,68 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 last = back;
             }
             wr32(out, surface);
-            stdcall_return(c, 4, DD_OK);
+            c.ret(4, DD_OK);
         }
         "CreateClipper" if interface == "IDirectDraw4" => {
             // (this, flags, out, outer unknown).
-            let out = arg(c, 2);
+            let out = c.arg(2);
             let clipper = dd.create(heap, Interface::Clipper);
             wr32(out, clipper);
-            stdcall_return(c, 4, DD_OK);
+            c.ret(4, DD_OK);
         }
         "SetHWnd" if interface == "IDirectDrawClipper" => {
             // (this, flags, window): clipping to the window; nothing to do in our one window.
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "GetAttachedSurface" if interface == "IDirectDrawSurface4" => {
             // (this, DDSCAPS2, out): the first attached surface with all the asked caps.
-            let (wanted, out) = (rd32(arg(c, 1)), arg(c, 2));
+            let (wanted, out) = (rd32(c.arg(1)), c.arg(2));
             match dd.attached_with(this, wanted) {
                 Some(a) => {
                     if let Some(o) = dd.object(a) {
                         o.refs += 1;
                     }
                     wr32(out, a);
-                    stdcall_return(c, 3, DD_OK);
+                    c.ret(3, DD_OK);
                 }
                 None => {
                     wr32(out, 0);
-                    stdcall_return(c, 3, DDERR_NOTFOUND);
+                    c.ret(3, DDERR_NOTFOUND);
                 }
             }
         }
         "AddAttachedSurface" if interface == "IDirectDrawSurface4" => {
             // (this, surface): the Z-buffer onto the render target.
-            let other = arg(c, 1);
+            let other = c.arg(1);
             if let Some(o) = dd.object(other) {
                 o.refs += 1;
             }
             if let Some(surface) = dd.surface(this) {
                 surface.attached.push(other);
             }
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         "GetSurfaceDesc" if interface.starts_with("IDirectDrawSurface") => {
             // (this, DDSURFACEDESC2): size, row length, pixel format and caps; no memory address
             // (that comes with Lock).
-            let p = arg(c, 1);
+            let p = c.arg(1);
             let Some(surface) = dd.surface(this) else {
-                stdcall_return(c, 2, DDERR_INVALIDOBJECT);
+                c.ret(2, DDERR_INVALIDOBJECT);
                 return true;
             };
             let size = if p == 0 { 0 } else { rd32(p) };
             if size != SURFACE_DESC_SIZE && size != SURFACE_DESC2_SIZE {
-                stdcall_return(c, 2, DDERR_INVALIDPARAMS);
+                c.ret(2, DDERR_INVALIDPARAMS);
                 return true;
             }
             write_surface_desc(p, size, surface, 0);
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         "Lock" if interface.starts_with("IDirectDrawSurface") => {
             // (this, rect or null, DDSURFACEDESC2, flags, event): the pixels' address, at the
             // rectangle's top-left corner if one is given; the game then reads and writes them
             // directly. Nothing else uses the memory meanwhile, so no waiting (DDLOCK_WAIT).
-            let (rect, p) = (arg(c, 1), arg(c, 2));
+            let (rect, p) = (c.arg(1), c.arg(2));
             // Direct3D on Metal: the GPU's picture into guest memory first (direct3d.rs).
             if let (Some(m), Some((_, d))) = (dd.mem(this), dd.target_mems()) {
                 if let Some(r) = dd.metal.as_mut() {
@@ -890,12 +891,12 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 }
             }
             let Some(surface) = dd.surface(this) else {
-                stdcall_return(c, 5, DDERR_INVALIDOBJECT);
+                c.ret(5, DDERR_INVALIDOBJECT);
                 return true;
             };
             let size = if p == 0 { 0 } else { rd32(p) };
             if size != SURFACE_DESC_SIZE && size != SURFACE_DESC2_SIZE {
-                stdcall_return(c, 5, DDERR_INVALIDPARAMS);
+                c.ret(5, DDERR_INVALIDPARAMS);
                 return true;
             }
             let (x, y) = if rect != 0 { (rd32(rect), rd32(rect + 4)) } else { (0, 0) };
@@ -907,7 +908,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 wr32(p + 0x0c, crate::widescreen::active());
             }
             surface.locks += 1;
-            stdcall_return(c, 5, DD_OK);
+            c.ret(5, DD_OK);
         }
         "Unlock" if interface.starts_with("IDirectDrawSurface") => {
             // (this, rect or null). The game also draws straight onto the screen (the primary
@@ -964,26 +965,26 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     }
                 }
             }
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         "IsLost" | "Restore" if interface == "IDirectDrawSurface4" => {
             // (this): our surfaces live in guest memory and are never lost. `present_frame`
             // (f_00407e40) asks the hardware zoom's surface every frame.
-            stdcall_return(c, 1, DD_OK);
+            c.ret(1, DD_OK);
         }
         "Blt" if interface == "IDirectDrawSurface4" => {
             // (this, destination rect, source surface, source rect, flags, DDBLTFX): only what
             // the game's hardware zoom does (`zoom_present`, zoom.rs): a rectangle of a surface
             // stretched over the whole of this one, no effects.
-            let (dest_rect, source, source_rect, flags, fx) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
+            let (dest_rect, source, source_rect, flags, fx) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5));
             let sizes = (dd.surface(this).map(|s| (s.width, s.height)), dd.surface(source).map(|s| (s.width, s.height)));
             let (Some((dw, dh)), Some((sw, sh))) = sizes else {
-                stdcall_return(c, 6, DDERR_INVALIDOBJECT);
+                c.ret(6, DDERR_INVALIDOBJECT);
                 return true;
             };
             if dest_rect != 0 || flags & !DDBLT_WAIT != 0 || fx != 0 {
                 eprintln!("gorky17: warning: Blt with a destination rectangle, flags {flags:#x} or effects: not supported");
-                stdcall_return(c, 6, DDERR_UNSUPPORTED);
+                c.ret(6, DDERR_UNSUPPORTED);
                 return true;
             }
             // A screen surface is stretched over the frame's width only (widescreen.rs: the
@@ -993,7 +994,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             let rect = if source_rect != 0 { read_words::<4>(source_rect) } else { [0, 0, if wide(sw, sh) { crate::widescreen::active().min(sw) } else { sw }, sh] };
             let [x1, y1, x2, y2] = [rect[0].min(sw), rect[1].min(sh), rect[2].min(sw), rect[3].min(sh)];
             if x2 <= x1 || y2 <= y1 {
-                stdcall_return(c, 6, DDERR_INVALIDPARAMS);
+                c.ret(6, DDERR_INVALIDPARAMS);
                 return true;
             }
             match (dd.metal.is_some(), dd.mem(source), dd.mem(this), dd.target_mems()) {
@@ -1019,23 +1020,23 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     }
                 }
             }
-            stdcall_return(c, 6, DD_OK);
+            c.ret(6, DD_OK);
         }
         "SetClipper" if interface == "IDirectDrawSurface4" => {
             // (this, clipper).
-            let clipper = arg(c, 1);
+            let clipper = c.arg(1);
             if let Some(surface) = dd.surface(this) {
                 surface.clipper = clipper;
             }
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         "FindDevice" if interface == "IDirect3D3" => {
             // (this, D3DFINDDEVICESEARCH, D3DFINDDEVICERESULT): our one device, the software
             // "RGB Emulation"; its hardware description is empty, so the game keeps textures in
             // system memory.
-            let result = arg(c, 2);
+            let result = c.arg(2);
             if rd32(result) != FIND_DEVICE_RESULT_SIZE {
-                stdcall_return(c, 3, DDERR_INVALIDPARAMS);
+                c.ret(3, DDERR_INVALIDPARAMS);
                 return true;
             }
             if s.direct3d {
@@ -1048,24 +1049,24 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 write_device_desc(result + 0x14, false);
                 write_device_desc(result + 0x14 + DEVICE_DESC_SIZE, true);
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "EnumZBufferFormats" if interface == "IDirect3D3" => {
             // (this, device GUID, callback, context): one format, 16-bit depth.
-            let (cb, context) = (arg(c, 2), arg(c, 3));
+            let (cb, context) = (c.arg(2), c.arg(3));
             let format = dd.block(heap, "Z-buffer format", 0x20, |_| {});
             for (i, w) in DEPTH16.iter().enumerate() {
                 wr32(format + 4 * i as u32, *w); // fresh for every call
             }
             callback(c, cb, &[format, context]);
-            stdcall_return(c, 4, DD_OK);
+            c.ret(4, DD_OK);
         }
         "CreateDevice" if interface == "IDirect3D3" => {
             // (this, device GUID, render target, out, outer unknown).
-            let (device, target, out) = (read_guid(arg(c, 1)), arg(c, 2), arg(c, 3));
+            let (device, target, out) = (read_guid(c.arg(1)), c.arg(2), c.arg(3));
             if ![IID_IDIRECT3DRGBDEVICE, IID_IDIRECT3DHALDEVICE].contains(&device) || dd.surface(target).is_none() {
                 eprintln!("gorky17: warning: CreateDevice {} on {target:#x}: not our device or surface", guid_text(&device));
-                stdcall_return(c, 5, DDERR_INVALIDPARAMS);
+                c.ret(5, DDERR_INVALIDPARAMS);
                 return true;
             }
             let obj = dd.create(heap, Interface::Device3);
@@ -1080,34 +1081,34 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 }
             }
             wr32(out, obj);
-            stdcall_return(c, 5, DD_OK);
+            c.ret(5, DD_OK);
         }
         "EvictManagedTextures" if interface == "IDirect3D3" => {
             // (this): free_all_textures (f_0040a330) calls it before a level loads. Our software
             // device keeps no managed textures, so there is nothing to evict.
-            stdcall_return(c, 1, DD_OK);
+            c.ret(1, DD_OK);
         }
         "CreateViewport" if interface == "IDirect3D3" => {
             // (this, out, outer unknown).
-            let out = arg(c, 1);
+            let out = c.arg(1);
             let obj = dd.create(heap, Interface::Viewport3);
             wr32(out, obj);
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "GetCaps" if interface == "IDirect3DDevice3" => {
             // (this, hardware desc, software desc): as FindDevice reports the device.
-            let (hal, hel) = (arg(c, 1), arg(c, 2));
+            let (hal, hel) = (c.arg(1), c.arg(2));
             for (p, software) in [(hal, false), (hel, true)] {
                 if p != 0 && rd32(p) == DEVICE_DESC_SIZE {
                     write_device_desc(p, software);
                 }
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "EnumTextureFormats" if interface == "IDirect3DDevice3" => {
             // (this, callback, context): callback(DDPIXELFORMAT, context) per format, until it
             // returns 0.
-            let (cb, context) = (arg(c, 1), arg(c, 2));
+            let (cb, context) = (c.arg(1), c.arg(2));
             let format = dd.block(heap, "texture format", 0x20, |_| {});
             for f in TEXTURE_FORMATS {
                 for (i, w) in f.iter().enumerate() {
@@ -1117,21 +1118,21 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                     break;
                 }
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "GetRenderTarget" if interface == "IDirect3DDevice3" => {
             // (this, out): the surface it draws into, with a reference for the caller.
-            let (out, target) = (arg(c, 1), dd.render_target);
+            let (out, target) = (c.arg(1), dd.render_target);
             if let Some(o) = dd.object(target) {
                 o.refs += 1;
             }
             wr32(out, target);
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         "SetRenderState" if interface == "IDirect3DDevice3" => {
             // (this, state, value): kept. The game sets some even with the Software Renderer
             // (texture addressing, f_0040a400), which then draws with its own code.
-            let (state, value) = (arg(c, 1), arg(c, 2));
+            let (state, value) = (c.arg(1), c.arg(2));
             dd.render_states.insert(state, value);
             if s.direct3d {
                 *dd.census.entry(format!("  SetRenderState {state} = {value:#x}")).or_default() += 1;
@@ -1139,27 +1140,27 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if s.trace {
                 eprintln!("  render state {state} = {value:#x}");
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "GetRenderState" if interface == "IDirect3DDevice3" => {
             // (this, state, out): the value last set, 0 if never set.
-            let (state, out) = (arg(c, 1), arg(c, 2));
+            let (state, out) = (c.arg(1), c.arg(2));
             wr32(out, dd.render_states.get(&state).copied().unwrap_or(0));
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "AddViewport" | "SetCurrentViewport" if interface == "IDirect3DDevice3" => {
             // (this, viewport): one viewport, always current.
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         "Flip" if interface == "IDirectDrawSurface4" => {
             // (this, override, flags): shows the back buffer. As on Windows, the surfaces swap
             // their memory: the front buffer object now holds the finished picture and the back
             // buffer object the old one, which the game draws over next. The finished picture
             // goes to the Mac window (display.rs, Metal).
-            let (target, flags) = (arg(c, 1), arg(c, 2));
+            let (target, flags) = (c.arg(1), c.arg(2));
             let back = if target != 0 { Some(target) } else { dd.attached_with(this, DDSCAPS_BACKBUFFER) };
             let (Some(back), true) = (back, dd.surface(this).is_some()) else {
-                stdcall_return(c, 3, DDERR_NOTFOUND);
+                c.ret(3, DDERR_NOTFOUND);
                 return true;
             };
             // DDFLIP_WAIT (1, which the game always passes): Windows shows the new picture at the
@@ -1182,7 +1183,7 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             let front_pixels = dd.surface(this).expect("front").pixels;
             let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
             let Some(back_pixels) = back_pixels else {
-                stdcall_return(c, 3, DDERR_NOTFOUND);
+                c.ret(3, DDERR_NOTFOUND);
                 return true;
             };
             dd.surface(this).expect("front").pixels = back_pixels;
@@ -1266,13 +1267,13 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 crate::miles::save_recording();
                 std::process::exit(4);
             }
-            stdcall_return(c, 3, DD_OK);
+            c.ret(3, DD_OK);
         }
         "Clear2" if interface == "IDirect3DViewport3" => {
             // (this, rect count, D3DRECTs, flags, color, z, stencil): fills the rectangles of the
             // render target (D3DCLEAR_TARGET 1) with the color and of its Z-buffer
             // (D3DCLEAR_ZBUFFER 2) with the depth. No stencil (our depth format has none).
-            let (count, rects, flags, color, z) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), f32::from_bits(arg(c, 5)));
+            let (count, rects, flags, color, z) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4), f32::from_bits(c.arg(5)));
             let target = dd.render_target;
             let zbuffer = dd.attached_with(target, DDSCAPS_ZBUFFER);
             for i in 0..count {
@@ -1295,17 +1296,17 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 let rects: Vec<[i32; 4]> = (0..count).map(|i| read_words::<4>(rects + 16 * i).map(|v| v as i32)).collect();
                 dd.metal.as_mut().expect("metal").clear(t, d, &rects, flags, color, z);
             }
-            stdcall_return(c, 7, DD_OK);
+            c.ret(7, DD_OK);
         }
         "SetViewport2" if interface == "IDirect3DViewport3" => {
             // (this, D3DVIEWPORT2: size, x, y, width, height, clip volume...): recorded.
-            let p = arg(c, 1);
+            let p = c.arg(1);
             dd.viewport = [rd32(p + 4), rd32(p + 8), rd32(p + 12), rd32(p + 16)];
             if s.trace {
                 let [x, y, w, h] = dd.viewport;
                 eprintln!("  viewport {x},{y} {w}x{h}");
             }
-            stdcall_return(c, 2, DD_OK);
+            c.ret(2, DD_OK);
         }
         _ if s.direct3d && record_only_args(interface, method).is_some() => {
             // Phase 4b, first step: Direct3D's drawing only recorded (census), nothing drawn.
@@ -1313,8 +1314,8 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" {
                 // (this, type, vertex format, vertices, count, [indices, index count,] flags):
                 // drawn on Metal (direct3d.rs).
-                let (kind, fvf, vertices, count) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-                let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| (0..arg(c, 6)).map(|i| bridge::raw::rd16(arg(c, 5) + 2 * i)).collect());
+                let (kind, fvf, vertices, count) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
+                let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| (0..c.arg(6)).map(|i| bridge::raw::rd16(c.arg(5) + 2 * i)).collect());
                 let texture = dd.surface(dd.texture0).map(|t| crate::direct3d::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format, facing_arrow: crate::facing_arrows::drawing() });
                 match (read_vertices(fvf, vertices, count), dd.target_mems()) {
                     (Some(v), Some((t, d))) => {
@@ -1325,8 +1326,8 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                             crate::shadow_map::before_draw(z);
                         }
                         crate::shadow_map::collect(kind, &v, indices.as_deref(), &dd.render_states);
-                        let wireframe = crate::smooth_models::wireframe_draw(kind, indices.as_deref(), arg(c, 5));
-                        let smoothed = crate::smooth_models::refine(kind, &v, indices.as_deref(), arg(c, 5));
+                        let wireframe = crate::smooth_models::wireframe_draw(kind, indices.as_deref(), c.arg(5));
+                        let smoothed = crate::smooth_models::refine(kind, &v, indices.as_deref(), c.arg(5));
                         let mut states = dd.render_states.clone();
                         if wireframe {
                             states.insert(8, 2); // D3DRENDERSTATE_FILLMODE: D3DFILL_WIREFRAME
@@ -1344,27 +1345,27 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
             }
             if method.starts_with("Draw") {
                 // (this, primitive type, vertex format, ...): counted by type and format.
-                let (kind, fvf) = (arg(c, 1), arg(c, 2));
-                let vertices = if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" { arg(c, 4) } else { 0 };
+                let (kind, fvf) = (c.arg(1), c.arg(2));
+                let vertices = if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" { c.arg(4) } else { 0 };
                 *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: calls")).or_default() += 1;
                 *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: vertices")).or_default() += vertices as u64;
                 if method == "DrawIndexedPrimitive" {
-                    *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: indices")).or_default() += arg(c, 6) as u64;
+                    *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: indices")).or_default() += c.arg(6) as u64;
                 }
             } else if method == "SetTextureStageState" {
-                let (stage, state, value) = (arg(c, 1), arg(c, 2), arg(c, 3));
+                let (stage, state, value) = (c.arg(1), c.arg(2), c.arg(3));
                 *dd.census.entry(format!("  SetTextureStageState stage {stage} state {state} = {value:#x}")).or_default() += 1;
             } else if method == "SetTexture" {
-                let texture = arg(c, 2);
-                if arg(c, 1) == 0 {
+                let texture = c.arg(2);
+                if c.arg(1) == 0 {
                     dd.texture0 = dd.textures.get(&texture).copied().unwrap_or(0);
                 }
                 let size = dd.textures.get(&texture).copied().and_then(|t| dd.surface(t)).map(|t| format!("{}x{} format {:#x}/{:#x}", t.width, t.height, t.format[1], t.format[3]));
-                *dd.census.entry(format!("  SetTexture stage {} {}", arg(c, 1), size.unwrap_or_else(|| if texture == 0 { "none".into() } else { "unknown".into() }))).or_default() += 1;
+                *dd.census.entry(format!("  SetTexture stage {} {}", c.arg(1), size.unwrap_or_else(|| if texture == 0 { "none".into() } else { "unknown".into() }))).or_default() += 1;
             }
-            stdcall_return(c, n, DD_OK);
+            c.ret(n, DD_OK);
         }
-        // Not yet: rt_dispatch_external stops with "not implemented yet: DDRAW.DLL!I…::Method".
+        // Not yet: the bridge stops with "not implemented yet: DDRAW.DLL!I…::Method".
         _ => return false,
     }
     true

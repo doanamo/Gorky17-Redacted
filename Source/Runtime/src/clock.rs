@@ -15,7 +15,8 @@
 //! it on by n ms without waiting. A game loop that waits for time to pass still gets there,
 //! and how far time moves depends only on what the game did, never on how fast the Mac is.
 
-use bridge::raw::{Cpu, arg, stdcall_return, wr16, wr32};
+use bridge::raw::{wr16, wr32};
+use bridge::windows::WinCall;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How far each reading moves the virtual clock on.
@@ -196,43 +197,43 @@ fn date(t: i64, milliseconds: u16) -> Date {
 }
 
 /// Runs the time function `name`. False if it isn't one of these.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     let s = crate::state();
     let clock = &mut s.clock;
     let trace = s.trace;
     match name {
         "KERNEL32.DLL!QueryPerformanceFrequency" => {
-            write64(arg(c, 0), COUNTER_FREQUENCY);
-            stdcall_return(c, 1, 1)
+            write64(c.arg(0), COUNTER_FREQUENCY);
+            c.ret(1, 1)
         }
         "KERNEL32.DLL!QueryPerformanceCounter" => {
             let t = clock.counter();
             if trace {
                 eprintln!("  QueryPerformanceCounter -> {t}");
             }
-            write64(arg(c, 0), t);
-            stdcall_return(c, 1, 1)
+            write64(c.arg(0), t);
+            c.ret(1, 1)
         }
         "KERNEL32.DLL!GetTickCount" => {
             let t = clock.ticks();
-            stdcall_return(c, 0, t)
+            c.ret(0, t)
         }
         "KERNEL32.DLL!GetSystemTimeAsFileTime" => {
             let t = clock.filetime();
             if trace {
                 eprintln!("  GetSystemTimeAsFileTime -> {t}");
             }
-            write64(arg(c, 0), t);
-            stdcall_return(c, 1, 0)
+            write64(c.arg(0), t);
+            c.ret(1, 0)
         }
         "KERNEL32.DLL!GetLocalTime" => {
             // SYSTEMTIME: eight 16-bit fields.
             let d = clock.local_time();
-            let p = arg(c, 0);
+            let p = c.arg(0);
             for (i, v) in [d.year, d.month, d.day_of_week, d.day, d.hour, d.minute, d.second, d.milliseconds].into_iter().enumerate() {
                 wr16(p + 2 * i as u32, v);
             }
-            stdcall_return(c, 1, 0)
+            c.ret(1, 0)
         }
         _ => return false,
     }

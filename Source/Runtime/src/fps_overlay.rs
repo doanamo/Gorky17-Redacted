@@ -23,10 +23,11 @@
 //! **The command** is registered as the game registers its own (`console_command_register`
 //! `f_00418ca0` fills a 16-byte node: name, function, previous, next, and puts it first in the
 //! list 0x56f280): our node and its name are in the runtime's part of the guest heap, the
-//! function is a placeholder address (kernel32.rs) that `rt_dispatch_external` hands to `call`.
+//! function is a placeholder address (bridge::windows) whose calls reach `call`.
 //! It is registered when the console first runs (console.rs), after the game's own.
 
-use bridge::raw::{Cpu, rd32, read_cstr, stdcall_return, wr32};
+use bridge::raw::{rd32, read_cstr, wr32};
+use bridge::windows::WinCall;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -61,11 +62,11 @@ pub fn register_command() {
 
 /// Our command's function (cdecl, one argument: the rest of the line). `fps` toggles the
 /// overlay, `fps on` / `fps off` set it, `fps game` toggles the game's own counter.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     if name != COMMAND_FUNCTION {
         return false;
     }
-    let args = bridge::raw::arg(c, 0);
+    let args = c.arg(0);
     let line = if args == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(args)).trim().to_ascii_lowercase() };
     match line.as_str() {
         "on" | "1" => set_enabled(true),
@@ -73,7 +74,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         "game" => wr32(GAME_FPS, (rd32(GAME_FPS) == 0) as u32),
         _ => set_enabled(!enabled()),
     }
-    stdcall_return(c, 0, 0); // cdecl: the caller removes the argument
+    c.ret(0, 0); // cdecl: the caller removes the argument
     true
 }
 

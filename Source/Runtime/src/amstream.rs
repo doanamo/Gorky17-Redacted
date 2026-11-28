@@ -23,7 +23,8 @@
 //! addresses are placeholders named "AMSTREAM.DLL!Interface::Method", so `--trace` logs every
 //! call and a method without a stand-in stops the run with its name.
 
-use bridge::raw::{Cpu, arg, rd16, rd32, stdcall_return, wr32};
+use bridge::raw::{rd16, rd32, wr32};
+use bridge::windows::WinCall;
 use crate::ddraw::{Guid, guid, guid_text, read_guid};
 use crate::heap::Heap;
 
@@ -208,16 +209,16 @@ fn stream_time(started: Option<u64>) -> f64 {
 }
 
 /// Runs the AMSTREAM.DLL method `name`. False if it isn't one of these.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     let Some(function) = name.strip_prefix("AMSTREAM.DLL!") else { return false };
     let Some((interface, method)) = function.split_once("::") else { return false };
     let s = crate::state();
     let trace = s.trace;
     let (am, heap) = (&mut s.amstream, &mut s.k32.heap);
-    let this = arg(c, 0);
+    let this = c.arg(0);
     let Some(i) = am.objects.iter().position(|o| o.addr == this) else {
         eprintln!("gorky17: warning: {interface}::{method} on {this:#x}, not one of our objects");
-        stdcall_return(c, 1, E_POINTER);
+        c.ret(1, E_POINTER);
         return true;
     };
     let (kind, owner) = (am.objects[i].interface, am.objects[i].owner);
@@ -225,7 +226,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         "AddRef" => {
             am.objects[i].refs += 1;
             let refs = am.objects[i].refs;
-            stdcall_return(c, 1, refs);
+            c.ret(1, refs);
         }
         "Release" => {
             // At 0 references the object stays in memory (a late call is still caught); the
@@ -241,34 +242,34 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     eprintln!("  multimedia stream {this:#x} released, its video closed");
                 }
             }
-            stdcall_return(c, 1, refs);
+            c.ret(1, refs);
         }
         "QueryInterface" => {
             // (this, interface, out): the video stream answers IDirectDrawMediaStream itself.
-            let (iid, out) = (read_guid(arg(c, 1)), arg(c, 2));
+            let (iid, out) = (read_guid(c.arg(1)), c.arg(2));
             if kind == Interface::VideoStream && iid == IID_IDIRECTDRAWMEDIASTREAM {
                 am.objects[i].refs += 1;
                 wr32(out, this);
-                stdcall_return(c, 3, S_OK);
+                c.ret(3, S_OK);
             } else {
                 eprintln!("gorky17: warning: {interface}::QueryInterface: interface {} not known yet", guid_text(&iid));
                 wr32(out, 0);
-                stdcall_return(c, 3, E_NOINTERFACE);
+                c.ret(3, E_NOINTERFACE);
             }
         }
         "Initialize" if kind == Interface::MultiMediaStream => {
             // (this, stream type, flags, filter graph): for reading; nothing to set up.
-            stdcall_return(c, 4, S_OK);
+            c.ret(4, S_OK);
         }
         "AddMediaStream" if kind == Interface::MultiMediaStream => {
             // (this, source object, purpose, flags, out stream or null).
-            let (purpose, out) = (read_guid(arg(c, 2)), arg(c, 4));
+            let (purpose, out) = (read_guid(c.arg(2)), c.arg(4));
             let (interface, which) = match purpose {
                 MSPID_PRIMARYVIDEO => (Interface::VideoStream, "video"),
                 MSPID_PRIMARYAUDIO => (Interface::AudioStream, "audio"),
                 _ => {
                     eprintln!("gorky17: warning: AddMediaStream: purpose {} not known", guid_text(&purpose));
-                    stdcall_return(c, 5, E_FAIL);
+                    c.ret(5, E_FAIL);
                     return true;
                 }
             };
@@ -286,11 +287,11 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             if trace {
                 eprintln!("  {which} stream {stream:#x}");
             }
-            stdcall_return(c, 5, S_OK);
+            c.ret(5, S_OK);
         }
         "OpenFile" if kind == Interface::MultiMediaStream => {
             // (this, path (UTF-16), flags): the file found like the game's other files.
-            let path = read_wstr(arg(c, 1));
+            let path = read_wstr(c.arg(1));
             let found = s.files.host_path(&path);
             let result = match found.as_ref().map(|p| crate::ffmpeg::Video::open(p)) {
                 Some(Ok(video)) => {
@@ -327,11 +328,11 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     E_FAIL
                 }
             };
-            stdcall_return(c, 3, result);
+            c.ret(3, result);
         }
         "GetMediaStream" if kind == Interface::MultiMediaStream => {
             // (this, purpose, out).
-            let (purpose, out) = (read_guid(arg(c, 1)), arg(c, 2));
+            let (purpose, out) = (read_guid(c.arg(1)), c.arg(2));
             let st = am.stream(this).expect("stream");
             let stream = match purpose {
                 MSPID_PRIMARYVIDEO => st.video_stream,
@@ -340,16 +341,16 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             };
             if stream == 0 {
                 wr32(out, 0);
-                stdcall_return(c, 3, MS_E_NOSTREAM);
+                c.ret(3, MS_E_NOSTREAM);
             } else {
                 am.objects.iter_mut().find(|o| o.addr == stream).expect("stream object").refs += 1;
                 wr32(out, stream);
-                stdcall_return(c, 3, S_OK);
+                c.ret(3, S_OK);
             }
         }
         "SetState" if kind == Interface::MultiMediaStream => {
             // (this, state): running starts the stream's clock.
-            let state = arg(c, 1);
+            let state = c.arg(1);
             let now = s.clock.counter();
             let st = s.amstream.stream(this).expect("stream");
             st.started = if state == STREAMSTATE_RUN { Some(now) } else { None };
@@ -366,11 +367,11 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 }
                 None => audio.stop(at, sound_voice(this)),
             }
-            stdcall_return(c, 2, S_OK);
+            c.ret(2, S_OK);
         }
         "GetDuration" | "GetTime" if kind == Interface::MultiMediaStream => {
             // (this, out STREAM_TIME): 100 ns units, 64 bits.
-            let out = arg(c, 1);
+            let out = c.arg(1);
             let st = am.stream(this).expect("stream");
             let (mut duration, started) = (st.video.as_ref().map_or(0.0, |v| v.duration), st.started);
             // --skip-videos-after: a shorter duration. The game's player (play_video,
@@ -385,34 +386,34 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             let t = (seconds * 1e7) as u64;
             wr32(out, t as u32);
             wr32(out + 4, (t >> 32) as u32);
-            stdcall_return(c, 2, S_OK);
+            c.ret(2, S_OK);
         }
         "CreateSample" if kind == Interface::VideoStream => {
             // (this, surface or null, rect or null, flags, out sample): with no surface given,
             // one of the video's size in RGB 565 (the display's format).
-            let (given, out) = (arg(c, 1), arg(c, 4));
+            let (given, out) = (c.arg(1), c.arg(4));
             if given != 0 {
                 eprintln!("gorky17: warning: CreateSample with the game's own surface: not supported yet");
-                stdcall_return(c, 5, E_FAIL);
+                c.ret(5, E_FAIL);
                 return true;
             }
             let Some((w, h)) = am.stream(owner).and_then(|st| st.video.as_ref()).map(|v| (v.width, v.height)) else {
-                stdcall_return(c, 5, E_FAIL);
+                c.ret(5, E_FAIL);
                 return true;
             };
             let surface = s.ddraw.create_video_surface(heap, w, h);
             let sample = s.amstream.create(heap, Interface::Sample, owner);
             s.amstream.stream(owner).expect("stream").surface = surface;
             wr32(out, sample);
-            stdcall_return(c, 5, S_OK);
+            c.ret(5, S_OK);
         }
         "GetSurface" if kind == Interface::Sample => {
             // (this, out surface, out rect): the surface (with a reference) and its whole size.
-            let (out, rect) = (arg(c, 1), arg(c, 2));
+            let (out, rect) = (c.arg(1), c.arg(2));
             let surface = am.stream(owner).map_or(0, |st| st.surface);
             let size = s.ddraw.surface(surface).map(|sf| (sf.width, sf.height));
             let Some((w, h)) = size else {
-                stdcall_return(c, 3, E_FAIL);
+                c.ret(3, E_FAIL);
                 return true;
             };
             s.ddraw.add_ref(surface);
@@ -424,13 +425,13 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     wr32(rect + 4 * k as u32, v);
                 }
             }
-            stdcall_return(c, 3, S_OK);
+            c.ret(3, S_OK);
         }
         "Update" if kind == Interface::Sample => {
             // (this, flags, event, APC, APC data): the picture at the stream's time into the
             // sample's surface.
             let Some(st) = am.stream(owner) else {
-                stdcall_return(c, 5, E_FAIL);
+                c.ret(5, E_FAIL);
                 return true;
             };
             let (started, surface) = (st.started, st.surface);
@@ -457,7 +458,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             if let Some(ms) = pause.filter(|_| !s.clock.is_deterministic()) {
                 crate::threads::sleep(ms);
             }
-            stdcall_return(c, 5, S_OK);
+            c.ret(5, S_OK);
         }
         _ => return false,
     }

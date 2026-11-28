@@ -22,7 +22,8 @@
 //! the rules of Recompiler Design section 15 apply: nothing that needs cleanup (Vec, String,
 //! locks) is alive while it runs.
 
-use bridge::raw::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32};
+use bridge::raw::{rd32, read_cstr, wr32};
+use bridge::windows::WinCall;
 use crate::window::{self, Event, Request};
 use std::collections::VecDeque;
 
@@ -225,11 +226,11 @@ impl User32 {
 
 /// Calls a window procedure (stdcall: hwnd, message, wParam, lParam) and returns its result.
 /// Section 15: the caller holds nothing that needs cleanup; neither does this function.
-pub fn call_window_proc(c: &mut Cpu, window_proc: u32, hwnd: u32, message: u32, wparam: u32, lparam: u32) -> u32 {
+pub fn call_window_proc(c: &mut WinCall, window_proc: u32, hwnd: u32, message: u32, wparam: u32, lparam: u32) -> u32 {
     if crate::state().trace {
         eprintln!("  -> window procedure {window_proc:#x}(message {message:#x}, {wparam:#x}, {lparam:#x})");
     }
-    bridge::raw::call_guest(c, window_proc, &[hwnd, message, wparam, lparam])
+    c.callback(window_proc, &[hwnd, message, wparam, lparam])
 }
 
 /// A resource name: a number (MAKEINTRESOURCE) or a string.
@@ -238,10 +239,10 @@ fn resource_id(name: u32) -> u32 {
 }
 
 /// Runs the USER32 or GDI32 function `name`. False if it isn't one of these.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     if name == "GDI32.DLL!GetStockObject" {
-        let i = arg(c, 0);
-        stdcall_return(c, 1, GDI_OBJECTS + i);
+        let i = c.arg(0);
+        c.ret(1, GDI_OBJECTS + i);
         return true;
     }
     let Some(function) = name.strip_prefix("USER32.DLL!") else { return false };
@@ -253,23 +254,23 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         "LoadCursorA" => {
             // (instance, name): the system's cursors (IDC_ARROW = 0x7f00, ...); a handle that
             // names it. The game draws its own cursor in the picture.
-            let id = resource_id(arg(c, 1));
-            stdcall_return(c, 2, CURSOR_HANDLES + (id & 0xffff));
+            let id = resource_id(c.arg(1));
+            c.ret(2, CURSOR_HANDLES + (id & 0xffff));
         }
         "LoadIconA" => {
-            let id = resource_id(arg(c, 1));
-            stdcall_return(c, 2, ICON_HANDLES + (id & 0xffff));
+            let id = resource_id(c.arg(1));
+            c.ret(2, ICON_HANDLES + (id & 0xffff));
         }
         "RegisterClassExA" => {
             // WNDCLASSEXA: size 0, style 4, window procedure 8, ..., class name 40.
-            let p = arg(c, 0);
+            let p = c.arg(0);
             let (window_proc, class_name) = (rd32(p + 8), rd32(p + 40));
             let name = if class_name < 0x1_0000 { format!("#{class_name}") } else { String::from_utf8_lossy(&read_cstr(class_name)).into_owned() };
             u.classes.push(Class { name, window_proc });
-            stdcall_return(c, 1, FIRST_ATOM + u.classes.len() as u32 - 1);
+            c.ret(1, FIRST_ATOM + u.classes.len() as u32 - 1);
         }
         "GetSystemMetrics" => {
-            let result = match arg(c, 0) {
+            let result = match c.arg(0) {
                 0 => SCREEN_WIDTH,  // SM_CXSCREEN
                 1 => SCREEN_HEIGHT, // SM_CYSCREEN
                 n => {
@@ -277,72 +278,65 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     0
                 }
             };
-            stdcall_return(c, 1, result);
+            c.ret(1, result);
         }
         "AdjustWindowRect" => {
             // (rect, style, menu): the Mac adds its own title bar outside the size the game
             // asks for, so the rectangle stays as it is (CreateWindowExA takes it as the inside).
-            stdcall_return(c, 3, 1);
+            c.ret(3, 1);
         }
         "SetRect" => {
-            let p = arg(c, 0);
+            let p = c.arg(0);
             for i in 0..4 {
-                wr32(p + 4 * i, arg(c, 1 + i));
+                wr32(p + 4 * i, c.arg(1 + i));
             }
-            stdcall_return(c, 5, 1);
+            c.ret(5, 1);
         }
         "CreateWindowExA" => {
             // (ex style, class, title, style, x, y, width, height, parent, menu, instance, param)
-            let class = arg(c, 1);
+            let class = c.arg(1);
             let class_name = if class < 0x1_0000 { format!("#{class}") } else { String::from_utf8_lossy(&read_cstr(class)).into_owned() };
-            let title = if arg(c, 2) == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(arg(c, 2))).into_owned() };
-            let (width, height) = (arg(c, 6), arg(c, 7));
+            let title = if c.arg(2) == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(c.arg(2))).into_owned() };
+            let (width, height) = (c.arg(6), c.arg(7));
             let window_proc = u.classes.iter().find(|k| k.name.eq_ignore_ascii_case(&class_name)).map(|k| k.window_proc);
             let Some(window_proc) = window_proc else {
                 eprintln!("gorky17: warning: CreateWindowExA: no window class \"{class_name}\"");
-                stdcall_return(c, 12, 0);
+                c.ret(12, 0);
                 return true;
             };
             if u.main_window().is_some() {
                 eprintln!("gorky17: warning: CreateWindowExA: a second window (only one Mac window so far)");
-                stdcall_return(c, 12, 0);
+                c.ret(12, 0);
                 return true;
             }
             let (reply, answer) = std::sync::mpsc::channel();
             window::request(Request::Create { title: title.clone(), width, height, reply });
             if answer.recv() != Ok(true) {
-                stdcall_return(c, 12, 0);
+                c.ret(12, 0);
                 return true;
             }
             eprintln!("gorky17: window \"{title}\": {width}x{height}");
             drop((title, class_name, answer));
-            u.windows.push(Some(Win { window_proc, width, height, style: arg(c, 3), ex_style: arg(c, 0), user_data: 0 }));
+            u.windows.push(Some(Win { window_proc, width, height, style: c.arg(3), ex_style: c.arg(0), user_data: 0 }));
             let hwnd = WINDOW_HANDLES + 4 * (u.windows.len() as u32 - 1);
             // WM_CREATE with a CREATESTRUCTA (48 bytes, on the game's stack): the arguments in
             // reverse order. -1 from the window procedure means "don't create".
-            let (style, ex_style, x, y) = (arg(c, 3), arg(c, 0), arg(c, 4), arg(c, 5));
-            let fields = [arg(c, 11), arg(c, 10), arg(c, 9), arg(c, 8), height, width, y, x, style, arg(c, 2), class, ex_style];
-            let saved_esp = c.esp;
-            c.esp -= 48;
-            let create = c.esp;
-            for (i, v) in fields.into_iter().enumerate() {
-                wr32(create + 4 * i as u32, v);
-            }
-            let result = call_window_proc(c, window_proc, hwnd, WM_CREATE, 0, create);
-            c.esp = saved_esp;
+            let (style, ex_style, x, y) = (c.arg(3), c.arg(0), c.arg(4), c.arg(5));
+            let fields = [c.arg(11), c.arg(10), c.arg(9), c.arg(8), height, width, y, x, style, c.arg(2), class, ex_style];
+            let result = c.with_stack_words(&fields, |c, create| call_window_proc(c, window_proc, hwnd, WM_CREATE, 0, create));
             if result == u32::MAX {
                 crate::state().user32.windows[((hwnd - WINDOW_HANDLES) / 4) as usize] = None;
                 window::request(Request::Destroy);
-                stdcall_return(c, 12, 0);
+                c.ret(12, 0);
                 return true;
             }
-            stdcall_return(c, 12, hwnd);
+            c.ret(12, hwnd);
         }
         "ShowWindow" => {
             // (window, how): shown unless SW_HIDE (0); sends WM_SHOWWINDOW and WM_SIZE.
-            let (hwnd, how) = (arg(c, 0), arg(c, 1));
+            let (hwnd, how) = (c.arg(0), c.arg(1));
             let Some(w) = u.window(hwnd) else {
-                stdcall_return(c, 2, 0);
+                c.ret(2, 0);
                 return true;
             };
             let (window_proc, size) = (w.window_proc, w.height << 16 | w.width);
@@ -360,11 +354,11 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             }
             call_window_proc(c, window_proc, hwnd, WM_SHOWWINDOW, (how != 0) as u32, 0);
             call_window_proc(c, window_proc, hwnd, WM_SIZE, 0, size);
-            stdcall_return(c, 2, 0); // it wasn't visible before
+            c.ret(2, 0); // it wasn't visible before
         }
         "UpdateWindow" => {
             // Would send WM_PAINT for a damaged window; the game paints with DirectDraw.
-            stdcall_return(c, 1, 1);
+            c.ret(1, 1);
         }
         "WaitMessage" => {
             // (): sleeps until a message is waiting. The game calls it while it is paused
@@ -380,12 +374,12 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
             }
-            stdcall_return(c, 0, 1);
+            c.ret(0, 1);
         }
         "PeekMessageA" => {
             // (message out, window, first, last, flags): the next message in the range (0, 0:
             // any), removed with PM_REMOVE. MSG: window, message, wParam, lParam, time, point.
-            let (out, first, last, flags) = (arg(c, 0), arg(c, 2), arg(c, 3), arg(c, 4));
+            let (out, first, last, flags) = (c.arg(0), c.arg(2), c.arg(3), c.arg(4));
             u.collect_events();
             let wanted = |m: u32| (first == 0 && last == 0) || (first..=last).contains(&m);
             let found = u.queue.iter().position(|m| wanted(m[1]));
@@ -400,12 +394,12 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 }
                 None => 0,
             };
-            stdcall_return(c, 5, result);
+            c.ret(5, result);
         }
         "TranslateMessage" => {
             // (MSG): a key press that types a character gets its WM_CHAR (WM_SYSCHAR with Alt)
             // posted, to come next. Returns whether it translated.
-            let m = arg(c, 0);
+            let m = c.arg(0);
             let (hwnd, message, wparam, lparam) = (rd32(m), rd32(m + 4), rd32(m + 8), rd32(m + 12));
             let translated = match u.input.take_char(message, wparam, lparam) {
                 Some([cm, cw, cl]) => {
@@ -414,76 +408,76 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 }
                 None => 0,
             };
-            stdcall_return(c, 1, translated);
+            c.ret(1, translated);
         }
         "DispatchMessageA" => {
-            let m = arg(c, 0);
+            let m = c.arg(0);
             let (hwnd, message, wparam, lparam) = (rd32(m), rd32(m + 4), rd32(m + 8), rd32(m + 12));
             let result = match u.window(hwnd).map(|w| w.window_proc) {
                 Some(window_proc) => call_window_proc(c, window_proc, hwnd, message, wparam, lparam),
                 None => 0,
             };
-            stdcall_return(c, 1, result);
+            c.ret(1, result);
         }
         "SendMessageA" => {
-            let (hwnd, message, wparam, lparam) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+            let (hwnd, message, wparam, lparam) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
             let result = match u.window(hwnd).map(|w| w.window_proc) {
                 Some(window_proc) => call_window_proc(c, window_proc, hwnd, message, wparam, lparam),
                 None => 0,
             };
-            stdcall_return(c, 4, result);
+            c.ret(4, result);
         }
         "PostMessageA" => {
-            let m = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
+            let m = [c.arg(0), c.arg(1), c.arg(2), c.arg(3)];
             u.queue.push_back(m);
-            stdcall_return(c, 4, 1);
+            c.ret(4, 1);
         }
         "DefWindowProcA" => {
             // What Windows does with a message the game doesn't handle: nothing that matters
             // here (WM_NCCREATE must say yes).
-            let message = arg(c, 1);
-            stdcall_return(c, 4, (message == WM_NCCREATE) as u32);
+            let message = c.arg(1);
+            c.ret(4, (message == WM_NCCREATE) as u32);
         }
         "GetForegroundWindow" => {
             let active = crate::state().clock.is_deterministic() || window::background() || window::game_active();
             let result = if active { u.main_window().unwrap_or(0) } else { 0 };
-            stdcall_return(c, 0, result);
+            c.ret(0, result);
         }
         "ShowCursor" => {
-            let show = arg(c, 0) != 0;
+            let show = c.arg(0) != 0;
             u.cursor_count += if show { 1 } else { -1 };
             if u.cursor_count == 0 || u.cursor_count == -1 {
                 window::request(Request::CursorVisible(u.cursor_count >= 0));
             }
-            stdcall_return(c, 1, u.cursor_count as u32);
+            c.ret(1, u.cursor_count as u32);
         }
         "GetCursorPos" => {
             // (point): the mouse in screen coordinates: the game's window covers its 640x480
             // screen, so the point in the picture (input.rs; the centre until it moves).
             u.collect_events();
-            let (p, (x, y)) = (arg(c, 0), u.input.mouse);
+            let (p, (x, y)) = (c.arg(0), u.input.mouse);
             wr32(p, x);
             wr32(p + 4, y);
-            stdcall_return(c, 1, 1);
+            c.ret(1, 1);
         }
         "GetAsyncKeyState" => {
             // (virtual key): bit 15 while the key or mouse button is held.
             u.collect_events();
-            let vk = arg(c, 0);
-            stdcall_return(c, 1, u.input.async_key_state(vk));
+            let vk = c.arg(0);
+            c.ret(1, u.input.async_key_state(vk));
         }
         "ScreenToClient" | "ClientToScreen" => {
             // (window, point): the game's window covers its whole 640x480 screen at 0,0 (the Mac
             // window is that screen), so the coordinates stay the same.
-            stdcall_return(c, 2, 1);
+            c.ret(2, 1);
         }
         "ClipCursor" => {
             // Keeps the cursor inside a rectangle; accepted, no effect: the window holds the
             // cursor by itself while the game is played, not in its menus (trap.rs).
-            stdcall_return(c, 1, 1);
+            c.ret(1, 1);
         }
         "GetClientRect" | "GetWindowRect" => {
-            let (hwnd, rect) = (arg(c, 0), arg(c, 1));
+            let (hwnd, rect) = (c.arg(0), c.arg(1));
             let result = match u.window(hwnd) {
                 Some(w) => {
                     for (i, v) in [0, 0, w.width, w.height].into_iter().enumerate() {
@@ -493,16 +487,16 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 }
                 None => 0,
             };
-            stdcall_return(c, 2, result);
+            c.ret(2, result);
         }
         "GetWindowLongA" | "SetWindowLongA" => {
             // (window, index[, value]): the window's style, extended style, window procedure,
             // user data; Set returns the old value.
             let set = function == "SetWindowLongA";
-            let (hwnd, index, value) = (arg(c, 0), arg(c, 1) as i32, if set { arg(c, 2) } else { 0 });
+            let (hwnd, index, value) = (c.arg(0), c.arg(1) as i32, if set { c.arg(2) } else { 0 });
             let n = if set { 3 } else { 2 };
             let Some(w) = u.window_mut(hwnd) else {
-                stdcall_return(c, n, 0);
+                c.ret(n, 0);
                 return true;
             };
             let field = match index {
@@ -511,12 +505,12 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 GWL_EXSTYLE => &mut w.ex_style,
                 GWL_USERDATA => &mut w.user_data,
                 GWL_HINSTANCE if !set => {
-                    stdcall_return(c, n, INSTANCE);
+                    c.ret(n, INSTANCE);
                     return true;
                 }
                 _ => {
                     eprintln!("gorky17: warning: {function}: index {index} not known yet");
-                    stdcall_return(c, n, 0);
+                    c.ret(n, 0);
                     return true;
                 }
             };
@@ -527,16 +521,16 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     eprintln!("  window style {old:#x} -> {value:#x}");
                 }
             }
-            stdcall_return(c, n, old);
+            c.ret(n, old);
         }
         "SetWindowPos" => {
             // (window, insert after, x, y, width, height, flags). The Mac window keeps its
             // place; a new size is kept and sent as WM_SIZE (Windows' DefWindowProc does that).
             // The screen is 640x480, so full screen (style WS_POPUP, the screen's size) is the
             // same size as the window; real full screen on the Mac comes with the picture.
-            let (hwnd, width, height, flags) = (arg(c, 0), arg(c, 4), arg(c, 5), arg(c, 6));
+            let (hwnd, width, height, flags) = (c.arg(0), c.arg(4), c.arg(5), c.arg(6));
             let Some(w) = u.window_mut(hwnd) else {
-                stdcall_return(c, 7, 0);
+                c.ret(7, 0);
                 return true;
             };
             let resized = flags & SWP_NOSIZE == 0 && (width, height) != (w.width, w.height);
@@ -548,20 +542,20 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             if resized {
                 call_window_proc(c, window_proc, hwnd, WM_SIZE, 0, size);
             }
-            stdcall_return(c, 7, 1);
+            c.ret(7, 1);
         }
         "InvalidateRect" => {
             // (window, rectangle, erase): would lead to WM_PAINT; the game draws with DirectDraw.
-            stdcall_return(c, 3, 1);
+            c.ret(3, 1);
         }
         "DestroyWindow" => {
-            let hwnd = arg(c, 0);
+            let hwnd = c.arg(0);
             let i = hwnd.wrapping_sub(WINDOW_HANDLES) / 4;
             let ok = u.windows.get_mut(i as usize).and_then(|w| w.take()).is_some();
             if ok {
                 window::request(Request::Destroy);
             }
-            stdcall_return(c, 1, ok as u32);
+            c.ret(1, ok as u32);
         }
         _ => return false,
     }

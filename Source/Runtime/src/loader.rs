@@ -17,12 +17,9 @@ use std::ffi::c_void;
 pub const STACK_LIMIT: u32 = 0x0020_0000;
 pub const STACK_TOP: u32 = 0x0030_0000;
 pub const TIB: u32 = 0x7ffd_e000;
-/// Windows functions are reached through placeholder addresses: IMPORT_BASE + their index in
-/// `Image::imports`. A call to one ends in rt_dispatch_external, which looks the name up.
-pub const IMPORT_BASE: u32 = 0xffff_0000;
 
 /// The exe after loading: its entry point and every Windows function it imports, as
-/// "KERNEL32.DLL!GetVersion" (index = placeholder - IMPORT_BASE).
+/// "KERNEL32.DLL!GetVersion" (each reached through its placeholder, bridge::windows).
 pub struct Image {
     pub base: u32,
     pub entry: u32,
@@ -96,23 +93,12 @@ pub fn load(path: &str) -> Image {
                 let _hint = rd16(base + entry);
                 String::from_utf8_lossy(&read_cstr(base + entry + 2)).into_owned()
             };
-            wr32(table + 4 * i, IMPORT_BASE + imports.len() as u32);
-            imports.push(format!("{dll}!{name}"));
+            let name = format!("{dll}!{name}");
+            wr32(table + 4 * i, bridge::windows::placeholder(&name));
+            imports.push(name);
             i += 1;
         }
         dir += 20;
     }
     Image { base, entry, imports }
-}
-
-/// The main thread's data block: fs:[0] heads the exception handler chain (empty: -1),
-/// fs:[4] and fs:[8] are the stack's top and limit, fs:[0x18] points to the block itself.
-pub fn setup_thread(c: &mut bridge::raw::Cpu) {
-    c.fs_base = TIB;
-    wr32(TIB, 0xffff_ffff);
-    wr32(TIB + 4, STACK_TOP);
-    wr32(TIB + 8, STACK_LIMIT);
-    wr32(TIB + 0x18, TIB);
-    c.esp = STACK_TOP;
-    c.fpu.control = 0x27f; // Windows' default: round to nearest, 53-bit precision, exceptions masked
 }

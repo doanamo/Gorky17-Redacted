@@ -1,8 +1,8 @@
 //! Gorky 17 for macOS: the runtime around the recompiled game.
 //!
 //! Starts the native program the way Windows starts gorky17.exe (loader.rs), then runs it: the
-//! recompiled C (game.o) calls back here for every Windows function (rt_dispatch_external),
-//! for hooks (rt_entered, rt_replaced) and for fatal errors (rt_fatal). Exceptions are handled by our
+//! recompiled C (game.o) calls the bridge for every Windows function (bridge::windows), which
+//! hands it to `windows_call` here, and for hooks. Exceptions are handled by our
 //! C in native.o (RaiseException, RtlUnwind), and so is code the game copies into .data and
 //! patches (copied_code.c).
 //!
@@ -223,30 +223,9 @@ mod wide_menu;
 mod window;
 mod zoom;
 
-use bridge::raw::{Cpu, push32, rd32};
-use std::ffi::{CStr, c_char};
 
-unsafe extern "C-unwind" {
-    /// native.o: Windows' exception functions, and the handler of Windows' own record.
-    fn rt_RaiseException(c: *mut Cpu);
-    fn rt_RtlUnwind(c: *mut Cpu);
-    fn rt_nested_handler(c: *mut Cpu);
-    /// native.o (copied_code.c): code the game copied into .data and patched; runs the
-    /// hand-written C for it and returns 1 if `addr` is one of the buffers.
-    fn rt_copied_code(c: *mut Cpu, addr: u32) -> i32;
-    fn rt_generated_code(c: *mut Cpu, addr: u32) -> i32;
-    fn rt_generated_code_describe(addr: u32, out: *mut u8, size: i32) -> i32;
-}
-
-/// guest.h RT_NESTED_HANDLER: the handler address of Windows' own exception record.
-const RT_NESTED_HANDLER: u32 = 0xfffe_fff0;
-/// Return address given to the entry point: reaching it means the program returned.
-const PROGRAM_RETURNED: u32 = 0xfffe_0000;
 /// Everything the runtime keeps, used by the game thread only.
 pub struct State {
-    /// Windows function names by placeholder (index = address - IMPORT_BASE): the exe's imports,
-    /// then any found at run time with GetProcAddress.
-    pub names: Vec<String>,
     pub trace: bool,
     /// --test-picture: show display.rs's test picture when the window opens.
     pub test_picture: bool,
@@ -511,13 +490,6 @@ pub fn save_now(every: u32, from: u32, n: u32) -> bool {
 
 static mut STATE: Option<State> = None;
 
-thread_local! {
-    /// Copied-code addresses already traced (rt_dispatch_external).
-    static COPIED_CODE_TRACED: std::cell::RefCell<std::collections::BTreeSet<u32>> = Default::default();
-    /// Generated-code trace lines already printed (rt_dispatch_external).
-    static GENERATED_CODE_TRACED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
-}
-
 pub fn state() -> &'static mut State {
     unsafe { (*(&raw mut STATE)).as_mut().expect("runtime not started") }
 }
@@ -727,6 +699,12 @@ fn game() {
             std::process::exit(1);
         }
     }
+    bridge::windows::install(bridge::windows::Handlers {
+        call: windows_call,
+        before: threads::switch_point,
+        frame_extra: widescreen::frame_extra,
+        trace: || state().trace,
+    });
     loader::reserve_memory();
     let image = loader::load(&exe);
     hooks::install();
@@ -739,7 +717,6 @@ fn game() {
     }
     unsafe {
         STATE = Some(State {
-            names: image.imports,
             trace: flag("--trace"),
             test_picture: flag("--test-picture"),
             direct3d: !flag("--software"),
@@ -849,126 +826,51 @@ fn game() {
         });
     }
 
-    // The first thread: registers, data block, stack; then the entry point, as if called.
-    let mut c: Cpu = unsafe { std::mem::zeroed() };
-    loader::setup_thread(&mut c);
-    push32(&mut c, PROGRAM_RETURNED);
-    bridge::raw::dispatch(&mut c, entry);
-    eprintln!("gorky17: the entry point returned (eax = {:#x})", c.eax);
+    // The first thread: data block and stack; then the entry point, as if called.
+    let memory = bridge::windows::ThreadMemory { stack_limit: loader::STACK_LIMIT, stack_top: loader::STACK_TOP, tib: loader::TIB };
+    let result = bridge::windows::run_program(entry, memory);
+    eprintln!("gorky17: the entry point returned (eax = {result:#x})");
 }
 
-/// Every call to an address that isn't a recompiled function: Windows functions (placeholders),
-/// Windows' own exception record, code the game copied into .data, or something unknown (fatal).
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
-    bridge::raw::enter(c);
-    let c = unsafe { &mut *c };
-    if addr == RT_NESTED_HANDLER {
-        unsafe { rt_nested_handler(c) };
-        return;
+/// A Windows function, called by the game (bridge::windows): the stand-in modules in turn, then
+/// the trace line.
+fn windows_call(call: &mut bridge::windows::WinCall) -> bool {
+    let (name, from) = (call.name(), call.caller());
+    // ExitThread jumps back to the thread's start (threads.c), over this function.
+    if name == "KERNEL32.DLL!ExitThread" {
+        trace_call(name, from, None);
     }
-    if addr == PROGRAM_RETURNED {
-        eprintln!("gorky17: the program returned from its entry point (eax = {:#x})", c.eax);
-        std::process::exit(c.eax as i32);
+    // The main menu's "continue" (cdecl, one argument the caller removes).
+    if name == continue_game::CALLBACK {
+        trace_call(name, from, None);
+        continue_game::clicked();
+        call.ret_cdecl_void();
+        return true;
     }
-    // Copied code: the C may stop the program (rt_fatal) if the copy changed unexpectedly.
-    // The Software Renderer calls its copied span code for every line it draws, so only the
-    // first call of each address is traced.
-    if unsafe { rt_copied_code(c, addr) } != 0 {
-        if state().trace && COPIED_CODE_TRACED.with(|t| t.borrow_mut().insert(addr)) {
-            eprintln!("call copied code {addr:#x} (hand-written C; first call, later ones not traced)");
-        }
-        return;
+    let c = &mut *call;
+    let done = clock::call(c, name)
+        || fps_overlay::call(c, name)
+        || weaken::call(c, name)
+        || threads::call(c)
+        || kernel32::call(c, name)
+        || registry::call(c, name)
+        || user32::call(c, name)
+        || ddraw::call(c, name)
+        || miles::call(c, name)
+        || ole32::call(c, name)
+        || amstream::call(c, name);
+    if !done {
+        return false;
     }
-    let index = addr.wrapping_sub(loader::IMPORT_BASE) as usize;
-    let s = state();
-    if addr < loader::IMPORT_BASE || index >= s.names.len() {
-        // Code generated at run time (pixel converters): the C reads its parameters from the bytes.
-        // Traced once per address and kind (a stack buffer may hold different converters).
-        if state().trace {
-            let mut text = [0u8; 400];
-            let n = unsafe { rt_generated_code_describe(addr, text.as_mut_ptr(), text.len() as i32) };
-            if n > 0 {
-                let text = String::from_utf8_lossy(&text[..(n as usize).min(text.len() - 1)]).to_string();
-                let line = format!("call generated code {addr:#x} ({text}; hand-written C; first call, later ones not traced)");
-                if GENERATED_CODE_TRACED.with(|t| t.borrow_mut().insert(line.clone())) {
-                    eprintln!("{line}");
-                }
-            }
-        }
-        if unsafe { rt_generated_code(c, addr) } != 0 {
-            return;
-        }
-        fatal(c, addr, "call to an address that is neither game code nor a Windows function");
-    }
-    let name: &'static str = unsafe { &*(s.names[index].as_str() as *const str) };
-    let from = rd32(c.esp);
-    // Another game thread may run first, if its sleep is over (threads.rs).
-    threads::switch_point();
-    // Exceptions: our C may longjmp from here, over this function (nothing here needs cleanup).
-    match name {
-        "KERNEL32.DLL!RaiseException" => {
-            trace_call(name, from, None);
-            unsafe { rt_RaiseException(c) };
-            return;
-        }
-        // ExitThread jumps back to the thread's start (threads.c), over this function.
-        "KERNEL32.DLL!ExitThread" => {
-            trace_call(name, from, None);
-            threads::call(c, name);
-            unreachable!();
-        }
-        "KERNEL32.DLL!RtlUnwind" => {
-            trace_call(name, from, None);
-            unsafe { rt_RtlUnwind(c) };
-            return;
-        }
-        // The main menu's "continue" (cdecl, one argument the caller removes).
-        continue_game::CALLBACK => {
-            trace_call(name, from, None);
-            continue_game::clicked();
-            c.esp += 4; // the return address
-            return;
-        }
-        _ => {}
-    }
-    if !clock::call(c, name) && !fps_overlay::call(c, name) && !weaken::call(c, name)  && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
-        fatal(c, from, &format!("Windows function not implemented yet: {name}"));
-    }
-    trace_call(name, from, Some(c.eax));
+    trace_call(name, from, Some(call.result()));
+    true
 }
 
-fn trace_call(name: &str, from: u32, result: Option<u32>) {
+fn trace_call(name: &str, from: bridge::Caller, result: Option<u32>) {
     if state().trace {
         match result {
             Some(r) => eprintln!("call {name} from {from:#x} -> {r:#x}"),
             None => eprintln!("call {name} from {from:#x}"),
         }
     }
-}
-
-/// The frame's width beyond 640, for the instructions the hooks file's `width` lines name
-/// (widescreen.rs).
-#[unsafe(no_mangle)]
-pub extern "C" fn rt_frame_extra() -> u32 {
-    widescreen::frame_extra()
-}
-
-/// guest.h rt_fatal: something the original program would crash on, or a gap of ours.
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn rt_fatal(c: *mut Cpu, addr: u32, what: *const c_char) -> ! {
-    let what = unsafe { CStr::from_ptr(what) }.to_string_lossy();
-    fatal(unsafe { &*c }, addr, &what)
-}
-
-fn fatal(c: &Cpu, addr: u32, what: &str) -> ! {
-    eprintln!("gorky17: fatal at {addr:#x}: {what}");
-    eprintln!(
-        "  eax={:08x} ecx={:08x} edx={:08x} ebx={:08x} esp={:08x} ebp={:08x} esi={:08x} edi={:08x}",
-        c.eax, c.ecx, c.edx, c.ebx, c.esp, c.ebp, c.esi, c.edi
-    );
-    // The top of the stack: for a bad call, the first word is the caller's return address.
-    let words: Vec<String> = (0..8).map(|i| format!("{:08x}", rd32(c.esp.wrapping_add(4 * i)))).collect();
-    eprintln!("  stack: {}", words.join(" "));
-    std::process::exit(2);
 }

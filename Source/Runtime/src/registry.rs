@@ -17,7 +17,8 @@
 //!   values, closes it), so settings survive a crash.
 //! - Key and value names don't care about case, as on Windows.
 
-use bridge::raw::{Cpu, arg, rd32, read_cstr, stdcall_return, wr32, write_bytes};
+use bridge::raw::{rd32, read_cstr, wr32, write_bytes};
+use bridge::windows::WinCall;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -316,7 +317,7 @@ fn parse_value(line: &[u8]) -> Option<(String, u32, Vec<u8>)> {
 }
 
 /// Runs the registry function `name` ("ADVAPI32.DLL!RegCloseKey"). False if it isn't one.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     let Some(function) = name.strip_prefix("ADVAPI32.DLL!") else { return false };
     let mut guard = shared();
     let r = &mut *guard;
@@ -324,7 +325,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
     match function {
         "RegCreateKeyExA" => {
             // (parent, sub key, reserved, class, options, access, security, result, disposition)
-            let (parent, sub, result, disposition) = (arg(c, 0), text(arg(c, 1)), arg(c, 7), arg(c, 8));
+            let (parent, sub, result, disposition) = (c.arg(0), text(c.arg(1)), c.arg(7), c.arg(8));
             let status = match r.create_key(parent, &sub) {
                 Some((handle, created)) => {
                     wr32(result, handle);
@@ -338,27 +339,27 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             if crate::state().trace {
                 eprintln!("  RegCreateKeyExA({parent:#x}, \"{sub}\") -> {status}");
             }
-            stdcall_return(c, 9, status);
+            c.ret(9, status);
         }
         "RegCloseKey" => {
-            let ok = r.close_key(arg(c, 0));
-            stdcall_return(c, 1, if ok { ERROR_SUCCESS } else { ERROR_INVALID_HANDLE });
+            let ok = r.close_key(c.arg(0));
+            c.ret(1, if ok { ERROR_SUCCESS } else { ERROR_INVALID_HANDLE });
         }
         "RegSetValueExA" => {
             // (key, name, reserved, type, data, size)
-            let (handle, name, kind, data, size) = (arg(c, 0), text(arg(c, 1)), arg(c, 3), arg(c, 4), arg(c, 5));
+            let (handle, name, kind, data, size) = (c.arg(0), text(c.arg(1)), c.arg(3), c.arg(4), c.arg(5));
             let bytes: Vec<u8> = (0..size).map(|i| bridge::raw::rd8(data + i)).collect();
             let ok = r.set_value(handle, &name, kind, &bytes);
             drop(bytes);
             if crate::state().trace {
                 eprintln!("  RegSetValueExA(\"{name}\", type {kind}, {size} bytes)");
             }
-            stdcall_return(c, 6, if ok { ERROR_SUCCESS } else { ERROR_INVALID_HANDLE });
+            c.ret(6, if ok { ERROR_SUCCESS } else { ERROR_INVALID_HANDLE });
         }
         "RegQueryValueExA" => {
             // (key, name, reserved, type out, data out, size in/out): without a data buffer it
             // reports only the type and size; a buffer that is too small gets ERROR_MORE_DATA.
-            let (handle, name, type_out, data_out, size_io) = (arg(c, 0), text(arg(c, 1)), arg(c, 3), arg(c, 4), arg(c, 5));
+            let (handle, name, type_out, data_out, size_io) = (c.arg(0), text(c.arg(1)), c.arg(3), c.arg(4), c.arg(5));
             let status = match r.query_value(handle, &name) {
                 Ok((kind, data)) => {
                     if type_out != 0 {
@@ -383,7 +384,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             if crate::state().trace {
                 eprintln!("  RegQueryValueExA(\"{name}\") -> {status}");
             }
-            stdcall_return(c, 6, status);
+            c.ret(6, status);
         }
         _ => return false,
     }

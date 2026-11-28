@@ -17,7 +17,8 @@
 //! **Shutdown keeps the loaded sounds** (stops them): the game starts Miles again after each
 //! video, and keeping its handles valid is the safe choice whether or not it loads them again.
 
-use bridge::raw::{Cpu, arg, rd8, stdcall_return};
+use bridge::raw::rd8;
+use bridge::windows::WinCall;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -145,7 +146,7 @@ pub fn save_recording() {
 }
 
 /// Runs the MSS32.DLL function `name`. False if it isn't one of these.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     let Some(function) = name.strip_prefix("MSS32.DLL!") else { return false };
     let s = crate::state();
     let (trace, now) = (s.trace, s.clock.now());
@@ -159,14 +160,14 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 m.announced = true;
                 eprintln!(
                     "gorky17: sound: Miles started ({} Hz, {} bits, {} channels asked){}",
-                    arg(c, 2),
-                    arg(c, 3),
-                    arg(c, 4),
+                    c.arg(2),
+                    c.arg(3),
+                    c.arg(4),
                     if m.audio.as_ref().is_some_and(|a| a.has_device()) { "" } else { "; no output device (deterministic or background run, or none found): silent" }
                 );
             }
             m.started = true;
-            stdcall_return(c, 5, 1);
+            c.ret(5, 1);
         }
         "_AIL_quick_shutdown@0" => {
             if let Some(a) = m.audio.as_mut() {
@@ -178,11 +179,11 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 }
             }
             m.started = false;
-            stdcall_return(c, 0, 0);
+            c.ret(0, 0);
         }
         "_AIL_quick_load_mem@8" => {
             // (data, size) -> handle, 0 = failed.
-            let (p, size) = (arg(c, 0), arg(c, 1));
+            let (p, size) = (c.arg(0), c.arg(1));
             let data: Vec<u8> = (0..size).map(|i| rd8(p + i)).collect();
             // A music track GOG's soundtrack has (load_music noted it): that instead.
             let decoded = match crate::soundtrack::replacement(&data) {
@@ -205,21 +206,21 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     0
                 }
             };
-            stdcall_return(c, 2, handle);
+            c.ret(2, handle);
         }
         "_AIL_quick_unload@4" => {
-            let h = arg(c, 0);
+            let h = c.arg(0);
             if let Some(i) = m.index(h) {
                 if let Some(a) = m.audio.as_mut() {
                     a.stop(now, h);
                 }
                 m.sounds[i] = None;
             }
-            stdcall_return(c, 1, 0);
+            c.ret(1, 0);
         }
         "_AIL_quick_play@8" => {
             // (handle, play count: 0 = for ever) -> 1 = playing.
-            let (h, plays) = (arg(c, 0), arg(c, 1));
+            let (h, plays) = (c.arg(0), c.arg(1));
             let ok = match m.index(h) {
                 Some(i) => {
                     let snd = m.sounds[i].as_mut().unwrap();
@@ -236,10 +237,10 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                 }
                 None => 0,
             };
-            stdcall_return(c, 2, ok);
+            c.ret(2, ok);
         }
         "_AIL_quick_halt@4" => {
-            let h = arg(c, 0);
+            let h = c.arg(0);
             if let Some(i) = m.index(h) {
                 let snd = m.sounds[i].as_mut().unwrap();
                 if snd.started.is_some() {
@@ -249,11 +250,11 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     a.stop(now, h);
                 }
             }
-            stdcall_return(c, 1, 0);
+            c.ret(1, 0);
         }
         "_AIL_quick_set_volume@12" => {
             // (handle, volume 0-127, pan 0-127)
-            let (h, volume, pan) = (arg(c, 0), arg(c, 1), arg(c, 2));
+            let (h, volume, pan) = (c.arg(0), c.arg(1), c.arg(2));
             if let Some(i) = m.index(h) {
                 let snd = m.sounds[i].as_mut().unwrap();
                 snd.volume = volume;
@@ -263,11 +264,11 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
                     a.set_volume(now, h, l, r);
                 }
             }
-            stdcall_return(c, 3, 0);
+            c.ret(3, 0);
         }
         "_AIL_quick_status@4" => {
-            let status = m.index(arg(c, 0)).and_then(|i| m.sounds[i].as_ref()).map(|snd| snd.status(now)).unwrap_or(QSTAT_DONE);
-            stdcall_return(c, 1, status);
+            let status = m.index(c.arg(0)).and_then(|i| m.sounds[i].as_ref()).map(|snd| snd.status(now)).unwrap_or(QSTAT_DONE);
+            c.ret(1, status);
         }
         _ => return false,
     }

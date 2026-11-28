@@ -12,7 +12,8 @@
 //! In an input script: `<frame> key backquote`, `<frame> type weaken`, `<frame> key enter`,
 //! `<frame> key backquote` (`Source/Verify/Inputs/BattleKill.txt`).
 
-use bridge::raw::{Cpu, rd32, stdcall_return, wr32};
+use bridge::raw::{rd32, wr32};
+use bridge::windows::WinCall;
 
 const OBJECTS: u32 = 0x0063_bcb8;
 const NEXT: u32 = 0x2c0;
@@ -29,7 +30,7 @@ pub fn register_command() {
 }
 
 /// Our command's function (cdecl, one argument: the rest of the line, unused).
-pub fn call(c: &mut Cpu, name: &str) -> bool {
+pub fn call(c: &mut WinCall, name: &str) -> bool {
     if name != COMMAND_FUNCTION {
         return false;
     }
@@ -56,6 +57,6 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         wr32(at, 1);
         eprintln!("gorky17: weaken: {} health {health} -> 1 (of {max})", fighter.name().to_string_lossy());
     }
-    stdcall_return(c, 0, 0); // cdecl: the caller removes the argument
+    c.ret(0, 0); // cdecl: the caller removes the argument
     true
 }

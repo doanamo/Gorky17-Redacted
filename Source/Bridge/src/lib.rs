@@ -13,6 +13,8 @@
 //!   functions, globals and object types, grouped by what they are about. Every game function we
 //!   can name is declared in one, typed or `untyped` (the analysis scripts read them,
 //!   Tools/Analysis/Scripts/FunctionNames.py).
+//! - `windows`: the Windows layer's door: Windows function calls as `WinCall`s for the runtime's
+//!   stand-ins, game threads' start, and the generated C's other calls out (`rt_fatal`).
 //! - `raw`: the machine level for modules not yet ported (goes away).
 //!
 //! **Rules** (Docs/PROJECT.md): the runtime names no game address and no struct offset; whatever
@@ -82,6 +84,8 @@ pub mod sprites;
 pub mod study;
 /// The videos.
 pub mod video;
+/// The Windows layer's door: calls of Windows functions and the generated C's other calls out.
+pub mod windows;
 /// The objects of the current location or battle.
 pub mod world;
 

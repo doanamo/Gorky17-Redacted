@@ -21,17 +21,11 @@
 //! step (clock.rs, STEP), so a thread that waits in a Sleep(0) loop lets virtual time pass, as
 //! real time passes while it spins.
 
-use bridge::raw::{Cpu, arg, push32, stdcall_return, wr32};
+use bridge::raw::wr32;
+use bridge::windows::{ThreadMemory, WinCall};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
-
-unsafe extern "C-unwind" {
-    /// native.o (threads.c): runs a thread's start function; 1 if it ended with ExitThread.
-    fn rt_run_thread(c: *mut Cpu, start: u32) -> i32;
-    /// native.o (threads.c): back to rt_run_thread of the calling thread.
-    fn rt_exit_thread() -> !;
-}
 
 /// Host stack of every game thread (the game's code runs on it as C), like the first one's.
 const HOST_STACK: usize = 64 << 20;
@@ -41,9 +35,6 @@ const THREAD_HANDLES: u32 = 0x0000_7000;
 const SLICE: Duration = Duration::from_millis(20);
 /// Windows' default stack size, for CreateThread with 0.
 const DEFAULT_STACK: u32 = 1 << 20;
-/// Return address pushed for a thread's start function; its `ret` only pops it (like
-/// main.rs CALLBACK_RETURN), and rt_run_thread returns.
-const THREAD_RETURN: u32 = 0xfffe_0020;
 
 struct Thread {
     /// When it may run again (time since the start, clock.rs).
@@ -166,20 +157,9 @@ fn run(number: usize, start: u32, param: u32, stack: u32, size: u32, tib: u32) {
         s = TURN.wait(s).unwrap_or_else(|e| e.into_inner());
     }
     drop(s);
-    // Registers, data block (as loader.rs sets up the first thread's) and stack.
-    let mut c: Cpu = unsafe { std::mem::zeroed() };
-    c.fs_base = tib;
-    wr32(tib, 0xffff_ffff);
-    wr32(tib + 4, stack + size);
-    wr32(tib + 8, stack);
-    wr32(tib + 0x18, tib);
-    c.esp = stack + size;
-    c.fpu.control = 0x27f;
-    push32(&mut c, param);
-    push32(&mut c, THREAD_RETURN);
-    let how = unsafe { rt_run_thread(&mut c, start) };
+    let ended = bridge::windows::run_thread(start, param, ThreadMemory { stack_limit: stack, stack_top: stack + size, tib });
     if crate::state().trace {
-        eprintln!("  thread {number} ended ({}, exit code {:#x})", if how == 1 { "ExitThread" } else { "returned" }, c.eax);
+        eprintln!("  thread {number} ended ({}, exit code {:#x})", if ended.exit_thread { "ExitThread" } else { "returned" }, ended.code);
     }
     end(number, stack, tib);
 }
@@ -198,28 +178,25 @@ fn end(number: usize, stack: u32, tib: u32) {
 }
 
 /// Runs the thread function `name`. False if it isn't one of these. ExitThread doesn't return.
-pub fn call(c: &mut Cpu, name: &str) -> bool {
-    match name {
+pub fn call(c: &mut WinCall) -> bool {
+    match c.name() {
         "KERNEL32.DLL!Sleep" => {
-            sleep(arg(c, 0));
-            stdcall_return(c, 1, 0);
+            sleep(c.arg(0));
+            c.ret(1, 0);
         }
         "KERNEL32.DLL!CreateThread" => {
             // (security, stack size, start, parameter, flags, thread id out)
-            let (stack_size, start, param, flags, id_out) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
+            let (stack_size, start, param, flags, id_out) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5));
             if flags != 0 {
-                crate::fatal(c, start, &format!("CreateThread with flags {flags:#x} (not supported yet)"));
+                c.fatal_at(start, &format!("CreateThread with flags {flags:#x} (not supported yet)"));
             }
             let handle = create(start, param, stack_size);
             if id_out != 0 {
                 wr32(id_out, (handle - THREAD_HANDLES) / 4 + 1);
             }
-            stdcall_return(c, 6, handle);
+            c.ret(6, handle);
         }
-        "KERNEL32.DLL!ExitThread" => {
-            c.eax = arg(c, 0);
-            unsafe { rt_exit_thread() };
-        }
+        "KERNEL32.DLL!ExitThread" => c.exit_thread(c.arg(0)),
         _ => return false,
     }
     true
