@@ -1,4 +1,4 @@
-//! Direct3D 6 on Metal (Phase 4b): the game's triangles drawn by the GPU at a higher resolution.
+//! Direct3D 6 on Metal: the game's triangles drawn by the GPU at a higher resolution.
 //!
 //! **What the game sends** (RUNTIME.md, "What the game draws through Direct3D"): pretransformed
 //! vertices only (screen x and y in 640×480 pixels, z, 1/w, two colours, texture coordinates),

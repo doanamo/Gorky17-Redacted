@@ -360,17 +360,25 @@ fn fatal_at(c: &Cpu, addr: u32, what: &str) -> ! {
 
 /// Windows data in guest memory: what a Windows function is given (pointer arguments: out
 /// values, structures, buffers, strings) and the memory the stand-ins hand out themselves (heap
-/// blocks, surfaces, file views). Windows structures are declared below as `#[game_struct]`s;
-/// one value behind a pointer is a `Var`.
+/// blocks, surfaces, file views). Windows structures are declared in `types` and `directx` as
+/// `#[game_struct]`s; one value behind a pointer is a `Var`.
 ///
-/// The handle `H` at a Windows pointer (an argument, or one the stand-ins keep); None for null.
-pub fn at<H: Handle>(address: u32) -> Option<H> {
+/// Only these types are made from, and turned back into, plain addresses: Windows passes
+/// pointers as numbers. The game's own objects stay handles the runtime gets from the bridge's
+/// declarations, never from a number.
+pub trait WindowsData: Handle {}
+impl<T: GuestValue> WindowsData for Var<T> {}
+
+/// The Windows data `H` at a Windows pointer (an argument, or one the stand-ins keep); None for
+/// null.
+pub fn at<H: WindowsData>(address: u32) -> Option<H> {
     NonZeroU32::new(address).map(|a| H::from_address(a, TOKEN))
 }
 
-/// A handle's address, to hand a Windows pointer back to the game (a result, an out value).
-pub fn address_of<H: Handle>(handle: H) -> u32 {
-    handle.address(TOKEN).get()
+/// The address of Windows data, to hand a Windows pointer back to the game (a result, an out
+/// value) or to reach the bytes around it.
+pub fn address_of<H: WindowsData>(data: H) -> u32 {
+    data.address(TOKEN).get()
 }
 
 /// A zero-terminated string at a Windows pointer (bytes: the game uses Windows-1252).
@@ -393,8 +401,8 @@ pub fn read_wide_str(address: u32) -> Vec<u16> {
 }
 
 impl WinCall {
-    /// Pointer argument `n` as the handle `H`; None for null.
-    pub fn arg_at<H: Handle>(&self, n: u32) -> Option<H> {
+    /// Pointer argument `n` as the Windows data `H`; None for null.
+    pub fn arg_at<H: WindowsData>(&self, n: u32) -> Option<H> {
         at(self.arg(n))
     }
     /// String argument `n`; None for null.

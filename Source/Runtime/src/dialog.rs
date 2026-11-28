@@ -10,7 +10,7 @@
 //! `WM_INITDIALOG` (it fills the list box and preselects), selects the item named CHOICE, and
 //! presses OK (`WM_COMMAND` with IDOK), exactly what a player clicking would cause. The game's
 //! own code then reads the selection and saves it in the registry (`rmode`). The same happens
-//! in deterministic mode. A real choice comes with the launcher (Phase 6).
+//! in deterministic mode. A real choice is the launcher's (TODO.md).
 //!
 //! The dialog procedure is game code run from inside a Windows function: Recompiler Design
 //! section 15 applies (nothing that needs cleanup alive while it runs). The dialog's state lives
@@ -19,7 +19,7 @@
 use bridge::windows::WinCall;
 
 /// The game's own rasterizer's list item: selected with --software; otherwise the first other
-/// item, the Direct3D device (drawn on Metal, Phase 4b).
+/// item, the Direct3D device (drawn on Metal).
 pub const CHOICE: &str = "Software Renderer";
 /// The open dialog's handle (one at a time: dialog boxes are modal).
 const DIALOG_HANDLE: u32 = 0x0009_0000;

@@ -144,12 +144,11 @@
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
 //!
-//! Rules for this code (Recompiler Design section 15): functions called from C are
-//! `extern "C-unwind"`, and while they call into C that may longjmp (game code, exceptions)
-//! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
-//! Game memory and the guest CPU are reached only through the bridge, so the runtime has no
-//! unsafe code of its own: only the modules that talk to macOS frameworks and C libraries
-//! (marked below) may use it.
+//! Rules for this code (Recompiler Design section 15): a hook or Windows function that calls
+//! game code holds nothing that needs cleanup across the call (no String/Vec/locks alive), as
+//! an exception in the game may longjmp over it. The bridge owns every function the C calls,
+//! the guest CPU and guest memory, so the runtime has no unsafe code of its own: only the
+//! modules that talk to macOS frameworks and C libraries (marked below) may use it.
 
 #![deny(unsafe_code)]
 

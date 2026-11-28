@@ -60,8 +60,8 @@ const IID_IDIRECT3D3: Guid = guid(0xbb223240, 0xe72b, 0x11d0, [0xa9, 0xb4, 0x00,
 const IID_IDIRECTDRAWGAMMACONTROL: Guid = guid(0x69c11c3e, 0xb46b, 0x11d1, [0xad, 0x7a, 0x00, 0xc0, 0x4f, 0xc2, 0x9b, 0x4e]);
 /// Direct3D's software rasterizer device ("RGB Emulation").
 const IID_IDIRECT3DRGBDEVICE: Guid = guid(0xa4665c60, 0x2673, 0x11cf, [0xa3, 0x1a, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56]);
-/// A hardware Direct3D device ("Direct3D HAL"): offered unless --software (Phase 4b), drawn
-/// on Metal.
+/// A hardware Direct3D device ("Direct3D HAL"): offered unless --software, drawn on
+/// Metal.
 const IID_IDIRECT3DTEXTURE2: Guid = guid(0x93281502, 0x8cf8, 0x11d0, [0x89, 0xab, 0x00, 0xa0, 0xc9, 0x05, 0x41, 0x29]);
 const IID_IDIRECT3DHALDEVICE: Guid = guid(0x84e63de0, 0x46aa, 0x11cf, [0x81, 0x6f, 0x00, 0x00, 0xc0, 0x20, 0x15, 0x6e]);
 
@@ -275,7 +275,7 @@ pub struct DirectDraw {
     /// Texture objects (IDirect3DTexture2) and the surface each belongs to.
     pub textures: std::collections::BTreeMap<u32, u32>,
     /// On the Direct3D path: every method call counted ("Interface::Method", or a draw's details), printed
-    /// at the end (print_census). Phase 4b's first step: what the Direct3D path uses.
+    /// at the end (print_census): what the Direct3D path uses.
     pub census: std::collections::BTreeMap<String, u64>,
     /// The surface of the texture set on stage 0 (SetTexture), 0 for none.
     pub texture0: u32,
@@ -740,7 +740,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         "EnumDevices" if interface == "IDirect3D3" => {
             // (this, callback, context): callback(GUID, description, name, hardware desc,
             // software desc, context) per device, until it returns 0. Unless --software, first a
-            // hardware device (Phase 4b, drawn on Metal); always Microsoft's software device,
+            // hardware device (drawn on Metal); always Microsoft's software device,
             // which the game copies into its Software Renderer entry.
             let (cb, context) = (c.arg(1), c.arg(2));
             let mut devices = Vec::new();
@@ -1318,9 +1318,10 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             }
             c.ret(2, DD_OK);
         }
-        _ if s.direct3d && record_only_args(interface, method).is_some() => {
-            // Phase 4b, first step: Direct3D's drawing only recorded (census), nothing drawn.
-            let n = record_only_args(interface, method).expect("checked");
+        _ if s.direct3d && census_args(interface, method).is_some() => {
+            // The device's other calls: all counted in the census; the primitives drawn on
+            // Metal, the texture on stage 0 remembered, the rest accepted.
+            let n = census_args(interface, method).expect("checked");
             if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" {
                 // (this, type, vertex format, vertices, count, [indices, index count,] flags):
                 // drawn on Metal (direct3d.rs).
@@ -1381,9 +1382,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
     true
 }
 
-/// The number of arguments (with `this`) of the Direct3D methods the first Phase 4b step only
-/// records (DirectX 6 SDK). None: not a record-only method.
-fn record_only_args(interface: &str, method: &str) -> Option<u32> {
+/// The number of arguments (with `this`) of the Direct3D methods the census arm takes (DirectX
+/// 6 SDK). None: a method handled elsewhere.
+fn census_args(interface: &str, method: &str) -> Option<u32> {
     let n = match (interface, method) {
         ("IDirect3DDevice3", "BeginScene" | "EndScene") => 1,
         ("IDirect3DDevice3", "SetClipStatus" | "GetClipStatus" | "ValidateDevice" | "Vertex" | "Index" | "End") => 2,

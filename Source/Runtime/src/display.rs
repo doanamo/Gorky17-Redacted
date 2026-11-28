@@ -33,7 +33,7 @@
 //! The shader is compiled from source when the window opens (Metal's own compiler, part of
 //! macOS), so building needs no Xcode tools.
 //!
-//! **The Direct3D path (Phase 4b, `--direct3d`)** draws its frames on the GPU itself
+//! **The Direct3D path (unless `--software`)** draws its frames on the GPU itself
 //! (direct3d.rs) and hands over a finished texture instead (`submit_texture`), larger than
 //! 640×480: it is drawn smoothly scaled into the same 4:3 rectangle.
 //!

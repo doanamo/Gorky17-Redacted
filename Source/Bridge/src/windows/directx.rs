@@ -1,6 +1,7 @@
 //! DirectDraw's and Direct3D's structures (DirectX 6) as the game passes them: what the
 //! runtime's DirectDraw stand-in (ddraw.rs) reads and fills in.
 
+use super::WindowsData;
 use bridge_macros::game_struct;
 
 /// DDSURFACEDESC2, or DDSURFACEDESC (the same fields, `SURFACE_DESC_SIZE` bytes): a surface or
@@ -142,3 +143,10 @@ pub struct Viewport2 {
     #[at(0x10)]
     height: u32,
 }
+
+impl WindowsData for SurfaceDesc {}
+impl WindowsData for DdCaps {}
+impl WindowsData for PrimCaps {}
+impl WindowsData for DeviceDesc {}
+impl WindowsData for FindDeviceResult {}
+impl WindowsData for Viewport2 {}

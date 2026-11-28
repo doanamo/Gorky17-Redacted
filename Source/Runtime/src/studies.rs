@@ -1,4 +1,4 @@
-//! Studies (Phase 4b): options that look into the running game and print or save what they
+//! Studies: options that look into the running game and print or save what they
 //! find; they change nothing. Those that look at guest memory by its addresses are the bridge's
 //! (`bridge::study`: `--find-pixels`, `--save-globals`, `--log-shadow`'s blocks); the options are
 //! parsed here.

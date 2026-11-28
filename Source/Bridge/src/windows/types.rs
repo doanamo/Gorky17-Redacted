@@ -1,5 +1,6 @@
 //! Windows structures the stand-ins read and write, as Windows lays them out (32-bit).
 
+use super::WindowsData;
 use bridge_macros::game_struct;
 
 /// SYSTEMTIME: a calendar date and time (GetLocalTime).
@@ -130,3 +131,12 @@ pub struct FindData {
 pub const FIND_DATA_SIZE: u32 = 320;
 /// The longest path Windows takes, with its terminating zero.
 pub const MAX_PATH: u32 = 260;
+
+impl WindowsData for SystemTime {}
+impl WindowsData for Rect {}
+impl WindowsData for Point {}
+impl WindowsData for Msg {}
+impl WindowsData for WndClassEx {}
+impl WindowsData for StartupInfo {}
+impl WindowsData for CpInfo {}
+impl WindowsData for FindData {}
