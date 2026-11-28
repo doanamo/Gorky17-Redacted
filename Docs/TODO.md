@@ -102,18 +102,21 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Gameplay
 
-- Add difficulty levels beyond the default Normal, including a harder one [Medium]
 - Add two active weapon slots that can be switched between quickly [Medium]
 - Check on screen that the shorter enemy-turn pauses (`enemy_turn.rs`) still let the player follow each enemy (the "Enemy Turn" text, the target shown before an attack, the damage after it) and tune the default share (33%); see whether the heroes' own attacks have pauses worth the same [Medium]
 - Tranquilized human enemies should play the kneel animation, as when they defend [Low]
 - Invisible enemies should be introduced earlier in the game [Low]
+
+### Hard mode
+- Add a Hard difficulty beside the default Normal, chosen at a new game and kept in the save; the tasks below hang on it [Medium]
+- Make enemies join the fight in Hard mode instead of backing off when they are out of attack range: their planner's threat penalty (`aicDefense`) outweighs the pull toward the heroes (`aicPlayerDist`) when no attack is possible (`RUNTIME.md`, "Enemy AI"). E.g. ignore or cut threat when no attack is possible, or raise `aicPlayerDist`/`aicAttack` [Medium]
+- Increase enemy health in Hard mode [Medium]
 
 ## Balance
 
 - Rebalance weapon armor penetration: many weapons have similar values. Low-caliber weapons should still do good damage to lightly armored enemies, and large calibers should be saved for armored ones [Medium]
 - Redesign stat distribution: players dump every point into Luck, because it is unclear what each stat does and why there is a choice. Make each stat's effect clear and give the choice a real trade-off [Medium]
 - Tranquilizers should stun for one round only [Medium]
-- Increase enemy health in hard mode (depends on the difficulty levels, Gameplay) [Medium]
 - The flammable status effect should last longer than one player turn [Medium]
 - Items that make enemies flammable (e.g. vodka) do almost nothing: the status should clearly raise fire damage, also on enemies already weak to fire, and on flame-resistant enemies (where it now has no effect) it could remove or reduce the resistance instead of being cancelled by it [Medium]
 
