@@ -19,11 +19,16 @@
 //! attack is dropped if its queue empties before that) until the animation ends, then while no
 //! target's health has changed yet, for at most `FLIGHT_SECONDS` (a projectile on its way),
 //! and while a living target has an action queued or is busy (`Unit::busy`); then
-//! `HOLD_SECONDS` more so the hit can be read. What the attacker does afterwards does not count.
+//! `HOLD_SECONDS` more so the hit can be read, and until no lost health is shrinking. What the attacker does afterwards does not count.
 //! At most `MAX_SECONDS` from the call. A target killed by the hit keeps its card (empty health
 //! bar) but does not hold the cards up with its death and fade-out. The game takes a dead
 //! fighter off the grid at once, so its card stays below the tiles it last stood on. A new
 //! attack replaces the cards.
+//! **The lost health** (as in fighting games): when a target's health drops, the part of its
+//! health bar the hit took stays, in the attack preview's dim colour (unit_cards.rs, `trail_bar`), for
+//! `TRAIL_STAY`, then shrinks to the health left over `TRAIL_DRAIN`, quickly at first. Together
+//! they end well within `HOLD_SECONDS` of the hit, and the cards never end before it is gone, so
+//! the player always sees it end. A second hit while it shows starts it again from what it shows.
 //! **Drawn** with the cards the modes draw (the aiming mode's preview, the hovered unit), so they
 //! never overlap; in a frame where no mode draws cards, after the current mode's draw
 //! (`location_mode_draw`). `--original-unit-info` turns them off with the cards.
@@ -40,6 +45,37 @@ use std::cell::{Cell, RefCell};
 const HOLD_SECONDS: f64 = 1.0;
 const FLIGHT_SECONDS: f64 = 2.0;
 const MAX_SECONDS: f64 = 15.0;
+/// How long the health a hit took stays on the health bar, then how long it takes to shrink away.
+const TRAIL_STAY: f64 = 0.35;
+const TRAIL_DRAIN: f64 = 0.35;
+
+/// The health a hit took, still shown on a target's health bar: the health the bar showed before
+/// it, and when it landed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Trail {
+    top: i32,
+    since: f64,
+}
+
+/// The share of a trail still shown `elapsed` seconds after its hit: all of it for `TRAIL_STAY`,
+/// then less, fast at first and gently at the end, until it is gone (None).
+fn trail_share(elapsed: f64) -> Option<f64> {
+    let p = (elapsed - TRAIL_STAY).max(0.0) / TRAIL_DRAIN;
+    (p < 1.0).then(|| (1.0 - p) * (1.0 - p))
+}
+
+/// A target's trail once its health went from `old` to `new` at time `t`: a drop shows the health
+/// lost from the top of the trail it shows (or from `old`), anything else ends it.
+fn trail_after(trail: Option<Trail>, old: Option<i32>, new: Option<i32>, t: f64) -> Option<Trail> {
+    match (old, new) {
+        _ if old == new => trail,
+        (Some(old), Some(new)) if new < old => {
+            let shown = trail.and_then(|tr| trail_share(t - tr.since).map(|share| old + ((tr.top - old) as f64 * share).round() as i32));
+            Some(Trail { top: shown.unwrap_or(old).max(old), since: t })
+        }
+        _ => None,
+    }
+}
 
 /// An attack started.
 struct Attack {
@@ -47,8 +83,9 @@ struct Attack {
     targets: Vec<Unit>,
     /// The tiles each target last stood on (none if it never was on the grid).
     tiles: Vec<Option<unit_cards::Tiles>>,
-    /// The targets' health as last seen.
+    /// The targets' health as last seen, and the health their last hits took, still shown.
     health: Vec<Option<i32>>,
+    trails: Vec<Option<Trail>>,
     /// When `attack_start` started it, when its animation started (the cards shown from then)
     /// and ended, when a target's health last changed, and since when nothing has held the
     /// cards up (seconds on the runtime's clock).
@@ -116,6 +153,7 @@ pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: 
             attacker,
             health: targets.iter().map(|&u| health(u)).collect(),
             tiles: targets.iter().map(|&u| unit_cards::footprint(u)).collect(),
+            trails: vec![None; targets.len()],
             targets,
             started: now(),
             shown: None,
@@ -159,19 +197,23 @@ fn step(attack: &mut Attack, t: f64) -> Step {
     }
     let health: Vec<Option<i32>> = attack.targets.iter().map(|&u| health(u)).collect();
     if health != attack.health {
+        for ((trail, &old), &new) in attack.trails.iter_mut().zip(&attack.health).zip(&health) {
+            *trail = trail_after(*trail, old, new, t);
+        }
         attack.health = health;
         attack.hit = Some(t);
     }
     if attack.ended.is_none() && animation != Some(true) {
         attack.ended = Some(t);
     }
+    let draining = attack.trails.iter().flatten().any(|tr| trail_share(t - tr.since).is_some());
     let held = match attack.ended {
         None => true,
         Some(ended) => (attack.hit.is_none() && t - ended < FLIGHT_SECONDS) || attack.targets.iter().any(|&u| acting(u)),
     };
     if held {
         attack.idle_since = None;
-    } else if t - *attack.idle_since.get_or_insert(t) > HOLD_SECONDS {
+    } else if t - *attack.idle_since.get_or_insert(t) > HOLD_SECONDS && !draining {
         trace(format_args!("over after {:.2} s shown", t - attack.shown.unwrap_or(t)));
         return Step::Over;
     }
@@ -211,6 +253,18 @@ pub fn last_tiles(unit: Unit) -> Option<unit_cards::Tiles> {
     })
 }
 
+/// The health a hit took from a target of the attack under way that its health bar still shows:
+/// the health the bar showed before the hit, and the share of the part between that and the
+/// health left still shown (unit_cards.rs, `trail_bar`).
+pub fn trail(unit: Unit) -> Option<(i32, f64)> {
+    ATTACK.with(|a| {
+        let slot = a.borrow();
+        let attack = slot.as_ref()?;
+        let trail = attack.trails[attack.targets.iter().position(|&u| u == unit)?]?;
+        Some((trail.top, trail_share(now() - trail.since)?))
+    })
+}
+
 /// Adds a plain card for each target of the attack under way that `cards` has none for
 /// (unit_cards.rs, `draw_cards`).
 pub fn add_targets(cards: &mut Vec<(Unit, Vec<unit_cards::Row>, Option<i32>)>) {
@@ -231,4 +285,36 @@ pub fn mode_draw() -> Flow {
         unit_cards::draw_cards(Vec::new());
     }
     Flow::Done(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trail_stays_then_shrinks_in_time() {
+        assert_eq!(trail_share(0.0), Some(1.0));
+        assert_eq!(trail_share(TRAIL_STAY), Some(1.0));
+        assert!((trail_share(TRAIL_STAY + TRAIL_DRAIN / 2.0).unwrap() - 0.25).abs() < 1e-9);
+        assert_eq!(trail_share(TRAIL_STAY + TRAIL_DRAIN), None);
+        // It is gone well before the cards go.
+        assert!(TRAIL_STAY + TRAIL_DRAIN < HOLD_SECONDS);
+    }
+
+    #[test]
+    fn trail_follows_the_hits() {
+        // A hit shows what it took; no change keeps the trail; healing ends it.
+        let first = trail_after(None, Some(100), Some(70), 1.0);
+        assert_eq!(first, Some(Trail { top: 100, since: 1.0 }));
+        assert_eq!(trail_after(first, Some(70), Some(70), 1.2), first);
+        assert_eq!(trail_after(first, Some(70), Some(80), 1.2), None);
+        // A second hit while the first still shows all it took starts from its top.
+        assert_eq!(trail_after(first, Some(70), Some(50), 1.1), Some(Trail { top: 100, since: 1.1 }));
+        // Halfway through the shrink a quarter of what it took is still shown.
+        let half = 1.0 + TRAIL_STAY + TRAIL_DRAIN / 2.0;
+        let big = trail_after(None, Some(100), Some(60), 1.0);
+        assert_eq!(trail_after(big, Some(60), Some(50), half), Some(Trail { top: 70, since: half }));
+        // Once it is gone, from the health before the hit.
+        assert_eq!(trail_after(first, Some(70), Some(50), 3.0), Some(Trail { top: 70, since: 3.0 }));
+    }
 }

@@ -18,7 +18,9 @@
 //! A hero's health bar is green: the drawn fill is repainted. With a damage given (the top of
 //! the preview's range), the part of the fill that much damage would take pulses between its
 //! colour and a dim one (`PULSE_*`, on the runtime's clock so it runs at any frame rate): all of
-//! it when the hit could kill.
+//! it when the hit could kill. After a hit, the part of the bar the hit took shows in the
+//! preview's dim colour (the bar's own red or green at `PULSE_DIM`) until it has shrunk away
+//! (attack_cards.rs, "The lost health").
 //! **Layout:** each card hangs from a point on the board that stays put while the unit animates
 //! and the mouse moves: under its tile, `FEET_DROP` of the way from the tile's middle (where
 //! its feet stand) to its lowest corner on the screen (a large monster's several tiles count as
@@ -339,13 +341,13 @@ fn damage_span(health: i32, max: i32, full: i32, damage: i32) -> Option<(i32, i3
 }
 
 /// Calls `f` on each pixel of the fill's columns from..to that is on the sprites' target and
-/// within their clip.
-fn each_fill_pixel(fill: &Fill, (from, to): (i32, i32), mut f: impl FnMut(Var<u16>)) {
+/// within their clip, with its row in the fill frame.
+fn each_fill_pixel(fill: &Fill, (from, to): (i32, i32), mut f: impl FnMut(usize, Var<u16>)) {
     let (cl, ct, cr, cb) = (SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get());
     for py in fill.top.max(ct)..(fill.top + fill.height).min(cb + 1) {
         for px in (fill.left + from).max(cl)..(fill.left + to).min(cr + 1) {
             if let Some(pixel) = SPRITE_TARGET.pixel(px, py) {
-                f(pixel);
+                f((py - fill.top) as usize, pixel);
             }
         }
     }
@@ -359,7 +361,7 @@ fn green_bar(fill: &Fill) {
     let middle_red = split(middle, format)[2].max(1);
     let (r, g, b) = HERO_BAR;
     let green = [b, g, r];
-    each_fill_pixel(fill, (0, fill_width(fill.health, fill.max, fill.full)), |pixel| {
+    each_fill_pixel(fill, (0, fill_width(fill.health, fill.max, fill.full)), |_, pixel| {
         let red = split(pixel.get(), format)[2];
         pixel.set(join(green.map(|c| c * red / middle_red), format));
     });
@@ -377,8 +379,41 @@ fn pulse_damage(fill: &Fill, damage: i32) {
     let Some(span) = damage_span(fill.health, fill.max, fill.full, damage) else { return };
     let format = channels();
     let share = pulse(crate::state().clock.now().as_secs_f64());
-    each_fill_pixel(fill, span, |pixel| {
+    each_fill_pixel(fill, span, |_, pixel| {
         pixel.set(join(split(pixel.get(), format).map(|c| (c as f64 * share) as u32), format));
+    });
+}
+
+/// The part of the bar right of the fill that the health a hit took covers (from, to, in pixels
+/// from the fill's left): from the fill's width to the `share` of the way to `top`'s; None when
+/// that is nothing.
+fn trail_span(health: i32, max: i32, full: i32, top: i32, share: f64) -> Option<(i32, i32)> {
+    let from = fill_width(health, max, full);
+    let to = from + ((fill_width(top, max, full) - from) as f64 * share).round() as i32;
+    (to > from).then_some((from, to))
+}
+
+/// Paints the health a hit took (attack_cards.rs, `trail`) right of the fill in the attack
+/// preview's dim colour: each row the fill frame's (a hero's green as `green_bar` paints it) at
+/// `PULSE_DIM`.
+fn trail_bar(fill: &Fill, hero: bool, top: i32, share: f64) {
+    let Some(span) = trail_span(fill.health, fill.max, fill.full, top, share) else { return };
+    let Some(frame) = HEALTH_BAR_SPRITES.get().and_then(|set| guest_frame(set, BAR_FILL)) else { return };
+    let format = channels();
+    let middle_red = frame.pixels[frame.height / 2 * frame.width + frame.width / 2].map_or(1, |p| split(p, format)[2]).max(1);
+    let (r, g, b) = HERO_BAR;
+    let rows: Vec<Option<[u32; 3]>> = (0..frame.height)
+        .map(|row| {
+            frame.pixels[row * frame.width + frame.width / 2].map(|p| {
+                let colour = split(p, format);
+                if hero { [b, g, r].map(|c| c * colour[2] / middle_red) } else { colour }
+            })
+        })
+        .collect();
+    each_fill_pixel(fill, span, |row, pixel| {
+        if let Some(Some(colour)) = rows.get(row) {
+            pixel.set(join(colour.map(|c| (c as f64 * PULSE_DIM) as u32), format));
+        }
     });
 }
 
@@ -398,6 +433,9 @@ fn draw_card(card: &Card, at: Box) {
         if let Some(fill) = fill(card.unit, x, at.y) {
             if card.hero {
                 green_bar(&fill);
+            }
+            if let Some((top, share)) = super::attack_cards::trail(card.unit) {
+                trail_bar(&fill, card.hero, top, share);
             }
             if let Some(damage) = card.damage {
                 pulse_damage(&fill, damage);
@@ -493,6 +531,16 @@ mod tests {
         assert_eq!(damage_span(100, 100, 41, 1), Some((39, 40)));
         assert_eq!(damage_span(100, 100, 41, 0), None);
         assert_eq!(damage_span(0, 100, 41, 10), None);
+    }
+
+    #[test]
+    fn trail_span_is_what_the_hit_took() {
+        // Fill frame 41 wide: 40 pixels for full health. 100 to 70 took pixels 28 to 40.
+        assert_eq!(trail_span(70, 100, 41, 100, 1.0), Some((28, 40)));
+        assert_eq!(trail_span(70, 100, 41, 100, 0.5), Some((28, 34)));
+        // A kill takes it all; nothing left to show is none.
+        assert_eq!(trail_span(-5, 100, 41, 20, 1.0), Some((0, 8)));
+        assert_eq!(trail_span(70, 100, 41, 100, 0.0), None);
     }
 
     #[test]
