@@ -32,6 +32,7 @@
 //!                      scrolling at x > 620, no ground clicks right of 640)
 //!   --original-tooltip-edge  a tooltip past the right edge moves back to it, over the cursor
 //!                      (without it: left of the cursor)
+//!   --original-item-badges  weapon pictures without their damage and level (item_badges.rs)
 //!   --original-loading-spinner  widescreen: the squeeze's sprite (centred in the wide frame)
 //!                      stays under the loading screen, its right part beside the spinner
 //!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
@@ -492,6 +493,9 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--original-tooltip-edge") {
         game::items::item_tooltip::ORIGINAL_TOOLTIP_EDGE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if std::env::args().any(|a| a == "--original-item-badges") {
+        game::items::item_badges::ORIGINAL_ITEM_BADGES.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-loading-spinner") {
         game::widescreen::ORIGINAL_LOADING_SPINNER.store(true, std::sync::atomic::Ordering::Relaxed);

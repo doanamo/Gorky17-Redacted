@@ -95,6 +95,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Allow panning all scroll panels with two-finger trackpad motion [Medium]
 - On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - Show the damage range and hit chance when attacking enemies [Medium]
+- Show the weapon badges (damage and level, `item_badges.rs`) in the chest screen's item rows too (`f_00456c60` draws each picture with `fit_sprite_in_rect` in a rectangle on its stack; the hook needs that screen's rectangles) [Low]
 - Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses; `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
 - Move the quick save toast's texts ("quick save" and the others, `quick_save.rs`, English only) into `texts.txt` with all six languages [Low]

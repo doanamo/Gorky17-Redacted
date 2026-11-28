@@ -1,8 +1,11 @@
 //! The inventory screen (screen 2).
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
 use crate::{GameStr, Var};
+use crate::heroes::Hero;
 use crate::items::Item;
+use crate::panel::ScrollWidget;
+use crate::sprites::Rect;
 use crate::value::fixed;
 
 /// The file name of the inventory screen's sprite set, "inventory.spr" (frame 3: the bars across
@@ -12,6 +15,42 @@ pub const INVENTORY_SPRITES_FILE: GameStr = GameStr(fixed(0x0051_f5cc));
 /// The item held on the mouse in the inventory screen. `inventory_update` sets it when an item
 /// is picked up (and the item's place to 0); every way of putting it down clears it.
 pub const HELD_ITEM: Var<Option<Item>> = Var::at(0x005a_5c18);
+
+/// The hero whose inventory the screen shows.
+pub const INVENTORY_HERO: Var<Option<Hero>> = Var::at(0x005a_5c08);
+
+/// The items in the shown hero's bag, one per stack (`INVENTORY_BAG_COUNT` of them; the screen
+/// shows `BAG_CELLS` from the scroll bar's position on).
+pub const INVENTORY_BAG: Var<Option<BagItems>> = Var::at(0x005a_5bac);
+/// How many entries `INVENTORY_BAG` has.
+pub const INVENTORY_BAG_COUNT: Var<i32> = Var::at(0x005a_5bb8);
+
+/// The bag's items.
+#[game_struct]
+pub struct BagItems {
+    #[at(0x0)]
+    item: [Option<Item>],
+}
+
+/// The bag's scroll bar (its position: the first entry shown).
+pub const INVENTORY_SCROLL: ScrollWidget = ScrollWidget(fixed(0x005a_5bc0));
+
+/// The bag's cells: two columns of eight, 70 x 46 pixels each, the first column from the top,
+/// then the second.
+#[game_struct]
+pub struct BagCells {
+    /// The rectangle of the shown entry `index`.
+    #[at(0x0, stride = 16)]
+    rect: [Rect],
+}
+
+/// The bag's cell rectangles.
+pub const BAG_CELLS: BagCells = BagCells(fixed(0x0051_f4c8));
+/// How many bag cells the screen has.
+pub const BAG_CELL_COUNT: u32 = 16;
+
+/// The rectangle of the hand slot (the weapon; 77 x 47 pixels).
+pub const HAND_SLOT: Rect = Rect(fixed(0x0051_f408));
 
 /// Closes the inventory screen (Exit, Escape); does not put back an item held on the mouse (HELD_ITEM, the original's bug); hooked (inventory_close.rs).
 #[game_function(0x0042_dd70, cdecl, sure, hook = replace)]

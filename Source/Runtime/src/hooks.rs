@@ -11,7 +11,7 @@
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
 use crate::game::battle::{aim, enemy_ai, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns};
-use crate::game::items::{chest_take, inventory_close, item_list, item_reuse, item_tooltip, party};
+use crate::game::items::{chest_take, inventory_close, item_badges, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
 use crate::game::span_patch;
@@ -145,6 +145,12 @@ pub fn install() {
         }),
         fades::fade_draw::replace(|level, second| widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))),
         panel::item_list_draw::replace(item_list::draw),
+        // An item's picture in the inventory screen or the panel's weapon slot gets its badges.
+        sprites::fit_sprite_in_rect::replace(|rect, sprite, frame| {
+            sprites::fit_sprite_in_rect::original(rect, sprite, frame);
+            item_badges::after_fit(rect, sprite);
+            Flow::Done(())
+        }),
         heroes::draw_portrait::replace(portrait::draw),
         sprites::sprite_shadow_draw::replace(render::renderer::shadow_drawn),
         bridge::effects::particle_hit_init::replace(blood::init),

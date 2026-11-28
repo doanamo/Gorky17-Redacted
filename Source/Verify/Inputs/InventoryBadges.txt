@@ -1,0 +1,29 @@
+# Weapon badges (item_badges.rs; ItemBadgesShot.sh): loads the battle repro save and opens the
+# inventory screen (the bag; the pistol dragged into the hand slot), closes it, walks into the first battle as
+# Battle.txt does and opens the item list (the panel's weapon slot and the list's cells).
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu: onto "load"
+60 click left
+100 move 320 299    # slot 1 ("battle")
+110 click left      # loads it
+200 move 20 450     # the backpack button
+210 click left      # the inventory opens (screen 2)
+250 move 50 230     # onto the pistol
+260 click left      # picks it up
+262 move 120 240
+264 move 200 260
+266 move 260 268    # over the hand slot
+270 click left      # puts it in the hand
+280 move 200 400    # off the items
+330 key escape      # closes it
+350 move 120 340    # south-west of the party
+360 click left
+420 click left      # the battle starts; its grid is up by frame 1150
+1150 move 57 452    # the item list button
+1160 click left     # the item list opens
+1200 move 400 100   # off the panel
+1250 move 120 325   # onto the rifle (the pistol is in the hand)
+1260 click left     # takes it in the hand (the list closes)
+1300 move 57 452    # the item list button
+1310 click left     # the item list opens again
+1350 move 400 100   # off the panel

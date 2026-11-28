@@ -411,6 +411,7 @@ pub fn draw(this: ItemList) -> Flow {
             with_game_str(owned.to_string().as_bytes(), |text| draw_text(COUNT_FONT, r.2 - COUNT_DX, r.1 + COUNT_DY, text, colour, true));
         }
         draw_charges(item, r);
+        crate::game::items::item_badges::draw(item, ACTIVE_HERO.get(), r.0, r.1, r.2, r.3);
         if entry.used().get() {
             with_rect(r.0 - 1, r.1, r.2, r.3, |rect| draw_portrait(Some(rect), PANEL_SPRITES.get(), USED_MARK));
         }

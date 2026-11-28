@@ -567,6 +567,12 @@ Entry point `video_skip.rs`.
 - **The game's tooltip is one line:** name, plus healing amount or weapon level. Damage and armour percentages exist only in the inventory's item box; the port adds them (`item_tooltip.rs`). The game's text has only `<yellow>` and `<cyan>` colour tags.
 - **Not run:** a weapon without a level, the clamp at the right/bottom edges.
 
+### Weapon badges on item pictures
+- **The game draws an item's picture** with `fit_sprite_in_rect` (`f_0047d7b0`) into fixed rectangles: the inventory screen's hand slot and its 16 bag cells (entries from the bag's scroll position on), the battle panel's weapon slot (with no weapon, the panel's own empty picture). The badges (`item_badges.rs`) are drawn in that call, so they follow the panel when it is moved or scaled in a wide frame and stay under the dragged item and the tooltip. The item list draws them itself.
+- **Free corners:** the bag and the list show stack counts at the upper right, the panel and the list ammo or charges at the lower left; the panel's "can't use" mark (frame 0x2b) is drawn over the badges.
+- **The level text is the game's** string 0x241 ("Lv." in English, "Poz." in Polish). A weapon with damage 0 (one in the battle save's bag) gets no damage badge.
+- **Not seen:** the armour slot (no stats), the chest screen (`f_00456c60`, not badged), bag entries past the first column. `ItemBadgesShot.sh` saves pictures.
+
 ### Quick save and quick load
 - **The game has a debug quick save** (`game1.sav`) only behind the debug flag; not used (`quick_save.rs` adds slot 31).
 - **The save thumbnail exists only while the menu is up**, and so does the menu font; quick save captures/creates them itself. The menu font has lowercase letters only.

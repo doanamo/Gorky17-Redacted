@@ -81,7 +81,7 @@ static TIP: Mutex<Option<Tip>> = Mutex::new(None);
 /// A colour in the screen's pixel format, as the game works it out: each channel is
 /// `(value >> right) << left`. Which channel is which depends on the screen format, so it is
 /// read from the shifts: the one with the highest left shift is red, the lowest blue.
-fn color(r: u32, g: u32, b: u32) -> u32 {
+pub(crate) fn color(r: u32, g: u32, b: u32) -> u32 {
     let mut channels: Vec<(u32, u32)> = (0..3)
         .map(|k| {
             let channel = SCREEN_FORMAT.channel(k);
@@ -101,6 +101,35 @@ fn weapon_stats(item: Item) -> Option<Extra> {
         medium: 100 - value(item.medium_armour_stops())?,
         heavy: 100 - value(item.heavy_armour_stops())?,
     })
+}
+
+/// The red of a weapon's damage.
+pub(crate) fn damage_colour() -> u32 {
+    color(0xf0, 0x30, 0x30)
+}
+
+/// A weapon's damage, when the item box would show its stats (not ammo, the "is a weapon"
+/// method non-zero).
+pub(crate) fn weapon_damage(item: Item) -> Option<i32> {
+    let kind = item.kind().get().map_or(0, |k| k.get());
+    if item.weapon() == 0 || kind == KIND_AMMO || kind == KIND_PLAIN {
+        return None;
+    }
+    match weapon_stats(item)? {
+        Extra::Weapon { damage, .. } => Some(damage),
+        Extra::Heal(_) => None,
+    }
+}
+
+/// The level text the tooltip shows for a weapon with a level ("Lv.1"), as the original's
+/// tooltip: a weapon (not a healing item) with `item_level_for_hero` above 0.
+pub(crate) fn level_text(item: Item, hero: Hero) -> Option<Vec<u8>> {
+    let kind = item.kind().get().map_or(0, |k| k.get());
+    if kind == KIND_PLAIN || item.weapon() == 0 {
+        return None;
+    }
+    let level = item_level_for_hero(hero, item.id().get());
+    (level > 0).then(|| [get_string(LEVEL_TEXT).to_bytes().as_slice(), level.to_string().as_bytes()].concat())
 }
 
 /// Hook on `item_tooltip_set`.
@@ -171,7 +200,7 @@ pub fn draw() -> Flow {
             Some(Tip { name, level, extra: Extra::Weapon { damage, light, medium, heavy }, .. }) => {
                 armor = Some([*light, *medium, *heavy]);
                 let damage = format!(" {damage} DMG").into_bytes();
-                let mut v = vec![(name.clone(), name.clone(), plain), (damage.clone(), damage, color(0xf0, 0x30, 0x30))];
+                let mut v = vec![(name.clone(), name.clone(), plain), (damage.clone(), damage, damage_colour())];
                 if !level.is_empty() {
                     v.push(([b"<yellow>".as_slice(), level].concat(), level.clone(), plain));
                 }

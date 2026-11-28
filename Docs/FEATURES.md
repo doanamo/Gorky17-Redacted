@@ -66,6 +66,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Item grid** in the battle panel: up to 30 items, weapons with charges show battery and count. `item_list.rs`. Off: none.
 - **Item list stays open** when the active hero changes. `panel_hero.rs`. Off: `--original-item-list-switch`.
 - **Item tooltips** show damage, level, shields or HP. `item_tooltip.rs`. Off: none.
+- **Weapon badges** on item pictures (inventory, battle panel's weapon slot, item grid): damage in red at the upper left, the hero's level in yellow at the lower right. `item_badges.rs`. Off: `--original-item-badges`.
 - **Tooltip at the right edge** goes left of the cursor, not over it. `item_tooltip.rs`. Off: `--original-tooltip-edge`.
 - **Portraits marked** in the battle panel while in the inventory. `portrait.rs`. Off: none.
 - **Click cancels a target mode** without the panel acting on it. `aim.rs`. Off: none.
