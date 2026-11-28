@@ -53,7 +53,7 @@ type Enemy = (Character, Var<i32>, Var<i32>);
 const MEDUSA: [&[u8]; 2] = [b"medusa", b"03md_medusa1"];
 
 /// The health and maximum the museum terminal starts its battle with.
-const TERMINAL_HEALTH: i32 = 120;
+const TERMINAL_HEALTH: i32 = 150;
 
 /// Entry hook on `level_init`: a level is being made.
 pub fn level_made() {

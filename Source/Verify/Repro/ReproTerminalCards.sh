@@ -5,7 +5,7 @@
 # trace lines with the frame each came in: the attacks at tile 10,9 are at the terminal, and each
 # has 1 target (0 with a build that gives the terminal no card). Saves pictures every 25 frames
 # from 2575 to 3300 in Build/Repro/TerminalShots: the first attack at the terminal starts at
-# frame 2570 and its card ("120/120", the name, a green bar) shows from about 2700, the health
+# frame 2570 and its card ("150/150", the name, a green bar) shows from about 2700, the health
 # lower once the hit lands. Background, deterministic; log in Build/Repro/TerminalCards.txt.
 # Usage: Source/Verify/Repro/ReproTerminalCards.sh
 set -euo pipefail

@@ -232,7 +232,7 @@ pub struct State {
     /// same for the bosses (default 1.0). `--original-enemy-health` keeps both at 1.0.
     pub enemy_health: f32,
     pub boss_health: f32,
-    /// The museum terminal the party protects starts its battle with 120 health instead of 75
+    /// The museum terminal the party protects starts its battle with 150 health instead of 75
     /// (enemy_health.rs); `--original-enemy-health` keeps its 75.
     pub terminal_health: bool,
     /// `--enemy-damage FILE`: enemy attacks deal the damage of that balance table instead of the
