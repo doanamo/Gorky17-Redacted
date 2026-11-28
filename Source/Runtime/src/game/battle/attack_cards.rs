@@ -12,7 +12,9 @@
 //! the click the aiming mode puts the normal mode back, which draws no info then.
 //! **The targets** are the fighters on the tiles the weapon's area covers at the target tile
 //! (`Item::area`, the method the attack lists its targets with), as the attack preview counts
-//! them; obstacles get no card.
+//! them, and the museum terminal (`03mm_monitor`, a class of its own: `WorldObject::as_terminal`),
+//! which the enemies there attack; other scenery (obstacles) gets no card. The terminal's info
+//! methods are the heroes', so its card has a hero's green health bar.
 //! **How long:** from the first tick the attacker's current action is the animation (the
 //! attack is dropped if its queue empties before that) until the animation ends, then while no
 //! target's health has changed yet, for at most `FLIGHT_SECONDS` (a projectile on its way),
@@ -69,7 +71,14 @@ fn trace(text: std::fmt::Arguments) {
     }
 }
 
-/// The fighters on the tiles a hit at `to` from `from` covers, each once, without units away.
+/// Whether a unit the hit covers gets a card: a fighter or the museum terminal.
+fn has_card(unit: Unit) -> bool {
+    let object = unit.object();
+    object.is_fighter() || object.as_terminal().is_some()
+}
+
+/// The units with a card on the tiles a hit at `to` from `from` covers, each once, without units
+/// away.
 fn covered(weapon: Item, from: (i32, i32), to: (i32, i32)) -> Vec<Unit> {
     let Some(grid) = GRID.get() else { return Vec::new() };
     let mut units: Vec<Unit> = Vec::new();
@@ -77,7 +86,7 @@ fn covered(weapon: Item, from: (i32, i32), to: (i32, i32)) -> Vec<Unit> {
         if let Some(unit) = grid.cell(x, y).and_then(|c| c.battle_unit())
             && !units.contains(&unit)
             && unit.away().get() == 0
-            && unit.object().is_fighter()
+            && has_card(unit)
         {
             units.push(unit);
         }
