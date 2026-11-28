@@ -162,8 +162,8 @@ pub fn hero_level_experience(this: Hero, level: u32) -> u32;
 #[game_function(0x0048_fa30, thiscall, sure)]
 pub fn hero_add_experience(this: Hero);
 
-/// The hero's level with an item (by its item id); 0 if none.
-#[game_function(0x0048_fdb0, thiscall, guess)]
+/// The hero's level with an item (by its item id) from its weapon list; 1 if not in it, 10 for a fighter that is not a hero.
+#[game_function(0x0048_fdb0, thiscall, sure)]
 pub fn item_level_for_hero(this: Hero, id: u32) -> i32;
 
 /// Thiscall on the target hero, (item, user): heals by the item's value (capped at the maximum) or clears a state for the special items (0x413-0x419); always 1.

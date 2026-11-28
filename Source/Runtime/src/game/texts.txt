@@ -13,3 +13,18 @@ frozen  es  congelado
 frozen  fr  gelé
 frozen  pl  zamrożony
 frozen  ru  заморожен
+
+# On the cards of the units an aimed hit covers (attack_preview.rs): "18-21 DMG", then "75% HIT". Short, as
+# the item tooltip's "DMG".
+attack_damage  en  DMG
+attack_damage  de  SCH
+attack_damage  es  DAÑO
+attack_damage  fr  DÉG
+attack_damage  pl  OBR
+attack_damage  ru  УРОН
+attack_hit  en  HIT
+attack_hit  de  TREFFER
+attack_hit  es  ACIERTO
+attack_hit  fr  TOUCHE
+attack_hit  pl  TRAF
+attack_hit  ru  ПОПАД

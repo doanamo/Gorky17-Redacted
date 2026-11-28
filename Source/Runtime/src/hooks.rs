@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, enemy_ai, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns};
+use crate::game::battle::{aim, attack_preview, enemy_ai, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns};
 use crate::game::items::{chest_take, inventory_close, item_badges, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -53,6 +53,7 @@ pub fn install() {
         battle::path_distance::replace(enemy_ai::distance),
         battle::grid_cell_free::replace(enemy_ai::cell_free),
         battle::aim_mode_update::replace(|mode| aim::update(mode, &aim::AIM)),
+        battle::aim_mode_draw::replace(attack_preview::aim_draw),
         battle::target_ground_mode_update::replace(|mode| aim::update(mode, &aim::TARGET_GROUND)),
         battle::step_mode_update::replace(|mode| aim::update(mode, &aim::STEP)),
         battle::give_item_mode_update::replace(|mode| aim::update(mode, &aim::GIVE_ITEM)),
@@ -169,8 +170,11 @@ pub fn install() {
             widescreen::over_panel_with(tooltip).unwrap_or_else(tooltip);
             Flow::Done(())
         }),
-        interface::cursor_text_draw::replace(|first| {
-            match widescreen::over_panel_with(|| interface::cursor_text_draw::original(first)) {
+        interface::cursor_text_draw::replace(|unit| {
+            if attack_preview::hides_hover_info() {
+                return Flow::Done(());
+            }
+            match widescreen::over_panel_with(|| interface::cursor_text_draw::original(unit)) {
                 Some(()) => Flow::Done(()),
                 None => Flow::RunOriginal,
             }

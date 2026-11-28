@@ -17,6 +17,9 @@ use std::path::Path;
 
 /// The frozen state in the label over a character (status_label.rs).
 pub const FROZEN: &str = "frozen";
+/// The damage and hit chance on the cards while aiming (attack_preview.rs).
+pub const ATTACK_DAMAGE: &str = "attack_damage";
+pub const ATTACK_HIT: &str = "attack_hit";
 
 /// The texts, built in.
 const FILE: &str = include_str!("texts.txt");

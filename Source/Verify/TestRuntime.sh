@@ -13,7 +13,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
-#   aim      a click on the battle panel while aiming cancels the aim (~15 s)
+#   aim      a click on the battle panel while aiming cancels the aim, the damage preview under the crosshair (~20 s)
 #   items    the item list panel in columns, a click on an item of the second column (~15 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
@@ -125,7 +125,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "154 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "159 passed"
     # The bridge's own tests (its calling conventions, on a stand-in for guest memory and dispatch).
     set +e
     cargo test --offline --quiet --manifest-path Source/Bridge/Cargo.toml > "$d/bridge_tests.txt" 2>&1
@@ -510,6 +510,13 @@ group_aim() {
     expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' "$R" | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "mode 0x452520 is running|click on the battle panel in mode 0x452520, cancelled"
     expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' "$R" | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
         "1011: 45x45, hotspot 22,22|1041: 45x45, hotspot 22,22|1101: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
+    # attack_preview.rs (aim_mode_draw's hook): BattleAimPreview.txt aims Sullivan's rocket
+    # launcher (70 damage, his level 1: skill 10%) at the spider at full range: one card, on the
+    # spider; rolls 0-80 give 35-44, its armour class not yet known ("?"), a weapon that cannot miss.
+    use_battle_save "$d/PreviewLoad"
+    run "$d/preview.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPreview.txt --quit-after-frames 1360 \
+        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PreviewLoad"
+    expect "aim: the preview card on the spider"   "$(grep -E '^gorky17: attack preview: ' "$d/preview.txt" | sed 's/^gorky17: attack preview: //' | paste -sd'|' -)" "35-44? damage, 100% hit"
 }
 
 group_items() {

@@ -21,7 +21,9 @@ pub struct Item {
     /// Its owner's name (`item_owner_from_script` reads it from the script variable "Owner").
     #[at(0x354)]
     owner: Option<GameStr>,
-    /// Points at its kind number (`KIND_AMMO`, ...). Several items share one kind number.
+    /// Points at its kind number (`KIND_AMMO`, ...). Several items share one kind number. A
+    /// weapon's is its damage type: 1, 3, 0xc, 0xb, 2, 9, 5 and 0xe are the ones an armour or a
+    /// kind of enemy can be immune to (`DAMAGE_TYPES`).
     #[at(0x368)]
     kind: Option<Var<u32>>,
     /// Points at its count (ammo).
@@ -30,9 +32,22 @@ pub struct Item {
     /// Points at the health points it gives (a healing item).
     #[at(0x370)]
     healing: Option<Var<i32>>,
+    /// Points at an armour's value (an int): a hero wearing it takes that much less from each
+    /// hit, an enemy's is its armour class (0 light, 1 medium, 2 heavy, 3 or more: none of the
+    /// weapon's armour shares apply).
+    #[at(0x374)]
+    armour_value: Option<Var<i32>>,
+    /// Point at an armour's immunities (ints, non-zero: immune), one per damage type in the
+    /// order of `DAMAGE_TYPES`.
+    #[at(0x378)]
+    immune: [Option<Var<i32>>],
     /// Its picture (a sprite set; the item list draws frame 1).
     #[at(0x3a4)]
     sprite: Option<SpriteSet>,
+    /// Points at a weapon's attack kind (an int): kinds 9 and 0x12 do their damage without the
+    /// roll around the attacker's skill (`weapon_attack_roll`).
+    #[at(0x1a68)]
+    attack_kind: Option<Var<i32>>,
     /// Points at its damage (a weapon; the inventory's item box shows it).
     #[at(0x1a70)]
     damage: Option<Var<i32>>,
@@ -90,10 +105,18 @@ impl Item {
     /// Non-zero when the item has charges (vtable +0xd0: the Shocker, the Flame Thrower, ...).
     #[slot(0xd0)]
     pub fn has_charges(self) -> u32;
+    /// Non-zero when the weapon's attacks can miss (vtable +0xc4: 7 of the 72 weapon classes;
+    /// the others always hit).
+    #[slot(0xc4)]
+    pub fn can_miss(self) -> u32;
     /// The charges left (vtable +0xd8).
     #[slot(0xd8)]
     pub fn charges(self) -> i32;
 }
+
+/// The damage types an armour or a kind of enemy can be immune to, in the order of
+/// `Item::immune` and the bestiary's slots 1-8 (`fighter_take_hit`).
+pub const DAMAGE_TYPES: [u32; 8] = [1, 3, 0xc, 0xb, 2, 9, 5, 0xe];
 
 /// The place number of a hero's bag.
 pub const PLACE_BAG: u32 = 1;

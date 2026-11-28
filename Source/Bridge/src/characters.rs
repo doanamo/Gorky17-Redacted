@@ -19,6 +19,9 @@ pub struct Character {
     /// Its screen rectangle's right edge.
     #[at(0x6c)]
     screen_right: i32,
+    /// Its screen rectangle's bottom edge.
+    #[at(0x70)]
+    screen_bottom: i32,
     /// The index in its action queue of the step after the current one (`character_update`
     /// runs the steps in order, see `action`).
     /// The index in its action queue where the next queued step goes.

@@ -31,6 +31,55 @@ impl BattleMode {
     pub fn as_use_item_mode(self) -> UseItemMode {
         UseItemMode(self.0)
     }
+    /// The mode as the aiming mode, for the aiming mode's own object (`aim_mode_draw`'s).
+    pub fn as_aim_mode(self) -> AimMode {
+        AimMode(self.0)
+    }
+}
+
+/// The aiming mode's object (`enter_aim_mode`): the weapon, the tiles it reaches, the tiles its
+/// hit covers at the tile under the mouse.
+#[game_struct]
+pub struct AimMode {
+    /// The weapon aimed.
+    #[at(0x6c)]
+    weapon: Option<Item>,
+    /// How many tiles it reaches from the active hero (`weapon_reach`, on entering the mode).
+    #[at(0x74)]
+    reach_count: i32,
+    #[at(0x78, stride = 4)]
+    reach: [ReachTile],
+    /// How many tiles a hit at the tile under the mouse covers (`weapon_area`, each update; 0
+    /// off the battle ground).
+    #[at(0x398)]
+    area_count: i32,
+    #[at(0x39c, stride = 2)]
+    area: [AreaTile],
+}
+
+/// A tile a weapon reaches.
+#[game_struct]
+pub struct ReachTile {
+    #[at(0x0)]
+    x: i8,
+    #[at(0x1)]
+    y: i8,
+    /// Which of the weapon's hit shapes (0-3) a hit there has (`weapon_area`).
+    #[at(0x2)]
+    shape: u8,
+    /// The share of the weapon's damage a hit there does, in percent: 100 at the weapon's best
+    /// range, less nearer or further (the crosshair's frame shows it in tenths).
+    #[at(0x3)]
+    efficiency: u8,
+}
+
+/// A tile a hit covers.
+#[game_struct]
+pub struct AreaTile {
+    #[at(0x0)]
+    x: i8,
+    #[at(0x1)]
+    y: i8,
 }
 
 /// The current mode.
@@ -46,6 +95,16 @@ pub const ACTION_POINT_LIMIT: Var<f32> = Var::at(0x0050_8360);
 /// A unit on the battle ground: a hero or an enemy.
 #[game_struct]
 pub struct Unit {
+    /// Its kind's id (its template's; the bestiary is keyed by it).
+    #[at(0x58)]
+    id: u32,
+    /// Non-zero while a cutscene hides it ("away").
+    #[at(0x3114)]
+    away: u32,
+    /// Its armour, an item: a hero's worn armour, an enemy's from its template (the armour's
+    /// value and immunities, `Item::armour_value`, `Item::immune`).
+    #[at(0x3258)]
+    armour: Option<Item>,
     /// Its countdown, in ticks, for the wait actions (`ACTION_WAIT_*`).
     #[at(0x32bc)]
     action_wait: i32,
@@ -57,14 +116,44 @@ pub struct Unit {
     grid_x: i32,
     #[at(0x2_4604)]
     grid_y: i32,
+    /// Points at its fighting kind (an int): hits on kind 5 get no side or back bonus, every
+    /// attack at a unit of kind 0x12 misses unless the attacker stands on tile 10, 18
+    /// (`weapon_attack_roll`, `fighter_take_hit`).
+    #[at(0x2_48a4)]
+    kind: Option<Var<i32>>,
     /// Points at its walk range (`walk_range` in its script): the action points the enemy
     /// planner's search starts with, and how far a hero's threat reaches (`hero_threat_map`).
     #[at(0x2_48b0)]
     walk_range: Option<Var<i32>>,
+    /// Points at its accuracy (a float, percent): the hit chance of its attacks with a weapon
+    /// that can miss (`Item::can_miss`).
+    #[at(0x2_48b4)]
+    accuracy: Option<Var<f32>>,
+    /// Points at its critical chance (a float, percent): a hero's hit of more than 3 damage is
+    /// critical (1.2 times) when two rolls of 0-100 both come out below it.
+    #[at(0x2_48b8)]
+    critical: Option<Var<f32>>,
+    /// Points at its own armour (an int): used instead of its armour item's value when higher.
+    #[at(0x2_48d4)]
+    armour_bonus: Option<Var<i32>>,
+    /// Turns left frozen (as `Character::frozen`): hits on it do 1.5 times the damage.
+    #[at(0x2_48e0)]
+    frozen: i32,
+    /// Non-zero while it defends: hits on it do half the damage.
+    #[at(0x2_48f0)]
+    defending: u32,
+    /// Above 0 when enraged (after enough hits taken): its attacks hit half as often and do
+    /// twice the damage.
+    #[at(0x2_48fc)]
+    enraged: i32,
     /// Non-zero (as for most enemies) while there are points to go to (`GOAL_POINT_COUNT`): the
     /// planner then pulls it to the nearest 10000 times as hard; cleared when it gets there.
     #[at(0x2_4904)]
     heading_to_points: u32,
+    /// Points at how exposed it is (an int): each point closes a tenth of the gap between an
+    /// attacker's accuracy and 100.
+    #[at(0x2_4a14)]
+    exposed: Option<Var<i32>>,
     /// Points at the script variables that steer the enemy planner (`RUNTIME.md`, "Enemy AI"):
     /// `aiMode` (0 nearest hero, 1 the `aiTarget` hero, 2 no plan, 3 guard a point),
     /// `aicPlayerDist`, `aicGuardDist`, `aicAttack`, `aicDefense`, `moveLock`, `attackLock`.
@@ -111,6 +200,13 @@ pub const GRID: Var<Option<BattleGrid>> = Var::at(0x0069_6ea8);
 pub struct GridCell {
     pub floor: bool,
     pub unit: Option<crate::world::WorldObject>,
+}
+
+impl GridCell {
+    /// The unit standing there, as a battle unit.
+    pub fn battle_unit(self) -> Option<Unit> {
+        self.unit.map(|o| Unit(o.0))
+    }
 }
 
 impl BattleGrid {
@@ -167,6 +263,48 @@ pub fn plan_square(step: i32) -> (i32, i32) {
     let at = PLAN_PATH + step.clamp(0, 31) as u32 * 8;
     (crate::machine::rd32(at) as i32, crate::machine::rd32(at + 4) as i32)
 }
+
+impl Hero {
+    /// The hero as a battle unit.
+    pub fn as_unit(self) -> Unit {
+        Unit(self.0)
+    }
+}
+
+impl Unit {
+    /// The unit as a world object.
+    pub fn object(self) -> crate::world::WorldObject {
+        crate::world::WorldObject(self.0)
+    }
+    /// The unit as a character (its place and angle).
+    pub fn character(self) -> crate::characters::Character {
+        crate::characters::Character(self.0)
+    }
+}
+
+/// The battle tile under a screen point (`screen_to_ground`, its hooks included).
+pub fn tile_at(x: i32, y: i32) -> (i32, i32) {
+    let bytes: Vec<u8> = [x, y].iter().flat_map(|v| v.to_le_bytes()).collect();
+    crate::value::with_stack_bytes(&bytes, |at| {
+        let (x, y) = (Var::<i32>::at(at.get()), Var::<i32>::at(at.get() + 4));
+        screen_to_ground(x, y);
+        (x.get(), y.get())
+    })
+}
+
+/// The unit under the mouse in the target modes (`unit_under_mouse` sets it each update; none
+/// over an empty tile, a hidden or a deleted unit).
+pub const HOVERED_UNIT: Var<Option<Unit>> = Var::at(0x0065_19e8);
+
+/// What the player has found out about each kind of enemy: per kind, whether it is immune to
+/// each of 8 damage types and its armour class, each hidden until a hit shows it (the icons
+/// under its name, `cursor_text_draw`).
+#[game_struct]
+pub struct Bestiary {}
+pub const BESTIARY: Bestiary = Bestiary(crate::value::fixed(0x006d_2070));
+/// `bestiary_known`'s slot for the armour class (slots 1-8 are the immunities, in the order of
+/// `Item::immune`).
+pub const BESTIARY_ARMOUR: u32 = 9;
 
 /// An action in a unit's queue.
 #[game_struct]
@@ -250,9 +388,9 @@ pub fn battle_summary_draw(this: BattleSummary);
 #[game_function(0x0045_2520, thiscall, sure, hook = replace)]
 pub fn aim_mode_update(mode: BattleMode) -> u32;
 
-/// Draws the aiming mode's panel and the crosshair at the mouse (frame 6 + hit chance / 10).
-#[game_function(0x0045_26a0, untyped, sure)]
-pub fn aim_mode_draw();
+/// Draws the aiming mode's panel, the hovered unit's info (cursor_text_draw) and the crosshair at the mouse (frame 6 + the tile's range efficiency / 10); hooked (attack_preview.rs).
+#[game_function(0x0045_26a0, thiscall, sure, hook = replace)]
+pub fn aim_mode_draw(mode: BattleMode);
 
 /// Leaves the aiming mode: back to the previous mode (and the defend animation if a defend was on).
 #[game_function(0x0045_2a00, thiscall, sure)]
@@ -379,6 +517,10 @@ pub fn enemy_turn_text();
 #[game_function(0x0045_4c80, thiscall, sure, hook = replace)]
 pub fn enemy_turn_mode_update(mode: BattleMode) -> u32;
 
+/// Fastcall on the interface object 0x650710: the unit on the tile under the mouse into HOVERED_UNIT (none for an empty tile, a deleted or away unit); the target modes call it each update.
+#[game_function(0x0045_4eb0, untyped, sure)]
+pub fn unit_under_mouse();
+
 /// Makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action.
 #[game_function(0x0045_5490, untyped, guess)]
 pub fn unit_select();
@@ -419,9 +561,25 @@ pub fn selection_brackets_draw();
 #[game_function(0x0047_ba50, untyped, sure)]
 pub fn battle_use_healing_item();
 
+/// Thiscall on the battle grid, (attacker, its x, y, target x, y, weapon, ...): an attack: the weapon's ammo (vtable 0x104, 0xcc), its targets (0xe8), weapon_attack_roll (0xec), the attack's animation; 0 when it starts, 1-3 when refused (messages 0x201, 0x202, 0x20d).
+#[game_function(0x0047_c120, untyped, sure)]
+pub fn attack_start();
+
 /// Thiscall on a unit, (x, y, unused): takes it off its grid square and puts it on (x, y) (grid_x, grid_y); the enemy planner moves the enemy to each square it tries, then back.
 #[game_function(0x0048_eed0, thiscall, sure)]
 pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
+
+/// A fighter's skill with a weapon (by id), in percent: 10 x its level with it (item_level_for_hero; 100 below level 1); weapon_attack_roll's damage clusters at this share.
+#[game_function(0x0048_fe10, thiscall, sure)]
+pub fn fighter_weapon_skill(this: Unit, weapon_id: u32) -> i32;
+
+/// Thiscall on a fighter (its vtable 0xcc), (damage, weapon, attacker, apply): nothing when away; fighter_take_hit when apply is set, then the hit's effects.
+#[game_function(0x0049_0e80, untyped, guess)]
+pub fn fighter_hit();
+
+/// Thiscall on a fighter, (damage, weapon, attacker): what a hit does to it: +2 from the side and +4 from behind (unless its kind is 5), 0 when immune to the weapon's damage type (the bestiary or its armour item; bestiary_reveal), a hero's armour subtracted, an enemy's armour class taking the weapon's light, medium or heavy share, half while defending, 1.5 times while frozen; then the health, rage and the summary's counts.
+#[game_function(0x0049_0f10, untyped, sure)]
+pub fn fighter_take_hit();
 
 /// The heroes' threat on a grid square: the sum of its threat bytes, one per hero (hero_threat_map); only the enemy planner's scores call it; hooked (enemy_ai.rs: capped in the second search).
 #[game_function(0x0049_4f90, thiscall, sure, hook = replace)]
@@ -494,3 +652,35 @@ pub fn message_update();
 /// Draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set (pinned: only the turn texts), faded by its state; hooked: pinned ones centred in the frame's width every frame (widescreen.rs).
 #[game_function(0x004c_8d50, thiscall, sure, hook = replace)]
 pub fn message_draw(this: ScreenMessage);
+
+/// Thiscall on the bestiary, (unit, slot): looks up the unit's kind and reveals what a hit shows (slot 1-8 an immunity, true when immune; 9 the armour class, made known), with a message; fighter_take_hit calls it.
+#[game_function(0x004c_aa80, untyped, sure)]
+pub fn bestiary_reveal();
+
+/// What the player knows of the unit's kind (BESTIARY): slots 1-8 1 when known to be immune to that damage type, else 0; slot 9 (BESTIARY_ARMOUR) its armour class once known, else -1. Reads only (cursor_text_draw's icons).
+#[game_function(0x004c_acf0, thiscall, sure)]
+pub fn bestiary_known(this: Bestiary, unit: Unit, slot: u32) -> i32;
+
+/// Thiscall on a weapon (vtable 0x100), (x, y, tiles, count, ...): the tiles it reaches from x, y with their hit shape and range efficiency (ReachTile), each line stopping at a unit; AimMode's reach.
+#[game_function(0x004c_e3f0, untyped, sure)]
+pub fn weapon_reach();
+
+/// Thiscall on a weapon (vtable 0x104), (from x, y, to x, y, efficiency out): the hit shape at the target tile and its range efficiency, -1 when out of reach.
+#[game_function(0x004c_e710, untyped, guess)]
+pub fn weapon_reach_at();
+
+/// Thiscall on a weapon (vtable 0x108), (from x, y, to x, y, tiles, count, shape): the tiles a hit at the target covers (the shape's pattern); returns the range efficiency.
+#[game_function(0x004c_e7b0, untyped, sure)]
+pub fn weapon_area();
+
+/// Thiscall on a weapon (vtable 0xe8), (from x, y, to x, y, units, count): the units a hit covers (weapon_area's tiles); returns the range efficiency.
+#[game_function(0x004c_ebe0, untyped, sure)]
+pub fn weapon_targets();
+
+/// Thiscall on a weapon (vtable 0xec), (attacker, x, y, target x, y): rolls the attack: a miss (only weapons that can miss: accuracy, exposure, rage), then the damage (+0x1a9c): range efficiency x damage, rolled around the attacker's weapon skill (not attack kinds 9 and 0x12), critical hits, rage.
+#[game_function(0x004c_ed30, untyped, sure)]
+pub fn weapon_attack_roll();
+
+/// Thiscall on a weapon (vtable 0xf0): one impact: each unit hit takes the rolled damage (vtable 0xdc, mostly fighter_hit) or shows a miss; then the damage for the next impact varies by -17, -10, +10 or +17 percent.
+#[game_function(0x004c_f210, untyped, sure)]
+pub fn weapon_hit();

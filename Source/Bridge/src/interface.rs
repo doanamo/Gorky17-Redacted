@@ -12,9 +12,9 @@ pub const MOUSE_SPRITES: Var<Option<SpriteSet>> = Var::at(0x0065_1b4c);
 /// The text the tooltip and the cursor's text draw (`item_tooltip_set` writes an item's).
 pub const TOOLTIP_TEXT: TextBuffer = TextBuffer::at(0x0065_1b50, 0x100);
 
-/// Draws TOOLTIP_TEXT beside the mouse (x + 40; stdcall, one argument), after the panel; kept left of x 638 (fixed: the 640 screen).
-#[game_function(0x0045_5d90, stdcall, guess, hook = replace)]
-pub fn cursor_text_draw(first: u32);
+/// Draws a unit's info beside the mouse (x + 40, at least 70 wide, kept left of x 638: fixed, the 640 screen), after the panel: its health "%d/%d" in font 3 at the mouse's y, the health bar at +12, TOOLTIP_TEXT (its name) in font 2 at +20, then from +35 its known armour class and immunities as icons, 17 apart, three to a row (the first row's first place is the armour's); with no unit only the text.
+#[game_function(0x0045_5d90, stdcall, sure, hook = replace)]
+pub fn cursor_text_draw(unit: Option<crate::battle::Unit>);
 
 /// Loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, MOUSE_SPRITES).
 #[game_function(0x0045_a190, untyped, guess)]

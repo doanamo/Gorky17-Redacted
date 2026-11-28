@@ -39,6 +39,10 @@ impl WorldObject {
     /// True when the object is an item (vtable +0x68).
     #[slot(0x68)]
     pub fn is_item(self) -> bool;
+    /// True when hovering the object in a target mode shows its info beside the mouse (vtable
+    /// +0x74: name, health and the known immunities, `cursor_text_draw`; not the heroes).
+    #[slot(0x74)]
+    pub fn shows_info(self) -> bool;
 }
 
 impl WorldObject {
