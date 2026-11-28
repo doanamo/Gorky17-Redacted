@@ -31,8 +31,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 source Tools/Analysis/Scripts/Expect.sh
 
-UNPORTED="amstream ddraw direct3d display files heap kernel32 keys loader main virtual_memory
-weaken"
+UNPORTED="amstream ddraw direct3d display"
 HOST="arrow_texture input loop_subdivision"
 
 # Every finding as "<rule> <module>:<line>", for every module (the unported ones too).

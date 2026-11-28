@@ -18,6 +18,13 @@ pub struct Character {
     /// Points at its angle (radians).
     #[at(0x2_457c)]
     angle: Option<Var<f32>>,
+    /// Points at its health, an int (the health label over a fighter reads it; console_heal
+    /// copies the maximum to it).
+    #[at(0x2_48a8)]
+    health: Option<Var<i32>>,
+    /// Points at its maximum health.
+    #[at(0x2_48ac)]
+    max_health: Option<Var<i32>>,
 }
 
 impl Character {
@@ -48,6 +55,10 @@ impl WorldObject {
             0x0050_d8e8, 0x0050_d9d0, 0x0050_dab8, 0x0050_dba0, 0x0050_dc88, 0x0050_dd70, 0x0050_de58, 0x0050_e028,
         ];
         FIGHTERS.contains(&crate::machine::rd32(self.0.get()))
+    }
+    /// The heroes' class (0x50a244): a fighter the player leads.
+    pub fn is_hero_class(self) -> bool {
+        crate::machine::rd32(self.0.get()) == 0x0050_a244
     }
     /// Animated scenery (`.act` files, actor_create; class 0x50868c).
     pub fn is_actor(self) -> bool {

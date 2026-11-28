@@ -16,6 +16,7 @@ use std::num::NonZeroU32;
 use std::ffi::{CStr, c_char};
 use std::sync::{Mutex, OnceLock};
 
+pub mod memory;
 pub mod types;
 
 /// The exe's instance handle: its load address (the loader maps it at its preferred base).
@@ -378,6 +379,20 @@ pub fn address_of<H: Handle>(handle: H) -> u32 {
 /// A zero-terminated string at a Windows pointer (bytes: the game uses Windows-1252).
 pub fn read_str(address: u32) -> Vec<u8> {
     machine::read_cstr(address)
+}
+
+/// A zero-terminated UTF-16 string at a Windows pointer, without the zero.
+pub fn read_wide_str(address: u32) -> Vec<u16> {
+    let mut out = Vec::new();
+    let mut p = address;
+    loop {
+        let unit = machine::rd16(p);
+        if unit == 0 {
+            return out;
+        }
+        out.push(unit);
+        p = p.wrapping_add(2);
+    }
 }
 
 impl WinCall {

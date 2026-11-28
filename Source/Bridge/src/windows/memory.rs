@@ -1,25 +1,25 @@
-//! What Windows does when it starts a program: reserve memory, map the exe, connect its imports,
-//! set up the first thread (its data block behind fs:[0] and its stack), then call the entry
-//! point.
+//! Guest memory as Windows lays it out for the program: the 4 GB block reserved, the exe mapped
+//! like Windows maps it, the first thread's stack and data block, and fresh pages for memory
+//! given back.
 //!
 //! Guest memory layout (all inside the 4 GB block):
 //!   0x00000000-0x00010000  no access, like Windows: a touch stops the program (memory_guard.c)
 //!   0x00200000-0x00300000  the main thread's stack (1 MB, Windows' default), growing down
 //!   0x00400000-            the exe (headers and sections, at its preferred base)
-//!   0x10000000-0x40000000  the heap (HeapAlloc), see heap.rs
-//!   0x40000000-0x7ff00000  VirtualAlloc regions and mapped file views, see virtual_memory.rs
-//!   0x7ffde000             the thread's data block (TIB): fs:[0] etc.
+//!   0x10000000-0x40000000  the heap (HeapAlloc, the runtime's heap.rs)
+//!   0x40000000-0x7ff00000  VirtualAlloc regions and mapped file views (virtual_memory.rs)
+//!   0x7ffde000             the main thread's data block (TIB): fs:[0] etc.
 //!   0xffff0000 + n         placeholder addresses of Windows functions (never real memory)
 
-use bridge::raw::{rd16, rd32, read_cstr, write_bytes, wr32};
+use super::{Buffer, ThreadMemory, placeholder};
+use crate::machine::{self, rd16, rd32, read_cstr, wr32, write_bytes};
 use std::ffi::c_void;
 
-pub const STACK_LIMIT: u32 = 0x0020_0000;
-pub const STACK_TOP: u32 = 0x0030_0000;
-pub const TIB: u32 = 0x7ffd_e000;
+/// The main thread's stack and data block.
+pub const MAIN_THREAD: ThreadMemory = ThreadMemory { stack_limit: 0x0020_0000, stack_top: 0x0030_0000, tib: 0x7ffd_e000 };
 
 /// The exe after loading: its entry point and every Windows function it imports, as
-/// "KERNEL32.DLL!GetVersion" (each reached through its placeholder, bridge::windows).
+/// "KERNEL32.DLL!GetVersion" (each reached through its placeholder).
 pub struct Image {
     pub base: u32,
     pub entry: u32,
@@ -35,25 +35,31 @@ unsafe extern "C" {
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
 const MAP_PRIVATE: i32 = 0x0002;
+const MAP_FIXED: i32 = 0x0010;
 const MAP_ANON: i32 = 0x1000;
+/// macOS' page size on Apple Silicon: the unit in which pages can be replaced.
+const HOST_PAGE: u32 = 0x4000;
 
 /// Reserves the 4 GB guest memory. macOS only hands out pages when they are first touched.
 /// The lowest 64 KB then become inaccessible, as on Windows, so guest null pointers crash.
-pub fn reserve_memory() {
+/// Once at startup (the runtime's unit tests: once per test program).
+pub fn reserve() {
     let p = unsafe { mmap(std::ptr::null_mut(), 1usize << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) };
     if p as isize == -1 {
         eprintln!("cannot reserve 4 GB of guest memory");
         std::process::exit(3);
     }
+    // SAFETY: done once, before any game thread or guest memory access.
     unsafe {
-        bridge::raw::mem = p as *mut u8;
+        machine::mem = p as *mut u8;
         rt_guard_low_memory();
     }
 }
 
 /// Maps the exe like Windows: headers and every section at image base + its address, then the
-/// import table filled with placeholder addresses.
+/// import table filled with placeholder addresses. Checks the C's `Cpu` layout first.
 pub fn load(path: &str) -> Image {
+    machine::check_layout();
     let file = std::fs::read(path).unwrap_or_else(|e| {
         eprintln!("cannot read {path}: {e}");
         std::process::exit(3);
@@ -94,11 +100,45 @@ pub fn load(path: &str) -> Image {
                 String::from_utf8_lossy(&read_cstr(base + entry + 2)).into_owned()
             };
             let name = format!("{dll}!{name}");
-            wr32(table + 4 * i, bridge::windows::placeholder(&name));
+            wr32(table + 4 * i, placeholder(&name));
             imports.push(name);
             i += 1;
         }
         dir += 20;
     }
     Image { base, entry, imports }
+}
+
+/// Resets memory to zero, as Windows gives back decommitted pages: whole macOS pages get fresh
+/// pages (their RAM goes back to macOS), the parts before and after are cleared.
+pub fn reset(memory: Buffer) {
+    let (addr, end) = (memory.address(), memory.address() + memory.len());
+    let inner_start = addr.checked_next_multiple_of(HOST_PAGE).unwrap_or(end).min(end);
+    let inner_end = end & !(HOST_PAGE - 1);
+    if inner_end > inner_start {
+        // SAFETY: inside the reserved block; nothing holds a reference into these pages.
+        let host = unsafe { machine::base().add(inner_start as usize) } as *mut c_void;
+        let len = (inner_end - inner_start) as usize;
+        let p = unsafe { mmap(host, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) };
+        if p != host {
+            eprintln!("gorky17: cannot reset guest memory at {inner_start:#x}");
+            std::process::exit(3);
+        }
+        machine::fill(addr, inner_start - addr, 0);
+        machine::fill(inner_end, end - inner_end, 0);
+    } else {
+        memory.fill(0);
+    }
+}
+
+/// True if the macOS page holding `address` has RAM behind it (tests of `reset`).
+pub fn in_ram(address: u32) -> bool {
+    unsafe extern "C" {
+        fn mincore(addr: *const c_void, len: usize, vec: *mut u8) -> i32;
+    }
+    let page = address & !(HOST_PAGE - 1);
+    let mut v = 0u8;
+    // SAFETY: one host page inside the reserved block, one result byte.
+    let r = unsafe { mincore(machine::base().add(page as usize) as *const c_void, HOST_PAGE as usize, &mut v) };
+    r == 0 && v & 1 != 0
 }

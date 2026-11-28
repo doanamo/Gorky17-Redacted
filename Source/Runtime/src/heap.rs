@@ -17,7 +17,7 @@
 //! Several heaps (HeapCreate) share one range; each block remembers its heap, so HeapDestroy
 //! frees exactly that heap's blocks. Owner 0 is the runtime itself (strings it hands the game).
 
-use bridge::raw::{copy, fill, rd8};
+use bridge::windows::Buffer;
 use crate::free_ranges::FreeRanges;
 use std::collections::HashMap;
 
@@ -26,8 +26,9 @@ const ALIGN: u32 = 16;
 const SLACK: u32 = 16;
 /// What the slack is filled with (MSVC's debug heap uses the same "no man's land" byte).
 const MARKER: u8 = 0xfd;
-/// Handles of heaps made by HeapCreate: FIRST_HANDLE, FIRST_HANDLE + HANDLE_STEP, ...
-const FIRST_HANDLE: u32 = 0x00a0_0000;
+/// Handles of heaps made by HeapCreate: FIRST_HANDLE, FIRST_HANDLE + HANDLE_STEP, ... (numbers
+/// only, never memory).
+const FIRST_HANDLE: u32 = 10 << 20;
 const HANDLE_STEP: u32 = 0x1000;
 
 struct Block {
@@ -84,9 +85,9 @@ impl Heap {
         let start = self.free.take_best(need, ALIGN)?;
         self.blocks.insert(start, Block { size, footprint: need, owner });
         if zero {
-            fill(start, size, 0);
+            memory(start, size).fill(0);
         }
-        fill(start + size, need - size, MARKER);
+        memory(start + size, need - size).fill(MARKER);
         Some(start)
     }
 
@@ -130,9 +131,10 @@ impl Heap {
                 return None;
             } else {
                 let q = self.alloc(owner, size, false)?;
-                copy(q, p, old_size.min(size));
+                let kept = old_size.min(size);
+                memory(p, kept).copy_to(memory(q, kept));
                 if zero && size > old_size {
-                    fill(q + old_size, size - old_size, 0);
+                    memory(q + old_size, size - old_size).fill(0);
                 }
                 let old = self.blocks.remove(&p).unwrap();
                 self.free.give_back(p, old.footprint);
@@ -142,10 +144,10 @@ impl Heap {
             self.free.give_back(p + need, old_footprint - need);
         }
         if zero && size > old_size {
-            fill(p + old_size, size - old_size, 0);
+            memory(p + old_size, size - old_size).fill(0);
         }
         self.blocks.insert(p, Block { size, footprint: need, owner });
-        fill(p + size, need - size, MARKER);
+        memory(p + size, need - size).fill(MARKER);
         Some(p)
     }
 
@@ -155,7 +157,7 @@ impl Heap {
     }
 
     fn check_slack(&mut self, p: u32, b: &Block) {
-        if (b.size..b.footprint).any(|i| rd8(p + i) != MARKER) {
+        if memory(p + b.size, b.footprint - b.size).with(|slack| slack.iter().any(|&byte| byte != MARKER)) {
             self.warn(&format!("the game wrote past the end of heap block {p:#x} (size {})", b.size));
         }
     }
@@ -166,17 +168,35 @@ impl Heap {
     }
 }
 
+/// The `len` bytes of heap memory at `address` (never 0: the heap's range starts above it).
+fn memory(address: u32, len: u32) -> Buffer {
+    Buffer::at(address, len).unwrap_or_else(|| panic!("heap memory at 0"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bridge::raw::{rd32, wr32, wr8};
+    use bridge::Var;
 
-    /// Each test gets its own 16 MB of guest memory, so tests can run in parallel.
+    /// The guest memory each test gets (so tests can run in parallel), and where they start.
+    const TEST_SIZE: u32 = 16 << 20;
+    const TESTS_START: u32 = 0x1000_0000;
+
     fn heap(n: u32) -> Heap {
         static RESERVE: std::sync::Once = std::sync::Once::new();
-        RESERVE.call_once(crate::loader::reserve_memory);
-        let start = 0x1000_0000 + n * 0x0100_0000;
-        Heap::new(start, start + 0x0100_0000)
+        RESERVE.call_once(bridge::windows::memory::reserve);
+        let start = TESTS_START + n * TEST_SIZE;
+        Heap::new(start, start + TEST_SIZE)
+    }
+
+    fn get32(address: u32) -> u32 {
+        bridge::windows::at::<Var<u32>>(address).unwrap().get()
+    }
+    fn set32(address: u32, value: u32) {
+        bridge::windows::at::<Var<u32>>(address).unwrap().set(value)
+    }
+    fn set8(address: u32, value: u8) {
+        bridge::windows::at::<Var<u8>>(address).unwrap().set(value)
     }
 
     #[test]
@@ -220,28 +240,28 @@ mod tests {
     fn zero_flag_clears_reused_memory() {
         let mut h = heap(3);
         let a = h.alloc(0, 64, false).unwrap();
-        wr32(a, 0x1234_5678);
+        set32(a, 0x1234_5678);
         h.free(a);
         assert_eq!(h.alloc(0, 64, false), Some(a));
-        assert_eq!(rd32(a), 0x1234_5678); // kept without the flag, as on Windows
+        assert_eq!(get32(a), 0x1234_5678); // kept without the flag, as on Windows
         h.free(a);
         assert_eq!(h.alloc(0, 64, true), Some(a));
-        assert_eq!(rd32(a), 0);
+        assert_eq!(get32(a), 0);
     }
 
     #[test]
     fn realloc_grows_in_place_or_moves() {
         let mut h = heap(4);
         let a = h.alloc(0, 100, false).unwrap();
-        wr32(a, 42);
+        set32(a, 42);
         assert_eq!(h.realloc(a, 500, false, false), Some(a)); // free space follows: in place
         assert_eq!(h.size(a), Some(500));
         let _b = h.alloc(0, 100, false).unwrap();
         assert_eq!(h.realloc(a, 2000, false, true), None); // b is in the way
         let moved = h.realloc(a, 2000, true, false).unwrap();
         assert_ne!(moved, a);
-        assert_eq!(rd32(moved), 42); // contents kept
-        assert_eq!(rd32(moved + 1996), 0); // the added part zeroed
+        assert_eq!(get32(moved), 42); // contents kept
+        assert_eq!(get32(moved + 1996), 0); // the added part zeroed
         assert_eq!(h.size(a), None); // the old block is gone
         assert_eq!(h.realloc(moved, 10, false, false), Some(moved)); // shrinking stays
         assert_eq!(h.warnings, 1); // the HeapSize of the old block
@@ -251,7 +271,7 @@ mod tests {
     fn overruns_and_unknown_blocks_are_reported() {
         let mut h = heap(5);
         let a = h.alloc(0, 10, false).unwrap();
-        wr8(a + 10, 0); // one byte past the end
+        set8(a + 10, 0); // one byte past the end
         assert!(h.free(a));
         assert_eq!(h.warnings, 1);
         assert!(!h.free(a)); // freed twice

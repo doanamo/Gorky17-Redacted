@@ -1,6 +1,6 @@
 //! Gorky 17 for macOS: the runtime around the recompiled game.
 //!
-//! Starts the native program the way Windows starts gorky17.exe (loader.rs), then runs it: the
+//! Starts the native program the way Windows starts gorky17.exe (bridge::windows::memory), then runs it: the
 //! recompiled C (game.o) calls the bridge for every Windows function (bridge::windows), which
 //! hands it to `windows_call` here, and for hooks. Exceptions are handled by our
 //! C in native.o (RaiseException, RtlUnwind), and so is code the game copies into .data and
@@ -184,7 +184,6 @@ mod item_tooltip;
 mod input;
 mod keys;
 mod kernel32;
-mod loader;
 mod loading;
 mod miles;
 mod ole32;
@@ -347,9 +346,9 @@ pub struct State {
     /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
-    /// --original-span-patch: the Software Renderer's call at 0x43d506 applies the wrong patcher
-    /// to a copied span routine, as in the original; the copy check then stops the program
-    /// (span_patch.rs).
+    /// --original-span-patch: the Software Renderer's call (`software::SPAN_PATCH_SLIP`) applies
+    /// the wrong patcher to a copied span routine, as in the original; the copy check then stops
+    /// the program (span_patch.rs).
     pub original_span_patch: bool,
     /// --original-inventory: an item held on the mouse vanishes when the inventory screen is
     /// closed with Escape, as in the original (inventory_close.rs).
@@ -691,7 +690,6 @@ fn game() {
     let sharpness = value("--upscale-sharpness").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.5);
     render_scale::set(render_policy, bicubic, sharpness);
 
-    bridge::raw::check_layout();
     match ffmpeg::check() {
         Ok(versions) => eprintln!("gorky17: video: {versions}"),
         Err(e) => {
@@ -705,8 +703,8 @@ fn game() {
         frame_extra: widescreen::frame_extra,
         trace: || state().trace,
     });
-    loader::reserve_memory();
-    let image = loader::load(&exe);
+    bridge::windows::memory::reserve();
+    let image = bridge::windows::memory::load(&exe);
     hooks::install();
     cursor::TRACE.store(flag("--trace-cursor"), std::sync::atomic::Ordering::Relaxed);
     cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
@@ -827,8 +825,7 @@ fn game() {
     }
 
     // The first thread: data block and stack; then the entry point, as if called.
-    let memory = bridge::windows::ThreadMemory { stack_limit: loader::STACK_LIMIT, stack_top: loader::STACK_TOP, tib: loader::TIB };
-    let result = bridge::windows::run_program(entry, memory);
+    let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);
     eprintln!("gorky17: the entry point returned (eax = {result:#x})");
 }
 

@@ -14,10 +14,11 @@
 //! - an original file from `Game/` opened for writing is first copied to `Saves/`, and the copy
 //!   is changed ("copy on write"); from then on the copy is the file;
 //! - deleting works only on files in `Saves/`: an original can't be deleted (access denied, with
-//!   a warning). Only the developer tool at 0x40ff70 deletes files.
+//!   a warning). Only a developer tool of the game deletes files.
 
-use bridge::raw::{fill, rd32, read_cstr, wr32, write_bytes};
-use bridge::windows::WinCall;
+use bridge::Var;
+use bridge::windows::types::{FIND_DATA_SIZE, FindData, MAX_PATH};
+use bridge::windows::{Buffer, WinCall};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -50,6 +51,8 @@ const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
 const FILE_HANDLES: u32 = 0x0001_0000;
 const FIND_HANDLES: u32 = 0x0002_0000;
 const MAPPING_HANDLES: u32 = 0x0003_0000;
+/// How many handle numbers each kind of handle has.
+const HANDLE_RANGE: u32 = 1 << 16;
 
 /// A folder entry as FindFirstFileA reports it: name, is a folder, size, last-write time (FILETIME).
 type Entry = (String, bool, u64, u64);
@@ -217,7 +220,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
     match function {
         "CreateFileA" => {
             // (name, access, share, security, creation, flags, template)
-            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let name = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).into_owned();
             let (write, disposition) = (c.arg(1) & GENERIC_WRITE != 0, c.arg(4));
             let file_name = name.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
             let hidden = !write && f.hidden.contains(&file_name.as_str());
@@ -240,7 +243,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "ReadFile" => {
             // (handle, buffer, bytes to read, bytes read, overlapped)
-            let (handle, buffer, wanted, read_out) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
+            let (handle, wanted) = (c.arg(0), c.arg(2));
             let Some(file) = f.file(handle) else {
                 *last_error = ERROR_INVALID_HANDLE;
                 c.ret(5, 0);
@@ -254,22 +257,20 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
                     Ok(n) => got += n,
                 }
             }
-            write_bytes(buffer, &data[..got]);
-            drop(data);
-            if read_out != 0 {
-                wr32(read_out, got as u32);
+            if let Some(buffer) = c.arg_buffer(1, got as u32) {
+                buffer.write(&data[..got]);
             }
+            drop(data);
+            c.set_out(3, got as u32);
             c.ret(5, 1);
         }
         "WriteFile" => {
             // (handle, buffer, bytes to write, bytes written, overlapped)
-            let (handle, buffer, n, written_out) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
-            let data: Vec<u8> = (0..n).map(|i| bridge::raw::rd8(buffer + i)).collect();
+            let (handle, n) = (c.arg(0), c.arg(2));
+            let data = c.arg_buffer(1, n).map(|b| b.read()).unwrap_or_default();
             let ok = f.file(handle).is_some_and(|file| file.write_all(&data).is_ok());
             drop(data);
-            if written_out != 0 {
-                wr32(written_out, if ok { n } else { 0 });
-            }
+            c.set_out(3, if ok { n } else { 0 });
             if !ok {
                 *last_error = ERROR_ACCESS_DENIED; // a read-only handle, or the disk failed
             }
@@ -289,7 +290,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
             c.ret(1, ok as u32);
         }
         "DeleteFileA" => {
-            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let name = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).into_owned();
             let result = f.delete(&name);
             if let Err(e) = result {
                 *last_error = e;
@@ -298,7 +299,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "CreateDirectoryA" => {
             // (name, security)
-            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let name = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).into_owned();
             let result = f.create_folder(&name);
             if let Err(e) = result {
                 *last_error = e;
@@ -308,7 +309,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         "SetFileAttributesA" => {
             // (name, attributes): Mac files have no read-only/hidden/archive flags of Windows'
             // kind; succeeds for an existing file and changes nothing.
-            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let name = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).into_owned();
             let ok = f.locate(&name).is_some();
             if !ok {
                 *last_error = ERROR_FILE_NOT_FOUND;
@@ -317,8 +318,11 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "SetFilePointer" => {
             // (handle, low 32 bits, address of the high 32 bits or 0, from: 0 start, 1 current, 2 end)
-            let (handle, low, high_ptr, method) = (c.arg(0), c.arg(1), c.arg(2), c.arg(3));
-            let distance = if high_ptr != 0 { ((rd32(high_ptr) as u64) << 32 | low as u64) as i64 } else { low as i32 as i64 };
+            let (handle, low, high, method) = (c.arg(0), c.arg(1), c.arg_at::<Var<u32>>(2), c.arg(3));
+            let distance = match high {
+                Some(high) => ((high.get() as u64) << 32 | low as u64) as i64,
+                None => low as i32 as i64,
+            };
             let from = match method {
                 0 => SeekFrom::Start(distance as u64),
                 1 => SeekFrom::Current(distance),
@@ -326,8 +330,8 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
             };
             let result = match f.file(handle).map(|file| file.seek(from)) {
                 Some(Ok(pos)) => {
-                    if high_ptr != 0 {
-                        wr32(high_ptr, (pos >> 32) as u32);
+                    if let Some(high) = high {
+                        high.set((pos >> 32) as u32);
                     }
                     pos as u32
                 }
@@ -340,13 +344,11 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "GetFileSize" => {
             // (handle, address of the high 32 bits or 0)
-            let (handle, high_ptr) = (c.arg(0), c.arg(1));
+            let handle = c.arg(0);
             let size = f.file(handle).and_then(|file| file.metadata().ok()).map(|m| m.len());
             let result = match size {
                 Some(size) => {
-                    if high_ptr != 0 {
-                        wr32(high_ptr, (size >> 32) as u32);
-                    }
+                    c.set_out(1, (size >> 32) as u32);
                     size as u32
                 }
                 None => {
@@ -387,7 +389,9 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
             let result = match data {
                 Some(data) => match crate::state().k32.regions.reserve(None, data.len() as u32) {
                     Some(view) => {
-                        write_bytes(view, &data);
+                        if let Some(b) = Buffer::at(view, data.len() as u32) {
+                            b.write(&data);
+                        }
                         view
                     }
                     None => {
@@ -409,7 +413,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "CloseHandle" => {
             let handle = c.arg(0);
-            if (MAPPING_HANDLES..MAPPING_HANDLES + 0x1_0000).contains(&handle) {
+            if (MAPPING_HANDLES..MAPPING_HANDLES + HANDLE_RANGE).contains(&handle) {
                 let i = (handle - MAPPING_HANDLES) / 4;
                 let ok = f.mappings.get_mut(i as usize).and_then(|m| m.take()).is_some();
                 c.ret(1, ok as u32);
@@ -429,7 +433,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
             c.ret(1, if f.file(handle).is_some() { 1 } else { 0 });
         }
         "GetFileAttributesA" => {
-            let name = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let name = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).into_owned();
             let result = match f.locate(&name) {
                 Some(p) if p.is_dir() => FILE_ATTRIBUTE_DIRECTORY,
                 Some(_) => FILE_ATTRIBUTE_ARCHIVE,
@@ -442,7 +446,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "FindFirstFileA" => {
             // (pattern, WIN32_FIND_DATAA): the folder's entries matching the last part.
-            let pattern = String::from_utf8_lossy(&read_cstr(c.arg(0))).into_owned();
+            let pattern = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).into_owned();
             let data = c.arg(1);
             let (folder, wildcard) = match pattern.rfind(['\\', '/']) {
                 Some(i) => (&pattern[..i], &pattern[i + 1..]),
@@ -509,8 +513,8 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "CompareFileTime" => {
             // (FILETIME*, FILETIME*): -1, 0 or 1. The load and save menus sort the saves by time.
-            let time = |a: u32| (bridge::raw::rd32(a.wrapping_add(4)) as u64) << 32 | bridge::raw::rd32(a) as u64;
-            let order = time(c.arg(0)).cmp(&time(c.arg(1))) as i32;
+            let time = |n: u32| c.arg_at::<Var<u64>>(n).map_or(0, |t| t.get());
+            let order = time(0).cmp(&time(1)) as i32;
             c.ret(2, order as u32);
         }
         _ => return false,
@@ -528,16 +532,17 @@ fn filetime(t: std::time::SystemTime) -> u64 {
 /// three the Mac's last-write time: the game compares last-write times to find the newest
 /// save), size high/low, name.
 fn write_find_data(data: u32, (name, is_dir, size, time): &Entry) {
-    fill(data, 320, 0);
-    wr32(data, if *is_dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_ARCHIVE });
-    for at in [4, 12, 20] {
-        wr32(data + at, *time as u32);
-        wr32(data + at + 4, (*time >> 32) as u32);
+    let (Some(all), Some(found)) = (Buffer::at(data, FIND_DATA_SIZE), bridge::windows::at::<FindData>(data)) else { return };
+    all.fill(0);
+    found.attributes().set(if *is_dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_ARCHIVE });
+    found.creation_time().set(*time);
+    found.last_access_time().set(*time);
+    found.last_write_time().set(*time);
+    found.size_high().set((size >> 32) as u32);
+    found.size_low().set(*size as u32);
+    if let Some(room) = Buffer::at(bridge::windows::address_of(found.file_name()), MAX_PATH) {
+        room.write_str(name.as_bytes());
     }
-    wr32(data + 28, (size >> 32) as u32);
-    wr32(data + 32, *size as u32);
-    let bytes = name.as_bytes();
-    write_bytes(data + 44, &bytes[..bytes.len().min(259)]);
 }
 
 /// Windows wildcards, without regard to case: `*` any run of characters, `?` one character.

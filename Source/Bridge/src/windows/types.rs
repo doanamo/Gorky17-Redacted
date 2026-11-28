@@ -82,3 +82,51 @@ pub struct WndClassEx {
     #[at(0x28)]
     class_name: u32,
 }
+
+/// STARTUPINFOA: how the program was started (GetStartupInfoA).
+#[game_struct]
+pub struct StartupInfo {
+    /// Its size in bytes (`STARTUPINFO_SIZE`).
+    #[at(0x0)]
+    size: u32,
+}
+pub const STARTUPINFO_SIZE: u32 = 68;
+
+/// CPINFO: a code page's character sizes (GetCPInfo).
+#[game_struct]
+pub struct CpInfo {
+    /// The most bytes one character takes.
+    #[at(0x0)]
+    max_char_size: u32,
+    /// The character for one that can't be converted (two bytes; the second 0 for a one-byte page).
+    #[at(0x4)]
+    default_char: u16,
+    /// Ranges of lead bytes (12 bytes, pairs, zero-terminated): none for a one-byte page.
+    #[at(0x6)]
+    lead_bytes: u8,
+}
+pub const CPINFO_SIZE: u32 = 20;
+
+/// WIN32_FIND_DATAA: a file found by FindFirstFileA / FindNextFileA (`FIND_DATA_SIZE` bytes).
+#[game_struct]
+pub struct FindData {
+    #[at(0x0)]
+    attributes: u32,
+    /// FILETIMEs: 100-nanosecond steps since 1601-01-01 (UTC).
+    #[at(0x4)]
+    creation_time: u64,
+    #[at(0xc)]
+    last_access_time: u64,
+    #[at(0x14)]
+    last_write_time: u64,
+    #[at(0x1c)]
+    size_high: u32,
+    #[at(0x20)]
+    size_low: u32,
+    /// The name (`MAX_PATH` bytes, zero-terminated).
+    #[at(0x2c)]
+    file_name: u8,
+}
+pub const FIND_DATA_SIZE: u32 = 320;
+/// The longest path Windows takes, with its terminating zero.
+pub const MAX_PATH: u32 = 260;

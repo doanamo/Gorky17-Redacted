@@ -1,8 +1,8 @@
 //! The Mac's keys as Windows reports them in keyboard messages (user32.rs): a virtual-key code
 //! (wParam) and a PC keyboard scan code (lParam bits 16-23, bit 24 for "extended" keys).
 //!
-//! The game needs the scan code: its key table (filled by `f_00404c10`) is indexed by
-//! scan code + 0x100 for extended keys, as Windows reports them for a PC keyboard (scan code
+//! The game needs the scan code: its key table (filled by `f_00404c10`) is indexed by the
+//! scan code, plus 256 for extended keys, as Windows reports them for a PC keyboard (scan code
 //! set 1). winit names keys by their position on the keyboard (`KeyCode`, the USB / W3C
 //! names), so the mapping is by position too: the key where Q is on a US keyboard sends Q's
 //! scan code, whatever the Mac's layout prints on it, as on Windows.
@@ -194,12 +194,12 @@ mod tests {
         assert_eq!(windows_key(KeyCode::ArrowUp), Some(WinKey { vk: 0x26, scan: 0x48, extended: true }));
         assert_eq!(windows_key(KeyCode::AltRight), Some(WinKey { vk: 0x12, scan: 0x38, extended: true }));
         assert_eq!(windows_key(KeyCode::Fn), None);
-        // The game's key table (f_00404c10, at 0x535124, scan code + 0x100 if extended) gives F1
-        // (0x53515f = table + 0x3b) its key 1 and right Alt (0x53525c = table + 0x138) its key
-        // 0x15: the same scan codes as here.
-        assert_eq!(0x535124 + 0x3b, 0x53515f);
-        let alt = windows_key(KeyCode::AltRight).unwrap();
-        assert_eq!(0x535124 + alt.scan + 0x100 * alt.extended as u32, 0x53525c);
+        // The game's key table (f_00404c10: the scan code, plus 256 if extended) gives entry
+        // 0x3b (F1) its key 1 and entry 0x138 (right Alt) its key 0x15: the same scan codes as
+        // here.
+        let index = |k: WinKey| k.scan + 256 * k.extended as u32;
+        assert_eq!(index(windows_key(KeyCode::F1).unwrap()), 0x3b);
+        assert_eq!(index(windows_key(KeyCode::AltRight).unwrap()), 0x138);
         // No two keys share a scan code.
         let all: Vec<WinKey> = ALL.iter().filter_map(|&c| windows_key(c)).collect();
         let mut codes: Vec<u32> = all.iter().map(|k| k.scan | (k.extended as u32) << 8).collect();

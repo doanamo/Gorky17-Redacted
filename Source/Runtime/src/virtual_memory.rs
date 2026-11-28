@@ -18,26 +18,14 @@
 //! - Which pages are committed isn't tracked: guest memory is always usable, so touching a
 //!   reserved but uncommitted page works here where Windows would stop the program.
 
-use bridge::raw::{base, fill};
+use bridge::windows::Buffer;
 use crate::free_ranges::FreeRanges;
 use std::collections::BTreeMap;
-use std::ffi::c_void;
 
 /// Windows' allocation granularity: regions start and end at multiples of it.
 const GRANULARITY: u32 = 0x1_0000;
 /// Windows' page size (x86): commit and decommit work in pages.
 const PAGE: u32 = 0x1000;
-/// macOS' page size on Apple Silicon: the unit in which pages can be replaced.
-const HOST_PAGE: u32 = 0x4000;
-
-unsafe extern "C" {
-    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut c_void;
-}
-const PROT_READ: i32 = 1;
-const PROT_WRITE: i32 = 2;
-const MAP_PRIVATE: i32 = 0x0002;
-const MAP_FIXED: i32 = 0x0010;
-const MAP_ANON: i32 = 0x1000;
 
 pub struct Regions {
     free: FreeRanges,
@@ -116,45 +104,49 @@ impl Regions {
     }
 }
 
-/// Resets guest memory to zero: whole macOS pages get fresh pages (their RAM goes back to
-/// macOS), the parts before and after are cleared.
+/// Resets guest memory to zero, giving whole macOS pages' RAM back (bridge::windows::memory).
 fn zero(addr: u32, len: u32) {
-    let end = addr + len;
-    let (inner_start, inner_end) = (round_up(addr, HOST_PAGE).unwrap_or(end).min(end), end & !(HOST_PAGE - 1));
-    if inner_end > inner_start {
-        let host = unsafe { base().add(inner_start as usize) } as *mut c_void;
-        let len = (inner_end - inner_start) as usize;
-        let p = unsafe { mmap(host, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) };
-        if p != host {
-            eprintln!("gorky17: cannot reset guest memory at {inner_start:#x}");
-            std::process::exit(3);
-        }
-        fill(addr, inner_start - addr, 0);
-        fill(inner_end, end - inner_end, 0);
-    } else {
-        fill(addr, len, 0);
+    if let Some(memory) = Buffer::at(addr, len) {
+        bridge::windows::memory::reset(memory);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bridge::raw::{rd32, wr32};
+    use bridge::Var;
 
-    /// Each test gets its own 16 MB of guest memory, so tests can run in parallel.
+    /// The guest memory each test gets (so tests can run in parallel), and where they start.
+    const TEST_SIZE: u32 = 16 << 20;
+    const TESTS_START: u32 = 0x6000_0000;
+    /// The C runtime's commit unit.
+    const GROUP: u32 = 8 * PAGE;
+    /// macOS' page size on Apple Silicon (bridge::windows::memory::reset).
+    const HOST_PAGE: u32 = 4 * PAGE;
+
     fn regions(n: u32) -> Regions {
         static RESERVE: std::sync::Once = std::sync::Once::new();
-        RESERVE.call_once(crate::loader::reserve_memory);
-        let start = 0x6000_0000 + n * 0x0100_0000;
-        Regions::new(start, start + 0x0100_0000)
+        RESERVE.call_once(bridge::windows::memory::reserve);
+        let start = TESTS_START + n * TEST_SIZE;
+        Regions::new(start, start + TEST_SIZE)
+    }
+
+    fn word(address: u32) -> Var<u32> {
+        bridge::windows::at(address).unwrap()
+    }
+    fn get32(address: u32) -> u32 {
+        word(address).get()
+    }
+    fn set32(address: u32, value: u32) {
+        word(address).set(value)
     }
 
     #[test]
     fn reserve_rounds_to_64k_and_reuses_released_regions() {
         let mut r = regions(0);
-        let a = r.reserve(None, 0x10_0000).unwrap(); // the C runtime's 1 MB
+        let a = r.reserve(None, 16 * GRANULARITY).unwrap(); // the C runtime's 1 MB
         let b = r.reserve(None, 100).unwrap();
-        assert_eq!((a % GRANULARITY, b), (0, a + 0x10_0000));
+        assert_eq!((a % GRANULARITY, b), (0, a + 16 * GRANULARITY));
         let c = r.reserve(None, 100).unwrap();
         assert_eq!(c, b + GRANULARITY); // 100 bytes take a whole 64 KB
         assert!(r.release(a));
@@ -165,60 +157,53 @@ mod tests {
     #[test]
     fn reserve_at_an_address() {
         let mut r = regions(1);
-        let start = 0x6100_0000;
-        assert_eq!(r.reserve(Some(start + 0x2_1234), 0x1000), Some(start + 0x2_0000));
-        assert_eq!(r.reserve(Some(start + 0x2_0000), 0x1000), None); // taken
+        let start = TESTS_START + TEST_SIZE;
+        assert_eq!(r.reserve(Some(start + 2 * GRANULARITY + 1234), 0x1000), Some(start + 2 * GRANULARITY));
+        assert_eq!(r.reserve(Some(start + 2 * GRANULARITY), 0x1000), None); // taken
     }
 
     #[test]
     fn decommitted_and_released_pages_are_zero() {
         let mut r = regions(2);
-        let a = r.reserve(None, 0x10_0000).unwrap();
+        let a = r.reserve(None, 16 * GRANULARITY).unwrap();
         // The C runtime commits 32 KB groups: group 3 of the region.
-        let group = a + 3 * 0x8000;
-        assert_eq!(r.commit(group, 0x8000), Some(group));
-        wr32(group, 0xdead_beef);
-        wr32(group + 0x7ffc, 0x1234_5678);
-        wr32(group + 0x8000, 0x5555_5555); // the next group: must survive
-        assert!(r.decommit(group, 0x8000));
-        assert_eq!((rd32(group), rd32(group + 0x7ffc), rd32(group + 0x8000)), (0, 0, 0x5555_5555));
+        let group = a + 3 * GROUP;
+        assert_eq!(r.commit(group, GROUP), Some(group));
+        set32(group, 0xdead_beef);
+        set32(group + GROUP - 4, 0x1234_5678);
+        set32(group + GROUP, 0x5555_5555); // the next group: must survive
+        assert!(r.decommit(group, GROUP));
+        assert_eq!((get32(group), get32(group + GROUP - 4), get32(group + GROUP)), (0, 0, 0x5555_5555));
         // A part of a macOS page: cleared byte by byte, neighbours kept.
-        wr32(a + 0x1000, 7);
-        wr32(a + 0x2000, 8);
-        assert!(r.decommit(a + 0x1000, 0x1000));
-        assert_eq!((rd32(a + 0x1000), rd32(a + 0x2000)), (0, 8));
+        set32(a + PAGE, 7);
+        set32(a + 2 * PAGE, 8);
+        assert!(r.decommit(a + PAGE, PAGE));
+        assert_eq!((get32(a + PAGE), get32(a + 2 * PAGE)), (0, 8));
         assert!(r.release(a));
-        assert_eq!(rd32(a + 0x2000), 0);
-        assert_eq!(rd32(group + 0x8000), 0);
+        assert_eq!(get32(a + 2 * PAGE), 0);
+        assert_eq!(get32(group + GROUP), 0);
     }
 
     #[test]
     fn decommitted_pages_give_their_ram_back() {
-        unsafe extern "C" {
-            fn mincore(addr: *const c_void, len: usize, vec: *mut i8) -> i32;
-        }
-        let in_ram = |a: u32| {
-            let mut v = 0i8;
-            assert_eq!(unsafe { mincore(base().add(a as usize) as *const c_void, HOST_PAGE as usize, &mut v) }, 0);
-            v & 1 != 0
-        };
+        let in_ram = bridge::windows::memory::in_ram;
         let mut r = regions(4);
         let a = r.reserve(None, 0x1_0000).unwrap();
-        wr32(a + 0x4000, 1);
-        assert!(in_ram(a + 0x4000));
-        assert!(r.decommit(a + 0x4000, 0x4000)); // exactly one macOS page
-        assert!(!in_ram(a + 0x4000));
+        set32(a + HOST_PAGE, 1);
+        assert!(in_ram(a + HOST_PAGE));
+        assert!(r.decommit(a + HOST_PAGE, HOST_PAGE)); // exactly one macOS page
+        assert!(!in_ram(a + HOST_PAGE));
     }
 
     #[test]
     fn addresses_outside_regions_fail() {
         let mut r = regions(3);
         let a = r.reserve(None, 0x2_0000).unwrap();
-        assert_eq!(r.commit(a + 0x1_f000, 0x2000), None); // runs past the region's end
-        assert_eq!(r.commit(a - 0x1000, 0x1000), None); // before it
-        assert!(!r.release(a + 0x1000)); // not its base
+        assert_eq!(r.commit(a + GRANULARITY + 15 * PAGE, 0x2000), None); // runs past the region's end
+        assert_eq!(r.commit(a - PAGE, 0x1000), None); // before it
+        assert!(!r.release(a + PAGE)); // not its base
         assert_eq!(r.warnings, 3);
-        assert!(r.decommit(a + 0x1_0000, 0)); // size 0: to the region's end
+        assert!(r.decommit(a + GRANULARITY, 0)); // size 0: to the region's end
         assert!(r.release(a));
         assert!(!r.release(a)); // not twice
     }

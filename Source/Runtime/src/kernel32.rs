@@ -5,7 +5,8 @@
 //!
 //! All are stdcall: arguments on the guest stack, the function removes them (`stdcall_return`).
 
-use bridge::raw::{fill, rd16, read_cstr, wr16, wr32, write_bytes};
+use bridge::windows::types::{CPINFO_SIZE, CpInfo, STARTUPINFO_SIZE, StartupInfo};
+use bridge::windows::{Buffer, read_str, read_wide_str};
 use bridge::windows::WinCall;
 use crate::heap::Heap;
 use crate::virtual_memory::Regions;
@@ -18,7 +19,7 @@ const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120;
 const INVALID_HANDLE_VALUE: u32 = 0xffff_ffff;
 const HEAP_ZERO_MEMORY: u32 = 8;
 const HEAP_REALLOC_IN_PLACE_ONLY: u32 = 0x10;
-/// The heap's guest memory (the 4 GB layout is in loader.rs).
+/// The heap's guest memory (the 4 GB layout is in bridge::windows::memory).
 const HEAP_START: u32 = 0x1000_0000;
 const HEAP_END: u32 = 0x4000_0000;
 /// VirtualAlloc regions and mapped file views (virtual_memory.rs), up to below the thread's data block.
@@ -48,7 +49,9 @@ impl Kernel32 {
     /// A zero-terminated string in guest memory, made once (owned by the runtime, never freed).
     fn string(&mut self, bytes: &[u8]) -> u32 {
         let p = self.heap.alloc(0, bytes.len() as u32 + 2, true).expect("guest heap full");
-        write_bytes(p, bytes);
+        if let Some(b) = Buffer::at(p, bytes.len() as u32) {
+            b.write(bytes);
+        }
         p
     }
 }
@@ -72,38 +75,35 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             c.ret(0, k.command_line)
         }
         "GetStartupInfoA" => {
-            // STARTUPINFOA (68 bytes): all zero except its size; no flags, no handles given.
-            let info = c.arg(0);
-            fill(info, 68, 0);
-            wr32(info, 68);
+            // STARTUPINFOA: all zero except its size; no flags, no handles given.
+            if let Some(b) = c.arg_buffer(0, STARTUPINFO_SIZE) {
+                b.fill(0);
+            }
+            if let Some(info) = c.arg_at::<StartupInfo>(0) {
+                info.size().set(STARTUPINFO_SIZE);
+            }
             c.ret(1, 0)
         }
         "GetModuleHandleA" => {
-            let name = c.arg(0);
-            let handle = if name == 0 {
-                0x0040_0000 // the exe itself
-            } else {
-                let n = String::from_utf8_lossy(&read_cstr(name)).to_uppercase();
-                module_handle(&n)
+            let handle = match c.arg_str(0) {
+                None => bridge::windows::INSTANCE, // the exe itself
+                Some(name) => module_handle(&String::from_utf8_lossy(&name).to_uppercase()),
             };
             c.ret(1, handle)
         }
         "GetModuleFileNameA" => {
             // The exe in the install folder that files.rs maps to Game/.
-            let (buf, size) = (c.arg(1), c.arg(2));
             let path = format!("{}gorky17.exe", crate::files::INSTALL_FOLDER).into_bytes();
-            let n = (path.len() as u32).min(size.saturating_sub(1));
-            write_bytes(buf, &path[..n as usize]);
-            bridge::raw::wr8(buf + n, 0);
+            let n = c.arg_buffer(1, c.arg(2)).map_or(0, |b| b.write_str(&path));
             c.ret(3, n)
         }
         "GetProcAddress" => {
             // Functions the game looks up at run time get placeholders like imports do;
             // ones Windows 98 doesn't have (or name ordinals) give NULL. Other DLLs give NULL
             // for now: the game then uses its imported fallbacks (DirectDrawEnumerateA instead
-            // of DirectDrawEnumerateExA, 0x438200).
+            // of DirectDrawEnumerateExA).
             let (module, name) = (c.arg(0), c.arg(1));
-            let wanted = if name < 0x10000 { None } else { Some(String::from_utf8_lossy(&read_cstr(name)).into_owned()) };
+            let wanted = if name < 0x10000 { None } else { Some(String::from_utf8_lossy(&read_str(name)).into_owned()) };
             let result = match (module, wanted) {
                 (KERNEL32_HANDLE, Some(f)) if f == "IsProcessorFeaturePresent" => 0, // not on Windows 98
                 (KERNEL32_HANDLE, Some(f)) => placeholder(&format!("KERNEL32.DLL!{f}")),
@@ -192,30 +192,33 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "LCMapStringW" => not_on_windows_98(c, k, 6),
         "GetStringTypeA" => {
             // (locale, info type, source, length, types): one CT_CTYPE1 word per byte.
-            let (src, len, out) = (c.arg(2), c.arg(3) as i32, c.arg(4));
-            let n = if len < 0 { read_cstr(src).len() as u32 + 1 } else { len as u32 };
-            for i in 0..n {
-                wr16(out + 2 * i, ctype1(bridge::raw::rd8(src + i)));
+            let source = source_bytes(c.arg(2), c.arg(3) as i32);
+            let types: Vec<u16> = source.iter().map(|&b| ctype1(b)).collect();
+            if let Some(out) = c.arg_buffer(4, 2 * types.len() as u32) {
+                out.write_words(&types);
             }
             c.ret(5, 1)
         }
         "LCMapStringA" => {
             // (locale, flags, source, length, destination, size): upper or lower case.
-            let (flags, src, len, dst, size) = (c.arg(1), c.arg(2), c.arg(3) as i32, c.arg(4), c.arg(5));
-            let n = if len < 0 { read_cstr(src).len() as u32 + 1 } else { len as u32 };
+            let (flags, size) = (c.arg(1), c.arg(5));
+            let source = source_bytes(c.arg(2), c.arg(3) as i32);
+            let n = source.len() as u32;
             let result = if size == 0 {
                 n
             } else if n > size {
                 0
             } else {
-                for i in 0..n {
-                    let b = bridge::raw::rd8(src + i);
-                    let mapped = match flags & 0x300 {
+                let mapped: Vec<u8> = source
+                    .iter()
+                    .map(|&b| match flags & 0x300 {
                         LCMAP_LOWERCASE => to_lower(b),
                         LCMAP_UPPERCASE => to_upper(b),
                         _ => b,
-                    };
-                    bridge::raw::wr8(dst + i, mapped);
+                    })
+                    .collect();
+                if let Some(out) = c.arg_buffer(4, n) {
+                    out.write(&mapped);
                 }
                 n
             };
@@ -224,24 +227,29 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "GetACP" => c.ret(0, 1252), // Windows-1252, Western European
         "GetCPInfo" => {
             // CPINFO: one byte per character, '?' as default, no lead bytes.
-            let info = c.arg(1);
-            fill(info, 20, 0);
-            wr32(info, 1);
-            wr16(info + 4, b'?' as u16);
+            if let Some(b) = c.arg_buffer(1, CPINFO_SIZE) {
+                b.fill(0);
+            }
+            if let Some(info) = c.arg_at::<CpInfo>(1) {
+                info.max_char_size().set(1);
+                info.default_char().set(b'?' as u16);
+            }
             c.ret(2, 1)
         }
         "MultiByteToWideChar" => {
             // (code page, flags, source, length, destination, size): bytes to UTF-16 units.
             // Treated as Latin-1 for now (Windows-1252 differs only in 0x80-0x9f).
-            let (src, len, dst, size) = (c.arg(2), c.arg(3) as i32, c.arg(4), c.arg(5));
-            let n = if len < 0 { read_cstr(src).len() as u32 + 1 } else { len as u32 };
+            let size = c.arg(5);
+            let source = source_bytes(c.arg(2), c.arg(3) as i32);
+            let n = source.len() as u32;
             let result = if size == 0 {
                 n
             } else if n > size {
                 0
             } else {
-                for i in 0..n {
-                    wr16(dst + 2 * i, bridge::raw::rd8(src + i) as u16);
+                let units: Vec<u16> = source.iter().map(|&b| b as u16).collect();
+                if let Some(out) = c.arg_buffer(4, 2 * n) {
+                    out.write_words(&units);
                 }
                 n
             };
@@ -249,24 +257,23 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         }
         "WideCharToMultiByte" => {
             // (code page, flags, source, length, destination, size, default char, used default)
-            let (src, len, dst, size) = (c.arg(2), c.arg(3) as i32, c.arg(4), c.arg(5));
-            let n = if len < 0 {
-                let mut i = 0;
-                while rd16(src + 2 * i) != 0 {
-                    i += 1;
-                }
-                i + 1
+            let (src, len, size) = (c.arg(2), c.arg(3) as i32, c.arg(5));
+            let source = if len < 0 {
+                let mut units = read_wide_str(src);
+                units.push(0);
+                units
             } else {
-                len as u32
+                Buffer::at(src, 2 * len as u32).map(|b| b.words()).unwrap_or_default()
             };
+            let n = source.len() as u32;
             let result = if size == 0 {
                 n
             } else if n > size {
                 0
             } else {
-                for i in 0..n {
-                    let ch = rd16(src + 2 * i);
-                    bridge::raw::wr8(dst + i, if ch < 0x100 { ch as u8 } else { b'?' });
+                let bytes: Vec<u8> = source.iter().map(|&ch| if ch < 0x100 { ch as u8 } else { b'?' }).collect();
+                if let Some(out) = c.arg_buffer(4, n) {
+                    out.write(&bytes);
                 }
                 n
             };
@@ -290,7 +297,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         }
         // The game's own debug messages: printed, so we see what it reports.
         "OutputDebugStringA" => {
-            let text = String::from_utf8_lossy(&bridge::raw::read_cstr(c.arg(0))).trim_end().to_string();
+            let text = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).trim_end().to_string();
             eprintln!("gorky17: game says: {text}");
             c.ret(1, 0)
         }
@@ -367,13 +374,26 @@ fn ctype1(b: u8) -> u16 {
 }
 
 /// A Unicode function Windows 98 doesn't implement: returns 0 and sets the error code.
+/// A string argument as a Windows function with a length takes it: `len` bytes, or when `len`
+/// is negative up to and with its terminating zero.
+fn source_bytes(address: u32, len: i32) -> Vec<u8> {
+    if len < 0 {
+        let mut bytes = read_str(address);
+        bytes.push(0);
+        bytes
+    } else {
+        Buffer::at(address, len as u32).map(|b| b.read()).unwrap_or_default()
+    }
+}
+
 fn not_on_windows_98(c: &mut WinCall, k: &mut Kernel32, args: u32) {
     k.last_error = ERROR_CALL_NOT_IMPLEMENTED;
     c.ret(args, 0)
 }
 
 /// Module handles of the other DLLs the exe imports (KERNEL32 has its Windows 98 address):
-/// OTHER_MODULES + 0x10000 * their place in the import list.
+/// OTHER_MODULES + MODULE_STEP * their place in the import list.
+const MODULE_STEP: u32 = 1 << 16;
 const OTHER_MODULES: u32 = 0x7000_0000;
 
 /// GetModuleHandleA: every DLL the exe imports is loaded when it starts, as on Windows, so
@@ -391,7 +411,7 @@ fn module_handle(name: &str) -> u32 {
         }
     }
     let found = dlls.iter().position(|d| d.strip_suffix(".DLL").unwrap_or(d) == wanted);
-    found.map_or(0, |i| OTHER_MODULES + 0x1_0000 * i as u32)
+    found.map_or(0, |i| OTHER_MODULES + MODULE_STEP * i as u32)
 }
 
 /// A placeholder address for a Windows function found at run time (GetProcAddress).
