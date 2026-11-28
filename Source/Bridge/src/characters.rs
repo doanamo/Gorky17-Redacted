@@ -19,6 +19,13 @@ pub struct Character {
     /// Its screen rectangle's right edge.
     #[at(0x6c)]
     screen_right: i32,
+    /// The index in its action queue of the step after the current one (`character_update`
+    /// runs the steps in order, see `action`).
+    /// The index in its action queue where the next queued step goes.
+    #[at(0x30c8)]
+    queue_write: u32,
+    #[at(0x30cc)]
+    queue_read: u32,
     /// Non-zero while a cutscene hides it ("away").
     #[at(0x3114)]
     away: u32,
@@ -26,6 +33,10 @@ pub struct Character {
     /// attachment placed, 6 fading by +0x3260; set by its queued actions.
     #[at(0x3120)]
     draw_state: u32,
+    /// The queued step it is doing, if any: `character_update` (f_004262d0) asks each tick
+    /// whether it is done (f_00424df0), then starts the next.
+    #[at(0x2_4568)]
+    action: Option<QueuedAction>,
     /// Points at its x, y and z in the world (character_draw_model sets the model's transform from them).
     #[at(0x2_456c)]
     x: Option<Var<f32>>,
@@ -50,6 +61,10 @@ pub struct Character {
 }
 
 impl Character {
+    /// The step at `index` in its action queue (a ring of `ACTION_QUEUE_LENGTH` at +0x3568).
+    pub fn queued(self, index: u32) -> QueuedAction {
+        QueuedAction(fixed(self.0.get() + 0x3568 + index % ACTION_QUEUE_LENGTH * 0x108))
+    }
     /// The character as a world object.
     pub fn object(self) -> WorldObject {
         WorldObject(self.0)
@@ -117,6 +132,26 @@ pub fn character_draw(this: Character);
 
 /// The draw state of an electrified character (a stun gun's hit): `current.3df` moving over it.
 pub const DRAW_ELECTRIFIED: u32 = 2;
+
+/// A step in a character's action queue (0x108 bytes): its kind, then what the kind needs.
+/// A stun gun's hit (f_00491920, weapons 0x34, 0x37, 0x5c) queues on the target: draw state
+/// `DRAW_ELECTRIFIED` (0x2d), its hit animation (0x13), `ACTION_WAIT` for 0x6b6864 ticks, then
+/// `ACTION_END_STATE`.
+#[game_struct]
+pub struct QueuedAction {
+    #[at(0x0)]
+    kind: u32,
+    /// `ACTION_WAIT`: the ticks left; each tick takes one, and the step is done at 0.
+    #[at(0x4)]
+    count: i32,
+}
+
+/// The steps in a character's action queue.
+pub const ACTION_QUEUE_LENGTH: u32 = 512;
+/// A queued step that waits its `count` of ticks.
+pub const ACTION_WAIT: u32 = 0x16;
+/// A queued step that ends the draw state (back to 0).
+pub const ACTION_END_STATE: u32 = 0x2e;
 
 /// A character's translucent drawing in the late pass (called first by character_status_draw): state 6 (+0x3120) fades by +0x3260; else a dead fighter's fade-out while +0x311c is 1-254 (blend mode 2, alpha +0x311c / 255), through character_draw_model.
 #[game_function(0x0042_a620, untyped, guess)]
