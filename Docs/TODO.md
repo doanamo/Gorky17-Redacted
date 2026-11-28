@@ -109,7 +109,6 @@ Things the original game does on purpose or by oversight that the port could do 
 - Invisible enemies should be introduced earlier in the game [Low]
 
 ### Hard mode
-- Add a Hard difficulty beside the default Normal, chosen at a new game and kept in the save; the tasks below hang on it [Medium]
 - Increase enemy health in Hard mode [Medium]
 
 ## Balance
@@ -124,7 +123,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Check that every option the game offers is kept between runs (`Saves/Registry.reg`) (from the Phase 4 roadmap) [Low]
 - Change `Saves/Registry.reg` into a readable config file (INI, JSON or similar) [Medium]
-- Offer the enemies' planning (aggressive by default, `enemy_ai.rs`; the original with `--original-enemy-ai`) in a settings screen, or let Hard mode pick it; it is a start-up switch now [Low]
+- Offer the enemies' planning (aggressive by default, `enemy_ai.rs`; the original with `--original-enemy-ai`) in a settings screen; it is a start-up switch now [Low]
 - Remember the music's Cmd+M off/on state between runs (`audio.rs`), and show a toast when it changes [Low]
 
 ## Optimisation
