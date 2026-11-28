@@ -112,7 +112,32 @@ impl Item {
     /// The charges left (vtable +0xd8).
     #[slot(0xd8)]
     pub fn charges(self) -> i32;
+    /// The tiles a hit at tile `to` from tile `from` covers, written to `tiles` (x, y bytes each)
+    /// and their count to `count`; returns the hit's range efficiency (percent), 0 or less when
+    /// it can't be made (vtable +0x108, `weapon_area` unless the class has its own; the aiming
+    /// mode fills its area with it, `weapon_targets` returns it to `weapon_attack_roll`; the
+    /// last argument is -1 in both).
+    #[slot(0x108)]
+    pub fn area(self, from_x: i32, from_y: i32, to_x: i32, to_y: i32, tiles: Option<Var<u8>>, count: Option<Var<i32>>, last: i32) -> i32;
 }
+
+impl Item {
+    /// The range efficiency (percent) a hit at tile `to` from tile `from` does its damage with,
+    /// as `weapon_attack_roll` gets it (`area`, its tiles written to a scratch buffer on the
+    /// stack); None when the hit can't be made.
+    pub fn hit_efficiency(self, from: (i32, i32), to: (i32, i32)) -> Option<i32> {
+        crate::value::with_stack_bytes(&[0; AREA_SCRATCH], |at| {
+            let count = Var::<i32>::at(at.get());
+            let tiles = Var::<u8>::at(at.get() + 4);
+            let efficiency = self.area(from.0, from.1, to.0, to.1, Some(tiles), Some(count), -1);
+            (efficiency > 0).then_some(efficiency)
+        })
+    }
+}
+
+/// The scratch buffer `hit_efficiency` gives `area`: the count and the tiles, 2 bytes each (as
+/// large as `weapon_targets` keeps on its stack).
+const AREA_SCRATCH: usize = 0x7e0;
 
 /// The damage types an armour or a kind of enemy can be immune to, in the order of
 /// `Item::immune` and the bestiary's slots 1-8 (`fighter_take_hit`).

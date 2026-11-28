@@ -5,7 +5,10 @@
 //! **The game's attack** (`attack_start`, then the weapon's `weapon_attack_roll` and, at each
 //! impact, `weapon_hit` and the target's `fighter_take_hit`):
 //! - **Range efficiency:** each tile the weapon reaches has a share of the weapon's damage, 100%
-//!   at its best range (`ReachTile`). The hit's base is efficiency × damage / 100.
+//!   at its best range (`ReachTile`). The hit's base is efficiency × damage / 100. The roll gets
+//!   it from the weapon's area method (`Item::area`, through `weapon_targets`), which classes
+//!   that reach anywhere (the air strikes: Missile, Thunderbolt) have their own of; they list no
+//!   reach tiles, so the preview asks the method too (`Item::hit_efficiency`).
 //! - **Miss:** only weapons that can miss (`Item::can_miss`, 7 of the 72 weapon classes) roll:
 //!   the chance c = accuracy + exposure × (100 − accuracy) / 10 (the attacker's accuracy and the
 //!   target's exposure, truncated), halved when the attacker is enraged; the attack misses when
@@ -191,14 +194,6 @@ struct Preview {
     hit: i32,
 }
 
-/// The tile's range efficiency from the mode's reach, None when the weapon doesn't reach it.
-fn efficiency(mode: AimMode, x: i32, y: i32) -> Option<i32> {
-    (0..mode.reach_count().get().clamp(0, 1000) as u32)
-        .map(|i| mode.reach(i))
-        .find(|t| t.x().get() as i32 == x && t.y().get() as i32 == y)
-        .map(|t| t.efficiency().get() as i32)
-}
-
 /// The units the hit covers, in the order the game lists them (`weapon_targets`: the mode's area
 /// tiles, each unit once), without units away.
 fn covered(mode: AimMode) -> Vec<Unit> {
@@ -246,11 +241,15 @@ fn place(unit: Unit) -> Option<(f32, f32)> {
     c.x().get_checked().zip(c.y().get_checked()).map(|(x, y)| (x.get(), y.get()))
 }
 
-/// The previews for the units the hit at the mouse's tile covers (none off the weapon's reach).
+/// The previews for the fighters (heroes and enemies, not obstacles) the hit at the mouse's tile
+/// covers (none off the weapon's reach).
 fn previews(mode: AimMode) -> Vec<(Unit, Preview)> {
     let (Some(attacker), Some(weapon)) = (ACTIVE_HERO.get().map(|h| h.as_unit()), mode.weapon().get()) else { return Vec::new() };
     let (x, y) = tile_at(MOUSE_X.get(), MOUSE_Y.get());
-    let Some(efficiency) = efficiency(mode, x, y) else { return Vec::new() };
+    // The weapon's own answer, as the roll gets it: the aiming mode's reach tiles hold it too, but
+    // weapons that reach anywhere (the air strikes) list none.
+    let from = (attacker.grid_x().get(), attacker.grid_y().get());
+    let Some(efficiency) = weapon.hit_efficiency(from, (x, y)) else { return Vec::new() };
     let units = covered(mode);
     let Some(&first) = units.first() else { return Vec::new() };
     let enraged = attacker.enraged().get() > 0;
@@ -266,8 +265,10 @@ fn previews(mode: AimMode) -> Vec<(Unit, Preview)> {
         100
     };
     let from = place(attacker);
+    // Obstacles (barrels, breakable crates) are hit too and count above, but get no preview.
     units
         .into_iter()
+        .filter(|u| u.object().is_fighter())
         .map(|target| {
             let bonus = match (from, place(target), target.character().angle().get_checked()) {
                 (Some(from), Some(at), Some(facing)) if value(target.kind()) != NO_SIDE_BONUS_KIND => side_bonus(from, at, facing.get()),
