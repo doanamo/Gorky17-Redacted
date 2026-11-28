@@ -3,6 +3,7 @@
 use bridge_macros::{game_function, game_struct};
 use crate::Var;
 use crate::value::fixed;
+use crate::world::Point;
 
 /// The camera (one object): the view's scale and place in the map, and the map's size.
 #[game_struct]
@@ -30,6 +31,27 @@ pub struct Camera {
 pub const CAMERA: Camera = Camera(fixed(0x0054_c100));
 /// The zoom (1.0 to 2.0), moved toward ZOOM_TARGET once per tick by `zoom_step`; `location_frame` gives it to the camera's scale every frame.
 pub const ZOOM: Var<f32> = Var::at(0x0051_eccc);
+/// The scale words camera_build_projection uses (the last is ZOOM).
+#[game_struct]
+pub struct ViewScales {
+    #[at(0x0)]
+    scale: [f32],
+}
+pub const VIEW_SCALES: ViewScales = ViewScales(fixed(0x0051_ecc0));
+
+/// The 3D camera of camera_build_projection's perspective branch.
+#[game_struct]
+pub struct View3d {
+    #[at(0x14)]
+    field_of_view: f32,
+    #[at(0x18, inline)]
+    target: Point,
+    #[at(0x24, inline)]
+    eye: Point,
+    #[at(0x34)]
+    roll: f32,
+}
+pub const VIEW_3D: View3d = View3d(fixed(0x005a_5b50));
 /// Where the zoom is going (`zoom_to`).
 pub const ZOOM_TARGET: Var<f32> = Var::at(0x0051_dff0);
 /// The screen shake's counter (`shake_start`): `location_frame` shakes while it is not 0 and takes one off per drawn frame.

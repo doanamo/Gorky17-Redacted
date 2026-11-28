@@ -1,7 +1,7 @@
 //! The renderer: DirectDraw and Direct3D set-up, frames, the render target, render states and textures.
 
 use bridge_macros::{game_function, game_struct};
-use crate::{Caller, Var};
+use crate::{Caller, GameStr, Var};
 use crate::value::fixed;
 
 /// How one colour channel goes into the screen's pixels: `(value >> right) << left`.
@@ -28,6 +28,24 @@ pub const SCREEN_FORMAT: PixelFormat = PixelFormat(fixed(0x0053_d66c));
 /// The width and height of the frame the projection is built for (640 x 480; wider with widescreen.rs). draw_main_menu draws its border at these edges, edge_scroll_smooth scrolls at the right one.
 pub const PROJECTION_WIDTH: Var<i32> = Var::at(0x0051_cbc0);
 pub const PROJECTION_HEIGHT: Var<i32> = Var::at(0x0051_cbc4);
+/// The 3D picture's near and far planes (camera_build_projection; 600 and -600 in a battle).
+pub const PROJECTION_NEAR: Var<f32> = Var::at(0x0051_cbc8);
+pub const PROJECTION_FAR: Var<f32> = Var::at(0x0051_cbcc);
+/// The 3D picture's centre x (the renderer's width × 0.5) and x scale (view_setup_a).
+pub const VIEW_CENTRE_X: Var<f32> = Var::at(0x0054_5688);
+pub const VIEW_SCALE_X: Var<f32> = Var::at(0x0054_5690);
+
+/// The render device object.
+#[game_struct]
+pub struct RenderDevice {
+    /// The display mode's width (640) and height (480).
+    #[at(0x8)]
+    mode_width: u32,
+    #[at(0xc)]
+    mode_height: u32,
+}
+
+pub const RENDER_DEVICE: Var<Option<RenderDevice>> = Var::at(0x0054_b138);
 
 /// Calls of lock_render_target, by their return addresses: draw_main_menu's for menu_draw_software and for the picture's black border.
 pub const LOCK_FOR_MENU_SOFTWARE: Caller = Caller(0x0041_6712);
@@ -133,20 +151,44 @@ pub fn pop_depth_write();
 pub fn set_depth_write();
 
 /// Saves the blend mode (set_blend_mode) on a stack of 8.
-#[game_function(0x0040_8a90, untyped, sure)]
+#[game_function(0x0040_8a90, cdecl, sure)]
 pub fn push_blend_mode();
 
 /// Restores the blend mode saved by push_blend_mode.
-#[game_function(0x0040_8ab0, untyped, sure)]
+#[game_function(0x0040_8ab0, cdecl, sure)]
 pub fn pop_blend_mode();
 
 /// Sets one of six blend modes (0-5): texture blend and source/destination blend states, or the Software Renderer's own.
-#[game_function(0x0040_8ad0, untyped, sure)]
-pub fn set_blend_mode();
+#[game_function(0x0040_8ad0, cdecl, sure)]
+pub fn set_blend_mode(mode: u32);
+
+/// The blend mode that adds the source to the picture (the menu's text).
+pub const BLEND_ADD: u32 = 1;
 
 /// Loads a texture by its number (cdecl): reads its file (name at the slot record +0x24), makes its surface and Direct3D texture (record +8); set_texture calls it at a texture's first use; called ahead for the fonts (text_edges.rs).
-#[game_function(0x0040_90c0, untyped, guess)]
-pub fn texture_load();
+#[game_function(0x0040_90c0, cdecl, guess)]
+pub fn texture_load(number: u32);
+
+/// The texture slots: a record per texture number (`TEXTURE_SLOT_COUNT` of them).
+#[game_struct]
+pub struct TextureSlots {
+    #[at(0x0)]
+    slot: [Option<TextureRecord>],
+}
+
+/// A texture slot's record.
+#[game_struct]
+pub struct TextureRecord {
+    /// Its Direct3D texture (0 until texture_load made it).
+    #[at(0x8)]
+    texture: u32,
+    /// Its file's name.
+    #[at(0x24)]
+    name: Option<GameStr>,
+}
+
+pub const TEXTURE_SLOTS: TextureSlots = TextureSlots(fixed(0x0054_a6cc));
+pub const TEXTURE_SLOT_COUNT: u32 = 512;
 
 /// Makes a texture current by its number (SetTexture, or the Software Renderer's own); -1 for none.
 #[game_function(0x0040_a250, untyped, sure)]

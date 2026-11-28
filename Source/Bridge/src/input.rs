@@ -1,6 +1,7 @@
 //! The game's view of the keyboard and mouse.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::value::fixed;
 use crate::Var;
 
 /// The mouse buttons pressed since the last frame, as bits: `LEFT_BUTTON`, `RIGHT_BUTTON`
@@ -10,6 +11,30 @@ pub const MOUSE_PRESSED: Var<u32> = Var::at(0x0053_58d8);
 pub const MOUSE_X: Var<i32> = Var::at(0x0053_58b4);
 /// The mouse's y in the game's picture, in pixels.
 pub const MOUSE_Y: Var<i32> = Var::at(0x0053_58b8);
+/// The mouse buttons clicked since the game last cleared them (what `mouse_button_pressed` reports), as bits like `MOUSE_PRESSED`.
+pub const MOUSE_CLICKED: Var<u32> = Var::at(0x0053_58dc);
+
+/// The keys pressed this tick: a bitmap of the 256 game key numbers (`game_tick` clears it each tick).
+#[game_struct]
+pub struct KeyBitmap {
+    #[at(0x0)]
+    byte: [u8],
+}
+
+impl KeyBitmap {
+    /// True when key number `key` is set.
+    pub fn has(self, key: u32) -> bool {
+        self.byte(key / 8).get() & (1 << (key % 8)) != 0
+    }
+    /// True when any key is set.
+    pub fn any(self) -> bool {
+        (0..32).any(|i| self.byte(i).get() != 0)
+    }
+}
+
+pub const KEYS_PRESSED: KeyBitmap = KeyBitmap(fixed(0x0053_5724));
+/// The game's key number of Escape (scan code 1, `init_key_names`).
+pub const KEY_ESCAPE: u32 = 0x0e;
 /// The left button's bit in `MOUSE_PRESSED`.
 pub const LEFT_BUTTON: u32 = 1;
 /// The right button's bit in `MOUSE_PRESSED`.
@@ -20,8 +45,8 @@ pub const RIGHT_BUTTON: u32 = 2;
 pub fn input_message_handler();
 
 /// True if the key with this game key number (by scan code, init_key_names: 0x0e Escape, 0x20 Space) was pressed this tick (bitmap 0x535724, cleared by game_tick).
-#[game_function(0x0040_4250, untyped, sure)]
-pub fn key_pressed();
+#[game_function(0x0040_4250, cdecl, sure)]
+pub fn key_pressed(key: u32) -> u32;
 
 /// True if one of the mask's mouse buttons (1 left, 2 right; 0 any) was pressed since the last frame (MOUSE_PRESSED).
 #[game_function(0x0040_4810, cdecl, guess)]

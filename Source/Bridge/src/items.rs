@@ -47,6 +47,40 @@ pub struct Item {
     heavy_armour_stops: Option<Var<i32>>,
 }
 
+/// Where an item on the ground is drawn (`item_draw`): x, y, z and the angle, through pointers.
+#[game_struct]
+pub struct ItemPlacement {
+    #[at(0x330)]
+    x: Option<Var<f32>>,
+    #[at(0x334)]
+    y: Option<Var<f32>>,
+    #[at(0x338)]
+    z: Option<Var<f32>>,
+    #[at(0x340)]
+    angle: Option<Var<f32>>,
+}
+
+/// What a weapon fires: the item id of its ammo, through a pointer (-1 instead of a pointer when
+/// there is none: a weapon thrown itself, other items).
+#[game_struct]
+pub struct WeaponAmmo {
+    #[at(0x1a7c)]
+    ammo_id: Option<Var<u32>>,
+}
+
+impl Item {
+    /// Where it is drawn on the ground: x, y, z and the angle, when all four pointers are set.
+    pub fn placement(self) -> Option<[Var<f32>; 4]> {
+        let p = ItemPlacement(self.0);
+        Some([p.x().get_checked()?, p.y().get_checked()?, p.z().get_checked()?, p.angle().get_checked()?])
+    }
+    /// The item id of the ammo a weapon uses, if it points at one (None for a weapon thrown
+    /// itself and for other items).
+    pub fn ammo_id(self) -> Option<u32> {
+        WeaponAmmo(self.0).ammo_id().get_checked().map(|v| v.get())
+    }
+}
+
 #[vtable]
 impl Item {
     /// Non-zero when the item is a weapon (vtable +0x6c; the inventory's item box shows stats

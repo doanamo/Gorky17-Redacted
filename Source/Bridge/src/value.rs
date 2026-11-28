@@ -39,6 +39,14 @@ pub trait Register: Copy {
     fn from_reg(value: u32, _: Token) -> Self;
     #[doc(hidden)]
     fn to_reg(self, _: Token) -> u32;
+    /// Returns `self` from a hooked function: eax (nothing for `()`).
+    #[doc(hidden)]
+    fn set_result(self, c: *mut crate::machine::Cpu, token: Token) {
+        if !Self::VOID {
+            // SAFETY: the registers of the game thread running the hook.
+            unsafe { (*c).eax = self.to_reg(token) };
+        }
+    }
 }
 
 macro_rules! integer {
@@ -109,6 +117,20 @@ impl Register for bool {
     }
     fn to_reg(self, _: Token) -> u32 {
         self as u32
+    }
+}
+
+/// A float result: it comes in st0, the x87's top, as the emulator holds it (a double), so a value
+/// passed on (a hook's `original`, then `Done`) stays exact. Only a result, never an argument.
+impl Register for f64 {
+    fn from_reg(_: u32, _: Token) -> Self {
+        unreachable!("an f64 is only a result (st0)")
+    }
+    fn to_reg(self, _: Token) -> u32 {
+        unreachable!("an f64 is only a result (st0)")
+    }
+    fn set_result(self, _: *mut crate::machine::Cpu, _: Token) {
+        crate::machine::push_st0(self);
     }
 }
 
@@ -292,13 +314,18 @@ handle_values!([T] Var<T>);
 
 /// Anything below this is not a guest pointer (the first 64 KB are never mapped).
 pub(crate) const MIN_POINTER: u32 = 0x1_0000;
+/// Nor anything from here on: the game is not large-address-aware, so its memory ends below 2 GB
+/// as on Windows (above are only the Windows functions' placeholder addresses), and a word
+/// such as -1 read as a pointer would reach past the end of guest memory.
+pub(crate) const END_POINTER: u32 = 0x8000_0000;
 
 impl<H: Handle> Var<Option<H>> {
     /// The pointer here, when it is a real pointer: None for anything below 64 KB (never
-    /// mapped). For fields that hold junk in objects of another kind, or before they are set.
+    /// mapped) or from 2 GB on (`END_POINTER`). For fields that hold junk in objects of another
+    /// kind, or before they are set.
     pub fn get_checked(self) -> Option<H> {
         let value = crate::machine::rd32(self.address.get());
-        if value < MIN_POINTER { None } else { NonZeroU32::new(value).map(|a| H::from_address(a, TOKEN)) }
+        if !(MIN_POINTER..END_POINTER).contains(&value) { None } else { NonZeroU32::new(value).map(|a| H::from_address(a, TOKEN)) }
     }
 }
 
@@ -319,6 +346,13 @@ impl GameStr {
     /// Its text, for logs (bytes above 0x7f shown as their Windows-1252 Latin-1 subset).
     pub fn to_string_lossy(self) -> String {
         self.to_bytes().into_iter().map(char::from).collect()
+    }
+    /// `text` as a string in the game's heap (operator_new), never freed: for what the game
+    /// keeps a pointer to (a console command's name). None if the heap has no room.
+    pub fn lasting(text: &[u8]) -> Option<GameStr> {
+        let at = crate::crt::allocate(text.len() as u32 + 1)?;
+        crate::machine::write_bytes(at.get(), text);
+        Some(GameStr(at))
     }
 }
 /// Runs `f` with `text` as a zero-terminated string in guest memory, for game functions that

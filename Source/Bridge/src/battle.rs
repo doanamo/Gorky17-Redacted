@@ -187,8 +187,13 @@ pub fn battle_use_item_mode_update(mode: BattleMode) -> u32;
 pub fn battle_use_item_mode_cancel(mode: BattleMode);
 
 /// Makes the game over screen (object 0x64fdc0, vtable 0x508d10) the current mode, 90 ticks to wait, and allocates its picture buffer (0x96064 bytes, 640 x 480); also the debug key 0x67; hooked (widescreen.rs: a buffer for the widest frame).
-#[game_function(0x0045_4350, untyped, sure)]
-pub fn game_over_start();
+#[game_function(0x0045_4350, thiscall, sure)]
+pub fn game_over_start(this: BattleMode);
+
+/// The game over mode.
+pub const GAME_OVER_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fdc0));
+/// The victory mode (the heroes' victory animation, then the battle summary).
+pub const VICTORY_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fd68));
 
 /// The game over mode's update: after the wait fades the location out, copies the screen's 640 x 480 into the buffer (screen_rect_copy; widened by a width patch), then the YES/NO choice by the mouse's y (above 340: yes) and keys.
 #[game_function(0x0045_4380, untyped, sure)]
@@ -199,8 +204,8 @@ pub fn game_over_update();
 pub fn game_over_draw();
 
 /// A battle won: the heroes play their victory animation (kind 0x12), the victory mode 0x64fd68 becomes current (90 and 150 ticks); --victory calls it.
-#[game_function(0x0045_4890, untyped, sure)]
-pub fn victory_start();
+#[game_function(0x0045_4890, thiscall, sure)]
+pub fn victory_start(this: BattleMode);
 
 /// The victory mode's update: counts down, plays the music 'victory', then (or on a click) victory_end.
 #[game_function(0x0045_48f0, untyped, guess)]

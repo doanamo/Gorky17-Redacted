@@ -7,8 +7,24 @@ use crate::world::WorldObject;
 /// The object the location is drawing: location_frame sets it in its main pass (only with shadows on); the late pass (statuses, a dying enemy's fade-out) leaves the main pass's last.
 pub const DRAWING_OBJECT: Var<Option<WorldObject>> = Var::at(0x0059_2868);
 
+/// Not 0 while the cutscene letterbox is on (PANORAMA_ON; location_mode_draw draws its bars).
+pub const PANORAMA_ON: Var<u32> = Var::at(0x0064_eb14);
+/// The letterbox bars' height in rows (the setting gui_panorama_height, read at start).
+pub const PANORAMA_HEIGHT: Var<u32> = Var::at(0x0064_eafc);
+
+/// The loading animation's frame counter: loading_animation_thread adds one every 20 ms and shows frame counter % LOADING_FRAMES.
+pub const LOADING_COUNTER: Var<u32> = Var::at(0x0054_c794);
+/// The loaded loading animation's frame count (0 if none).
+pub const LOADING_FRAMES: Var<u32> = Var::at(0x0054_c530);
+/// The loaded loading animation (0 if none).
+pub const LOADING_ANIMATION: Var<u32> = Var::at(0x0054_c528);
+/// True while loading_animation_thread is alive.
+pub const LOADING_THREAD_ALIVE: Var<bool> = Var::at(0x0054_c790);
+/// True while loading_animation_thread may draw (the loading functions switch it off and on).
+pub const LOADING_DRAWING: Var<bool> = Var::at(0x0054_c78b);
+
 /// Stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack).
-#[game_function(0x0041_0ef0, untyped, sure)]
+#[game_function(0x0041_0ef0, cdecl, sure)]
 pub fn start_loading_animation();
 
 /// The loading screen's thread: every 20 ms draws the next picture onto the screen (lock_screen) until stopped.
@@ -16,7 +32,7 @@ pub fn start_loading_animation();
 pub fn loading_animation_thread();
 
 /// Tells loading_animation_thread to stop (0x54c78d) and waits with Sleep(0) until it has.
-#[game_function(0x0041_10a0, untyped, sure)]
+#[game_function(0x0041_10a0, cdecl, sure)]
 pub fn stop_loading_animation();
 
 /// Leaves the location (autosave, a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in.
@@ -24,7 +40,7 @@ pub fn stop_loading_animation();
 pub fn change_location();
 
 /// Every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first.
-#[game_function(0x0042_01d0, untyped, sure)]
+#[game_function(0x0042_01d0, cdecl, sure)]
 pub fn debug_keys_update();
 
 /// Draws a location frame (draw_screen's screen 1, battles too): screen shake (while the counter 0x59286c is not 0: saves the camera, sets the no-clamp flag 0x59283d, adds rand()%6, or %4 from 10 down, to x and y; afterwards puts them back and takes one from the counter), camera set-up, actors, drawing.

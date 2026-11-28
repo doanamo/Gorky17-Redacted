@@ -57,10 +57,7 @@ const PARTICLE_BYTES: u32 = 0x2c;
 impl ParticleBlock {
     /// A new block of `count` particles, all zero, from the game's heap (operator_new).
     pub fn allocate(count: u32) -> Option<ParticleBlock> {
-        let bytes = count.checked_mul(PARTICLE_BYTES)?;
-        let at = std::num::NonZeroU32::new(crate::crt::operator_new(bytes))?;
-        crate::machine::fill(at.get(), bytes, 0);
-        Some(ParticleBlock(at))
+        crate::crt::allocate(count.checked_mul(PARTICLE_BYTES)?).map(ParticleBlock)
     }
     /// Gives the block back to the game's heap (operator_delete).
     pub fn free(self) {

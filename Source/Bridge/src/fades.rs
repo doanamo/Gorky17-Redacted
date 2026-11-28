@@ -1,10 +1,15 @@
 //! The screen copy and the fades drawn from it.
 
 use bridge_macros::game_function;
+use crate::Var;
 
 /// Draws the location once, copies it (f_004815a0) and presents darker copies (f_00481810) for a given time, until a key or click.
 #[game_function(0x0041_ef60, untyped, guess)]
 pub fn fade_out_location();
+
+/// Starts the location's fade from FADE_LEVEL toward `target` (0 black, 1 the picture) by `step` a tick; the load slot's click fades to black with -0.05 from 1.
+#[game_function(0x0042_00b0, cdecl, guess)]
+pub fn fade_to(target: f32, step: f32);
 
 /// One row of the fade: the copy's row darkened by the level, with the second picture 614400 bytes in.
 #[game_function(0x0048_0e40, untyped, guess)]
@@ -33,3 +38,6 @@ pub fn screen_copy_for_fade_2();
 /// (level, ...) draws the copy darkened by the level into the locked screen, at most 640 x 480 (fade_row; with MMX the row code at 0x480f90 through the pointer 0x6b4c60).
 #[game_function(0x0048_1810, untyped, guess)]
 pub fn fade_draw();
+
+/// The location fade's level (1 the picture, 0 black).
+pub const FADE_LEVEL: Var<f32> = Var::at(0x0059_2850);

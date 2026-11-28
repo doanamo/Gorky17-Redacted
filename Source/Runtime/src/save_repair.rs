@@ -11,8 +11,8 @@
 //!   (`Weapon_New("su_matches", "cw_matches.s", "Sullivan")` in `common/other.dat`): it loads the
 //!   script's item, adds it to the level's objects, puts it in the bag (place 1) and sets the
 //!   owner (`set_item_owner`). The new object is named `repair_<n>_<script>`;
-//! - `equip SCRIPT OWNER`: the same, and the weapon is put into OWNER's hand as well (place 0xb,
-//!   hero +0x3250, then `hero_update_held`, f_0042b300), for repros that need a hero armed with
+//! - `equip SCRIPT OWNER`: the same, and the weapon is put into OWNER's hand as well (the hand's
+//!   place and the hero's hand, then `hero_update_held`, f_0042b300), for repros that need a hero armed with
 //!   a weapon the party does not have yet (a rocket launcher for the effects study);
 //! - `ammo SCRIPT OWNER COUNT`: the same as `weapon`, with the item's count set (`ca_rockets.s`
 //!   for the rocket launcher), by `script_item_new` (`f_004c1f20`);
@@ -22,21 +22,12 @@
 //!
 //! Prints `gorky17: repair: ...` lines.
 
-use bridge::raw::call_guest;
-use bridge::raw::{Cpu, rd32, wr8, wr32};
+use bridge::heroes::hero_update_held;
+use bridge::items::{PLACE_BAG, PLACE_HAND};
+use bridge::script::{ScriptArgs, script_item_new, script_weapon_new, start_scriptlet};
+use bridge::world::objects;
+use bridge::GameStr;
 use std::sync::Mutex;
-
-/// `script_weapon_new` (f_004c2050): cdecl, (the script command's arguments: 8-byte entries
-/// {type, value}, type 4 a string pointer).
-const WEAPON_NEW: u32 = 0x004c_2050;
-/// `start_scriptlet` (f_00478e20): cdecl, (the scriptlet's name).
-const START_SCRIPTLET: u32 = 0x0047_8e20;
-/// `operator new` (f_00402950): cdecl, (size) -> a block of the game's heap.
-const NEW: u32 = 0x0040_2950;
-const STRING: u32 = 4;
-const INTEGER: u32 = 1;
-/// `script_item_new` (f_004c1f20): as `script_weapon_new`.
-const ITEM_NEW: u32 = 0x004c_1f20;
 
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -67,16 +58,7 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
 /// Done once per run.
 static DONE: Mutex<bool> = Mutex::new(false);
 
-/// A string in the game's heap (kept: the game may hold on to it).
-fn guest_string(c: &mut Cpu, s: &str) -> u32 {
-    let a = call_guest(c, NEW, &[s.len() as u32 + 1]);
-    for (k, b) in s.bytes().chain([0]).enumerate() {
-        wr8(a + k as u32, b);
-    }
-    a
-}
-
-pub fn run(c: &mut Cpu, actions: &[Action]) {
+pub fn run(actions: &[Action]) {
     {
         let mut done = DONE.lock().unwrap();
         if *done {
@@ -97,73 +79,61 @@ pub fn run(c: &mut Cpu, actions: &[Action]) {
             Action::Weapon(script, owner) | Action::Equip(script, owner) | Action::Ammo(script, owner, _) => {
                 let ammo = if let Action::Ammo(_, _, count) = action { Some(*count) } else { None };
                 let stem = script.trim_end_matches(".s");
-                let args = call_guest(c, NEW, &[0x20]);
                 let strings = [format!("repair_{n}_{stem}"), script.clone(), owner.clone()];
+                let Some(args) = ScriptArgs::allocate(4) else {
+                    eprintln!("gorky17: repair: no guest memory");
+                    return;
+                };
                 for (i, s) in strings.iter().enumerate() {
-                    let p = guest_string(c, s);
-                    wr32(args + 8 * i as u32, STRING);
-                    wr32(args + 8 * i as u32 + 4, p);
+                    let Some(text) = GameStr::lasting(s.as_bytes()) else { return };
+                    args.arg(i as u32).set_string(text);
                 }
                 match ammo {
-                    // `script_item_new` (f_004c1f20) with the count as a fourth argument (type 1).
+                    // `script_item_new` with the count as a fourth argument.
                     Some(count) => {
-                        wr32(args + 0x18, INTEGER);
-                        wr32(args + 0x1c, count);
-                        call_guest(c, ITEM_NEW, &[args]);
+                        args.arg(3).set_integer(count);
+                        script_item_new(args);
                     }
-                    None => {
-                        wr32(args + 0x18, 0); // no fourth argument (a count)
-                        call_guest(c, WEAPON_NEW, &[args]);
-                    }
+                    // No fourth argument (a count).
+                    None => script_weapon_new(args),
                 }
                 eprintln!("gorky17: repair: new {script} for {owner}");
                 if matches!(action, Action::Equip(..)) {
-                    equip(c, &strings[0], owner);
+                    equip(&strings[0], owner);
                 }
             }
             Action::Scriptlet(name) => {
-                let p = guest_string(c, name);
-                call_guest(c, START_SCRIPTLET, &[p]);
+                let Some(text) = GameStr::lasting(name.as_bytes()) else { return };
+                start_scriptlet(text);
                 eprintln!("gorky17: repair: scriptlet {name} started");
             }
         }
     }
 }
 
-/// An item's pointer to its place (1 the bag, 0xb the hand), a hero's item in the hand, and
-/// `hero_update_held` (f_0042b300), as party.rs.
-const PLACE: u32 = 0x344;
-const PLACE_HAND: u32 = 0xb;
-const HAND: u32 = 0x3250;
-const HERO_UPDATE_HELD: u32 = 0x0042_b300;
-
-/// Puts the item object named `name` into the hand of the hero `owner`.
-fn equip(c: &mut Cpu, name: &str, owner: &str) {
-    let Some(hero) = crate::party::hero_named(owner).map(bridge::raw::address_of) else {
+/// Puts the item object named `name` into the hand of the hero `owner` (as party.rs).
+fn equip(name: &str, owner: &str) {
+    let Some(hero) = crate::party::hero_named(owner) else {
         eprintln!("gorky17: repair: equip: no hero {owner}");
         return;
     };
-    let mut o = rd32(0x0063_bcb8);
-    while o != 0 {
-        c.ecx = o;
-        let n = call_guest(c, rd32(rd32(o) + 0x18), &[]);
-        if n > 0x1_0000 && bridge::raw::read_cstr(n).eq_ignore_ascii_case(name.as_bytes()) {
-            // The weapon held before goes back to the bag (place 1), as the game's own swap
-            // does (item_list.rs), so it does not stay in the hand's place with nothing there.
-            let held = rd32(hero + HAND);
-            if held != 0 && held != o {
-                wr32(rd32(held + PLACE), 1);
-            }
-            wr32(rd32(o + PLACE), PLACE_HAND);
-            wr32(hero + HAND, o);
-            c.ecx = hero;
-            call_guest(c, HERO_UPDATE_HELD, &[]);
-            eprintln!("gorky17: repair: {name} equipped by {owner}");
-            return;
+    let Some(item) = objects(100_000).filter_map(|o| o.as_item()).find(|i| i.object().name().eq_ignore_ascii_case(name.as_bytes())) else {
+        eprintln!("gorky17: repair: equip: no object {name}");
+        return;
+    };
+    // The weapon held before goes back to the bag, as the game's own swap does (item_list.rs),
+    // so it does not stay in the hand's place with nothing there.
+    if let Some(held) = hero.hand().get().filter(|&h| h != item) {
+        if let Some(place) = held.place().get() {
+            place.set(PLACE_BAG);
         }
-        o = rd32(o + 0x2c0);
     }
-    eprintln!("gorky17: repair: equip: no object {name}");
+    if let Some(place) = item.place().get() {
+        place.set(PLACE_HAND);
+    }
+    hero.hand().set(Some(item));
+    hero_update_held(hero);
+    eprintln!("gorky17: repair: {name} equipped by {owner}");
 }
 
 #[cfg(test)]

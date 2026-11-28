@@ -21,21 +21,19 @@ use bridge::{
 };
 
 /// Typed parts of hooks that still have raw parts (run with `raw::run`), made once.
-static SPRITE_FRAME_TYPED: LazyLock<Hook> = LazyLock::new(|| {
-    sprites::draw_sprite_frame::replace(|set, x, y, frame, part| {
-        // The panel's marks first (they never take the call), then the cursor.
-        portrait::bars(set, x, y, frame, part);
-        cursor::draw(set, x, y, frame, part)
+static LOADING_START: LazyLock<Hook> = LazyLock::new(|| {
+    location::start_loading_animation::replace(|| {
+        text_edges::precache_fonts();
+        loading::start()
     })
 });
-static SHADOW_CASTER: LazyLock<Hook> = LazyLock::new(|| shadows::shadow_project_caster::replace(shadow_penumbra::caster));
-/// A mesh part's faces: the smoothing notes the part, the shadow maps take its faces.
-fn mesh_faces(faces: Option<models::MeshFaces>, count: i32) -> Flow {
+/// A mesh part's faces: `--log-meshes` prints it, the smoothing notes the part, the shadow maps
+/// take its faces.
+fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> Flow {
+    studies::log_mesh(faces, count, function);
     smooth_models::note_part(faces, count);
     shadow_map::mesh_faces(faces, count)
 }
-static MESH_FACES_A: LazyLock<Hook> = LazyLock::new(|| models::mesh_faces_a::replace(|faces, count, _| mesh_faces(faces, count)));
-static MESH_FACES_B: LazyLock<Hook> = LazyLock::new(|| models::mesh_faces_b::replace(|faces, count, _| mesh_faces(faces, count)));
 static ITEM_LIST_UPDATE: LazyLock<Hook> = LazyLock::new(|| panel::item_list_update::replace(item_list::update));
 static ITEM_TOOLTIP_DRAW: LazyLock<Hook> = LazyLock::new(|| interface::tooltip_draw::replace(item_tooltip::draw));
 
@@ -56,23 +54,32 @@ pub fn install() {
             Flow::RunOriginal => item_reuse::update(mode),
             done => done,
         }),
-        raw::replace(sprites::draw_sprite_frame::FUNCTION, |c| {
+        sprites::draw_sprite_frame::replace(|set, x, y, frame, part| {
             if state().trace_sprites {
-                studies::trace_sprite(c);
+                studies::trace_sprite(set, x, y, frame);
             }
-            wide_menu::slot_picture(c) || raw::run(&SPRITE_FRAME_TYPED, c)
+            // The slot picture's frame moved (wide_menu.rs), then the panel's marks (they never
+            // take the call), then the cursor.
+            let moved = wide_menu::slot_picture_x(x);
+            portrait::bars(set, moved, y, frame, part);
+            match cursor::draw(set, moved, y, frame, part) {
+                Flow::RunOriginal if moved != x => {
+                    sprites::draw_sprite_frame::original(set, moved, y, frame, part);
+                    Flow::Done(())
+                }
+                flow => flow,
+            }
         }),
         // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
         // The 3D fonts' fields, if not made yet, while the screen shows (text_edges.rs).
         raw::replace(location::start_loading_animation::FUNCTION, |c| {
             widescreen::before_loading(c);
             widescreen::after_draw();
-            text_edges::precache_fonts(c);
-            loading::start()
+            raw::run(&LOADING_START, c)
         }),
         raw::replace(location::location_frame_thunk::FUNCTION, |c| widescreen::location_frame_outside(c)),
         // A location has loaded: the panel hidden with Space comes back (hud_restore.rs).
-        raw::replace(location::stop_loading_animation::FUNCTION, |_c| {
+        location::stop_loading_animation::replace(|| {
             hud_restore::restore("location loaded");
             loading::stop()
         }),
@@ -94,26 +101,17 @@ pub fn install() {
         raw::replace(panel::stats_popup_draw::FUNCTION, |c| widescreen::level_up_draw(c)),
         raw::replace(battle::game_over_start::FUNCTION, |c| widescreen::game_over_start(c)),
         raw::replace(canvas::draw_menu_text::FUNCTION, |c| widescreen::game_over_text(c)),
-        raw::replace(menu::menu_draw_items::FUNCTION, |c| {
-            let function = raw::address(menu::menu_draw_items::FUNCTION);
-            wide_menu::draw_wrapper(c, function)
+        menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),
+        menu::menu_draw_shadows::replace(|| wide_menu::draw_wrapper(menu::menu_draw_shadows::original, false)),
+        menu::menu_draw_title::replace(|| wide_menu::draw_wrapper(menu::menu_draw_title::original, false)),
+        menu::menu_draw_software::replace(|| wide_menu::draw_wrapper(menu::menu_draw_software::original, true)),
+        menu::main_menu_update::replace(|| match console::start_level() {
+            Flow::RunOriginal => wide_menu::update(),
+            done => done,
         }),
-        raw::replace(menu::menu_draw_shadows::FUNCTION, |c| {
-            let function = raw::address(menu::menu_draw_shadows::FUNCTION);
-            wide_menu::draw_wrapper(c, function)
-        }),
-        raw::replace(menu::menu_draw_title::FUNCTION, |c| {
-            let function = raw::address(menu::menu_draw_title::FUNCTION);
-            wide_menu::draw_wrapper(c, function)
-        }),
-        raw::replace(menu::menu_draw_software::FUNCTION, |c| {
-            let function = raw::address(menu::menu_draw_software::FUNCTION);
-            wide_menu::draw_wrapper(c, function)
-        }),
-        raw::replace(menu::main_menu_update::FUNCTION, |c| console::start_level(c) || wide_menu::update(c)),
-        raw::replace(menu::menu_shadow_offset::FUNCTION, |c| wide_menu::shadow_offset(c)),
-        raw::replace(canvas::blit_surface_rect::FUNCTION, |c| wide_menu::slot_picture(c)),
-        raw::replace(sprites::draw_sprite::FUNCTION, |c| wide_menu::draw_sprite(c)),
+        menu::menu_shadow_offset::replace(wide_menu::shadow_offset),
+        canvas::blit_surface_rect::replace(wide_menu::slot_picture),
+        sprites::draw_sprite::replace(wide_menu::draw_sprite),
         raw::replace(sound::sound_place_volume_pan::FUNCTION, |c| widescreen::sound_centre(c)),
         raw::replace(bridge::camera::camera_ease_to_point::FUNCTION, |c| {
             let function = raw::address(bridge::camera::camera_ease_to_point::FUNCTION);
@@ -159,11 +157,11 @@ pub fn install() {
         models::model_transform_matrix::replace(effects::model),
         models::set_model_transform::replace(effects::transform),
         interface::item_tooltip_set::replace(item_tooltip::show),
-        raw::replace(canvas::draw_menu_char::FUNCTION, |c| text_edges::draw_char(c)),
-        raw::replace(canvas::menu_font_new::FUNCTION, |c| text_edges::font_new(c)),
+        canvas::draw_menu_char::replace(text_edges::draw_char),
+        canvas::menu_font_new::replace(text_edges::font_new),
         raw::replace(interface::tooltip_draw::FUNCTION, |c| {
             widescreen::over_panel(c, |c| {
-                quick_save::draw_toast(c);
+                quick_save::draw_toast();
                 raw::run(&ITEM_TOOLTIP_DRAW, c)
             })
         }),
@@ -186,48 +184,40 @@ pub fn install() {
         }),
         heroes::party_refresh::replace(party::refresh),
         world::world_object_remove::replace(party::removed),
-        raw::replace(menu::build_main_menu::FUNCTION, |c| continue_game::build_menu(c)),
-        raw::replace(menu::menu_refresh::FUNCTION, |c| quick_save::refresh_menu(c)),
+        menu::build_main_menu::replace(continue_game::build_menu),
+        menu::menu_refresh::replace(quick_save::refresh_menu),
         // The location's tick (zoom_step, the projection, actors): the base zoom first.
-        raw::replace(location::debug_keys_update::FUNCTION, |c| {
+        location::debug_keys_update::replace(|| {
             widescreen::sync_zoom();
-            quick_save::frame(c)
+            quick_save::frame()
         }),
         // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs).
-        raw::replace(program::draw_screen::FUNCTION, |c| {
+        program::draw_screen::replace(|| {
             hud_restore::frame();
-            ui_mouse::draw_screen(c)
+            ui_mouse::draw_screen()
         }),
         raw::replace(bridge::camera::camera_update_view::FUNCTION, |c| widescreen::update_view(c)),
         raw::replace(bridge::camera::zoom_to::FUNCTION, |c| widescreen::zoom_to(c)),
         raw::replace(battle::screen_to_ground::FUNCTION, |c| widescreen::screen_to_ground(c)),
-        raw::replace(models::set_view_frustum::FUNCTION, |c| wide_menu::set_view_frustum(c)),
+        models::set_view_frustum::replace(wide_menu::set_view_frustum),
         renderer::lock_render_target::replace(empty_locks::lock),
         renderer::measure_zbuffer_depths::replace(depth_calibration::measure),
-        raw::replace(shadows::shadow_project_caster::FUNCTION, |c| {
-            studies::log_shadow_caster(c);
-            raw::run(&SHADOW_CASTER, c)
+        shadows::shadow_project_caster::replace(|this, ground, first, second, min, max, object, model| {
+            studies::log_shadow_caster(ground, min, max, object);
+            shadow_penumbra::caster(this, ground, first, second, min, max, object, model)
         }),
         shadows::shadow_texture_upload::replace(shadow_penumbra::upload),
         models::object_draw::replace(smooth_models::note_model),
-        raw::replace(models::mesh_faces_a::FUNCTION, |c| {
-            let function = raw::address(models::mesh_faces_a::FUNCTION);
-            studies::log_mesh(c, function);
-            raw::run(&MESH_FACES_A, c)
-        }),
-        raw::replace(models::mesh_faces_b::FUNCTION, |c| {
-            let function = raw::address(models::mesh_faces_b::FUNCTION);
-            studies::log_mesh(c, function);
-            raw::run(&MESH_FACES_B, c)
-        }),
+        models::mesh_faces_a::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_a")),
+        models::mesh_faces_b::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_b")),
         shadows::shadow_fill_casters::replace(shadow_map::skip_game_fill),
         software::patch_span_lit_ztest_stipple::replace(span_patch::patch),
-        raw::replace(bridge::console::console_keys_update::FUNCTION, |c| console::keys_update(c)),
+        bridge::console::console_keys_update::replace(console::keys_update),
         panel::panel_hero_changed::replace(panel_hero::hero_changed),
-        raw::replace(video::play_video_file::FUNCTION, |c| video_skip::play_video_file(c)),
-        raw::replace(bridge::input::key_pressed::FUNCTION, |c| video_skip::key_pressed(c)),
+        video::play_video_file::replace(video_skip::play_video_file),
+        bridge::input::key_pressed::replace(video_skip::key_pressed),
         shadows::shadow_texture_create::replace(shadow_resolution::create),
-        raw::replace(sound::load_music::FUNCTION, |c| soundtrack::load_music(c)),
+        sound::load_music::replace(soundtrack::load_music),
     ]);
 }
 

@@ -1,15 +1,15 @@
 //! soundtrack.rs: GOG's soundtrack release (the "OST", 320 kbps MP3) played instead of the game's
 //! own music (128 kbps MP3), when the user has put it in `Soundtrack/` next to `Game/`.
 //!
-//! **The original:** the music player's `load_music` (`f_0040eed0`, thiscall: slot, name, a
-//! play-once flag) returns at once if the slot already holds that track; otherwise it reads
+//! **The original:** the music player's `load_music` (`f_0040eed0`: slot, name, a play-once
+//! flag) returns at once if the slot already holds that track; otherwise it reads
 //! `"<name>.mp3"` from the game's archives (`dat/common/voice.dat`: 22 tracks and `screenoff4`)
-//! and hands the bytes to `AIL_quick_load_mem` straight away, when Miles is on (0x54c47c).
+//! and hands the bytes to `AIL_quick_load_mem` straight away, when Miles is on.
 //! Nothing in the game asks a music track how long it is (the only `AIL_quick_status` caller is
 //! the positional sounds' check, `f_004504b0`), so a track of another length changes only where
 //! it ends or loops, not the game's timing.
 //!
-//! **The hook** (`replace` on `load_music`, the original always runs): when the original will
+//! **The hook** (on `load_music`, the original always runs): when the original will
 //! load a track, its name is noted; Miles' `AIL_quick_load_mem` (miles.rs) then takes the note
 //! and, if the soundtrack has that track, decodes the OST file instead of the game's bytes.
 //! **At the game's loudness:** the OST is mastered 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB
@@ -23,7 +23,8 @@
 //! `--original-music` plays the game's own music (the tests do, so a soundtrack present doesn't
 //! change their sound).
 
-use bridge::raw::{Cpu, rd8, rd32};
+use bridge::sound::{MILES_ON, MusicPlayer};
+use bridge::{Flow, GameStr};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -56,7 +57,6 @@ const TITLES: [(&str, &str); 23] = [
 ];
 
 /// The game's music flag: Miles started (load_music loads only then).
-const MILES_ON: u32 = 0x0054_c47c;
 
 #[derive(Default)]
 pub struct Soundtrack {
@@ -80,38 +80,27 @@ impl Soundtrack {
     }
 }
 
-/// Hook on `load_music` (f_0040eed0; ecx = the player; stack: return, slot, name, flag):
-/// notes the name when the original will load it; returns false, so the original runs.
-pub fn load_music(c: &mut Cpu) -> bool {
+/// Hook on `load_music` (f_0040eed0): notes the name when the original will load it; the
+/// original always runs.
+pub fn load_music(player: MusicPlayer, slot: u32, name: Option<GameStr>, _once: u32) -> Flow {
     let st = &mut crate::state().soundtrack;
     st.pending = None;
-    if st.folder.is_none() || rd32(MILES_ON) == 0 {
-        return false;
+    if st.folder.is_none() || MILES_ON.get() == 0 {
+        return Flow::RunOriginal;
     }
-    let (player, slot, name) = (c.ecx, rd32(c.esp + 4), rd32(c.esp + 8));
-    if name == 0 {
-        return false;
-    }
+    let Some(name) = name else { return Flow::RunOriginal };
     let name = read_name(name);
-    // The original's own check: the slot already holds this track (its name at +0x28).
-    if read_name(player + 0x28 + slot * 0x3c).eq_ignore_ascii_case(&name) {
-        return false;
+    // The original's own check: the slot already holds this track.
+    if read_name(player.slot(slot).name()).eq_ignore_ascii_case(&name) {
+        return Flow::RunOriginal;
     }
     st.pending = Some(name);
-    false
+    Flow::RunOriginal
 }
 
-fn read_name(mut at: u32) -> String {
-    let mut s = String::new();
-    while s.len() < 0x20 {
-        let b = rd8(at);
-        if b == 0 {
-            break;
-        }
-        s.push(b as char);
-        at += 1;
-    }
-    s
+/// A track's name, at most 0x20 bytes (a slot's buffer).
+fn read_name(name: GameStr) -> String {
+    name.to_bytes().into_iter().take(0x20).map(char::from).collect()
 }
 
 /// For AIL_quick_load_mem (miles.rs), given the game's track (`game`, its MP3 bytes): the OST's

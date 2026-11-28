@@ -43,6 +43,9 @@ pub struct Hero {
     /// The item list's scroll position it had (kept per hero).
     #[at(0x32c4)]
     item_list_scroll: i32,
+    /// Experience waiting to be added (`hero_add_experience` adds it).
+    #[at(0x245d4)]
+    pending_experience: u32,
     /// What its next action costs in action points (a battle's attack cost).
     #[at(0x2460c)]
     action_cost: f32,
@@ -53,6 +56,12 @@ pub struct Hero {
     /// Points at its action points left in the battle.
     #[at(0x248b0)]
     action_points: Option<Var<i32>>,
+    /// Points at its experience.
+    #[at(0x248c8)]
+    experience: Option<Var<u32>>,
+    /// Points at its level (0-19).
+    #[at(0x248cc)]
+    level: Option<Var<u32>>,
     /// Points at its party flag: 0 in the party, 1 not (yet, or any more); scripts set it
     /// (`HERO_EnableEnumerate`, `SETHERO`), then `party_refresh` rebuilds the party.
     #[at(0x24a40)]
@@ -136,12 +145,12 @@ pub fn party_refresh();
 pub fn hero_weapon_listed(hero_id: u32, item_id: u32) -> bool;
 
 /// The experience a level (0-19) needs, from a table; 0 otherwise.
-#[game_function(0x0048_f9c0, untyped, sure)]
-pub fn hero_level_experience();
+#[game_function(0x0048_f9c0, thiscall, sure)]
+pub fn hero_level_experience(this: Hero, level: u32) -> u32;
 
 /// Thiscall on a hero: adds the pending experience (+0x245d4) to the experience ([+0x248c8]), raises the level ([+0x248cc]) while it exceeds hero_level_experience, 5 points a level; then the level-up screen: stats_popup_open at 250,40 as the mode with the points.
-#[game_function(0x0048_fa30, untyped, sure)]
-pub fn hero_add_experience();
+#[game_function(0x0048_fa30, thiscall, sure)]
+pub fn hero_add_experience(this: Hero);
 
 /// The hero's level with an item (by its item id); 0 if none.
 #[game_function(0x0048_fdb0, thiscall, guess)]

@@ -1,17 +1,26 @@
 //! Studies (Phase 4b): options that look into the running game and print or save what they
-//! find; they change nothing.
+//! find; they change nothing. Those that look at guest memory by its addresses are the bridge's
+//! (`bridge::study`: `--find-pixels`, `--save-globals`, `--log-shadow`'s blocks); the options are
+//! parsed here.
 //!
-//! `--find-pixels X,Y,LENGTH@FRAME`: where the game keeps the pictures it
-//! copies to the screen. At that flipped frame, the run of LENGTH pixels at (X, Y) of the
-//! finished picture is searched for in guest memory (the heaps, 0x10000000–0x7ff00000, outside
-//! the screen's own surfaces). For each place found, the row below on screen (the same LENGTH
-//! pixels at (X, Y+1)) is looked for at the next addresses up to 64 KB on: its distance is the
-//! row length of the picture it was copied from, so a hit with a row length means the screen
-//! got those pixels one to one (no scaling), and the row length tells how wide that picture is.
-//!
-//! Prints `gorky17: find-pixels: …` lines and goes on.
+//! `--find-pixels X,Y,LENGTH@FRAME`: where the game keeps the pictures it copies to the screen.
+//! At that flipped frame, the run of LENGTH pixels at (X, Y) of the finished picture is searched
+//! for in guest memory (the heaps, outside the screen's own surfaces); the distance to the row
+//! below, if found within 64 KB, is the row length of the picture it was copied from, so a hit
+//! with a row length means the screen got those pixels one to one (no scaling), and the row
+//! length tells how wide that picture is. Prints `gorky17: find-pixels: …` lines and goes on.
 
-use bridge::raw::base;
+use bridge::battle::{GAME_OVER_MODE, VICTORY_MODE, game_over_start, victory_start};
+use bridge::camera::{CAMERA, VIEW_3D, VIEW_SCALES};
+use bridge::canvas::get_string;
+use bridge::heroes::{ACTIVE_HERO, PARTY, hero_add_experience, hero_level_experience};
+use bridge::location::{DRAWING_OBJECT, PANORAMA_HEIGHT, PANORAMA_ON};
+use bridge::models::{MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE};
+use bridge::program::CURRENT_SCREEN;
+use bridge::renderer::{PROJECTION_FAR, PROJECTION_HEIGHT, PROJECTION_NEAR, PROJECTION_WIDTH, RENDER_DEVICE, VIEW_CENTRE_X, VIEW_SCALE_X};
+use bridge::shadows::{SHADOW_CASTERS, SHADOW_SETTING};
+use bridge::world::{Point, WorldObject, objects};
+use bridge::{GameStr, Var, place};
 
 /// The parsed option: x, y, length, frame.
 pub fn parse(text: &str) -> Option<(u32, u32, u32, u32)> {
@@ -21,63 +30,13 @@ pub fn parse(text: &str) -> Option<(u32, u32, u32, u32)> {
     (v.len() == 3 && v[2] > 0).then(|| (v[0], v[1], v[2], frame))
 }
 
-fn guest(addr: u32, len: usize) -> &'static [u8] {
-    // SAFETY: guest memory is one 4 GB block (cpu.rs); never-used pages read as zeros.
-    unsafe { std::slice::from_raw_parts(base().add(addr as usize), len) }
-}
-
-/// Searches for the run in the picture at `pixels` (`pitch` bytes per row); `screens` are the
-/// screen surfaces' memory ranges, skipped.
-pub fn search(pixels: u32, pitch: u32, (x, y, length): (u32, u32, u32), screens: &[(u32, u32)]) {
-    let run = guest(pixels + y * pitch + 2 * x, 2 * length as usize).to_vec();
-    let below = guest(pixels + (y + 1) * pitch + 2 * x, 2 * length as usize).to_vec();
-    if run.iter().all(|&b| b == run[0]) {
-        eprintln!("gorky17: find-pixels: the run at {x},{y} is one colour; pick another");
-        return;
-    }
-    const FROM: u32 = 0x1000_0000;
-    const TO: u32 = 0x7ff0_0000;
-    let memory = guest(FROM, (TO - FROM) as usize);
-    let mut found = 0;
-    let mut at = 0;
-    while let Some(i) = memory[at..].windows(run.len()).position(|w| w == &run[..]) {
-        let addr = FROM + (at + i) as u32;
-        at += i + 1;
-        if screens.iter().any(|&(start, end)| addr >= start && addr < end) {
-            continue;
-        }
-        found += 1;
-        let rest = &memory[(addr - FROM) as usize + 2..((addr - FROM) as usize + 65536).min(memory.len())];
-        let row = rest.windows(below.len()).position(|w| w == &below[..]).map(|p| p as u32 + 2);
-        match row {
-            Some(r) => eprintln!("gorky17: find-pixels: {x},{y} ({length} pixels) at {addr:#x}; the row below {r} bytes on ({} pixels a row)", r / 2),
-            None => eprintln!("gorky17: find-pixels: {x},{y} ({length} pixels) at {addr:#x}; the row below not within 64 KB"),
-        }
-        if found >= 20 {
-            break;
-        }
-    }
-    eprintln!("gorky17: find-pixels: {found} places");
-}
-
-/// `--save-globals FIRST-LAST:FOLDER`: the game's global variables (the exe's `.data` section,
-/// 0x51b000-0x6d4638) saved at every flipped frame from FIRST to LAST as
-/// FOLDER/globals_NNNNNN.bin, for finding variables by how they change
-/// (Tools/Analysis/Scripts/FindCamera.py).
+/// `--save-globals FIRST-LAST:FOLDER`: the game's global variables (the exe's `.data` section)
+/// saved at every flipped frame from FIRST to LAST as FOLDER/globals_NNNNNN.bin, for finding
+/// variables by how they change (Tools/Analysis/Scripts/FindCamera.py; `bridge::study`).
 pub fn parse_globals(text: &str) -> Option<(u32, u32, std::path::PathBuf)> {
     let (frames, folder) = text.split_once(':')?;
     let (first, last) = frames.split_once('-')?;
     Some((first.trim().parse().ok()?, last.trim().parse().ok()?, std::path::PathBuf::from(folder)))
-}
-
-pub const GLOBALS: (u32, u32) = (0x51b000, 0x6d4638);
-
-pub fn save_globals(folder: &std::path::Path, frame: u32) {
-    let (from, to) = GLOBALS;
-    let path = folder.join(format!("globals_{frame:06}.bin"));
-    if let Err(e) = std::fs::create_dir_all(folder).and_then(|_| std::fs::write(&path, guest(from, (to - from) as usize))) {
-        eprintln!("gorky17: warning: {}: {e}", path.display());
-    }
 }
 
 /// The parsed `--dump-items FRAME[,FRAME...]`.
@@ -85,123 +44,98 @@ pub fn parse_frames(text: &str) -> Vec<u32> {
     text.split(',').filter_map(|f| f.trim().parse().ok()).collect()
 }
 
-/// `--dump-items`: lists the game's item objects (the global list at 0x63bcb8, next pointer at
-/// +0x2c0): address, item id (+0x58), owner name (+0x354, a string pointer; empty for loot in a
-/// chest or on the ground), kind (+0x368, a pointer to the number; 10 = ammo with a count),
-/// count (+0x36c, a pointer), where it is kept (+0x344, a pointer: 1 in the bag, 0xb the ammo
-/// slot, 0xd the armour slot, from `inventory_update`), the deleted flag (+0x60), for
-/// weapons the id of the ammo they use (+0x1a7c, a pointer; -1 = the weapon is thrown itself)
-/// and, for items, the name (`get_string` `f_0045ba60` of the item id, as the tooltip shows it)
-/// and the position `item_draw` (`f_004adb20`) draws it at (x, y, z through the pointers at
-/// +0x330/+0x334/+0x338). Then the party: each hero's name and position (+0x2456c..), and every hero object with its party flag and deleted mark. Prints `gorky17: items frame N:` lines and goes on.
-/// `--victory FRAME`: a battle won, as the game's debug key F7 does (0x45535a: the victory mode
-/// 0x64fd68's start, `f_00454890`): the heroes' victory animation and music, then the battle
-/// summary (the mode 0x650460, `f_00451d70`), to see them in repros.
-pub fn victory(c: &mut bridge::raw::Cpu) {
-    let saved = (c.eax, c.ecx, c.edx);
-    c.ecx = 0x0064_fd68;
-    bridge::raw::call_guest(c, 0x0045_4890, &[]);
-    (c.eax, c.ecx, c.edx) = saved;
+/// `--victory FRAME`: a battle won, as the game's debug key F7 does (`victory_start` on the
+/// victory mode): the heroes' victory animation and music, then the battle summary, to see them
+/// in repros.
+pub fn victory() {
+    victory_start(VICTORY_MODE);
     eprintln!("gorky17: victory: started");
 }
 
-/// `--game-over FRAME`: the game over screen started as the game's debug key does (0x45537f:
-/// `game_over_start`, `f_00454350`, on the mode object 0x64fdc0), to see it in repros.
-pub fn game_over(c: &mut bridge::raw::Cpu) {
-    let saved = (c.eax, c.ecx, c.edx);
-    c.ecx = 0x0064_fdc0;
-    bridge::raw::call_guest(c, 0x0045_4350, &[]);
-    (c.eax, c.ecx, c.edx) = saved;
+/// `--game-over FRAME`: the game over screen started as the game's debug key does
+/// (`game_over_start` on the game over mode), to see it in repros.
+pub fn game_over() {
+    game_over_start(GAME_OVER_MODE);
     eprintln!("gorky17: game over: started");
 }
 
 /// `--panorama FRAME`: the cutscene letterbox (the scriptlet command PANORAMA_ON) turned on, to
-/// see its bars in repros: the flag 0x64eb14 set; the bars' height (0x64eafc, the setting
-/// gui_panorama_height, read at start by `f_0045a130`) left as it is.
+/// see its bars in repros; the bars' height (the setting gui_panorama_height) left as it is.
 pub fn panorama() {
-    bridge::raw::wr32(0x0064_eb14, 1);
-    eprintln!("gorky17: panorama: on, bars {} rows", bridge::raw::rd32(0x0064_eafc));
+    PANORAMA_ON.set(1);
+    eprintln!("gorky17: panorama: on, bars {} rows", PANORAMA_HEIGHT.get());
 }
 
-/// `--level-up FRAME`: the active hero (0x651cb0) gains a level the game's own way, to see the
-/// level-up screen in repros: just enough pending experience (+0x245d4) for the next level (the
-/// experience a level needs: `hero_level_experience`, `f_0048f9c0`, of the level at [+0x248cc];
-/// the experience at [+0x248c8]), then `hero_add_experience` (`f_0048fa30`), which opens the
-/// stats popup as a mode with 5 points to spend (`stats_popup_open`).
-pub fn level_up(c: &mut bridge::raw::Cpu) {
-    use bridge::raw::{rd32, wr32};
-    let hero = rd32(0x0065_1cb0);
-    if hero == 0 {
+/// `--level-up FRAME`: the active hero gains a level the game's own way, to see the level-up
+/// screen in repros: just enough pending experience for the next level (`hero_level_experience`
+/// of its level, less its experience), then `hero_add_experience`, which opens the stats popup
+/// as a mode with 5 points to spend (`stats_popup_open`).
+pub fn level_up() {
+    let Some(hero) = ACTIVE_HERO.get() else {
         eprintln!("gorky17: level-up: no active hero");
         return;
-    }
-    let saved = (c.eax, c.ecx, c.edx);
-    let (experience, level) = (rd32(hero + 0x248c8), rd32(hero + 0x248cc));
-    c.ecx = hero;
-    let needed = bridge::raw::call_guest(c, 0x0048_f9c0, &[rd32(level)]);
-    let have = rd32(experience);
-    wr32(hero + 0x245d4, needed.saturating_sub(have) + 1);
-    c.ecx = hero;
-    bridge::raw::call_guest(c, 0x0048_fa30, &[]);
-    eprintln!("gorky17: level-up: hero {hero:#x} level {} experience {have} -> {} (needed {needed})", rd32(level), rd32(experience));
-    (c.eax, c.ecx, c.edx) = saved;
+    };
+    let (Some(experience), Some(level)) = (hero.experience().get_checked(), hero.level().get_checked()) else { return };
+    let needed = hero_level_experience(hero, level.get());
+    let have = experience.get();
+    hero.pending_experience().set(needed.saturating_sub(have) + 1);
+    hero_add_experience(hero);
+    eprintln!("gorky17: level-up: hero {:#x} level {} experience {have} -> {} (needed {needed})", place(hero), level.get(), experience.get());
 }
 
-pub fn dump_items(c: &mut bridge::raw::Cpu, frame: u32) {
-    use bridge::raw::rd32;
-    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
-    let number = |p: u32| if ok(p) { rd32(p) } else { 0xffff_ffff };
-    let cstr = |p: u32| -> String {
-        if !ok(p) { return format!("<{p:#x}>"); }
-        let b = guest(p, 40);
-        let n = b.iter().position(|&c| c == 0).unwrap_or(40);
-        String::from_utf8_lossy(&b[..n]).into_owned()
-    };
-    // x,y,z through three pointers from `at`, if they are readable.
-    let position = |at: u32| -> String {
-        let p = [rd32(at), rd32(at + 4), rd32(at + 8)];
-        if !p.iter().all(|&q| ok(q)) { return "-".into(); }
-        let v = p.map(|q| f32::from_bits(rd32(q)));
-        format!("{:.0},{:.0},{:.0}", v[0], v[1], v[2])
-    };
+/// x, y, z of a position, for the logs.
+fn position(p: &[Var<f32>]) -> String {
+    format!("{:.0},{:.0},{:.0}", p[0].get(), p[1].get(), p[2].get())
+}
+
+/// A string for the logs (at most 40 bytes), `<0x0>` for none.
+fn text(s: Option<GameStr>) -> String {
+    s.map_or("<0x0>".into(), |s| String::from_utf8_lossy(&s.to_bytes().into_iter().take(40).collect::<Vec<u8>>()).into_owned())
+}
+
+/// `--dump-items`: lists the game's item objects (the location's objects that are items): item
+/// id, owner name (empty for loot in a chest or on the ground), kind (10 = ammo with a count),
+/// count, where it is kept (1 in the bag, 0xb the ammo slot, 0xd the armour slot, from
+/// `inventory_update`), the deleted flag, for weapons the id of the ammo they use (-1 = none:
+/// the weapon is thrown itself), the name (`get_string` of the item id, as the tooltip shows it), the
+/// position `item_draw` (`f_004adb20`) draws it at and, for weapons with charges, the charges.
+/// Then the party: each hero's name and position, and every hero object with its party flag and
+/// deleted mark. Prints `gorky17: items frame N:` lines and goes on.
+pub fn dump_items(frame: u32) {
+    let number = |v: Option<Var<u32>>| v.map_or(0xffff_ffff, |v| v.get());
     eprintln!("gorky17: items frame {frame}:");
-    let mut it = rd32(0x0063_bcb8);
     let mut n = 0;
-    while ok(it) && n < 5000 {
-        let kind = number(rd32(it + 0x368));
-        // Only an item (its kind readable) has a name id at +0x58.
-        let name = if kind != 0xffff_ffff { cstr(bridge::raw::call_guest(c, 0x0045_ba60, &[rd32(it + 0x58)])) } else { String::new() };
-        // Charges: only weapons (vtable 0x6c; other items' vtables are shorter) whose entry 0xd0
-        // says they have them, as item_list.rs asks.
-        let weapon = kind != 0xffff_ffff && {
-            c.ecx = it;
-            bridge::raw::call_guest(c, rd32(rd32(it) + 0x6c), &[]) != 0
-        };
-        let charges = if weapon && rd32(rd32(it) + 0xd0) != 0x004b_6310 { format!(" charges={}", rd32(it + 0x1ab4) as i32) } else { String::new() };
-        eprintln!(
-            "  item {it:#x} id58={:#x} owner={} kind={kind:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={name:?} pos={}{charges}",
-            rd32(it + 0x58), cstr(rd32(it + 0x354)), number(rd32(it + 0x36c)),
-            number(rd32(it + 0x344)), rd32(it + 0x60), number(rd32(it + 0x1a7c)),
-            if kind != 0xffff_ffff { position(it + 0x330) } else { String::new() },
-        );
-        it = rd32(it + 0x2c0);
+    for object in objects(5000) {
         n += 1;
+        let Some(item) = object.as_item() else { continue };
+        let charges = if item.weapon() != 0 && item.has_charges() != 0 { format!(" charges={}", item.charges()) } else { String::new() };
+        eprintln!(
+            "  item {:#x} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={:?} pos={}{charges}",
+            place(item),
+            item.id().get(),
+            text(item.owner().get_checked()),
+            number(item.kind().get_checked()),
+            number(item.count().get_checked()),
+            number(item.place().get_checked()),
+            item.deleted().get(),
+            if item.weapon() != 0 { item.ammo_id().unwrap_or(0xffff_ffff) } else { 0xffff_ffff },
+            text(Some(get_string(item.id().get()))),
+            item.placement().map_or("-".into(), |p| position(&p)),
+        );
     }
     eprintln!("gorky17: items frame {frame}: {n} objects");
-    // The party array (0x6b4e78, count at 0x6b4e90; party_refresh f_00481ce0): the heroes' names.
-    let count = rd32(0x006b_4e90).min(8);
-    let party: Vec<String> = (0..count)
-        .map(|i| {
-            let hero = rd32(0x006b_4e78 + 4 * i);
-            if !ok(hero) { return format!("<{hero:#x}>"); }
-            c.ecx = hero;
-            let name = cstr(bridge::raw::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
-            format!("{name} at {}", position(hero + 0x2_456c))
+    let party: Vec<String> = (0..PARTY.count().get().min(8))
+        .map(|i| match PARTY.hero(i).get() {
+            Some(hero) => {
+                let at = hero.object().as_character().and_then(|c| c.placement()).map_or("-".into(), |p| position(&p));
+                format!("{} at {at}", text(Some(hero.name())))
+            }
+            None => "<0x0>".into(),
         })
         .collect();
     eprintln!("gorky17: items frame {frame}: party {party:?}");
     // Every hero object of the level's list (party.rs): name, party flag (0 = in the party) and
-    // the deleted mark (+0x60, set by the scriptlet command DELETEOBJECT).
+    // the deleted mark (set by the scriptlet command DELETEOBJECT).
     let heroes: Vec<String> = crate::party::heroes()
         .into_iter()
         .map(|hero| format!("{} flag={} deleted={}", hero.name().to_string_lossy(), crate::party::flag(hero), hero.deleted().get()))
@@ -210,11 +144,11 @@ pub fn dump_items(c: &mut bridge::raw::Cpu, frame: u32) {
 }
 
 /// `--log-objects FIRST-LAST`: for the location's drawings FIRST to LAST (camera.rs counts
-/// them, as `--log-camera` prints), every object of the game's list (0x63bcb8, next pointer at
-/// +0x2c0) that the drawing handles (+0x5c not 0): its address, vtable and the 32-bit fields
-/// of its first OBJECT_BYTES that changed since the drawing before (also as floats), for
-/// finding what moves a character and when (Tools/Analysis/Scripts/ObjectLog.py).
-/// Prints `gorky17: objects:` lines and goes on.
+/// them, as `--log-camera` prints), every object of the game's list that the drawing handles
+/// (`drawn` not 0): its address, vtable and the 32-bit fields of its first OBJECT_BYTES that
+/// changed since the drawing before (also as floats), and the position its drawing reads
+/// (a character's or an item's), for finding what moves a character and when
+/// (Tools/Analysis/Scripts/ObjectLog.py). Prints `gorky17: objects:` lines and goes on.
 pub fn parse_range(text: &str) -> Option<(u64, u64)> {
     let (first, last) = text.split_once('-')?;
     Some((first.trim().parse().ok()?, last.trim().parse().ok()?))
@@ -223,59 +157,61 @@ pub fn parse_range(text: &str) -> Option<(u64, u64)> {
 const OBJECT_BYTES: usize = 0x2000;
 
 thread_local! {
-    static OBJECTS: std::cell::RefCell<std::collections::HashMap<u32, Vec<u8>>> = Default::default();
+    static OBJECTS: std::cell::RefCell<std::collections::HashMap<WorldObject, Vec<u8>>> = Default::default();
+}
+
+/// A word of an object's bytes.
+fn word(bytes: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap())
+}
+
+/// The position a world object's drawing reads: a character's or an item's (x, y, z, angle).
+fn placement(o: WorldObject) -> Option<[Var<f32>; 4]> {
+    match o.as_character() {
+        Some(c) => c.placement(),
+        None => o.as_item()?.placement(),
+    }
 }
 
 pub fn log_objects(draw: u64, tick: u32) {
-    use bridge::raw::rd32;
-    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
-    let mut it = rd32(0x0063_bcb8);
-    let mut n = 0;
     eprintln!("gorky17: objects: draw {draw} tick {tick}");
     OBJECTS.with(|o| {
         let mut o = o.borrow_mut();
-        while ok(it) && n < 5000 {
-            if rd32(it + 0x5c) != 0 {
-                let now = guest(it, OBJECT_BYTES).to_vec();
-                let mut line = format!("gorky17: objects: draw {draw} obj {it:#x} vt {:#x}", rd32(it));
-                // The position the draw reads (x, y, z and the angle, through pointers): items
-                // at +0x330/+0x334/+0x338/+0x340, characters at +0x2456c/70/74/7c (camera.rs).
-                // Characters (draw entry 0x42a2e0) keep theirs at +0x2456c..+0x2457c.
-                let character = rd32(rd32(it) + 0x50) == 0x0042_a2e0;
-                let at = if character { 0x2_456c } else { 0x330 };
-                let p = [rd32(it + at), rd32(it + at + 4), rd32(it + at + 8), rd32(it + at + 0x10)];
-                if p.iter().all(|&q| ok(q)) {
-                    let v = p.map(|q| f32::from_bits(rd32(q)));
-                    line += &format!(" pos {},{},{} angle {}", v[0], v[1], v[2], v[3]);
-                }
-                match o.get(&it) {
-                    Some(before) => {
-                        for i in (0..OBJECT_BYTES).step_by(4) {
-                            let a = u32::from_le_bytes(before[i..i + 4].try_into().unwrap());
-                            let b = u32::from_le_bytes(now[i..i + 4].try_into().unwrap());
-                            if a != b {
-                                line += &format!(" {i:#x}={a:#x}>{b:#x}({}>{})", f32::from_bits(a), f32::from_bits(b));
-                            }
+        for it in objects(5000).filter(|it| it.drawn().get() != 0) {
+            let now = bridge::study::object_bytes(it, OBJECT_BYTES);
+            let mut line = format!("gorky17: objects: draw {draw} obj {:#x} vt {:#x}", place(it), word(&now, 0));
+            if let Some(p) = placement(it) {
+                line += &format!(" pos {},{},{} angle {}", p[0].get(), p[1].get(), p[2].get(), p[3].get());
+            }
+            match o.get(&it) {
+                Some(before) => {
+                    for i in (0..OBJECT_BYTES).step_by(4) {
+                        let (a, b) = (word(before, i), word(&now, i));
+                        if a != b {
+                            line += &format!(" {i:#x}={a:#x}>{b:#x}({}>{})", f32::from_bits(a), f32::from_bits(b));
                         }
                     }
-                    None => line += " new",
                 }
-                eprintln!("{line}");
-                o.insert(it, now);
+                None => line += " new",
             }
-            it = rd32(it + 0x2c0);
-            n += 1;
+            eprintln!("{line}");
+            o.insert(it, now);
         }
     });
 }
 
+/// " pos x,y,z cam x,y" for a character being drawn, for the shadow logs.
+fn character_at(o: Option<WorldObject>) -> String {
+    let Some(p) = o.and_then(|o| o.as_character()).and_then(|c| c.placement()) else { return String::new() };
+    format!(" pos {},{},{} cam {},{}", p[0].get(), p[1].get(), p[2].get(), CAMERA.x().get(), CAMERA.y().get())
+}
+
 /// `--log-shadow`: one line per Direct3D draw (kind, vertex and index counts, the ranges of
 /// x, y, z and rhw, the Z-test states) and, when the draw count passes a multiple of 50, the
-/// shadow object's light position (object 0x56f2e8, +0x240c..+0x2414, set by f_00418dc0 from
-/// the camera matrix) and its caster count (+0x2000), the projection scale (0x508558) and the
-/// perspective flag (0x5a5b80). Prints `gorky17: shadow:` lines and goes on.
+/// shadow object's light position and its caster count, the projection scale and the
+/// perspective flag, the 3D camera and the camera pipeline's words (`bridge::study`). Prints
+/// `gorky17: shadow:` lines and goes on.
 pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option<&[u16]>, states: &std::collections::BTreeMap<u32, u32>) {
-    use bridge::raw::rd32;
     use std::sync::atomic::{AtomicU64, Ordering};
     static DRAWS: AtomicU64 = AtomicU64::new(0);
     let n = DRAWS.fetch_add(1, Ordering::Relaxed);
@@ -298,47 +234,36 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
         let det = sxx * syy - sxy * sxy;
         if det.abs() > 1e-9 { ((sxz * syy - syz * sxy) / det, (syz * sxx - sxz * sxy) / det) } else { (0.0, 0.0) }
     };
-    let o = rd32(0x59_2868);
-    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
-    let mut at = String::new();
-    if ok(o) && ok(rd32(o)) && rd32(rd32(o) + 0x50) == 0x0042_a2e0 {
-        let p = [rd32(o + 0x2_456c), rd32(o + 0x2_4570), rd32(o + 0x2_4574)];
-        if p.iter().all(|&q| ok(q)) {
-            let w = p.map(|q| f32::from_bits(rd32(q)));
-            at = format!(" pos {},{},{} cam {},{}", w[0], w[1], w[2], rd32(0x54_c158) as i32, rd32(0x54_c15c) as i32);
-        }
-    }
+    let o = DRAWING_OBJECT.get();
+    let oh = crate::shadow_map::object_hex(o);
+    let perspective = PERSPECTIVE.get() as u8;
     eprintln!(
-        "gorky17: shadow: draw {n} obj {:#x} kind {kind} v {} i {} x {:.1}..{:.1} y {:.1}..{:.1} z {:.5}..{:.5} rhw {:.6}..{:.6} zenable {:?} zwrite {:?} grad {:.6},{:.6}{at}",
-        rd32(0x59_2868), v.len(), indices.map_or(0, |i| i.len()), x.0, x.1, y.0, y.1, z.0, z.1, w.0, w.1, states.get(&7), states.get(&14), grad.0, grad.1
+        "gorky17: shadow: draw {n} obj {oh} kind {kind} v {} i {} x {:.1}..{:.1} y {:.1}..{:.1} z {:.5}..{:.5} rhw {:.6}..{:.6} zenable {:?} zwrite {:?} grad {:.6},{:.6}{}",
+        v.len(), indices.map_or(0, |i| i.len()), x.0, x.1, y.0, y.1, z.0, z.1, w.0, w.1, states.get(&7), states.get(&14), grad.0, grad.1, character_at(o)
     );
     // The shadow map study: the vertex nearest the drawn object's feet (shadow_penumbra.rs), and
     // the feet in camera space, to fit the screen depth against the camera's.
-    if let Some((_, feet)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == bridge::raw::handle(o)) {
+    if let Some((_, feet)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == o) {
         let d = |p: &crate::direct3d::Vertex| (p.x - feet.screen.0).hypot(p.y - feet.screen.1);
         // The scenery's depth under the feet: the Z-buffer in guest memory, where the game wrote
         // the background's depths this frame (16 bits, 0..65535 = 0..1).
-        let scenery = crate::state().ddraw.depth_mem().map(|z| {
-            let (x, y) = (feet.screen.0.round() as u32, feet.screen.1.round() as u32);
-            bridge::raw::rd16(z.pixels + y * z.pitch + 2 * x) as f32 / 65535.0
-        });
+        let scenery = crate::state().ddraw.depth_mem().map(|z| z.depth(feet.screen.0.round() as u32, feet.screen.1.round() as u32) as f32 / 65535.0);
         if let Some(zs) = scenery {
-            eprintln!("gorky17: shadow: scenery draw {n} obj {o:#x} feet {:.2} {:.2} camera z {:.5} scenery z {zs:.5} perspective {}", feet.screen.0, feet.screen.1, feet.camera[2], rd32(0x5a_5b80) & 0xff);
+            eprintln!("gorky17: shadow: scenery draw {n} obj {oh} feet {:.2} {:.2} camera z {:.5} scenery z {zs:.5} perspective {perspective}", feet.screen.0, feet.screen.1, feet.camera[2]);
         }
         if let Some(p) = v.iter().min_by(|a, b| d(a).total_cmp(&d(b))) {
             eprintln!(
-                "gorky17: shadow: pair draw {n} obj {o:#x} vertex {:.2} {:.2} {:.6} {:.6} dist {:.2} feet {:.2} {:.2} camera {:.5} {:.5} {:.5} perspective {} k {}",
-                p.x, p.y, p.z, p.rhw, d(p), feet.screen.0, feet.screen.1, feet.camera[0], feet.camera[1], feet.camera[2],
-                rd32(0x5a_5b80) & 0xff, f32::from_bits(rd32(0x50_8558))
+                "gorky17: shadow: pair draw {n} obj {oh} vertex {:.2} {:.2} {:.6} {:.6} dist {:.2} feet {:.2} {:.2} camera {:.5} {:.5} {:.5} perspective {perspective} k {}",
+                p.x, p.y, p.z, p.rhw, d(p), feet.screen.0, feet.screen.1, feet.camera[0], feet.camera[1], feet.camera[2], PERSPECTIVE_SCALE.get()
             );
         }
     }
     // The shadow map study, stricter: every vertex taken back from the screen into the caster's
     // model space, its camera depth from the screen depth by two guesses (H1: -z; H2: the fit
     // -(z + 0.030861) / 1.022620); how many land inside the caster's box (1 model unit to spare).
-    if let Some((_, c)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == bridge::raw::handle(o)) {
-        let (w, h) = (rd32(0x51_cbc0) as f32, rd32(0x51_cbc4) as f32);
-        let k = f32::from_bits(rd32(0x50_8558));
+    if let Some((_, c)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == o) {
+        let (w, h) = (PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32);
+        let k = PERSPECTIVE_SCALE.get();
         let inv = invert3(c.m);
         let inside = |depth: &dyn Fn(f32) -> f32| {
             v.iter().filter(|p| {
@@ -351,9 +276,9 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
                 (0..3).all(|i| q[i] >= c.min[i] - 1.0 && q[i] <= c.max[i] + 1.0)
             }).count()
         };
-        if rd32(0x5a_5b80) & 0xff != 0 && !v.is_empty() {
+        if perspective != 0 && !v.is_empty() {
             eprintln!(
-                "gorky17: shadow: inside draw {n} obj {o:#x} vertices {} h1 {} h2 {}",
+                "gorky17: shadow: inside draw {n} obj {oh} vertices {} h1 {} h2 {}",
                 v.len(), inside(&|z| -z), inside(&|z| -(z + 0.030861) / 1.022620)
             );
         } else if !v.is_empty() {
@@ -368,7 +293,7 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
                 }).count()
             };
             eprintln!(
-                "gorky17: shadow: inside-ortho draw {n} obj {o:#x} vertices {} o1 {} o2 {} z {:.5}..{:.5} camera z {:.5}",
+                "gorky17: shadow: inside-ortho draw {n} obj {oh} vertices {} o1 {} o2 {} z {:.5}..{:.5} camera z {:.5}",
                 v.len(), inside_ortho(&|z| -z), inside_ortho(&|z| -(z + 0.079565) / 1.145265), z.0, z.1, c.t[2]
             );
         }
@@ -379,102 +304,63 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
     eprintln!("gorky17: shadow: uv draw {n} u {:.4}..{:.4} v {:.4}..{:.4}", u.0, u.1, tv.0, tv.1);
     if n % 50 == 0 {
         log_shadow_camera(n);
-        let f = |a: u32| f32::from_bits(rd32(a));
+        let light = SHADOW_CASTERS.light().coordinates().map(|c| c.get());
         eprintln!(
-            "gorky17: shadow: globals draw {n}: light {:.2} {:.2} {:.2} casters {} projection scale {:.3} perspective {} shadow-option {}",
-            f(0x56f2e8 + 0x240c), f(0x56f2e8 + 0x2410), f(0x56f2e8 + 0x2414), rd32(0x56f2e8 + 0x2000), f(0x50_8558), rd32(0x5a_5b80) & 0xff, rd32(0x59_178c)
+            "gorky17: shadow: globals draw {n}: light {:.2} {:.2} {:.2} casters {} projection scale {:.3} perspective {perspective} shadow-option {}",
+            light[0], light[1], light[2], SHADOW_CASTERS.count().get(), PERSPECTIVE_SCALE.get(), SHADOW_SETTING.get()
         );
         // The 3D camera (camera_build_projection, f_0042cf60, perspective branch): field of view,
         // target and eye, near and far, and the scale words it uses.
-        let fl = |a: u32| f(a);
+        let (target, eye) = (VIEW_3D.target().coordinates().map(|c| c.get()), VIEW_3D.eye().coordinates().map(|c| c.get()));
+        let scale = |i: u32| VIEW_SCALES.scale(i).get();
         eprintln!(
             "gorky17: shadow: view draw {n}: fov {} target {} {} {} eye {} {} {} near {} far {} scales {} {} {} {} roll {}",
-            fl(0x5a_5b64), fl(0x5a_5b68), fl(0x5a_5b6c), fl(0x5a_5b70), fl(0x5a_5b74), fl(0x5a_5b78), fl(0x5a_5b7c),
-            rd32(0x51_cbc8) as i32, rd32(0x51_cbcc) as i32, fl(0x51_ecc0), fl(0x51_ecc4), fl(0x51_ecc8), fl(0x51_eccc), fl(0x5a_5b84)
+            VIEW_3D.field_of_view().get(), target[0], target[1], target[2], eye[0], eye[1], eye[2],
+            PROJECTION_NEAR.get(), PROJECTION_FAR.get(), scale(0), scale(1), scale(2), scale(3), VIEW_3D.roll().get()
         );
     }
 }
 
-/// `--log-shadow`, with the globals: the camera pipeline's state as words (hex, then float)
-/// and every character's world position, for fitting the projection offline
+/// `--log-shadow`, with the globals: the camera pipeline's state as words (`bridge::study`) and
+/// every character's world position, for fitting the projection offline
 /// (Tools/Analysis/Scripts/FitProjection.py).
 pub fn log_shadow_camera(draw: u64) {
-    use bridge::raw::rd32;
-    let block = |name: &str, from: u32, to: u32| {
-        let mut line = format!("gorky17: shadow: block {name} draw {draw}");
-        for a in (from..to).step_by(4) {
-            let w = rd32(a);
-            line += &format!(" {a:x}={w:x}({})", f32::from_bits(w));
+    bridge::study::log_camera_blocks(draw);
+    for it in objects(5000).filter(|it| it.drawn().get() != 0) {
+        if let Some(p) = it.as_character().and_then(|c| c.placement()) {
+            eprintln!("gorky17: shadow: char draw {draw} obj {:#x} pos {},{},{}", place(it), p[0].get(), p[1].get(), p[2].get());
         }
-        eprintln!("{line}");
-    };
-    block("view", 0x64_8b40, 0x64_8bf0);
-    block("frustum", 0x64_2600, 0x64_2630);
-    block("camera", 0x5a_5b50, 0x5a_5b90);
-    block("matrix", 0x6b_6ad0, 0x6b_6b40);
-    block("screen", 0x51_cbc0, 0x51_cbd0);
-    block("scroll", 0x54_c158, 0x54_c170);
-    block("scales", 0x50_8550, 0x50_8570);
-    block("ecc", 0x51_ecc0, 0x51_ecd0);
-    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
-    let mut it = rd32(0x0063_bcb8);
-    let mut n = 0;
-    while ok(it) && n < 5000 {
-        if rd32(it + 0x5c) != 0 && rd32(rd32(it) + 0x50) == 0x0042_a2e0 {
-            let p = [rd32(it + 0x2_456c), rd32(it + 0x2_4570), rd32(it + 0x2_4574)];
-            if p.iter().all(|&q| ok(q)) {
-                let v = p.map(|q| f32::from_bits(rd32(q)));
-                eprintln!("gorky17: shadow: char draw {draw} obj {it:#x} pos {},{},{}", v[0], v[1], v[2]);
-            }
-        }
-        it = rd32(it + 0x2c0);
-        n += 1;
     }
 }
 
-/// `--log-shadow`: the game's caster registration (`f_00419970`, thiscall; stack: return
-/// address, ground height, two mesh words, the caster's bounding box min and max (pointers to
-/// 3 floats each), the object being drawn, the model). Logs the box in model units with the
-/// object's world position and the camera scroll, then lets the original run (returns false).
-pub fn log_shadow_caster(c: &bridge::raw::Cpu) -> bool {
-    use bridge::raw::rd32;
+/// `--log-shadow`: the game's caster registration (`shadow_project_caster`, `f_00419970`: the
+/// ground height, two mesh words, the caster's bounding box min and max, the object being
+/// drawn, the model). Logs the box in model units with the object's world position and the
+/// camera scroll.
+pub fn log_shadow_caster(ground: f32, min: Point, max: Point, object: Option<WorldObject>) {
     if !crate::state().log_shadow {
-        return false;
+        return;
     }
-    let f = |a: u32| f32::from_bits(rd32(a));
-    let arg = |i: u32| rd32(c.esp + 4 * i);
-    let (min, max, obj) = (arg(4), arg(5), arg(6));
-    let ok = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
-    let mut at = String::new();
-    if ok(obj) && ok(rd32(obj)) && rd32(rd32(obj) + 0x50) == 0x0042_a2e0 {
-        let p = [rd32(obj + 0x2_456c), rd32(obj + 0x2_4570), rd32(obj + 0x2_4574)];
-        if p.iter().all(|&q| ok(q)) {
-            let w = p.map(|q| f32::from_bits(rd32(q)));
-            at = format!(" pos {},{},{} cam {},{}", w[0], w[1], w[2], rd32(0x54_c158) as i32, rd32(0x54_c15c) as i32);
-        }
-    }
+    let (lo, hi) = (min.coordinates().map(|c| c.get()), max.coordinates().map(|c| c.get()));
     eprintln!(
-        "gorky17: shadow: caster obj {obj:#x} ground {} min {},{},{} max {},{},{}{at} screen {} centre {} scale {} renderer {} active {}",
-        f(c.esp + 4), f(min), f(min + 4), f(min + 8), f(max), f(max + 4), f(max + 8),
-        rd32(0x51_cbc0), f32::from_bits(rd32(0x54_5688)), f32::from_bits(rd32(0x54_5690)),
-        if ok(rd32(0x54_b138)) { rd32(rd32(0x54_b138) + 8) } else { 0 }, crate::widescreen::active()
+        "gorky17: shadow: caster obj {} ground {ground} min {},{},{} max {},{},{}{} screen {} centre {} scale {} renderer {} active {}",
+        crate::shadow_map::object_hex(object), lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], character_at(object),
+        PROJECTION_WIDTH.get(), VIEW_CENTRE_X.get(), VIEW_SCALE_X.get(),
+        RENDER_DEVICE.get_checked().map_or(0, |r| r.mode_width().get()), crate::widescreen::active()
     );
-    false
 }
 
 /// `--trace-sprites` (widescreen: which code draws the interface): each `draw_sprite_frame`
 /// call (thiscall: the sprite set; x, y, frame, clip) from a caller not seen before with that
-/// set is printed once, with its position and the screen (0x53d0c8).
-pub fn trace_sprite(c: &bridge::raw::Cpu) {
+/// set is printed once, with its position and the screen.
+pub fn trace_sprite(set: bridge::sprites::SpriteSet, x: i32, y: i32, frame: u32) {
     use std::collections::HashSet;
     use std::sync::Mutex;
-    static SEEN: Mutex<Option<HashSet<(u32, u32)>>> = Mutex::new(None);
-    let rd = bridge::raw::rd32;
-    let (caller, set) = (rd(c.esp), c.ecx);
+    static SEEN: Mutex<Option<HashSet<(bridge::Caller, bridge::Place)>>> = Mutex::new(None);
+    let from = bridge::caller();
     let mut seen = SEEN.lock().unwrap();
-    if seen.get_or_insert_with(HashSet::new).insert((caller, set)) {
-        let (x, y, frame) = (rd(c.esp + 4) as i32, rd(c.esp + 8) as i32, rd(c.esp + 12));
-        eprintln!("gorky17: sprite: from {caller:#x} set {set:#x} frame {frame} at {x},{y} screen {}", rd(0x0053_d0c8));
+    if seen.get_or_insert_with(HashSet::new).insert((from, bridge::place(set))) {
+        eprintln!("gorky17: sprite: from {from:#x} set {:#x} frame {frame} at {x},{y} screen {}", bridge::place(set), bridge::program::CURRENT_SCREEN.get());
     }
 }
 
@@ -523,52 +409,47 @@ fn invert3(m: [f32; 9]) -> [f32; 9] {
     r.map(|x| (x / det) as f32)
 }
 
-/// `--log-meshes` (`RUNTIME.md`, "The models' shapes"):
-/// each mesh part the game draws (`mesh_faces_a`, `f_00446f20`, or `mesh_faces_b`, `f_00447460`:
-/// cdecl, the face list, the face count, a vertex callback) is printed whole at its 1st, 300th and
-/// 600th drawing (a shape again only if its model-space positions changed: the poses are written
-/// into them before each drawing, so spread-out samples show how far they move): a line
-/// `mesh: list … faces … obj … character … shape …`, then a `mesh-face:` line per face with the
-/// face's plane (normal, d) and, per corner, the position index (+8 of the vertex), the vertex
-/// index (+0xC) and the model-space position (behind the pointer at +0). Read by
+/// `--log-meshes` (`RUNTIME.md`, "The models' shapes"): each mesh part the game draws
+/// (`mesh_faces_a`, `f_00446f20`, or `mesh_faces_b`, `f_00447460`: the face list, the face count,
+/// a vertex callback) is printed whole at its 1st, 300th and 600th drawing (a shape again only if
+/// its model-space positions changed: the poses are written into them before each drawing, so
+/// spread-out samples show how far they move): a line `mesh: list … faces … obj … character …
+/// shape …`, then a `mesh-face:` line per face with the face's plane (normal, d) and, per corner,
+/// the position index, the vertex index and the model-space position. Read by
 /// `Tools/Analysis/Scripts/MeshAngles.py`. Changes nothing.
-pub fn log_mesh(c: &bridge::raw::Cpu, function: u32) {
-    use bridge::raw::rd32;
+pub fn log_mesh(faces: Option<MeshFaces>, count: i32, function: &str) {
     use std::cell::RefCell;
     use std::collections::HashMap;
     thread_local! {
         /// Per face list: its drawings so far, and the shapes (hash of its positions) printed.
-        static SEEN: RefCell<HashMap<u32, (u32, Vec<u64>)>> = RefCell::new(HashMap::new());
+        static SEEN: RefCell<HashMap<bridge::Place, (u32, Vec<u64>)>> = RefCell::new(HashMap::new());
     }
     if !crate::state().log_meshes {
         return;
     }
-    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
-    let (faces, count) = (rd32(c.esp + 4), rd32(c.esp + 8));
-    if !ok(faces) || count == 0 || count > 100_000 {
+    let Some(faces) = faces else { return };
+    if !(1..=100_000).contains(&count) {
         return;
     }
-    let f = |a: u32| f32::from_bits(rd32(a));
+    let list = place(faces);
     let mut lines = Vec::with_capacity(count as usize);
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for i in 0..count {
-        let face = faces + 0x20 * i;
-        let mut line = format!("gorky17: mesh-face: {faces:#x} {i} {} {} {} {}", f(face), f(face + 4), f(face + 8), f(face + 0xc));
+    for i in 0..count as u32 {
+        let face = faces.face(i);
+        let n = face.normal().coordinates().map(|c| c.get());
+        let mut line = format!("gorky17: mesh-face: {list:#x} {i} {} {} {} {}", n[0], n[1], n[2], face.d().get());
         for k in 0..3 {
-            let vertex = rd32(face + 0x10 + 4 * k);
-            if !ok(vertex) || !ok(rd32(vertex)) {
-                return;
+            let Some((vertex, p)) = face.vertex(k).get_checked().and_then(|v| Some((v, v.position().get_checked()?))) else { return };
+            let p = p.coordinates();
+            for c in p {
+                hash = (hash ^ c.get().to_bits() as u64).wrapping_mul(0x100_0000_01b3);
             }
-            let p = rd32(vertex);
-            for a in [p, p + 4, p + 8] {
-                hash = (hash ^ rd32(a) as u64).wrapping_mul(0x100_0000_01b3);
-            }
-            line += &format!(" {} {} {} {} {}", rd32(vertex + 8), rd32(vertex + 0xc), f(p), f(p + 4), f(p + 8));
+            line += &format!(" {} {} {} {} {}", vertex.position_index().get(), vertex.index().get(), p[0].get(), p[1].get(), p[2].get());
         }
         lines.push(line);
     }
     let new = SEEN.with_borrow_mut(|seen| {
-        let (drawings, shapes) = seen.entry(faces).or_default();
+        let (drawings, shapes) = seen.entry(list).or_default();
         *drawings += 1;
         if ![1, 300, 600].contains(drawings) || shapes.contains(&hash) {
             return false;
@@ -579,9 +460,13 @@ pub fn log_mesh(c: &bridge::raw::Cpu, function: u32) {
     if !new {
         return;
     }
-    let object = rd32(0x59_2868);
-    let character = ok(object) && ok(rd32(object)) && rd32(rd32(object) + 0x50) == 0x0042_a2e0;
-    eprintln!("gorky17: mesh: list {faces:#x} faces {count} obj {object:#x} character {character} function {function:#x} shape {hash:016x} screen {}", rd32(0x53_d0c8));
+    let object = DRAWING_OBJECT.get();
+    let character = object.is_some_and(|o| o.as_character().is_some());
+    eprintln!(
+        "gorky17: mesh: list {list:#x} faces {count} obj {} character {character} function {function} shape {hash:016x} screen {}",
+        crate::shadow_map::object_hex(object),
+        CURRENT_SCREEN.get()
+    );
     for line in lines {
         eprintln!("{line}");
     }

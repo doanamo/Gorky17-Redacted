@@ -1210,29 +1210,29 @@ fn method_call(c: &mut Cpu, interface: &str, method: &str) -> bool {
                 let _ = frame;
                 let screens: Vec<(u32, u32)> = dd.surfaces.iter().filter(|t| t.caps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER) != 0).map(|t| (t.pixels, t.pixels + t.pitch * t.height)).collect();
                 let f = dd.surface(this).expect("front");
-                crate::studies::search(f.pixels, f.pitch, (x, y, length), &screens);
+                bridge::study::find_pixels(f.pixels, f.pitch, (x, y, length), &screens);
             }
             if let Some((_, actions)) = s.repair_items.as_ref().filter(|r| r.0 == dd.frames) {
-                crate::save_repair::run(c, actions);
+                crate::save_repair::run(actions);
             }
             if s.dump_items.contains(&dd.frames) {
-                crate::studies::dump_items(c, dd.frames);
+                crate::studies::dump_items(dd.frames);
             }
             if s.level_up.contains(&dd.frames) {
-                crate::studies::level_up(c);
+                crate::studies::level_up();
             }
             if s.panorama.contains(&dd.frames) {
                 crate::studies::panorama();
             }
             if s.victory.contains(&dd.frames) {
-                crate::studies::victory(c);
+                crate::studies::victory();
             }
             if s.game_over.contains(&dd.frames) {
-                crate::studies::game_over(c);
+                crate::studies::game_over();
             }
             if let Some((first, last, folder)) = s.save_globals.as_ref().filter(|g| (g.0..=g.1).contains(&dd.frames)) {
                 let _ = (first, last);
-                crate::studies::save_globals(folder, dd.frames);
+                bridge::study::save_globals(folder, dd.frames);
             }
             let software = dd.metal.is_none();
             // The panel layer (widescreen.rs), taken with the picture: a copy for the saved one.

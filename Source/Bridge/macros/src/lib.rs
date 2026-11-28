@@ -21,7 +21,9 @@
 //! the `pub fn` line. A typed declaration makes:
 //! - `name(args) -> result`: calls the function;
 //! - `name::original(args)`: calls it without its replace hook (from inside that hook);
-//! - `name::replace(|args| -> Flow<result>)`: a replace hook, for `install`;
+//! - `name::replace(|args| -> Flow<result>)`: a replace hook, for `install`.
+//!
+//! A float result is declared `f64`: it comes in st0, as the emulator holds it (a double).
 //! - `name::FUNCTION`: the `Function` (its name, and the address for `raw` hooks).
 //!
 //! An untyped one makes only `name::FUNCTION`: type it before calling it.
@@ -179,20 +181,44 @@ fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     if convention == "thiscall" && names.is_empty() {
         return Err(Error::new(function.sig.span(), "a thiscall game function takes `this` first"));
     }
+    // A float result comes in st0: the call pops it, `Done` pushes it.
     if let ReturnType::Type(_, t) = &function.sig.output
-        && matches!(guest_size(t), Some(4)) && quote!(#t).to_string() == "f32"
+        && quote!(#t).to_string() == "f32"
     {
-        return Err(Error::new(t.span(), "a float result comes in st0, which a declaration cannot read yet"));
+        return Err(Error::new(t.span(), "a float result comes in st0: declare it `f64`"));
     }
+    if let Some(t) = types.iter().find(|t| quote!(#t).to_string() == "f64") {
+        return Err(Error::new(t.span(), "an f64 is only a result (st0)"));
+    }
+    let float = matches!(&function.sig.output, ReturnType::Type(_, t) if quote!(#t).to_string() == "f64");
     let convention = convention_path(&convention);
     let result = result_type(&function.sig.output);
     let count = names.len();
     let index = 0..count;
+    let (call, call_original) = if float {
+        (
+            quote! { crate::function::call_float(#name::FUNCTION, #convention, args) },
+            quote! { crate::function::call_float_original(FUNCTION, #convention, args) },
+        )
+    } else {
+        (
+            quote! { crate::Register::from_reg(crate::function::call(#name::FUNCTION, #convention, args), crate::value::TOKEN) },
+            quote! { crate::Register::from_reg(crate::function::call_original(FUNCTION, #convention, args), crate::value::TOKEN) },
+        )
+    };
+    let replace = quote! {
+        /// A replace hook on this function, for `install`.
+        pub fn replace(handler: impl Fn(#(#types),*) -> crate::Flow<#result> + Send + Sync + 'static) -> crate::Hook {
+            crate::Hook::typed(FUNCTION, #convention, #count, move |_values: &[u32]| {
+                handler(#(<#types as crate::Register>::from_reg(_values[#index], crate::value::TOKEN)),*)
+            })
+        }
+    };
     Ok(quote! {
         #(#docs)*
         #vis fn #name(#(#names: #types),*) -> #result {
             let args: &[u32] = &[#(crate::Register::to_reg(#names, crate::value::TOKEN)),*];
-            crate::Register::from_reg(crate::function::call(#name::FUNCTION, #convention, args), crate::value::TOKEN)
+            #call
         }
         #(#docs)*
         #vis mod #name {
@@ -202,14 +228,9 @@ fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             /// Calls the game's own code, skipping the replace hook (for use inside that hook).
             pub fn original(#(#names: #types),*) -> #result {
                 let args: &[u32] = &[#(crate::Register::to_reg(#names, crate::value::TOKEN)),*];
-                crate::Register::from_reg(crate::function::call_original(FUNCTION, #convention, args), crate::value::TOKEN)
+                #call_original
             }
-            /// A replace hook on this function, for `install`.
-            pub fn replace(handler: impl Fn(#(#types),*) -> crate::Flow<#result> + Send + Sync + 'static) -> crate::Hook {
-                crate::Hook::typed(FUNCTION, #convention, #count, move |_values: &[u32]| {
-                    handler(#(<#types as crate::Register>::from_reg(_values[#index], crate::value::TOKEN)),*)
-                })
-            }
+            #replace
         }
     })
 }

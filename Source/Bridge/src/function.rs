@@ -138,6 +138,18 @@ pub(crate) fn call_original(function: Function, convention: Convention, args: &[
     call(function, convention, args)
 }
 
+/// `call` for a function whose result is a float: it comes in st0, which this pops.
+pub(crate) fn call_float(function: Function, convention: Convention, args: &[u32]) -> f64 {
+    call(function, convention, args);
+    machine::pop_st0()
+}
+
+/// `call_original` for a function whose result is a float.
+pub(crate) fn call_float_original(function: Function, convention: Convention, args: &[u32]) -> f64 {
+    call_original(function, convention, args);
+    machine::pop_st0()
+}
+
 /// A hook, made by a function's `replace` (or `raw::replace`) or by `Hook::entry`, and put in
 /// place with `install`.
 pub struct Hook {
@@ -209,10 +221,8 @@ impl Hook {
                     false
                 }
                 Flow::Done(result) => {
+                    result.set_result(c, crate::value::TOKEN);
                     unsafe {
-                        if !R::VOID {
-                            (*c).eax = result.to_reg(crate::value::TOKEN);
-                        }
                         let popped = if convention == Convention::Cdecl { 0 } else { args - registers };
                         (*c).esp = esp + 4 + 4 * popped as u32;
                     }

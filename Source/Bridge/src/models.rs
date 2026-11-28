@@ -154,8 +154,8 @@ impl ModelPart {
 }
 
 /// Sets the 3D view from a frustum (cdecl: left, right, bottom, top, near, far, eye pointer); draw_main_menu's background: x -320..320, y -240..240, eye at z 800.
-#[game_function(0x0044_16e0, untyped, guess)]
-pub fn set_view_frustum();
+#[game_function(0x0044_16e0, cdecl, guess)]
+pub fn set_view_frustum(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32, eye: Option<Point>);
 
 /// Gives pointers to the current world-to-camera 3x3 matrix (0x648b50) and translation (0x648b40).
 #[game_function(0x0044_3710, untyped, guess)]

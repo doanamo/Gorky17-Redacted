@@ -25,46 +25,31 @@
 //! every loading screen does the same for any not made yet. The renderer keeps the fields by
 //! the texels' hash for the whole run (direct3d.rs, `Renderer::fonts`).
 
-use bridge::raw::{Cpu, rd32};
+use bridge::canvas::{MenuFont, draw_menu_char, menu_font_new};
+use bridge::renderer::{TEXTURE_SLOT_COUNT, TEXTURE_SLOTS, TextureRecord, texture_load};
+use bridge::{Flow, GameStr};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-/// `menu_font_new` (f_0047ad40; thiscall, the font object in ecx; name, 256, 256, size;
-/// `ret 10h`, the object in eax): loads the font's two texture numbers into +0xc and +0x10.
-pub const MENU_FONT_NEW: u32 = 0x0047_ad40;
-/// The texture slots: `[TEXTURE_SLOTS + 4 × number]` a record, its Direct3D texture at +8 (0
-/// until `texture_load` made it), its file name at +0x24. 512 of them.
-const TEXTURE_SLOTS: u32 = 0x0054_a6cc;
-/// `texture_load` (f_004090c0, cdecl: number): reads a texture's file and makes its surface;
-/// `set_texture` calls it at the texture's first use.
-const TEXTURE_LOAD: u32 = 0x0040_90c0;
 
 /// The font textures `menu_font_new` loaded: number and file name (a slot freed or given to
 /// another texture since is skipped).
 static FONT_TEXTURES: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
-/// Inside our call of `menu_font_new`.
-static MAKING_FONT: AtomicBool = AtomicBool::new(false);
 
 /// The sharp edges are on: Direct3D on Metal, not `--original-text-edges`.
 fn enabled() -> bool {
     !crate::state().original_text_edges && crate::state().direct3d
 }
 
-/// Replacement hook for `menu_font_new`: runs the original, notes the font's textures and
-/// starts their fields.
-pub fn font_new(c: &mut Cpu) -> bool {
-    if !enabled() || MAKING_FONT.load(Ordering::Relaxed) {
-        return false;
+/// Hook on `menu_font_new` (f_0047ad40: the font object; name, 256, 256, size): runs the
+/// original, notes the font's two textures and starts their fields.
+pub fn font_new(this: MenuFont, name: GameStr, width: u32, height: u32, size: i32) -> Flow<MenuFont> {
+    if !enabled() {
+        return Flow::RunOriginal;
     }
-    let object = c.ecx;
-    let args: Vec<u32> = (1..=4).map(|i| rd32(c.esp + 4 * i)).collect();
-    MAKING_FONT.store(true, Ordering::Relaxed);
-    bridge::raw::call_guest(c, MENU_FONT_NEW, &args);
-    MAKING_FONT.store(false, Ordering::Relaxed);
-    c.esp += 4 + 4 * 4; // ret 10h
+    let font = menu_font_new::original(this, name, width, height, size);
     {
         let mut fonts = FONT_TEXTURES.lock().expect("font textures");
-        for number in [rd32(object + 0xc), rd32(object + 0x10)] {
+        for number in [this.first_texture().get(), this.second_texture().get()] {
             if let Some(name) = slot_name(number) {
                 if !fonts.iter().any(|(n, s)| (*n, s) == (number, &name)) {
                     fonts.push((number, name));
@@ -72,44 +57,40 @@ pub fn font_new(c: &mut Cpu) -> bool {
             }
         }
     }
-    precache_fonts(c);
-    c.eax = object;
-    true
+    precache_fonts();
+    Flow::Done(font)
+}
+
+/// A texture slot's record; None for no texture or an empty slot.
+fn slot(number: u32) -> Option<TextureRecord> {
+    if number >= TEXTURE_SLOT_COUNT {
+        return None;
+    }
+    TEXTURE_SLOTS.slot(number).get()
 }
 
 /// A texture slot's file name; None for no texture or an empty slot.
 fn slot_name(number: u32) -> Option<String> {
-    if number >= 512 {
-        return None;
-    }
-    let record = rd32(TEXTURE_SLOTS + 4 * number);
-    let name = if record == 0 { 0 } else { rd32(record + 0x24) };
-    if name == 0 {
-        return None;
-    }
-    let bytes: Vec<u8> = (0..260).map(|i| bridge::raw::rd8(name + i)).take_while(|&b| b != 0).collect();
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    let name = slot(number)?.name().get()?;
+    Some(String::from_utf8_lossy(&name.to_bytes().into_iter().take(260).collect::<Vec<u8>>()).into_owned())
 }
 
 /// Starts the fields of every font texture noted by `font_new` that the renderer has not yet
 /// got (when a font is made, and at each loading screen: `start_loading_animation`). A texture
 /// not loaded yet is loaded by the game's `texture_load`, as its first `set_texture` would.
-/// The registers are kept.
-pub fn precache_fonts(c: &mut Cpu) {
+pub fn precache_fonts() {
     if !enabled() {
         return;
     }
     let fonts = FONT_TEXTURES.lock().expect("font textures").clone();
-    let saved = (c.eax, c.ecx, c.edx, c.ebx, c.esi, c.edi, c.ebp);
     for (number, name) in fonts {
         if slot_name(number).as_ref() != Some(&name) {
             continue;
         }
-        if rd32(rd32(TEXTURE_SLOTS + 4 * number) + 8) == 0 {
-            bridge::raw::call_guest(c, TEXTURE_LOAD, &[number]);
+        if slot(number).is_some_and(|r| r.texture().get() == 0) {
+            texture_load(number);
         }
-        let record = rd32(TEXTURE_SLOTS + 4 * number);
-        let texture = if record == 0 { 0 } else { rd32(record + 8) };
+        let texture = slot(number).map_or(0, |r| r.texture().get());
         let dd = &mut crate::state().ddraw;
         let Some(source) = dd.textures.get(&texture).copied().and_then(|s| dd.surface(s)).map(|t| crate::direct3d::TextureSource {
             surface: t.addr,
@@ -126,12 +107,8 @@ pub fn precache_fonts(c: &mut Cpu) {
             eprintln!("gorky17: text edges: font texture {name} ({number}): fields started ahead");
         }
     }
-    (c.eax, c.ecx, c.edx, c.ebx, c.esi, c.edi, c.ebp) = saved;
 }
 
-/// `draw_menu_char` (f_0047abe0; thiscall, the font object in ecx; x, y floats, the character,
-/// scale, colour, flag; `ret 18h`, the advance in ST0).
-pub const DRAW_MENU_CHAR: u32 = 0x0047_abe0;
 /// How many times larger the distance fields are than the font's texture.
 pub const SCALE: usize = 4;
 /// The fields are worked out on a grid this many times finer than the texture, then averaged
@@ -151,18 +128,17 @@ pub fn drawing_char() -> bool {
     DRAWING.load(Ordering::Relaxed)
 }
 
-/// Replacement hook for `draw_menu_char`: runs the original with `DRAWING` set. The original's
-/// result (ST0) and registers stay as it left them.
-pub fn draw_char(c: &mut Cpu) -> bool {
-    if crate::state().original_text_edges || !crate::state().direct3d || DRAWING.load(Ordering::Relaxed) {
-        return false;
+/// Hook on `draw_menu_char` (f_0047abe0: the font; x, y, the character, scale, colour, flag; the
+/// advance in st0): runs the original with `DRAWING` set. Its result and registers stay as it
+/// left them.
+pub fn draw_char(this: MenuFont, x: f32, y: f32, character: u32, scale: f32, colour: u32, flag: u32) -> Flow<f64> {
+    if !enabled() {
+        return Flow::RunOriginal;
     }
-    let args: Vec<u32> = (1..=6).map(|i| bridge::raw::rd32(c.esp + 4 * i)).collect();
     DRAWING.store(true, Ordering::Relaxed);
-    bridge::raw::call_guest(c, DRAW_MENU_CHAR, &args);
+    let advance = draw_menu_char::original(this, x, y, character, scale, colour, flag);
     DRAWING.store(false, Ordering::Relaxed);
-    c.esp += 4 + 4 * 6; // ret 18h
-    true
+    Flow::Done(advance)
 }
 
 /// Puts the calling thread at macOS's utility quality of service: the font fields' workers (a

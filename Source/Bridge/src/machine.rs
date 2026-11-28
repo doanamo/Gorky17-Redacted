@@ -190,6 +190,33 @@ pub(crate) fn current() -> *mut Cpu {
     c
 }
 
+/// Takes the top of the current game thread's x87 stack off (a float result), as `fstp` does.
+pub(crate) fn pop_st0() -> f64 {
+    let c = current();
+    // SAFETY: the bridge's registers of this game thread; no reference is held across a call.
+    unsafe {
+        let fpu = &mut (*c).fpu;
+        let top = fpu.top & 7;
+        let value = fpu.st[top as usize];
+        fpu.full &= !(1u32 << top);
+        fpu.top = (top + 1) & 7;
+        value
+    }
+}
+
+/// Puts a float result on the current game thread's x87 stack, as `fld` does.
+pub(crate) fn push_st0(value: f64) {
+    let c = current();
+    // SAFETY: as `pop_st0`.
+    unsafe {
+        let fpu = &mut (*c).fpu;
+        let top = fpu.top.wrapping_sub(1) & 7;
+        fpu.st[top as usize] = value;
+        fpu.full |= 1u32 << top;
+        fpu.top = top;
+    }
+}
+
 /// Calls game code at `addr` on the current game thread: `ecx`/`edx` set for the register
 /// conventions, the stack arguments pushed as `call_guest` does. Returns eax.
 pub(crate) fn call(addr: u32, ecx: Option<u32>, edx: Option<u32>, stack: &[u32]) -> u32 {

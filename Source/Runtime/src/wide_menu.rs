@@ -1,7 +1,7 @@
 //! wide_menu.rs: the main menu (and the in-game Escape menu, the same screen) in widescreen.
 //!
 //! **The original** (`draw_main_menu`, `f_00416330`) draws a 640×480 frame: the background is a
-//! 3D mesh (0x56e0a0, the "breathing" picture) seen through a view set up by
+//! 3D mesh (the "breathing" picture) seen through a view set up by
 //! `set_view_frustum` (`f_004416e0`) as x −320…320, y −240…240 from an eye at z 800; the logo
 //! (a 400×132 sprite) at x 10, y 10; the items centred on x 320; the lens flare at the mouse.
 //! In widescreen the window showed that frame centred, with black bars.
@@ -31,7 +31,7 @@
 //!   further left and the picture as far right (`part`: at most half the extra width, so both
 //!   keep their 10-pixel margins);
 //!   the shadow is cast away from the flare (`menu_shadow_offset`, `f_00416270`: the point moved
-//!   by (point − mouse) × 0x56de4c / 256, clamped), so for the logo's it gets the mouse
+//!   by (point − mouse) × a strength / 256, clamped), so for the logo's it gets the mouse
 //!   relative to the moved logo;
 //! - the lens flare's two lenses, mirrored through the screen's centre (x = 640 − mouse):
 //!   mirrored through the wide frame's centre;
@@ -39,25 +39,25 @@
 //!
 //! `--original-menu` keeps the 640 frame with bars.
 
-use bridge::raw::{rd32, wr32, Cpu};
+use bridge::canvas::{Surface, blit_surface_rect};
+use bridge::input::MOUSE_X;
+use bridge::menu::{BACKGROUND_VIEW, CURRENT_MENU, LENS_SPRITES, LOAD_MENU, LOGO_SHADOW, LOGO_SPRITES, SAVE_MENU, SLOT_PICTURE_CALLS, main_menu_update, menu_shadow_offset};
+use bridge::models::set_view_frustum as game_set_view_frustum;
+use bridge::program::{CURRENT_SCREEN, SCREEN_MENU};
+use bridge::sprites::draw_sprite as game_draw_sprite;
+use bridge::world::Point;
+use bridge::{Flow, Var, caller};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `--original-menu`: the menu stays a 640 frame (bars in widescreen), as in the original.
 pub static ORIGINAL_MENU: AtomicBool = AtomicBool::new(false);
-
-const SCREEN: u32 = 0x0053_d0c8; // the current screen: 3 = the main (and Escape) menu
-const MENU_SCREEN: u32 = 3;
-// `set_view_frustum` (`f_004416e0`, cdecl: left, right, bottom, top, near, far, eye).
-
-/// The return address of `draw_main_menu`'s call of it (the background's view).
-const FROM_DRAW_MAIN_MENU: u32 = 0x0041_661f;
 
 /// One pan, down and back up, in seconds.
 const PAN_PERIOD: f64 = 40.0;
 
 /// Whether the menu screen is being drawn wide.
 fn on() -> bool {
-    !ORIGINAL_MENU.load(Ordering::Relaxed) && rd32(SCREEN) == MENU_SCREEN
+    !ORIGINAL_MENU.load(Ordering::Relaxed) && CURRENT_SCREEN.get() == SCREEN_MENU
 }
 
 /// The menu frame's width: the wanted (full screen's) width, 640 with `--original-menu`.
@@ -74,43 +74,23 @@ pub fn view_y(w: u32, seconds: f64) -> (f32, f32) {
     (half as f32, centre as f32)
 }
 
-/// Replacement hook for `set_view_frustum`: on the menu's background call in a wide frame, its
-/// bottom and top are narrowed and moved (on the stack, before the original reads them).
-pub fn set_view_frustum(c: &mut Cpu) -> bool {
+/// Hook on `set_view_frustum` (left, right, bottom, top, near, far, eye): on the menu's
+/// background call in a wide frame, its bottom and top are narrowed and moved.
+pub fn set_view_frustum(left: f32, right: f32, _bottom: f32, _top: f32, near: f32, far: f32, eye: Option<Point>) -> Flow {
     let w = crate::widescreen::active();
-    if rd32(c.esp) != FROM_DRAW_MAIN_MENU || w <= crate::widescreen::NARROW || !on() {
-        return false;
+    if caller() != BACKGROUND_VIEW || w <= crate::widescreen::NARROW || !on() {
+        return Flow::RunOriginal;
     }
     let seconds = crate::state().clock.now().as_secs_f64();
     let (half, centre) = view_y(w, seconds);
-    wr32(c.esp + 12, (centre - half).to_bits());
-    wr32(c.esp + 16, (centre + half).to_bits());
-    false
+    game_set_view_frustum::original(left, right, centre - half, centre + half, near, far, eye);
+    Flow::Done(())
 }
 
-const MOUSE_X: u32 = 0x0053_58b4;
-/// The draw wrappers and the menu's tick (all cdecl, no arguments, a plain `ret`).
-pub const MENU_DRAW_SOFTWARE: u32 = 0x0041_6110;
-/// `menu_shadow_offset` (`f_00416270`, cdecl: pointers to x and y) and its call for the logo's
-/// shadow (return address).
-pub const MENU_SHADOW_OFFSET: u32 = 0x0041_6270;
-const FROM_LOGO_SHADOW: u32 = 0x0041_6583;
-pub const MAIN_MENU_UPDATE: u32 = 0x0041_5ad0;
-// `draw_sprite` (`f_0040c0d0`, cdecl: x, y, width, height, colour, ...).
-
-/// `draw_main_menu`'s calls of `draw_sprite` (return addresses) for the logo's glow, the logo
-/// (Direct3D only, with its jitter) and the logo (both renderers), all at x 10.
-const LOGO_SPRITES: [u32; 3] = [0x0041_6542, 0x0041_65d5, 0x0041_66da];
-/// Its calls for the two lenses, at x 640 − mouse − size / 2.
-const LENS_SPRITES: [u32; 2] = [0x0041_6874, 0x0041_6915];
 /// The logo's width (400) and its x in the original.
 const LOGO_WIDTH: i32 = 400;
 const LOGO_X: i32 = 10;
 
-/// The menu shown (0x56dde0) and the load and save menus (pointers kept at 0x56e20c, 0x56e208).
-const CURRENT_MENU: u32 = 0x0056_dde0;
-const LOAD_MENU: u32 = 0x0056_e20c;
-const SAVE_MENU: u32 = 0x0056_e208;
 /// How quickly the logo slides: the gap left shrinks by e every this many seconds.
 const SLIDE_TIME: f64 = 0.12;
 
@@ -120,29 +100,32 @@ static LOGO_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 
 /// Whether the menu shown has the slot picture (load or save).
 fn slot_menu() -> bool {
-    let menu = rd32(CURRENT_MENU);
-    menu != 0 && (menu == rd32(LOAD_MENU) || menu == rd32(SAVE_MENU))
+    let menu = CURRENT_MENU.get();
+    menu.is_some() && (menu == LOAD_MENU.get() || menu == SAVE_MENU.get())
 }
 
 /// How far the logo and the slot picture move apart, each, in a frame wide enough.
 const PART: u32 = 20;
-/// `slot_draw_picture`'s calls (return addresses): the frame (`draw_sprite_frame`, two) and the
-/// picture (`blit_surface_rect`, two: the screen's or the hovered save's). Both thiscall or
-/// cdecl with x first on the stack.
-const SLOT_PICTURE_CALLS: [u32; 4] = [0x0041_52f9, 0x0041_536e, 0x0041_5326, 0x0041_5352];
 
 /// How far each moves aside in a frame `extra` pixels wider than 640.
 fn part(extra: u32) -> u32 {
     PART.min(extra / 2)
 }
 
-/// Replacement hook for `draw_sprite_frame` and `blit_surface_rect`: the slot picture moved
-/// right (inside the software pass, whose target is already centred).
-pub fn slot_picture(c: &mut Cpu) -> bool {
-    if INSIDE.load(Ordering::Relaxed) && SLOT_PICTURE_CALLS.contains(&rd32(c.esp)) {
-        wr32(c.esp + 4, rd32(c.esp + 4).wrapping_add(part(extra())));
+/// For `draw_sprite_frame` and `blit_surface_rect`: the slot picture's x, moved right (inside
+/// the software pass, whose target is already centred).
+pub fn slot_picture_x(x: i32) -> i32 {
+    if INSIDE.load(Ordering::Relaxed) && SLOT_PICTURE_CALLS.contains(&caller()) { x + part(extra()) as i32 } else { x }
+}
+
+/// Hook on `blit_surface_rect`: the slot picture moved right.
+pub fn slot_picture(this: Surface, x: i32, y: i32, surface: Option<Surface>, source_x: i32, source_y: i32, width: i32, height: i32) -> Flow {
+    let moved = slot_picture_x(x);
+    if moved == x {
+        return Flow::RunOriginal;
     }
-    false
+    blit_surface_rect::original(this, moved, y, surface, source_x, source_y, width, height);
+    Flow::Done(())
 }
 
 /// The logo's shift wanted in a frame `extra` pixels wider than 640: centred on the frame, or,
@@ -196,80 +179,95 @@ fn tick_extra() -> u32 {
     if on() && crate::widescreen::enabled() { crate::widescreen::frame_extra() } else { 0 }
 }
 
-/// Runs the original `function` with the mouse `offset` pixels to the left (and, for drawing,
-/// the coordinates moved by the hooks below); pops the return address as `ret` would.
-fn run_moved(c: &mut Cpu, function: u32, offset: u32, shift_target: bool) -> bool {
+/// Runs `original` (one of the draw wrappers or the tick) with the mouse `offset` pixels to the
+/// left (and, for drawing, the coordinates moved by the hooks below).
+fn run_moved(original: fn(), offset: u32, shift_target: bool) -> Flow {
     if offset == 0 || INSIDE.load(Ordering::Relaxed) {
-        return false;
+        return Flow::RunOriginal;
     }
-    let mouse = rd32(MOUSE_X);
-    wr32(MOUSE_X, mouse.wrapping_sub(offset));
+    let mouse = MOUSE_X.get();
+    let moved = mouse.wrapping_sub(offset as i32);
+    MOUSE_X.set(moved);
     INSIDE.store(true, Ordering::Relaxed);
-    let result = if shift_target {
-        crate::widescreen::with_target_shifted(offset, || bridge::raw::call_guest(c, function, &[]))
+    if shift_target {
+        crate::widescreen::with_target_shifted(offset, || {
+            original();
+            0
+        });
     } else {
-        bridge::raw::call_guest(c, function, &[])
-    };
+        original();
+    }
     INSIDE.store(false, Ordering::Relaxed);
     // The tick may set the mouse itself (a new screen): only a moved value is put back.
-    if rd32(MOUSE_X) == mouse.wrapping_sub(offset) {
-        wr32(MOUSE_X, mouse);
+    if MOUSE_X.get() == moved {
+        MOUSE_X.set(mouse);
     }
-    c.eax = result;
-    c.esp += 4;
-    true
+    Flow::Done(())
 }
 
-/// Replacement hook for the three draw wrappers: the items centred in the wide frame.
-pub fn draw_wrapper(c: &mut Cpu, function: u32) -> bool {
-    run_moved(c, function, extra() / 2, function == MENU_DRAW_SOFTWARE)
+/// Hook on the four draw wrappers (`original` the wrapper's own code; `software` for
+/// `menu_draw_software`, which draws into the locked picture): the items centred in the wide
+/// frame.
+pub fn draw_wrapper(original: fn(), software: bool) -> Flow {
+    run_moved(original, extra() / 2, software)
 }
 
-/// Replacement hook for `menu_shadow_offset`: for the logo's shadow, the mouse moved back by
-/// the logo's own move while it runs.
-pub fn shadow_offset(c: &mut Cpu) -> bool {
-    let shift = sprite_shift(LOGO_SPRITES[1], extra(), false);
-    if rd32(c.esp) != FROM_LOGO_SHADOW || shift == 0 || INSIDE.load(Ordering::Relaxed) {
-        return false;
+/// Hook on `menu_shadow_offset`: for the logo's shadow, the mouse moved back by the logo's own
+/// move while it runs.
+pub fn shadow_offset(x: Var<i32>, y: Var<i32>) -> Flow {
+    let shift = sprite_shift(Sprite::Logo, extra(), false);
+    if caller() != LOGO_SHADOW || shift == 0 || INSIDE.load(Ordering::Relaxed) {
+        return Flow::RunOriginal;
     }
-    let args = [rd32(c.esp + 4), rd32(c.esp + 8)];
-    let mouse = rd32(MOUSE_X);
-    wr32(MOUSE_X, (mouse as i32 - shift) as u32);
+    let mouse = MOUSE_X.get();
+    MOUSE_X.set(mouse - shift);
     INSIDE.store(true, Ordering::Relaxed);
-    c.eax = bridge::raw::call_guest(c, MENU_SHADOW_OFFSET, &args);
+    menu_shadow_offset::original(x, y);
     INSIDE.store(false, Ordering::Relaxed);
-    wr32(MOUSE_X, mouse);
-    c.esp += 4;
-    true
+    MOUSE_X.set(mouse);
+    Flow::Done(())
 }
 
-/// Replacement hook for `main_menu_update`: the mouse as the 640 menu knows it.
-pub fn update(c: &mut Cpu) -> bool {
-    run_moved(c, MAIN_MENU_UPDATE, tick_extra() / 2, false)
+/// Hook on `main_menu_update`: the mouse as the 640 menu knows it.
+pub fn update() -> Flow {
+    run_moved(main_menu_update::original, tick_extra() / 2, false)
 }
 
-/// Where `draw_sprite`'s x goes for a call from `from` in a frame `extra` pixels wider than 640.
-fn sprite_shift(from: u32, extra: u32, inside: bool) -> i32 {
-    if extra == 0 {
-        0
-    } else if inside {
-        (extra / 2) as i32
-    } else if LOGO_SPRITES.contains(&from) {
-        logo_shift(extra)
+/// Which of `draw_main_menu`'s sprites a `draw_sprite` call draws.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sprite {
+    Logo,
+    Lens,
+    Other,
+}
+
+/// Where `draw_sprite`'s x goes for `sprite` in a frame `extra` pixels wider than 640.
+fn sprite_shift(sprite: Sprite, extra: u32, inside: bool) -> i32 {
+    match sprite {
+        _ if extra == 0 => 0,
+        _ if inside => (extra / 2) as i32,
+        Sprite::Logo => logo_shift(extra),
+        Sprite::Lens => extra as i32,
+        Sprite::Other => 0,
+    }
+}
+
+/// Hook on `draw_sprite`: x moved for the menu's sprites (see above).
+pub fn draw_sprite(x: i32, y: i32, width: i32, height: i32, colour: u32, u0: f32, v0: f32, u1: f32, v1: f32, flag: u32) -> Flow {
+    let from = caller();
+    let sprite = if LOGO_SPRITES.contains(&from) {
+        Sprite::Logo
     } else if LENS_SPRITES.contains(&from) {
-        extra as i32
+        Sprite::Lens
     } else {
-        0
+        Sprite::Other
+    };
+    let shift = sprite_shift(sprite, extra(), INSIDE.load(Ordering::Relaxed));
+    if shift == 0 {
+        return Flow::RunOriginal;
     }
-}
-
-/// Replacement hook for `draw_sprite`: x moved for the menu's sprites (see above).
-pub fn draw_sprite(c: &mut Cpu) -> bool {
-    let shift = sprite_shift(rd32(c.esp), extra(), INSIDE.load(Ordering::Relaxed));
-    if shift != 0 {
-        wr32(c.esp + 4, (rd32(c.esp + 4) as i32 + shift) as u32);
-    }
-    false
+    game_draw_sprite::original(x + shift, y, width, height, colour, u0, v0, u1, v1, flag);
+    Flow::Done(())
 }
 
 #[cfg(test)]
@@ -297,10 +295,10 @@ mod tests {
         // 660: only 10 each, so the logo stays at x 10 and the frame ends at 650 − 10.
         assert_eq!(LOGO_X as f64 + logo_target(20, true), 10.0);
         assert_eq!(630 + 20 / 2 + part(20), 650);
-        assert_eq!(sprite_shift(LENS_SPRITES[0], 214, false), 214);
-        assert_eq!(sprite_shift(0x0041_67c9, 214, false), 0); // the flare at the mouse
-        assert_eq!(sprite_shift(LOGO_SPRITES[0], 214, true), 107); // inside a wrapper: items
-        assert_eq!(sprite_shift(LOGO_SPRITES[0], 0, false), 0); // a 640 frame: the original
+        assert_eq!(sprite_shift(Sprite::Lens, 214, false), 214);
+        assert_eq!(sprite_shift(Sprite::Other, 214, false), 0); // the flare at the mouse
+        assert_eq!(sprite_shift(Sprite::Logo, 214, true), 107); // inside a wrapper: items
+        assert_eq!(sprite_shift(Sprite::Logo, 0, false), 0); // a 640 frame: the original
     }
 
     #[test]

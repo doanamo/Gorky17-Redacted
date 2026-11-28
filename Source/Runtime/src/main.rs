@@ -923,9 +923,16 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
             unsafe { rt_RtlUnwind(c) };
             return;
         }
+        // The main menu's "continue" (cdecl, one argument the caller removes).
+        continue_game::CALLBACK => {
+            trace_call(name, from, None);
+            continue_game::clicked();
+            c.esp += 4; // the return address
+            return;
+        }
         _ => {}
     }
-    if !clock::call(c, name) && !fps_overlay::call(c, name) && !weaken::call(c, name) && !continue_game::call(c, name) && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
+    if !clock::call(c, name) && !fps_overlay::call(c, name) && !weaken::call(c, name)  && !threads::call(c, name) && !kernel32::call(c, name) && !registry::call(c, name) && !user32::call(c, name) && !ddraw::call(c, name) && !miles::call(c, name) && !ole32::call(c, name) && !amstream::call(c, name) {
         fatal(c, from, &format!("Windows function not implemented yet: {name}"));
     }
     trace_call(name, from, Some(c.eax));

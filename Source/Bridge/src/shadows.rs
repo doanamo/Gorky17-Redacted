@@ -18,6 +18,11 @@ pub struct ShadowCasters {
     light: Point,
 }
 
+/// The game's shadow object (its casters this frame, the light).
+pub const SHADOW_CASTERS: ShadowCasters = ShadowCasters(fixed(0x0056_f2e8));
+/// The shadows setting (the options' shadow detail).
+pub const SHADOW_SETTING: Var<u32> = Var::at(0x0059_178c);
+
 /// The shadow buffer: N × N bytes, one per point of the whole screen, 0 or 1 (N = SHADOW_BUFFER_SIDE, twice the texture's side).
 #[game_struct]
 pub struct ShadowBuffer {

@@ -1,10 +1,12 @@
 //! Sound: sound objects (Miles), positional sounds, music and speech.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
 use crate::{GameStr, Var};
 
 /// The sound of picking an item in the item list, "Itemchoose".
 pub const ITEM_CHOOSE_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_f5f4));
+/// The menu's sound of a choice taken, "keyaccept".
+pub const KEY_ACCEPT_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_dbf0));
 /// Where the interface's sounds play (three floats: x, y, z; the item list passes it).
 pub const INTERFACE_SOUND_PLACE: Var<f32> = Var::at(0x0069_71f8);
 /// Sets the music player object's speech volume (+4, 0-100, clamped): the registry's `vvolume`; play_speech scales it to Miles' 0-127.
@@ -16,8 +18,27 @@ pub fn music_player_set_voice_volume();
 pub fn music_player_set_music_volume();
 
 /// Loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem).
-#[game_function(0x0040_eed0, untyped, sure)]
-pub fn load_music();
+#[game_function(0x0040_eed0, thiscall, sure)]
+pub fn load_music(this: MusicPlayer, slot: u32, name: Option<GameStr>, once: u32);
+
+/// The music player object (load_music's `this`).
+#[game_struct]
+pub struct MusicPlayer {
+    /// The 4 track slots.
+    #[at(0x28, stride = 0x3c)]
+    slot: [MusicSlot],
+}
+
+/// A music player's track slot.
+#[game_struct]
+pub struct MusicSlot {
+    /// The track's name (char[0x20]), what load_music compares before loading.
+    #[at(0x0, inline)]
+    name: GameStr,
+}
+
+/// Not 0 when Miles (the sound) is on.
+pub const MILES_ON: Var<u32> = Var::at(0x0054_c47c);
 
 /// Starts the music player's change to a slot (thiscall: slot, speed): change_location calls it with slot 3 (screenoff4) and 30; its fade runs in f_0040eff0.
 #[game_function(0x0040_efc0, untyped, guess)]

@@ -93,8 +93,8 @@ pub struct Rect {
     bottom: i32,
 }
 /// Draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer.
-#[game_function(0x0040_c0d0, untyped, sure)]
-pub fn draw_sprite();
+#[game_function(0x0040_c0d0, cdecl, sure)]
+pub fn draw_sprite(x: i32, y: i32, width: i32, height: i32, colour: u32, u0: f32, v0: f32, u1: f32, v1: f32, flag: u32);
 
 /// A filled, translucent rectangle (x, y, w, h, alpha) as a Direct3D quad (the location's fade at 0x420b55; the timed bar of f_0045aad0 at y 440).
 #[game_function(0x0040_c8e0, untyped, guess)]

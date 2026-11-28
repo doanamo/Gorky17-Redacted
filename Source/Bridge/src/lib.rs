@@ -78,6 +78,8 @@ pub mod software;
 pub mod sound;
 /// 2D pictures: sprite sets and frames, rectangles, JPEG pictures.
 pub mod sprites;
+/// Studies: guest memory looked at by its addresses (the runtime's studies.rs).
+pub mod study;
 /// The videos.
 pub mod video;
 /// The objects of the current location or battle.

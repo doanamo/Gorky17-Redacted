@@ -1,11 +1,76 @@
 //! The text canvas (2D drawing on the locked picture), the fonts and the game's texts.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::value::fixed;
 use crate::GameStr;
+
+/// A picture the game draws into or saves (its surface object).
+#[game_struct]
+pub struct Surface {}
+
+/// A 3D font (menu_font_new makes one; 0x1418 bytes).
+#[game_struct]
+pub struct MenuFont {
+    /// Its two textures' numbers (loaded by name, made at their first use).
+    #[at(0xc)]
+    first_texture: u32,
+    #[at(0x10)]
+    second_texture: u32,
+}
+
+impl MenuFont {
+    /// Room for a new font from the game's heap (menu_font_new makes it there).
+    pub fn allocate() -> Option<MenuFont> {
+        crate::crt::allocate(0x1418).map(MenuFont)
+    }
+}
+
+/// The menu's font's name, "3d_menu" (build_main_menu makes the menu's font with it: 256, 256, -6).
+pub const MENU_FONT_NAME: GameStr = GameStr(fixed(0x0051_db34));
+
+/// The game's file object (0x44 bytes; made on the stack): the constructor, open, close and the
+/// destructor below.
+#[game_struct]
+pub struct GameFile {
+    /// Not 0 when opening failed.
+    #[at(0x20)]
+    error: u32,
+}
+
+/// Runs `f` with a game file object on the game thread's stack, made and destroyed around it.
+pub fn with_game_file<R>(f: impl FnOnce(GameFile) -> R) -> R {
+    crate::value::with_stack_bytes(&[0; 0x44], |at| {
+        let file = GameFile(at);
+        game_file_new(file);
+        let result = f(file);
+        game_file_drop(file);
+        result
+    })
+}
+
+/// The game file object's constructor (vtable 0x5082ec, nothing open).
+#[game_function(0x0040_32c0, thiscall, guess)]
+pub fn game_file_new(this: GameFile);
+
+/// The game file object's destructor (closes it first).
+#[game_function(0x0040_3350, thiscall, guess)]
+pub fn game_file_drop(this: GameFile);
+
+/// Opens a game file (path, mode: 'c' creates, a flag).
+#[game_function(0x0040_33c0, thiscall, guess)]
+pub fn game_file_open(this: GameFile, path: GameStr, mode: u32, flag: u32);
+
+/// Closes a game file (its vtable +8, then the handle).
+#[game_function(0x0040_35c0, thiscall, guess)]
+pub fn game_file_close(this: GameFile);
 
 /// The text canvas (0x53d438) made from the target's pixels 0x54b1e4, width 0x53d52c, height, pitch; every text drawing gets it.
 #[game_function(0x0040_84c0, untyped, guess)]
 pub fn text_canvas();
+
+/// Writes a surface as a BMP into an open game file.
+#[game_function(0x0042_c220, cdecl, guess)]
+pub fn write_surface_bmp(file: GameFile, surface: Surface);
 
 /// Thiscall on the text canvas: copies a rectangle (x, y, width, height) of it into a buffer whose header keeps the size; the game over screen's still.
 #[game_function(0x0043_4740, untyped, guess)]
@@ -16,8 +81,8 @@ pub fn screen_rect_copy();
 pub fn screen_rect_draw();
 
 /// Copies a rectangle of a surface into the canvas (this): x, y, surface, source x, y, width, height (ret 1Ch); the slot picture.
-#[game_function(0x0043_4f70, untyped, guess)]
-pub fn blit_surface_rect();
+#[game_function(0x0043_4f70, thiscall, guess)]
+pub fn blit_surface_rect(this: Surface, x: i32, y: i32, surface: Option<Surface>, source_x: i32, source_y: i32, width: i32, height: i32);
 
 /// Thiscall on the text canvas: a line from x0, y0 to x1, y1 in a colour (ret 14h); draw_main_menu draws the picture's 1-pixel black border with four of them every frame.
 #[game_function(0x0043_5200, untyped, guess)]
@@ -32,20 +97,20 @@ pub fn canvas_printf();
 pub fn get_string(id: u32) -> GameStr;
 
 /// The width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances.
-#[game_function(0x0047_ab90, untyped, sure)]
-pub fn menu_text_width();
+#[game_function(0x0047_ab90, thiscall, sure)]
+pub fn menu_text_width(this: MenuFont, text: GameStr) -> f64;
 
 /// Draws one character of a menu font (thiscall; x, y floats, character, scale, colour, flag; ret 18h): set_texture, then draw_sprite; the advance in ST0; hooked (text_edges.rs).
-#[game_function(0x0047_abe0, untyped, sure)]
-pub fn draw_menu_char();
+#[game_function(0x0047_abe0, thiscall, sure)]
+pub fn draw_menu_char(this: MenuFont, x: f32, y: f32, character: u32, scale: f32, colour: u32, flag: u32) -> f64;
 
 /// A 3D font object's constructor (thiscall; name, 256, 256, size; ret 10h): a 0x1418-byte object, its two texture numbers at +0xc and +0x10 (loaded by name, not yet made); made in build_main_menu (3d_menu) and load_interface_sprites (3d_msg); hooked (text_edges.rs).
-#[game_function(0x0047_ad40, untyped, guess)]
-pub fn menu_font_new();
+#[game_function(0x0047_ad40, thiscall, guess)]
+pub fn menu_font_new(this: MenuFont, name: GameStr, width: u32, height: u32, size: i32) -> MenuFont;
 
 /// Draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending.
-#[game_function(0x0047_b160, untyped, sure)]
-pub fn draw_menu_text();
+#[game_function(0x0047_b160, thiscall, sure)]
+pub fn draw_menu_text(this: MenuFont, x: f32, y: f32, text: GameStr, scale: f32, colour: u32, flag: u32);
 
 /// Draws a text in a font on the text canvas (text_canvas) at x, y in a colour (the screen's pixel format), with a shadow when asked (f_00435820 twice).
 #[game_function(0x0047_b4e0, cdecl, guess)]
