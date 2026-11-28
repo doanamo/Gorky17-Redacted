@@ -68,9 +68,17 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
+- `bridge::windows::Buffer` takes any address and length from the game: a range that runs past 4 GB (a pointer near the top with a large length) makes a host slice past guest memory's mapping, undefined behaviour reached from safe runtime code; `Buffer::at` should refuse or clamp it [Bridge · High]
+- A hero whose name method returns null (half torn down, not fully loaded) now stops the game with a fatal error in `party.rs` (`give_items`, `hero_named`: the name is declared non-null); the code before the bridge moved nothing then [Gameplay · Medium]
+- `#[game_function(..., untyped, hook = replace)]` compiles without making `replace` or `original`, yet the function counts as hooked, so every start stops with "declared hooked but has no hook"; the macro should refuse it [Bridge · Low]
+- `span_patch.rs`' test no longer covers the patcher's two legitimate callers (the runtime cannot build those `Caller`s): the bridge should declare them so the test can check they are not redirected [Verify · Low]
 - `RunReports.sh` fails in a worktree with its default output folder: Ghidra's headless analyzer refuses a project path with an element starting with `.` (`.worktrees`), and the absolute path fails too as it holds a space and `$logs` is unquoted. Workaround: pass a symlink without dot or space to `Tools/Analysis/Output` as the output folder [Analysis · Medium]
 - The shadow map's per-object code (`render/shadows/map.rs`: caster test, feet depth samples) takes the drawn object from the location's current object (0x592868), which the late drawing pass leaves at the main pass's last object, so a dying enemy's fade-out could be taken for that object (a hero, say, whose shadow then gains the fading body). Check with `ReproDeath.sh` and `--log-shadow`, and take the character as `render/models/mod.rs` does if so [Graphics · Low]
 - After leaving full screen and coming back (render scale on), taking a drawable waits 7–8 ms on average on the presenter thread and about 1 frame in 10 is replaced before the window shows it (454 of 503); the game keeps 120. Find why the window server holds the drawables longer then (not at the first full screen: under 1 ms) [Frame rate · Medium]
+
+## Bridge
+
+- `WinCall::with_stack_words` repeats `value::with_stack_bytes` (save esp, copy below it, run, restore) with other alignment and gap rules: make it a thin wrapper [Low]
 
 ## Runtime
 
@@ -119,6 +127,10 @@ Things the original game does on purpose or by oversight that the port could do 
 - Change `Saves/Registry.reg` into a readable config file (INI, JSON or similar) [Medium]
 
 ## Optimisation
+
+- The Windows door's per-call costs: `name_of` locks the names' mutex on every Windows call, `placeholder` searches the names linearly, and `--trace` formats and stores a string for every copied-code call (once per drawn line in the Software Renderer) [Low]
+- `widescreen::over_layer` copies the locked picture twice per draw over the scaled panel (tooltip, cursor text, software cursor); comparing `after` in place, as before the bridge, saves up to 2.4 MB of copying a frame [Low]
+- `item_reuse::next_of_kind` calls the game's `as_item` on every object in the level before filtering on id and deleted; filtering first saves hundreds of guest calls per item use [Low]
 
 ### Rendering and GPU
 

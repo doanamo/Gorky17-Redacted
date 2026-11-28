@@ -5,6 +5,11 @@
 //!
 //! All are stdcall: arguments on the guest stack, the function removes them (`stdcall_return`).
 
+use bridge::windows::errors::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_INVALID_ADDRESS};
+use bridge::windows::kernel32::{
+    HEAP_REALLOC_IN_PLACE_ONLY, HEAP_ZERO_MEMORY, INVALID_HANDLE_VALUE, LCMAP_LOWERCASE, LCMAP_UPPERCASE, MEM_COMMIT, MEM_DECOMMIT,
+    MEM_RELEASE, MEM_RESERVE,
+};
 use bridge::windows::types::{CPINFO_SIZE, CpInfo, STARTUPINFO_SIZE, StartupInfo};
 use bridge::windows::{Buffer, read_str, read_wide_str};
 use bridge::windows::WinCall;
@@ -15,21 +20,12 @@ use crate::platform::virtual_memory::Regions;
 const VERSION_WINDOWS_98: u32 = 0xc000_0a04;
 /// Module handles: the exe's is its base address; KERNEL32's is where Windows 98 loads it.
 const KERNEL32_HANDLE: u32 = 0xbff7_0000;
-const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120;
-const INVALID_HANDLE_VALUE: u32 = 0xffff_ffff;
-const HEAP_ZERO_MEMORY: u32 = 8;
-const HEAP_REALLOC_IN_PLACE_ONLY: u32 = 0x10;
 /// The heap's guest memory (the 4 GB layout is in bridge::windows::memory).
-const HEAP_START: u32 = 0x1000_0000;
-const HEAP_END: u32 = 0x4000_0000;
+const HEAPS_START: u32 = 0x1000_0000;
+const HEAPS_END: u32 = 0x4000_0000;
 /// VirtualAlloc regions and mapped file views (virtual_memory.rs), up to below the thread's data block.
 const REGIONS_START: u32 = 0x4000_0000;
 const REGIONS_END: u32 = 0x7ff0_0000;
-const MEM_COMMIT: u32 = 0x1000;
-const MEM_RESERVE: u32 = 0x2000;
-const MEM_DECOMMIT: u32 = 0x4000;
-const MEM_RELEASE: u32 = 0x8000;
-const ERROR_INVALID_ADDRESS: u32 = 487;
 
 pub struct Kernel32 {
     pub heap: Heap,
@@ -43,7 +39,7 @@ pub struct Kernel32 {
 
 impl Kernel32 {
     pub fn new() -> Kernel32 {
-        Kernel32 { heap: Heap::new(HEAP_START, HEAP_END), regions: Regions::new(REGIONS_START, REGIONS_END), last_error: 0, command_line: 0, environment: 0, unhandled_filter: 0 }
+        Kernel32 { heap: Heap::new(HEAPS_START, HEAPS_END), regions: Regions::new(REGIONS_START, REGIONS_END), last_error: 0, command_line: 0, environment: 0, unhandled_filter: 0 }
     }
 
     /// A zero-terminated string in guest memory, made once (owned by the runtime, never freed).
@@ -311,8 +307,6 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
     true
 }
 
-const LCMAP_LOWERCASE: u32 = 0x100;
-const LCMAP_UPPERCASE: u32 = 0x200;
 
 /// Windows-1252 letters outside ASCII: À-Þ (except ×) are upper case, ß-ÿ (except ÷) lower
 /// case, plus Š Œ Ž Ÿ / š œ ž at 0x8a-0x9f.

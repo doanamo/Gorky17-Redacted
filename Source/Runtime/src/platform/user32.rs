@@ -22,6 +22,7 @@
 //! the rules of Recompiler Design section 15 apply: nothing that needs cleanup (Vec, String,
 //! locks) is alive while it runs.
 
+use bridge::windows::user32::*;
 use bridge::windows::WinCall;
 use bridge::windows::types::{Msg, Point, Rect, WndClassEx};
 use crate::platform::mac::window::{self, Event, Request};
@@ -38,20 +39,6 @@ const GDI_OBJECTS: u32 = 0x0008_0000;
 /// Class atoms (RegisterClassExA's result).
 const FIRST_ATOM: u32 = 0xc000;
 
-const WM_CREATE: u32 = 0x0001;
-const WM_SIZE: u32 = 0x0005;
-const WM_ACTIVATE: u32 = 0x0006;
-const WM_SHOWWINDOW: u32 = 0x0018;
-const WM_ACTIVATEAPP: u32 = 0x001c;
-const WM_NCCREATE: u32 = 0x0081;
-const PM_REMOVE: u32 = 1;
-/// GetWindowLongA/SetWindowLongA indexes.
-const GWL_WNDPROC: i32 = -4;
-const GWL_HINSTANCE: i32 = -6;
-const GWL_STYLE: i32 = -16;
-const GWL_EXSTYLE: i32 = -20;
-const GWL_USERDATA: i32 = -21;
-const SWP_NOSIZE: u32 = 0x1;
 
 struct Class {
     name: String,
@@ -198,7 +185,7 @@ impl User32 {
     /// Posts an input message (input.rs). Like Windows, a mouse move replaces one still
     /// waiting at the end of the queue: the game sees where the mouse is, not every step.
     pub fn post_input(&mut self, hwnd: u32, [message, wparam, lparam]: crate::platform::input::Message) {
-        if message == crate::platform::input::WM_MOUSEMOVE {
+        if message == WM_MOUSEMOVE {
             if let Some(last) = self.queue.back_mut() {
                 if last[0] == hwnd && last[1] == message {
                     *last = [hwnd, message, wparam, lparam];

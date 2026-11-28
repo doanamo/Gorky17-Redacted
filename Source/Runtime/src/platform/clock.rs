@@ -15,14 +15,13 @@
 //! it on by n ms without waiting. A game loop that waits for time to pass still gets there,
 //! and how far time moves depends only on what the game did, never on how fast the Mac is.
 
+use bridge::windows::kernel32::FILETIME_1970;
 use bridge::windows::WinCall;
 use bridge::windows::types::SystemTime as WinSystemTime;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How far each reading moves the virtual clock on.
 pub const STEP: Duration = Duration::from_millis(1);
-/// FILETIME (100 ns steps since 1601) of the Unix epoch, 1970-01-01.
-const FILETIME_1970: u64 = 116_444_736_000_000_000;
 /// The virtual clock's start, 2000-01-01 00:00:00 UTC, as seconds since 1970.
 const VIRTUAL_START_1970: u64 = 946_684_800;
 /// QueryPerformanceCounter counts microseconds.

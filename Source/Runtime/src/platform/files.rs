@@ -16,6 +16,14 @@
 //! - deleting works only on files in `Saves/`: an original can't be deleted (access denied, with
 //!   a warning). Only a developer tool of the game deletes files.
 
+use bridge::windows::errors::{
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER,
+    ERROR_NO_MORE_FILES, ERROR_NOT_ENOUGH_MEMORY, ERROR_PATH_NOT_FOUND,
+};
+use bridge::windows::kernel32::{
+    CREATE_ALWAYS, CREATE_NEW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, GENERIC_WRITE, INVALID_HANDLE_VALUE, OPEN_ALWAYS,
+    OPEN_EXISTING, PAGE_READONLY, TRUNCATE_EXISTING,
+};
 use bridge::Var;
 use bridge::windows::types::{FIND_DATA_SIZE, FindData, MAX_PATH};
 use bridge::windows::{Buffer, WinCall};
@@ -26,26 +34,6 @@ use std::path::{Path, PathBuf};
 /// The game's install folder as Windows paths name it (what GetModuleFileNameA reports).
 pub const INSTALL_FOLDER: &str = "C:\\GORKY17\\";
 
-const INVALID_HANDLE_VALUE: u32 = 0xffff_ffff;
-const ERROR_FILE_NOT_FOUND: u32 = 2;
-const ERROR_PATH_NOT_FOUND: u32 = 3;
-const ERROR_ACCESS_DENIED: u32 = 5;
-const ERROR_INVALID_HANDLE: u32 = 6;
-const ERROR_NO_MORE_FILES: u32 = 18;
-const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
-const ERROR_FILE_EXISTS: u32 = 80;
-const ERROR_INVALID_PARAMETER: u32 = 87;
-const ERROR_ALREADY_EXISTS: u32 = 183;
-const GENERIC_WRITE: u32 = 0x4000_0000;
-/// CreateFileA's creation modes.
-const CREATE_NEW: u32 = 1;
-const CREATE_ALWAYS: u32 = 2;
-const OPEN_EXISTING: u32 = 3;
-const OPEN_ALWAYS: u32 = 4;
-const TRUNCATE_EXISTING: u32 = 5;
-const PAGE_READONLY: u32 = 2;
-const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
 /// Handles: open files from FILE_HANDLES, folder searches from FIND_HANDLES, file mappings
 /// from MAPPING_HANDLES (index * 4).
 const FILE_HANDLES: u32 = 0x0001_0000;

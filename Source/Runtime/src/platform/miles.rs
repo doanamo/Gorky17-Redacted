@@ -17,17 +17,13 @@
 //! **Shutdown keeps the loaded sounds** (stops them): the game starts Miles again after each
 //! video, and keeping its handles valid is the safe choice whether or not it loads them again.
 
+use bridge::windows::miles::{QSTAT_DONE, QSTAT_LOADED, QSTAT_PLAYING};
 use bridge::windows::WinCall;
 use std::sync::Arc;
 use std::time::Duration;
 
 /// Miles' sound handles as the game gets them: SOUND_HANDLES + 4 × number (never 0).
 const SOUND_HANDLES: u32 = 0x0000_9000;
-/// AIL_quick_status results, Miles' numbering: the game's own check (`f_004504b0`) takes 3 as
-/// "still playing", and its update (`f_00432720`) destroys a positional sound once it isn't.
-const QSTAT_DONE: u32 = 1;
-const QSTAT_LOADED: u32 = 2;
-const QSTAT_PLAYING: u32 = 3;
 
 struct Sound {
     samples: Arc<Vec<i16>>,

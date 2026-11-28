@@ -8,25 +8,13 @@
 //! the same for the Mac's events (window.rs, real time) and for a script (deterministic runs);
 //! user32.rs posts the results to the game's window.
 
+use bridge::windows::user32::*;
 use crate::platform::keys::{self, WinKey};
 use std::collections::VecDeque;
 use winit::keyboard::KeyCode;
 
-pub const WM_KEYDOWN: u32 = 0x0100;
-pub const WM_KEYUP: u32 = 0x0101;
-pub const WM_CHAR: u32 = 0x0102;
-pub const WM_SYSKEYDOWN: u32 = 0x0104;
-pub const WM_SYSKEYUP: u32 = 0x0105;
-pub const WM_SYSCHAR: u32 = 0x0106;
-pub const WM_MOUSEMOVE: u32 = 0x0200;
-const VK_SHIFT: u32 = 0x10;
-const VK_CONTROL: u32 = 0x11;
-const VK_MENU: u32 = 0x12;
-/// The MK_* flags of mouse messages' wParam.
-const MK_SHIFT: u32 = 0x04;
-const MK_CONTROL: u32 = 0x08;
 /// Per button (left, right, middle): its MK_* flag and its DOWN message (UP is +1, DBLCLK +2).
-const BUTTONS: [(u32, u32); 3] = [(0x01, 0x0201), (0x02, 0x0204), (0x10, 0x0207)];
+const BUTTONS: [(u32, u32); 3] = [(MK_LBUTTON, WM_LBUTTONDOWN), (MK_RBUTTON, WM_RBUTTONDOWN), (MK_MBUTTON, WM_MBUTTONDOWN)];
 /// Windows' defaults: a second click within 500 ms (GetDoubleClickTime) and inside a 4x4 pixel
 /// box around the first (SM_CXDOUBLECLK, SM_CYDOUBLECLK) is a double-click. Only for windows
 /// whose class asks for them (CS_DBLCLKS): the game's does (style 0xb).

@@ -33,66 +33,12 @@
 //! mode are accepted without changing the Mac's screen. The Direct3D device and viewport only
 //! record what the game sets; nothing draws through them in software mode.
 
+use bridge::windows::com::{E_NOINTERFACE, Guid, guid_text, read_guid};
+use bridge::windows::directx::*;
 use bridge::Var;
-use bridge::windows::directx::{
-    DEVICE_DESC_SIZE, DdCaps, DeviceDesc, FIND_DEVICE_RESULT_SIZE, FindDeviceResult, PIXEL_FORMAT_WORDS, SURFACE_DESC2_SIZE, SURFACE_DESC_SIZE,
-    SurfaceDesc, Viewport2,
-};
 use bridge::windows::types::Rect;
 use bridge::windows::{Buffer, WinCall, address_of, at};
 use crate::platform::heap::Heap;
-
-/// A GUID as its 16 bytes in memory (Data1..Data3 little-endian, then Data4).
-pub type Guid = [u8; 16];
-
-pub const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> Guid {
-    let a = d1.to_le_bytes();
-    let b = d2.to_le_bytes();
-    let c = d3.to_le_bytes();
-    [a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d4[0], d4[1], d4[2], d4[3], d4[4], d4[5], d4[6], d4[7]]
-}
-
-const IID_IDIRECTDRAW: Guid = guid(0x6c14db80, 0xa733, 0x11ce, [0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60]);
-const IID_IDIRECTDRAW4: Guid = guid(0x9c59509a, 0x39bd, 0x11d1, [0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5]);
-const IID_IDIRECT3D3: Guid = guid(0xbb223240, 0xe72b, 0x11d0, [0xa9, 0xb4, 0x00, 0xaa, 0x00, 0xc0, 0x99, 0x3e]);
-/// Screen brightness (gamma ramps): asked of the primary surface; not offered yet, the game goes
-/// on without it.
-const IID_IDIRECTDRAWGAMMACONTROL: Guid = guid(0x69c11c3e, 0xb46b, 0x11d1, [0xad, 0x7a, 0x00, 0xc0, 0x4f, 0xc2, 0x9b, 0x4e]);
-/// Direct3D's software rasterizer device ("RGB Emulation").
-const IID_IDIRECT3DRGBDEVICE: Guid = guid(0xa4665c60, 0x2673, 0x11cf, [0xa3, 0x1a, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56]);
-/// A hardware Direct3D device ("Direct3D HAL"): offered unless --software, drawn on
-/// Metal.
-const IID_IDIRECT3DTEXTURE2: Guid = guid(0x93281502, 0x8cf8, 0x11d0, [0x89, 0xab, 0x00, 0xa0, 0xc9, 0x05, 0x41, 0x29]);
-const IID_IDIRECT3DHALDEVICE: Guid = guid(0x84e63de0, 0x46aa, 0x11cf, [0x81, 0x6f, 0x00, 0x00, 0xc0, 0x20, 0x15, 0x6e]);
-
-const DD_OK: u32 = 0;
-const E_NOINTERFACE: u32 = 0x8000_4002;
-const DDERR_INVALIDOBJECT: u32 = 0x8876_0082;
-const DDERR_INVALIDPARAMS: u32 = 0x8007_0057;
-const DDERR_INVALIDMODE: u32 = 0x8876_0078;
-const DDERR_NOTFOUND: u32 = 0x8876_00ff;
-const DDERR_UNSUPPORTED: u32 = 0x8000_4001;
-
-/// DDSURFACEDESC2 flags: caps, height, width, pitch, back buffer count, pixel format.
-const DDSD_CAPS: u32 = 0x1;
-const DDSD_HEIGHT: u32 = 0x2;
-const DDSD_WIDTH: u32 = 0x4;
-const DDSD_PITCH: u32 = 0x8;
-const DDSD_BACKBUFFERCOUNT: u32 = 0x20;
-const DDSD_LPSURFACE: u32 = 0x800;
-const DDSD_PIXELFORMAT: u32 = 0x1000;
-/// DDSCAPS: back buffer, complex, flip, front buffer, off-screen, primary, video and system
-/// memory, 3D device, Z-buffer.
-const DDSCAPS_BACKBUFFER: u32 = 0x4;
-const DDSCAPS_COMPLEX: u32 = 0x8;
-const DDSCAPS_FLIP: u32 = 0x10;
-const DDSCAPS_FRONTBUFFER: u32 = 0x20;
-const DDSCAPS_OFFSCREENPLAIN: u32 = 0x40;
-const DDSCAPS_SYSTEMMEMORY: u32 = 0x800;
-const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
-const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
-/// DDPIXELFORMAT flag: a depth format.
-const DDPF_ZBUFFER: u32 = 0x400;
 
 /// The one display mode: the game accepts only 640×480 at more than 8 and at most 16 bits.
 const MODE_WIDTH: u32 = 640;
@@ -103,19 +49,8 @@ const RED_MASK: u32 = 0xf800;
 const GREEN_MASK: u32 = 0x07e0;
 const BLUE_MASK: u32 = 0x001f;
 
-const DDCAPS2_CANRENDERWINDOWED: u32 = 0x0008_0000;
-/// DDCAPS: the driver's blits can stretch (the game's hardware zoom, zoom.rs).
-const DDCAPS_BLTSTRETCH: u32 = 0x200;
-/// Blt flags: wait until the blit can be done (nothing to wait for here).
-const DDBLT_WAIT: u32 = 0x0100_0000;
 /// DDSURFACEDESC flags of a display mode (width, height, pitch, pixel format, refresh rate).
-const DDSD_MODE: u32 = 0x2 | 0x4 | 0x8 | 0x1000 | 0x2_0000;
-const DDPF_RGB: u32 = 0x40;
-/// D3DDEVICEDESC flags (color model, render bit depths).
-const D3DDD_COLORMODEL: u32 = 0x1;
-const D3DDD_DEVICERENDERBITDEPTH: u32 = 0x80;
-const D3DCOLOR_RGB: u32 = 2;
-const DDBD_16: u32 = 0x400;
+const MODE_FLAGS: u32 = DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT | DDSD_REFRESHRATE;
 
 /// The interfaces we make objects of, with their methods in vtable order.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -133,46 +68,6 @@ pub enum Interface {
     Texture2,
 }
 
-const IDIRECTDRAW_METHODS: [&str; 23] = [
-    "QueryInterface", "AddRef", "Release", "Compact", "CreateClipper", "CreatePalette", "CreateSurface", "DuplicateSurface",
-    "EnumDisplayModes", "EnumSurfaces", "FlipToGDISurface", "GetCaps", "GetDisplayMode", "GetFourCCCodes", "GetGDISurface",
-    "GetMonitorFrequency", "GetScanLine", "GetVerticalBlankStatus", "Initialize", "RestoreDisplayMode", "SetCooperativeLevel",
-    "SetDisplayMode", "WaitForVerticalBlank",
-];
-/// IDirectDraw4: IDirectDraw's methods, IDirectDraw2's GetAvailableVidMem, then its own four.
-const IDIRECTDRAW4_EXTRA: [&str; 5] = ["GetAvailableVidMem", "GetSurfaceFromDC", "RestoreAllSurfaces", "TestCooperativeLevel", "GetDeviceIdentifier"];
-const IDIRECT3D3_METHODS: [&str; 12] = [
-    "QueryInterface", "AddRef", "Release", "EnumDevices", "CreateLight", "CreateMaterial", "CreateViewport", "FindDevice",
-    "CreateDevice", "CreateVertexBuffer", "EnumZBufferFormats", "EvictManagedTextures",
-];
-/// IDirectDrawSurface4: IDirectDrawSurface's 36 methods, then IDirectDrawSurface2's, 3's and 4's.
-const IDIRECTDRAWSURFACE4_METHODS: [&str; 45] = [
-    "QueryInterface", "AddRef", "Release", "AddAttachedSurface", "AddOverlayDirtyRect", "Blt", "BltBatch", "BltFast",
-    "DeleteAttachedSurface", "EnumAttachedSurfaces", "EnumOverlayZOrders", "Flip", "GetAttachedSurface", "GetBltStatus",
-    "GetCaps", "GetClipper", "GetColorKey", "GetDC", "GetFlipStatus", "GetOverlayPosition", "GetPalette", "GetPixelFormat",
-    "GetSurfaceDesc", "Initialize", "IsLost", "Lock", "ReleaseDC", "Restore", "SetClipper", "SetColorKey",
-    "SetOverlayPosition", "SetPalette", "Unlock", "UpdateOverlay", "UpdateOverlayDisplay", "UpdateOverlayZOrder",
-    "GetDDInterface", "PageLock", "PageUnlock", "SetSurfaceDesc", "SetPrivateData", "GetPrivateData", "FreePrivateData",
-    "GetUniquenessValue", "ChangeUniquenessValue",
-];
-const IDIRECTDRAWCLIPPER_METHODS: [&str; 9] = [
-    "QueryInterface", "AddRef", "Release", "GetClipList", "GetHWnd", "Initialize", "IsClipListChanged", "SetClipList", "SetHWnd",
-];
-const IDIRECT3DDEVICE3_METHODS: [&str; 42] = [
-    "QueryInterface", "AddRef", "Release", "GetCaps", "GetStats", "AddViewport", "DeleteViewport", "NextViewport",
-    "EnumTextureFormats", "BeginScene", "EndScene", "GetDirect3D", "SetCurrentViewport", "GetCurrentViewport",
-    "SetRenderTarget", "GetRenderTarget", "Begin", "BeginIndexed", "Vertex", "Index", "End", "GetRenderState",
-    "SetRenderState", "GetLightState", "SetLightState", "SetTransform", "GetTransform", "MultiplyTransform",
-    "DrawPrimitive", "DrawIndexedPrimitive", "SetClipStatus", "GetClipStatus", "DrawPrimitiveStrided",
-    "DrawIndexedPrimitiveStrided", "DrawPrimitiveVB", "DrawIndexedPrimitiveVB", "ComputeSphereVisibility", "GetTexture",
-    "SetTexture", "GetTextureStageState", "SetTextureStageState", "ValidateDevice",
-];
-const IDIRECT3DTEXTURE2_METHODS: [&str; 6] = ["QueryInterface", "AddRef", "Release", "GetHandle", "PaletteChanged", "Load"];
-const IDIRECT3DVIEWPORT3_METHODS: [&str; 21] = [
-    "QueryInterface", "AddRef", "Release", "Initialize", "GetViewport", "SetViewport", "TransformVertices", "LightElements",
-    "SetBackground", "GetBackground", "SetBackgroundDepth", "GetBackgroundDepth", "Clear", "AddLight", "DeleteLight",
-    "NextLight", "GetViewport2", "SetViewport2", "SetBackgroundDepth2", "GetBackgroundDepth2", "Clear2",
-];
 
 impl Interface {
     /// The interfaces QueryInterface gives between our DirectDraw objects (on Windows they are
@@ -457,7 +352,6 @@ const RGB565: [u32; 8] = [0x20, DDPF_RGB, 0, MODE_BITS, RED_MASK, GREEN_MASK, BL
 /// The texture formats we offer (EnumTextureFormats): the 16-bit ones Microsoft's software
 /// device has, RGB 565, ARGB 1555, ARGB 4444. The game looks four formats up (RGB 332, an
 /// 8-bit one, RGB 565, ARGB 4444) and takes the closest when one is missing.
-const DDPF_ALPHAPIXELS: u32 = 0x1;
 const TEXTURE_FORMATS: [[u32; 8]; 3] = [
     RGB565,
     [0x20, DDPF_RGB | DDPF_ALPHAPIXELS, 0, 16, 0x7c00, 0x03e0, 0x001f, 0x8000],
@@ -506,7 +400,7 @@ fn write_mode(p: u32, size: u32) {
     let Some(d) = at::<SurfaceDesc>(p) else { return };
     clear(p, size);
     d.size().set(size);
-    d.flags().set(DDSD_MODE);
+    d.flags().set(MODE_FLAGS);
     d.height().set(MODE_HEIGHT);
     d.width().set(MODE_WIDTH);
     d.pitch().set(MODE_WIDTH * MODE_BITS / 8); // bytes per row
@@ -573,18 +467,7 @@ fn write_hardware_desc(d: DeviceDesc) {
     d.max_simultaneous_textures().set(8);
 }
 
-pub fn read_guid(p: u32) -> Guid {
-    let bytes = Buffer::at(p, 16).map(|b| b.read()).unwrap_or_default();
-    std::array::from_fn(|i| bytes.get(i).copied().unwrap_or(0))
-}
 
-pub fn guid_text(g: &Guid) -> String {
-    let d1 = u32::from_le_bytes([g[0], g[1], g[2], g[3]]);
-    let d2 = u16::from_le_bytes([g[4], g[5]]);
-    let d3 = u16::from_le_bytes([g[6], g[7]]);
-    let tail: String = g[8..].iter().map(|b| format!("{b:02x}")).collect();
-    format!("{d1:08x}-{d2:04x}-{d3:04x}-{}-{}", &tail[..4], &tail[4..])
-}
 
 /// Calls one of the game's enumeration callbacks; its result (1: go on, 0: stop).
 fn callback(c: &mut WinCall, addr: u32, args: &[u32]) -> u32 {
@@ -665,6 +548,8 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     c.set_out(2, obj);
                     c.ret(3, DD_OK);
                 }
+                // Screen brightness (gamma ramps), asked of the primary surface: not offered,
+                // and the game goes on without it.
                 None if iid == IID_IDIRECTDRAWGAMMACONTROL => {
                     if s.trace {
                         eprintln!("  {interface}::QueryInterface: IDirectDrawGammaControl not offered (no brightness control yet)");
@@ -1341,7 +1226,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5));
                         let mut states = dd.render_states.clone();
                         if wireframe {
-                            states.insert(8, 2); // D3DRENDERSTATE_FILLMODE: D3DFILL_WIREFRAME
+                            states.insert(D3DRENDERSTATE_FILLMODE, D3DFILL_WIREFRAME);
                         }
                         if let Some(m) = dd.metal.as_mut() {
                             match (&smoothed, &indices) {

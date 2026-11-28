@@ -9,7 +9,9 @@
 #   - a hex literal in the game image's range 0x00400000-0x00ffffff (0x4570c0, 0x0045_70c0, ...):
 #     game code, the C runtime, globals; the bridge declares them by name;
 #   - "Cpu", rd8/rd16/rd32/wr8/wr16/wr32, call_guest (registers, guest memory, calls by address);
-#   - "+ 0x" or "+0x" (struct offsets: the bridge declares fields).
+#   - "+ 0x" or "+0x" (struct offsets: the bridge declares fields);
+#   - a constant named like a Windows or DirectX value (WM_, VK_, DDSD_, ERROR_, IID_, ...): the
+#     bridge declares those, a module per API (bridge::windows::user32, directx, errors, ...).
 # The bridge's types do the rest: handles and Vars give no address, and the traits that read
 # memory or turn handles into numbers need a token only the bridge can make. The runtime denies
 # unsafe code (main.rs); it is allowed only on the declarations of the platform modules (in their
@@ -51,6 +53,7 @@ findings() {
             if (allow && line !~ /^[ \t]*(\/\/|#)/) { if (line !~ /^(pub )?mod [a-z_0-9]+;/ && module != "main") report("unsafe"); allow = 0 }
             if (line ~ /allow[(][^)]*unsafe_code/) allow = 1
             if (line ~ /[+] *0[xX]/) report("offset")
+            if (line ~ /^[ \t]*(pub(\([a-z]+\))? )?const (IDOK|(WM|VK|MK|PM|GWL|SWP|LB|DD[A-Z0-9]*|D3D[A-Z0-9]*|IID|CLSID|MSPID|MS_E|STREAMSTATE|E|S|REGDB_E|ERROR|HKEY|REG|GENERIC|CREATE|OPEN|TRUNCATE|PAGE|FILE_ATTRIBUTE|MEM|HEAP|LCMAP|INVALID_HANDLE|QSTAT)_[A-Z0-9_]*):/) report("winapi")
         }' "$f"
     done < <(find Source/Runtime/src -name '*.rs' | sort)
 }
@@ -75,6 +78,7 @@ expect "no Cpu"                                     "$(of cpu)" ""
 expect "no rd8/16/32, wr8/16/32"                    "$(of memory)" ""
 expect "no call_guest"                              "$(of call_guest)" ""
 expect "no + 0x offsets"                            "$(of offset)" ""
+expect "no Windows API constants (the bridge's)"    "$(of winapi)" ""
 
 echo "== Unsafe code only in the platform modules"
 expect "the runtime denies unsafe code"             "$(grep -c '^#!\[deny(unsafe_code)\]' Source/Runtime/src/main.rs)" "1"

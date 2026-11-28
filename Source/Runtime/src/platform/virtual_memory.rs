@@ -19,13 +19,10 @@
 //!   reserved but uncommitted page works here where Windows would stop the program.
 
 use bridge::windows::Buffer;
+use bridge::windows::kernel32::{ALLOCATION_GRANULARITY, PAGE_SIZE};
 use crate::platform::free_ranges::FreeRanges;
 use std::collections::BTreeMap;
 
-/// Windows' allocation granularity: regions start and end at multiples of it.
-const GRANULARITY: u32 = 0x1_0000;
-/// Windows' page size (x86): commit and decommit work in pages.
-const PAGE: u32 = 0x1000;
 
 pub struct Regions {
     free: FreeRanges,
@@ -47,13 +44,13 @@ impl Regions {
     /// Reserves `size` bytes (rounded up to 64 KB) anywhere, or at `at` (rounded down to 64 KB)
     /// if given. Returns the base, or None if there is no room (or `at` is taken).
     pub fn reserve(&mut self, at: Option<u32>, size: u32) -> Option<u32> {
-        let size = round_up(size.max(1), GRANULARITY)?;
+        let size = round_up(size.max(1), ALLOCATION_GRANULARITY)?;
         let base = match at {
             Some(a) => {
-                let a = a & !(GRANULARITY - 1);
+                let a = a & !(ALLOCATION_GRANULARITY - 1);
                 self.free.take_at(a, size).then_some(a)?
             }
-            None => self.free.take_best(size, GRANULARITY)?,
+            None => self.free.take_best(size, ALLOCATION_GRANULARITY)?,
         };
         self.regions.insert(base, size);
         Some(base)
@@ -87,9 +84,9 @@ impl Regions {
     /// The pages `addr..addr + size` cover (size 0: to the region's end), if inside one region.
     fn pages_in_region(&mut self, addr: u32, size: u32, what: &str) -> Option<(u32, u32)> {
         let region = self.regions.range(..=addr).next_back().map(|(&b, &s)| (b, b as u64 + s as u64));
-        let first = addr & !(PAGE - 1);
+        let first = addr & !(PAGE_SIZE - 1);
         let result = region.and_then(|(_, region_end)| {
-            let end = if size == 0 { region_end } else { round_up(addr.checked_add(size)?, PAGE)? as u64 };
+            let end = if size == 0 { region_end } else { round_up(addr.checked_add(size)?, PAGE_SIZE)? as u64 };
             (end <= region_end && end > first as u64).then_some((first, end as u32))
         });
         if result.is_none() {
@@ -120,9 +117,9 @@ mod tests {
     const TEST_SIZE: u32 = 16 << 20;
     const TESTS_START: u32 = 0x6000_0000;
     /// The C runtime's commit unit.
-    const GROUP: u32 = 8 * PAGE;
+    const GROUP: u32 = 8 * PAGE_SIZE;
     /// macOS' page size on Apple Silicon (bridge::windows::memory::reset).
-    const HOST_PAGE: u32 = 4 * PAGE;
+    const HOST_PAGE: u32 = 4 * PAGE_SIZE;
 
     fn regions(n: u32) -> Regions {
         static RESERVE: std::sync::Once = std::sync::Once::new();
@@ -144,11 +141,11 @@ mod tests {
     #[test]
     fn reserve_rounds_to_64k_and_reuses_released_regions() {
         let mut r = regions(0);
-        let a = r.reserve(None, 16 * GRANULARITY).unwrap(); // the C runtime's 1 MB
+        let a = r.reserve(None, 16 * ALLOCATION_GRANULARITY).unwrap(); // the C runtime's 1 MB
         let b = r.reserve(None, 100).unwrap();
-        assert_eq!((a % GRANULARITY, b), (0, a + 16 * GRANULARITY));
+        assert_eq!((a % ALLOCATION_GRANULARITY, b), (0, a + 16 * ALLOCATION_GRANULARITY));
         let c = r.reserve(None, 100).unwrap();
-        assert_eq!(c, b + GRANULARITY); // 100 bytes take a whole 64 KB
+        assert_eq!(c, b + ALLOCATION_GRANULARITY); // 100 bytes take a whole 64 KB
         assert!(r.release(a));
         assert_eq!(r.reserve(None, 0x8_0000), Some(a)); // the hole is reused
         assert_eq!(r.warnings, 0);
@@ -158,14 +155,14 @@ mod tests {
     fn reserve_at_an_address() {
         let mut r = regions(1);
         let start = TESTS_START + TEST_SIZE;
-        assert_eq!(r.reserve(Some(start + 2 * GRANULARITY + 1234), 0x1000), Some(start + 2 * GRANULARITY));
-        assert_eq!(r.reserve(Some(start + 2 * GRANULARITY), 0x1000), None); // taken
+        assert_eq!(r.reserve(Some(start + 2 * ALLOCATION_GRANULARITY + 1234), 0x1000), Some(start + 2 * ALLOCATION_GRANULARITY));
+        assert_eq!(r.reserve(Some(start + 2 * ALLOCATION_GRANULARITY), 0x1000), None); // taken
     }
 
     #[test]
     fn decommitted_and_released_pages_are_zero() {
         let mut r = regions(2);
-        let a = r.reserve(None, 16 * GRANULARITY).unwrap();
+        let a = r.reserve(None, 16 * ALLOCATION_GRANULARITY).unwrap();
         // The C runtime commits 32 KB groups: group 3 of the region.
         let group = a + 3 * GROUP;
         assert_eq!(r.commit(group, GROUP), Some(group));
@@ -175,12 +172,12 @@ mod tests {
         assert!(r.decommit(group, GROUP));
         assert_eq!((get32(group), get32(group + GROUP - 4), get32(group + GROUP)), (0, 0, 0x5555_5555));
         // A part of a macOS page: cleared byte by byte, neighbours kept.
-        set32(a + PAGE, 7);
-        set32(a + 2 * PAGE, 8);
-        assert!(r.decommit(a + PAGE, PAGE));
-        assert_eq!((get32(a + PAGE), get32(a + 2 * PAGE)), (0, 8));
+        set32(a + PAGE_SIZE, 7);
+        set32(a + 2 * PAGE_SIZE, 8);
+        assert!(r.decommit(a + PAGE_SIZE, PAGE_SIZE));
+        assert_eq!((get32(a + PAGE_SIZE), get32(a + 2 * PAGE_SIZE)), (0, 8));
         assert!(r.release(a));
-        assert_eq!(get32(a + 2 * PAGE), 0);
+        assert_eq!(get32(a + 2 * PAGE_SIZE), 0);
         assert_eq!(get32(group + GROUP), 0);
     }
 
@@ -199,11 +196,11 @@ mod tests {
     fn addresses_outside_regions_fail() {
         let mut r = regions(3);
         let a = r.reserve(None, 0x2_0000).unwrap();
-        assert_eq!(r.commit(a + GRANULARITY + 15 * PAGE, 0x2000), None); // runs past the region's end
-        assert_eq!(r.commit(a - PAGE, 0x1000), None); // before it
-        assert!(!r.release(a + PAGE)); // not its base
+        assert_eq!(r.commit(a + ALLOCATION_GRANULARITY + 15 * PAGE_SIZE, 0x2000), None); // runs past the region's end
+        assert_eq!(r.commit(a - PAGE_SIZE, 0x1000), None); // before it
+        assert!(!r.release(a + PAGE_SIZE)); // not its base
         assert_eq!(r.warnings, 3);
-        assert!(r.decommit(a + GRANULARITY, 0)); // size 0: to the region's end
+        assert!(r.decommit(a + ALLOCATION_GRANULARITY, 0)); // size 0: to the region's end
         assert!(r.release(a));
         assert!(!r.release(a)); // not twice
     }

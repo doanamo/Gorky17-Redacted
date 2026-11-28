@@ -34,6 +34,7 @@
 //! All Metal work goes to the queue the window also uses (display.rs, `metal`), so it runs in
 //! the order it was sent. The only waits are the reads back into guest memory.
 
+use bridge::windows::directx::*;
 use bridge::Flow;
 use bridge::windows::Buffer as GuestBuffer;
 use crate::platform::mac::display::HEIGHT;
@@ -298,20 +299,6 @@ fn reach(filter: Filter) -> usize {
 /// (`shrink_into_memory`). Black reads 0x0821 in memory until the game writes the pixel.
 pub const MARK: u16 = 0x0821;
 
-/// Render states the drawing reads (D3DRENDERSTATETYPE).
-const ZENABLE: u32 = 7;
-const FILLMODE: u32 = 8;
-const ZWRITEENABLE: u32 = 14;
-const TEXTUREMAG: u32 = 17;
-const TEXTUREMIN: u32 = 18;
-const SRCBLEND: u32 = 19;
-const DESTBLEND: u32 = 20;
-const TEXTUREMAPBLEND: u32 = 21;
-const ZFUNC: u32 = 23;
-const ALPHABLENDENABLE: u32 = 27;
-const SPECULARENABLE: u32 = 29;
-const TEXTUREADDRESSU: u32 = 44;
-const TEXTUREADDRESSV: u32 = 45;
 
 const SHADER: &str = include_str!("renderer.metal");
 
@@ -1442,7 +1429,7 @@ impl Renderer {
         };
         let original = texture_surface.and_then(|s| self.textures.get(&s)).map(|e| e.copies[e.current].texture.clone());
         if let (Some(dump), Some(t), Some(surface), Some(masks)) = (self.texture_dump.as_mut(), original.as_ref(), texture_surface, texture_masks) {
-            let sampling = crate::testing::texture_study::Sampling { mag: state(TEXTUREMAG, 2), min: state(TEXTUREMIN, 2), u: state(TEXTUREADDRESSU, 1), v: state(TEXTUREADDRESSV, 1), blend: [state(ALPHABLENDENABLE, 0), state(SRCBLEND, 2), state(DESTBLEND, 1), state(TEXTUREMAPBLEND, 2)] };
+            let sampling = crate::testing::texture_study::Sampling { mag: state(D3DRENDERSTATE_TEXTUREMAG, 2), min: state(D3DRENDERSTATE_TEXTUREMIN, 2), u: state(D3DRENDERSTATE_TEXTUREADDRESSU, 1), v: state(D3DRENDERSTATE_TEXTUREADDRESSV, 1), blend: [state(D3DRENDERSTATE_ALPHABLENDENABLE, 0), state(D3DRENDERSTATE_SRCBLEND, 2), state(D3DRENDERSTATE_DESTBLEND, 1), state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2)] };
             dump.drawn(&self.device, &self.queue, surface, t, masks, sampling);
             let order: Vec<usize> = match &indices {
                 Some(i) => i.iter().map(|&v| v as usize).collect(),
@@ -1457,12 +1444,12 @@ impl Renderer {
             dump.covered(surface, (t.width(), t.height()), self.size.0 as f32 / cols() as f32, &triangles);
         }
         let blend = BlendKey {
-            enabled: state(ALPHABLENDENABLE, 0) != 0,
-            source: state(SRCBLEND, 2),
-            destination: state(DESTBLEND, 1),
+            enabled: state(D3DRENDERSTATE_ALPHABLENDENABLE, 0) != 0,
+            source: state(D3DRENDERSTATE_SRCBLEND, 2),
+            destination: state(D3DRENDERSTATE_DESTBLEND, 1),
         };
         let pipeline = self.pipeline(blend);
-        let (function, write) = if state(ZENABLE, 1) != 0 { (state(ZFUNC, 4), state(ZWRITEENABLE, 1) != 0) } else { (8, false) };
+        let (function, write) = if state(D3DRENDERSTATE_ZENABLE, 1) != 0 { (state(D3DRENDERSTATE_ZFUNC, 4), state(D3DRENDERSTATE_ZWRITEENABLE, 1) != 0) } else { (8, false) };
         let depth_state = self.cached_depth_state(function, write);
         if self.exact_depth.is_some() && primitive == MTLPrimitiveType::Triangle {
             let order: Vec<usize> = match &indices {
@@ -1473,7 +1460,7 @@ impl Renderer {
                 self.exact_depth_triangle([vertices[t[0]], vertices[t[1]], vertices[t[2]]], function, write);
             }
         }
-        let sampler = self.sampler(state(TEXTUREMAG, 2), state(TEXTUREMIN, 2), state(TEXTUREADDRESSU, 1), state(TEXTUREADDRESSV, 1));
+        let sampler = self.sampler(state(D3DRENDERSTATE_TEXTUREMAG, 2), state(D3DRENDERSTATE_TEXTUREMIN, 2), state(D3DRENDERSTATE_TEXTUREADDRESSU, 1), state(D3DRENDERSTATE_TEXTUREADDRESSV, 1));
         let encoder = self.encoder(target, depth);
         if let (Some(surface), Some(pass)) = (texture_surface, &self.pass) {
             if let Some(t) = self.textures.get_mut(&surface) {
@@ -1483,7 +1470,7 @@ impl Renderer {
         encoder.setRenderPipelineState(&pipeline);
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setCullMode(MTLCullMode::None);
-        encoder.setTriangleFillMode(if state(FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
+        encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
         struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4]);
         // A font drawn with a blend that ignores the source's alpha (the status labels' additive
@@ -1496,7 +1483,7 @@ impl Renderer {
             _ => 0,
         };
         let (fill, outline) = font.as_ref().map_or(([1.0; 4], [1.0; 4]), |f| (f.fill, f.outline));
-        let shading = Shading(texture.is_some() as u32, state(TEXTUREMAPBLEND, 2), (state(SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;

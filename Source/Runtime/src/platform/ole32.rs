@@ -6,10 +6,9 @@
 //! COM objects the runtime makes don't need COM's machinery (ddraw.rs and amstream.rs make
 //! their own), so starting and ending COM only counts, and `CoCreateInstance` knows one class.
 
+use bridge::windows::com::{read_guid, S_FALSE, S_OK};
 use bridge::windows::WinCall;
 
-const S_OK: u32 = 0;
-const S_FALSE: u32 = 1;
 
 #[derive(Default)]
 pub struct Ole32 {
@@ -29,7 +28,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "OLE32.DLL!CoCreateInstance" => {
             // (class, outer unknown, context, interface, out): only DirectShow's multimedia
             // stream, for the videos (amstream.rs).
-            let (clsid, iid) = (crate::platform::ddraw::read_guid(c.arg(0)), crate::platform::ddraw::read_guid(c.arg(3)));
+            let (clsid, iid) = (read_guid(c.arg(0)), read_guid(c.arg(3)));
             match crate::platform::amstream::create_instance(&clsid, &iid) {
                 Ok(obj) => {
                     c.set_out(4, obj);

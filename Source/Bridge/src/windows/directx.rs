@@ -2,6 +2,7 @@
 //! runtime's DirectDraw stand-in (ddraw.rs) reads and fills in.
 
 use super::WindowsData;
+use super::com::{Guid, guid};
 use bridge_macros::game_struct;
 
 /// DDSURFACEDESC2, or DDSURFACEDESC (the same fields, `SURFACE_DESC_SIZE` bytes): a surface or
@@ -150,3 +151,119 @@ impl WindowsData for PrimCaps {}
 impl WindowsData for DeviceDesc {}
 impl WindowsData for FindDeviceResult {}
 impl WindowsData for Viewport2 {}
+
+/// The interfaces and devices the game asks for.
+pub const IID_IDIRECTDRAW: Guid = guid(0x6c14db80, 0xa733, 0x11ce, [0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60]);
+pub const IID_IDIRECTDRAW4: Guid = guid(0x9c59509a, 0x39bd, 0x11d1, [0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5]);
+pub const IID_IDIRECT3D3: Guid = guid(0xbb223240, 0xe72b, 0x11d0, [0xa9, 0xb4, 0x00, 0xaa, 0x00, 0xc0, 0x99, 0x3e]);
+pub const IID_IDIRECT3DTEXTURE2: Guid = guid(0x93281502, 0x8cf8, 0x11d0, [0x89, 0xab, 0x00, 0xa0, 0xc9, 0x05, 0x41, 0x29]);
+/// Screen brightness (gamma ramps).
+pub const IID_IDIRECTDRAWGAMMACONTROL: Guid = guid(0x69c11c3e, 0xb46b, 0x11d1, [0xad, 0x7a, 0x00, 0xc0, 0x4f, 0xc2, 0x9b, 0x4e]);
+/// Direct3D's software rasterizer device ("RGB Emulation").
+pub const IID_IDIRECT3DRGBDEVICE: Guid = guid(0xa4665c60, 0x2673, 0x11cf, [0xa3, 0x1a, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56]);
+/// A hardware Direct3D device ("Direct3D HAL").
+pub const IID_IDIRECT3DHALDEVICE: Guid = guid(0x84e63de0, 0x46aa, 0x11cf, [0x81, 0x6f, 0x00, 0x00, 0xc0, 0x20, 0x15, 0x6e]);
+
+/// HRESULTs.
+pub const DD_OK: u32 = 0;
+pub const DDERR_UNSUPPORTED: u32 = 0x8000_4001;
+pub const DDERR_INVALIDPARAMS: u32 = 0x8007_0057;
+pub const DDERR_INVALIDMODE: u32 = 0x8876_0078;
+pub const DDERR_INVALIDOBJECT: u32 = 0x8876_0082;
+pub const DDERR_NOTFOUND: u32 = 0x8876_00ff;
+
+/// DDSURFACEDESC2 flags: which fields are valid.
+pub const DDSD_CAPS: u32 = 0x1;
+pub const DDSD_HEIGHT: u32 = 0x2;
+pub const DDSD_WIDTH: u32 = 0x4;
+pub const DDSD_PITCH: u32 = 0x8;
+pub const DDSD_BACKBUFFERCOUNT: u32 = 0x20;
+pub const DDSD_LPSURFACE: u32 = 0x800;
+pub const DDSD_PIXELFORMAT: u32 = 0x1000;
+pub const DDSD_REFRESHRATE: u32 = 0x2_0000;
+
+/// DDSCAPS: what a surface is.
+pub const DDSCAPS_BACKBUFFER: u32 = 0x4;
+pub const DDSCAPS_COMPLEX: u32 = 0x8;
+pub const DDSCAPS_FLIP: u32 = 0x10;
+pub const DDSCAPS_FRONTBUFFER: u32 = 0x20;
+pub const DDSCAPS_OFFSCREENPLAIN: u32 = 0x40;
+pub const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
+pub const DDSCAPS_SYSTEMMEMORY: u32 = 0x800;
+pub const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
+
+/// DDPIXELFORMAT flags: alpha, RGB, depth.
+pub const DDPF_ALPHAPIXELS: u32 = 0x1;
+pub const DDPF_RGB: u32 = 0x40;
+pub const DDPF_ZBUFFER: u32 = 0x400;
+
+/// DDCAPS: blits can stretch. DDCAPS2: can draw into a window.
+pub const DDCAPS_BLTSTRETCH: u32 = 0x200;
+pub const DDCAPS2_CANRENDERWINDOWED: u32 = 0x0008_0000;
+
+/// Blt flags: wait until the blit can be done.
+pub const DDBLT_WAIT: u32 = 0x0100_0000;
+
+/// D3DDEVICEDESC flags (color model, render bit depths), its color model, and a bit depth.
+pub const D3DDD_COLORMODEL: u32 = 0x1;
+pub const D3DDD_DEVICERENDERBITDEPTH: u32 = 0x80;
+pub const D3DCOLOR_RGB: u32 = 2;
+pub const DDBD_16: u32 = 0x400;
+
+/// Render states (D3DRENDERSTATETYPE) and the wireframe fill mode.
+pub const D3DRENDERSTATE_ZENABLE: u32 = 7;
+pub const D3DRENDERSTATE_FILLMODE: u32 = 8;
+pub const D3DRENDERSTATE_ZWRITEENABLE: u32 = 14;
+pub const D3DRENDERSTATE_TEXTUREMAG: u32 = 17;
+pub const D3DRENDERSTATE_TEXTUREMIN: u32 = 18;
+pub const D3DRENDERSTATE_SRCBLEND: u32 = 19;
+pub const D3DRENDERSTATE_DESTBLEND: u32 = 20;
+pub const D3DRENDERSTATE_TEXTUREMAPBLEND: u32 = 21;
+pub const D3DRENDERSTATE_ZFUNC: u32 = 23;
+pub const D3DRENDERSTATE_ALPHABLENDENABLE: u32 = 27;
+pub const D3DRENDERSTATE_SPECULARENABLE: u32 = 29;
+pub const D3DRENDERSTATE_TEXTUREADDRESSU: u32 = 44;
+pub const D3DRENDERSTATE_TEXTUREADDRESSV: u32 = 45;
+pub const D3DFILL_WIREFRAME: u32 = 2;
+
+/// The interfaces' methods in vtable order.
+pub const IDIRECTDRAW_METHODS: [&str; 23] = [
+    "QueryInterface", "AddRef", "Release", "Compact", "CreateClipper", "CreatePalette", "CreateSurface", "DuplicateSurface",
+    "EnumDisplayModes", "EnumSurfaces", "FlipToGDISurface", "GetCaps", "GetDisplayMode", "GetFourCCCodes", "GetGDISurface",
+    "GetMonitorFrequency", "GetScanLine", "GetVerticalBlankStatus", "Initialize", "RestoreDisplayMode", "SetCooperativeLevel",
+    "SetDisplayMode", "WaitForVerticalBlank",
+];
+/// IDirectDraw4: IDirectDraw's methods, IDirectDraw2's GetAvailableVidMem, then its own four.
+pub const IDIRECTDRAW4_EXTRA: [&str; 5] = ["GetAvailableVidMem", "GetSurfaceFromDC", "RestoreAllSurfaces", "TestCooperativeLevel", "GetDeviceIdentifier"];
+pub const IDIRECT3D3_METHODS: [&str; 12] = [
+    "QueryInterface", "AddRef", "Release", "EnumDevices", "CreateLight", "CreateMaterial", "CreateViewport", "FindDevice",
+    "CreateDevice", "CreateVertexBuffer", "EnumZBufferFormats", "EvictManagedTextures",
+];
+/// IDirectDrawSurface4: IDirectDrawSurface's 36 methods, then IDirectDrawSurface2's, 3's and 4's.
+pub const IDIRECTDRAWSURFACE4_METHODS: [&str; 45] = [
+    "QueryInterface", "AddRef", "Release", "AddAttachedSurface", "AddOverlayDirtyRect", "Blt", "BltBatch", "BltFast",
+    "DeleteAttachedSurface", "EnumAttachedSurfaces", "EnumOverlayZOrders", "Flip", "GetAttachedSurface", "GetBltStatus",
+    "GetCaps", "GetClipper", "GetColorKey", "GetDC", "GetFlipStatus", "GetOverlayPosition", "GetPalette", "GetPixelFormat",
+    "GetSurfaceDesc", "Initialize", "IsLost", "Lock", "ReleaseDC", "Restore", "SetClipper", "SetColorKey",
+    "SetOverlayPosition", "SetPalette", "Unlock", "UpdateOverlay", "UpdateOverlayDisplay", "UpdateOverlayZOrder",
+    "GetDDInterface", "PageLock", "PageUnlock", "SetSurfaceDesc", "SetPrivateData", "GetPrivateData", "FreePrivateData",
+    "GetUniquenessValue", "ChangeUniquenessValue",
+];
+pub const IDIRECTDRAWCLIPPER_METHODS: [&str; 9] = [
+    "QueryInterface", "AddRef", "Release", "GetClipList", "GetHWnd", "Initialize", "IsClipListChanged", "SetClipList", "SetHWnd",
+];
+pub const IDIRECT3DDEVICE3_METHODS: [&str; 42] = [
+    "QueryInterface", "AddRef", "Release", "GetCaps", "GetStats", "AddViewport", "DeleteViewport", "NextViewport",
+    "EnumTextureFormats", "BeginScene", "EndScene", "GetDirect3D", "SetCurrentViewport", "GetCurrentViewport",
+    "SetRenderTarget", "GetRenderTarget", "Begin", "BeginIndexed", "Vertex", "Index", "End", "GetRenderState",
+    "SetRenderState", "GetLightState", "SetLightState", "SetTransform", "GetTransform", "MultiplyTransform",
+    "DrawPrimitive", "DrawIndexedPrimitive", "SetClipStatus", "GetClipStatus", "DrawPrimitiveStrided",
+    "DrawIndexedPrimitiveStrided", "DrawPrimitiveVB", "DrawIndexedPrimitiveVB", "ComputeSphereVisibility", "GetTexture",
+    "SetTexture", "GetTextureStageState", "SetTextureStageState", "ValidateDevice",
+];
+pub const IDIRECT3DTEXTURE2_METHODS: [&str; 6] = ["QueryInterface", "AddRef", "Release", "GetHandle", "PaletteChanged", "Load"];
+pub const IDIRECT3DVIEWPORT3_METHODS: [&str; 21] = [
+    "QueryInterface", "AddRef", "Release", "Initialize", "GetViewport", "SetViewport", "TransformVertices", "LightElements",
+    "SetBackground", "GetBackground", "SetBackgroundDepth", "GetBackgroundDepth", "Clear", "AddLight", "DeleteLight",
+    "NextLight", "GetViewport2", "SetViewport2", "SetBackgroundDepth2", "GetBackgroundDepth2", "Clear2",
+];

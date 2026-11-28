@@ -17,26 +17,17 @@
 //!   values, closes it), so settings survive a crash.
 //! - Key and value names don't care about case, as on Windows.
 
+use bridge::windows::errors::{ERROR_FILE_NOT_FOUND, ERROR_INVALID_HANDLE, ERROR_MORE_DATA, ERROR_SUCCESS};
+use bridge::windows::registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_BINARY, REG_CREATED_NEW_KEY, REG_DWORD, REG_OPENED_EXISTING_KEY, REG_SZ};
 use bridge::Var;
 use bridge::windows::WinCall;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-const HKEY_CURRENT_USER: u32 = 0x8000_0001;
-const HKEY_LOCAL_MACHINE: u32 = 0x8000_0002;
 const ROOTS: [(u32, &str); 2] = [(HKEY_CURRENT_USER, "HKEY_CURRENT_USER"), (HKEY_LOCAL_MACHINE, "HKEY_LOCAL_MACHINE")];
 /// Handles of opened keys: KEY_HANDLES + 4 * index (apart from files.rs' handles).
 const KEY_HANDLES: u32 = 0x0004_0000;
 
-const ERROR_SUCCESS: u32 = 0;
-const ERROR_FILE_NOT_FOUND: u32 = 2;
-const ERROR_INVALID_HANDLE: u32 = 6;
-const ERROR_MORE_DATA: u32 = 234;
-const REG_CREATED_NEW_KEY: u32 = 1;
-const REG_OPENED_EXISTING_KEY: u32 = 2;
-pub const REG_SZ: u32 = 1;
-pub const REG_BINARY: u32 = 3;
-pub const REG_DWORD: u32 = 4;
 
 /// The game's key, as GOG's installer names it.
 const GAME_KEY: &str = "SOFTWARE\\Metropolis\\G17";

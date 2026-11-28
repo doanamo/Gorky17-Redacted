@@ -16,6 +16,7 @@
 //! section 15 applies (nothing that needs cleanup alive while it runs). The dialog's state lives
 //! in the runtime's state, not on the stack.
 
+use bridge::windows::user32::{IDOK, LB_ADDSTRING, LB_ERR, LB_GETCOUNT, LB_GETCURSEL, LB_SELECTSTRING, WM_COMMAND, WM_INITDIALOG};
 use bridge::windows::WinCall;
 
 /// The game's own rasterizer's list item: selected with --software; otherwise the first other
@@ -24,14 +25,6 @@ pub const CHOICE: &str = "Software Renderer";
 /// The open dialog's handle (one at a time: dialog boxes are modal).
 const DIALOG_HANDLE: u32 = 0x0009_0000;
 
-const WM_INITDIALOG: u32 = 0x0110;
-const WM_COMMAND: u32 = 0x0111;
-const IDOK: u32 = 1;
-const LB_ADDSTRING: u32 = 0x0180;
-const LB_GETCURSEL: u32 = 0x0188;
-const LB_GETCOUNT: u32 = 0x018b;
-const LB_SELECTSTRING: u32 = 0x018c;
-const LB_ERR: u32 = u32::MAX;
 
 /// A list box: items (the value the game added, its text) and the selection.
 #[derive(Default)]

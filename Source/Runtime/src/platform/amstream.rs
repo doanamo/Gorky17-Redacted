@@ -23,28 +23,18 @@
 //! addresses are placeholders named "AMSTREAM.DLL!Interface::Method", so `--trace` logs every
 //! call and a method without a stand-in stops the run with its name.
 
+use bridge::windows::com::{E_FAIL, E_NOINTERFACE, E_POINTER, Guid, guid_text, read_guid, REGDB_E_CLASSNOTREG, S_OK};
+use bridge::windows::directshow::{
+    CLSID_AMMULTIMEDIASTREAM, IAMMULTIMEDIASTREAM_METHODS, IDIRECTDRAWMEDIASTREAM_METHODS, IDIRECTDRAWSTREAMSAMPLE_METHODS,
+    IID_IAMMULTIMEDIASTREAM, IID_IDIRECTDRAWMEDIASTREAM, MS_E_NOSTREAM, MSPID_PRIMARYAUDIO, MSPID_PRIMARYVIDEO, STREAMSTATE_RUN,
+};
 use bridge::Var;
 use bridge::windows::types::Rect;
 use bridge::windows::{Buffer, at};
 use bridge::windows::WinCall;
-use crate::platform::ddraw::{Guid, guid, guid_text, read_guid};
 use crate::platform::heap::Heap;
 
-const CLSID_AMMULTIMEDIASTREAM: Guid = guid(0x49c47ce5, 0x9ba4, 0x11d0, [0x82, 0x12, 0x00, 0xc0, 0x4f, 0xc3, 0x2c, 0x45]);
-const IID_IAMMULTIMEDIASTREAM: Guid = guid(0xbebe595c, 0x9a6f, 0x11d0, [0x8f, 0xde, 0x00, 0xc0, 0x4f, 0xd9, 0x18, 0x9d]);
-const IID_IDIRECTDRAWMEDIASTREAM: Guid = guid(0xf4104fce, 0x9a70, 0x11d0, [0x8f, 0xde, 0x00, 0xc0, 0x4f, 0xd9, 0x18, 0x9d]);
-const MSPID_PRIMARYVIDEO: Guid = guid(0xa35ff56a, 0x9fda, 0x11d0, [0x8f, 0xdf, 0x00, 0xc0, 0x4f, 0xd9, 0x18, 0x9d]);
-const MSPID_PRIMARYAUDIO: Guid = guid(0xa35ff56b, 0x9fda, 0x11d0, [0x8f, 0xdf, 0x00, 0xc0, 0x4f, 0xd9, 0x18, 0x9d]);
 
-const S_OK: u32 = 0;
-const E_NOINTERFACE: u32 = 0x8000_4002;
-const E_POINTER: u32 = 0x8000_4003;
-const E_FAIL: u32 = 0x8000_4005;
-const REGDB_E_CLASSNOTREG: u32 = 0x8004_0154;
-/// MS_E_NOSTREAM: no stream of that purpose.
-const MS_E_NOSTREAM: u32 = 0x8004_0402;
-/// STREAMSTATE_RUN.
-const STREAMSTATE_RUN: u32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Interface {
@@ -57,20 +47,6 @@ enum Interface {
     Sample,
 }
 
-const IAMMULTIMEDIASTREAM_METHODS: [&str; 19] = [
-    "QueryInterface", "AddRef", "Release", "GetInformation", "GetMediaStream", "EnumMediaStreams", "GetState", "SetState",
-    "GetTime", "GetDuration", "Seek", "GetEndOfStreamEventHandle", "Initialize", "GetFilterGraph", "GetFilter",
-    "AddMediaStream", "OpenFile", "OpenMoniker", "Render",
-];
-const IDIRECTDRAWMEDIASTREAM_METHODS: [&str; 15] = [
-    "QueryInterface", "AddRef", "Release", "GetMultiMediaStream", "GetInformation", "SetSameFormat", "AllocateSample",
-    "CreateSharedSample", "SendEndOfStream", "GetFormat", "SetFormat", "GetDirectDraw", "SetDirectDraw", "CreateSample",
-    "GetTimePerFrame",
-];
-const IDIRECTDRAWSTREAMSAMPLE_METHODS: [&str; 10] = [
-    "QueryInterface", "AddRef", "Release", "GetMediaStream", "GetSampleTimes", "SetSampleTimes", "Update",
-    "CompletionStatus", "GetSurface", "SetRect",
-];
 
 impl Interface {
     fn name(self) -> &'static str {

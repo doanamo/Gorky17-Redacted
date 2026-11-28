@@ -16,9 +16,16 @@ use std::num::NonZeroU32;
 use std::ffi::{CStr, c_char};
 use std::sync::{Mutex, OnceLock};
 
+pub mod com;
+pub mod directshow;
 pub mod directx;
+pub mod errors;
+pub mod kernel32;
 pub mod memory;
+pub mod miles;
+pub mod registry;
 pub mod types;
+pub mod user32;
 
 /// The exe's instance handle: its load address (the loader maps it at its preferred base).
 pub const INSTANCE: u32 = 0x0040_0000;
