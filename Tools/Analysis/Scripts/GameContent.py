@@ -365,6 +365,10 @@ def main():
         rows.append((f"`{b}`", ", ".join(f"{n} ×{c}" if c > 1 else n for n, c in sorted(foes.items())) or "-",
                      sum(foes.values()), "; ".join(fr) or "nothing", "**cut**" if b in dead_battles else "used"))
     table(["Battle", "Enemies", "Count", "Started from (function)", "Status"], rows)
+    # Boss fights: the battle's .lev sets bossmonsterLevel (the game then plays boss music).
+    bosses = [b for b in battles if any(n.lower().endswith(".lev") and re.search(rb"\bbossmonsterLevel\s*=\s*1\b", t)
+                                        for n, t in locs[b].items())]
+    print("Boss fights (their `.lev` sets `bossmonsterLevel = 1`; the game plays boss music for them):", ", ".join(f"`{b}`" for b in bosses) + "\n")
 
     print("### Monsters and enemies\n")
     rows = []
@@ -455,7 +459,7 @@ def main():
     print(f"RESULT templates={len(item_templates)} weapons={len(weapons)} unused-weapons={len(never_weapons)} "
           f"unused-items={len(never) - len(never_weapons)} unused-complete={len(complete)} "
           f"exe-item-templates={len(exe_items)} orphan-ammo={len(orphan)} "
-          f"locations={len(places)} battles={len(battles)} unloaded-locations={len(unloaded)} cut-battles={len(dead_battles)} "
+          f"locations={len(places)} battles={len(battles)} unloaded-locations={len(unloaded)} cut-battles={len(dead_battles)} boss-battles={len(bosses)} "
           f"fighter-templates={len(ft_templates)} cut-fighters={len(cut_ft)} engine-fighters={len(engine_ft)} "
           f"placed-fighters={sum(placed_ft.values())} attacks={len(wp_templates)} cut-attacks={len(cut_wp)} "
           f"heroes={len(heroes)} actors={len(acts)} location-items={len(direct_items)} name-only={len(name_only)} "

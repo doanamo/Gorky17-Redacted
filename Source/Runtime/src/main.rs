@@ -220,6 +220,11 @@ pub struct State {
     /// --original-stun-turns: the player's freezing and tranquilizing weapons stun an enemy for
     /// two turns, as the original (stun_turns.rs; by default one).
     pub short_stuns: bool,
+    /// `--enemy-health SCALE`: every enemy but a boss starts its battle with its health and
+    /// maximum times SCALE (0.1-10, default 1.3; enemy_health.rs); `--boss-health SCALE` the
+    /// same for the bosses (default 1.0). `--original-enemy-health` keeps both at 1.0.
+    pub enemy_health: f32,
+    pub boss_health: f32,
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
@@ -468,6 +473,11 @@ pub fn state() -> &'static mut State {
     unsafe { (*(&raw mut STATE)).as_mut().expect("runtime not started") }
 }
 
+/// A health scale from the command line (`--enemy-health`, `--boss-health`): 0.1-10, else the default.
+fn health_scale(given: Option<String>, default: f32) -> f32 {
+    given.and_then(|v| v.parse().ok()).filter(|v: &f32| (0.1..=10.0).contains(v)).unwrap_or(default)
+}
+
 /// Sets the runtime's state, once, before the game's first thread starts.
 #[allow(unsafe_code)] // see STATE
 fn set_state(state: State) {
@@ -633,7 +643,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--level", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--level", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -714,6 +724,8 @@ fn game() {
         aggressive_enemies: !flag("--original-enemy-ai"),
         short_stuns: !flag("--original-stun-turns"),
         original_death_wait: flag("--original-death-wait"),
+        enemy_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--enemy-health"), 1.3) },
+        boss_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--boss-health"), 1.0) },
         software_zoom: flag("--software-zoom"),
         frame_arrows: flag("--frame-arrows"),
         original_arrows: flag("--original-arrows"),

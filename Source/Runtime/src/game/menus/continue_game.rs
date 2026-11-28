@@ -17,7 +17,7 @@
 use bridge::crt::{fclose, fopen};
 use bridge::fades::{FADE_LEVEL, fade_to};
 use bridge::menu::{MenuItem, ROOT_MENU, build_main_menu, load_game, menu_to_game};
-use bridge::program::{GAME_RUNNING, game_file_path};
+use bridge::program::{CURRENT_LEVEL, game_file_path};
 use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
 use bridge::{Flow, with_game_str};
 use std::time::SystemTime;
@@ -52,7 +52,7 @@ pub fn newest_slot() -> Option<u32> {
 pub fn build_menu() -> Flow {
     build_main_menu::original();
     crate::game::menus::quick_save::add_slots();
-    if GAME_RUNNING.get() == 0 {
+    if CURRENT_LEVEL.get().is_none() {
         if let Some(slot) = newest_slot() {
             add_button();
             eprintln!("gorky17: main menu: continue button added (newest save: slot {slot})");

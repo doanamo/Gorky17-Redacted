@@ -441,7 +441,7 @@ echo "== Our names for the game's functions (the bridge's #[game_function] decla
 $P/CheckFunctionNames.py Source/Bridge/src "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=448 sure=266 guess=182"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=449 sure=267 guess=182"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
@@ -557,6 +557,7 @@ expect "content: locations"                 "$(res locations)" 23
 expect "content: battles"                   "$(res battles)" 44
 expect "content: locations nothing loads"   "$(res unloaded-locations)" 0
 expect "content: battles nothing live starts" "$(res cut-battles)" 0
+expect "content: boss battles (bossmonsterLevel)" "$(res boss-battles)" 10
 expect "content: fighter templates"         "$(res fighter-templates)" 45
 expect "content: fighters never placed"     "$(res cut-fighters)" 3
 expect "content: fighters made by the engine" "$(res engine-fighters)" 3

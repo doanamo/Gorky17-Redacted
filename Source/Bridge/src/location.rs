@@ -9,6 +9,15 @@ use crate::world::WorldObject;
 /// The object the location is drawing: location_frame sets it in its main pass (only with shadows on); the late pass (statuses, a dying enemy's fade-out) leaves the main pass's last.
 pub const DRAWING_OBJECT: Var<Option<WorldObject>> = Var::at(0x0059_2868);
 
+/// A level: the object a location's or battle's .lev file makes (object_load), with its script.
+#[game_struct]
+pub struct Level {
+    /// Points at its script variable bossmonsterLevel: 1 in the battles the game counts as boss
+    /// fights (their .lev's init sets it; change_location then plays boss music), else 0.
+    #[at(0x394)]
+    boss_battle: Option<Var<i32>>,
+}
+
 /// Not 0 while the cutscene letterbox is on (PANORAMA_ON; location_mode_draw draws its bars).
 pub const PANORAMA_ON: Var<u32> = Var::at(0x0064_eb14);
 /// The letterbox bars' height in rows (the setting gui_panorama_height, read at start).
@@ -90,3 +99,7 @@ pub fn signature_draw();
 /// location_frame's last step: the current mode's draw (CURRENT_MODE, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches.
 #[game_function(0x0045_ac10, untyped, sure)]
 pub fn location_mode_draw();
+
+/// Thiscall: the constructor of a level (class 0x50b888, for every .lev: object_load, f_00473cd0): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).
+#[game_function(0x004b_4620, untyped, sure, hook = entry)]
+pub fn level_init();

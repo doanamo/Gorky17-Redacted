@@ -14,8 +14,9 @@ pub const TICKS: Var<u32> = Var::at(0x0054_c46c);
 pub const TICK_FRACTION: Var<f32> = Var::at(0x0053_5958);
 /// The quit state: 0 running, 1 close asked (the window procedure sets it for WM_CLOSE), 2 ending; the message pump ends the game when it is set.
 pub const QUIT: Var<u32> = Var::at(0x0053_5888);
-/// Not 0 while a game is running (the menu then has "resume" and "save").
-pub const GAME_RUNNING: Var<u32> = Var::at(0x0059_2840);
+/// The current location's or battle's level (the object its .lev file makes); none while no
+/// game is running (the menu then has neither "resume" nor "save").
+pub const CURRENT_LEVEL: Var<Option<crate::location::Level>> = Var::at(0x0059_2840);
 
 /// WinMain: builds the device list, shows the driver dialog, runs the game.
 #[game_function(0x0040_12a0, untyped, sure, hook = entry)]

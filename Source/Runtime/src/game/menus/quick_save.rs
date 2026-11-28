@@ -31,7 +31,7 @@ use bridge::menu::{
     CURRENT_MENU, LOAD_MENU, MENU_THUMBNAIL, Menu, MenuItem, SAVE_MENU, capture_menu_thumbnail, game_state_blocks_save, menu_refresh, release_menu_thumbnail,
     save_game,
 };
-use bridge::program::{CURRENT_SCREEN, GAME_RUNNING, SCREEN_LOCATION, game_file_path};
+use bridge::program::{CURRENT_SCREEN, CURRENT_LEVEL, SCREEN_LOCATION, game_file_path};
 use bridge::renderer::{BLEND_ADD, pop_blend_mode, push_blend_mode, set_blend_mode};
 use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
 use bridge::{Flow, GameStr, with_game_str};
@@ -171,7 +171,7 @@ pub fn refresh_menu(menu: Menu) -> Flow {
 
 /// Where the Escape menu offers "save".
 fn can_save() -> bool {
-    GAME_RUNNING.get() != 0 && BATTLE_RUNNING.get() == 0 && !game_state_blocks_save()
+    CURRENT_LEVEL.get().is_some() && BATTLE_RUNNING.get() == 0 && !game_state_blocks_save()
 }
 
 /// Writes the save and its picture into the quick slot (the slot widget's save, `f_00415830`,
@@ -198,7 +198,7 @@ pub fn frame() -> Flow {
     if request == NONE {
         return Flow::RunOriginal;
     }
-    let in_game = GAME_RUNNING.get() != 0 && CURRENT_SCREEN.get() == SCREEN_LOCATION;
+    let in_game = CURRENT_LEVEL.get().is_some() && CURRENT_SCREEN.get() == SCREEN_LOCATION;
     if request == SAVE {
         if in_game && can_save() {
             with_game_str(TEXT, save);

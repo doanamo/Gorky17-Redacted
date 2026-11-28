@@ -160,6 +160,8 @@ Generated: the output of `GameContent.py` from "Locations" on (regenerate with `
 | `05__lab_rightlowercorner` | Harvester ×2, Sister of Mercy ×2 | 4 | `05_laboratory` (update) | used |
 | `05__lab_thelastbattle` | Lamare, Zmutowany Dobrovsky (Mutated Dobrovsky) | 2 | scriptlet `lab-lamare_dying` | used |
 
+Boss fights (their `.lev` sets `bossmonsterLevel = 1`; the game plays boss music for them): `01__port_citadel`, `01__port_courtyard`, `01__port_store`, `03__museum_fatman`, `03__museum_guard`, `03__museum_stinger`, `04__city_backofvideoshop`, `04__city_passing`, `04__elevator_messiah`, `05__lab_incubus`
+
 ### Monsters and enemies
 
 | Template | Name | Model | HP | Level | Armor | Moves | Attacks | Placed (in battles) | Status |

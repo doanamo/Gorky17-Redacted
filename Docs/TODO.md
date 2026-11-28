@@ -106,12 +106,10 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Add two active weapon slots that can be switched between quickly [Medium]
 - Check on screen, in several battles, that enemies close in and attack with the new planning (`enemy_ai.rs`): no enemy backs away or waits out of reach while it could come closer, the ones in a passage queue up behind each other, and the safety they still keep looks sensible; tune its margins [Medium]
+- Check on screen, in a few battles, that the enemies' extra health (`enemy_health.rs`) shows in their unit cards and health bars, and tune the default 1.3 against how long fights take [Medium]
 - Check on screen that the shorter enemy-turn pauses (`enemy_turn.rs`) still let the player follow each enemy (the "Enemy Turn" text, the target shown before an attack, the damage after it) and tune the default share (33%); see whether the heroes' own attacks have pauses worth the same [Medium]
 - Tranquilized human enemies should play the kneel animation, as when they defend [Low]
 - Invisible enemies should be introduced earlier in the game [Low]
-
-### Hard mode
-- Increase enemy health in Hard mode [Medium]
 
 ## Balance
 
@@ -125,6 +123,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Check that every option the game offers is kept between runs (`Saves/Registry.reg`) (from the Phase 4 roadmap) [Low]
 - Change `Saves/Registry.reg` into a readable config file (INI, JSON or similar) [Medium]
 - Offer the enemies' planning (aggressive by default, `enemy_ai.rs`; the original with `--original-enemy-ai`) in a settings screen; it is a start-up switch now [Low]
+- Offer the enemies' and bosses' health scales (`enemy_health.rs`, `--enemy-health`, `--boss-health`) in a settings screen [Low]
 - Remember the music's Cmd+M off/on state between runs (`audio.rs`), and show a toast when it changes [Low]
 
 ## Optimisation
