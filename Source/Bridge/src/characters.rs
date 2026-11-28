@@ -126,6 +126,14 @@ impl WorldObject {
     pub fn is_actor(self) -> bool {
         crate::machine::rd32(self.0.get()) == 0x0050_868c
     }
+    /// The object as the museum terminal's class (0x50df40), when it is one: what
+    /// character_create makes for classType 5, which only `03mm_monitor.hro` sets. It is the
+    /// heroes' class with a drawing of its own (vtable +0x50 is 0x4bcf90, not character_draw), so
+    /// neither `is_fighter` nor `as_character` takes it; its health and maximum are bound as any
+    /// fighter's (the fighter constructor `f_0048e0a0`, through the heroes' `f_00492340`).
+    pub fn as_terminal(self) -> Option<Character> {
+        (crate::machine::rd32(self.0.get()) == 0x0050_df40).then(|| Character(self.0))
+    }
 }
 
 /// object_draw's call in character_draw_model for the character's own model (the weapon in its hands is drawn by character_draw_weapon, from 0x429768; other objects' models from elsewhere).

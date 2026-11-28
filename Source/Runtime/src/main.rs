@@ -229,6 +229,9 @@ pub struct State {
     /// same for the bosses (default 1.0). `--original-enemy-health` keeps both at 1.0.
     pub enemy_health: f32,
     pub boss_health: f32,
+    /// The museum terminal the party protects starts its battle with 120 health instead of 75
+    /// (enemy_health.rs); `--original-enemy-health` keeps its 75.
+    pub terminal_health: bool,
     /// `--enemy-damage FILE`: enemy attacks deal the damage of that balance table instead of the
     /// built-in one (enemy_damage.rs, `enemy_damage.txt`); `--original-enemy-damage` keeps every
     /// attack template's own damage.
@@ -735,6 +738,7 @@ fn game() {
         original_death_wait: flag("--original-death-wait"),
         enemy_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--enemy-health"), 1.3) },
         boss_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--boss-health"), 1.0) },
+        terminal_health: !flag("--original-enemy-health"),
         enemy_damage: game::battle::enemy_damage::Table::new(flag("--original-enemy-damage"), value("--enemy-damage")),
         software_zoom: flag("--software-zoom"),
         frame_arrows: flag("--frame-arrows"),
