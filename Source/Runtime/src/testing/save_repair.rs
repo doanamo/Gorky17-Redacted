@@ -27,11 +27,14 @@
 //!   does (02_serwers enables MacFadden when the party meets her, before she joins);
 //! - `leave HERO`: HERO leaves the party, as the script command `SETHERO(HERO, 0)` does: the
 //!   party flag set, then `party_refresh` (ReproParty.sh); `join HERO` the other way, as
-//!   `SETHERO(HERO, 1)` (ReproMacFadden.sh: MacFadden in the party before she dies).
+//!   `SETHERO(HERO, 1)` (ReproMacFadden.sh: MacFadden in the party before she dies);
+//! - `state NAME KIND`: starts the state KIND on the level's fighter NAME by the game's own
+//!   `fighter_start_state` (`f_004900f0`), as a hit with a weapon that has it does (2 frozen,
+//!   4 flammable, 6 tranquilized; the fighter's resistance can refuse it): ReproFreeze.sh.
 //!
 //! Prints `gorky17: repair: ...` lines.
 
-use bridge::heroes::hero_update_held;
+use bridge::heroes::{fighter_start_state, hero_update_held};
 use bridge::items::{PLACE_BAG, PLACE_HAND};
 use bridge::script::{ScriptArgs, script_item_new, script_weapon_new, start_scriptlet};
 use bridge::world::objects;
@@ -49,6 +52,7 @@ pub enum Action {
     Leave(String),
     Join(String),
     Enable(String),
+    State(String, u32),
 }
 
 /// The parsed option: the frame and its actions (None if it does not parse).
@@ -66,6 +70,7 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
             ["leave", hero] => Some(Action::Leave(hero.to_string())),
             ["join", hero] => Some(Action::Join(hero.to_string())),
             ["enable", name] => Some(Action::Enable(name.to_string())),
+            ["state", name, kind] => Some(Action::State(name.to_string(), kind.parse().ok()?)),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -135,6 +140,13 @@ pub fn run(actions: &[Action]) {
                 }
                 None => eprintln!("gorky17: repair: {name}: no such object"),
             },
+            Action::State(name, kind) => match objects(100_000).find(|o| o.is_named(name.as_bytes())).and_then(|o| o.as_character()) {
+                Some(fighter) => {
+                    let started = fighter_start_state(fighter, *kind, 0) != 0;
+                    eprintln!("gorky17: repair: {name}: state {kind} {}", if started { "started" } else { "refused" });
+                }
+                None => eprintln!("gorky17: repair: {name}: no such character"),
+            },
             Action::Leave(name) | Action::Join(name) => {
                 // The party flag: 0 in the party, 1 not.
                 let (flag, done) = if matches!(action, Action::Join(_)) { (0, "joined") } else { (1, "left") };
@@ -193,6 +205,7 @@ mod tests {
             parse("1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"),
             Some((1000, vec![Action::Equip("cw_rocket_launcher.s".into(), "Sullivan".into()), Action::Ammo("ca_rockets.s".into(), "Sullivan".into(), 5)]))
         );
+        assert_eq!(parse("1000;state 01b_sfinks 2"), Some((1000, vec![Action::State("01b_sfinks".into(), 2)])));
         assert_eq!(parse("380;fly bt"), None);
         assert_eq!(parse("x;give bt"), None);
     }

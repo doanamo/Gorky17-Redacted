@@ -68,6 +68,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
+- A frozen fighter looks different by renderer (`ReproFreeze.sh`): the Software Renderer draws it solid blue, Metal with its own textures and no tint. While frozen the game sets +0x3264 to 100 (`fighter_start_state` `f_004900f0`); find what reads it and whether the original's Direct3D path tints the model [Runtime · Medium]
 - `RunReports.sh` fails in a worktree with its default output folder: Ghidra's headless analyzer refuses a project path with an element starting with `.` (`.worktrees`), and the absolute path fails too as it holds a space and `$logs` is unquoted. Workaround: pass a symlink without dot or space to `Tools/Analysis/Output` as the output folder [Analysis · Medium]
 - The shadow map's per-object code (`render/shadows/map.rs`: caster test, feet depth samples) takes the drawn object from the location's current object (0x592868), which the late drawing pass leaves at the main pass's last object, so a dying enemy's fade-out could be taken for that object (a hero, say, whose shadow then gains the fading body). Check with `ReproDeath.sh` and `--log-shadow`, and take the character as `render/models/mod.rs` does if so [Graphics · Low]
 - After leaving full screen and coming back (render scale on), taking a drawable waits 7–8 ms on average on the presenter thread and about 1 frame in 10 is replaced before the window shows it (454 of 503); the game keeps 120. Find why the window server holds the drawables longer then (not at the first full screen: under 1 ms) [Frame rate · Medium]
@@ -95,7 +96,8 @@ Things the original game does on purpose or by oversight that the port could do 
 - Show the damage range and hit chance when attacking enemies [Medium]
 - Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses; `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
-- Frozen status text is missing: the label over a character (`character_status_draw` `f_004dc700`) has texts only for stunned, poisoned, flammable and enraged (`string.tab` 526-530); find the frozen state's flag and add a text for it [Medium]
+- Move the quick save toast's texts ("quick save" and the others, `quick_save.rs`, English only) into `texts.txt` with all six languages [Low]
+- Check our German, Spanish, French and Russian lines of `texts.txt` against those releases (only English and Polish have been compared with their release's own texts): their style next to the game's own status labels (string.tab 526-530), and that the Russian release's fonts draw Windows-1251 Cyrillic [Low]
 
 ## Gameplay
 

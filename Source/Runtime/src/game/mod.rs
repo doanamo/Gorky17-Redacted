@@ -7,3 +7,4 @@ pub mod menus;
 pub mod motion;
 pub mod widescreen;
 pub mod span_patch;
+pub mod texts;

@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, enemy_turn, hud_restore, panel_hero, portrait};
+use crate::game::battle::{aim, enemy_turn, hud_restore, panel_hero, portrait, status_label};
 use crate::game::items::{chest_take, inventory_close, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, ui_mouse};
@@ -20,8 +20,8 @@ use crate::platform::mac::cursor;
 use crate::state;
 use crate::testing::studies;
 use bridge::{
-    Flow, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
-    renderer, shadows, software, sound, sprites, video, world,
+    Flow, battle, canvas, characters, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
+    renderer, shadows, software, sound, sprites, video, with_game_str, world,
 };
 
 /// A mesh part's faces: `--log-meshes` prints it, the smoothing notes the part, the shadow maps
@@ -103,12 +103,15 @@ pub fn install() {
         battle::game_over_start::replace(widescreen::game_over_start),
         canvas::draw_menu_text::replace(|this, x, y, text, scale, colour, flag| {
             let moved = widescreen::game_over_text_x(x);
-            if moved == x {
-                return Flow::RunOriginal;
+            let line = status_label::line_with_frozen(text);
+            match line {
+                None if moved == x => return Flow::RunOriginal,
+                None => canvas::draw_menu_text::original(this, moved, y, text, scale, colour, flag),
+                Some(line) => with_game_str(&line, |line| canvas::draw_menu_text::original(this, moved, y, line, scale, colour, flag)),
             }
-            canvas::draw_menu_text::original(this, moved, y, text, scale, colour, flag);
             Flow::Done(())
         }),
+        characters::character_status_draw::replace(status_label::status_draw),
         menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),
         menu::menu_draw_shadows::replace(|| wide_menu::draw_wrapper(menu::menu_draw_shadows::original, false)),
         menu::menu_draw_title::replace(|| wide_menu::draw_wrapper(menu::menu_draw_title::original, false)),

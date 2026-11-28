@@ -102,6 +102,8 @@
 //!                      at the game's loudness (soundtrack.rs)
 //!   --soundtrack-levels  the soundtrack at its own (mastered, louder) levels
 //!   --original-music   the game's own music even when a soundtrack is there
+//!   --original-status-label  no "frozen" in the label over a frozen character (the original
+//!                      has no text for it; status_label.rs)
 //!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
@@ -324,6 +326,9 @@ pub struct State {
     /// --original-text-edges: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
+    /// --original-status-label: no "frozen" in the label over a frozen character, as in the
+    /// original (status_label.rs).
+    pub original_status_label: bool,
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 (the default; render/shadows/resolution.rs) or 1024.
     pub shadow_texture: u32,
@@ -422,6 +427,8 @@ pub struct State {
     pub miles: platform::miles::Miles,
     /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --original-music).
     pub soundtrack: game::menus::soundtrack::Soundtrack,
+    /// The port's own texts in the release's language (texts.rs).
+    pub texts: game::texts::Texts,
 }
 
 /// Whether --save-screens saves the n-th picture (`State::screens_every`, `screens_from`).
@@ -613,6 +620,7 @@ fn game() {
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
     let soundtrack = game::menus::soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), flag("--soundtrack-levels"), &game);
+    let texts = game::texts::Texts::new(&game);
     platform::registry::start(saves.join("Registry.reg"), platform::files::INSTALL_FOLDER);
     let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| platform::input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
         None => Vec::new(),
@@ -720,6 +728,7 @@ fn game() {
         original_item_use: flag("--original-item-use"),
         original_blood: flag("--original-blood"),
         original_text_edges: flag("--original-text-edges"),
+        original_status_label: flag("--original-status-label"),
         original_depth_lock: flag("--original-depth-lock"),
         original_interface_lock: flag("--original-interface-lock"),
         shadow_texture: render::shadows::resolution::side(flag("--original-shadows"), value("--shadow-texture")),
@@ -773,6 +782,7 @@ fn game() {
         amstream: platform::amstream::AmStream::default(),
         miles: platform::miles::Miles::default(),
         soundtrack,
+        texts,
     });
 
     // The first thread: data block and stack; then the entry point, as if called.

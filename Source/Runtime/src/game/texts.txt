@@ -1,0 +1,15 @@
+# The port's own texts: what the game's language table (lang.dat's string.tab) lacks, for the
+# features we add (texts.rs). One line each: a key, a language (the two letters of the language
+# code in GOG's goggame-1207658744.info), then the text in UTF-8 to the end of the line.
+# Every key needs an English line: a language without a line shows the English text.
+# Write each text in the style of the game's own texts around it. Only the English and Polish
+# lines have been compared with their release's own texts.
+
+# The frozen state in the label over a character (status_label.rs), after the game's own
+# states (string.tab 526-530: "tranquilized", "poisoned", "flammable", "enraged"; lower case).
+frozen  en  frozen
+frozen  de  eingefroren
+frozen  es  congelado
+frozen  fr  gelé
+frozen  pl  zamrożony
+frozen  ru  заморожен

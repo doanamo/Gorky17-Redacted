@@ -207,16 +207,16 @@ pub fn pop_depth_test();
 pub fn set_depth_test();
 
 /// Saves the depth write setting (ZWRITEENABLE) on a stack of 8.
-#[game_function(0x0040_8980, untyped, sure)]
+#[game_function(0x0040_8980, cdecl, sure)]
 pub fn push_depth_write();
 
 /// Restores the depth write setting saved by push_depth_write.
-#[game_function(0x0040_89f0, untyped, sure)]
+#[game_function(0x0040_89f0, cdecl, sure)]
 pub fn pop_depth_write();
 
 /// Depth write on or off (ZWRITEENABLE), or the Software Renderer's own.
-#[game_function(0x0040_8a40, untyped, sure)]
-pub fn set_depth_write();
+#[game_function(0x0040_8a40, cdecl, sure)]
+pub fn set_depth_write(on: u32);
 
 /// Saves the blend mode (set_blend_mode) on a stack of 8.
 #[game_function(0x0040_8a90, cdecl, sure)]

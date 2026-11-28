@@ -1,13 +1,27 @@
 //! Characters (heroes, enemies, obstacles): making and drawing them.
 
 use bridge_macros::{game_function, game_struct};
-use crate::Var;
+use crate::canvas::MenuFont;
+use crate::value::fixed;
+use crate::{GameStr, Var};
 use crate::heroes::Hero;
 use crate::world::WorldObject;
 
 /// A character (hero, enemy, obstacle, animated scenery): a world object drawn by `character_draw`.
 #[game_struct]
 pub struct Character {
+    /// Its screen rectangle's left edge (`character_screen_rect` works it out on each tick).
+    #[at(0x64)]
+    screen_left: i32,
+    /// Its screen rectangle's top edge.
+    #[at(0x68)]
+    screen_top: i32,
+    /// Its screen rectangle's right edge.
+    #[at(0x6c)]
+    screen_right: i32,
+    /// Non-zero while a cutscene hides it ("away").
+    #[at(0x3114)]
+    away: u32,
     /// Points at its x, y and z in the world (character_draw_model sets the model's transform from them).
     #[at(0x2_456c)]
     x: Option<Var<f32>>,
@@ -25,6 +39,10 @@ pub struct Character {
     /// Points at its maximum health.
     #[at(0x2_48ac)]
     max_health: Option<Var<i32>>,
+    /// Turns left frozen (fighter_start_state; 0 when not): it can neither move nor attack, and
+    /// the game's status label has no text for it (status_label.rs adds one).
+    #[at(0x2_48e0)]
+    frozen: i32,
 }
 
 impl Character {
@@ -113,6 +131,16 @@ pub fn obstacle_create();
 #[game_function(0x004b_d830, untyped, guess)]
 pub fn obstacle_i_create();
 
-/// A character's status over it (vtable +0x54 of the character classes): character_draw_fading first (location_frame's late pass, which leaves 0x592868 unset), then the "Flame" sprite when +0x248dc and +0x3130 are set, then the label (string.tab 526-530: +0x248f4 stunned, +0x248e4 and +0x248e8 poisoned, +0x248ec flammable, +0x248fc enraged) in the 3d_msg font at half scale, additive (blend mode 1).
-#[game_function(0x004d_c700, untyped, sure)]
-pub fn character_status_draw();
+/// A character's status over it (vtable +0x54 of the character classes): character_draw_fading first (location_frame's late pass, which leaves 0x592868 unset), then the "Flame" sprite when +0x248dc and +0x3130 are set, then the label: the texts of string.tab 526-530 (+0x248f4 tranquilized, +0x248e4 and +0x248e8 poisoned, +0x248ec flammable, +0x248fc enraged) joined by STATUS_LABEL_SEPARATOR, none for frozen (+0x248e0); drawn unless empty or the character is away, with draw_menu_text in STATUS_FONT at half scale, centred on the screen rectangle, STATUS_LABEL_RAISE below its top, in STATUS_LABEL_COLOUR, additive (blend mode 1) without depth writes; hooked (status_label.rs).
+#[game_function(0x004d_c700, thiscall, sure, hook = replace)]
+pub fn character_status_draw(this: Character);
+
+/// The font of the texts over characters (the status labels): "3d_msg" (load_interface_sprites).
+pub const STATUS_FONT: Var<Option<MenuFont>> = Var::at(0x0065_1cc8);
+/// What the status label's y adds to the top of the character's screen rectangle.
+pub const STATUS_LABEL_RAISE: Var<i32> = Var::at(0x006d_2f5c);
+/// The status label's colour, its bytes red, green, blue (character_status_draw passes it to
+/// draw_menu_text as 0x00RRGGBB).
+pub const STATUS_LABEL_COLOUR: Var<u32> = Var::at(0x006d_2f74);
+/// What joins two states in a status label: " + ".
+pub const STATUS_LABEL_SEPARATOR: GameStr = GameStr(fixed(0x0052_ebf8));

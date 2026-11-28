@@ -68,6 +68,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Portraits marked** in the battle panel while in the inventory. `portrait.rs`. Off: none.
 - **Click cancels a target mode** without the panel acting on it. `aim.rs`. Off: none.
 - **Hidden panel comes back** when a battle or cutscene starts or ends and after a location loads. `hud_restore.rs`. Off: `--original-hud`.
+- **Frozen in the status label**: a frozen character's label says so ("frozen", "zamrożony", in the release's language), alone or after its other states. `status_label.rs`, `texts.txt`. Off: `--original-status-label`.
 - **Loading spinner** shows at least two full turns. `loading.rs`. Off: none.
 - **Developer console** opens with F11 or ` ~ without the developer switch. `console.rs`. Off: `--original-console`.
 - **Timing overlay**: console command `fps` (frames a second, longest frame, CPU and GPU time). `fps_overlay.rs`. Off: none (`--fps`).

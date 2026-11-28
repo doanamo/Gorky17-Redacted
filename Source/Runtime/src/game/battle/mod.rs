@@ -1,8 +1,9 @@
 //! The battle interface: aiming, the enemies' turn, the battle panel's portraits and item list,
-//! the hidden HUD's return.
+//! the hidden HUD's return, the frozen state in the label over a character.
 
 pub mod aim;
 pub mod enemy_turn;
 pub mod panel_hero;
 pub mod portrait;
 pub mod hud_restore;
+pub mod status_label;

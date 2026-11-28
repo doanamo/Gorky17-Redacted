@@ -612,6 +612,15 @@ Entry point `video_skip.rs`.
 - **Checking:** each cut logs `enemy turn: pause …`; run `--level 04__city_hotelentrance --skip-intro-videos --input Source/Verify/Inputs/BattleSqueaker.txt` with and without `--original-enemy-pauses`. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the one after an attacking enemy. The original also starts the next enemy at once after an attack when that pause is not set, with the damage number still fading.
 - **Not checked on screen.**
 
+### States and the status label
+- **States** start in `fighter_start_state` (`f_004900f0`, kind and attacker) when the fighter's resistance and armour allow: burning (fire), frozen (freeze: 2 or 3 turns; it can neither move nor attack), poisoned (gas), flammable, tranquilized; most are a count of turns on the character. The liquid nitrogen thrower freezes.
+- **The label over a character** (`character_status_draw` `f_004dc700`) joins string.tab 526-530 (tranquilized, poisoned twice, flammable, enraged; the bridge's declaration has the fields) with " + " and draws the line once, unless it is empty. It never reads the frozen count, and neither the English nor the Polish string.tab has a text for it (the others not seen), so the original shows nothing over a frozen fighter.
+- **Port** (`status_label.rs`): while a frozen character's label is drawn, the `draw_menu_text` hook adds " + " and the frozen text to the game's line; frozen alone, it draws the text with the same font, place, colour and blending. Repro: `ReproFreeze.sh` (`STATES="2 4"` for two states).
+
+### The port's own texts
+- **`texts.txt`** (`texts.rs`) holds texts the game lacks, keyed, in the six languages GOG sells (English, German, Spanish, French, Polish, Russian; one release each, same exe). The language is the first `languages` entry of `Game/goggame-1207658744.info` (`pl-PL`); with none, or a language without a line, English is shown.
+- **Code pages:** the game draws its texts' bytes as they are: Polish string.tab is Windows-1250 and its fonts draw it, so a text is encoded to Windows-1250 (Polish), 1251 (Russian) or 1252 (the others). Only the English and Polish texts have been seen in their release (`TODO.md`).
+
 ### The developer console
 - **The game's debug flag comes only from a secret command-line switch** and also arms developer keys and a log file; the port sets it only while the console runs (`console.rs`). See `DATAMINE.md`. Developer keys read from the decompiled code, not each tried.
 - `--level` starts a level with the new game's party and writes no save.
