@@ -15,6 +15,7 @@
 
 # Port
 wp_rc28short.ss        25   # 10: slow, 75 HP
+wp_garciashort.ss      25   # 15: two slashes of half each, armour taken off both
 wp_hornet.ss           25   # 20
 wp_fanglong.ss         30   # 35: a 9-tile blast at range 5, early in the game
 
