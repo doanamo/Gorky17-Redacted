@@ -33,8 +33,13 @@
 //! mode are accepted without changing the Mac's screen. The Direct3D device and viewport only
 //! record what the game sets; nothing draws through them in software mode.
 
-use bridge::raw::{fill, rd32, wr16, wr32, write_bytes};
-use bridge::windows::WinCall;
+use bridge::Var;
+use bridge::windows::directx::{
+    DEVICE_DESC_SIZE, DdCaps, DeviceDesc, FIND_DEVICE_RESULT_SIZE, FindDeviceResult, PIXEL_FORMAT_WORDS, SURFACE_DESC2_SIZE, SURFACE_DESC_SIZE,
+    SurfaceDesc, Viewport2,
+};
+use bridge::windows::types::Rect;
+use bridge::windows::{Buffer, WinCall, address_of, at};
 use crate::heap::Heap;
 
 /// A GUID as its 16 bytes in memory (Data1..Data3 little-endian, then Data4).
@@ -88,8 +93,6 @@ const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
 const DDSCAPS_ZBUFFER: u32 = 0x2_0000;
 /// DDPIXELFORMAT flag: a depth format.
 const DDPF_ZBUFFER: u32 = 0x400;
-/// D3DFINDDEVICERESULT: size, GUID, hardware and software D3DDEVICEDESC.
-const FIND_DEVICE_RESULT_SIZE: u32 = 4 + 16 + 2 * DEVICE_DESC_SIZE;
 
 /// The one display mode: the game accepts only 640×480 at more than 8 and at most 16 bits.
 const MODE_WIDTH: u32 = 640;
@@ -105,14 +108,10 @@ const DDCAPS2_CANRENDERWINDOWED: u32 = 0x0008_0000;
 const DDCAPS_BLTSTRETCH: u32 = 0x200;
 /// Blt flags: wait until the blit can be done (nothing to wait for here).
 const DDBLT_WAIT: u32 = 0x0100_0000;
-/// DDSURFACEDESC and DDSURFACEDESC2: sizes; flags (width, height, pitch, pixel format,
-/// refresh rate).
-const SURFACE_DESC_SIZE: u32 = 0x6c;
-const SURFACE_DESC2_SIZE: u32 = 0x7c;
+/// DDSURFACEDESC flags of a display mode (width, height, pitch, pixel format, refresh rate).
 const DDSD_MODE: u32 = 0x2 | 0x4 | 0x8 | 0x1000 | 0x2_0000;
 const DDPF_RGB: u32 = 0x40;
-/// D3DDEVICEDESC (DirectX 6): size; flags (color model, render bit depths).
-const DEVICE_DESC_SIZE: u32 = 0xfc;
+/// D3DDEVICEDESC flags (color model, render bit depths).
 const D3DDD_COLORMODEL: u32 = 0x1;
 const D3DDD_DEVICERENDERBITDEPTH: u32 = 0x80;
 const D3DCOLOR_RGB: u32 = 2;
@@ -291,8 +290,9 @@ impl DirectDraw {
         }
         let methods = interface.methods();
         let v = heap.alloc(0, 4 * methods.len() as u32, true).expect("guest heap full");
-        for (n, m) in methods.iter().enumerate() {
-            wr32(v + 4 * n as u32, crate::kernel32::placeholder(&format!("DDRAW.DLL!{}::{m}", interface.name())));
+        let entries: Vec<u32> = methods.iter().map(|m| crate::kernel32::placeholder(&format!("DDRAW.DLL!{}::{m}", interface.name()))).collect();
+        if let Some(table) = Buffer::at(v, 4 * entries.len() as u32) {
+            table.write_dwords(&entries);
         }
         self.vtables.push((interface, v));
         v
@@ -302,7 +302,9 @@ impl DirectDraw {
     fn create(&mut self, heap: &mut Heap, interface: Interface) -> u32 {
         let vtable = self.vtable(heap, interface);
         let addr = heap.alloc(0, 8, true).expect("guest heap full");
-        wr32(addr, vtable);
+        if let Some(object) = at::<Var<u32>>(addr) {
+            object.set(vtable); // a COM object starts with its vtable
+        }
         self.objects.push(Object { addr, interface, refs: 1 });
         if crate::state().trace {
             eprintln!("  new {} object at {addr:#x}", interface.name());
@@ -326,7 +328,7 @@ impl DirectDraw {
     }
 
     fn string(&mut self, heap: &mut Heap, s: &'static str) -> u32 {
-        self.block(heap, s, s.len() as u32 + 1, |p| write_bytes(p, s.as_bytes()))
+        self.block(heap, s, s.len() as u32 + 1, |p| write_at(p, s.as_bytes()))
     }
 
     /// A new surface object with its pixels in guest memory.
@@ -416,9 +418,13 @@ impl Surface {
     fn fill_rect(&self, x1: i32, y1: i32, x2: i32, y2: i32, value: u16) {
         let (x1, x2) = (x1.max(0) as u32, (x2.max(0) as u32).min(self.width));
         let (y1, y2) = (y1.max(0) as u32, (y2.max(0) as u32).min(self.height));
+        if x2 <= x1 {
+            return;
+        }
+        let row = vec![value; (x2 - x1) as usize];
         for y in y1..y2 {
-            for x in x1..x2 {
-                wr16(self.pixels + y * self.pitch + 2 * x, value);
+            if let Some(dst) = Buffer::at(self.pixels + y * self.pitch + 2 * x1, 2 * (x2 - x1)) {
+                dst.write_words(&row);
             }
         }
     }
@@ -427,7 +433,8 @@ impl Surface {
 /// A hash of a surface's pixels (FNV-1a, 64 bits, row by row without the padding), for checking
 /// frames in deterministic runs.
 pub fn picture_hash(s: &Surface) -> u64 {
-    fnv1a((0..s.height).flat_map(|y| (0..s.width * 2).map(move |x| bridge::raw::rd8(s.pixels + y * s.pitch + x))))
+    let rows = (0..s.height).flat_map(|y| Buffer::at(s.pixels + y * s.pitch, s.width * 2).map(|b| b.read()).unwrap_or_default());
+    fnv1a(rows)
 }
 
 fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
@@ -459,101 +466,116 @@ const TEXTURE_FORMATS: [[u32; 8]; 3] = [
 /// The one depth format we offer: 16 bits, no stencil (the game takes the first 16-bit one).
 const DEPTH16: [u32; 8] = [0x20, DDPF_ZBUFFER, 0, 16, 0, 0xffff, 0, 0];
 
+/// Writes words at a pointer of ours (a pixel format block).
+fn write_dwords(p: u32, words: &[u32]) {
+    if let Some(b) = Buffer::at(p, 4 * words.len() as u32) {
+        b.write_dwords(words);
+    }
+}
+
+/// `N` words at a Windows pointer (a RECT, a D3DRECT); zeros for null.
 fn read_words<const N: usize>(p: u32) -> [u32; N] {
-    std::array::from_fn(|i| rd32(p + 4 * i as u32))
+    let words = Buffer::at(p, 4 * N as u32).map(|b| b.dwords()).unwrap_or_default();
+    std::array::from_fn(|i| words.get(i).copied().unwrap_or(0))
+}
+
+/// Writes `bytes` at a pointer of ours (a block, a heap string).
+fn write_at(p: u32, bytes: &[u8]) {
+    if let Some(b) = Buffer::at(p, bytes.len() as u32) {
+        b.write(bytes);
+    }
+}
+
+/// Writes DDPIXELFORMAT's words into a structure (a pixel format block or a surface's).
+fn write_format(format: &[u32; 8], word: impl Fn(u32) -> Var<u32>) {
+    for (i, w) in format.iter().enumerate() {
+        word(i as u32).set(*w);
+    }
+}
+
+/// A Windows structure's `size` bytes set to zero (then filled in field by field).
+fn clear(p: u32, size: u32) {
+    if let Some(b) = Buffer::at(p, size) {
+        b.fill(0);
+    }
 }
 
 /// The display mode as a DDSURFACEDESC (`size` 0x6c, IDirectDraw) or DDSURFACEDESC2 (0x7c,
 /// IDirectDraw4): the same fields up to 0x6c.
 fn write_mode(p: u32, size: u32) {
-    fill(p, size, 0);
-    for (offset, v) in [
-        (0x00, size),
-        (0x04, DDSD_MODE),
-        (0x08, MODE_HEIGHT),
-        (0x0c, MODE_WIDTH),
-        (0x10, MODE_WIDTH * MODE_BITS / 8), // pitch: bytes per row
-        (0x18, 60),                         // refresh rate
-        // DDPIXELFORMAT at 0x48: size, flags, FourCC, bits, red, green, blue, alpha masks.
-        (0x48, 0x20),
-        (0x4c, DDPF_RGB),
-        (0x54, MODE_BITS),
-        (0x58, RED_MASK),
-        (0x5c, GREEN_MASK),
-        (0x60, BLUE_MASK),
-    ] {
-        wr32(p + offset, v);
-    }
+    let Some(d) = at::<SurfaceDesc>(p) else { return };
+    clear(p, size);
+    d.size().set(size);
+    d.flags().set(DDSD_MODE);
+    d.height().set(MODE_HEIGHT);
+    d.width().set(MODE_WIDTH);
+    d.pitch().set(MODE_WIDTH * MODE_BITS / 8); // bytes per row
+    d.refresh_rate().set(60);
+    write_format(&RGB565, |i| d.pixel_format(i));
 }
 
 /// A surface as a DDSURFACEDESC2: size, pitch, pixel format, caps, and `pixels` (0 unless
 /// locked).
-fn write_surface_desc(p: u32, size: u32, s: &Surface, pixels: u32) {
-    // DDSURFACEDESC (0x6c) and DDSURFACEDESC2 (0x7c) share these fields; caps at 0x68 is the
-    // first word of DDSCAPS / DDSCAPS2.
-    fill(p, size, 0);
-    wr32(p, size);
-    wr32(p + 0x04, DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT | if pixels != 0 { DDSD_LPSURFACE } else { 0 });
-    wr32(p + 0x08, s.height);
-    wr32(p + 0x0c, s.width);
-    wr32(p + 0x10, s.pitch);
-    wr32(p + 0x24, pixels);
-    for (i, w) in s.format.iter().enumerate() {
-        wr32(p + 0x48 + 4 * i as u32, *w);
-    }
-    wr32(p + 0x68, s.caps);
+fn write_surface_desc(d: SurfaceDesc, size: u32, s: &Surface, pixels: u32) {
+    clear(address_of(d), size);
+    d.size().set(size);
+    d.flags().set(DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT | if pixels != 0 { DDSD_LPSURFACE } else { 0 });
+    d.height().set(s.height);
+    d.width().set(s.width);
+    d.pitch().set(s.pitch);
+    d.surface().set(pixels);
+    write_format(&s.format, |i| d.pixel_format(i));
+    d.caps().set(s.caps);
 }
 
 /// A D3DDEVICEDESC: the software device's capabilities (`software`), or the empty hardware
 /// description a software device has.
-fn write_device_desc(p: u32, software: bool) {
-    fill(p, DEVICE_DESC_SIZE, 0);
-    wr32(p, DEVICE_DESC_SIZE);
+fn write_device_desc(d: DeviceDesc, software: bool) {
+    clear(address_of(d), DEVICE_DESC_SIZE);
+    d.size().set(DEVICE_DESC_SIZE);
     if software {
-        wr32(p + 0x04, D3DDD_COLORMODEL | D3DDD_DEVICERENDERBITDEPTH);
-        wr32(p + 0x08, D3DCOLOR_RGB);
-        wr32(p + 0x9c, DDBD_16); // dwDeviceRenderBitDepth: the game checks 16 bits here
+        d.flags().set(D3DDD_COLORMODEL | D3DDD_DEVICERENDERBITDEPTH);
+        d.color_model().set(D3DCOLOR_RGB);
+        d.render_bit_depth().set(DDBD_16); // the game checks 16 bits here
     }
 }
 
-/// The hardware device's D3DDEVICEDESC (the Direct3D path): what a good 1999 card reported, so the game
-/// takes its full Direct3D path. Offsets: D3DDEVICEDESC of the DirectX 6 SDK.
-fn write_hardware_desc(p: u32) {
-    fill(p, DEVICE_DESC_SIZE, 0);
-    wr32(p, DEVICE_DESC_SIZE);
+/// The hardware device's D3DDEVICEDESC (the Direct3D path): what a good 1999 card reported, so
+/// the game takes its full Direct3D path.
+fn write_hardware_desc(d: DeviceDesc) {
+    clear(address_of(d), DEVICE_DESC_SIZE);
+    d.size().set(DEVICE_DESC_SIZE);
     // Color model, device caps, line and triangle caps, render and Z-buffer depths, max vertex count.
-    wr32(p + 0x04, 0x1 | 0x2 | 0x20 | 0x40 | 0x80 | 0x100 | 0x400);
-    wr32(p + 0x08, D3DCOLOR_RGB);
+    d.flags().set(0x1 | 0x2 | 0x20 | 0x40 | 0x80 | 0x100 | 0x400);
+    d.color_model().set(D3DCOLOR_RGB);
     // Device caps: TL vertices, DrawPrimitive, textures in video memory, hardware rasterization.
-    wr32(p + 0x0c, 0x1 | 0x10 | 0x40 | 0x200 | 0x400 | 0x800 | 0x2000 | 0x80000);
-    for caps in [p + 0x2c, p + 0x64] {
+    d.dev_caps().set(0x1 | 0x10 | 0x40 | 0x200 | 0x400 | 0x800 | 0x2000 | 0x80000);
+    for caps in [d.line_caps(), d.tri_caps()] {
         // D3DPRIMCAPS for lines and triangles: size, misc, raster, Z compare, source and
         // destination blend, alpha compare, shading, texture, filter, texture blend, addressing.
-        let words = [0x38, 0x72, 0x71b1, 0xff, 0x1fff, 0x1fff, 0xff, 0xf_ffff, 0x0d, 0x0303_033f, 0xff, 0x1f, 0, 0];
+        let words: [u32; 14] = [0x38, 0x72, 0x71b1, 0xff, 0x1fff, 0x1fff, 0xff, 0xf_ffff, 0x0d, 0x0303_033f, 0xff, 0x1f, 0, 0];
         for (i, w) in words.iter().enumerate() {
-            wr32(caps + 4 * i as u32, *w);
+            caps.word(i as u32).set(*w);
         }
     }
-    wr32(p + 0x9c, DDBD_16); // render depth
-    wr32(p + 0xa0, DDBD_16); // Z-buffer depth
-    wr32(p + 0xa8, 0xffff); // max vertex count
-    wr32(p + 0xac, 1); // texture sizes 1..2048
-    wr32(p + 0xb0, 1);
-    wr32(p + 0xb4, 2048);
-    wr32(p + 0xb8, 2048);
-    wr32(p + 0xcc, 2048); // max texture repeat and aspect ratio
-    wr32(p + 0xd0, 2048);
-    wr32(p + 0xf0, 8); // FVF caps: up to 8 texture coordinates
-    wr32(p + 0xf4, 0x00ff_ffff); // texture op caps
-    wr32(p + 0xf8, 8 | (8 << 16)); // blend stages, simultaneous textures
+    d.render_bit_depth().set(DDBD_16);
+    d.z_buffer_bit_depth().set(DDBD_16);
+    d.max_vertex_count().set(0xffff);
+    d.min_texture_width().set(1); // texture sizes 1..2048
+    d.min_texture_height().set(1);
+    d.max_texture_width().set(2048);
+    d.max_texture_height().set(2048);
+    d.max_texture_repeat().set(2048);
+    d.max_texture_aspect_ratio().set(2048);
+    d.fvf_caps().set(8); // up to 8 texture coordinates
+    d.texture_op_caps().set((1 << 24) - 1); // every operation
+    d.max_texture_blend_stages().set(8);
+    d.max_simultaneous_textures().set(8);
 }
 
 pub fn read_guid(p: u32) -> Guid {
-    let mut g = [0u8; 16];
-    for (i, b) in g.iter_mut().enumerate() {
-        *b = bridge::raw::rd8(p + i as u32);
-    }
-    g
+    let bytes = Buffer::at(p, 16).map(|b| b.read()).unwrap_or_default();
+    std::array::from_fn(|i| bytes.get(i).copied().unwrap_or(0))
 }
 
 pub fn guid_text(g: &Guid) -> String {
@@ -588,9 +610,8 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         }
         "DirectDrawCreate" => {
             // (driver GUID, out, outer unknown): an IDirectDraw for the primary display.
-            let out = c.arg(1);
             let obj = dd.create(heap, Interface::DirectDraw);
-            wr32(out, obj);
+            c.set_out(1, obj);
             c.ret(3, DD_OK);
         }
         _ => {
@@ -617,45 +638,43 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
     match method {
         "QueryInterface" if obj.interface == Interface::Surface4 && read_guid(c.arg(1)) == IID_IDIRECT3DTEXTURE2 => {
             // (this, interface id, out): the surface as a texture (Direct3D path).
-            let out = c.arg(2);
             let texture = dd.create(heap, Interface::Texture2);
             dd.textures.insert(texture, this);
-            wr32(out, texture);
+            c.set_out(2, texture);
             c.ret(3, DD_OK);
         }
         "GetDDInterface" if interface == "IDirectDrawSurface4" => {
             // (this, out): the DirectDraw object that made the surface: the live IDirectDraw4,
             // with a reference for the caller.
-            let out = c.arg(1);
             let owner = dd.objects.iter_mut().rev().find(|o| o.interface == Interface::DirectDraw4 && o.refs > 0);
             let addr = owner.map(|o| {
                 o.refs += 1;
                 o.addr
             });
-            wr32(out, addr.unwrap_or(0));
+            c.set_out(1, addr.unwrap_or(0));
             c.ret(2, if addr.is_some() { DD_OK } else { DDERR_INVALIDOBJECT });
         }
         "QueryInterface" => {
             // (this, interface id, out). The DirectDraw objects and Direct3D are one object on
             // Windows, so each gives the others.
-            let (iid, out) = (read_guid(c.arg(1)), c.arg(2));
+            let iid = read_guid(c.arg(1));
             let family = Interface::DIRECTDRAW_FAMILY.contains(&obj.interface);
             match Interface::from_iid(&iid).filter(|_| family) {
                 Some(wanted) => {
                     let obj = dd.create(heap, wanted);
-                    wr32(out, obj);
+                    c.set_out(2, obj);
                     c.ret(3, DD_OK);
                 }
                 None if iid == IID_IDIRECTDRAWGAMMACONTROL => {
                     if s.trace {
                         eprintln!("  {interface}::QueryInterface: IDirectDrawGammaControl not offered (no brightness control yet)");
                     }
-                    wr32(out, 0);
+                    c.set_out(2, 0u32);
                     c.ret(3, E_NOINTERFACE);
                 }
                 None => {
                     eprintln!("gorky17: warning: {interface}::QueryInterface: interface {} not known yet", guid_text(&iid));
-                    wr32(out, 0);
+                    c.set_out(2, 0u32);
                     c.ret(3, E_NOINTERFACE);
                 }
             }
@@ -682,18 +701,18 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "GetCaps" if interface == "IDirectDraw4" => {
             // (this, hardware caps, emulation caps): DDCAPS, size set by the game.
-            for (p, hardware) in [(c.arg(1), true), (c.arg(2), false)] {
-                if p == 0 {
-                    continue;
+            for (n, hardware) in [(1, true), (2, false)] {
+                let Some(caps) = c.arg_at::<DdCaps>(n) else { continue };
+                let size = caps.size().get();
+                if let Some(b) = c.arg_buffer(n, size) {
+                    b.part(4, size.saturating_sub(4)).fill(0);
                 }
-                let size = rd32(p);
-                fill(p + 4, size.saturating_sub(4), 0);
                 if hardware {
-                    wr32(p + 8, DDCAPS2_CANRENDERWINDOWED); // dwCaps2
+                    caps.caps2().set(DDCAPS2_CANRENDERWINDOWED);
                     // The Direct3D path: stretching blits, so the game zooms with a `Blt` that
                     // Metal draws at the window's resolution (zoom.rs).
                     if s.direct3d && !s.software_zoom {
-                        wr32(p + 4, DDCAPS_BLTSTRETCH); // dwCaps
+                        caps.caps().set(DDCAPS_BLTSTRETCH);
                     }
                 }
             }
@@ -710,7 +729,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         "GetDisplayMode" if interface == "IDirectDraw" || interface == "IDirectDraw4" => {
             // (this, desc): the desktop's mode, in the size the game set (0x6c or 0x7c).
             let p = c.arg(1);
-            let size = if p == 0 { 0 } else { rd32(p) };
+            let size = c.arg_at::<SurfaceDesc>(1).map_or(0, |d| d.size().get());
             if size == SURFACE_DESC_SIZE || size == SURFACE_DESC2_SIZE {
                 write_mode(p, size);
                 c.ret(2, DD_OK);
@@ -726,22 +745,22 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             let (cb, context) = (c.arg(1), c.arg(2));
             let mut devices = Vec::new();
             if s.direct3d {
-                let device = dd.block(heap, "HAL device GUID", 16, |p| write_bytes(p, &IID_IDIRECT3DHALDEVICE));
+                let device = dd.block(heap, "HAL device GUID", 16, |p| write_at(p, &IID_IDIRECT3DHALDEVICE));
                 let description = dd.string(heap, "Metal");
                 let name = dd.string(heap, "Direct3D HAL");
                 let hal = dd.block(heap, "HAL device hardware desc", DEVICE_DESC_SIZE, |_| {});
                 let hel = dd.block(heap, "HAL device software desc", DEVICE_DESC_SIZE, |_| {});
-                write_hardware_desc(hal);
-                write_device_desc(hel, false);
+                write_hardware_desc(at(hal).expect("block"));
+                write_device_desc(at(hel).expect("block"), false);
                 devices.push([device, description, name, hal, hel, context]);
             }
-            let device = dd.block(heap, "RGB device GUID", 16, |p| write_bytes(p, &IID_IDIRECT3DRGBDEVICE));
+            let device = dd.block(heap, "RGB device GUID", 16, |p| write_at(p, &IID_IDIRECT3DRGBDEVICE));
             let description = dd.string(heap, "Microsoft Direct3D RGB Software Emulation");
             let name = dd.string(heap, "RGB Emulation");
             let hal = dd.block(heap, "RGB device hardware desc", DEVICE_DESC_SIZE, |_| {});
             let hel = dd.block(heap, "RGB device software desc", DEVICE_DESC_SIZE, |_| {});
-            write_device_desc(hal, false);
-            write_device_desc(hel, true);
+            write_device_desc(at(hal).expect("block"), false);
+            write_device_desc(at(hel).expect("block"), true);
             devices.push([device, description, name, hal, hel, context]);
             for d in devices {
                 if callback(c, cb, &d) == 0 {
@@ -778,15 +797,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "CreateSurface" if interface == "IDirectDraw4" => {
             // (this, DDSURFACEDESC2, out, outer unknown).
-            let (desc, out) = (c.arg(1), c.arg(2));
-            if rd32(desc) != SURFACE_DESC2_SIZE {
+            let Some(desc) = c.arg_at::<SurfaceDesc>(1).filter(|d| d.size().get() == SURFACE_DESC2_SIZE) else {
                 c.ret(4, DDERR_INVALIDPARAMS);
                 return true;
-            }
-            let flags = rd32(desc + 0x04);
-            let caps = if flags & DDSD_CAPS != 0 { rd32(desc + 0x68) } else { 0 };
+            };
+            let flags = desc.flags().get();
+            let caps = if flags & DDSD_CAPS != 0 { desc.caps().get() } else { 0 };
             let format = match (flags & DDSD_PIXELFORMAT != 0, caps & DDSCAPS_ZBUFFER != 0) {
-                (true, _) => read_words::<8>(desc + 0x48),
+                (true, _) => std::array::from_fn(|i| desc.pixel_format(i as u32).get()),
                 (false, true) => DEPTH16, // a Z-buffer without a format: our one depth format
                 (false, false) => RGB565,
             };
@@ -795,7 +813,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             } else if flags & (DDSD_WIDTH | DDSD_HEIGHT) == DDSD_WIDTH | DDSD_HEIGHT {
                 // A screen-sized surface (the windowed back buffer, the Z-buffer) gets the
                 // widescreen width too (widescreen.rs); Lock reports the frame's width.
-                match (rd32(desc + 0x0c), rd32(desc + 0x08)) {
+                match (desc.width().get(), desc.height().get()) {
                     (MODE_WIDTH, MODE_HEIGHT) => (crate::widescreen::width(), MODE_HEIGHT),
                     size => size,
                 }
@@ -811,7 +829,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             }
             // A flipping chain: the primary is the front buffer, with back buffers attached.
             let chain = caps & (DDSCAPS_FLIP | DDSCAPS_COMPLEX) == DDSCAPS_FLIP | DDSCAPS_COMPLEX;
-            let back_buffers = if chain && flags & DDSD_BACKBUFFERCOUNT != 0 { rd32(desc + 0x14) } else { 0 };
+            let back_buffers = if chain && flags & DDSD_BACKBUFFERCOUNT != 0 { desc.back_buffer_count().get() } else { 0 };
             let front_caps = if back_buffers > 0 { caps | DDSCAPS_FRONTBUFFER } else { caps };
             let surface = dd.create_surface(heap, width, height, front_caps, format);
             let mut last = surface;
@@ -821,14 +839,13 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 dd.surface(last).expect("surface").attached.push(back);
                 last = back;
             }
-            wr32(out, surface);
+            c.set_out(2, surface);
             c.ret(4, DD_OK);
         }
         "CreateClipper" if interface == "IDirectDraw4" => {
             // (this, flags, out, outer unknown).
-            let out = c.arg(2);
             let clipper = dd.create(heap, Interface::Clipper);
-            wr32(out, clipper);
+            c.set_out(2, clipper);
             c.ret(4, DD_OK);
         }
         "SetHWnd" if interface == "IDirectDrawClipper" => {
@@ -837,17 +854,17 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "GetAttachedSurface" if interface == "IDirectDrawSurface4" => {
             // (this, DDSCAPS2, out): the first attached surface with all the asked caps.
-            let (wanted, out) = (rd32(c.arg(1)), c.arg(2));
+            let wanted = c.arg_at::<Var<u32>>(1).map_or(0, |caps| caps.get());
             match dd.attached_with(this, wanted) {
                 Some(a) => {
                     if let Some(o) = dd.object(a) {
                         o.refs += 1;
                     }
-                    wr32(out, a);
+                    c.set_out(2, a);
                     c.ret(3, DD_OK);
                 }
                 None => {
-                    wr32(out, 0);
+                    c.set_out(2, 0u32);
                     c.ret(3, DDERR_NOTFOUND);
                 }
             }
@@ -866,24 +883,22 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         "GetSurfaceDesc" if interface.starts_with("IDirectDrawSurface") => {
             // (this, DDSURFACEDESC2): size, row length, pixel format and caps; no memory address
             // (that comes with Lock).
-            let p = c.arg(1);
             let Some(surface) = dd.surface(this) else {
                 c.ret(2, DDERR_INVALIDOBJECT);
                 return true;
             };
-            let size = if p == 0 { 0 } else { rd32(p) };
-            if size != SURFACE_DESC_SIZE && size != SURFACE_DESC2_SIZE {
+            let Some((d, size)) = c.arg_at::<SurfaceDesc>(1).map(|d| (d, d.size().get())).filter(|&(_, size)| size == SURFACE_DESC_SIZE || size == SURFACE_DESC2_SIZE) else {
                 c.ret(2, DDERR_INVALIDPARAMS);
                 return true;
-            }
-            write_surface_desc(p, size, surface, 0);
+            };
+            write_surface_desc(d, size, surface, 0);
             c.ret(2, DD_OK);
         }
         "Lock" if interface.starts_with("IDirectDrawSurface") => {
             // (this, rect or null, DDSURFACEDESC2, flags, event): the pixels' address, at the
             // rectangle's top-left corner if one is given; the game then reads and writes them
             // directly. Nothing else uses the memory meanwhile, so no waiting (DDLOCK_WAIT).
-            let (rect, p) = (c.arg(1), c.arg(2));
+            let rect = c.arg_at::<Rect>(1);
             // Direct3D on Metal: the GPU's picture into guest memory first (direct3d.rs).
             if let (Some(m), Some((_, d))) = (dd.mem(this), dd.target_mems()) {
                 if let Some(r) = dd.metal.as_mut() {
@@ -894,18 +909,17 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 c.ret(5, DDERR_INVALIDOBJECT);
                 return true;
             };
-            let size = if p == 0 { 0 } else { rd32(p) };
-            if size != SURFACE_DESC_SIZE && size != SURFACE_DESC2_SIZE {
+            let Some((d, size)) = c.arg_at::<SurfaceDesc>(2).map(|d| (d, d.size().get())).filter(|&(_, size)| size == SURFACE_DESC_SIZE || size == SURFACE_DESC2_SIZE) else {
                 c.ret(5, DDERR_INVALIDPARAMS);
                 return true;
-            }
-            let (x, y) = if rect != 0 { (rd32(rect), rd32(rect + 4)) } else { (0, 0) };
+            };
+            let (x, y) = rect.map_or((0, 0), |r| (r.left().get() as u32, r.top().get() as u32));
             let bytes = surface.format[3] / 8;
             let address = surface.pixels + y * surface.pitch + x * bytes;
-            write_surface_desc(p, size, surface, address);
+            write_surface_desc(d, size, surface, address);
             if surface.width == crate::widescreen::width() && surface.height == MODE_HEIGHT && crate::widescreen::enabled() {
                 // The screen's surfaces: the game draws the frame's width (widescreen.rs).
-                wr32(p + 0x0c, crate::widescreen::active());
+                d.width().set(crate::widescreen::active());
             }
             surface.locks += 1;
             c.ret(5, DD_OK);
@@ -1011,11 +1025,12 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     let row: Vec<u32> = (0..dw).map(|x| x1 + x * (x2 - x1) / dw).collect();
                     let lines: Vec<Vec<u16>> = (0..dh).map(|y| {
                         let sy = y1 + y * (y2 - y1) / dh;
-                        row.iter().map(|&sx| bridge::raw::rd16(from.0 + sy * from.1 + 2 * sx)).collect()
+                        let source = Buffer::at(from.0 + sy * from.1, 2 * x2).map(|b| b.words()).unwrap_or_default();
+                        row.iter().map(|&sx| source.get(sx as usize).copied().unwrap_or(0)).collect()
                     }).collect();
                     for (y, line) in lines.iter().enumerate() {
-                        for (x, &p) in line.iter().enumerate() {
-                            wr16(to.0 + y as u32 * to.1 + 2 * x as u32, p);
+                        if let Some(dst) = Buffer::at(to.0 + y as u32 * to.1, 2 * line.len() as u32) {
+                            dst.write_words(line);
                         }
                     }
                 }
@@ -1034,36 +1049,34 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             // (this, D3DFINDDEVICESEARCH, D3DFINDDEVICERESULT): our one device, the software
             // "RGB Emulation"; its hardware description is empty, so the game keeps textures in
             // system memory.
-            let result = c.arg(2);
-            if rd32(result) != FIND_DEVICE_RESULT_SIZE {
+            let Some(result) = c.arg_at::<FindDeviceResult>(2).filter(|r| r.size().get() == FIND_DEVICE_RESULT_SIZE) else {
                 c.ret(3, DDERR_INVALIDPARAMS);
                 return true;
-            }
+            };
+            let guid = address_of(result.guid());
             if s.direct3d {
                 // The hardware device: the game then keeps textures in video memory.
-                write_bytes(result + 4, &IID_IDIRECT3DHALDEVICE);
-                write_hardware_desc(result + 0x14);
-                write_device_desc(result + 0x14 + DEVICE_DESC_SIZE, false);
+                write_at(guid, &IID_IDIRECT3DHALDEVICE);
+                write_hardware_desc(result.hardware());
+                write_device_desc(result.software(), false);
             } else {
-                write_bytes(result + 4, &IID_IDIRECT3DRGBDEVICE);
-                write_device_desc(result + 0x14, false);
-                write_device_desc(result + 0x14 + DEVICE_DESC_SIZE, true);
+                write_at(guid, &IID_IDIRECT3DRGBDEVICE);
+                write_device_desc(result.hardware(), false);
+                write_device_desc(result.software(), true);
             }
             c.ret(3, DD_OK);
         }
         "EnumZBufferFormats" if interface == "IDirect3D3" => {
             // (this, device GUID, callback, context): one format, 16-bit depth.
             let (cb, context) = (c.arg(2), c.arg(3));
-            let format = dd.block(heap, "Z-buffer format", 0x20, |_| {});
-            for (i, w) in DEPTH16.iter().enumerate() {
-                wr32(format + 4 * i as u32, *w); // fresh for every call
-            }
+            let format = dd.block(heap, "Z-buffer format", 4 * PIXEL_FORMAT_WORDS, |_| {});
+            write_dwords(format, &DEPTH16); // fresh for every call
             callback(c, cb, &[format, context]);
             c.ret(4, DD_OK);
         }
         "CreateDevice" if interface == "IDirect3D3" => {
             // (this, device GUID, render target, out, outer unknown).
-            let (device, target, out) = (read_guid(c.arg(1)), c.arg(2), c.arg(3));
+            let (device, target) = (read_guid(c.arg(1)), c.arg(2));
             if ![IID_IDIRECT3DRGBDEVICE, IID_IDIRECT3DHALDEVICE].contains(&device) || dd.surface(target).is_none() {
                 eprintln!("gorky17: warning: CreateDevice {} on {target:#x}: not our device or surface", guid_text(&device));
                 c.ret(5, DDERR_INVALIDPARAMS);
@@ -1080,7 +1093,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     }
                 }
             }
-            wr32(out, obj);
+            c.set_out(3, obj);
             c.ret(5, DD_OK);
         }
         "EvictManagedTextures" if interface == "IDirect3D3" => {
@@ -1090,17 +1103,15 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "CreateViewport" if interface == "IDirect3D3" => {
             // (this, out, outer unknown).
-            let out = c.arg(1);
             let obj = dd.create(heap, Interface::Viewport3);
-            wr32(out, obj);
+            c.set_out(1, obj);
             c.ret(3, DD_OK);
         }
         "GetCaps" if interface == "IDirect3DDevice3" => {
             // (this, hardware desc, software desc): as FindDevice reports the device.
-            let (hal, hel) = (c.arg(1), c.arg(2));
-            for (p, software) in [(hal, false), (hel, true)] {
-                if p != 0 && rd32(p) == DEVICE_DESC_SIZE {
-                    write_device_desc(p, software);
+            for (n, software) in [(1, false), (2, true)] {
+                if let Some(d) = c.arg_at::<DeviceDesc>(n).filter(|d| d.size().get() == DEVICE_DESC_SIZE) {
+                    write_device_desc(d, software);
                 }
             }
             c.ret(3, DD_OK);
@@ -1109,11 +1120,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             // (this, callback, context): callback(DDPIXELFORMAT, context) per format, until it
             // returns 0.
             let (cb, context) = (c.arg(1), c.arg(2));
-            let format = dd.block(heap, "texture format", 0x20, |_| {});
+            let format = dd.block(heap, "texture format", 4 * PIXEL_FORMAT_WORDS, |_| {});
             for f in TEXTURE_FORMATS {
-                for (i, w) in f.iter().enumerate() {
-                    wr32(format + 4 * i as u32, *w);
-                }
+                write_dwords(format, &f);
                 if callback(c, cb, &[format, context]) == 0 {
                     break;
                 }
@@ -1122,11 +1131,11 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "GetRenderTarget" if interface == "IDirect3DDevice3" => {
             // (this, out): the surface it draws into, with a reference for the caller.
-            let (out, target) = (c.arg(1), dd.render_target);
+            let target = dd.render_target;
             if let Some(o) = dd.object(target) {
                 o.refs += 1;
             }
-            wr32(out, target);
+            c.set_out(1, target);
             c.ret(2, DD_OK);
         }
         "SetRenderState" if interface == "IDirect3DDevice3" => {
@@ -1144,8 +1153,8 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "GetRenderState" if interface == "IDirect3DDevice3" => {
             // (this, state, out): the value last set, 0 if never set.
-            let (state, out) = (c.arg(1), c.arg(2));
-            wr32(out, dd.render_states.get(&state).copied().unwrap_or(0));
+            let state = c.arg(1);
+            c.set_out(2, dd.render_states.get(&state).copied().unwrap_or(0));
             c.ret(3, DD_OK);
         }
         "AddViewport" | "SetCurrentViewport" if interface == "IDirect3DDevice3" => {
@@ -1300,8 +1309,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "SetViewport2" if interface == "IDirect3DViewport3" => {
             // (this, D3DVIEWPORT2: size, x, y, width, height, clip volume...): recorded.
-            let p = c.arg(1);
-            dd.viewport = [rd32(p + 4), rd32(p + 8), rd32(p + 12), rd32(p + 16)];
+            if let Some(v) = c.arg_at::<Viewport2>(1) {
+                dd.viewport = [v.x().get(), v.y().get(), v.width().get(), v.height().get()];
+            }
             if s.trace {
                 let [x, y, w, h] = dd.viewport;
                 eprintln!("  viewport {x},{y} {w}x{h}");
@@ -1315,7 +1325,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 // (this, type, vertex format, vertices, count, [indices, index count,] flags):
                 // drawn on Metal (direct3d.rs).
                 let (kind, fvf, vertices, count) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
-                let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| (0..c.arg(6)).map(|i| bridge::raw::rd16(c.arg(5) + 2 * i)).collect());
+                let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| c.arg_buffer(5, 2 * c.arg(6)).map(|b| b.words()).unwrap_or_default());
                 let texture = dd.surface(dd.texture0).map(|t| crate::direct3d::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format, facing_arrow: crate::facing_arrows::drawing() });
                 match (read_vertices(fvf, vertices, count), dd.target_mems()) {
                     (Some(v), Some((t, d))) => {
@@ -1396,25 +1406,28 @@ fn read_vertices(fvf: u32, vertices: u32, count: u32) -> Option<Vec<crate::direc
         return None;
     }
     let (diffuse, specular, coordinates) = (fvf & 0x40 != 0, fvf & 0x80 != 0, (fvf >> 8) & 0xf);
-    let stride = 16 + 4 * diffuse as u32 + 4 * specular as u32 + 8 * coordinates;
-    let f = |a: u32| f32::from_bits(rd32(a));
+    // In words: x, y, z, rhw, then the diffuse and specular colours if present, then the
+    // texture coordinates (two floats each; the first pair is used).
+    let stride = (4 + diffuse as u32 + specular as u32 + 2 * coordinates) as usize;
+    let words = Buffer::at(vertices, 4 * stride as u32 * count)?.dwords();
     Some(
-        (0..count)
-            .map(|i| {
-                let v = vertices + i * stride;
-                let mut at = v + 16;
+        words
+            .chunks_exact(stride)
+            .map(|v| {
+                let f = |i: usize| f32::from_bits(v[i]);
+                let mut at = 4;
                 let mut next = |present: bool, default: u32| {
                     if present {
-                        at += 4;
-                        rd32(at - 4)
+                        at += 1;
+                        v[at - 1]
                     } else {
                         default
                     }
                 };
                 let d = next(diffuse, 0xffff_ffff);
                 let s = next(specular, 0);
-                let (u, tv) = if coordinates > 0 { (f(at), f(at + 4)) } else { (0.0, 0.0) };
-                crate::direct3d::Vertex { x: f(v), y: f(v + 4), z: f(v + 8), rhw: f(v + 12), diffuse: d, specular: s, u, v: tv }
+                let (u, tv) = if coordinates > 0 { (f(at), f(at + 1)) } else { (0.0, 0.0) };
+                crate::direct3d::Vertex { x: f(0), y: f(1), z: f(2), rhw: f(3), diffuse: d, specular: s, u, v: tv }
             })
             .collect(),
     )
@@ -1450,9 +1463,8 @@ mod tests {
 
     #[test]
     fn interfaces_and_guids() {
-        // GUIDs as Windows writes them (checked against the game's own copies in .rdata:
-        // FindKnownGuids.py lists IDirectDraw4 at 0x513618, IDirect3D3 at 0x513938,
-        // IDirect3DRGBDevice at 0x513958).
+        // GUIDs as Windows writes them (checked against the game's own copies in .rdata,
+        // which FindKnownGuids.py lists: IDirectDraw4, IDirect3D3, IDirect3DRGBDevice).
         assert_eq!(guid_text(&IID_IDIRECTDRAW4), "9c59509a-39bd-11d1-8c4a-00c04fd930c5");
         assert_eq!(guid_text(&IID_IDIRECT3D3), "bb223240-e72b-11d0-a9b4-00aa00c0993e");
         assert_eq!(guid_text(&IID_IDIRECT3DRGBDEVICE), "a4665c60-2673-11cf-a31a-00aa00b93356");
@@ -1501,9 +1513,10 @@ mod tests {
 
     #[test]
     fn colors_and_depths() {
-        assert_eq!(rgb565(0x00ff_ffff), 0xffff);
+        let argb = |a: u32, r: u32, g: u32, b: u32| a << 24 | r << 16 | g << 8 | b;
+        assert_eq!(rgb565(argb(0, 255, 255, 255)), 0xffff);
         assert_eq!(rgb565(0xff00_0000), 0); // alpha ignored
-        assert_eq!(rgb565(0x00ff_0000), 0xf800);
+        assert_eq!(rgb565(argb(0, 255, 0, 0)), 0xf800);
         assert_eq!(rgb565(0x0000_ff00), 0x07e0);
         assert_eq!(rgb565(0x0000_00ff), 0x001f);
         assert_eq!((depth16(1.0), depth16(0.0), depth16(2.0)), (0xffff, 0, 0xffff));

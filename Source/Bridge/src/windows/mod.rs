@@ -16,6 +16,7 @@ use std::num::NonZeroU32;
 use std::ffi::{CStr, c_char};
 use std::sync::{Mutex, OnceLock};
 
+pub mod directx;
 pub mod memory;
 pub mod types;
 
