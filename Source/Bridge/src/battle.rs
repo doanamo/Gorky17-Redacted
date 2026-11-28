@@ -317,6 +317,9 @@ pub struct Action {
     kind: u32,
 }
 
+/// An action kind: an animation played to its end (a countdown of its length): among others an
+/// attack's, inside which its hit lands (a projectile's after it).
+pub const ACTION_ANIMATION: u32 = 0x16;
 /// An action kind: the wait an enemy queues before attacking (15 ticks).
 pub const ACTION_WAIT_BEFORE_ATTACK: u32 = 0x32;
 /// An action kind: the wait showing the attacker and the target (45 ticks, the camera on them).

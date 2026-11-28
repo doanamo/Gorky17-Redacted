@@ -3,39 +3,53 @@
 //! player sees the damage land on its health bar. Heroes' and enemies' attacks alike (an
 //! addition; the original shows a unit's info only while the mouse is on it).
 //!
-//! **The attack:** `attack_start` (heroes' from the aiming mode's click, enemies' from their
-//! turn) returns 0 once it has started: it has rolled and queued the attacker's animation, and
-//! the hits land later, at the animation's impacts, each target then playing its own hit or
-//! death. After the click the aiming mode puts the normal mode back, which draws no info then.
+//! **The attack:** `attack_start` returns 0 once it has started: it has rolled and queued the
+//! attacker's actions. A hero's, from the aiming mode's click, are a turn toward the target and
+//! the attack's animation (`ACTION_ANIMATION`) at once. An enemy's come from its plan, queued
+//! when the plan is made: its walk, the two waits before an attack, the turn, then the
+//! animation, and whatever follows. The hit lands inside the animation, or a projectile's
+//! after it (a rocket's about 0.6 s later); each target then plays its own hit or death. After
+//! the click the aiming mode puts the normal mode back, which draws no info then.
 //! **The targets** are the fighters on the tiles the weapon's area covers at the target tile
 //! (`Item::area`, the method the attack lists its targets with), as the attack preview counts
 //! them; obstacles get no card.
-//! **How long:** while the attacker or a living target has an action queued or is busy
-//! (`Unit::busy`), then `HOLD_SECONDS` more so the last hit can be read; at most
-//! `MAX_SECONDS`. A target killed by the hit keeps its card (empty health bar) but does not hold
-//! the cards up with its death and fade-out. A new attack replaces the cards.
+//! **How long:** from the first tick the attacker's current action is the animation (the
+//! attack is dropped if its queue empties before that) until the animation ends, then while no
+//! target's health has changed yet, for at most `FLIGHT_SECONDS` (a projectile on its way),
+//! and while a living target has an action queued or is busy (`Unit::busy`); then
+//! `HOLD_SECONDS` more so the hit can be read. What the attacker does afterwards does not count.
+//! At most `MAX_SECONDS` from the call. A target killed by the hit keeps its card (empty health
+//! bar) but does not hold the cards up with its death and fade-out. A new attack replaces them.
 //! **Drawn** with the cards the modes draw (the aiming mode's preview, the hovered unit), so they
 //! never overlap; in a frame where no mode draws cards, after the current mode's draw
 //! (`location_mode_draw`). `--original-unit-info` turns them off with the cards.
 
 use super::unit_cards;
 use bridge::Flow;
-use bridge::battle::{GRID, Unit, attack_start};
+use bridge::battle::{ACTION_ANIMATION, GRID, Unit, attack_start};
 use bridge::items::Item;
 use bridge::location::location_mode_draw;
 use std::cell::{Cell, RefCell};
 
-/// How long the cards stay once the attack has stopped acting, and the longest an attack keeps
-/// them, in seconds.
+/// How long the cards stay once the attack is over, the longest they wait for a projectile's
+/// hit after the attack's animation, and the longest an attack keeps them, in seconds.
 const HOLD_SECONDS: f64 = 1.0;
+const FLIGHT_SECONDS: f64 = 2.0;
 const MAX_SECONDS: f64 = 15.0;
 
-/// The attack under way.
+/// An attack started.
 struct Attack {
     attacker: Unit,
     targets: Vec<Unit>,
-    /// When it started, and since when nobody has been acting (seconds on the runtime's clock).
+    /// The targets' health as last seen.
+    health: Vec<Option<i32>>,
+    /// When `attack_start` started it, when its animation started (the cards shown from then)
+    /// and ended, when a target's health last changed, and since when nothing has held the
+    /// cards up (seconds on the runtime's clock).
     started: f64,
+    shown: Option<f64>,
+    ended: Option<f64>,
+    hit: Option<f64>,
     idle_since: Option<f64>,
 }
 
@@ -47,6 +61,12 @@ thread_local! {
 
 fn now() -> f64 {
     crate::state().clock.now().as_secs_f64()
+}
+
+fn trace(text: std::fmt::Arguments) {
+    if crate::state().trace {
+        eprintln!("gorky17: attack cards: {text}");
+    }
 }
 
 /// The fighters on the tiles a hit at `to` from `from` covers, each once, without units away.
@@ -65,8 +85,12 @@ fn covered(weapon: Item, from: (i32, i32), to: (i32, i32)) -> Vec<Unit> {
     units
 }
 
-/// Hook on `attack_start`: the original, then, once the attack has started, its targets keep
-/// cards.
+fn health(unit: Unit) -> Option<i32> {
+    unit.character().health().get().map(|h| h.get())
+}
+
+/// Hook on `attack_start`: the original, then, once the attack has started, its targets get
+/// cards when its animation starts.
 pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> Flow<u32> {
     let result = attack_start::original(this, attacker, from_x, from_y, to_x, to_y, weapon, flag);
     if result == 0
@@ -74,10 +98,18 @@ pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: 
         && let (Some(attacker), Some(weapon)) = (attacker, weapon)
     {
         let targets = covered(weapon, (from_x, from_y), (to_x, to_y));
-        if crate::state().trace {
-            eprintln!("gorky17: attack cards: {} target(s) from {from_x},{from_y} at {to_x},{to_y}", targets.len());
-        }
-        ATTACK.with(|a| *a.borrow_mut() = (!targets.is_empty()).then(|| Attack { attacker, targets, started: now(), idle_since: None }));
+        trace(format_args!("{} target(s) from {from_x},{from_y} at {to_x},{to_y}", targets.len()));
+        let attack = Attack {
+            attacker,
+            health: targets.iter().map(|&u| health(u)).collect(),
+            targets,
+            started: now(),
+            shown: None,
+            ended: None,
+            hit: None,
+            idle_since: None,
+        };
+        ATTACK.with(|a| *a.borrow_mut() = (!attack.targets.is_empty()).then_some(attack));
     }
     Flow::Done(result)
 }
@@ -87,27 +119,66 @@ fn acting(unit: Unit) -> bool {
     unit.away().get() == 0 && (unit.action().get().is_some() || unit.busy().get() > 0)
 }
 
-/// The units the attack under way keeps cards on (none once it is over, which ends it), without
-/// those whose fade-out has started.
+/// What an attack does this frame.
+enum Step {
+    /// Its cards not shown yet.
+    Waiting,
+    Show,
+    Over,
+}
+
+/// Moves an attack on to time `t`: its animation starting and ending, its hit, its end.
+fn step(attack: &mut Attack, t: f64) -> Step {
+    if t - attack.started > MAX_SECONDS {
+        return Step::Over;
+    }
+    let animation = attack.attacker.action().get().map(|a| a.kind().get() == ACTION_ANIMATION);
+    if attack.shown.is_none() {
+        match animation {
+            Some(true) => {
+                attack.shown = Some(t);
+                trace(format_args!("shown after {:.2} s", t - attack.started));
+            }
+            Some(false) => return Step::Waiting,
+            None => return Step::Over,
+        }
+    }
+    let health: Vec<Option<i32>> = attack.targets.iter().map(|&u| health(u)).collect();
+    if health != attack.health {
+        attack.health = health;
+        attack.hit = Some(t);
+    }
+    if attack.ended.is_none() && animation != Some(true) {
+        attack.ended = Some(t);
+    }
+    let held = match attack.ended {
+        None => true,
+        Some(ended) => (attack.hit.is_none() && t - ended < FLIGHT_SECONDS) || attack.targets.iter().any(|&u| acting(u)),
+    };
+    if held {
+        attack.idle_since = None;
+    } else if t - *attack.idle_since.get_or_insert(t) > HOLD_SECONDS {
+        trace(format_args!("over after {:.2} s shown", t - attack.shown.unwrap_or(t)));
+        return Step::Over;
+    }
+    Step::Show
+}
+
+/// The units the attack under way shows cards on (none before its animation and once it is
+/// over, which ends it), without those whose fade-out has started.
 fn targets() -> Vec<Unit> {
     ATTACK.with(|a| {
         let mut slot = a.borrow_mut();
         let Some(attack) = slot.as_mut() else { return Vec::new() };
-        let t = now();
-        if !unit_cards::enabled() || t - attack.started > MAX_SECONDS {
-            *slot = None;
-            return Vec::new();
-        }
-        if acting(attack.attacker) || attack.targets.iter().any(|&u| acting(u)) {
-            attack.idle_since = None;
-        } else if t - *attack.idle_since.get_or_insert(t) > HOLD_SECONDS {
-            if crate::state().trace {
-                eprintln!("gorky17: attack cards: over after {:.2} s", t - attack.started);
+        let step = if unit_cards::enabled() { step(attack, now()) } else { Step::Over };
+        match step {
+            Step::Waiting => Vec::new(),
+            Step::Show => attack.targets.iter().copied().filter(|u| u.character().fading().get() == 0).collect(),
+            Step::Over => {
+                *slot = None;
+                Vec::new()
             }
-            *slot = None;
-            return Vec::new();
         }
-        attack.targets.iter().copied().filter(|u| u.character().fading().get() == 0).collect()
     })
 }
 

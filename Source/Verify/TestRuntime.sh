@@ -519,12 +519,13 @@ group_aim() {
     expect "aim: the preview card on the spider"   "$(grep -E '^gorky17: attack preview: ' "$d/preview.txt" | sed 's/^gorky17: attack preview: //' | paste -sd'|' -)" "35-44? damage, 100% hit"
     # attack_cards.rs (attack_start's hook): BattleAttackCards.txt fires the rocket at the spider
     # with the mouse moved off it, then ends the turn and the spider attacks Sullivan: each
-    # attack keeps its one target's card until the attacker and target stop acting, plus 1 s.
+    # target's card shows from the attack's animation on (the spider's plan, made 2 s before,
+    # walks and waits first) until the hit has landed and the animation ended, plus 1 s.
     use_battle_save "$d/CardsLoad"
     run "$d/cards.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 2500 \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/CardsLoad"
     expect "aim: the targets' cards, both attacks" "$(grep -E '^gorky17: attack cards: ' "$d/cards.txt" | sed 's/^gorky17: attack cards: //' | paste -sd'|' -)" \
-        "1 target(s) from 6,6 at 2,6|over after 4.41 s|1 target(s) from 4,5 at 6,6|over after 5.78 s"
+        "1 target(s) from 6,6 at 2,6|shown after 0.08 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.04 s|over after 3.75 s shown"
 }
 
 group_items() {
