@@ -32,7 +32,7 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
 /// The string id of the level's unit ("Lv.").
-const LEVEL_TEXT: u32 = 0x241;
+pub(crate) const LEVEL_TEXT: u32 = 0x241;
 
 /// The font of the tooltip, the distance between its rows, the screen limits it keeps to.
 const FONT: u32 = 2;

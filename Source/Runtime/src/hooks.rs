@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_preview, enemy_ai, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns};
+use crate::game::battle::{aim, attack_preview, enemy_ai, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards};
 use crate::game::items::{chest_take, inventory_close, item_badges, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -171,7 +171,7 @@ pub fn install() {
             Flow::Done(())
         }),
         interface::cursor_text_draw::replace(|unit| {
-            if attack_preview::hides_hover_info() {
+            if unit_cards::hover_info(unit) {
                 return Flow::Done(());
             }
             match widescreen::over_panel_with(|| interface::cursor_text_draw::original(unit)) {

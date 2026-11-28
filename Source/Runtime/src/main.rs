@@ -105,8 +105,9 @@
 //!   --original-music   the game's own music even when a soundtrack is there
 //!   --original-status-label  no "frozen" in the label over a frozen character (the original
 //!                      has no text for it; status_label.rs)
-//!   --original-aim-cursor  while aiming, no cards with the damage and hit chance on the units
-//!                      the hit covers (attack_preview.rs)
+//!   --original-unit-info  a unit's info beside the mouse, as the original, not cards beside the
+//!                      units, and no attack preview while aiming (unit_cards.rs,
+//!                      attack_preview.rs)
 //!   --original-shock-end  Metal: the electrified look stops at once when the state ends,
 //!                      not fading out (shock_fade.rs)
 //!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
@@ -340,9 +341,9 @@ pub struct State {
     /// --original-status-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
-    /// --original-aim-cursor: while aiming, no cards with the damage and hit chance on the units
-    /// the hit covers, the game's info beside the mouse as in the original (attack_preview.rs).
-    pub original_aim_cursor: bool,
+    /// --original-unit-info: a unit's info beside the mouse as in the original, no cards beside
+    /// the units and no attack preview while aiming (unit_cards.rs, attack_preview.rs).
+    pub original_unit_info: bool,
     /// --original-shock-end: the electrified look stops at once when the state ends, as in the
     /// original, instead of fading out (shock_fade.rs).
     pub original_shock_end: bool,
@@ -751,7 +752,7 @@ fn game() {
         original_blood: flag("--original-blood"),
         original_text_edges: flag("--original-text-edges"),
         original_status_label: flag("--original-status-label"),
-        original_aim_cursor: flag("--original-aim-cursor"),
+        original_unit_info: flag("--original-unit-info"),
         original_shock_end: flag("--original-shock-end"),
         original_depth_lock: flag("--original-depth-lock"),
         original_interface_lock: flag("--original-interface-lock"),

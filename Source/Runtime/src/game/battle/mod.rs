@@ -1,4 +1,4 @@
-//! The battle interface: aiming and its damage preview, the enemies' turn, the battle panel's portraits and item list,
+//! The battle interface: aiming and its damage preview, units' info as cards beside them, the enemies' turn, the battle panel's portraits and item list,
 //! the hidden HUD's return, the frozen state in the label over a character.
 
 pub mod aim;
@@ -7,6 +7,7 @@ pub mod enemy_ai;
 pub mod enemy_turn;
 pub mod panel_hero;
 pub mod portrait;
+pub mod unit_cards;
 pub mod hud_restore;
 pub mod status_label;
 pub mod stun_turns;

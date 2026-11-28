@@ -9,6 +9,10 @@ use crate::items::Item;
 /// The cursor's sprite set, mouse.spr (`load_interface_sprites` loads it; None before).
 pub const MOUSE_SPRITES: Var<Option<SpriteSet>> = Var::at(0x0065_1b4c);
 
+/// The health bar's sprite set (`cursor_text_draw`: frame 0 the bar, frame 1 its red fill, drawn
+/// one pixel right, as wide as itself less one times the health's share; None before loaded).
+pub const HEALTH_BAR_SPRITES: Var<Option<SpriteSet>> = Var::at(0x0064_fd20);
+
 /// The text the tooltip and the cursor's text draw (`item_tooltip_set` writes an item's).
 pub const TOOLTIP_TEXT: TextBuffer = TextBuffer::at(0x0065_1b50, 0x100);
 

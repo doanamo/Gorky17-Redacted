@@ -14,4 +14,4 @@
 1060 click left     # he walks there
 1250 move 125 445   # the attack box (now the rocket launcher)
 1260 click left     # attack mode
-1300 move 90 250    # on the spider: the preview under the crosshair
+1300 move 90 250    # on the spider: its card with the preview

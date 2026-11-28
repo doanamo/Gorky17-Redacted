@@ -235,6 +235,27 @@ fn unzoom(p: i32, size: i32, zoom: f32) -> i32 {
     ((p - half) as f32 / zoom) as i32 + half
 }
 
+/// A point of the unzoomed picture (as `screen_to_ground` takes it) on the screen: the zoom
+/// `unzoom` undoes put back (the point as it is when the hook leaves the picking alone).
+pub fn zoom_point(x: f32, y: f32) -> (f32, f32) {
+    let zoom = ZOOM.get();
+    if base() == 1.0 || !zoom.is_finite() || zoom <= 0.0 || ORIGINAL_TILE_PICKING.load(Ordering::Relaxed) {
+        return (x, y);
+    }
+    let (hw, hh) = ((PROJECTION_WIDTH.get() / 2) as f32, (PROJECTION_HEIGHT.get() / 2) as f32);
+    ((x - hw) * zoom + hw, (y - hh) * zoom + hh)
+}
+
+/// A screen point in the unzoomed picture (as `screen_to_ground`'s hook moves it), unrounded.
+pub fn unzoom_point(x: i32, y: i32) -> (f32, f32) {
+    let zoom = ZOOM.get();
+    if base() == 1.0 || !zoom.is_finite() || zoom <= 0.0 || ORIGINAL_TILE_PICKING.load(Ordering::Relaxed) {
+        return (x as f32, y as f32);
+    }
+    let (hw, hh) = ((PROJECTION_WIDTH.get() / 2) as f32, (PROJECTION_HEIGHT.get() / 2) as f32);
+    ((x as f32 - hw) / zoom + hw, (y as f32 - hh) / zoom + hh)
+}
+
 /// Replacement hook for `screen_to_ground`: while a map is zoomed to fit (the base zoom isn't
 /// 1), the screen point is moved back through the zoom first, then the original runs.
 pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> Flow<u32> {

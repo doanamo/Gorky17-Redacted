@@ -585,6 +585,30 @@ pub fn fighter_take_hit();
 #[game_function(0x0049_4f90, thiscall, sure, hook = replace)]
 pub fn threat_at(grid: BattleGrid, x: i32, y: i32) -> i32;
 
+/// The battle grid in the world (set with the grid): a point is origin + x × X axis + y × Y
+/// axis for a grid place x, y (tile x, y spans x to x + 1), as f_00497a80 works it out;
+/// `screen_to_ground` divides a world point's offset from the origin back onto each axis.
+pub const GRID_ORIGIN: crate::world::Point = crate::world::Point(crate::value::fixed(0x006b_6bf8));
+pub const GRID_X_AXIS: crate::world::Point = crate::world::Point(crate::value::fixed(0x006b_6be8));
+pub const GRID_Y_AXIS: crate::world::Point = crate::world::Point(crate::value::fixed(0x006b_6bd8));
+/// The ground's height the tile picking puts a screen point on (`screen_to_world`'s last argument).
+pub const PICK_GROUND_Z: Var<f32> = Var::at(0x0059_2764);
+
+/// The world point on the ground under a screen point (the camera's view added, as
+/// `screen_to_ground` passes it): `screen_to_world` on stack floats.
+pub fn world_at(x: f32, y: f32) -> [f32; 3] {
+    let bytes: Vec<u8> = [x, y, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    crate::value::with_stack_bytes(&bytes, |at| {
+        let [x, y, z] = [0, 4, 8].map(|o| Var::<f32>::at(at.get() + o));
+        screen_to_world(x, y, z, PICK_GROUND_Z.get());
+        [x.get(), y.get(), z.get()]
+    })
+}
+
+/// Cdecl (x, y, z: pointers to floats; ground height): the world point on the ground under a screen point (the camera's view added), written over x, y and z; with perspective (battles) the point truncated to whole pixels, then f_00496a80 and f_00496640 (the camera's ray to the ground), without it a rotation and scale; `screen_to_ground` calls it with PICK_GROUND_Z.
+#[game_function(0x0049_6790, cdecl, guess)]
+pub fn screen_to_world(x: Var<f32>, y: Var<f32>, z: Var<f32>, ground: f32);
+
 /// Battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first).
 #[game_function(0x0049_7b90, cdecl, guess, hook = replace)]
 pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> u32;

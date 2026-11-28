@@ -35,33 +35,26 @@
 //! the player knows of an enemy counts (the bestiary, `bestiary_known`: the icons under its
 //! name): an immunity once a hit has shown it, the armour class once known; until then the range
 //! is without armour and marked "?". A hero's armour and immunities always count.
-//! **Cards:** each unit covered gets a card beside it: the game's own info as hovering shows it
-//! beside the mouse (`cursor_text_draw`: health, name, known armour and immunities; units that
-//! have it, not the heroes), drawn with the mouse moved to the card, then the damage in red and
-//! the hit chance, in the tooltip's font. The cards are placed top to bottom, each right of its
-//! unit, else left of, above or below it, else moved down or up until it overlaps neither the
-//! crosshair nor a card placed before it (and, where it can, no other covered unit), within the
-//! screen and above the battle panel. When the unit under the mouse is covered, the
-//! game's own info beside the mouse is left out (its card shows it).
-//! `--original-aim-cursor` turns all of it off.
+//!
+//! **Shown** on each covered unit's card (unit_cards.rs), left of its info: the damage in red,
+//! the hit chance, then the attacker's level with the weapon ("Lv.3", as the item tooltip). The
+//! hovered unit gets a card without them when the hit does not cover it.
+//! `--original-unit-info` turns it off with the cards.
 
-use crate::game::items::item_tooltip::color;
+use super::unit_cards::{self, Row};
+use crate::game::items::item_tooltip::LEVEL_TEXT;
 use crate::game::texts;
 use bridge::battle::{
     AimMode, BESTIARY, BESTIARY_ARMOUR, BattleMode, GRID, Unit, aim_mode_draw, bestiary_known,
     fighter_weapon_skill, tile_at,
 };
-use bridge::battle::{HOVERED_UNIT, PANEL_SHOWN};
-use bridge::canvas::{draw_text, get_string, text_width};
-use bridge::interface::{TOOLTIP_TEXT, cursor_text_draw};
-use bridge::heroes::ACTIVE_HERO;
+use bridge::canvas::get_string;
+use bridge::heroes::{ACTIVE_HERO, item_level_for_hero};
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::items::{DAMAGE_TYPES, Item};
-use bridge::world::objects;
-use bridge::{Flow, GuestValue, Var, with_game_str};
+use bridge::{Flow, GuestValue, Var};
 use std::f64::consts::PI;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The highest roll of 0-100 the damage range covers (rolls 0-80: four hits in five).
 const RANGE_ROLL: f64 = 80.0;
@@ -77,30 +70,10 @@ const NO_SIDE_BONUS_KIND: i32 = 5;
 const SIDE: (f64, i32) = (0.2375, 2);
 const BEHIND: (f64, i32) = (0.7125, 4);
 
-/// The tooltip's font and the distance between rows.
-const FONT: u32 = 2;
-const ROW: i32 = 13;
-/// The lowest a card may reach: the battle panel's top, or the screen's bottom while it is hidden.
-const PANEL_TOP: i32 = 406;
-const SCREEN_BOTTOM: i32 = 478;
-/// The game's info beside the mouse (`cursor_text_draw`): how far right of the mouse it starts,
-/// its least width, where the name and the icons start below the mouse, the icon rows' distance,
-/// how many immunity icons it can show.
-const INFO_FROM_MOUSE: i32 = 40;
-const INFO_MIN_WIDTH: i32 = 70;
-const INFO_NAME: i32 = 20;
-const INFO_ICONS: i32 = 35;
-const INFO_ICON_ROW: i32 = 17;
-const INFO_IMMUNITIES: u32 = 7;
-/// The space kept between a card and its unit or another card; how far a card is moved at a
-/// time to find a free place, and how many times each way.
-const CARD_GAP: i32 = 4;
-/// The most objects looked at in the location's list (a guard against a broken list).
-const OBJECT_LIMIT: usize = 4096;
-/// The crosshair's size (its frames are 45 pixels, centred on the mouse): no card covers it.
-const CROSSHAIR: i32 = 45;
-const SLIDE: i32 = 8;
-const SLIDE_STEPS: i32 = 30;
+/// The colours of the card's rows: damage, hit chance, weapon level.
+const DAMAGE_COLOUR: (u32, u32, u32) = (0xf0, 0x30, 0x30);
+const HIT_COLOUR: (u32, u32, u32) = (0xff, 0xff, 0xff);
+const LEVEL_COLOUR: (u32, u32, u32) = (0xf0, 0xd0, 0x30);
 
 /// How the target's armour counts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -309,13 +282,8 @@ fn previews(mode: AimMode) -> Vec<(Unit, Preview)> {
         .collect()
 }
 
-/// The width of a text in the tooltip's font.
-fn width(text: &[u8]) -> i32 {
-    with_game_str(text, |text| text_width(FONT, text))
-}
-
-/// The preview's rows: the damage, then the hit chance.
-fn rows(preview: &Preview) -> [Vec<u8>; 2] {
+/// The rows of a unit's card: the damage, the hit chance, the attacker's level with the weapon.
+fn rows(preview: &Preview, level: i32) -> Vec<Row> {
     let texts = &crate::state().texts;
     let mut damage = if preview.low == preview.high { preview.low.to_string() } else { format!("{}-{}", preview.low, preview.high) }.into_bytes();
     if preview.armour_unknown {
@@ -325,152 +293,25 @@ fn rows(preview: &Preview) -> [Vec<u8>; 2] {
     damage.extend(texts.get(texts::ATTACK_DAMAGE));
     let mut hit = format!("{}% ", preview.hit).into_bytes();
     hit.extend(texts.get(texts::ATTACK_HIT));
-    [damage, hit]
-}
-
-/// A box on the screen: left, top, width, height.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Box {
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-}
-
-impl Box {
-    fn overlaps(self, o: Box) -> bool {
-        self.x < o.x + o.w + CARD_GAP && o.x < self.x + self.w + CARD_GAP && self.y < o.y + o.h + CARD_GAP && o.y < self.y + self.h + CARD_GAP
-    }
-}
-
-/// One unit's card: the game's info (when the unit has it) and the preview's rows under it.
-struct Card {
-    unit: Unit,
-    name: Option<Vec<u8>>,
-    rows: [Vec<u8>; 2],
-    /// Where the rows start below the card's top.
-    rows_at: i32,
-    size: (i32, i32),
-    /// The unit's screen rectangle: left, top, right, bottom.
-    rect: (i32, i32, i32, i32),
-}
-
-/// How many rows of icons `cursor_text_draw` draws for the unit: the armour class in the first
-/// place once known, the known immunities 1-7 from the second place on, three to a row.
-fn icon_rows(unit: Unit) -> i32 {
-    let mut rows = i32::from(bestiary_known(BESTIARY, unit, BESTIARY_ARMOUR) >= 0);
-    let mut column = 1;
-    let mut row = 0;
-    for slot in 1..=INFO_IMMUNITIES {
-        if bestiary_known(BESTIARY, unit, slot) != 0 {
-            rows = rows.max(row + 1);
-            column += 1;
-            if column > 2 {
-                column = 0;
-                row += 1;
-            }
-        }
+    let mut rows = vec![Row::new(damage, DAMAGE_COLOUR), Row::new(hit, HIT_COLOUR)];
+    if level > 0 {
+        // As the item tooltip's level: "Lv.3".
+        rows.push(Row::new([get_string(LEVEL_TEXT).to_bytes(), level.to_string().into_bytes()].concat(), LEVEL_COLOUR));
     }
     rows
-}
-
-/// The card of a unit with its preview.
-fn card(unit: Unit, preview: &Preview) -> Card {
-    let rows = rows(preview);
-    let rows_width = rows.iter().map(|r| width(r)).max().unwrap_or(0);
-    let c = unit.character();
-    let rect = (c.screen_left().get(), c.screen_top().get(), c.screen_right().get(), c.screen_bottom().get());
-    if !unit.object().shows_info() {
-        return Card { unit, name: None, rows, rows_at: 0, size: (rows_width, 2 * ROW), rect };
-    }
-    let name = get_string(unit.id().get()).to_bytes();
-    let icons = icon_rows(unit);
-    let info_height = if icons > 0 { INFO_ICONS + icons * INFO_ICON_ROW } else { INFO_NAME + ROW };
-    let w = width(&name).max(INFO_MIN_WIDTH).max(rows_width);
-    Card { unit, name: Some(name), rows, rows_at: info_height + 2, size: (w, info_height + 2 + 2 * ROW), rect }
-}
-
-/// Places the cards (sizes and their units' screen rectangles) beside their units, each clear
-/// of the crosshair (`keep_clear`) and of the cards placed before it, and where it can be, of the
-/// fighters (`bodies`): right of the unit, else left of it, above it, below it, else moved down
-/// or up from the right, all within the screen.
-fn place_cards(cards: &[((i32, i32), (i32, i32, i32, i32))], keep_clear: Box, bodies: &[Box], max_x: i32, max_y: i32) -> Vec<Box> {
-    let mut order: Vec<usize> = (0..cards.len()).collect();
-    order.sort_by_key(|&i| (cards[i].1.1, cards[i].1.0));
-    let mut placed: Vec<Option<Box>> = vec![None; cards.len()];
-    for i in order {
-        let ((w, h), (left, top, right, bottom)) = cards[i];
-        let fit = |x: i32, y: i32| Box { x: x.clamp(0, (max_x - w).max(0)), y: y.clamp(0, (max_y - h).max(0)), w, h };
-        let (x, y) = ((left + right - w) / 2, top + (bottom - top - h) / 2);
-        let mut candidates =
-            vec![fit(right + CARD_GAP, y), fit(left - CARD_GAP - w, y), fit(x, top - CARD_GAP - h), fit(x, bottom + CARD_GAP)];
-        for step in 1..=SLIDE_STEPS {
-            candidates.push(fit(right + CARD_GAP, y + step * SLIDE));
-            candidates.push(fit(right + CARD_GAP, y - step * SLIDE));
-        }
-        let free = |b: &Box| !b.overlaps(keep_clear) && placed.iter().flatten().all(|p| !p.overlaps(*b));
-        let clear_of_bodies = |b: &Box| bodies.iter().all(|body| !b.overlaps(*body));
-        let chosen = candidates
-            .iter()
-            .copied()
-            .find(|b| free(b) && clear_of_bodies(b))
-            .or_else(|| candidates.iter().copied().find(free))
-            .unwrap_or(candidates[0]);
-        placed[i] = Some(chosen);
-    }
-    placed.into_iter().flatten().collect()
-}
-
-/// The screen rectangles of the location's fighters, heroes and enemies (not away).
-fn fighter_bodies() -> Vec<Box> {
-    objects(OBJECT_LIMIT)
-        .filter(|o| o.is_fighter())
-        .filter_map(|o| o.as_character())
-        .filter(|c| c.away().get() == 0)
-        .map(|c| {
-            let (l, t) = (c.screen_left().get(), c.screen_top().get());
-            Box { x: l, y: t, w: c.screen_right().get() - l, h: c.screen_bottom().get() - t }
-        })
-        .filter(|b| b.w > 0 && b.h > 0)
-        .collect()
-}
-
-/// Draws one card at its place: the game's info drawn with the mouse moved to the card (and the
-/// name in the text it draws), then the preview's rows.
-fn draw_card(card: &Card, at: Box) {
-    if let Some(name) = &card.name {
-        TOOLTIP_TEXT.set(name);
-        MOUSE_X.set(at.x - INFO_FROM_MOUSE);
-        MOUSE_Y.set(at.y);
-        cursor_text_draw::original(Some(card.unit));
-    }
-    let mut y = at.y + card.rows_at;
-    for (text, shade) in card.rows.iter().zip([color(0xf0, 0x30, 0x30), color(0xff, 0xff, 0xff)]) {
-        with_game_str(text, |t| draw_text(FONT, at.x, y, t, shade, true));
-        y += ROW;
-    }
-}
-
-/// True while the cards stand in for the game's info beside the mouse (`cursor_text_draw`'s hook
-/// then draws nothing).
-static HIDE_HOVER_INFO: AtomicBool = AtomicBool::new(false);
-
-/// For `cursor_text_draw`'s hook: the game's info beside the mouse is not drawn now.
-pub fn hides_hover_info() -> bool {
-    HIDE_HOVER_INFO.load(Ordering::Relaxed)
 }
 
 /// The last previews --trace printed (each new set is printed once).
 static TRACED: Mutex<Vec<Preview>> = Mutex::new(Vec::new());
 
-/// Hook on `aim_mode_draw`: the original, then a card on each unit the hit covers. When the
-/// unit under the mouse is one of them, the game's own info beside the mouse and its name there
-/// are left out (its card shows them).
+/// Hook on `aim_mode_draw`: the original without the game's info beside the mouse, then a card on
+/// each unit the hit covers with its preview, and one on the hovered unit when it is not covered.
 pub fn aim_draw(mode: BattleMode) -> Flow {
-    if crate::state().original_aim_cursor {
+    if crate::state().original_unit_info {
         return Flow::RunOriginal;
     }
-    let previews = previews(mode.as_aim_mode());
+    let aim = mode.as_aim_mode();
+    let previews = previews(aim);
     let shown: Vec<Preview> = previews.iter().map(|p| p.1).collect();
     if crate::state().trace && !shown.is_empty() && *TRACED.lock().unwrap() != shown {
         let line: Vec<String> = shown
@@ -480,28 +321,18 @@ pub fn aim_draw(mode: BattleMode) -> Flow {
         eprintln!("gorky17: attack preview: {}", line.join(" | "));
         *TRACED.lock().unwrap() = shown;
     }
-    let text = TOOLTIP_TEXT.to_bytes();
-    let hovered_covered = HOVERED_UNIT.get().is_some_and(|h| previews.iter().any(|p| p.0 == h));
-    if hovered_covered {
-        HIDE_HOVER_INFO.store(true, Ordering::Relaxed);
-        TOOLTIP_TEXT.set(b"");
+    let hovered = unit_cards::capture_hover_info(|| aim_mode_draw::original(mode));
+    let level = match (ACTIVE_HERO.get(), aim.weapon().get()) {
+        (Some(hero), Some(weapon)) if !previews.is_empty() => item_level_for_hero(hero, weapon.id().get()),
+        _ => 0,
+    };
+    let mut cards: Vec<(Unit, Vec<Row>)> = previews.iter().map(|(unit, p)| (*unit, rows(p, level))).collect();
+    if let Some(unit) = hovered
+        && !cards.iter().any(|c| c.0 == unit)
+    {
+        cards.push((unit, Vec::new()));
     }
-    aim_mode_draw::original(mode);
-    HIDE_HOVER_INFO.store(false, Ordering::Relaxed);
-    if !previews.is_empty() {
-        let cards: Vec<Card> = previews.iter().map(|(unit, p)| card(*unit, p)).collect();
-        let max_x = 640 + crate::game::widescreen::frame_extra() as i32;
-        let max_y = if PANEL_SHOWN.get() { PANEL_TOP } else { SCREEN_BOTTOM };
-        let mouse = (MOUSE_X.get(), MOUSE_Y.get());
-        let crosshair = Box { x: mouse.0 - CROSSHAIR / 2, y: mouse.1 - CROSSHAIR / 2, w: CROSSHAIR, h: CROSSHAIR };
-        let sizes: Vec<_> = cards.iter().map(|c| (c.size, c.rect)).collect();
-        let places = place_cards(&sizes, crosshair, &fighter_bodies(), max_x, max_y);
-        let show = || cards.iter().zip(&places).for_each(|(c, at)| draw_card(c, *at));
-        crate::game::widescreen::over_panel_with(show).unwrap_or_else(show);
-        MOUSE_X.set(mouse.0);
-        MOUSE_Y.set(mouse.1);
-    }
-    TOOLTIP_TEXT.set(&text);
+    unit_cards::draw_cards(cards);
     Flow::Done(())
 }
 
@@ -537,21 +368,6 @@ mod tests {
         assert_eq!(hit_percent(miss_limit(60.0, 0, false)), 60);
         assert_eq!(miss_limit(60.0, 5, false), 80);
         assert_eq!(miss_limit(60.0, 5, true), 40);
-    }
-
-    #[test]
-    fn cards_do_not_overlap() {
-        // Three units side by side, each card wider than the gap between them.
-        let units = [((90, 60), (100, 100, 140, 180)), ((90, 60), (150, 105, 190, 185)), ((90, 60), (200, 100, 240, 180))];
-        let clear = Box { x: 300, y: 300, w: 45, h: 45 };
-        let places = place_cards(&units, clear, &[], 640, 406);
-        assert_eq!(places.len(), 3);
-        for (i, a) in places.iter().enumerate() {
-            assert!(!a.overlaps(clear) && a.x >= 0 && a.x + a.w <= 640 && a.y >= 0 && a.y + a.h <= 406);
-            for b in &places[i + 1..] {
-                assert!(!a.overlaps(*b), "{a:?} {b:?}");
-            }
-        }
     }
 
     #[test]
