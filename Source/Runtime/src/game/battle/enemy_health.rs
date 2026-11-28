@@ -129,9 +129,14 @@ fn in_party(object: WorldObject) -> bool {
     (0..PARTY.count().get().min(8)).any(|i| PARTY.hero(i).get().is_some_and(|hero| place(hero) == place(object)))
 }
 
-/// A health value times the factor, rounded, at least 1.
+/// A health value times the factor, rounded to a whole number, then up to the next multiple
+/// of 10 (78 is 80, 130 stays 130); a factor of 1 leaves it as it is.
 fn scaled(value: i32, factor: f32) -> i32 {
-    ((value as f32 * factor).round() as i32).max(1)
+    if factor == 1.0 || value <= 0 {
+        return value;
+    }
+    let whole = ((value as f32 * factor).round() as i32).max(1);
+    (whole + 9) / 10 * 10
 }
 
 /// A scaled health value divided by the factor again: rounded, at least 1 (a living
@@ -148,16 +153,19 @@ mod tests {
     use super::{scaled, unscaled};
 
     #[test]
-    fn rounds_and_keeps_one() {
-        assert_eq!(scaled(60, 1.3), 78);
-        assert_eq!(scaled(25, 1.3), 33);
-        assert_eq!(scaled(400, 1.0), 400);
-        assert_eq!(scaled(1, 0.1), 1);
+    fn rounds_up_to_tens_when_scaled() {
+        assert_eq!(scaled(60, 1.3), 80);
+        assert_eq!(scaled(25, 1.3), 40);
+        assert_eq!(scaled(100, 1.3), 130);
+        assert_eq!(scaled(30, 1.3), 40);
+        assert_eq!(scaled(1, 0.1), 10);
+        assert_eq!(scaled(75, 1.0), 75);
+        assert_eq!(scaled(0, 1.3), 0);
     }
 
     #[test]
     fn puts_back() {
-        assert_eq!(unscaled(156, 1.3, 120), 120);
+        assert_eq!(unscaled(160, 1.3, 120), 120);
         assert_eq!(unscaled(100, 1.3, 120), 77);
         assert_eq!(unscaled(1, 1.3, 120), 1);
         assert_eq!(unscaled(0, 1.3, 120), 0);
