@@ -174,6 +174,9 @@ pub struct DirectDraw {
     pub census: std::collections::BTreeMap<String, u64>,
     /// The surface of the texture set on stage 0 (SetTexture), 0 for none.
     pub texture0: u32,
+    /// Which of a vertex's texture coordinate sets stage 0 reads (D3DTSS_TEXCOORDINDEX): the
+    /// effect pass over a model reads the second (RUNTIME.md, "Effect passes over a model").
+    pub texture_set: u32,
     /// On the Direct3D path: Direct3D's drawing on Metal (render/renderer.rs), made with the device.
     pub metal: Option<crate::render::renderer::Renderer>,
 }
@@ -1205,7 +1208,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         _ if s.direct3d && census_args(interface, method).is_some() => {
             // The device's other calls: all counted in the census; the primitives drawn on
-            // Metal, the texture on stage 0 remembered, the rest accepted.
+            // Metal, stage 0's texture, coordinate set and addressing remembered, the rest accepted.
             let n = census_args(interface, method).expect("checked");
             if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" {
                 // (this, type, vertex format, vertices, count, [indices, index count,] flags):
@@ -1213,7 +1216,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 let (kind, fvf, vertices, count) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
                 let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| c.arg_buffer(5, 2 * c.arg(6)).map(|b| b.words()).unwrap_or_default());
                 let texture = dd.surface(dd.texture0).map(|t| crate::render::renderer::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format, facing_arrow: crate::game::motion::facing_arrows::drawing() });
-                match (read_vertices(fvf, vertices, count), dd.target_mems()) {
+                match (read_vertices(fvf, vertices, count, dd.texture_set), dd.target_mems()) {
                     (Some(v), Some((t, d))) => {
                         if s.log_shadow {
                             crate::testing::studies::log_shadow_draw(kind, &v, indices.as_deref(), &dd.render_states);
@@ -1249,8 +1252,25 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: indices")).or_default() += c.arg(6) as u64;
                 }
             } else if method == "SetTextureStageState" {
+                // (this, stage, state, value): stage 0's coordinate set and addressing are kept
+                // (its addressing as the render states that are the same setting); the rest
+                // counted only.
                 let (stage, state, value) = (c.arg(1), c.arg(2), c.arg(3));
                 *dd.census.entry(format!("  SetTextureStageState stage {stage} state {state} = {value:#x}")).or_default() += 1;
+                if stage == 0 {
+                    match state {
+                        // The low word is the set; the high word's flags (generated
+                        // coordinates) the game never uses.
+                        D3DTSS_TEXCOORDINDEX => dd.texture_set = value & 0xffff,
+                        D3DTSS_ADDRESS => {
+                            dd.render_states.insert(D3DRENDERSTATE_TEXTUREADDRESSU, value);
+                            dd.render_states.insert(D3DRENDERSTATE_TEXTUREADDRESSV, value);
+                        }
+                        D3DTSS_ADDRESSU => _ = dd.render_states.insert(D3DRENDERSTATE_TEXTUREADDRESSU, value),
+                        D3DTSS_ADDRESSV => _ = dd.render_states.insert(D3DRENDERSTATE_TEXTUREADDRESSV, value),
+                        _ => {}
+                    }
+                }
             } else if method == "SetTexture" {
                 let texture = c.arg(2);
                 if c.arg(1) == 0 {
@@ -1287,13 +1307,14 @@ fn census_args(interface: &str, method: &str) -> Option<u32> {
 
 /// The game's vertices (flexible vertex format `fvf`) as render/renderer.rs takes them; None for
 /// vertices that aren't pretransformed (D3DFVF_XYZRHW), which the game never sends.
-fn read_vertices(fvf: u32, vertices: u32, count: u32) -> Option<Vec<crate::render::renderer::Vertex>> {
+fn read_vertices(fvf: u32, vertices: u32, count: u32, set: u32) -> Option<Vec<crate::render::renderer::Vertex>> {
     if fvf & 0xe != 0x4 {
         return None;
     }
     let (diffuse, specular, coordinates) = (fvf & 0x40 != 0, fvf & 0x80 != 0, (fvf >> 8) & 0xf);
     // In words: x, y, z, rhw, then the diffuse and specular colours if present, then the
-    // texture coordinates (two floats each; the first pair is used).
+    // texture coordinates (two floats each; the pair `set`, stage 0's, or the first if the
+    // vertices have fewer).
     let stride = (4 + diffuse as u32 + specular as u32 + 2 * coordinates) as usize;
     let words = Buffer::at(vertices, 4 * stride as u32 * count)?.dwords();
     Some(
@@ -1312,7 +1333,8 @@ fn read_vertices(fvf: u32, vertices: u32, count: u32) -> Option<Vec<crate::rende
                 };
                 let d = next(diffuse, 0xffff_ffff);
                 let s = next(specular, 0);
-                let (u, tv) = if coordinates > 0 { (f(at), f(at + 1)) } else { (0.0, 0.0) };
+                let pair = if set < coordinates { at + 2 * set as usize } else { at };
+                let (u, tv) = if coordinates > 0 { (f(pair), f(pair + 1)) } else { (0.0, 0.0) };
                 crate::render::renderer::Vertex { x: f(0), y: f(1), z: f(2), rhw: f(3), diffuse: d, specular: s, u, v: tv }
             })
             .collect(),

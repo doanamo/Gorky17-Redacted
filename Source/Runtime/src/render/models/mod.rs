@@ -58,6 +58,7 @@ use bridge::models::{
 use bridge::world::WorldObject;
 use bridge::{Flow, Place, caller, place};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// A quick hash for the small integer keys here (position ids): the standard SipHash was a fifth
 /// of the smoothing's time.
@@ -134,8 +135,18 @@ struct Part {
     keep: Option<f32>,
 }
 
+/// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
+/// model (frozen, electrified; RUNTIME.md, "Effect passes over a model") draws the same
+/// triangles again straight after, with another texture and coordinate set, and must be curved
+/// the same way, or the curved body hides it.
+struct Repeat {
+    part: Rc<Part>,
+    draw: u64,
+}
+
 thread_local! {
-    static PART: RefCell<Option<Part>> = const { RefCell::new(None) };
+    static PART: RefCell<Option<Rc<Part>>> = const { RefCell::new(None) };
+    static REPEAT: RefCell<Option<Repeat>> = const { RefCell::new(None) };
     static MODEL: std::cell::Cell<Option<Model>> = const { std::cell::Cell::new(None) };
     static BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The character whose body the model is (`BODY`).
@@ -223,6 +234,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     if crate::state().log_smooth {
         log_object(count);
     }
+    REPEAT.set(None);
     if !is_mesh_part_draw(caller()) {
         PART.set(None);
         return;
@@ -231,7 +243,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     // A character's (or named actor's) own model only, not the weapon in its hands.
     let model_crease = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
     let smoothed = crate::state().smooth_objects || (BODY.get() && (model_crease.is_some() || smoothed_object(object)));
-    PART.set(if smoothed { read_part(faces, count).map(|p| Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), ..p }) } else { None });
+    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), ..p })) } else { None });
 }
 
 /// The object whose part is drawn: for a character's body the character itself (`BODY_OF`),
@@ -390,12 +402,17 @@ fn log_layout(layout: &Layout) {
 
 /// At each Direct3D draw (ddraw.rs): the smoothed triangles in place of a mesh part's, or None to
 /// draw as given. Only the first draw after a part, from the game's index list, with one triangle
-/// per visible face.
+/// per visible face, and a draw straight after it of the same triangles (an effect pass, `Repeat`).
 pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32) -> Option<(Vec<Vertex>, Vec<u16>)> {
     if !on() {
         return None;
     }
-    let part = PART.take()?;
+    let draw = same_draw(kind, vertices, indices);
+    let repeat = REPEAT.take();
+    let part = match PART.take() {
+        Some(part) => part,
+        None => repeat.filter(|r| r.draw == draw)?.part,
+    };
     // A facing arrow's quad is never a part, though a part noted but not drawn as expected may
     // still be waiting: its clipped-draw path would take the quad as the part and curve it.
     // Dropped here.
@@ -483,7 +500,23 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     count(4, out.1.len() as u64 / 3);
     count(5, started.elapsed().as_nanos() as u64);
     count(0, 1);
+    REPEAT.set(Some(Repeat { part, draw }));
     Some(out)
+}
+
+/// What tells a draw of the same triangles at the same places: a hash of its kind, its indices and
+/// its vertices' screen positions (not their colours or texture coordinates, which an effect
+/// pass changes).
+fn same_draw(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64 ^ kind as u64;
+    let mut add = |word: u32| hash = (hash ^ word as u64).wrapping_mul(0x0100_0000_01b3);
+    for &i in indices.unwrap_or_default() {
+        add(i as u32);
+    }
+    for v in vertices {
+        [v.x, v.y, v.z, v.rhw].iter().for_each(|f| add(f.to_bits()));
+    }
+    hash
 }
 
 /// The game's vertex cache of the draw in progress (filled by the mesh routines' vertex

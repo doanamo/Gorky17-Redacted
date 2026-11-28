@@ -1,0 +1,17 @@
+# Shocks the spider in the first battle with a stun gun (ReproShock.sh: the electrified look, an
+# effect pass over the model; RUNTIME.md, "Effect passes over a model"): loads the battle repro
+# save, walks into the battle as Battle.txt does, then Sullivan (the stun gun in his hands from
+# ReproShock.sh's --repair-items at frame 1000) walks next to the spider and attacks it.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 185 262   # the tile next to the spider
+1060 click left     # he walks there
+1250 move 125 445   # the attack box
+1260 click left     # attack mode
+1540 move 115 235   # on the spider, on the red cross of his reach
+1560 click left     # shocks it: electrified (state 2) for a while

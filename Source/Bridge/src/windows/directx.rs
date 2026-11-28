@@ -225,6 +225,13 @@ pub const D3DRENDERSTATE_SPECULARENABLE: u32 = 29;
 pub const D3DRENDERSTATE_TEXTUREADDRESSU: u32 = 44;
 pub const D3DRENDERSTATE_TEXTUREADDRESSV: u32 = 45;
 pub const D3DFILL_WIREFRAME: u32 = 2;
+/// Texture stage states (D3DTEXTURESTAGESTATETYPE) the game sets on stage 0: which of a vertex's
+/// texture coordinate sets the stage reads, and its addressing (both axes, or one). Stage 0's
+/// addressing is the same setting as D3DRENDERSTATE_TEXTUREADDRESSU and V.
+pub const D3DTSS_TEXCOORDINDEX: u32 = 11;
+pub const D3DTSS_ADDRESS: u32 = 12;
+pub const D3DTSS_ADDRESSU: u32 = 13;
+pub const D3DTSS_ADDRESSV: u32 = 14;
 
 /// The interfaces' methods in vtable order.
 pub const IDIRECTDRAW_METHODS: [&str; 23] = [
