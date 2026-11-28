@@ -1,0 +1,20 @@
+# The Decoy on a taken tile (empty_attack.rs, --trace; TestRuntime.sh aim): loads the battle repro
+# save, walks into the first battle as Battle.txt does, then Sullivan (the active hero, with the
+# Decoy in his hand from --repair-items at frame 1000) steps next to Ovitz, aims the Decoy, clicks
+# on Ovitz's tile (ignored: no room for the decoy) and then on the free tile he came from.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 425 290   # the tile south-east of Sullivan (7,4), next to Ovitz (7,3)
+1060 click left     # he walks there
+1250 move 125 445   # the attack box (now the Decoy)
+1260 click left     # attack mode
+1300 move 455 240   # on Ovitz's tile, in the Decoy's reach
+1310 click left     # taken: nothing happens, the aim stays
+1340 move 367 267   # the tile Sullivan came from (6,4), free
+1350 click left     # the decoy is placed there

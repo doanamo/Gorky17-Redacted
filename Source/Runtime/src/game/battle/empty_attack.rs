@@ -16,12 +16,14 @@
 //! anywhere in it still goes off, heroes in it or not (the preview shows their cards). A tile off
 //! the weapon's reach is left to the game, which refuses it with its own message and the sound.
 //!
-//! **Kept:** weapons whose use on an empty tile is the point: PLACED_CLASSES.
+//! **Kept:** weapons whose use on an empty tile is the point: PLACED_CLASSES. The Decoy's click
+//! is refused the other way round: on a tile in its reach where it cannot be placed
+//! (`decoy_room`), which the original uses it up on for nothing.
 //! `--original-empty-attacks` turns it off.
 
 use super::attack_preview;
 use crate::state;
-use bridge::battle::{BattleMode, Unit, tile_at};
+use bridge::battle::{BattleMode, GRID, Unit, tile_at};
 use bridge::heroes::ACTIVE_HERO;
 use bridge::input::{LEFT_BUTTON, MOUSE_PRESSED, MOUSE_X, MOUSE_Y};
 use bridge::sound::{INTERFACE_SOUND_PLACE, NO_AMMO_SOUND, sound_slot_play};
@@ -32,6 +34,15 @@ use bridge::Flow;
 /// around it), the Napalm Launcher (16: sets its 3×3 area on fire for later turns) and the Decoy
 /// (18: placed on its tile, which must be empty; the cut `cw_distractor.s` too).
 const PLACED_CLASSES: [i32; 3] = [9, 16, 18];
+
+/// The Decoy's class. Its hit (`f_004bdb40`) places the decoy only on floor a unit can stand on
+/// with no unit there (away or not), and uses the item up either way.
+const DECOY_CLASS: i32 = 18;
+
+/// Whether the Decoy can be placed on the tile (x, y), as its hit checks it.
+fn decoy_room((x, y): (i32, i32)) -> bool {
+    GRID.get().and_then(|g| g.cell(x, y)).is_some_and(|c| c.floor && c.unit.is_none())
+}
 
 /// Whether a hit is refused, from whether each unit it covers is the party's: when it covers
 /// nothing else. One enemy or obstacle among them is enough, heroes hit with it or not.
@@ -58,11 +69,18 @@ pub fn update(mode: BattleMode) -> Flow<u32> {
     let units = attack_preview::covered(aim);
     // Heroes and the museum terminal are the party's; anything else (an enemy, a barrel) is a target.
     let ours = |u: &Unit| u.object().is_hero() || u.object().as_terminal().is_some();
-    if PLACED_CLASSES.contains(&class) || !refused(units.iter().map(ours)) {
+    let no_room = class == DECOY_CLASS && !decoy_room((x, y));
+    if !no_room && (PLACED_CLASSES.contains(&class) || !refused(units.iter().map(ours))) {
         return Flow::RunOriginal;
     }
     if state().trace {
-        let what = if units.is_empty() { "nothing to hit" } else { "only the party to hit" };
+        let what = if no_room {
+            "no room for the decoy"
+        } else if units.is_empty() {
+            "nothing to hit"
+        } else {
+            "only the party to hit"
+        };
         eprintln!("gorky17: empty attack: {what} at {x},{y} (weapon class {class:#x}), the click ignored");
     }
     // The press is gone for this frame, so nothing else acts on it either.

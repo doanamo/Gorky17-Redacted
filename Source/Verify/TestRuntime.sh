@@ -13,7 +13,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
-#   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
+#   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
 #   items    the item list panel in columns, a click on an item of the second column (~15 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
@@ -528,6 +528,14 @@ group_aim() {
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PartyLoad"
     expect "aim: the party alone not attacked"   "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/party.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "empty attack: only the party to hit at 8,4 (weapon class 0x5), the click ignored|attack cards: 1 target(s) from 6,4 at 3,4"
+    # The Decoy (weapon class 0x12) is placed only on a free tile and used up anyway: BattleDecoy.txt
+    # walks Sullivan next to Ovitz (7,4), aims the Decoy at Ovitz's tile (7,3): ignored. Then at the
+    # free tile he came from (6,4): placed (attack_cards.rs traces the use, no target).
+    use_battle_save "$d/DecoyLoad"
+    run "$d/decoy.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-frames 1400 \
+        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyLoad"
+    expect "aim: no Decoy on a taken tile"        "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/decoy.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
+        "empty attack: no room for the decoy at 7,3 (weapon class 0x12), the click ignored|attack cards: 0 target(s) from 7,4 at 6,4"
     # attack_cards.rs (attack_start's hook): BattleAttackCards.txt fires the rocket at the spider
     # with the mouse moved off it, then ends the turn and the spider attacks Sullivan: each
     # target's card shows from the attack's animation on (the spider's plan, made 2 s before,
