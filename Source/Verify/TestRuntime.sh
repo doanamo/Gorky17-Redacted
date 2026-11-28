@@ -530,13 +530,20 @@ group_aim() {
     expect "aim: the party alone not attacked"   "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/party.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "empty attack: only the party to hit at 8,4 (weapon class 0x5), the click ignored|attack cards: 1 target(s) from 6,4 at 3,4"
     # The Decoy (weapon class 0x12) is placed only on a free tile and used up anyway: BattleDecoy.txt
-    # walks Sullivan next to Ovitz (7,4), aims the Decoy at Ovitz's tile (7,3): ignored. Then at the
-    # free tile he came from (6,4): placed (attack_cards.rs traces the use, no target).
+    # walks Sullivan next to Ovitz (7,4), aims the Decoy at Ovitz's tile (7,3): ignored, also with
+    # --original-empty-attacks (the Decoy has its own switch). Then at the free tile he came from
+    # (6,4): placed (attack_cards.rs traces the use, no target). With --original-decoy the first
+    # click uses the Decoy up on Ovitz's tile (his card shows), as the original does.
     use_battle_save "$d/DecoyLoad"
     run "$d/decoy.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-frames 1400 \
-        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyLoad"
+        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyLoad" --original-empty-attacks
     expect "aim: no Decoy on a taken tile"        "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/decoy.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "empty attack: no room for the decoy at 7,3 (weapon class 0x12), the click ignored|attack cards: 0 target(s) from 7,4 at 6,4"
+    use_battle_save "$d/DecoyOriginalLoad"
+    run "$d/decoy_original.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-frames 1400 \
+        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyOriginalLoad" --original-decoy
+    expect "aim: the Decoy wasted as the original" "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/decoy_original.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
+        "attack cards: 1 target(s) from 7,4 at 7,3"
     # attack_cards.rs (attack_start's hook): BattleAttackCards.txt fires the rocket at the spider
     # with the mouse moved off it, then ends the turn and the spider attacks Sullivan: each
     # target's card shows from the attack's animation on (the spider's plan, made 2 s before,

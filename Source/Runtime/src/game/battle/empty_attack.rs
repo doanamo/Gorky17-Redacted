@@ -19,7 +19,8 @@
 //! **Kept:** weapons whose use on an empty tile is the point: PLACED_CLASSES. The Decoy's click
 //! is refused the other way round: on a tile in its reach where it cannot be placed
 //! (`decoy_room`), which the original uses it up on for nothing.
-//! `--original-empty-attacks` turns it off.
+//! `--original-empty-attacks` turns off the empty and party-only checks, `--original-decoy` the
+//! Decoy's; each works without the other.
 
 use super::attack_preview;
 use crate::state;
@@ -51,9 +52,10 @@ fn refused(mut ours: impl Iterator<Item = bool>) -> bool {
 }
 
 /// Hook on `aim_mode_update`, after aim.rs: the original, without the click when it would hit
-/// no enemy or obstacle.
+/// no enemy or obstacle, or waste the Decoy.
 pub fn update(mode: BattleMode) -> Flow<u32> {
-    if state().original_empty_attacks || MOUSE_PRESSED.get() & LEFT_BUTTON == 0 {
+    let (empty_checked, decoy_checked) = (!state().original_empty_attacks, !state().original_decoy);
+    if !(empty_checked || decoy_checked) || MOUSE_PRESSED.get() & LEFT_BUTTON == 0 {
         return Flow::RunOriginal;
     }
     let aim = mode.as_aim_mode();
@@ -69,8 +71,9 @@ pub fn update(mode: BattleMode) -> Flow<u32> {
     let units = attack_preview::covered(aim);
     // Heroes and the museum terminal are the party's; anything else (an enemy, a barrel) is a target.
     let ours = |u: &Unit| u.object().is_hero() || u.object().as_terminal().is_some();
-    let no_room = class == DECOY_CLASS && !decoy_room((x, y));
-    if !no_room && (PLACED_CLASSES.contains(&class) || !refused(units.iter().map(ours))) {
+    let no_room = decoy_checked && class == DECOY_CLASS && !decoy_room((x, y));
+    let no_target = empty_checked && !PLACED_CLASSES.contains(&class) && refused(units.iter().map(ours));
+    if !no_room && !no_target {
         return Flow::RunOriginal;
     }
     if state().trace {

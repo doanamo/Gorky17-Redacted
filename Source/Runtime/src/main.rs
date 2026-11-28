@@ -110,6 +110,8 @@
 //!                      during an attack (unit_cards.rs, attack_preview.rs, attack_cards.rs)
 //!   --original-empty-attacks  a click while aiming attacks the tile even when the hit would
 //!                      reach no enemy or obstacle (empty ground, only heroes; empty_attack.rs)
+//!   --original-decoy   a Decoy click on a tile it cannot be placed on (a unit there, no floor)
+//!                      uses the Decoy up for nothing (empty_attack.rs)
 //!   --original-shock-end  Metal: the electrified look stops at once when the state ends,
 //!                      not fading out (shock_fade.rs)
 //!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
@@ -374,6 +376,9 @@ pub struct State {
     /// --original-empty-attacks: a click while aiming attacks the tile even when the hit would
     /// reach no enemy or obstacle, as in the original (empty_attack.rs).
     pub original_empty_attacks: bool,
+    /// --original-decoy: a Decoy click on a tile it cannot be placed on uses it up for nothing,
+    /// as in the original (empty_attack.rs).
+    pub original_decoy: bool,
     /// --original-shock-end: the electrified look stops at once when the state ends, as in the
     /// original, instead of fading out (shock_fade.rs).
     pub original_shock_end: bool,
@@ -797,6 +802,7 @@ fn game() {
         original_status_label: flag("--original-status-label"),
         original_unit_info: flag("--original-unit-info"),
         original_empty_attacks: flag("--original-empty-attacks"),
+        original_decoy: flag("--original-decoy"),
         original_shock_end: flag("--original-shock-end"),
         original_depth_lock: flag("--original-depth-lock"),
         original_interface_lock: flag("--original-interface-lock"),
