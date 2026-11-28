@@ -418,7 +418,7 @@ In full screen the location (walks and battles) and the main menu are as wide as
 ### Fades, the squeeze and the loading spinner
 - **Location changes and fades draw outside the normal frame** into 640-wide buffers (patched); these frames keep the location's width until the loading screen, which stays 640.
 - **MMX fades step 4 pixels,** so MMX is disabled around them when the width isn't a multiple of 4 (854); the flag is shared with sprite code, so only inside those calls. The cross-fade's MMX path is not seen.
-- **Loading spinner:** drawn straight to the screen centred on 640, never clearing the rest, so the wide centre's box is blacked out first. `LitColumns.py` measures lit columns.
+- **Loading spinner:** drawn straight to the screen centred on 640, never clearing the rest, so the wide centre's box is blacked out first. That Unlock is shown at once, but the thread draws nothing until loading has got far enough (the loading functions switch its drawing off, around the depth calibration among others), so the same Lock also switches the frame to 640 and draws the animation's current frame where the thread will: without it a walk-in's squeeze was followed by one black screen without a spinner. `LitColumns.py` measures lit columns (`-` for a blank picture).
 
 ### Cutscene letterbox
 - **The bars are 640 wide** (patched); the panel layer leaves out rows wholly under the bottom bar.

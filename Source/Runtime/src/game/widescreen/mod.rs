@@ -47,7 +47,7 @@ use bridge::canvas::{ScreenPicture, TextCanvas};
 use bridge::dialogue::DialogueMode;
 use bridge::heroes::Hero;
 use bridge::input::{MOUSE_X, MOUSE_Y};
-use bridge::location::{LOADING_ANIMATION, LOADING_FRAMES, LOADING_FRAME_TABLE, LOCATION_FRAME_FROM_DRAW_SCREEN, PANORAMA_HEIGHT, PANORAMA_ON};
+use bridge::location::{LOADING_ANIMATION, LOADING_COUNTER, LOADING_FRAMES, LOADING_FRAME_TABLE, LOADING_SPRITES, LOCATION_FRAME_FROM_DRAW_SCREEN, PANORAMA_HEIGHT, PANORAMA_ON};
 use bridge::panel::{PANEL_SPRITES, PANEL_X, PANEL_Y, STATS_OPEN, STATS_PLACES, STATS_POPUP, StatsPopup, WEAPON_SKILLS, WEAPON_SKILLS_OPEN};
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, SCREEN_MENU};
 use bridge::renderer::{
@@ -363,6 +363,13 @@ fn centred_box(frame: u32, info: u32) -> (u32, u32, u32, u32) {
 /// onto that screen at the 640 frame's centre, one sprite box at a time, so the old sprite's
 /// right part stayed beside it (in the original both are at 320 and the new one covers the
 /// old). Here that box is painted black first, as the squeeze had cleared around it.
+///
+/// The Unlock shows the screen at once, while the thread draws only once the location has
+/// loaded far enough (the loading functions switch its drawing off): the cleared box alone
+/// showed as a black screen without a spinner between the squeeze and the loading screen. So
+/// the frame goes back to 640 here, under the Lock, and gets the animation's current frame
+/// where the thread draws it (`loading_animation_thread`: frame counter % frame count at the
+/// 640 frame's centre); the window shows it where the squeeze's sprite was.
 pub fn before_loading() {
     let w = active();
     if !enabled() || w <= NARROW || ORIGINAL_LOADING_SPINNER.load(Ordering::Relaxed) {
@@ -374,6 +381,8 @@ pub fn before_loading() {
         return;
     }
     let (x, y, bw, bh) = centred_box(w, first.size().get());
+    let (nx, ny, _, _) = centred_box(NARROW, first.size().get());
+    let frame = LOADING_COUNTER.get() % frames;
     let saved = (LOCKED_PIXELS.get(), LOCKED_PITCH.get());
     if bridge::renderer::lock_screen(LOCKED_PIXELS, LOCKED_PITCH, 1) {
         if let Some(pixels) = LOCKED_PIXELS.get() {
@@ -381,10 +390,12 @@ pub fn before_loading() {
             for row in y..y + bh {
                 pixels.bytes((row * pitch) as i32).offset(x as i32).with_slice(bw as usize, |run| run.fill(0));
             }
+            after_draw();
+            bridge::sprites::draw_sprite_frame(LOADING_SPRITES, nx as i32, ny as i32, frame, None);
         }
         bridge::renderer::unlock_screen();
         if crate::state().log_camera {
-            eprintln!("gorky17: widescreen: loading starts after a {w} wide frame: cleared the squeeze's sprite at {x},{y} {bw}x{bh}");
+            eprintln!("gorky17: widescreen: loading starts after a {w} wide frame: cleared the squeeze's sprite at {x},{y} {bw}x{bh}, drew the loading animation's frame {frame} at {nx},{ny} in the 640 frame");
         }
     }
     LOCKED_PIXELS.set(saved.0);

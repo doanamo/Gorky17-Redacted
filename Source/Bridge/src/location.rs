@@ -2,6 +2,8 @@
 
 use bridge_macros::{game_function, game_struct};
 use crate::{Caller, Var};
+use crate::sprites::SpriteSet;
+use crate::value::fixed;
 use crate::world::WorldObject;
 
 /// The object the location is drawing: location_frame sets it in its main pass (only with shadows on); the late pass (statuses, a dying enemy's fade-out) leaves the main pass's last.
@@ -18,6 +20,8 @@ pub const LOADING_COUNTER: Var<u32> = Var::at(0x0054_c794);
 pub const LOADING_FRAMES: Var<u32> = Var::at(0x0054_c530);
 /// The loaded loading animation (0 if none).
 pub const LOADING_ANIMATION: Var<u32> = Var::at(0x0054_c528);
+/// The loading animation's sprite set, held in place here (loading_animation_thread draws from it): LOADING_ANIMATION is its first field, LOADING_FRAMES its frame count, LOADING_FRAME_TABLE its frame table.
+pub const LOADING_SPRITES: SpriteSet = SpriteSet(fixed(0x0054_c528));
 /// The loading animation's frames' table: its first frame's size.
 pub const LOADING_FRAME_TABLE: Var<Option<SpriteFrameSize>> = Var::at(0x0054_c534);
 
