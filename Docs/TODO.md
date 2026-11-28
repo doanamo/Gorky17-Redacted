@@ -28,7 +28,7 @@ A category gets a section only while it has an entry: add the section (in the or
 - **Recompiler**: the Rust recompiler (`Tools/Recompiler/`)
 - **Bindings**: the generated library bindings (`Tools/Bindings/`)
 - **Native**: hand-written C (`Source/Native/`)
-- **Bridge**: the layer between the generated C and the runtime (`Source/Bridge/`), and porting runtime modules onto it
+- **Bridge**: the layer between the generated C and the runtime (`Source/Bridge/`)
 - **Runtime**: the Rust runtime (`Source/Runtime/`) itself; what it changes in the game goes in the sections below
 - **Verify**: the runtime tests, input scripts, repros and measurement runs (`Source/Verify/`)
 - **Graphics**: how the game looks: rendering, widescreen, models, shadows, filters, the video layer

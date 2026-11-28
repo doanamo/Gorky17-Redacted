@@ -1,5 +1,5 @@
 # The main menu with the mouse (the flare cursor) at the picture's left edge, then the top edge,
-# for the light line along the edges (direct3d.rs, snap_to_picture_edge). Format: input.rs,
+# for the light line along the edges (direct3d/renderer.rs, snap_to_picture_edge). Format: input.rs,
 # parse_script. Frames are deterministic-run frames (--deterministic --skip-intro-videos).
 300 move 3 240      # the left edge
 600 move 320 3      # the top edge

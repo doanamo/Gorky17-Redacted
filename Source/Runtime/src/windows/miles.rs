@@ -1,0 +1,317 @@
+//! Miles Sound System (MSS32.DLL): the game's sound library, with real sound (R4).
+//!
+//! The game uses Miles' "quick" API only, 8 functions (RUNTIME.md, "Miles Sound System: what
+//! the game calls"). `f_0040fa10` starts it with `AIL_quick_startup(1, 0, 44100,
+//! 16, 2)` (digital sound at 44.1 kHz, 16 bits, stereo; no MIDI) and keeps the result in its
+//! sound flag (`sound::MILES_ON`); the video player shuts it down before each video and starts it again
+//! after. Sounds come as whole files in memory (`AIL_quick_load_mem`): **WAV** (uncompressed;
+//! the effects) and **MP3** (the music, MPEG-1, and the speech, MPEG-2). Both are decoded at once
+//! into the mixer's format (ffmpeg.rs: MP3 through FFmpeg, WAV here, both resampled to 44.1 kHz
+//! stereo) and played by audio.rs.
+//!
+//! **What the game sees follows the clock** (clock.rs), in every mode: a sound started at time t
+//! plays until t + its length × its play count, so `AIL_quick_status` (1 done, 2 loaded, 3
+//! playing) is the same in every deterministic run, and audio.rs's thread only makes it
+//! audible.
+//!
+//! **Shutdown keeps the loaded sounds** (stops them): the game starts Miles again after each
+//! video, and keeping its handles valid is the safe choice whether or not it loads them again.
+
+use bridge::windows::WinCall;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Miles' sound handles as the game gets them: SOUND_HANDLES + 4 × number (never 0).
+const SOUND_HANDLES: u32 = 0x0000_9000;
+/// AIL_quick_status results, Miles' numbering: the game's own check (`f_004504b0`) takes 3 as
+/// "still playing", and its update (`f_00432720`) destroys a positional sound once it isn't.
+const QSTAT_DONE: u32 = 1;
+const QSTAT_LOADED: u32 = 2;
+const QSTAT_PLAYING: u32 = 3;
+
+struct Sound {
+    samples: Arc<Vec<i16>>,
+    /// Since when it plays and how many times (0 = for ever); None: loaded, not started.
+    started: Option<(Duration, u32)>,
+    /// Stopped (AIL_quick_halt) or done.
+    halted: bool,
+    volume: u32,
+    pan: u32,
+}
+
+impl Sound {
+    fn length(&self) -> Duration {
+        Duration::from_nanos((self.samples.len() / 2) as u64 * 1_000_000_000 / crate::mac::ffmpeg::MIX_RATE as u64)
+    }
+
+    fn status(&self, now: Duration) -> u32 {
+        match self.started {
+            None => QSTAT_LOADED,
+            Some(_) if self.halted => QSTAT_DONE,
+            Some((_, 0)) => QSTAT_PLAYING,
+            Some((t, plays)) if now < t + self.length() * plays => QSTAT_PLAYING,
+            Some(_) => QSTAT_DONE,
+        }
+    }
+
+    /// The two sides' volumes: Miles' volume 0-127 and pan 0 (left) - 127 (right), 64 the centre.
+    fn sides(&self) -> (f32, f32) {
+        let v = self.volume.min(127) as f32 / 127.0;
+        let pan = self.pan.min(127) as f32;
+        // 64 the centre: both sides full there; 63 steps to the right, 64 to the left.
+        (v * ((127.0 - pan) / 63.0).min(1.0), v * (pan / 64.0).min(1.0))
+    }
+}
+
+#[derive(Default)]
+pub struct Miles {
+    started: bool,
+    /// The start-up line was printed (Miles starts again after every video).
+    announced: bool,
+    audio: Option<crate::mac::audio::Audio>,
+    /// By handle number (handle = SOUND_HANDLES + 4 × index); None once unloaded.
+    sounds: Vec<Option<Sound>>,
+}
+
+impl Miles {
+    /// The handle's index in `sounds`, if it is a loaded sound.
+    fn index(&self, handle: u32) -> Option<usize> {
+        let i = (handle.checked_sub(SOUND_HANDLES)? / 4) as usize;
+        self.sounds.get(i)?.as_ref().map(|_| i)
+    }
+}
+
+/// A sound file in memory in the mixer's format, with a line describing it.
+fn decode(data: &[u8]) -> Result<(Vec<i16>, String), String> {
+    if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WAVE" {
+        let (mut format, mut pcm) = (None, None);
+        let mut at = 12;
+        while at + 8 <= data.len() {
+            let size = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+            let body = &data[at + 8..(at + 8 + size).min(data.len())];
+            match &data[at..at + 4] {
+                b"fmt " if body.len() >= 16 => {
+                    let u16_at = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]) as u32;
+                    format = Some((u16_at(0), u16_at(2), u32::from_le_bytes(body[4..8].try_into().unwrap()), u16_at(14)));
+                }
+                b"data" => pcm = Some(body),
+                _ => {}
+            }
+            at += 8 + size + (size & 1);
+        }
+        let ((tag, channels, rate, bits), pcm) = (format.ok_or("WAV without a format")?, pcm.ok_or("WAV without data")?);
+        let samples: Vec<i16> = match (tag, bits) {
+            (1, 16) => pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(),
+            (1, 8) => pcm.iter().map(|&b| (b as i16 - 128) << 8).collect(),
+            _ => return Err(format!("WAV format {tag}, {bits} bits: not supported yet")),
+        };
+        if channels == 0 || rate == 0 {
+            return Err("WAV with no channels or rate".into());
+        }
+        let out = crate::mac::ffmpeg::convert_pcm16(&samples, rate, channels)?;
+        return Ok((out, format!("WAV, {rate} Hz, {channels} channel(s), {bits} bits")));
+    }
+    let out = crate::mac::ffmpeg::decode_mp3(data)?;
+    Ok((out, "MP3".to_string()))
+}
+
+/// The mixer, made on first use (the videos' sound, amstream.rs, also plays through it; Miles
+/// may not have started yet).
+pub fn audio() -> &'static mut crate::mac::audio::Audio {
+    let s = crate::state();
+    let (now, deterministic, record) = (s.clock.now(), s.clock.is_deterministic(), s.save_sound.is_some());
+    let device = !deterministic && !crate::mac::window::background();
+    s.miles.audio.get_or_insert_with(|| crate::mac::audio::Audio::new(device, record.then_some(now)))
+}
+
+/// At every flipped frame (ddraw.rs): --save-sound records what plays up to now.
+pub fn frame_flipped() {
+    let s = crate::state();
+    let now = s.clock.now();
+    if let Some(a) = s.miles.audio.as_mut() {
+        a.record_until(now);
+    }
+}
+
+/// When the program ends with --save-sound: writes the recording.
+pub fn save_recording() {
+    let s = crate::state();
+    if let (Some(path), Some(a)) = (s.save_sound.as_ref(), s.miles.audio.as_ref()) {
+        match a.save_recording(path) {
+            Ok(frames) => eprintln!("gorky17: sound saved: {} ({:.1} s)", path.display(), frames as f64 / crate::mac::ffmpeg::MIX_RATE as f64),
+            Err(e) => eprintln!("gorky17: warning: can't save the sound to {}: {e}", path.display()),
+        }
+    }
+}
+
+/// Runs the MSS32.DLL function `name`. False if it isn't one of these.
+pub fn call(c: &mut WinCall, name: &str) -> bool {
+    let Some(function) = name.strip_prefix("MSS32.DLL!") else { return false };
+    let s = crate::state();
+    let (trace, now) = (s.trace, s.clock.now());
+    let m = &mut s.miles;
+    match function {
+        "_AIL_quick_startup@20" => {
+            // (digital, MIDI, rate, bits, channels): 1 = started.
+            audio();
+            let m = &mut crate::state().miles;
+            if !m.announced {
+                m.announced = true;
+                eprintln!(
+                    "gorky17: sound: Miles started ({} Hz, {} bits, {} channels asked){}",
+                    c.arg(2),
+                    c.arg(3),
+                    c.arg(4),
+                    if m.audio.as_ref().is_some_and(|a| a.has_device()) { "" } else { "; no output device (deterministic or background run, or none found): silent" }
+                );
+            }
+            m.started = true;
+            c.ret(5, 1);
+        }
+        "_AIL_quick_shutdown@0" => {
+            if let Some(a) = m.audio.as_mut() {
+                a.stop_all(now);
+            }
+            for snd in m.sounds.iter_mut().flatten() {
+                if snd.started.is_some() {
+                    snd.halted = true;
+                }
+            }
+            m.started = false;
+            c.ret(0, 0);
+        }
+        "_AIL_quick_load_mem@8" => {
+            // (data, size) -> handle, 0 = failed.
+            let size = c.arg(1);
+            let data = c.arg_buffer(0, size).map(|b| b.read()).unwrap_or_default();
+            // A music track GOG's soundtrack has (load_music noted it): that instead.
+            let decoded = match crate::features::menus::soundtrack::replacement(&data) {
+                Some(ost) => Ok((ost, "MP3 from the soundtrack".to_string())),
+                None => decode(&data).map(|(samples, what)| (Arc::new(samples), what)),
+            };
+            let m = &mut crate::state().miles;
+            let handle = match decoded {
+                Ok((samples, what)) => {
+                    let handle = SOUND_HANDLES + 4 * m.sounds.len() as u32;
+                    let snd = Sound { samples, started: None, halted: false, volume: 127, pan: 64 };
+                    if trace {
+                        eprintln!("  sound {handle:#x}: {what}, {size} bytes, {:.2} s", snd.length().as_secs_f64());
+                    }
+                    m.sounds.push(Some(snd));
+                    handle
+                }
+                Err(e) => {
+                    eprintln!("gorky17: warning: sound of {size} bytes not loaded: {e}");
+                    0
+                }
+            };
+            c.ret(2, handle);
+        }
+        "_AIL_quick_unload@4" => {
+            let h = c.arg(0);
+            if let Some(i) = m.index(h) {
+                if let Some(a) = m.audio.as_mut() {
+                    a.stop(now, h);
+                }
+                m.sounds[i] = None;
+            }
+            c.ret(1, 0);
+        }
+        "_AIL_quick_play@8" => {
+            // (handle, play count: 0 = for ever) -> 1 = playing.
+            let (h, plays) = (c.arg(0), c.arg(1));
+            let ok = match m.index(h) {
+                Some(i) => {
+                    let snd = m.sounds[i].as_mut().unwrap();
+                    snd.started = Some((now, plays));
+                    snd.halted = false;
+                    let (l, r) = snd.sides();
+                    if let Some(a) = m.audio.as_mut() {
+                        a.play(now, h, snd.samples.clone(), plays, l, r);
+                    }
+                    if trace {
+                        eprintln!("  sound {h:#x} plays {} at {} ms", if plays == 0 { "for ever".to_string() } else { format!("{plays}x") }, now.as_millis());
+                    }
+                    1
+                }
+                None => 0,
+            };
+            c.ret(2, ok);
+        }
+        "_AIL_quick_halt@4" => {
+            let h = c.arg(0);
+            if let Some(i) = m.index(h) {
+                let snd = m.sounds[i].as_mut().unwrap();
+                if snd.started.is_some() {
+                    snd.halted = true;
+                }
+                if let Some(a) = m.audio.as_mut() {
+                    a.stop(now, h);
+                }
+            }
+            c.ret(1, 0);
+        }
+        "_AIL_quick_set_volume@12" => {
+            // (handle, volume 0-127, pan 0-127)
+            let (h, volume, pan) = (c.arg(0), c.arg(1), c.arg(2));
+            if let Some(i) = m.index(h) {
+                let snd = m.sounds[i].as_mut().unwrap();
+                snd.volume = volume;
+                snd.pan = pan;
+                let (l, r) = snd.sides();
+                if let Some(a) = m.audio.as_mut() {
+                    a.set_volume(now, h, l, r);
+                }
+            }
+            c.ret(3, 0);
+        }
+        "_AIL_quick_status@4" => {
+            let status = m.index(c.arg(0)).and_then(|i| m.sounds[i].as_ref()).map(|snd| snd.status(now)).unwrap_or(QSTAT_DONE);
+            c.ret(1, status);
+        }
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sounds() {
+        // A WAV of 0.5 s at 22,050 Hz, mono, 16 bits: 0.5 s in the mixer's format.
+        let pcm = vec![0u8; 22_050];
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        for v in [1u16, 1] {
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        wav.extend_from_slice(&22_050u32.to_le_bytes());
+        wav.extend_from_slice(&44_100u32.to_le_bytes());
+        for v in [2u16, 16] {
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&pcm);
+        let (samples, what) = decode(&wav).unwrap();
+        assert_eq!(what, "WAV, 22050 Hz, 1 channel(s), 16 bits");
+        let mut snd = Sound { samples: Arc::new(samples), started: None, halted: false, volume: 127, pan: 64 };
+        assert!((snd.length().as_secs_f64() - 0.5).abs() < 0.002);
+        // Status by the clock: loaded, playing twice its length, then done.
+        let t = Duration::from_secs(10);
+        assert_eq!(snd.status(t), QSTAT_LOADED);
+        snd.started = Some((t, 2));
+        assert_eq!(snd.status(t + Duration::from_millis(990)), QSTAT_PLAYING);
+        assert_eq!(snd.status(t + Duration::from_millis(1010)), QSTAT_DONE);
+        // Volume and pan: full, centre; quiet, hard left.
+        assert_eq!(snd.sides(), (1.0, 1.0));
+        snd.volume = 0x3f;
+        snd.pan = 0;
+        assert_eq!(snd.sides(), (63.0 / 127.0, 0.0));
+    }
+}

@@ -8,7 +8,7 @@
 //! declarations (struct layouts, function signatures, constants).
 //!
 //! Binding sets:
-//!   ffmpeg   Build/FFmpeg/include (BuildGame.sh) -> Source/Runtime/src/ffmpeg_bindings.rs
+//!   ffmpeg   Build/FFmpeg/include (BuildGame.sh) -> Source/Runtime/src/mac/ffmpeg_bindings.rs
 //!
 //! Usage (from the project folder): cargo run --offline --release \
 //!     --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg [BuildDir [Output]]
@@ -103,7 +103,7 @@ fn ffmpeg(root: &Path, build: &Path, out: Option<PathBuf>) {
         panic!("{} has no FFmpeg headers: run Source/BuildGame.sh first", include.display());
     }
     let version = ffmpeg_version(root);
-    let out = out.unwrap_or_else(|| root.join("Source/Runtime/src/ffmpeg_bindings.rs"));
+    let out = out.unwrap_or_else(|| root.join("Source/Runtime/src/mac/ffmpeg_bindings.rs"));
     let wrapper: String = FFMPEG_HEADERS.iter().map(|h| format!("#include <{h}>\n")).collect();
 
     let mut b = bindgen::Builder::default()

@@ -1,0 +1,101 @@
+//! continue_game.rs: a "continue" item at the top of the main menu that loads the newest save.
+//!
+//! **The original's menu** (`build_main_menu`, `f_004134e0`, built each time the menu screen is
+//! entered, torn down by `menu_to_game`, `f_00416100`): one root menu whose items are objects with
+//! a class, a text and, for a plain button, a callback (`item_set_callback`). `menu_add` appends
+//! an item; the items are laid out in array order. "Resume" exists only in a running game.
+//! A click on a save slot of the load menu (`f_00415470`, activate) does: `sprintf(buf, "%d",
+//! slot)`, check the file opens (`f_0044a910(9, buf)` is its path, `fopen`/`fclose`), fade
+//! (`f_004200b0`), `f_00472400(path)` loads, `f_00416100()` leaves the menu.
+//!
+//! **Here** `build_main_menu` is hooked: the original builds the menu, then in the main menu
+//! (no game running) with at least one save we add a button before "new game". Its callback is a
+//! placeholder address of ours (like a Windows function): when clicked it picks the newest
+//! numbered slot (`SaveGame\1.sav`-`30.sav` by last-write time, as the game's own search for the
+//! newest, `f_00412f70`; `battle.sav` is not a slot) and does what a click on that slot does.
+
+use bridge::crt::{fclose, fopen};
+use bridge::fades::{FADE_LEVEL, fade_to};
+use bridge::menu::{MenuItem, ROOT_MENU, build_main_menu, load_game, menu_to_game};
+use bridge::program::{GAME_RUNNING, game_file_path};
+use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
+use bridge::{Flow, with_game_str};
+use std::time::SystemTime;
+
+/// The load menu's slots.
+const SLOTS: u32 = crate::features::menus::quick_save::SLOT;
+/// The callback's name for the placeholder address (main.rs dispatch).
+pub const CALLBACK: &str = "GORKY17!continue_game";
+/// The button's text, in the style of the menu's others.
+const TEXT: &[u8] = b"continue";
+/// `game_file_path`'s kind for a save (`SaveGame\<name>.sav`).
+pub const SAVE_PATH: u32 = 9;
+/// The load slot's fade to black: 0.05 a tick.
+const FADE_STEP: f32 = -0.05;
+
+/// The newest numbered save slot (1-30), by last-write time; None without saves.
+pub fn newest_slot() -> Option<u32> {
+    let files = &crate::state().files;
+    let mut best: Option<(u32, SystemTime)> = None;
+    for n in 1..=SLOTS {
+        let Some(path) = files.host_path(&format!("SaveGame\\{n}.sav")) else { continue };
+        let Ok(time) = std::fs::metadata(path).and_then(|m| m.modified()) else { continue };
+        // Strictly newer, like the game's CompareFileTime == 1: the lowest slot wins a tie.
+        if best.is_none_or(|(_, t)| time > t) {
+            best = Some((n, time));
+        }
+    }
+    best.map(|(n, _)| n)
+}
+
+/// Hook on `build_main_menu`: lets the original build the menu, then adds our button.
+pub fn build_menu() -> Flow {
+    build_main_menu::original();
+    crate::features::menus::quick_save::add_slots();
+    if GAME_RUNNING.get() == 0 {
+        if let Some(slot) = newest_slot() {
+            add_button();
+            eprintln!("gorky17: main menu: continue button added (newest save: slot {slot})");
+        }
+    }
+    Flow::Done(())
+}
+
+/// Adds the button as the first item of the root menu.
+fn add_button() {
+    let callback = crate::windows::kernel32::placeholder(CALLBACK);
+    let (Some(item), Some(menu)) = (with_game_str(TEXT, |text| MenuItem::new_button(text, callback)), ROOT_MENU.get()) else { return };
+    menu.insert_first(item);
+}
+
+/// Whether the slot's save file exists (as the load menu checks: it opens).
+pub fn slot_exists(slot: u32) -> bool {
+    crate::state().files.host_path(&format!("SaveGame\\{slot}.sav")).is_some_and(|p| p.is_file())
+}
+
+/// Does what a click on the slot in the load menu does (`f_00415470`): sound, fade, load, and
+/// (`leave_menu`, from a menu) leave the menu.
+pub fn load_slot(slot: u32, leave_menu: bool) {
+    with_game_str(slot.to_string().as_bytes(), |name| {
+        let file = with_game_str(b"rb", |mode| fopen(game_file_path(SAVE_PATH, name), mode));
+        if file == 0 {
+            return;
+        }
+        sound_slot_play(KEY_ACCEPT_SOUND, INTERFACE_SOUND_PLACE, 1.0);
+        fclose(file);
+        FADE_LEVEL.set(1.0);
+        fade_to(0.0, FADE_STEP);
+        eprintln!("gorky17: loading slot {slot}");
+        load_game(game_file_path(SAVE_PATH, name));
+        if leave_menu {
+            menu_to_game();
+        }
+    });
+}
+
+/// The button was clicked (its callback, main.rs): loads the newest save.
+pub fn clicked() {
+    if let Some(slot) = newest_slot() {
+        load_slot(slot, true);
+    }
+}

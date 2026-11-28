@@ -2,7 +2,7 @@
 //!
 //! Starts the native program the way Windows starts gorky17.exe (bridge::windows::memory), then runs it: the
 //! recompiled C (game.o) calls the bridge for every Windows function (bridge::windows), which
-//! hands it to `windows_call` here, and for hooks. Exceptions are handled by our
+//! hands it to the stand-ins (`windows::call`), and for hooks (hooks.rs). Exceptions are handled by our
 //! C in native.o (RaiseException, RtlUnwind), and so is code the game copies into .data and
 //! patches (copied_code.c).
 //!
@@ -148,108 +148,23 @@
 //! game code holds nothing that needs cleanup across the call (no String/Vec/locks alive), as
 //! an exception in the game may longjmp over it. The bridge owns every function the C calls,
 //! the guest CPU and guest memory, so the runtime has no unsafe code of its own: only the
-//! modules that talk to macOS frameworks and C libraries (marked below) may use it.
+//! modules that talk to macOS frameworks and C libraries (marked in their folder's mod.rs) may
+//! use it.
 
 #![deny(unsafe_code)]
 
-mod aim;
-mod hooks;
-mod amstream;
-mod arrow_texture;
-mod audio;
-mod blood;
-// Unsafe: localtime_r for the local time zone's offset.
-#[allow(unsafe_code)]
-mod clock;
-mod chest_take;
-mod continue_game;
-mod cursor;
-mod ddraw;
-mod dialog;
-mod empty_locks;
-mod enemy_turn;
-// Unsafe: Metal (objc2 bindings), and vertex data handed to it as bytes.
-#[allow(unsafe_code)]
+/// The Direct3D path: the game's 3D drawn by Metal, and what improves it.
 mod direct3d;
-// Unsafe: Metal and Core Animation (objc2 bindings), their objects moved to the window thread.
-#[allow(unsafe_code)]
-mod display;
-// Unsafe: FFmpeg's C API.
-#[allow(unsafe_code)]
-mod ffmpeg;
-// Unsafe: FFmpeg's C declarations (bindgen).
-#[allow(unsafe_code, non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, clippy::all)]
-mod ffmpeg_bindings;
-mod files;
+/// Fixes and improvements to the game's own behaviour, by area.
+mod features;
+/// Which runtime code runs when a hooked game function starts.
+mod hooks;
+/// The Mac side: window, display, cursor, sound, video decoding.
+mod mac;
+/// Options that look into the running game, and test tools.
 mod studies;
-// Unsafe: Metal (objc2 bindings).
-#[allow(unsafe_code)]
-mod texture_study;
-// Unsafe: Metal and MetalFX (objc2 bindings).
-#[allow(unsafe_code)]
-mod texture_upscale;
-// Unsafe: pthread_set_qos_class_self_np for its worker thread's priority.
-#[allow(unsafe_code)]
-mod text_edges;
-mod free_ranges;
-mod hud_restore;
-mod heap;
-mod inventory_close;
-mod console;
-// Unsafe: getrusage for the process's CPU time.
-#[allow(unsafe_code)]
-mod fps_overlay;
-mod item_list;
-mod item_reuse;
-mod item_tooltip;
-mod input;
-mod keys;
-mod kernel32;
-mod loading;
-mod miles;
-mod ole32;
-mod pacing;
-mod panel_hero;
-mod party;
-mod popup_slide;
-mod portrait;
-mod quick_save;
-mod render_scale;
-mod save_repair;
-// Unsafe: Metal (objc2 bindings), and its buffers' contents.
-#[allow(unsafe_code)]
-mod shadow_map;
-mod smooth_models;
-mod shadow_penumbra;
-mod shadow_resolution;
-mod soundtrack;
-mod span_patch;
-mod registry;
-mod threads;
-// Unsafe: Core Graphics' cursor functions.
-#[allow(unsafe_code)]
-mod trap;
-mod depth_calibration;
-mod camera;
-mod characters;
-mod effects;
-mod facing_arrows;
-mod selection_brackets;
-mod screen_shake;
-mod ui_mouse;
-mod user32;
-mod virtual_memory;
-mod video_skip;
-// Unsafe: CADisplayLink and Core Video (objc2 bindings and C).
-#[allow(unsafe_code)]
-mod vsync;
-mod widescreen;
-mod weaken;
-mod wide_menu;
-// Unsafe: AppKit and Core Animation (objc2 bindings).
-#[allow(unsafe_code)]
-mod window;
-mod zoom;
+/// The Windows functions the game imports, answered on the Mac.
+mod windows;
 
 
 /// Everything the runtime keeps, used by the game thread only.
@@ -257,11 +172,11 @@ pub struct State {
     pub trace: bool,
     /// --test-picture: show display.rs's test picture when the window opens.
     pub test_picture: bool,
-    /// The game draws through Direct3D, on Metal (direct3d.rs): the default (`--metal`, accepted
+    /// The game draws through Direct3D, on Metal (direct3d/renderer.rs): the default (`--metal`, accepted
     /// for clarity). `--software`: the dialog picks the game's own Software Renderer instead.
     pub direct3d: bool,
     /// --affine-textures: Direct3D's textures interpolated straight, as the original asked
-    /// (direct3d.rs); by default perspective-correct.
+    /// (direct3d/renderer.rs); by default perspective-correct.
     pub affine_textures: bool,
     /// --tick-mouse: the UI drawn at the mouse position of the last tick, as the original
     /// (ui_mouse.rs; by default at the mouse as it is now).
@@ -294,7 +209,7 @@ pub struct State {
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
     /// --paint-all: every pixel the game writes is painted into the twin again, even when the
-    /// twin already shows its colour (direct3d.rs, `Target::painted`).
+    /// twin already shows its colour (direct3d/renderer.rs, `Target::painted`).
     pub paint_all: bool,
     /// --timer-flip: `Flip` waits for a 60 Hz timer instead of the
     /// display's own refreshes (vsync.rs).
@@ -360,15 +275,15 @@ pub struct State {
     /// --smooth-corner F: corners pushed in by F times the edges' rule (0-3, default 2).
     pub smooth_corner: f32,
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
-    /// (direct3d.rs; `RUNTIME.md`, "The window's own command queue").
+    /// (direct3d/renderer.rs; `RUNTIME.md`, "The window's own command queue").
     pub log_bridge: bool,
-    /// --log-slivers: a study (direct3d.rs): every Direct3D draw less than 2 pixels wide or tall.
+    /// --log-slivers: a study (direct3d/renderer.rs): every Direct3D draw less than 2 pixels wide or tall.
     pub log_slivers: bool,
     /// --dump-textures FOLDER: a study (texture_study.rs): the Direct3D textures as drawn, and
     /// upscaled by MetalFX next to nearest and bilinear.
     pub dump_textures: Option<std::path::PathBuf>,
     /// --original-picture-edges: Direct3D geometry ending inside the picture's edge pixels is drawn
-    /// as given (direct3d.rs, `snap_to_picture_edge`).
+    /// as given (direct3d/renderer.rs, `snap_to_picture_edge`).
     pub original_picture_edges: bool,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (studies.rs).
     pub log_objects: Option<(u64, u64)>,
@@ -401,12 +316,12 @@ pub struct State {
     pub original_blood: bool,
     /// --original-depth-lock: a Z-buffer Lock after the GPU drew depths reads them back (a
     /// shrink, the CPU waits for the GPU), as does a colour Lock; not painting every depth at
-    /// the Unlock instead (the game writes all of them, direct3d.rs `lock`).
+    /// the Unlock instead (the game writes all of them, direct3d/renderer.rs `lock`).
     pub original_depth_lock: bool,
     /// --original-interface-lock: the location's interface pass after the 3D reads the GPU's
     /// picture back (a shrink, the CPU waits) before the game draws over it, instead of the game
     /// writing into the background it drew before and the written pixels going over the twin
-    /// (direct3d.rs `lock`, overlay).
+    /// (direct3d/renderer.rs `lock`, overlay).
     pub original_interface_lock: bool,
     /// --original-text-edges: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
@@ -428,14 +343,14 @@ pub struct State {
     pub game_shadow_fill: bool,
     /// `--study-lock-fill HEX`: at each Lock that reads the GPU's picture back, guest memory is
     /// then filled with this RGB 565 colour instead, and the Unlock logs what the game wrote
-    /// (direct3d.rs, `study`; `StudyLockReads.sh`). For finding out whether the game reads the
+    /// (direct3d/renderer.rs, `study`; `StudyLockReads.sh`). For finding out whether the game reads the
     /// pixels it draws over; the picture is wrong meanwhile.
     pub study_lock_fill: Option<u16>,
     /// `--study-lock-dump DIR`: with `--study-lock-fill`, every 100th frame's studied Unlocks also
     /// save the picture the game left (raw 16-bit, little-endian, `cols` × 480) into DIR.
     pub study_lock_dump: Option<std::path::PathBuf>,
     /// `--study-depth-fill HEX`: at each Lock of the Z-buffer, guest memory is filled with this
-    /// value, and the Unlock logs what the game wrote (direct3d.rs, `study`): does the game write
+    /// value, and the Unlock logs what the game wrote (direct3d/renderer.rs, `study`): does the game write
     /// every depth each frame? The 3D picture is wrong meanwhile.
     pub study_depth_fill: Option<u16>,
     /// `--profile-shadows`: the shadow maps' stages timed, averages per frame every 600 frames
@@ -462,13 +377,13 @@ pub struct State {
     /// (default 4; 1, also --original-textures: as the game's; texture_upscale.rs).
     pub texture_scale: u32,
     /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
-    /// (fractions allowed), instead of the window's (direct3d.rs).
+    /// (fractions allowed), instead of the window's (direct3d/renderer.rs).
     pub direct3d_scale: Option<f32>,
     /// --msaa <1|2|4|8>: multisampling of Direct3D's drawing (default 4; 1 = off).
     pub msaa: u32,
     /// --filter metalfx|sharp|smooth: how the game's own 2D picture is scaled on the Direct3D
-    /// path (direct3d.rs); default MetalFX (sharp bilinear where MetalFX can't).
-    pub filter: direct3d::Filter,
+    /// path (direct3d/renderer.rs); default MetalFX (sharp bilinear where MetalFX can't).
+    pub filter: direct3d::renderer::Filter,
     /// --find-pixels X,Y,LENGTH@FRAME: a study (studies.rs).
     pub find_pixels: Option<(u32, u32, u32, u32)>,
     /// --save-globals FIRST-LAST:FOLDER: a study (studies.rs).
@@ -484,7 +399,7 @@ pub struct State {
     /// --victory FRAME[,FRAME...]: a battle won (the victory, then the summary) at those frames (studies.rs).
     pub victory: Vec<u32>,
     /// --repair-items "FRAME;ACTION;...": the items repaired at that frame (save_repair.rs).
-    pub repair_items: Option<(u32, Vec<save_repair::Action>)>,
+    pub repair_items: Option<(u32, Vec<studies::save_repair::Action>)>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
     /// flipped frame saved as BMP.
     pub save_screens: Option<std::path::PathBuf>,
@@ -499,16 +414,16 @@ pub struct State {
     /// --skip-videos-after <seconds>: every video ends after that long (amstream.rs).
     pub skip_videos_after: Option<std::time::Duration>,
     stop_at_winmain: bool,
-    pub k32: kernel32::Kernel32,
-    pub files: files::Files,
-    pub clock: clock::Clock,
-    pub user32: user32::User32,
-    pub ddraw: ddraw::DirectDraw,
-    pub ole32: ole32::Ole32,
-    pub amstream: amstream::AmStream,
-    pub miles: miles::Miles,
+    pub k32: windows::kernel32::Kernel32,
+    pub files: windows::files::Files,
+    pub clock: windows::clock::Clock,
+    pub user32: windows::user32::User32,
+    pub ddraw: windows::ddraw::DirectDraw,
+    pub ole32: windows::ole32::Ole32,
+    pub amstream: windows::amstream::AmStream,
+    pub miles: windows::miles::Miles,
     /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --original-music).
-    pub soundtrack: soundtrack::Soundtrack,
+    pub soundtrack: features::menus::soundtrack::Soundtrack,
 }
 
 /// Whether --save-screens saves the n-th picture (`State::screens_every`, `screens_from`).
@@ -536,95 +451,95 @@ fn set_state(state: State) {
 fn main() {
     // The main thread belongs to the window system; the game gets its own (window.rs).
     if std::env::args().any(|a| a == "--fullscreen") {
-        window::START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+        mac::window::START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--windowed") {
-        window::START_WINDOWED.store(true, std::sync::atomic::Ordering::Relaxed);
+        mac::window::START_WINDOWED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--background") {
-        window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
+        mac::window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // The surfaces' width (widescreen.rs), before the game makes them: --widescreen WIDTH forces
     // one (in a window too); otherwise the widest display's shape, for full screen
     // (--no-widescreen, and runs in the background: 640, the original).
     let number_after = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1).and_then(|v| v.parse::<u32>().ok());
     if let Some(w) = number_after("--widescreen") {
-        widescreen::set_width(w, true);
+        features::widescreen::set_width(w, true);
     } else if let Some(w) = number_after("--widescreen-surfaces") {
         // As in a window on a wide display: wide surfaces, 640 frames (tests).
-        widescreen::set_width(w, false);
-    } else if !window::background() && !std::env::args().any(|a| a == "--no-widescreen") {
-        widescreen::set_width(window::widest_display(), false);
+        features::widescreen::set_width(w, false);
+    } else if !mac::window::background() && !std::env::args().any(|a| a == "--no-widescreen") {
+        features::widescreen::set_width(mac::window::widest_display(), false);
     }
     if std::env::args().any(|a| a == "--original-mouse-bounds") {
-        widescreen::ORIGINAL_MOUSE_BOUNDS.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_MOUSE_BOUNDS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-tooltip-edge") {
-        item_tooltip::ORIGINAL_TOOLTIP_EDGE.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::items::item_tooltip::ORIGINAL_TOOLTIP_EDGE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-loading-spinner") {
-        widescreen::ORIGINAL_LOADING_SPINNER.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_LOADING_SPINNER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-sound-centre") {
-        widescreen::ORIGINAL_SOUND_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_SOUND_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-locks") {
-        empty_locks::ORIGINAL_LOCKS.store(true, std::sync::atomic::Ordering::Relaxed);
+        direct3d::empty_locks::ORIGINAL_LOCKS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-border") {
-        empty_locks::ORIGINAL_BORDER.store(true, std::sync::atomic::Ordering::Relaxed);
+        direct3d::empty_locks::ORIGINAL_BORDER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-menu") {
-        wide_menu::ORIGINAL_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::wide_menu::ORIGINAL_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-camera-centre") {
-        widescreen::ORIGINAL_CAMERA_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_CAMERA_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-battle-summary") {
-        widescreen::ORIGINAL_BATTLE_SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_BATTLE_SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-tile-picking") {
-        widescreen::ORIGINAL_TILE_PICKING.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_TILE_PICKING.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-victory-text") {
-        widescreen::ORIGINAL_VICTORY_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_VICTORY_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-dialogue-box") {
-        widescreen::ORIGINAL_DIALOGUE_BOX.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_DIALOGUE_BOX.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-level-up") {
-        widescreen::ORIGINAL_LEVEL_UP.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_LEVEL_UP.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(name) = std::env::args().skip_while(|a| a != "--video-filter").nth(1) {
-        if !display::set_video_filter(&name) {
+        if !mac::display::set_video_filter(&name) {
             eprintln!("gorky17: --video-filter: metalfx, metalfx-direct or bilinear, not {name:?}");
             std::process::exit(2);
         }
     }
     if let Some(k) = number_after("--video-prescale") {
-        display::VIDEO_PRESCALE.store(k.clamp(1, 4), std::sync::atomic::Ordering::Relaxed);
+        mac::display::VIDEO_PRESCALE.store(k.clamp(1, 4), std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(f) = std::env::args().skip_while(|a| a != "--video-nlmeans").nth(1) {
         let Some(f) = f.parse::<f32>().ok().filter(|f| *f >= 0.0) else {
             eprintln!("gorky17: --video-nlmeans: a strength (0 = off), not {f:?}");
             std::process::exit(2);
         };
-        display::VIDEO_NLMEANS.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        mac::display::VIDEO_NLMEANS.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--log-video-waits") {
-        crate::ffmpeg::LOG_WAITS.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::mac::ffmpeg::LOG_WAITS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(r) = number_after("--video-lookahead") {
-        display::VIDEO_LOOKAHEAD.store(r.min(6), std::sync::atomic::Ordering::Relaxed);
+        mac::display::VIDEO_LOOKAHEAD.store(r.min(6), std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(d) = number_after("--video-deblock") {
-        display::VIDEO_DEBLOCK.store(d.min(32), std::sync::atomic::Ordering::Relaxed);
+        mac::display::VIDEO_DEBLOCK.store(d.min(32), std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(g) = number_after("--video-grain") {
-        display::VIDEO_GRAIN.store(g.min(32), std::sync::atomic::Ordering::Relaxed);
+        mac::display::VIDEO_GRAIN.store(g.min(32), std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-video-lines") {
-        display::ORIGINAL_VIDEO_LINES.store(true, std::sync::atomic::Ordering::Relaxed);
+        mac::display::ORIGINAL_VIDEO_LINES.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // A study that needs no game: --dump-video FILE OUT [--processed | --chroma] (studies.rs), after the
     // video layer's options above.
@@ -645,33 +560,33 @@ fn main() {
         return;
     }
     if std::env::args().any(|a| a == "--original-video-skip") {
-        video_skip::ORIGINAL_VIDEO_SKIP.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::menus::video_skip::ORIGINAL_VIDEO_SKIP.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--original-turn-text") {
-        widescreen::ORIGINAL_TURN_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::ORIGINAL_TURN_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--centred-hud") {
-        widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
+        features::widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--keep-background-rate") {
-        vsync::NO_BACKGROUND_SLOWDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+        mac::vsync::NO_BACKGROUND_SLOWDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--fps") {
-        fps_overlay::set_enabled(true);
+        studies::fps_overlay::set_enabled(true);
     }
     if std::env::args().any(|a| a == "--log-pacing") {
-        pacing::set_enabled(true);
+        studies::pacing::set_enabled(true);
     }
     if std::env::args().any(|a| a == "--low-power") {
-        vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);
+        mac::vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if std::env::args().any(|a| a == "--free-cursor") {
-        trap::DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+        mac::trap::DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let software_cursor = std::env::args().any(|a| ["--deterministic", "--background", "--software-cursor"].contains(&a.as_str()));
     let hardware_cursor = std::env::args().any(|a| a == "--hardware-cursor") || !software_cursor;
-    cursor::HARDWARE.store(hardware_cursor, std::sync::atomic::Ordering::Relaxed);
-    window::run(game)
+    mac::cursor::HARDWARE.store(hardware_cursor, std::sync::atomic::Ordering::Relaxed);
+    mac::window::run(game)
 }
 
 /// The game thread: loads the exe and runs it, as Windows would start it.
@@ -699,9 +614,9 @@ fn game() {
         .unwrap_or_else(|| "Game/gorky17.exe".to_string());
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
-    let soundtrack = soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), flag("--soundtrack-levels"), &game);
-    registry::start(saves.join("Registry.reg"), files::INSTALL_FOLDER);
-    let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
+    let soundtrack = features::menus::soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), flag("--soundtrack-levels"), &game);
+    windows::registry::start(saves.join("Registry.reg"), windows::files::INSTALL_FOLDER);
+    let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| windows::input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
         None => Vec::new(),
         Some(Ok(actions)) => actions,
         Some(Err(e)) => {
@@ -713,10 +628,10 @@ fn game() {
     // --render-scale auto|off|RATIO|HEIGHTp, --upscale-filter bilinear|bicubic, --upscale-sharpness 0-1
     // (render_scale.rs): Direct3D's internal resolution and how the window upscales it.
     let render_policy = match value("--render-scale") {
-        None => render_scale::Policy::Auto,
-        Some(v) => render_scale::Policy::parse(&v).unwrap_or_else(|| {
+        None => direct3d::render_scale::Policy::Auto,
+        Some(v) => direct3d::render_scale::Policy::parse(&v).unwrap_or_else(|| {
             eprintln!("gorky17: --render-scale {v}: expected auto, off, a ratio below 1 or a height such as 1080p; using auto");
-            render_scale::Policy::Auto
+            direct3d::render_scale::Policy::Auto
         }),
     };
     let bicubic = match value("--upscale-filter").as_deref() {
@@ -728,9 +643,9 @@ fn game() {
         }
     };
     let sharpness = value("--upscale-sharpness").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.5);
-    render_scale::set(render_policy, bicubic, sharpness);
+    direct3d::render_scale::set(render_policy, bicubic, sharpness);
 
-    match ffmpeg::check() {
+    match mac::ffmpeg::check() {
         Ok(versions) => eprintln!("gorky17: video: {versions}"),
         Err(e) => {
             eprintln!("gorky17: fatal: {e}");
@@ -738,16 +653,16 @@ fn game() {
         }
     }
     bridge::windows::install(bridge::windows::Handlers {
-        call: windows_call,
-        before: threads::switch_point,
-        frame_extra: widescreen::frame_extra,
+        call: windows::call,
+        before: windows::threads::switch_point,
+        frame_extra: features::widescreen::frame_extra,
         trace: || state().trace,
     });
     bridge::windows::memory::reserve();
     let image = bridge::windows::memory::load(&exe);
     hooks::install();
-    cursor::TRACE.store(flag("--trace-cursor"), std::sync::atomic::Ordering::Relaxed);
-    cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
+    mac::cursor::TRACE.store(flag("--trace-cursor"), std::sync::atomic::Ordering::Relaxed);
+    mac::cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
     let entry = image.entry;
     if flag("--metal") && flag("--software") {
@@ -809,8 +724,8 @@ fn game() {
         original_text_edges: flag("--original-text-edges"),
         original_depth_lock: flag("--original-depth-lock"),
         original_interface_lock: flag("--original-interface-lock"),
-        shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
-        shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
+        shadow_texture: direct3d::shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
+        shadow_penumbra: direct3d::shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
         dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
         shadow_maps: !flag("--no-shadow-maps") && !flag("--original-shadows"),
         shadow_all_faces: flag("--shadow-all-faces"),
@@ -822,13 +737,13 @@ fn game() {
         shadow_strength: value("--shadow-strength").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=2.0).contains(v)).unwrap_or(1.0),
         shadow_body: value("--shadow-body").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(0.75),
         shadow_debug: value("--shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
-        texture_scale: texture_upscale::scale(flag("--original-textures"), value("--texture-scale")),
+        texture_scale: direct3d::texture_upscale::scale(flag("--original-textures"), value("--texture-scale")),
         direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
         msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
         filter: match value("--filter").as_deref() {
-            Some("smooth") => direct3d::Filter::Smooth,
-            Some("sharp") => direct3d::Filter::Sharp,
-            _ => direct3d::Filter::MetalFx,
+            Some("smooth") => direct3d::renderer::Filter::Smooth,
+            Some("sharp") => direct3d::renderer::Filter::Sharp,
+            _ => direct3d::renderer::Filter::MetalFx,
         },
         find_pixels: value("--find-pixels").and_then(|v| studies::parse(&v)),
         save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
@@ -837,7 +752,7 @@ fn game() {
         panorama: value("--panorama").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
         game_over: value("--game-over").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
         victory: value("--victory").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
-        repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
+        repair_items: value("--repair-items").map(|v| studies::save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
         save_screens: value("--save-screens").map(std::path::PathBuf::from),
         screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
         screens_from: value("--screens-from").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -845,67 +760,24 @@ fn game() {
         save_sound: value("--save-sound").map(std::path::PathBuf::from),
         skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
         stop_at_winmain: flag("--stop-at-winmain"),
-        k32: kernel32::Kernel32::new(),
+        k32: windows::kernel32::Kernel32::new(),
         files: {
-            let mut files = files::Files::new(game, saves);
+            let mut files = windows::files::Files::new(game, saves);
             if flag("--skip-intro-videos") {
-                files.hidden = files::INTRO_VIDEOS.to_vec();
+                files.hidden = windows::files::INTRO_VIDEOS.to_vec();
             }
             files
         },
-        clock: clock::Clock::new(flag("--deterministic")),
-        user32: user32::User32::with_script(script),
-        ddraw: ddraw::DirectDraw::default(),
-        ole32: ole32::Ole32::default(),
-        amstream: amstream::AmStream::default(),
-        miles: miles::Miles::default(),
+        clock: windows::clock::Clock::new(flag("--deterministic")),
+        user32: windows::user32::User32::with_script(script),
+        ddraw: windows::ddraw::DirectDraw::default(),
+        ole32: windows::ole32::Ole32::default(),
+        amstream: windows::amstream::AmStream::default(),
+        miles: windows::miles::Miles::default(),
         soundtrack,
     });
 
     // The first thread: data block and stack; then the entry point, as if called.
     let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);
     eprintln!("gorky17: the entry point returned (eax = {result:#x})");
-}
-
-/// A Windows function, called by the game (bridge::windows): the stand-in modules in turn, then
-/// the trace line.
-fn windows_call(call: &mut bridge::windows::WinCall) -> bool {
-    let (name, from) = (call.name(), call.caller());
-    // ExitThread jumps back to the thread's start (threads.c), over this function.
-    if name == "KERNEL32.DLL!ExitThread" {
-        trace_call(name, from, None);
-    }
-    // The main menu's "continue" (cdecl, one argument the caller removes).
-    if name == continue_game::CALLBACK {
-        trace_call(name, from, None);
-        continue_game::clicked();
-        call.ret_cdecl_void();
-        return true;
-    }
-    let c = &mut *call;
-    let done = clock::call(c, name)
-        || fps_overlay::call(c, name)
-        || weaken::call(c, name)
-        || threads::call(c)
-        || kernel32::call(c, name)
-        || registry::call(c, name)
-        || user32::call(c, name)
-        || ddraw::call(c, name)
-        || miles::call(c, name)
-        || ole32::call(c, name)
-        || amstream::call(c, name);
-    if !done {
-        return false;
-    }
-    trace_call(name, from, Some(call.result()));
-    true
-}
-
-fn trace_call(name: &str, from: bridge::Caller, result: Option<u32>) {
-    if state().trace {
-        match result {
-            Some(r) => eprintln!("call {name} from {from:#x} -> {r:#x}"),
-            None => eprintln!("call {name} from {from:#x}"),
-        }
-    }
 }

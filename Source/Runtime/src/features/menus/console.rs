@@ -1,0 +1,76 @@
+//! console.rs: the game's developer console opens with F11 or the ` ~ key, without the rest of
+//! the developer mode.
+//!
+//! **The original:** `console_keys_update` (`f_00417d20`, from `screen_update` every tick) runs
+//! only while the debug flag is set, which only the command-line switch `anch760722`
+//! does (`game_init` `f_0040fa10`). Then game key 0x0b (F11) or 0x60 (` ~) opens and closes the
+//! console; while it is open it takes the typed keys (Enter runs a command or sets a tuning
+//! variable) and the screen's own update does not run (`DATAMINE.md`, "The developer console").
+//! The same flag also arms the developer keys (single letters, F5-F7, - and =, a game log
+//! file), which would fire by accident in normal play, so the flag itself stays off.
+//!
+//! **The hook** (on `console_keys_update`): sets the flag only while the original
+//! runs, then puts it back. `--original-console` turns it off (no console, as in the original).
+//!
+//! **`--level NAME`** (`start_level`, from the hook on `main_menu_update`): on the main menu's
+//! first tick, instead of the menu, `console_level` (`f_00405c30`, the name) runs as the
+//! console's `level NAME` would: a new game (`new_game_start`), then `change_location` to NAME;
+//! then `menu_to_game` (`f_00416100`) leaves the menu for the game's screen, as the menu's "new
+//! game" does.
+//! For repros and checks that need a place straight away (with `--skip-intro-videos`).
+//! The hook on `console_keys_update`, on its first call, also registers our own commands (`fps`:
+//! fps_overlay.rs; `weaken`: weaken.rs) with `add_command`, through the game's own
+//! `console_command_register` (the node and its name from the game's heap: the list keeps both).
+
+use bridge::console::{Console, ConsoleCommand, DEBUG_FLAG, console_command_register, console_keys_update, console_level};
+use bridge::menu::menu_to_game;
+use bridge::{Flow, GameStr, with_game_str};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Hook on `console_keys_update`: runs the original with the debug flag set.
+pub fn keys_update(this: Console) -> Flow {
+    if crate::state().original_console {
+        return Flow::RunOriginal;
+    }
+    // Our own commands, after the game's (registered by its start-up), once.
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+    if !REGISTERED.swap(true, Ordering::Relaxed) {
+        crate::studies::fps_overlay::register_command();
+        crate::studies::weaken::register_command();
+    }
+    let saved = DEBUG_FLAG.get();
+    DEBUG_FLAG.set(true);
+    console_keys_update::original(this);
+    DEBUG_FLAG.set(saved);
+    Flow::Done(())
+}
+
+/// `--level` is used once, on the main menu's first tick.
+static LEVEL_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Hook on `main_menu_update` (before the menu's own): with `--level NAME`, the first tick runs
+/// `console_level` with NAME instead of the menu.
+pub fn start_level() -> Flow {
+    let Some(name) = crate::state().level.as_ref() else { return Flow::RunOriginal };
+    if LEVEL_STARTED.swap(true, Ordering::Relaxed) {
+        return Flow::RunOriginal;
+    }
+    eprintln!("gorky17: --level {name}: a new game, then {name}");
+    // console_level copies the name into its own buffer of 200 bytes.
+    let bytes: Vec<u8> = name.bytes().take(190).collect();
+    with_game_str(&bytes, console_level);
+    // Then as the menu's own "new game" ends: the menu closed, the game's screen on.
+    menu_to_game();
+    Flow::Done(())
+}
+
+/// Puts our own command `name` at the head of the console's command list, its function the
+/// runtime's placeholder `function` (cdecl, one argument: the rest of the line; answered by the
+/// module's `call`). Game thread; each command once.
+pub fn add_command(name: &str, function: &str) {
+    let (Some(node), Some(text)) = (ConsoleCommand::allocate(), GameStr::lasting(name.as_bytes())) else {
+        eprintln!("gorky17: warning: no guest memory for the console command {name}");
+        return;
+    };
+    console_command_register(node, text, crate::windows::kernel32::placeholder(function));
+}

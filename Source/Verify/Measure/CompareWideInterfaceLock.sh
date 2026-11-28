@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the interface Lock without a read-back in widescreen (direct3d.rs `lock`, `overlay`): each
+# Checks the interface Lock without a read-back in widescreen (direct3d/renderer.rs `lock`, `overlay`): each
 # input script is run on the battle repro save (ReproWidescreen.sh, Metal, deterministic,
 # background) with and without --original-interface-lock, and the saved 640-wide-frame pictures
 # (every 50th frame) are compared (DiffBmp.py, threshold 40). Prints, per script, the number of

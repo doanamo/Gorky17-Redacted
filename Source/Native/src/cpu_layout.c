@@ -1,7 +1,7 @@
 /* cpu_layout.c: the Cpu struct's layout as the C compiler sees it, for the Rust runtime.
  *
- * The runtime (Source/Runtime/src/cpu.rs) has its own copy of the Cpu struct from guest.h.
- * A copy can silently drift out of step, so at startup the runtime compares its sizes and
+ * The bridge (Source/Bridge/src/machine.rs) has its own copy of the Cpu struct from guest.h.
+ * A copy can silently drift out of step, so at startup the bridge compares its sizes and
  * offsets with these and refuses to run if any differs.
  */
 #include <stddef.h>

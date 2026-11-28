@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks the boundary between the runtime and the bridge (Source/Bridge): the runtime's modules
-# (Source/Runtime/src/*.rs) read like game code and leave the machine level to the bridge. Prints
+# (Source/Runtime/src/**/*.rs) read like game code and leave the machine level to the bridge. Prints
 # "ok"/"DIFF" lines like the other test scripts; exit code 1 if anything differs.
 #
 # Usage (from anywhere): Source/Verify/CheckBoundary.sh
@@ -12,8 +12,10 @@
 #   - "+ 0x" or "+0x" (struct offsets: the bridge declares fields).
 # The bridge's types do the rest: handles and Vars give no address, and the traits that read
 # memory or turn handles into numbers need a token only the bridge can make. The runtime denies
-# unsafe code (main.rs); only main.rs may allow it, on the platform modules it declares and on
-# its own state global, each with a comment.
+# unsafe code (main.rs); it is allowed only on the declarations of the platform modules (in their
+# folder's mod.rs) and on main.rs's state global, each after a comment that says why.
+#
+# Modules are named by their path under Source/Runtime/src, without ".rs" (mac/display).
 #
 # HOST lists host-side modules that never touch the game (pixels, keys, meshes, no `bridge`): their
 # hex numbers are colours (0xRRGGBB) and key codes ("+ 0x20"), so the address and offset rules
@@ -24,13 +26,14 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 source Tools/Analysis/Scripts/Expect.sh
 
-HOST="arrow_texture input loop_subdivision"
+HOST="direct3d/arrow_texture windows/input direct3d/smooth_models/loop_subdivision"
 
 # Every finding as "<rule> <module>:<line>", for every module.
 findings() {
-    local f
-    for f in Source/Runtime/src/*.rs; do
-        awk -v module="$(basename "$f" .rs)" '
+    local f m
+    while read -r f; do
+        m=${f#Source/Runtime/src/}
+        awk -v module="${m%.rs}" '
         function report(rule) { print rule, module ":" FNR }
         {
             line = $0
@@ -44,10 +47,12 @@ findings() {
             if (line ~ /(^|[^A-Za-z0-9_])Cpu([^A-Za-z0-9_]|$)/) report("cpu")
             if (line ~ /(^|[^A-Za-z0-9_])(rd|wr)(8|16|32)([^A-Za-z0-9_]|$)/) report("memory")
             if (line ~ /(^|[^A-Za-z0-9_])call_guest([^A-Za-z0-9_]|$)/) report("call_guest")
-            if (line ~ /allow[(][^)]*unsafe_code/ && module != "main") report("unsafe")
+            # An unsafe allow: kept until the next code line, which must declare a module.
+            if (allow && line !~ /^[ \t]*(\/\/|#)/) { if (line !~ /^(pub )?mod [a-z_0-9]+;/ && module != "main") report("unsafe"); allow = 0 }
+            if (line ~ /allow[(][^)]*unsafe_code/) allow = 1
             if (line ~ /[+] *0[xX]/) report("offset")
         }' "$f"
-    done
+    done < <(find Source/Runtime/src -name '*.rs' | sort)
 }
 
 listed() { case " $(echo $2) " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
@@ -73,14 +78,14 @@ expect "no + 0x offsets"                            "$(of offset)" ""
 
 echo "== Unsafe code only in the platform modules"
 expect "the runtime denies unsafe code"             "$(grep -c '^#!\[deny(unsafe_code)\]' Source/Runtime/src/main.rs)" "1"
-expect "allowed only in main.rs"                    "$(of unsafe)" ""
-# Each allow in main.rs says why: right after a comment that starts "// Unsafe: ", or with a
-# comment on its own line ("// see STATE").
+expect "allowed only on module declarations"        "$(of unsafe)" ""
+# Each allow says why: right after a comment that starts "// Unsafe: ", or with a comment on its
+# own line ("// see STATE").
 unexplained() {
     awk '/^\/\/ Unsafe: / { ok = 1; next } /^\/\// { next }
          /allow[(][^)]*unsafe_code/ && $0 !~ /\/\/ / && !ok { print FNR } { ok = 0 }' "$1" | paste -sd, -
 }
-expect "every allow says why"                       "$(unexplained Source/Runtime/src/main.rs)" ""
+expect "every allow says why"                       "$(find Source/Runtime/src -name '*.rs' | sort | while read -r f; do l=$(unexplained "$f"); [ -n "$l" ] && printf '%s:%s ' "${f#Source/Runtime/src/}" "$l"; done)" ""
 expect "(an allow without a reason is found)"       "$(unexplained <(printf '// Unsafe: x\n#[allow(unsafe_code)]\nmod a;\n// other\n#[allow(unsafe_code)]\nmod b;\n'))" "5"
 
 # The host list may only shrink: every listed module exists and still needs to be on it.

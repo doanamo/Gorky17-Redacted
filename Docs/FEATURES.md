@@ -26,7 +26,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--original-popup-slide`.
 
 ## Picture
-- **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX, the interface with the sharp filter. `direct3d.rs`, `display.rs`. Off: `--software` (`--msaa`, `--filter`, `--affine-textures`).
+- **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX, the interface with the sharp filter. `direct3d/renderer.rs`, `display.rs`. Off: `--software` (`--msaa`, `--filter`, `--affine-textures`).
 - **Render scale**: 3D drawn at about 1440 lines (960 in Low Power Mode), upscaled bicubic; the interface stays native. `render_scale.rs`. Off: `--render-scale off` (`auto|RATIO|HEIGHTp`, `--metal-scale`).
 - **Upscaled textures**: 3D textures 4x by MetalFX with mipmaps. `texture_upscale.rs`. Off: `--original-textures` (`--texture-scale 1|2|4`).
 - **Smooth models**: characters and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly. `smooth_models.rs`, `loop_subdivision.rs`. Off: `--original-models` (`--smooth-*`, `--no-smooth-shading`).
@@ -34,7 +34,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Better game shadows** (with `--no-shadow-maps`): a 512² texture and a soft edge growing from the feet. `shadow_resolution.rs`, `shadow_penumbra.rs`. Off: `--original-shadows` (`--shadow-texture`, `--shadow-penumbra`).
 - **Sharp 3D text**: turn texts, floating battle texts and status labels with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall; the pixel fonts stay. `text_edges.rs`. Off: `--original-text-edges`.
 - **New facing-arrow texture**: smooth and symmetrical, in the game's style. `arrow_texture.rs`. Off: `--original-arrows`.
-- **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `direct3d.rs`. Off: `--original-picture-edges`.
+- **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `direct3d/renderer.rs`. Off: `--original-picture-edges`.
 - **Blood spray**: many small drops, a mist and heavy drops; splats fade over ten seconds. `blood.rs`. Off: `--original-blood`.
 
 ## Widescreen (full screen)
@@ -82,6 +82,6 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Less work for the same picture
 - **Empty locks skipped and the menu border not drawn**. `empty_locks.rs`. Off: `--original-locks`, `--original-border`.
-- **Unlock paints only changed pixels**. `direct3d.rs`. Off: `--paint-all`.
-- **Depth lock without a read-back**. `direct3d.rs`. Off: `--original-depth-lock`.
-- **Interface lock without a read-back**. `direct3d.rs`. Off: `--original-interface-lock`.
+- **Unlock paints only changed pixels**. `direct3d/renderer.rs`. Off: `--paint-all`.
+- **Depth lock without a read-back**. `direct3d/renderer.rs`. Off: `--original-depth-lock`.
+- **Interface lock without a read-back**. `direct3d/renderer.rs`. Off: `--original-interface-lock`.

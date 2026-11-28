@@ -9,7 +9,15 @@
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
-use crate::*;
+use crate::direct3d::{self, depth_calibration, empty_locks, shadow_map, shadow_penumbra, shadow_resolution, smooth_models, text_edges};
+use crate::features::battle::{aim, enemy_turn, hud_restore, panel_hero, portrait};
+use crate::features::items::{chest_take, inventory_close, item_list, item_reuse, item_tooltip, party};
+use crate::features::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
+use crate::features::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, ui_mouse};
+use crate::features::span_patch;
+use crate::features::widescreen::{self, wide_menu};
+use crate::mac::cursor;
+use crate::{state, studies};
 use bridge::{
     Flow, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
     renderer, shadows, software, sound, sprites, video, world,
@@ -128,7 +136,7 @@ pub fn install() {
         fades::fade_draw::replace(|level, second| widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))),
         panel::item_list_draw::replace(item_list::draw),
         heroes::draw_portrait::replace(portrait::draw),
-        sprites::sprite_shadow_draw::replace(direct3d::shadow_drawn),
+        sprites::sprite_shadow_draw::replace(direct3d::renderer::shadow_drawn),
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),

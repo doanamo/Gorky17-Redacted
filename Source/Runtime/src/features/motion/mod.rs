@@ -1,0 +1,13 @@
+//! Smooth motion at any frame rate: what the game moves once per tick (the camera, characters,
+//! effects and blood, popups, the screen shake, the facing arrows' pulse, the selection brackets,
+//! the UI at the mouse) drawn where it is at the frame's moment.
+
+pub mod camera;
+pub mod characters;
+pub mod effects;
+pub mod blood;
+pub mod ui_mouse;
+pub mod screen_shake;
+pub mod facing_arrows;
+pub mod popup_slide;
+pub mod selection_brackets;

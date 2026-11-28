@@ -1,5 +1,5 @@
 """Checks a saved full-resolution twin (`frame_NNNNNN_full.bmp`, --save-screens on Metal) against
-its 640-wide game picture (`frame_NNNNNN.bmp`) scaled the way the twin paints it (direct3d.rs,
+its 640-wide game picture (`frame_NNNNNN.bmp`) scaled the way the twin paints it (direct3d/renderer.rs,
 `filtered`: sharp bilinear). Pixels the GPU drew (3D) differ by design, so use it on screens the
 game draws alone (the inventory). A pixel off by more than THRESHOLD in a channel is a stale
 twin pixel: the painting missed it (a fringe left behind).

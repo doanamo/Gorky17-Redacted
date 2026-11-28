@@ -1,6 +1,6 @@
 # Widescreen: the in-game menu (Escape) over a wide location (ReproWidescreen.sh SAVE 900 854):
 # the menu is a 640 screen, and the twin's columns right of 640 still hold the location. For the
-# thin line at the menu's right edge (direct3d.rs). Loads the newest save as Continue.txt does,
+# thin line at the menu's right edge (direct3d/renderer.rs). Loads the newest save as Continue.txt does,
 # moves the mouse to the menu's right edge, then opens the menu. Format: input.rs, parse_script.
 100 move 320 207    # onto "continue"
 200 click left      # loads the newest save

@@ -1,0 +1,54 @@
+//! ui_mouse.rs: the UI drawn at the mouse as it is now, not as it was at the last tick.
+//!
+//! The game decides everything in ticks, 30 a second (`main_loop`, f_00405ca0: `screen_update`
+//! on each tick, `draw_screen` on every frame in between). Mouse messages reach the game only
+//! on a tick, which sets the mouse position it keeps (MOUSE_X/MOUSE_Y, f_004049b0). So what
+//! is drawn at the mouse (the dragged item, tooltips) moved in 33 ms steps, behind the Mac's
+//! cursor (cursor.rs), which follows at once: noticeable in the full-screen inventory.
+//!
+//! **The hook** (on `draw_screen`, f_00405e10, no arguments, called only by `main_loop`): for the drawing, the game's mouse position is the newest one (user32.rs
+//! `mouse_now`: the last position put in the game's queue, which the next tick would set
+//! anyway); afterwards the tick's position is put back, so the game's decisions see exactly
+//! what they saw before. Only drawing that reads the position follows the mouse every frame;
+//! what the tick decides (which item is under the mouse, a click) still waits for the tick.
+//! `--tick-mouse` turns this off (the original).
+
+use bridge::input::{MOUSE_X, MOUSE_Y};
+use bridge::program::draw_screen as game_draw_screen;
+use bridge::Flow;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Inside our call of the original.
+static DRAWING: AtomicBool = AtomicBool::new(false);
+
+/// True while `draw_screen` runs through this hook: the drawing shows blended values.
+pub fn drawing() -> bool {
+    DRAWING.load(Ordering::Relaxed)
+}
+
+/// Hook on `draw_screen` (f_00405e10): the drawing with the newest mouse position and the
+/// features between ticks around it.
+pub fn draw_screen() -> Flow {
+    let s = crate::state();
+    if s.tick_mouse && s.tick_camera && s.tick_characters && s.tick_effects && s.original_popup_slide && s.frame_arrows && s.frame_shake && !s.log_camera && s.log_objects.is_none() && !crate::features::widescreen::enabled() {
+        return Flow::RunOriginal;
+    }
+    let tick = (MOUSE_X.get(), MOUSE_Y.get());
+    if !s.tick_mouse {
+        let (x, y) = s.user32.mouse_now();
+        MOUSE_X.set(x as i32);
+        MOUSE_Y.set(y as i32);
+    }
+    // The camera between ticks (camera.rs) shares this hook.
+    crate::features::motion::camera::before_draw();
+    // The frame's width (widescreen.rs).
+    crate::features::widescreen::before_draw();
+    DRAWING.store(true, Ordering::Relaxed);
+    game_draw_screen::original();
+    DRAWING.store(false, Ordering::Relaxed);
+    crate::features::widescreen::after_draw();
+    crate::features::motion::camera::after_draw();
+    MOUSE_X.set(tick.0);
+    MOUSE_Y.set(tick.1);
+    Flow::Done(())
+}

@@ -1,0 +1,1744 @@
+//! widescreen.rs: a wider picture of the location in full screen, never past the scenery's edges.
+//!
+//! **The original** draws a 640×480 screen. The location's camera (`CAMERA`) keeps the view's
+//! top-left corner inside the map: `camera_update_view` sets the visible size from the size the
+//! last lock of the render target reported (`LOCKED_WIDTH`/`LOCKED_HEIGHT`,
+//! `lock_render_target`), **capped at 640×480**, and clamps
+//! the position to `[0, map − visible]` (more room while zoomed). Walking maps are much larger
+//! than the screen (2000×1892 in the battle repro); battles are exactly 640×480.
+//!
+//! **Here:** the screen's surfaces are `width()` pixels wide, set once at start: the widest
+//! display's shape (854 for 16:9, 768 for 16:10; main.rs, window.rs `widest_display`), 640 with
+//! `--no-widescreen` and in background runs. Each frame has an **active width**, at most that:
+//! what the game is told the screen is (Lock's reported width, so `LOCKED_WIDTH`), what the 3D
+//! projection is built for (`PROJECTION_WIDTH`) and what the window shows (display.rs: the frame's first
+//! columns). It is 640 everywhere but the location (screen 1), where it is the **wanted** width:
+//! the full screen's shape in full screen, 640 in a window (`set_wanted`, on every resize), so
+//! a window shows exactly the original. `camera_update_view` is replaced by the same
+//! work with that width instead of 640 (`update_view`), so the camera's own clamp keeps the view
+//! inside the scenery on any map at least that wide.
+//!
+//! **Maps narrower than the screen** (10 of the 44 battles are 640 wide, step 1's notes) are
+//! **zoomed to fit**: the game's own zoom (the critical hits' zoom, zoom.rs:
+//! the scenery and the characters, not the interface) gets a base factor, `fit_scale(width, map)`
+//! (854 / 640 = 1.334), so the visible part is exactly the map's width and 480 / 1.334 = 360 of
+//! its rows, which the camera follows up and down within the map. The base lives inside the
+//! game's zoom value (`ZOOM`) and its target (`ZOOM_TARGET`), since a dozen functions read them
+//! (picking, the projection, battle code): `sync_zoom` puts it in (and takes a changed one out)
+//! before every tick and drawing, `zoom_to` scales a new target, and a value below the base is
+//! one the game reset (to 1.0), which gets the base again. The zoom draws into the camera's own
+//! buffer, made `width()` pixels wide here (`wide_zoom_buffer`).
+//! **The interface** stays as in 4:3, in the middle (`panel_draw`, `with_panel_mouse`): the battle panel's functions
+//! run with the drawing target and the mouse shifted by half the extra width. Other screens
+//! (inventory, map, menus) are 640 frames, which the window shows centred.
+//! `--widescreen WIDTH` (for tests): that width in a window too (even, 640 to 960);
+//! `--widescreen-surfaces WIDTH`: surfaces that wide, frames 640 (a window on a wide display).
+
+pub mod wide_menu;
+
+use bridge::battle::{
+    BattleMode, BattleSummary, CURRENT_MODE, GAME_OVER_MODE, GAME_OVER_PICTURE_DRAW, GAME_OVER_SCREEN, SUMMARY_CLOSE_RECT, SUMMARY_CLOSE_RECT_UNMOVED,
+    ScreenMessage, VICTORY_MODE,
+};
+use bridge::camera::{
+    CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_CENTRE_X, CAMERA_UNCLAMPED, Camera, CameraGlide, SCRIPTLET_CAMERA_JUMP, ZOOM, ZOOM_TARGET,
+};
+use bridge::canvas::{ScreenPicture, TextCanvas};
+use bridge::dialogue::DialogueMode;
+use bridge::heroes::Hero;
+use bridge::input::{MOUSE_X, MOUSE_Y};
+use bridge::location::{LOADING_ANIMATION, LOADING_FRAMES, LOADING_FRAME_TABLE, LOCATION_FRAME_FROM_DRAW_SCREEN, PANORAMA_HEIGHT, PANORAMA_ON};
+use bridge::panel::{PANEL_SPRITES, PANEL_X, PANEL_Y, STATS_OPEN, STATS_PLACES, STATS_POPUP, StatsPopup, WEAPON_SKILLS, WEAPON_SKILLS_OPEN};
+use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, SCREEN_MENU};
+use bridge::renderer::{
+    CANVAS_PIXELS, HARDWARE_ZOOM, LOCKED_HEIGHT, LOCKED_PITCH, LOCKED_PIXELS, LOCKED_WIDTH, PROJECTION_HEIGHT, PROJECTION_WIDTH, Pixels, RENDER_DEVICE,
+    VIEW_CENTRE_FACTOR, VIEW_CENTRE_X, VIEW_SCALE_FACTOR, VIEW_SCALE_FACTOR_FLAGGED, VIEW_SCALE_FLAG, VIEW_SCALE_X,
+};
+use bridge::shadows::SHADOW_CELLS;
+use bridge::sound::{SOUND_CENTRE_X, SOUND_DEAD_ZONE, SOUND_NEAR};
+use bridge::world::Point;
+use bridge::{Flow, Var, caller, place};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+
+/// The game's screen height: always 480.
+pub const HEIGHT: u32 = 480;
+/// The original width.
+pub const NARROW: u32 = 640;
+/// The widest screen we allow (2:1).
+pub const WIDEST: u32 = 960;
+
+/// The surfaces' width (640, or the widescreen width): set once before the game makes them.
+static WIDTH: AtomicU32 = AtomicU32::new(NARROW);
+/// The width the window wants now (`set_wanted`): 640 in a window, the display's shape in full
+/// screen; at most WIDTH.
+static WANTED: AtomicU32 = AtomicU32::new(NARROW);
+/// `--widescreen WIDTH`: that width in a window too (tests and repros).
+static FORCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The width of the frame being drawn (the active width), at most WIDTH.
+static ACTIVE: AtomicU32 = AtomicU32::new(NARROW);
+
+/// Sets the surfaces' width, before the game makes them: the widest frame this run can show.
+/// `forced` (`--widescreen`): every frame on the location is that wide, in a window too.
+pub fn set_width(width: u32, forced: bool) {
+    let w = width.clamp(NARROW, WIDEST) & !1;
+    WIDTH.store(w, Ordering::Relaxed);
+    FORCED.store(forced, Ordering::Relaxed);
+    if forced {
+        WANTED.store(w, Ordering::Relaxed);
+    }
+}
+
+/// The width for a picture area of `width` × `height` pixels at the game's 480 rows: its shape
+/// (16:9 gives 854, 16:10 768), even, 640 to 960.
+pub fn width_for(width: u32, height: u32) -> u32 {
+    if height == 0 {
+        return NARROW;
+    }
+    let w = (HEIGHT as f64 * width as f64 / height as f64).round() as u32;
+    w.clamp(NARROW, WIDEST) & !1
+}
+
+/// The window's state (window.rs, on every resize): full screen of `width` × `height` pixels
+/// gets frames of that shape (at most the surfaces' width); a window gets 640 (4:3).
+pub fn set_wanted(fullscreen: bool, width: u32, height: u32) {
+    if FORCED.load(Ordering::Relaxed) {
+        return;
+    }
+    let w = if fullscreen { width_for(width, height).min(self::width()) } else { NARROW };
+    WANTED.store(w, Ordering::Relaxed);
+}
+
+/// A scripted change of width (input.rs, `width W`): as `set_wanted` for a full screen of that
+/// shape (or a window at 640), also under `--widescreen`; at most the surfaces' width.
+pub fn set_wanted_width(w: u32) {
+    WANTED.store(w.clamp(NARROW, width()) & !1, Ordering::Relaxed);
+}
+
+/// The width frames on the location get now.
+pub fn wanted() -> u32 {
+    WANTED.load(Ordering::Relaxed)
+}
+
+/// The screen surfaces' width.
+pub fn width() -> u32 {
+    WIDTH.load(Ordering::Relaxed)
+}
+
+/// Whether widescreen is on at all.
+pub fn enabled() -> bool {
+    width() > NARROW
+}
+
+/// The width of the frame being drawn.
+pub fn active() -> u32 {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+/// The near edge of the visible part at `scale`, as `camera_update_view` works it out:
+/// `trunc(half − half / scale)`, at least 0.
+fn near(half: i32, scale: f64) -> i32 {
+    ftol(half as f64 - half as f64 / scale).max(0)
+}
+
+/// The zoom that fits a map `map` pixels wide into a view `width` wide: `width / map` as a float
+/// (the game's zoom is one), raised by the smallest steps until the visible part (`width − 2 ×
+/// near`, in whole pixels as the game rounds it) is no wider than the map. 1.0 for a map at least
+/// as wide as the view, or none yet.
+pub fn fit_scale(width: u32, map: i32) -> f32 {
+    if map <= 0 || map as u32 >= width {
+        return 1.0;
+    }
+    let mut s = width as f32 / map as f32;
+    while width as i32 - 2 * near(width as i32 / 2, s as f64) > map {
+        s = f32::from_bits(s.to_bits() + 1);
+    }
+    s
+}
+
+/// The frame's width on the location: the wanted one, once a map is loaded (a narrower map is
+/// zoomed to fit); 640 before.
+fn location_width() -> u32 {
+    if CAMERA.map_width().get() > 0 { wanted() } else { NARROW }
+}
+
+/// The base zoom wanted now: the fit for the location's map, 1.0 elsewhere.
+fn wanted_base() -> f32 {
+    if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION {
+        return 1.0;
+    }
+    fit_scale(location_width(), CAMERA.map_width().get())
+}
+
+/// The game's zoom value and its target (floats, 1.0 to 2.0 in the original).
+/// The base zoom put into ZOOM and ZOOM_TARGET (f32 bits).
+static BASE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+fn base() -> f32 {
+    f32::from_bits(BASE.load(Ordering::Relaxed))
+}
+
+/// Puts the wanted base zoom into the game's zoom value and target: a value below the base is
+/// the game's own (it reset it), so it gets the base; a changed base replaces the old one.
+pub fn sync_zoom() {
+    if !enabled() {
+        return;
+    }
+    let (applied, wanted) = (base(), wanted_base());
+    for zoom in [ZOOM, ZOOM_TARGET] {
+        let mut v = zoom.get();
+        if !v.is_finite() {
+            continue;
+        }
+        if v < applied * 0.9999 {
+            v *= applied;
+        }
+        if wanted != applied {
+            v = v / applied * wanted;
+        }
+        zoom.set(v);
+    }
+    BASE.store(wanted.to_bits(), Ordering::Relaxed);
+}
+
+/// `zoom_to` (cdecl, a target and a step) replaced: the original (it clamps the target to
+/// 1.0–2.0), then the target times the base zoom.
+pub fn zoom_to(target: f32, step: f32) -> Flow {
+    if !enabled() || base() == 1.0 {
+        return Flow::RunOriginal;
+    }
+    bridge::camera::zoom_to::original(target, step);
+    let t = ZOOM_TARGET.get();
+    if t.is_finite() {
+        ZOOM_TARGET.set(t * base());
+    }
+    Flow::Done(())
+}
+
+// `screen_to_ground` (cdecl: pointers to a screen x and y, overwritten with the ground point
+// under it): the battle's tile picking, called by the movement, step, aim and target modes
+// (hover and click). It adds the camera's view and unprojects through `f_00496790` (the battles
+// take its perspective path, `PERSPECTIVE` set). Seen in the battle repro: the tile it picks is the one under the point
+// of the *unzoomed* picture, so with the zoom (1.36) it was further from the frame's middle
+// than the mouse (the zoom only stretches the finished picture around the middle;
+// `f_00496a00`, the unit picking, undoes that stretch on the mouse itself). The original zooms
+// only for critical hits, when nothing is picked; a map zoomed to fit a wide frame stays
+// zoomed, so every hover and click on the battle grid was off.
+
+/// `--original-tile-picking`: the battle's tiles picked as if the picture were not zoomed.
+pub static ORIGINAL_TILE_PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A point of the zoomed picture `size` wide (or high) back in the unzoomed one, as
+/// `f_00496a00` works it out (without the camera): (p − size / 2) / zoom + size / 2, truncated
+/// toward zero as `_ftol` does.
+fn unzoom(p: i32, size: i32, zoom: f32) -> i32 {
+    let half = size / 2;
+    ((p - half) as f32 / zoom) as i32 + half
+}
+
+/// Replacement hook for `screen_to_ground`: while a map is zoomed to fit (the base zoom isn't
+/// 1), the screen point is moved back through the zoom first, then the original runs.
+pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> Flow<u32> {
+    let zoom = ZOOM.get();
+    if base() == 1.0 || !zoom.is_finite() || zoom <= 0.0 || ORIGINAL_TILE_PICKING.load(Ordering::Relaxed) {
+        return Flow::RunOriginal;
+    }
+    // The projection's size the game picks with (the last frame's: `active()` is 640 between frames).
+    let (w, h) = (PROJECTION_WIDTH.get(), PROJECTION_HEIGHT.get());
+    x.set(unzoom(x.get(), w, zoom));
+    y.set(unzoom(y.get(), h, zoom));
+    Flow::RunOriginal
+}
+
+/// The camera's own zoom buffer, made `width()` × 480 pixels (the original's holds 640 × 480):
+/// allocated once with the game's allocator and aligned to 32 bytes as the camera's constructor
+/// does (`Pixels::allocate`), the old one left alone.
+fn wide_zoom_buffer(camera: Camera) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(buffer) = Pixels::allocate(width() * HEIGHT * 2) {
+        camera.zoom_buffer().set(Some(buffer));
+        DONE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Before `draw_screen`: the frame's active width, and the projection built for it.
+pub fn before_draw() {
+    if !enabled() {
+        return;
+    }
+    sync_zoom();
+    let w = match CURRENT_SCREEN.get() {
+        SCREEN_LOCATION => location_width(),
+        SCREEN_MENU => crate::features::widescreen::wide_menu::width(wanted()),
+        _ => NARROW,
+    };
+    ACTIVE.store(w, Ordering::Relaxed);
+    PROJECTION_WIDTH.set(w as i32);
+    camera_centre_sync();
+    // The renderer object's width (+8, the display mode's 640): the render APIs' view set-ups
+    // (four copies: `f_0040a4c0`, `f_0040b300`, `f_0040d610`, `f_0040e0b0`, run while drawing)
+    // work the 3D picture's centre and scale out from it, and a clip (`f_0040be60`) and a row
+    // clear (`f_00408680`) use it. Kept at the frame's width; the set-up at start saw 640.
+    if let Some(device) = RENDER_DEVICE.get_checked() {
+        device.mode_width().set(w);
+        // The rectangle `clear_target` (`f_00408650`) gives Direct3D's Clear2 (set up for 640 ×
+        // 480): the fades clear the whole frame.
+        if device.clear_left().get() == 0 && (NARROW..=WIDEST).contains(&device.clear_right().get()) {
+            device.clear_right().set(w);
+        }
+    }
+    set_view_x(w);
+    set_shadow_grid(w);
+    set_below_map(w);
+}
+
+/// How far the location's camera may scroll below the map's bottom while the panel is shown
+/// (`CAMERA_BELOW_MAP`, an int the camera code reads each time: `f_00430080`, `camera_move_to`
+/// (`f_00430200`), `f_0045c060`; 50 rows, so the map ends at y 430, under the top of the
+/// panel's lowest part, the small-button box at y 428). With the panel scaled by `w` / 640 the
+/// box's top is 52 × scale rows from the bottom, so the limit scales too.
+const BELOW_MAP_ROWS: u32 = 50;
+fn set_below_map(w: u32) {
+    let p = panel_width();
+    let rows = if scaled_hud() { (BELOW_MAP_ROWS * w + p / 2) / p } else { BELOW_MAP_ROWS };
+    CAMERA_BELOW_MAP.set(rows as i32);
+}
+
+/// The shadow tiles (Direct3D path): 64 cells, row by row, 8 to a row, each with its screen
+/// rectangle. `f_0040cf70` makes them once, when the shadow texture is created, for a 640 × 480
+/// screen (cells of 80 × 60 pixels); the casters are placed by the projection's width
+/// (`shadow_project_caster`), so a wider frame needs wider cells: the 8 columns spread over `w`.
+fn set_shadow_grid(w: u32) {
+    // Only once made (the software renderer never makes them): cell 0's right edge is 80.
+    if SHADOW_CELLS.cell(0).right().get() <= 0.0 {
+        return;
+    }
+    for k in 0..64u32 {
+        let cell = SHADOW_CELLS.cell(k);
+        let col = k % 8;
+        cell.left().set((col * w) as f32 / 8.0);
+        cell.right().set(((col + 1) * w) as f32 / 8.0);
+    }
+}
+
+/// The 3D picture's centre and horizontal scale for a frame `w` wide, as the view set-ups work
+/// them out (so the frame's first drawing has them before any set-up runs): the centre is
+/// width × 0.5, the scale the centre × 0.996 with the view's flag, else × 0.998.
+fn set_view_x(w: u32) {
+    let centre = w as f32 * VIEW_CENTRE_FACTOR.get();
+    let factor = if VIEW_SCALE_FLAG.get() { VIEW_SCALE_FACTOR_FLAGGED.get() } else { VIEW_SCALE_FACTOR.get() };
+    VIEW_CENTRE_X.set(centre);
+    VIEW_SCALE_X.set(factor * centre);
+}
+
+/// `location_frame_thunk` (the jump to `location_frame`) called: from anywhere but `draw_screen`
+/// (the fades between locations, `f_0041ef60` and `f_0041f090`, draw the location once, copy it
+/// and present darker copies of it), the frame gets the location's width as `before_draw`
+/// gives it, and keeps it for the fade's frames until the loading screen starts (`after_draw`
+/// from `start_loading_animation`'s hook) or the next `draw_screen`. The original always runs.
+pub fn location_frame_outside() -> Flow {
+    if enabled() && caller() != LOCATION_FRAME_FROM_DRAW_SCREEN {
+        before_draw();
+        if crate::state().log_camera {
+            eprintln!("gorky17: widescreen: location drawn for a fade from {:?}, frame {} wide", caller(), active());
+        }
+    }
+    Flow::RunOriginal
+}
+
+/// `--original-loading-spinner`: the squeeze's sprite stays on the screen under the loading
+/// screen (its right part shows beside the loading spinner in a wide frame).
+pub static ORIGINAL_LOADING_SPINNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The sprite's box centred in a frame `frame` wide: (x, y, width, height), inside the screen.
+fn centred_box(frame: u32, info: u32) -> (u32, u32, u32, u32) {
+    let (w, h) = ((info & 0x7fff).min(frame), (info >> 16).min(HEIGHT));
+    ((frame - w) / 2, (HEIGHT - h) / 2, w, h)
+}
+
+/// `start_loading_animation` called, before the frame goes back to 640 (`after_draw`). The
+/// location change's squeeze (`change_location`, `f_0041f090`) last showed its spinning sprite
+/// on black at the wide frame's centre; the loading thread draws the same animation straight
+/// onto that screen at the 640 frame's centre, one sprite box at a time, so the old sprite's
+/// right part stayed beside it (in the original both are at 320 and the new one covers the
+/// old). Here that box is painted black first, as the squeeze had cleared around it.
+pub fn before_loading() {
+    let w = active();
+    if !enabled() || w <= NARROW || ORIGINAL_LOADING_SPINNER.load(Ordering::Relaxed) {
+        return;
+    }
+    let frames = LOADING_FRAMES.get();
+    let Some(first) = LOADING_FRAME_TABLE.get_checked() else { return };
+    if LOADING_ANIMATION.get() == 0 || frames == 0 || frames > 10_000 {
+        return;
+    }
+    let (x, y, bw, bh) = centred_box(w, first.size().get());
+    let saved = (LOCKED_PIXELS.get(), LOCKED_PITCH.get());
+    if bridge::renderer::lock_screen(LOCKED_PIXELS, LOCKED_PITCH, 1) {
+        if let Some(pixels) = LOCKED_PIXELS.get() {
+            let pitch = LOCKED_PITCH.get();
+            for row in y..y + bh {
+                pixels.bytes((row * pitch) as i32).offset(x as i32).with_slice(bw as usize, |run| run.fill(0));
+            }
+        }
+        bridge::renderer::unlock_screen();
+        if crate::state().log_camera {
+            eprintln!("gorky17: widescreen: loading starts after a {w} wide frame: cleared the squeeze's sprite at {x},{y} {bw}x{bh}");
+        }
+    }
+    LOCKED_PIXELS.set(saved.0);
+    LOCKED_PITCH.set(saved.1);
+}
+
+/// After `draw_screen`: everything else (videos, loading screens) is 640 wide.
+pub fn after_draw() {
+    if enabled() {
+        ACTIVE.store(NARROW, Ordering::Relaxed);
+    }
+}
+
+/// `--original-camera-centre`: the camera puts the character at x 320 of a wide frame.
+pub static ORIGINAL_CAMERA_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Inside our call of an original with an `--original-…` switch (a camera ease, the battle
+/// summary's start): `frame_extra` is 0, so its width patches keep the 640 values.
+static IN_ORIGINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The camera's x that puts a point in the middle of a frame `extra` pixels wider than 640.
+fn camera_centre(extra: u32) -> f32 {
+    320.0 + (extra / 2) as f32
+}
+
+/// Every frame (`before_draw`): the camera's follow code puts the character (or a point) at
+/// x 320.0 of the screen: the camera follows the walking party, `f_0045bfc0` (per tick, a sixth of
+/// the way), centres on a unit (`f_0045ba90`) or the party (`f_0045bb50`), eases to a point
+/// (`f_0045c160`) or between two (`f_0045c270`). In a wide frame the middle is half its width
+/// in: `CAMERA_CENTRE_X` gets that (the last two also take the centre as the camera + 140h: the width
+/// patches `camera_ease_centre`, `camera_ease_between_centre`, the same half width).
+fn camera_centre_sync() {
+    let extra = if ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) { 0 } else { frame_extra() };
+    CAMERA_CENTRE_X.set(camera_centre(extra));
+}
+
+/// Replacement hooks for `camera_ease_to_point` and `camera_ease_between` (`original`: the
+/// function's own code): with `--original-camera-centre`, the original runs with `frame_extra` 0
+/// (its patched 140h is 320, as the float). As is otherwise.
+pub fn camera_ease(original: impl FnOnce() -> u32) -> Flow<u32> {
+    if !ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) || IN_ORIGINAL.load(Ordering::Relaxed) {
+        return Flow::RunOriginal;
+    }
+    IN_ORIGINAL.store(true, Ordering::Relaxed);
+    let r = original();
+    IN_ORIGINAL.store(false, Ordering::Relaxed);
+    Flow::Done(r)
+}
+
+// The script camera move's constructor (`camera_glide_init`, thiscall: x, y): its arguments are
+// a screen point, and the move's goal is the camera at x - 320 (`add eax,-140h`), y - 240.
+// `camera_move_to` (thiscall: x, y): the scriptlet runner (`f_00478980`) jumps the camera with it
+// to an object's middle - 320 (`lea edx,[ecx+eax-140h]`; `SCRIPTLET_CAMERA_JUMP`).
+
+/// The x (a map position) a script's camera move or jump is given, moved left by half the extra
+/// width: the game puts the camera at x - 320, so the point would be at 320 of the frame; now the
+/// camera goes to x - (320 + extra / 2) and the point is in the middle (427 at 854).
+fn script_camera_x(x: u32, extra: u32) -> u32 {
+    x.wrapping_sub(extra / 2)
+}
+
+/// The x a script's camera move or jump goes to in a wide frame (logged with the camera log).
+fn script_move_x(x: i32, y: i32, what: &str) -> i32 {
+    let extra = if ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) { 0 } else { frame_extra() };
+    if crate::state().log_camera {
+        eprintln!("camera: script {what} to {x} {y} (extra {extra})");
+    }
+    script_camera_x(x as u32, extra) as i32
+}
+
+/// Replacement hook for `camera_glide_init`: in a wide frame the x argument moves left by half the
+/// extra width; the original then runs, its distance check included. Not with
+/// `--original-camera-centre`.
+pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
+    let moved = script_move_x(x, y, "move");
+    if moved == x {
+        return Flow::RunOriginal;
+    }
+    Flow::Done(bridge::camera::camera_glide_init::original(this, moved, y))
+}
+
+/// Replacement hook for `camera_move_to`: as `camera_glide`, only for the scriptlet runner's jump.
+pub fn camera_jump(this: Camera, x: i32, y: i32) -> Flow {
+    if caller() != SCRIPTLET_CAMERA_JUMP {
+        return Flow::RunOriginal;
+    }
+    let moved = script_move_x(x, y, "jump");
+    if moved == x {
+        return Flow::RunOriginal;
+    }
+    bridge::camera::camera_move_to::original(this, moved, y);
+    Flow::Done(())
+}
+
+/// The battle summary (a mode, after the victory mode): its start `battle_summary_start` puts the
+/// box at x 10 (`mov eax,0Ah`, a width patch now: + half the extra width, `battle_summary_x`), y
+/// 50, places the scroll bar from them, and the first time (`SUMMARY_CLOSE_RECT_UNMOVED` set)
+/// moves the Close button's rectangle by the box's x and y.
+///
+/// `--original-battle-summary`: the summary box at x 10 of a wide frame (left of the middle).
+pub static ORIGINAL_BATTLE_SUMMARY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for `battle_summary_start`: the box's x now depends on the frame's width, so
+/// a rectangle moved by an earlier summary (its x and y still in the object) is moved back and
+/// the flag set again: the start then moves it by this summary's place. Then the original runs
+/// as is, or with `--original-battle-summary` with `frame_extra` 0 (x 10).
+pub fn battle_summary_start(this: BattleSummary) -> Flow {
+    if SUMMARY_CLOSE_RECT_UNMOVED.get() == 0 {
+        let (x, y) = (this.x().get(), this.y().get());
+        let r = SUMMARY_CLOSE_RECT;
+        for (edge, d) in [(r.left(), x), (r.top(), y), (r.right(), x), (r.bottom(), y)] {
+            edge.set(edge.get().wrapping_sub(d));
+        }
+        SUMMARY_CLOSE_RECT_UNMOVED.set(1);
+    }
+    if !ORIGINAL_BATTLE_SUMMARY.load(Ordering::Relaxed) {
+        if crate::state().log_camera {
+            eprintln!("gorky17: widescreen: battle summary at x {}", battle_summary_x(frame_extra()));
+        }
+        return Flow::RunOriginal;
+    }
+    IN_ORIGINAL.store(true, Ordering::Relaxed);
+    bridge::battle::battle_summary_start::original(this);
+    IN_ORIGINAL.store(false, Ordering::Relaxed);
+    Flow::Done(())
+}
+
+// The summary's update and draw: `battle_summary_update` (the scroll bar, the Close button's
+// rectangle under the mouse) and `battle_summary_draw` (the box from its x and y, the Close text
+// from the rectangle, the scroll bar). All were placed once by the start, for that moment's
+// width, so a summary started in a wide frame stayed at x 117 when full screen was left.
+
+/// The summary box's x for a frame `extra` pixels wider than 640 (centred; 10 at 640).
+fn battle_summary_x(extra: u32) -> u32 {
+    10 + extra / 2
+}
+
+/// Called by the hooks of `battle_summary_update` and `battle_summary_draw`: if the frame's width
+/// changed since the box was placed, moves the box, its scroll bar and the Close rectangle (once
+/// the start has moved it) to the new width's place; the original then runs as is.
+/// `--original-battle-summary` keeps x 10.
+pub fn battle_summary_place(this: BattleSummary) {
+    let extra = if ORIGINAL_BATTLE_SUMMARY.load(Ordering::Relaxed) { 0 } else { frame_extra() };
+    let x = this.x().get();
+    let delta = (battle_summary_x(extra) as i32).wrapping_sub(x);
+    if delta == 0 {
+        return;
+    }
+    this.x().set(x.wrapping_add(delta));
+    this.scroll_x().set(this.scroll_x().get().wrapping_add(delta));
+    if SUMMARY_CLOSE_RECT_UNMOVED.get() == 0 {
+        for edge in [SUMMARY_CLOSE_RECT.left(), SUMMARY_CLOSE_RECT.right()] {
+            edge.set(edge.get().wrapping_add(delta));
+        }
+    }
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: battle summary moved to x {}", battle_summary_x(extra));
+    }
+}
+
+// The turn texts ("Enemy Turn", "Player Turn") are screen messages: `screen_message_init`
+// (`f_004c8ac0`, thiscall; x, y, text, a fourth argument; `ret 10h`) keeps x and y and the
+// message's draw (`message_draw`) centres the text on them in the menu font. Its only two
+// callers (`f_00454b10`, `f_0045b1b0`) pass x 320 (`push 140h`), the middle of a 640 screen, and
+// pin the message to the screen; no other code pins one. The draw (reached only through the
+// messages' vtable) reads x on every frame, so a pinned message is moved there, by the frame's
+// width of that moment: a text that started in a wide frame stays centred when full screen is
+// left (moving the constructor's x argument once would keep the old width's place).
+
+/// `--original-turn-text`: the turn texts centred on x 320 of a wide frame (left of the middle).
+pub static ORIGINAL_TURN_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The x the last moved message was drawn at (for the camera log: once per change).
+static MESSAGE_LOGGED_X: AtomicU32 = AtomicU32::new(0);
+
+/// The x a screen message made for a 640 screen gets in a frame `extra` pixels wider.
+fn screen_message_x(x: u32, extra: u32) -> u32 {
+    x.wrapping_add(extra / 2)
+}
+
+/// Replacement hook for `message_draw`: a pinned message (a turn text) is drawn with its x moved
+/// right by half the frame's extra width, then put back; other messages (at a map point, minus
+/// the camera), 640 frames and `--original-turn-text` run the original as is.
+pub fn message_draw(this: ScreenMessage) -> Flow {
+    let extra = frame_extra();
+    if extra == 0 || ORIGINAL_TURN_TEXT.load(Ordering::Relaxed) || this.pinned().get() == 0 {
+        return Flow::RunOriginal;
+    }
+    let x = this.x().get();
+    let moved = screen_message_x(x as u32, extra);
+    if crate::state().log_camera && MESSAGE_LOGGED_X.swap(moved, Ordering::Relaxed) != moved {
+        eprintln!("gorky17: widescreen: screen message at x {moved}");
+    }
+    this.x().set(moved as i32);
+    bridge::battle::message_draw::original(this);
+    this.x().set(x);
+    Flow::Done(())
+}
+
+// The dialogue box (portrait and lines, e.g. before a battle): `dialogue_load` (`f_00458910`)
+// centres it on the 640 screen once, when the dialogue loads: x = (280h - the box's width) / 2
+// (`f_00458ff0` sets 100 instead). The dialogue mode's two draws read it: `dialogue_draw` (the
+// panel, portrait, name and lines) and `dialogue_box_draw` (the box's rectangle). Both run with x moved by half the frame's extra width, worked out every frame,
+// so the box stays centred when the width changes mid-dialogue (full screen entered or left).
+// (A width patch at load would keep the old width's place.)
+
+/// `--original-dialogue-box`: the dialogue box centred on the 640 screen (left of the middle).
+pub static ORIGINAL_DIALOGUE_BOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for `dialogue_draw` and `dialogue_box_draw` (`original`: its own code): the
+/// original with the box's x moved by `interface_offset` for the call, then put back; as is
+/// without a wide frame or with `--original-dialogue-box`.
+pub fn dialogue_draw(this: DialogueMode, original: impl FnOnce()) -> Flow {
+    let shift = interface_offset();
+    if shift == 0 || ORIGINAL_DIALOGUE_BOX.load(Ordering::Relaxed) {
+        return Flow::RunOriginal;
+    }
+    let x = this.x().get();
+    this.x().set(x.wrapping_add(shift as i32));
+    original();
+    this.x().set(x);
+    Flow::Done(())
+}
+
+/// `--original-mouse-bounds`: the game's fixed 640s for the mouse stay (frame_extra is 0).
+pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The width of the frame the mouse is in, beyond 640: the projection's width (the last frame's:
+/// `before_draw`), 0 without widescreen. The game's fixed 640s for the mouse (the hooks
+/// file's `width` lines: the right edge of `edge_scroll_jump`, `ground_point_act`'s bound,
+/// `cursor_text_draw`'s edge) get it added, as `edge_scroll_smooth` already reads `PROJECTION_WIDTH`.
+pub fn frame_extra() -> u32 {
+    if !enabled() || ORIGINAL_MOUSE_BOUNDS.load(Ordering::Relaxed) || IN_ORIGINAL.load(Ordering::Relaxed) {
+        return 0;
+    }
+    (PROJECTION_WIDTH.get() as u32).clamp(NARROW, width()) - NARROW
+}
+
+/// `--centred-hud`: the location's panel stays 640 wide in the middle of a wide frame, with
+/// strips of closed buttons beside it (`panel_sides`), as before the panel was scaled.
+pub static CENTRED_HUD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the location's panel is scaled to the frame's width (the default
+/// in a wide frame): it then fills the width and is as much taller, from the bottom up.
+fn scaled_hud() -> bool {
+    frame_extra() > 0 && !CENTRED_HUD.load(Ordering::Relaxed)
+}
+
+/// The interface's place in a wide frame: centred, as if the frame were still 4:3: half the
+/// extra width from the left.
+pub fn interface_offset() -> u32 {
+    frame_extra() / 2
+}
+
+/// The battle panel's drawing and its mouse: `battle_panel_draw` draws the panel and its popups
+/// (the item list); `battle_panel_update`, `panel_portrait_at_mouse` and `item_list_update` test
+/// the mouse against them. Which of them runs now with the interface moved (`Inside`), so nested
+/// calls are left alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inside {
+    Nothing,
+    PanelDraw,
+    PanelUpdate,
+    PortraitAtMouse,
+    ItemListUpdate,
+}
+static INSIDE: AtomicU8 = AtomicU8::new(Inside::Nothing as u8);
+
+fn inside() -> Inside {
+    match INSIDE.load(Ordering::Relaxed) {
+        1 => Inside::PanelDraw,
+        2 => Inside::PanelUpdate,
+        3 => Inside::PortraitAtMouse,
+        4 => Inside::ItemListUpdate,
+        _ => Inside::Nothing,
+    }
+}
+
+fn set_inside(what: Inside) {
+    INSIDE.store(what as u8, Ordering::Relaxed);
+}
+
+/// What the 2D drawing writes through, kept to be put back: the camera's target (which the 2D
+/// drawing writes through, clipped to its clip rectangle; sprites: draw_sprite_frame), its view
+/// width, the locked picture (as wide as LOCKED_WIDTH) and the text canvas's pixels (`text_canvas`
+/// makes the canvas from them and LOCKED_WIDTH for every text, `f_0047b4e0`).
+#[derive(Clone, Copy)]
+struct Target {
+    camera: Option<Pixels>,
+    view_width: i32,
+    clip_left: i32,
+    clip_right: i32,
+    locked: Option<Pixels>,
+    locked_width: u32,
+    canvas: Option<Pixels>,
+}
+
+impl Target {
+    fn now() -> Target {
+        Target {
+            camera: CAMERA.target().get(),
+            view_width: CAMERA.view_width().get(),
+            clip_left: CAMERA.clip_left().get(),
+            clip_right: CAMERA.clip_right().get(),
+            locked: LOCKED_PIXELS.get(),
+            locked_width: LOCKED_WIDTH.get(),
+            canvas: CANVAS_PIXELS.get(),
+        }
+    }
+    fn apply(self) {
+        CAMERA.target().set(self.camera);
+        CAMERA.view_width().set(self.view_width);
+        CAMERA.clip_left().set(self.clip_left);
+        CAMERA.clip_right().set(self.clip_right);
+        LOCKED_PIXELS.set(self.locked);
+        LOCKED_WIDTH.set(self.locked_width);
+        CANVAS_PIXELS.set(self.canvas);
+    }
+    /// This target 640 wide, its pictures moved by `to`.
+    fn narrow(self, to: impl Fn(Pixels) -> Pixels) -> Target {
+        Target {
+            camera: self.camera.map(&to),
+            view_width: (NARROW as i32).min(self.view_width),
+            clip_left: 0,
+            clip_right: (NARROW as i32 - 1).min(self.clip_right),
+            locked: self.locked.map(&to),
+            locked_width: NARROW.min(self.locked_width),
+            canvas: self.canvas.map(&to),
+        }
+    }
+}
+
+/// Runs `f` (2D drawing made for a 640 screen) with the drawing target (`Target`) moved `offset`
+/// pixels to the right and 640 wide; all is put back afterwards.
+pub fn with_target_shifted<R>(offset: u32, f: impl FnOnce() -> R) -> R {
+    let saved = Target::now();
+    saved.narrow(|p| p.offset(offset as i32)).apply();
+    let r = f();
+    saved.apply();
+    r
+}
+
+/// Replacement hook for `battle_panel_draw` (`original`: its own code): the panel centred in a
+/// wide frame, or scaled to its width (`draw_scaled`). As is without widescreen, in a 640 frame,
+/// or inside another of the interface's functions.
+pub fn panel_draw(original: impl FnOnce()) -> Flow {
+    let offset = interface_offset();
+    if offset == 0 || inside() != Inside::Nothing {
+        return Flow::RunOriginal;
+    }
+    set_inside(Inside::PanelDraw);
+    if scaled_hud() {
+        draw_scaled(original);
+    } else {
+        let shown = hide_popups();
+        with_target_shifted(offset, original);
+        draw_popups(shown, active());
+        panel_sides(offset, active());
+    }
+    set_inside(Inside::Nothing);
+    Flow::Done(())
+}
+
+/// The panel's mouse tests (`original`, as `function`) with the mouse in the panel's place: its x
+/// `interface_offset()` less in a centred panel, the mouse in the scaled panel's own picture
+/// otherwise. Also whether the mouse is over the strips of closed buttons beside the panel (for
+/// `battle_panel_update`, which then reports the mouse on the panel). None without widescreen,
+/// in a 640 frame, or inside another of the interface's functions.
+fn with_panel_mouse<R>(function: Inside, original: impl FnOnce() -> R) -> Option<(R, bool)> {
+    let offset = interface_offset();
+    if offset == 0 || inside() != Inside::Nothing {
+        return None;
+    }
+    set_inside(function);
+    let (x, y) = (MOUSE_X.get(), MOUSE_Y.get());
+    FRAME_MOUSE.store(((y as u32 as u64) << 32) | x as u32 as u64, Ordering::Relaxed);
+    let result = if scaled_hud() {
+        // The mouse in the panel's own picture (the inverse of `draw_scaled`), less the closed
+        // button on the left: the panel's own 640 × 480. The width of the frame the mouse is in
+        // is the last frame's (`active()` is 640 again between frames).
+        let (px, py) = to_panel(x, y, NARROW + frame_extra(), panel_width());
+        MOUSE_X.set(px);
+        MOUSE_Y.set(py);
+        // The closed buttons are panel too: the mouse over them is not on the ground.
+        let on_sides = function == Inside::PanelUpdate && on_panel_sides(side());
+        MOUSE_X.set(px - side() as i32);
+        let r = original();
+        MOUSE_X.set(x);
+        MOUSE_Y.set(y);
+        (r, on_sides)
+    } else {
+        MOUSE_X.set(x.wrapping_sub(offset as i32));
+        let r = original();
+        MOUSE_X.set(MOUSE_X.get().wrapping_add(offset as i32));
+        // The panel's sides are panel too: the mouse over them is not on the ground.
+        (r, function == Inside::PanelUpdate && on_panel_sides(offset))
+    };
+    set_inside(Inside::Nothing);
+    Some(result)
+}
+
+/// Replacement hook for `battle_panel_update` (see `with_panel_mouse`).
+pub fn panel_update(original: impl FnOnce() -> bool) -> Flow<bool> {
+    match with_panel_mouse(Inside::PanelUpdate, original) {
+        Some((on_panel, on_sides)) => Flow::Done(on_panel || on_sides),
+        None => Flow::RunOriginal,
+    }
+}
+
+/// Replacement hook for `panel_portrait_at_mouse` (see `with_panel_mouse`).
+pub fn portrait_at_mouse(original: impl FnOnce() -> Option<Hero>) -> Flow<Option<Hero>> {
+    match with_panel_mouse(Inside::PortraitAtMouse, original) {
+        Some((hero, _)) => Flow::Done(hero),
+        None => Flow::RunOriginal,
+    }
+}
+
+/// For `item_list_update`'s hook: runs `update` (the item list's update, item_list.rs) with the
+/// mouse in the panel's place (see `with_panel_mouse`), or as is.
+pub fn item_list_update(update: impl Fn() -> u32) -> u32 {
+    match with_panel_mouse(Inside::ItemListUpdate, &update) {
+        Some((r, _)) => r,
+        None => update(),
+    }
+}
+
+/// The panel's side popups (`battle_panel_draw` draws them first, each when its flag is set; the
+/// panel's buttons at the lower right open them): the weapon skills (`weapon_skills_draw`,
+/// opened at x 5, the left edge) and the character stats (`stats_popup_draw`, at x 450, the right),
+/// each sliding in from its edge of the 640 screen. In a wide frame they are drawn apart from
+/// the panel, unscaled, against the frame's own edges: their 640 × 480 placed at the frame's
+/// left (weapon skills) or right (stats), clipped to it, so each slides in from the screen's
+/// edge. Their updates (`stats_popup_update`, `weapon_skills_update`, called by
+/// `battle_panel_update`) get the mouse in the same place (`popup_update_with`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Popup {
+    WeaponSkills,
+    Stats,
+}
+const POPUPS: [Popup; 2] = [Popup::WeaponSkills, Popup::Stats];
+
+impl Popup {
+    /// Set while it is open (the panel's draw draws it then).
+    fn open(self) -> Var<bool> {
+        match self {
+            Popup::WeaponSkills => WEAPON_SKILLS_OPEN,
+            Popup::Stats => STATS_OPEN,
+        }
+    }
+    fn draw(self) {
+        match self {
+            Popup::WeaponSkills => bridge::panel::weapon_skills_draw(WEAPON_SKILLS),
+            Popup::Stats => bridge::panel::stats_popup_draw(STATS_POPUP),
+        }
+    }
+    /// It slides in from the right edge (the stats), not the left.
+    fn right(self) -> bool {
+        self == Popup::Stats
+    }
+}
+
+/// Where a popup's 640 × 480 starts in a frame `w` wide: the left edge, or 640 from the right.
+fn popup_shift(popup: Popup, w: u32) -> u32 {
+    if popup.right() { w.max(NARROW) - NARROW } else { 0 }
+}
+
+/// The mouse in the frame (x, y in the low and high halves), as `with_panel_mouse` found it before
+/// moving it into the panel's picture.
+static FRAME_MOUSE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Clears the popups' flags so the panel's draw leaves them out; which were set.
+fn hide_popups() -> [bool; 2] {
+    POPUPS.map(|p| {
+        let shown = p.open().get();
+        p.open().set(false);
+        shown
+    })
+}
+
+/// Sets the flags back and draws the shown popups into the frame (`w` wide), each at its edge:
+/// the drawing target moved by `popup_shift`, 640 wide.
+fn draw_popups(shown: [bool; 2], w: u32) {
+    let saved = Target::now();
+    for (popup, shown) in POPUPS.into_iter().zip(shown) {
+        if !shown {
+            continue;
+        }
+        popup.open().set(true);
+        let shift = popup_shift(popup, w) as i32;
+        saved.narrow(|p| p.offset(shift)).apply();
+        popup.draw();
+    }
+    saved.apply();
+}
+
+/// Inside our call of a popup update's original.
+static IN_POPUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The popups' updates (called by popup_slide.rs's hooks on the panel's own popups): inside
+/// `battle_panel_update` moved by `with_panel_mouse`, runs `original` (the update's own code) with
+/// the frame's mouse less the popup's shift (the place `draw_popups` draws it) and gives its
+/// result; the stats popup as the mode (the level-up) through `level_up_update`. None (the
+/// original as is) anywhere else.
+pub fn popup_update_with(popup: Popup, original: impl FnOnce() -> u32) -> Option<u32> {
+    if IN_POPUP.load(Ordering::Relaxed) {
+        return None;
+    }
+    if inside() == Inside::Nothing && popup == Popup::Stats {
+        return level_up_update(original);
+    }
+    if inside() != Inside::PanelUpdate {
+        return None;
+    }
+    IN_POPUP.store(true, Ordering::Relaxed);
+    let mouse = FRAME_MOUSE.load(Ordering::Relaxed);
+    let (x, y) = (mouse as u32 as i32, (mouse >> 32) as u32 as i32);
+    let moved = (MOUSE_X.get(), MOUSE_Y.get());
+    MOUSE_X.set(x.wrapping_sub(popup_shift(popup, NARROW + frame_extra()) as i32));
+    MOUSE_Y.set(y);
+    let r = original();
+    IN_POPUP.store(false, Ordering::Relaxed);
+    MOUSE_X.set(moved.0);
+    MOUSE_Y.set(moved.1);
+    Some(r)
+}
+
+// The level-up screen: `hero_add_experience` opens the stats popup with points to spend
+// (`stats_popup_open` at x 250, y 40, the 640 screen's middle) and makes it the current mode, so
+// the location's frame draws it (`f_0045ac10`: the mode's draw) and the mode's update runs it,
+// not the panel. It slides from x 700 (its closing state's place: past the 640 screen's edge,
+// hidden) to its target x (its open state's). In a wide frame the
+// original drew it as on a 640 screen: visible at x 700 before it should show, then ending left of
+// the middle. Here its x is moved while it draws (`level_up_draw`) and the mouse as much while it
+// updates (`level_up_update`): by half the extra width at its target, so it ends centred, and the
+// slide stretched so its start lies the whole extra width further right, past the frame's edge.
+
+/// The level-up popup: its card is 180 wide from its x (the stats rows, with their - and + buttons
+/// either side), its level number box 60 wide left of x.
+const LEVEL_UP_CARD_HALF: f32 = 90.0;
+const LEVEL_UP_NUMBER_BOX: f32 = 60.0;
+/// The game eases the slide: its last steps toward the start (700) are tiny, and on a 640 screen
+/// the number box lingers at the edge (x 580-640) until the end. The wide slide is off the frame
+/// this many game pixels before the start: once the card reaches x 640, where it leaves a 640
+/// screen, so that slow tail is never seen.
+const LEVEL_UP_TAIL: f32 = 60.0;
+
+/// How far right the level-up popup is drawn in a frame `w` wide, for its place `x` sliding from
+/// `start` to `target`: at the target its card is centred (the level number box left of it is
+/// left out), and from `LEVEL_UP_TAIL` before the start on all of it (the number box too) is past
+/// the frame's right edge; linear between.
+fn level_up_shift(x: f32, start: f32, target: f32, w: f32) -> f32 {
+    let centred = w / 2.0 - LEVEL_UP_CARD_HALF;
+    let gone = w + LEVEL_UP_NUMBER_BOX;
+    let span = start - LEVEL_UP_TAIL - target;
+    let drawn = if span > 0.0 { centred + (x - target).max(0.0) * (gone - centred) / span } else { centred };
+    drawn - x
+}
+
+/// `--original-level-up`: the level-up screen as on a 640 screen (it shows at x 700 before it
+/// slides in and stops left of the middle).
+pub static ORIGINAL_LEVEL_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The level-up popup's shift now (0 unless it is the mode in a wide location frame `w` wide).
+fn level_up_now(w: u32) -> f32 {
+    if ORIGINAL_LEVEL_UP.load(Ordering::Relaxed) || CURRENT_MODE.get().map(place) != Some(place(STATS_POPUP)) || w <= NARROW || CURRENT_SCREEN.get() != SCREEN_LOCATION {
+        return 0.0;
+    }
+    let (start, target) = (STATS_PLACES.state(9).x().get(), STATS_PLACES.state(10).x().get());
+    level_up_shift(STATS_POPUP.x().get(), start as f32, target as f32, w as f32)
+}
+
+/// Replacement hook for `stats_popup_draw`: as the mode (the level-up), the original runs with the
+/// popup's x moved by `level_up_shift`. As is otherwise (the panel's draw and `draw_popups` call
+/// it as it is).
+pub fn level_up_draw(this: StatsPopup) -> Flow {
+    if IN_POPUP.load(Ordering::Relaxed) || inside() != Inside::Nothing || this != STATS_POPUP {
+        return Flow::RunOriginal;
+    }
+    let shift = level_up_now(active());
+    if shift == 0.0 {
+        return Flow::RunOriginal;
+    }
+    let x = this.x().get();
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: level-up popup x {x:.1} drawn at {:.1}", x + shift);
+    }
+    this.x().set(x + shift);
+    IN_POPUP.store(true, Ordering::Relaxed);
+    bridge::panel::stats_popup_draw::original(this);
+    IN_POPUP.store(false, Ordering::Relaxed);
+    this.x().set(x);
+    Flow::Done(())
+}
+
+/// `stats_popup_update` as the mode (the level-up): the original with the mouse moved back by the
+/// popup's shift (the last frame's width), so its buttons are where `level_up_draw` drew them.
+fn level_up_update(original: impl FnOnce() -> u32) -> Option<u32> {
+    let shift = level_up_now(NARROW + frame_extra()).round() as i32;
+    if shift == 0 {
+        return None;
+    }
+    let x = MOUSE_X.get();
+    MOUSE_X.set(x - shift);
+    IN_POPUP.store(true, Ordering::Relaxed);
+    let r = original();
+    IN_POPUP.store(false, Ordering::Relaxed);
+    MOUSE_X.set(x);
+    Some(r)
+}
+
+/// The two source pixels a span [a, a + len) (len ≤ 1) overlaps, and the share of each (the
+/// second 0 when the span lies inside one), clamped to 0..n.
+fn cover(a: f32, len: f32, n: usize) -> ([usize; 2], [f32; 2]) {
+    let first = a.floor();
+    let in_first = ((first + 1.0).min(a + len) - a) / len;
+    let at = |p: f32| (p as i32).clamp(0, n as i32 - 1) as usize;
+    ([at(first), at(first + 1.0)], [in_first, 1.0 - in_first])
+}
+
+/// The closed button beside the scaled panel on each side (so the panel is
+/// less tall): a cell of the small-button box (36 pixels) and its 3-pixel border, as
+/// `panel_sides` draws them. Only if the scratch picture is wide enough (`width()`).
+const SIDE: u32 = CELL as u32 + 3;
+fn side() -> u32 {
+    if width() >= NARROW + 2 * SIDE { SIDE } else { 0 }
+}
+/// The scaled panel's picture: the panel and a closed button each side (718 wide).
+fn panel_width() -> u32 {
+    NARROW + 2 * side()
+}
+
+/// A point of a frame `w` wide in the scaled panel's own picture, `panel` × 480 (`draw_scaled`
+/// scales it by w / panel, bottom edges together).
+fn to_panel(x: i32, y: i32, w: u32, panel: u32) -> (i32, i32) {
+    let (w, n, h) = (w as i32, panel as i32, HEIGHT as i32);
+    (x * n / w, h - (h - y) * n / w)
+}
+
+/// The colour the panel's scratch picture starts as: what the panel leaves undrawn (magenta,
+/// the usual see-through colour, which the panel's art doesn't use).
+const KEY: u16 = 0xf81f;
+/// The scratch picture the panel draws into (`draw_scaled`): as big as the locked picture
+/// (`width()` × 480, 2 bytes a pixel), allocated once with the game's allocator.
+static SCRATCH: std::sync::Mutex<Option<Pixels>> = std::sync::Mutex::new(None);
+fn scratch(bytes: u32) -> Option<Pixels> {
+    let mut have = SCRATCH.lock().unwrap();
+    if have.is_none() {
+        *have = Pixels::allocate(bytes);
+    }
+    *have
+}
+
+/// The panel scaled to the frame's width: the original draws it as on a 640 × 480 screen, but
+/// into a scratch picture (the drawing target moved there, 640 wide); then the scratch's drawn
+/// pixels are scaled by width / 640 onto the frame, the picture's bottom edge on the frame's (the
+/// panel and the item list, which rises from it, keep their places relative to it). Smoothed:
+/// each frame pixel mixes the 4 nearest drawn pixels, by distance.
+fn draw_scaled(original: impl FnOnce()) {
+    let (locked, pitch) = (LOCKED_PIXELS.get(), LOCKED_PITCH.get());
+    let w = active();
+    let size = pitch * HEIGHT;
+    let saved = Target::now();
+    let room = scratch(width() * HEIGHT * 2);
+    let fits = |p: Option<Pixels>| matches!((p, locked), (Some(p), Some(l)) if p.within(l, size));
+    let (Some(locked), Some(room)) = (locked, room) else {
+        if crate::state().log_camera {
+            eprintln!("gorky17: widescreen: panel not scaled: locked {locked:?} scratch {room:?}");
+        }
+        return original();
+    };
+    if size > width() * HEIGHT * 2 || !fits(saved.camera) || !fits(saved.canvas) {
+        // Not drawing into the locked picture as expected: as on a 640 screen, at the left.
+        if crate::state().log_camera {
+            eprintln!("gorky17: widescreen: panel not scaled: locked {locked:?} pitch {pitch} target {:?} canvas {:?}", saved.camera, saved.canvas);
+        }
+        return original();
+    }
+    // The panel's picture: the panel `side` pixels from the left, a closed button each side.
+    let (side, pw) = (side(), panel_width());
+    let row = |y: u32| room.bytes((y * pitch) as i32);
+    // The rows that land in the frame: from 480 − 480 × pw / w down.
+    let top = HEIGHT - HEIGHT * pw / w;
+    for y in top..HEIGHT {
+        row(y).with_slice(pw as usize, |r| r.fill(KEY));
+    }
+    let to = |p: Pixels| p.moved(locked, room).offset(side as i32);
+    saved.narrow(to).apply();
+    let shown = hide_popups();
+    original();
+    if side > 0 {
+        // The closed buttons, into the scratch's picture `pw` wide (its target from column 0).
+        CAMERA.target().set(saved.camera.map(|p| to(p).offset(-(side as i32))));
+        CAMERA.view_width().set(pw as i32);
+        panel_sides(side, pw);
+    }
+    saved.apply();
+    // Under the panel, as the original draws them first.
+    draw_popups(shown, w);
+    // The panel and its item list fill only the bottom rows, most frames the panel's 68: the
+    // work below starts at the first drawn row, less one undrawn row, so a frame pixel across
+    // the drawn picture's top edge still mixes in an undrawn one (and is left alone).
+    let drawn = (top..HEIGHT)
+        .find(|&y| row(y).with_slice(pw as usize, |r| r.chunks(64).any(|c| c.iter().fold(0, |a, &p| a | (p ^ KEY)) != 0)))
+        .unwrap_or(HEIGHT);
+    let top = drawn.saturating_sub(1).max(top);
+    scale_onto(room, locked, pitch, w, top, pw);
+    // The window draws the panel again from its own pixels, scaled once to the screen's
+    // (`display::Layer`): sharp there, where the frame's copy would be scaled twice.
+    let mut pixels = vec![0u32; (pw * HEIGHT) as usize];
+    // The cutscene letterbox's bottom bar (`location_mode_draw`, after the panel) covers the panel
+    // in the frame: its rows are left out of the layer, which the window draws over the frame.
+    let bar_rows = panorama_bar_rows(w, pw);
+    for y in top..HEIGHT - bar_rows {
+        let out = &mut pixels[(y * pw) as usize..((y + 1) * pw) as usize];
+        row(y).with_slice(pw as usize, |r| {
+            for (o, &p) in out.iter_mut().zip(r.iter()) {
+                if p != KEY {
+                    *o = 0xff00_0000 | crate::direct3d::renderer::widen565(p);
+                }
+            }
+        });
+    }
+    // The first frame row the layer covers (the item list may rise above the panel).
+    let first = (top..HEIGHT).find(|&y| (0..pw).any(|x| pixels[(y * pw + x) as usize] != 0)).unwrap_or(HEIGHT);
+    let first = (HEIGHT as f32 - (HEIGHT - first) as f32 * w as f32 / pw as f32).floor().max(1.0) as u32 - 1;
+    crate::mac::display::set_layer(crate::mac::display::Layer { pixels, width: pw as usize, frame_width: w as usize });
+    *PANEL_PLACE.lock().unwrap() = Some(PanelPlace { locked, pitch, w, pw, first });
+}
+
+/// Where this frame's panel layer lies over the frame (`draw_scaled`): the locked picture and its
+/// pitch then, the frame's width, the panel picture's (`pw`), the first frame row it covers.
+#[derive(Clone, Copy)]
+struct PanelPlace {
+    locked: Pixels,
+    pitch: u32,
+    w: u32,
+    pw: u32,
+    first: u32,
+}
+static PANEL_PLACE: std::sync::Mutex<Option<PanelPlace>> = std::sync::Mutex::new(None);
+
+/// This frame's panel place, if the picture being drawn into is still the one the panel was
+/// scaled onto (widescreen on, a panel layer this frame).
+fn panel_place() -> Option<PanelPlace> {
+    let place = *PANEL_PLACE.lock().unwrap();
+    place.filter(|p| enabled() && LOCKED_PIXELS.get() == Some(p.locked) && LOCKED_PITCH.get() == p.pitch)
+}
+
+/// The layer pixels (`pw` wide, rows 0..480 of the panel picture) under frame pixel `fx`, `fy`
+/// of a frame `w` wide, with one more around them for the window's smoothing.
+fn layer_cover(fx: u32, fy: u32, w: u32, pw: u32) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+    let s = pw as f32 / w as f32;
+    let h = HEIGHT as f32;
+    let x0 = (fx as f32 * s).floor() as i64 - 1;
+    let x1 = ((fx + 1) as f32 * s).ceil() as i64 + 1;
+    let y0 = (h - (h - fy as f32) * s).floor() as i64 - 1;
+    let y1 = (h - (h - (fy + 1) as f32) * s).ceil() as i64 + 1;
+    let clamp = |v: i64, max: u32| v.clamp(0, max as i64) as u32;
+    (clamp(x0, pw)..clamp(x1, pw), clamp(y0, HEIGHT)..clamp(y1, HEIGHT))
+}
+
+/// Runs a draw the game makes after the panel (`tooltip_draw`, `cursor_text_draw`, the cursor):
+/// the window draws the scaled panel's layer over the frame (`draw_scaled`), which would hide it
+/// there. The frame's rows under the layer are compared before and after, and the layer gets a
+/// hole where the draw changed a pixel, so the frame's own (with the tooltip) shows. None
+/// (nothing run) without a panel layer this frame.
+pub fn over_panel_with<R>(draw: impl FnOnce() -> R) -> Option<R> {
+    panel_place().map(|place| over_layer(place, draw))
+}
+
+/// `over_panel_with`'s work, with a panel layer at `place`.
+fn over_layer<R>(place: PanelPlace, draw: impl FnOnce() -> R) -> R {
+    let PanelPlace { locked, pitch, w, pw, first } = place;
+    // The locked picture is `pitch` × 480 bytes (`draw_scaled` checked it).
+    let start = locked.bytes((first * pitch) as i32);
+    let len = ((HEIGHT - first) * pitch) as usize;
+    let before = start.read_bytes(len);
+    let r = draw();
+    let after = start.read_bytes(len);
+    if before == after {
+        return r;
+    }
+    let mut holes = 0;
+    crate::mac::display::edit_layer(|layer| {
+        if layer.width != pw as usize || layer.frame_width != w as usize {
+            return;
+        }
+        for fy in first..HEIGHT {
+            let row = ((fy - first) * pitch) as usize;
+            for fx in 0..w {
+                let i = row + 2 * fx as usize;
+                if before[i..i + 2] != after[i..i + 2] {
+                    let (xs, ys) = layer_cover(fx, fy, w, pw);
+                    for y in ys {
+                        for x in xs.clone() {
+                            layer.pixels[(y * pw + x) as usize] = 0;
+                        }
+                    }
+                    holes += 1;
+                }
+            }
+        }
+    });
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: drawn over the panel: {holes} frame pixels");
+    }
+    r
+}
+
+// The game over screen: a mode. `game_over_start` makes it the current mode and allocates a
+// picture buffer of 0x96064 bytes: a 640 × 480 copy of the screen (2 bytes a pixel) and a header.
+// After 90 ticks its update (`game_over_update`) fades the location out and copies the locked
+// screen's 640 × 480 into it (`screen_rect_copy`, which keeps the size in the header); its draw
+// (`game_over_draw`) puts the copy back at 0, 0 every frame (`screen_rect_draw`), and its texts
+// (`f_00454620`, `f_00454700`) are centred on x 320.0 (`draw_menu_text`). In a wide frame the
+// copy took only the left 640 columns. Here the copy's width is a width patch (hooks.txt: 640 +
+// the frame's extra), the buffer is made big enough for the widest frame (the surfaces' width:
+// the frame can widen during the wait, full screen), and the texts move right by half the extra
+// width. The choices are picked by y alone.
+
+/// `--original-victory-text`: the victory text centred on x 320 of a wide frame.
+pub static ORIGINAL_VICTORY_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Replacement hook for `game_over_start`: the original, then, with wide surfaces, its picture
+/// buffer replaced by one for `width()` × 480 (the game's own allocator; the old block freed with
+/// its `operator delete`, as the mode's exits free the buffer). The victory mode's draw
+/// (`f_004549c0`) writes the "victory" text (string 0x1f5) with `draw_menu_text` centred on x
+/// 320.0, like the game over's texts (`game_over_text_x`).
+pub fn game_over_start(this: BattleMode) -> Flow {
+    if width() <= NARROW || this != GAME_OVER_MODE {
+        return Flow::RunOriginal;
+    }
+    bridge::battle::game_over_start::original(this);
+    let old = GAME_OVER_SCREEN.picture().get();
+    let bytes = 0x96064 + (width() - NARROW) * HEIGHT * 2;
+    let block = bridge::crt::operator_new(bytes);
+    if block.is_some() {
+        bridge::crt::operator_delete(old);
+        GAME_OVER_SCREEN.picture().set(block);
+    }
+    if crate::state().log_camera {
+        eprintln!("gorky17: widescreen: game over buffer {bytes} bytes at {block:?}");
+    }
+    Flow::Done(())
+}
+
+// `screen_rect_draw` (thiscall on the text canvas; x, y, the picture): draws a
+// `screen_rect_copy` picture (header: width, height; pixels after it) at x, y plus the canvas's
+// origin, clipped to its rectangle.
+
+/// The game over picture's width when last logged.
+static GAME_OVER_LOGGED: AtomicU32 = AtomicU32::new(0);
+
+/// Where a picture `picture` wide goes in a frame `frame` wide: centred (negative when wider), and
+/// the columns left uncovered on each side.
+fn game_over_place(picture: i32, frame: i32) -> (i32, i32) {
+    let x = (frame - picture) / 2;
+    (x, x.max(0))
+}
+
+/// Replacement hook for `screen_rect_draw`, only for `game_over_draw`'s call: the game over's
+/// picture is taken once, at the frame's width of that moment, and drawn at 0, 0 every frame. When
+/// the width has changed since (full screen entered or left), it is drawn centred in the canvas's
+/// width, and when narrower the columns beside it are made black (they held the location as it was
+/// before the fade). Same width: as is.
+pub fn game_over_picture(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture) -> Flow {
+    if caller() != GAME_OVER_PICTURE_DRAW || !enabled() {
+        return Flow::RunOriginal;
+    }
+    let (left, top, right, bottom) = (this.left().get(), this.top().get(), this.right().get(), this.bottom().get());
+    let (width, frame) = (picture.width().get(), right - left + 1);
+    if width <= 0 || frame <= 0 || width == frame {
+        return Flow::RunOriginal;
+    }
+    let (dx, side) = game_over_place(width, frame);
+    let key = (width as u32) << 16 | frame as u32;
+    if crate::state().log_camera && GAME_OVER_LOGGED.swap(key, Ordering::Relaxed) != key {
+        eprintln!("gorky17: widescreen: game over picture {width} wide in a {frame} frame at x {dx}");
+    }
+    if let (true, Some(pixels)) = (side > 0, this.pixels().get()) {
+        let (pitch, bytes) = (this.pitch().get() as i32, this.pixel_bytes().get() as i32);
+        for row in top..=bottom {
+            let row = pixels.bytes(pitch.wrapping_mul(row));
+            row.bytes(left * bytes).clear_bytes((side * bytes) as u32);
+            row.bytes((right + 1 - side) * bytes).clear_bytes((side * bytes) as u32);
+        }
+    }
+    bridge::canvas::screen_rect_draw::original(this, x.wrapping_add(dx), y, picture);
+    Flow::Done(())
+}
+
+/// `--original-sound-centre`: sounds keep the 640 screen's centre and half width.
+pub static ORIGINAL_SOUND_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The sound centre's x and the near distance and dead zone for a frame `extra` pixels wider than
+/// 640, from the settings' values: all move out by half the extra width.
+fn sound_widths(extra: u32, near: f32, dead: f32) -> (f64, f32, f32) {
+    let half = (extra / 2) as f32;
+    (320.0 + half as f64, near + half, dead + half)
+}
+
+/// Replacement hook for `sound_place_volume_pan` (the place, volume out, pan out): a positional
+/// sound's volume and pan come from its distance to the screen's centre, the camera's x + 320.0,
+/// with full volume and no pan within half the screen's width (the settings `SOUND_NEAR` and
+/// `SOUND_DEAD_ZONE`, 320 each: half the 640 screen; its others: the volume's fall per pixel past
+/// the first, 0.004, and the pan's rise per pixel past the second, 0.0008). In a wide frame (the
+/// last one's width, `frame_extra`: sounds are updated between frames) the centre, the near
+/// distance and the dead zone move out by half the extra width while the original runs, so what is
+/// on screen still sounds as in 4:3. As is at 640.
+pub fn sound_centre(place: Point, volume: Var<f32>, pan: Var<f32>) -> Flow {
+    let extra = frame_extra();
+    if extra == 0 || ORIGINAL_SOUND_CENTRE.load(Ordering::Relaxed) {
+        return Flow::RunOriginal;
+    }
+    let (near, dead) = (SOUND_NEAR.get(), SOUND_DEAD_ZONE.get());
+    let log = crate::state().log_camera;
+    // With the camera log: what the original gives (the function only writes the two outputs).
+    let original = log.then(|| {
+        bridge::sound::sound_place_volume_pan::original(place, volume, pan);
+        (volume.get(), pan.get())
+    });
+    let (centre, wide_near, wide_dead) = sound_widths(extra, near, dead);
+    SOUND_CENTRE_X.set(centre);
+    SOUND_NEAR.set(wide_near);
+    SOUND_DEAD_ZONE.set(wide_dead);
+    bridge::sound::sound_place_volume_pan::original(place, volume, pan);
+    SOUND_CENTRE_X.set(320.0);
+    SOUND_NEAR.set(near);
+    SOUND_DEAD_ZONE.set(dead);
+    if let Some((was_volume, was_pan)) = original {
+        eprintln!(
+            "gorky17: widescreen: sound at {:.0},{:.0}: volume {:.3} pan {:.3} (original: {was_volume:.3} {was_pan:.3}; centre x {centre}, near {wide_near}, dead zone {wide_dead})",
+            place.x().get(), place.y().get(), volume.get(), pan.get()
+        );
+    }
+    Flow::Done(())
+}
+
+/// For `draw_menu_text`'s hook (x, the text's centre): while the game over (or the victory) is the
+/// mode in a wide location frame, x moves right by half the extra width (the texts are centred on
+/// 320.0). The same x otherwise.
+pub fn game_over_text_x(x: f32) -> f32 {
+    let w = active();
+    let mode = CURRENT_MODE.get();
+    let victory = mode == Some(VICTORY_MODE) && !ORIGINAL_VICTORY_TEXT.load(Ordering::Relaxed);
+    if (mode == Some(GAME_OVER_MODE) || victory) && w > NARROW && CURRENT_SCREEN.get() == SCREEN_LOCATION {
+        x + (w - NARROW) as f32 / 2.0
+    } else {
+        x
+    }
+}
+
+// The screen copies (`screen_copy`, `screen_copy_for_fade`, `screen_copy_for_fade_2`) and the
+// fade (`fade_draw`, its rows through copied MMX code: `width >> 2` steps of 4 pixels) have an
+// MMX path, taken when the game may use MMX (`MMX_ON`), and a plain one (`fade_row`:
+// `width >> 1` steps of 2 pixels). A width not a multiple of 4 (854)
+// left the last 2 pixels of each row to the MMX path undone (the game over screen's last 2
+// columns not red, the fades' not darkened); the plain path does them all.
+
+/// Replacement hook for the screen copies and the fade (`what` for the camera log; `original`:
+/// its own code): when the width they work with (640 + the frame's extra, as their width patches)
+/// isn't a multiple of 4, the original runs with the MMX flag cleared, then it is set back. As is
+/// otherwise: in 4:3 and at 768 nothing changes.
+///
+/// **The fade's frames get no panel layer:** a fade (`fade_draw`) draws a copy of an earlier
+/// picture, the scaled panel already in it and darkened with it. The battle's end draws the
+/// location once for that copy (`change_location`, before `screen_copy_for_fade`), which leaves
+/// that drawing's panel layer waiting for the next Flip: the first fade frame showed the panel at
+/// full brightness over the darkened picture, a flash.
+pub fn without_mmx(what: &str, original: impl FnOnce() -> u32) -> Flow<u32> {
+    if what == "fade_draw" {
+        crate::mac::display::clear_layer();
+    }
+    if crate::state().log_camera {
+        eprintln!(
+            "gorky17: widescreen: {what}: extra {} active {} locked {:?} pitch {}",
+            frame_extra(), active(), LOCKED_PIXELS.get(), LOCKED_PITCH.get()
+        );
+    }
+    if (NARROW + frame_extra()) % 4 == 0 || !bridge::fades::MMX_ON.get() {
+        return Flow::RunOriginal;
+    }
+    bridge::fades::MMX_ON.set(false);
+    let r = original();
+    bridge::fades::MMX_ON.set(true);
+    Flow::Done(r)
+}
+
+/// The cutscene letterbox (PANORAMA_ON; its bars `PANORAMA_HEIGHT` high: the bottom bar covers
+/// frame rows 479 − height to 479; `location_mode_draw` draws both bars last). How many of the scaled panel picture's bottom rows (`pw` wide, scaled onto a frame `w` wide,
+/// bottom edges together) lie wholly under the letterbox's bottom bar: 0 when it is off.
+fn panorama_bar_rows(w: u32, pw: u32) -> u32 {
+    if PANORAMA_ON.get() == 0 {
+        return 0;
+    }
+    bar_rows(PANORAMA_HEIGHT.get(), w, pw)
+}
+
+/// The picture rows (scale w / pw) wholly inside the bottom `height + 1` frame rows.
+fn bar_rows(height: u32, w: u32, pw: u32) -> u32 {
+    (((height.min(HEIGHT - 1) + 1) * pw) / w).min(HEIGHT)
+}
+
+/// Scales the scratch picture's drawn pixels (rows `top`..480, columns 0..640) onto the frame
+/// (`w` wide), bottom edges together. Sharp, for pixel art (area sampling, as "sharp bilinear"):
+/// a frame pixel covers 640 / w of a scratch pixel each way (0.75 at 854), so most lie inside
+/// one scratch pixel and copy it exactly; only those across an edge between two mix them, by
+/// the share each covers. A frame pixel not wholly over drawn pixels (KEY: undrawn) keeps the
+/// frame's own: the window's panel layer draws the panel's edges there, sharper.
+fn scale_onto(room: Pixels, frame: Pixels, pitch: u32, w: u32, top: u32, pw: u32) {
+    let rows = (HEIGHT - top) as usize;
+    let stride = (pitch / 2) as usize;
+    // Both pictures are `pitch` × 480 bytes (checked by the caller); only rows top..480 are read
+    // and written.
+    let src = room.bytes((top * pitch) as i32).with_slice(rows * stride, |s| s.to_vec());
+    frame.with_slice(HEIGHT as usize * stride, |dst| scale_rows(&src, dst, stride, w, rows, pw));
+}
+
+/// `scale_onto`'s work: `src` holds the scratch's rows top..480, `dst` the frame (`stride`
+/// pixels a row).
+fn scale_rows(src: &[u16], dst: &mut [u16], stride: usize, w: u32, rows: usize, pw: u32) {
+    let scale = w as f32 / pw as f32;
+    let unpack = |p: u16| [((p >> 11) & 31) as f32, ((p >> 5) & 63) as f32, (p & 31) as f32];
+    let first = (HEIGHT as f32 - rows as f32 * scale).floor().max(0.0) as u32;
+    // The scratch columns each frame column covers: the same on every row, so worked out once.
+    let columns: Vec<([usize; 2], [f32; 2])> = (0..w).map(|fx| cover(fx as f32 / scale, 1.0 / scale, pw as usize)).collect();
+    for fy in first..HEIGHT {
+        // The scratch rows (relative to `top`) this frame row covers: from `a`, 1 / scale tall.
+        let a = rows as f32 - (HEIGHT - fy) as f32 / scale;
+        let (ys, wys) = cover(a, 1.0 / scale, rows);
+        for (fx, &(xs, wxs)) in columns.iter().enumerate() {
+            let mut sum = [0.0f32; 3];
+            let mut weight = 0.0;
+            for (j, wy) in wys.into_iter().enumerate() {
+                for (i, wx) in wxs.into_iter().enumerate() {
+                    let p = src[ys[j] * stride + xs[i]];
+                    let k = wx * wy;
+                    if p != KEY && k > 0.0 {
+                        let v = unpack(p);
+                        for n in 0..3 {
+                            sum[n] += v[n] * k;
+                        }
+                        weight += k;
+                    }
+                }
+            }
+            // Only frame pixels the panel covers whole: the window's layer draws the panel's
+            // edges sharply over the frame, so a soft edge here would show beside it.
+            if weight >= 0.999 {
+                let v = sum.map(|s| s / weight + 0.5);
+                dst[fy as usize * stride + fx as usize] = ((v[0] as u16).min(31) << 11) | ((v[1] as u16).min(63) << 5) | (v[2] as u16).min(31);
+            }
+        }
+    }
+}
+
+/// In the panel image (game_box.spr, PANEL_SPRITES frame 0) the small buttons' box (the 2 at x 188 and 224, y 433) spans x 185-259
+/// from row 16 (y 428) down: a 3-pixel border, then cells of 36 pixels (a 33-pixel button, a
+/// 3-pixel separator), and frame 9 is a small button's shutter closed. The camera scrolls at most
+/// 50 rows (`CAMERA_BELOW_MAP`, fewer when zoomed) below the map, so
+/// the frame shows nothing below the map above y 430: the box from y 428 always covers it.
+const BOX_LEFT: i32 = 185;
+const BOX_FIRST_BUTTON: i32 = 188;
+const BOX_SECOND_BUTTON: i32 = 224;
+const BOX_RIGHT: i32 = 259;
+const BOX_TOP: i32 = 16;
+const BUTTON_TOP: i32 = 21;
+const CELL: i32 = 36;
+const BUTTON_CLOSED: u32 = 9;
+
+/// The strips beside the centred panel: rows of the panel's small buttons with
+/// their shutters closed, as the panel shows a button that can't be used, so the panel spans the
+/// frame. Without them the strips showed the rows below the map's bottom, which the camera
+/// scrolls into so the map's last rows clear the panel and which nothing draws (in 4:3 the
+/// panel always hid them). Each piece of the panel image is drawn clipped to its place with the
+/// camera's clip rectangle (which the sprites obey): the box's border against the centred panel,
+/// then cells out to the frame's edge.
+fn panel_sides(offset: u32, frame_width: u32) {
+    let Some(set) = PANEL_SPRITES.get() else { return };
+    let (px, py) = (PANEL_X.get(), PANEL_Y.get());
+    let (off, w) = (offset as i32, frame_width as i32);
+    let clip = (CAMERA.clip_left().get(), CAMERA.clip_right().get());
+    let draw = |x: i32, y: i32, frame: u32| bridge::sprites::draw_sprite_frame(set, x, y, frame, None);
+    let piece = |x0: i32, x1: i32, source: i32| {
+        // Columns x0..=x1 of the frame show the panel image from its column `source` on.
+        let (a, b) = (x0.max(0), x1.min(w - 1));
+        if b < a {
+            return;
+        }
+        CAMERA.clip_left().set(a);
+        CAMERA.clip_right().set(b);
+        draw(x0 - source + px, py, 0);
+    };
+    let mut buttons = Vec::new();
+    // Left: the box's right border ends at the panel; cells (separator, button) leftwards.
+    let border = off - (BOX_RIGHT - BOX_SECOND_BUTTON - 32);
+    piece(border, off - 1, BOX_SECOND_BUTTON + 33);
+    let mut x = border - CELL;
+    while x + CELL > 0 {
+        piece(x, x + CELL - 1, BOX_SECOND_BUTTON - 3);
+        buttons.push(x + 3);
+        x -= CELL;
+    }
+    // Right: the box's left border starts at the panel; cells (button, separator) rightwards.
+    let start = off + NARROW as i32;
+    piece(start, start + 2, BOX_LEFT);
+    let mut x = start + 3;
+    while x < w {
+        piece(x, x + CELL - 1, BOX_FIRST_BUTTON);
+        buttons.push(x);
+        x += CELL;
+    }
+    // The shutters, over the whole strip (clipped to the strips only by being placed there).
+    CAMERA.clip_left().set(0);
+    CAMERA.clip_right().set(w - 1);
+    for bx in buttons {
+        if bx + 33 > 0 && bx < w && (bx + 33 <= off || bx >= start) {
+            draw(bx, py + BUTTON_TOP, BUTTON_CLOSED);
+        } else if bx < off {
+            // A button cut by the frame's left edge: drawn with the strip's clip.
+            CAMERA.clip_right().set(off - 1);
+            draw(bx, py + BUTTON_TOP, BUTTON_CLOSED);
+            CAMERA.clip_right().set(w - 1);
+        }
+    }
+    CAMERA.clip_left().set(clip.0);
+    CAMERA.clip_right().set(clip.1);
+}
+
+/// Whether the mouse is over the strips beside the centred panel (`panel_sides`): their boxes,
+/// from the box's top edge down.
+fn on_panel_sides(offset: u32) -> bool {
+    let (x, y) = (MOUSE_X.get(), MOUSE_Y.get());
+    let off = offset as i32;
+    y >= PANEL_Y.get() + BOX_TOP && y < HEIGHT as i32 && (x < off || x >= off + NARROW as i32)
+}
+
+/// `_ftol`: truncation toward zero, as the game's conversions.
+fn ftol(v: f64) -> i32 {
+    v as i32
+}
+
+/// `camera_update_view` (thiscall: the camera, a byte: clamp the position) replaced: the same
+/// work, with the visible width capped at `location_width()` instead of 640, and the zoom drawn
+/// into a buffer that wide. Only while widescreen is on; otherwise the original runs.
+pub fn update_view(this: Camera, clamp: bool) -> Flow {
+    if !enabled() {
+        return Flow::RunOriginal;
+    }
+    let locked_w = LOCKED_WIDTH.get() as i32;
+    let locked_h = LOCKED_HEIGHT.get() as i32;
+    // The original: min(locked width, 640). Here the cap is the location's view width, the same
+    // one `before_draw` gives the frame, so the tick's view and the drawing's agree even while
+    // the last lock was of a narrower frame.
+    let w = if locked_w < NARROW as i32 { locked_w } else { location_width() as i32 };
+    let h = locked_h.min(HEIGHT as i32);
+    this.view_width().set(w);
+    this.view_height().set(h);
+    let scale = this.scale().get() as f64;
+    let mut extra_y = 0;
+    if CAMERA_BELOW_MAP_ON.get() {
+        extra_y = ftol(CAMERA_BELOW_MAP.get() as f64 / scale);
+    }
+    // Zoomed (scale above the game's constant 1.0) without the hardware zoom: draw into the
+    // camera's own buffer (the original: 640 pixels a row; here `width()`); otherwise into the
+    // target.
+    if scale <= 1.0 || HARDWARE_ZOOM.get() != 0 {
+        this.drawing_zoomed().set(false);
+        this.pitch().set(LOCKED_PITCH.get());
+        this.target().set(LOCKED_PIXELS.get());
+    } else {
+        wide_zoom_buffer(this);
+        this.drawing_zoomed().set(true);
+        this.pitch().set(width() * 2);
+        this.target().set(this.zoom_buffer().get());
+    }
+    let x0 = near(w / 2, scale);
+    let y0 = near(h / 2, scale);
+    this.clip_left().set(x0);
+    this.clip_top().set(y0);
+    this.clip_right().set((w - x0).min(w - 1));
+    this.clip_bottom().set((h - y0).min(h - 1));
+    if clamp && CAMERA_UNCLAMPED.get() == 0 {
+        let map_w = this.map_width().get();
+        let map_h = this.map_height().get();
+        let clamp_axis = |pos: i32, high: i32, low: i32| -> i32 {
+            // As the original: min(pos, high), then at least low.
+            let v = pos.min(high);
+            if low > v { low } else { v }
+        };
+        this.x().set(clamp_axis(this.x().get(), map_w - w + x0, -x0));
+        this.y().set(clamp_axis(this.y().get(), extra_y + map_h - h + y0, -y0));
+    }
+    Flow::Done(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
+
+    #[test]
+    fn sharp_scaling_mixes_only_across_pixel_edges() {
+        // 854: frame pixel 0 covers source 0..0.75 (all pixel 0); pixel 1 covers 0.75..1.5
+        // (a third in pixel 0, two thirds in pixel 1).
+        let s = 640.0 / 854.0;
+        assert_eq!(cover(0.0, s, 640), ([0, 1], [1.0, 0.0]));
+        let (at, share) = cover(s, s, 640);
+        assert_eq!(at, [0, 1]);
+        assert!((share[0] - 0.333).abs() < 0.01);
+        assert_eq!(cover(639.5, 0.4, 640).0, [639, 639]);
+    }
+
+    #[test]
+    fn tile_picking_undoes_the_zoom() {
+        // The middle stays; a point 177 left of it at zoom 1.36 is 130 left in the unzoomed picture.
+        assert_eq!(unzoom(427, 854, 1.3611), 427);
+        assert_eq!(unzoom(250, 854, 1.3611), 297);
+        assert_eq!(unzoom(330, 480, 1.3611), 306);
+        // Zoom 1: unchanged.
+        assert_eq!(unzoom(600, 854, 1.0), 600);
+    }
+
+    #[test]
+    fn the_scaled_panel_maps_the_mouse_back() {
+        // 854: the inventory button (25,445 in the panel) is at 33,433 (WideScaledPanel.txt).
+        // 854, the panel alone: the inventory button (25,445 in the panel) is at 33,433.
+        assert_eq!(to_panel(33, 433, 854, 640), (24, 445));
+        assert_eq!(to_panel(853, 479, 854, 640), (639, 480 - 1 * 640 / 854));
+        assert_eq!(to_panel(0, 0, 640, 640), (0, 0));
+        assert_eq!(to_panel(959, 480 - 102, 960, 640), (639, 480 - 68));
+        // With a closed button each side (718): the inventory button at 76,438
+        // (WideScaledPanel.txt): 64,445 in the picture, 25,445 in the panel (less 39).
+        assert_eq!(to_panel(76, 438, 854, 718), (63, 445));
+    }
+
+    #[test]
+    fn a_narrow_map_is_zoomed_to_fit_never_past_its_edges() {
+        // Maps at least as wide as the view, or none: no zoom.
+        assert_eq!(fit_scale(854, 2000), 1.0);
+        assert_eq!(fit_scale(854, 854), 1.0);
+        assert_eq!(fit_scale(854, 0), 1.0);
+        // Narrower maps (battles 640, 800, 900; views 768 to 960): the visible part, in whole
+        // pixels as the game rounds it, is never wider than the map, and at most 2 pixels less.
+        for width in [768u32, 800, 854, 960] {
+            for map in [640, 700, 800, 801, 900] {
+                if map as u32 >= width {
+                    continue;
+                }
+                let s = fit_scale(width, map);
+                let visible = width as i32 - 2 * near(width as i32 / 2, s as f64);
+                assert!(visible <= map && visible >= map - 2, "{width} {map}: {s} shows {visible}");
+            }
+        }
+        // 854 for a 640 battle: about 1.334, the view's 107 pixels on each side outside the map.
+        let s = fit_scale(854, 640);
+        assert!((s - 1.334375).abs() < 1e-5);
+        assert_eq!(near(427, s as f64), 107);
+    }
+
+    #[test]
+    fn the_level_up_popup_ends_centred_and_starts_past_the_edge() {
+        // 854: at the target (250) the card (180 wide) is centred: drawn at 337, 427 - 90.
+        assert_eq!(level_up_shift(250.0, 700.0, 250.0, 854.0), 87.0);
+        // 60 before the start (640, where the card leaves a 640 screen) the number box (60 left
+        // of x) is just past the right edge.
+        assert_eq!(640.0 + level_up_shift(640.0, 700.0, 250.0, 854.0), 914.0);
+        // The slow tail and the start are further out still.
+        assert!(700.0 + level_up_shift(700.0, 700.0, 250.0, 854.0) > 914.0);
+        // Halfway between the target and that point.
+        assert_eq!(445.0 + level_up_shift(445.0, 700.0, 250.0, 854.0), 625.5);
+    }
+
+    #[test]
+    fn the_camera_puts_the_character_in_the_middle_of_a_wide_frame() {
+        assert_eq!(camera_centre(0), 320.0);
+        assert_eq!(camera_centre(214), 427.0);
+        assert_eq!(camera_centre(128), 384.0);
+    }
+
+    #[test]
+    fn a_hole_in_the_panel_layer_covers_what_the_window_draws_there() {
+        // For every frame pixel the window samples the layer around (x + 0.5) × s, from the
+        // bottom; the hole holds that pixel and one more each way.
+        for (w, pw) in [(854u32, 718u32), (1024, 718), (854, 640)] {
+            let s = pw as f32 / w as f32;
+            for fy in [0u32, 200, 399, 400, 479] {
+                for fx in [0u32, 1, 426, w - 1] {
+                    let (xs, ys) = layer_cover(fx, fy, w, pw);
+                    let lx = ((fx as f32 + 0.5) * s) as u32;
+                    let ly = (480.0 - (480.0 - (fy as f32 + 0.5)) * s) as u32;
+                    for (x, y) in [(lx, ly), (lx.saturating_sub(1), ly.saturating_sub(1)), ((lx + 1).min(pw - 1), (ly + 1).min(479))] {
+                        assert!(xs.contains(&x) && ys.contains(&y), "{w} {pw}: frame {fx},{fy} -> layer {x},{y} not in {xs:?} {ys:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_turn_text_is_centred_in_a_wide_frame() {
+        assert_eq!(screen_message_x(320, 0), 320);
+        assert_eq!(screen_message_x(320, 214), 427); // 854: the middle
+        assert_eq!(screen_message_x(320, 640), 640); // 1280
+    }
+
+    #[test]
+    fn the_battle_summary_box_is_centred_in_each_frames_width() {
+        assert_eq!(battle_summary_x(0), 10); // 640: the original's place
+        assert_eq!(battle_summary_x(214), 117); // 854
+        assert_eq!(battle_summary_x(128), 74); // 768
+    }
+
+    #[test]
+    fn a_game_over_picture_from_another_width_is_centred() {
+        assert_eq!(game_over_place(640, 854), (107, 107)); // taken in a window, shown in full screen
+        assert_eq!(game_over_place(854, 640), (-107, 0)); // the other way: its middle shown
+        assert_eq!(game_over_place(768, 854), (43, 43));
+    }
+
+    #[test]
+    fn a_scripts_camera_move_ends_in_the_middle_of_a_wide_frame() {
+        // The game takes 320 off the point (as -140h) for the camera's x; the point is then at
+        // its map x minus the camera's x in the frame.
+        let goal = |x: u32, extra: u32| script_camera_x(x, extra).wrapping_add(0xffff_fec0) as i32;
+        assert_eq!(371 - goal(371, 0), 320);
+        assert_eq!(371 - goal(371, 214), 427);
+        assert_eq!(goal(371, 214), -56);
+    }
+
+    #[test]
+    fn sounds_on_a_wide_screen_are_heard_as_on_screen() {
+        // 640: the original's centre and half width.
+        assert_eq!(sound_widths(0, 320.0, 320.0), (320.0, 320.0, 320.0));
+        // 854: the centre and both half widths 107 further out.
+        assert_eq!(sound_widths(214, 320.0, 320.0), (427.0, 427.0, 427.0));
+        assert_eq!(sound_widths(128, 320.0, 300.0), (384.0, 384.0, 364.0));
+    }
+
+    #[test]
+    fn the_squeeze_sprite_box_is_centred_in_the_wide_frame() {
+        // The loading animation's first frame, 172 x 177 (width in the low 15 bits, height in
+        // the high 16), as the squeeze drew it in an 854 frame: x 341-512, y 151-327.
+        assert_eq!(centred_box(854, 177 << 16 | 172), (341, 151, 172, 177));
+        assert_eq!(centred_box(640, 177 << 16 | 172), (234, 151, 172, 177));
+        // Never past the screen.
+        assert_eq!(centred_box(640, 600 << 16 | 0x7fff), (0, 0, 640, 480));
+    }
+
+    #[test]
+    fn the_letterbox_hides_only_panel_rows_wholly_under_its_bar() {
+        // 42-row bars (the game's setting) at 854, the panel picture 718 wide: frame rows 437-479.
+        assert_eq!(bar_rows(42, 854, 718), 36);
+        // Picture row 444 (480 - 36) starts at frame row 480 - 36 x 854/718 = 437.2: under the bar.
+        assert!(480.0 - 36.0 * 854.0 / 718.0 >= 437.0);
+        // Row 443 starts above it: kept.
+        assert!(480.0 - 37.0 * 854.0 / 718.0 < 437.0);
+    }
+}
