@@ -234,17 +234,10 @@ impl WinCall {
     }
     /// Puts `words` on the game's stack below this call (a structure Windows passes to a
     /// callback, as CREATESTRUCT for WM_CREATE) and runs `f` with its address; the stack is
-    /// given back afterwards.
+    /// given back afterwards (`value::with_stack_bytes`: this call's registers are the thread's).
     pub fn with_stack_words<R>(&mut self, words: &[u32], f: impl FnOnce(&mut Self, u32) -> R) -> R {
-        let saved = self.cpu().esp;
-        let address = saved - 4 * words.len() as u32;
-        self.cpu_mut().esp = address;
-        for (i, &w) in words.iter().enumerate() {
-            machine::wr32(address + 4 * i as u32, w);
-        }
-        let result = f(self, address);
-        self.cpu_mut().esp = saved;
-        result
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        crate::value::with_stack_bytes(&bytes, |address| f(self, address.get()))
     }
     /// Stops the program at this call (registers and stack printed), for what the original would
     /// crash on or what we don't support.

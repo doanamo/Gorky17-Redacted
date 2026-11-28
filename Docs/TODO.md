@@ -72,9 +72,6 @@ Things the original game does on purpose or by oversight that the port could do 
 - The shadow map's per-object code (`render/shadows/map.rs`: caster test, feet depth samples) takes the drawn object from the location's current object (0x592868), which the late drawing pass leaves at the main pass's last object, so a dying enemy's fade-out could be taken for that object (a hero, say, whose shadow then gains the fading body). Check with `ReproDeath.sh` and `--log-shadow`, and take the character as `render/models/mod.rs` does if so [Graphics · Low]
 - After leaving full screen and coming back (render scale on), taking a drawable waits 7–8 ms on average on the presenter thread and about 1 frame in 10 is replaced before the window shows it (454 of 503); the game keeps 120. Find why the window server holds the drawables longer then (not at the first full screen: under 1 ms) [Frame rate · Medium]
 
-## Bridge
-
-- `WinCall::with_stack_words` repeats `value::with_stack_bytes` (save esp, copy below it, run, restore) with other alignment and gap rules: make it a thin wrapper [Low]
 
 ## Runtime
 
