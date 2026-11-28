@@ -16,8 +16,8 @@
 # The bridge's types do the rest: handles and Vars give no address, and the traits that read
 # memory or turn handles into numbers need a token only the bridge can make.
 # hooks.rs is checked too, but it also installs the hooks of the unported modules: there
-# `raw::replace`, `raw::legacy` and `raw::address` (and importing `raw`) are allowed; every other
-# raw:: use is not.
+# `raw::replace`, `raw::legacy`, `raw::address` and `raw::run` (and importing `raw`) are allowed;
+# every other raw:: use is not.
 #
 # UNPORTED lists the modules not yet ported to the bridge's named items (Docs/TODO.md). They are
 # not checked. The list may only shrink: a listed module that no longer needs it (nothing above
@@ -31,13 +31,11 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 source Tools/Analysis/Scripts/Expect.sh
 
-UNPORTED="amstream blood camera characters clock console continue_game cursor ddraw
-depth_calibration dialog direct3d display effects empty_locks facing_arrows files fps_overlay
-heap hud_restore item_list item_reuse item_tooltip kernel32 keys loader loading main miles ole32
-panel_hero party popup_slide portrait quick_save registry save_repair screen_shake
-selection_brackets shadow_map shadow_penumbra shadow_resolution smooth_models soundtrack
-span_patch studies text_edges threads trap ui_mouse user32 video_skip virtual_memory weaken
-wide_menu widescreen zoom"
+UNPORTED="amstream blood camera characters clock console continue_game ddraw depth_calibration
+dialog direct3d display effects empty_locks files fps_overlay heap hud_restore kernel32 keys
+loader loading main miles ole32 quick_save registry save_repair screen_shake shadow_map
+shadow_penumbra shadow_resolution smooth_models soundtrack span_patch studies text_edges
+threads trap ui_mouse user32 video_skip virtual_memory weaken wide_menu widescreen zoom"
 HOST="arrow_texture input loop_subdivision"
 
 # Every finding as "<rule> <module>:<line>", for every module (the unported ones too).
@@ -56,13 +54,13 @@ findings() {
                 gsub(/_/, "", h); sub(/^0+/, "", h)
                 if (length(h) == 6 && h ~ /^[4-9a-f]/) { report("address"); break }
             }
-            # raw:: uses (hooks.rs: only replace, legacy and address).
+            # raw:: uses (hooks.rs: only replace, legacy, address and run).
             s = line; bad = 0
             while (match(s, /raw::[A-Za-z_]*/)) {
                 name = substr(s, RSTART + 5, RLENGTH - 5); before = substr(s, 1, RSTART - 1); s = substr(s, RSTART + RLENGTH)
                 # A path ending in raw:: other than bridge::raw:: is not ours (std::os::raw::c_int).
                 if (before ~ /[A-Za-z0-9_]$/ || (before ~ /::$/ && before !~ /(^|[^A-Za-z0-9_])bridge::$/)) continue
-                if (!hooks || !(name == "replace" || name == "legacy" || name == "address")) bad = 1
+                if (!hooks || !(name == "replace" || name == "legacy" || name == "address" || name == "run")) bad = 1
             }
             if (!hooks && (line ~ /bridge::raw([^:A-Za-z0-9_]|$)/ || line ~ /use bridge::[{][^}]*(^|[^A-Za-z0-9_])raw([^A-Za-z0-9_:]|$)/)) bad = 1
             if (bad) report("raw")
@@ -98,7 +96,7 @@ of() {
 
 echo "== The runtime names no machine-level detail (checked:$checked)"
 expect "no game addresses (hex 0x00400000-0x00ffffff)" "$(of address)" ""
-expect "no raw:: (hooks.rs: replace, legacy, address)" "$(of raw)" ""
+expect "no raw:: (hooks.rs: replace, legacy, address, run)" "$(of raw)" ""
 expect "no Cpu"                                     "$(of cpu)" ""
 expect "no rd8/16/32, wr8/16/32"                    "$(of memory)" ""
 expect "no call_guest"                              "$(of call_guest)" ""

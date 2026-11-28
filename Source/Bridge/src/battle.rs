@@ -9,15 +9,39 @@
 use bridge_macros::{game_function, game_struct};
 use crate::Var;
 use crate::heroes::Hero;
+use crate::items::Item;
 
 /// A battle mode's object (also the out-of-battle item modes).
 #[game_struct]
 pub struct BattleMode {}
 
+/// The use mode's object (`use_item_mode_update`): a hero uses an item on a target.
+#[game_struct]
+pub struct UseItemMode {
+    /// The item being used.
+    #[at(0x68)]
+    item: Option<Item>,
+    /// The mode that was current before (its cancel makes it current again).
+    #[at(0x6c)]
+    previous: Option<BattleMode>,
+}
+
+impl BattleMode {
+    /// The mode as the use mode, for the use mode's own object (`use_item_mode_update`'s).
+    pub fn as_use_item_mode(self) -> UseItemMode {
+        UseItemMode(self.0)
+    }
+}
+
 /// The current mode.
 pub const CURRENT_MODE: Var<Option<BattleMode>> = Var::at(0x0065_1cbc);
 /// The battle panel is shown (the normal mode tests it before `battle_panel_update`).
 pub const PANEL_SHOWN: Var<bool> = Var::at(0x0052_47d0);
+/// Non-zero while a battle runs (the inventory and the item list act differently then).
+pub const BATTLE_RUNNING: Var<u32> = Var::at(0x0069_6ea0);
+/// The action points a hero must keep after its next action's cost; below it, the inventory
+/// greys the hero's portrait.
+pub const ACTION_POINT_LIMIT: Var<f32> = Var::at(0x0050_8360);
 
 /// A unit on the battle ground: a hero or an enemy.
 #[game_struct]
@@ -129,13 +153,18 @@ pub fn target_ground_mode_cancel(mode: BattleMode);
 #[game_function(0x0045_2ec0, thiscall, guess)]
 pub fn step_mode_update(mode: BattleMode) -> u32;
 
-/// Draws one pulsing arrow (a quad) on the field next to the hero being turned (side 0-3), sized by sin of the phase 0x651c9c.
+/// Draws one pulsing arrow (a quad) on the field next to the hero being turned (side 0-3), sized by sin of FACING_ARROW_PHASE.
 #[game_function(0x0045_3040, untyped, guess)]
 pub fn facing_arrow_draw();
 
-/// Draws facingArrow.3df on the free fields around the hero being turned; adds 1.0 (0x5247a0) to the pulse phase 0x651c9c per call (facing_arrows.rs).
-#[game_function(0x0045_3380, untyped, sure)]
-pub fn facing_arrows_draw();
+/// Draws facingArrow.3df on the free fields around the hero being turned (its field, from the active hero's +0x24600 and +0x24604); adds FACING_ARROW_STEP to FACING_ARROW_PHASE per call (facing_arrows.rs).
+#[game_function(0x0045_3380, cdecl, sure)]
+pub fn facing_arrows_draw(field_x: i32, field_y: i32);
+
+/// The facing arrows' pulse, in radians: their size swings with its sine.
+pub const FACING_ARROW_PHASE: Var<f32> = Var::at(0x0065_1c9c);
+/// What each `facing_arrows_draw` adds to FACING_ARROW_PHASE (a constant, 1.0).
+pub const FACING_ARROW_STEP: Var<f32> = Var::at(0x0052_47a0);
 
 /// Leaves the step mode: back to the previous mode.
 #[game_function(0x0045_3680, thiscall, guess)]
@@ -197,12 +226,32 @@ pub fn unit_select();
 #[game_function(0x0045_b1b0, untyped, guess)]
 pub fn player_turn_start();
 
+/// Enters the give mode out of battle with an item (f_00450750 on its mode object); the item list's pick.
+#[game_function(0x0045_b380, cdecl, sure)]
+pub fn enter_give_item_mode(item: Item);
+
+/// Enters the use mode out of battle with an item (use_item_mode_enter on its mode object); the item list's click.
+#[game_function(0x0045_b390, cdecl, sure)]
+pub fn enter_use_item_mode(item: Item);
+
+/// Enters the give mode in a battle with an item (f_004536c0 on its mode object); the item list's pick.
+#[game_function(0x0045_b3a0, cdecl, sure)]
+pub fn enter_battle_give_item_mode(item: Item);
+
 /// victory_start on the victory mode 0x64fd68 (from the battle's end f_00498200 and a script command).
 #[game_function(0x0045_b3c0, untyped, guess)]
 pub fn victory_begin();
 
-/// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle +0x64..+0x70 (character_screen_rect); called by mode draws; hooked (selection_brackets.rs).
-#[game_function(0x0045_b920, untyped, sure)]
+/// Enters the use mode in a battle with an item (f_00453cc0 on its mode object); the item list's click on an item that is not a weapon.
+#[game_function(0x0045_b3d0, cdecl, sure)]
+pub fn enter_battle_use_item_mode(item: Item);
+
+/// Enters the aim mode with a weapon (f_004524d0 on its mode object); the item list's click on a weapon in a battle.
+#[game_function(0x0045_b3e0, cdecl, sure)]
+pub fn enter_aim_mode(item: Item);
+
+/// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle (character_screen_rect); called by mode draws; hooked (selection_brackets.rs).
+#[game_function(0x0045_b920, cdecl, sure)]
 pub fn selection_brackets_draw();
 
 /// Thiscall on the battle grid, (user x, y, target x, y, item): as use_healing_item when the target is near enough, then the user's action is spent; 1 when in reach.

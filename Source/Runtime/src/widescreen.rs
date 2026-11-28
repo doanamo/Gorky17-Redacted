@@ -809,7 +809,7 @@ pub fn interface(c: &mut Cpu, function: u32) -> bool {
 /// the panel, unscaled, against the frame's own edges: their 640 × 480 placed at the frame's
 /// left (weapon skills) or right (stats), clipped to it, so each slides in from the screen's
 /// edge. Their updates (`stats_popup_update`, `weapon_skills_update`, called by
-/// `battle_panel_update`) get the mouse in the same place (`popup_update`).
+/// `battle_panel_update`) get the mouse in the same place (`popup_update_with`).
 struct Popup {
     draw: u32,
     update: u32,
@@ -821,8 +821,7 @@ const POPUPS: [Popup; 2] = [
     Popup { draw: 0x004a_f450, update: 0x004a_f110, this: 0x006c_5b58, flag: 0x006c_6249, right: false },
     Popup { draw: 0x004a_fe00, update: 0x004a_f890, this: 0x006c_5fd0, flag: 0x006c_624a, right: true },
 ];
-pub const WEAPON_SKILLS_UPDATE: u32 = 0x004a_f110;
-pub const STATS_POPUP_UPDATE: u32 = 0x004a_f890;
+const STATS_POPUP_UPDATE: u32 = 0x004a_f890;
 
 /// Where a popup's 640 × 480 starts in a frame `w` wide: the left edge, or 640 from the right.
 fn popup_shift(popup: &Popup, w: u32) -> u32 {
@@ -873,34 +872,34 @@ fn draw_popups(c: &mut Cpu, shown: [bool; 2], w: u32) {
 /// Inside our call of a popup update's original.
 static IN_POPUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The popups' updates (thiscall, plain `ret`; called by popup_slide.rs's hook): inside
-/// `battle_panel_update` moved by `interface`, the original runs with the frame's mouse less the
-/// popup's shift (the place `draw_popups` draws it). False (the original as is) anywhere else.
-pub fn popup_update(c: &mut Cpu, function: u32) -> bool {
-    // Our own call of the original runs the hook again: left alone.
+/// The popups' updates (called by popup_slide.rs's hooks, `this` the popup): inside
+/// `battle_panel_update` moved by `interface`, runs `original` (the update's own code) with the
+/// frame's mouse less the popup's shift (the place `draw_popups` draws it) and gives its result.
+/// None (the original as is) anywhere else.
+pub fn popup_update_with<H: bridge::Handle>(function: bridge::Function, this: H, original: impl FnOnce() -> u32) -> Option<u32> {
+    let function = bridge::raw::address(function);
+    // A call of the original by our own code coming back: left alone.
     if IN_POPUP.load(Ordering::Relaxed) {
-        return false;
+        return None;
     }
     if INSIDE.load(Ordering::Relaxed) == 0 && function == STATS_POPUP_UPDATE {
-        return level_up_update(c);
+        return level_up_update(bridge::raw::address_of(this), original);
     }
     if INSIDE.load(Ordering::Relaxed) != PANEL_UPDATE {
-        return false;
+        return None;
     }
-    let Some(popup) = POPUPS.iter().find(|p| p.update == function) else { return false };
+    let popup = POPUPS.iter().find(|p| p.update == function)?;
     IN_POPUP.store(true, Ordering::Relaxed);
     let mouse = FRAME_MOUSE.load(Ordering::Relaxed);
     let (x, y) = (mouse as u32, (mouse >> 32) as u32);
     let moved = (rd32(MOUSE_X), rd32(MOUSE_X + 4));
     wr32(MOUSE_X, x.wrapping_sub(popup_shift(popup, NARROW + frame_extra())));
     wr32(MOUSE_X + 4, y);
-    let r = bridge::raw::call_guest(c, function, &[]);
+    let r = original();
     IN_POPUP.store(false, Ordering::Relaxed);
     wr32(MOUSE_X, moved.0);
     wr32(MOUSE_X + 4, moved.1);
-    c.eax = r;
-    c.esp += 4; // only the return address
-    true
+    Some(r)
 }
 
 /// The level-up screen: `hero_add_experience` (`f_0048fa30`) opens the stats popup with points to
@@ -980,23 +979,21 @@ pub fn level_up_draw(c: &mut Cpu) -> bool {
 
 /// `stats_popup_update` as the mode (the level-up): the original with the mouse moved back by the
 /// popup's shift (the last frame's width), so its buttons are where `level_up_draw` drew them.
-fn level_up_update(c: &mut Cpu) -> bool {
-    if c.ecx != STATS_POPUP {
-        return false;
+fn level_up_update(this: u32, original: impl FnOnce() -> u32) -> Option<u32> {
+    if this != STATS_POPUP {
+        return None;
     }
     let shift = level_up_now(NARROW + frame_extra()).round() as i32;
     if shift == 0 {
-        return false;
+        return None;
     }
     let x = rd32(MOUSE_X);
     wr32(MOUSE_X, (x as i32 - shift) as u32);
     IN_POPUP.store(true, Ordering::Relaxed);
-    let r = bridge::raw::call_guest(c, STATS_POPUP_UPDATE, &[]);
+    let r = original();
     IN_POPUP.store(false, Ordering::Relaxed);
     wr32(MOUSE_X, x);
-    c.eax = r;
-    c.esp += 4;
-    true
+    Some(r)
 }
 
 /// The two source pixels a span [a, a + len) (len ≤ 1) overlaps, and the share of each (the
@@ -1155,7 +1152,7 @@ fn panel_place() -> Option<PanelPlace> {
 }
 
 /// True while `draw_over_panel` calls `function`'s original (its hook should let it run).
-pub fn calling_original(function: u32) -> bool {
+fn calling_original(function: u32) -> bool {
     OVER_PANEL_CALL.load(Ordering::Relaxed) == function
 }
 
@@ -1177,14 +1174,26 @@ fn layer_cover(fx: u32, fy: u32, w: u32, pw: u32) -> (std::ops::Range<u32>, std:
 /// frame's rows under the layer are compared before and after, and the layer gets a hole where
 /// the draw changed a pixel, so the frame's own (with the tooltip) shows. As is without a layer.
 pub fn over_panel(c: &mut Cpu, draw: impl FnOnce(&mut Cpu) -> bool) -> bool {
-    let Some(PanelPlace { locked, pitch, w, pw, first }) = panel_place() else {
-        return draw(c);
-    };
+    match panel_place() {
+        Some(place) => over_layer(place, || draw(c)),
+        None => draw(c),
+    }
+}
+
+/// `over_panel` for typed hooks: runs `draw` with the layer's hole made where it draws, when
+/// there is a panel layer this frame; None (nothing run) without one.
+pub fn over_panel_with<R>(draw: impl FnOnce() -> R) -> Option<R> {
+    panel_place().map(|place| over_layer(place, draw))
+}
+
+/// `over_panel`'s work, with a panel layer at `place`.
+fn over_layer<R>(place: PanelPlace, draw: impl FnOnce() -> R) -> R {
+    let PanelPlace { locked, pitch, w, pw, first } = place;
     let start = (locked + first * pitch) as usize;
     let len = ((HEIGHT - first) * pitch) as usize;
     // SAFETY: the locked picture is `pitch` × 480 bytes in guest memory (`draw_scaled` checked it).
     let before = unsafe { std::slice::from_raw_parts(bridge::raw::base().add(start), len).to_vec() };
-    let r = draw(c);
+    let r = draw();
     // SAFETY: as above.
     let after = unsafe { std::slice::from_raw_parts(bridge::raw::base().add(start), len) };
     if before == after {
@@ -1223,8 +1232,7 @@ pub fn over_panel(c: &mut Cpu, draw: impl FnOnce(&mut Cpu) -> bool) -> bool {
 /// The function `draw_over_panel` is calling the original of (0: none).
 static OVER_PANEL_CALL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// For a replacement hook (`cursor_text_draw`; `draw_sprite_frame` for the game's own cursor,
-/// cursor.rs): runs the original (callee pops `args` arguments: stdcall or thiscall) through
+/// For a replacement hook (`cursor_text_draw`): runs the original (callee pops `args` arguments: stdcall or thiscall) through
 /// `over_panel`. False (the original as is) when it is that call coming back to the hook, or
 /// without a panel layer this frame.
 pub fn draw_over_panel(c: &mut Cpu, function: u32, args: u32) -> bool {

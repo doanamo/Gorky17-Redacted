@@ -7,16 +7,29 @@
 //!
 //! The `raw::replace(area::name::FUNCTION, |c| …)` hooks belong to modules not yet ported to the
 //! bridge's named items (Docs/TODO.md); they work on the registers and return true when they did
-//! the function's work.
+//! the function's work. Where such a hook also has ported parts, those are typed hooks made once
+//! (the statics below) and run from it with `raw::run`.
 //!
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
 use crate::*;
+use std::sync::LazyLock;
 use bridge::{
     Flow, Hook, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
     raw, renderer, shadows, software, sound, sprites, video, world,
 };
+
+/// Typed parts of hooks that still have raw parts (run with `raw::run`), made once.
+static SPRITE_FRAME_TYPED: LazyLock<Hook> = LazyLock::new(|| {
+    sprites::draw_sprite_frame::replace(|set, x, y, frame, part| {
+        // The panel's marks first (they never take the call), then the cursor.
+        portrait::bars(set, x, y, frame, part);
+        cursor::draw(set, x, y, frame, part)
+    })
+});
+static ITEM_LIST_UPDATE: LazyLock<Hook> = LazyLock::new(|| panel::item_list_update::replace(item_list::update));
+static ITEM_TOOLTIP_DRAW: LazyLock<Hook> = LazyLock::new(|| interface::tooltip_draw::replace(item_tooltip::draw));
 
 /// Puts every hook in place (once, at startup).
 pub fn install() {
@@ -31,27 +44,15 @@ pub fn install() {
         battle::give_item_mode_update::replace(|mode| aim::update(mode, &aim::GIVE_ITEM)),
         battle::battle_give_item_mode_update::replace(|mode| aim::update(mode, &aim::BATTLE_GIVE_ITEM)),
         battle::battle_use_item_mode_update::replace(|mode| aim::update(mode, &aim::BATTLE_USE_ITEM)),
-        battle::use_item_mode_update::replace(|mode| {
-            // The use mode's original, called by item_reuse.rs itself (aim.rs has already looked).
-            if item_reuse::calling_original() {
-                return Flow::RunOriginal;
-            }
-            match aim::update(mode, &aim::USE_ITEM) {
-                Flow::RunOriginal => raw::legacy(item_reuse::update),
-                done => done,
-            }
+        battle::use_item_mode_update::replace(|mode| match aim::update(mode, &aim::USE_ITEM) {
+            Flow::RunOriginal => item_reuse::update(mode),
+            done => done,
         }),
-        // The game's own cursor drawn by our call (widescreen.rs, draw_over_panel): as is.
         raw::replace(sprites::draw_sprite_frame::FUNCTION, |c| {
-            let function = raw::address(sprites::draw_sprite_frame::FUNCTION);
-            if widescreen::calling_original(function) {
-                false
-            } else {
-                if state().trace_sprites {
-                    studies::trace_sprite(c);
-                }
-                wide_menu::slot_picture(c) || portrait::bars(c) || cursor::draw_sprite_frame(c)
+            if state().trace_sprites {
+                studies::trace_sprite(c);
             }
+            wide_menu::slot_picture(c) || raw::run(&SPRITE_FRAME_TYPED, c)
         }),
         // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
         // The 3D fonts' fields, if not made yet, while the screen shows (text_edges.rs).
@@ -67,7 +68,7 @@ pub fn install() {
             hud_restore::restore("location loaded");
             loading::stop()
         }),
-        raw::replace(panel::item_list_update::FUNCTION, |c| widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || item_list::update(c)),
+        raw::replace(panel::item_list_update::FUNCTION, |c| widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || raw::run(&ITEM_LIST_UPDATE, c)),
         raw::replace(panel::battle_panel_draw::FUNCTION, |c| {
             let function = raw::address(panel::battle_panel_draw::FUNCTION);
             widescreen::interface(c, function)
@@ -80,14 +81,8 @@ pub fn install() {
             let function = raw::address(battle::panel_portrait_at_mouse::FUNCTION);
             widescreen::interface(c, function)
         }),
-        raw::replace(panel::stats_popup_update::FUNCTION, |c| {
-            let function = raw::address(panel::stats_popup_update::FUNCTION);
-            popup_slide::update(c, function)
-        }),
-        raw::replace(panel::weapon_skills_update::FUNCTION, |c| {
-            let function = raw::address(panel::weapon_skills_update::FUNCTION);
-            popup_slide::update(c, function)
-        }),
+        panel::stats_popup_update::replace(popup_slide::update_stats),
+        panel::weapon_skills_update::replace(popup_slide::update_weapon_skills),
         raw::replace(panel::stats_popup_draw::FUNCTION, |c| widescreen::level_up_draw(c)),
         raw::replace(battle::game_over_start::FUNCTION, |c| widescreen::game_over_start(c)),
         raw::replace(canvas::draw_menu_text::FUNCTION, |c| widescreen::game_over_text(c)),
@@ -144,8 +139,8 @@ pub fn install() {
             let function = raw::address(fades::fade_draw::FUNCTION);
             widescreen::without_mmx(c, function)
         }),
-        raw::replace(panel::item_list_draw::FUNCTION, |c| item_list::draw(c)),
-        raw::replace(heroes::draw_portrait::FUNCTION, |c| portrait::draw(c)),
+        panel::item_list_draw::replace(item_list::draw),
+        heroes::draw_portrait::replace(portrait::draw),
         raw::replace(sprites::sprite_shadow_draw::FUNCTION, |c| direct3d::shadow_drawn(c)),
         raw::replace(bridge::effects::particle_hit_init::FUNCTION, |c| blood::init(c)),
         raw::replace(bridge::effects::particles_update::FUNCTION, |c| {
@@ -156,8 +151,8 @@ pub fn install() {
             let function = raw::address(bridge::effects::particles_draw::FUNCTION);
             blood::tick_or_draw(c, function)
         }),
-        raw::replace(battle::facing_arrows_draw::FUNCTION, |c| facing_arrows::draw(c)),
-        raw::replace(battle::selection_brackets_draw::FUNCTION, |c| selection_brackets::draw(c)),
+        battle::facing_arrows_draw::replace(facing_arrows::draw),
+        battle::selection_brackets_draw::replace(selection_brackets::draw),
         raw::replace(sprites::sprite_draw_world::FUNCTION, |c| {
             let function = raw::address(sprites::sprite_draw_world::FUNCTION);
             effects::draw_call(c, function)
@@ -170,13 +165,13 @@ pub fn install() {
             let function = raw::address(models::set_model_transform::FUNCTION);
             effects::draw_call(c, function)
         }),
-        raw::replace(interface::item_tooltip_set::FUNCTION, |c| item_tooltip::show(c)),
+        interface::item_tooltip_set::replace(item_tooltip::show),
         raw::replace(canvas::draw_menu_char::FUNCTION, |c| text_edges::draw_char(c)),
         raw::replace(canvas::menu_font_new::FUNCTION, |c| text_edges::font_new(c)),
         raw::replace(interface::tooltip_draw::FUNCTION, |c| {
             widescreen::over_panel(c, |c| {
                 quick_save::draw_toast(c);
-                item_tooltip::draw(c)
+                raw::run(&ITEM_TOOLTIP_DRAW, c)
             })
         }),
         raw::replace(battle::battle_summary_start::FUNCTION, |c| widescreen::battle_summary_start(c)),
@@ -196,8 +191,8 @@ pub fn install() {
             let function = raw::address(interface::cursor_text_draw::FUNCTION);
             widescreen::draw_over_panel(c, function, 1)
         }),
-        raw::replace(heroes::party_refresh::FUNCTION, |c| party::refresh(c)),
-        raw::replace(world::world_object_remove::FUNCTION, |c| party::removed(c)),
+        heroes::party_refresh::replace(party::refresh),
+        world::world_object_remove::replace(party::removed),
         raw::replace(menu::build_main_menu::FUNCTION, |c| continue_game::build_menu(c)),
         raw::replace(menu::menu_refresh::FUNCTION, |c| quick_save::refresh_menu(c)),
         // The location's tick (zoom_step, the projection, actors): the base zoom first.
@@ -237,7 +232,7 @@ pub fn install() {
         raw::replace(shadows::shadow_fill_casters::FUNCTION, |c| shadow_map::skip_game_fill(c)),
         raw::replace(software::patch_span_lit_ztest_stipple::FUNCTION, |c| span_patch::patch(c)),
         raw::replace(bridge::console::console_keys_update::FUNCTION, |c| console::keys_update(c)),
-        raw::replace(panel::panel_hero_changed::FUNCTION, |c| panel_hero::hero_changed(c)),
+        panel::panel_hero_changed::replace(panel_hero::hero_changed),
         raw::replace(video::play_video_file::FUNCTION, |c| video_skip::play_video_file(c)),
         raw::replace(bridge::input::key_pressed::FUNCTION, |c| video_skip::key_pressed(c)),
         raw::replace(shadows::shadow_texture_create::FUNCTION, |c| shadow_resolution::create(c)),

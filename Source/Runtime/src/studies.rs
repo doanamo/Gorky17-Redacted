@@ -202,13 +202,9 @@ pub fn dump_items(c: &mut bridge::raw::Cpu, frame: u32) {
     eprintln!("gorky17: items frame {frame}: party {party:?}");
     // Every hero object of the level's list (party.rs): name, party flag (0 = in the party) and
     // the deleted mark (+0x60, set by the scriptlet command DELETEOBJECT).
-    let heroes: Vec<String> = crate::party::heroes(c)
+    let heroes: Vec<String> = crate::party::heroes()
         .into_iter()
-        .map(|hero| {
-            c.ecx = hero;
-            let name = cstr(bridge::raw::call_guest(c, rd32(rd32(hero) + 0x18), &[]));
-            format!("{name} flag={} deleted={}", crate::party::flag(hero), rd32(hero + 0x60))
-        })
+        .map(|hero| format!("{} flag={} deleted={}", hero.name().to_string_lossy(), crate::party::flag(hero), hero.deleted().get()))
         .collect();
     eprintln!("gorky17: items frame {frame}: heroes {heroes:?}");
 }

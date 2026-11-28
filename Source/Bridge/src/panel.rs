@@ -1,22 +1,224 @@
 //! The battle panel's popups (weapon skills, character stats, item list) and its other functions.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct, vtable};
+use crate::Var;
+use crate::battle::BattleMode;
+use crate::heroes::Hero;
+use crate::items::Item;
+use crate::sprites::{Rect, SpriteSet};
+use crate::value::fixed;
+
+/// The battle panel's item list (the backpack button's popup).
+#[game_struct]
+pub struct ItemList {
+    /// How many entries it has.
+    #[at(0x4)]
+    count: i32,
+    /// Its entries (`count` of them; sorted when it opens).
+    #[at(0xc)]
+    entries: Option<ItemListEntries>,
+    /// Its place's x (83).
+    #[at(0x18)]
+    x: f32,
+    /// Its place's y (185).
+    #[at(0x1c)]
+    y: f32,
+    /// Its sprite set, item_list.spr (frame 0: the panel, 101 x 227; frame 1: the scroll handle).
+    #[at(0x24)]
+    sprites: Option<SpriteSet>,
+}
+
+impl ItemList {
+    /// Its scroll bar (a widget inside the list object).
+    pub fn scroll(self) -> ScrollWidget {
+        ScrollWidget(self.0.saturating_add(0x28))
+    }
+}
+
+/// The item list's entries.
+#[game_struct]
+pub struct ItemListEntries {
+    #[at(0x0)]
+    entry: [Option<ItemListEntry>],
+}
+
+/// An entry of the item list: one sort of item the hero has.
+#[game_struct]
+pub struct ItemListEntry {
+    /// How many the hero has.
+    #[at(0x0)]
+    count: i32,
+    /// The item (the first of them).
+    #[at(0x4)]
+    item: Option<Item>,
+    /// The item is in use (equipped): the list marks it.
+    #[at(0x8)]
+    used: bool,
+}
+
+/// A scroll bar widget.
+#[game_struct]
+pub struct ScrollWidget {
+    /// Its x on screen.
+    #[at(0x8)]
+    x: i32,
+    /// Its y on screen.
+    #[at(0xc)]
+    y: i32,
+    /// Its track's length in pixels.
+    #[at(0x14)]
+    track: i32,
+    /// How far one step moves.
+    #[at(0x24)]
+    step: i32,
+    /// The largest position.
+    #[at(0x30)]
+    max: i32,
+    /// The position: the first item shown (`scroll_widget_position`).
+    #[at(0x34)]
+    position: i32,
+}
+
+#[vtable]
+impl ScrollWidget {
+    /// Draws the widget: its arrows and handle (vtable +0).
+    #[slot(0x0)]
+    pub fn draw(self);
+}
+
+/// Where the first row of item list cells is, relative to the list's place (74 x 52 pixels;
+/// the rows are 53 apart).
+pub const ITEM_LIST_CELL: Rect = Rect(fixed(0x0052_b338));
+
+/// The rectangles of the hero portraits on the battle panel, one per party place.
+#[game_struct]
+pub struct PortraitRects {
+    /// The rectangle of party place `index`.
+    #[at(0x0, stride = 16)]
+    rect: [Rect],
+}
+
+/// The battle panel's portrait rectangles.
+pub const PORTRAIT_RECTS: PortraitRects = PortraitRects(fixed(0x0052_b3e8));
+/// The battle panel's sprite set (frame 2: the strip under each portrait; frame 3: the active
+/// hero's border; frame 0x2b: the item list's picked mark).
+pub const PANEL_SPRITES: Var<Option<SpriteSet>> = Var::at(0x006c_61dc);
+
+/// A popup state's target place (whole pixels).
+#[game_struct]
+pub struct PopupPlace {
+    #[at(0x0)]
+    x: i32,
+    #[at(0x4)]
+    y: i32,
+}
+
+/// The target places of a popup's states: the popup slides toward its state's.
+#[game_struct]
+pub struct PopupPlaces {
+    /// The place of state `index`.
+    #[at(0x0, stride = 8)]
+    state: [PopupPlace],
+}
+
+/// The weapon skills popup (`weapon_skills_open` opens it at the left edge).
+#[game_struct]
+pub struct WeaponSkillsPopup {
+    /// Its state: 0 closing, 1 open (its target place in WEAPON_SKILLS_PLACES).
+    #[at(0x8)]
+    state: u32,
+    /// Its place's x.
+    #[at(0x14)]
+    x: f32,
+    /// Its place's y.
+    #[at(0x18)]
+    y: f32,
+    /// The weapon list's x (whole pixels; the update puts it WEAPON_LIST_OFFSET from the popup).
+    #[at(0x2c)]
+    list_x: i32,
+    /// The weapon list's y.
+    #[at(0x30)]
+    list_y: i32,
+}
+
+/// The battle panel's weapon skills popup.
+pub const WEAPON_SKILLS: WeaponSkillsPopup = WeaponSkillsPopup(fixed(0x006c_5b58));
+/// The weapon skills popup's target places.
+pub const WEAPON_SKILLS_PLACES: PopupPlaces = PopupPlaces(fixed(0x0052_aaa8));
+/// The weapon skills popup's open state (reaching state 0's place closes it).
+pub const WEAPON_SKILLS_OPEN_STATE: u32 = 1;
+/// How far right of and below the weapon skills popup its weapon list is (117).
+pub const WEAPON_LIST_OFFSET: Var<f32> = Var::at(0x0050_b644);
+
+/// The character stats popup (`stats_popup_open` opens it at the right edge); also the level-up
+/// screen, which makes it the current mode.
+#[game_struct]
+pub struct StatsPopup {
+    /// Its place's x.
+    #[at(0x4)]
+    x: f32,
+    /// Its place's y.
+    #[at(0x8)]
+    y: f32,
+    /// It slides only while this is set.
+    #[at(0x18)]
+    sliding: bool,
+    /// Set while `pause` counts (the level-up's pause, when it does not slide).
+    #[at(0x19)]
+    pausing: bool,
+    /// Its state: 9 closing, 10 open (its target place in STATS_PLACES).
+    #[at(0x28)]
+    state: u32,
+    /// The level-up's pause counter.
+    #[at(0x50)]
+    pause: i32,
+}
+
+/// The battle panel's character stats popup.
+pub const STATS_POPUP: StatsPopup = StatsPopup(fixed(0x006c_5fd0));
+/// The character stats popup's target places.
+pub const STATS_PLACES: PopupPlaces = PopupPlaces(fixed(0x0052_ab40));
+/// The character stats popup's open state (reaching state 9's place closes it).
+pub const STATS_OPEN_STATE: u32 = 10;
+
+impl StatsPopup {
+    /// The popup as a battle mode (the level-up screen makes it the current mode).
+    pub fn mode(self) -> BattleMode {
+        BattleMode(self.0)
+    }
+}
+
+/// The battle panel's one item list.
+pub const ITEM_LIST: ItemList = ItemList(fixed(0x006c_61e0));
+/// The item list is open.
+pub const ITEM_LIST_OPEN: Var<bool> = Var::at(0x006c_6248);
+/// The weapon skills popup is open.
+pub const WEAPON_SKILLS_OPEN: Var<bool> = Var::at(0x006c_6249);
+/// The character stats popup is open.
+pub const STATS_OPEN: Var<bool> = Var::at(0x006c_624a);
+/// An item picked from the item list waits for its target.
+pub const ITEM_PICKING: Var<bool> = Var::at(0x006c_624b);
+/// The hero the panel showed last (`panel_hero_changed` keeps it).
+pub const LAST_HERO: Var<Option<Hero>> = Var::at(0x006c_6028);
+/// Sets a scroll bar widget's position, clamped to its range, and moves the handle there.
+#[game_function(0x004a_e8f0, thiscall, guess)]
+pub fn scroll_widget_set(this: ScrollWidget, position: i32);
 
 /// A scroll bar widget's position (this+0x34): the first item shown.
 #[game_function(0x004a_e970, untyped, guess)]
 pub fn scroll_widget_position();
 
 /// A scroll bar widget's per-frame update (mouse on the track, handle drag, wheel and keys); used by the item list (this+0x28).
-#[game_function(0x004a_ea50, untyped, guess)]
-pub fn scroll_widget_update();
+#[game_function(0x004a_ea50, thiscall, guess)]
+pub fn scroll_widget_update(this: ScrollWidget);
 
 /// Opens the battle panel's weapon skills popup (thiscall on 0x6c5b58; x 5, y 0x28): it slides in from the left edge; battle_panel_update calls it for the pistol button, flag 0x6c6249.
 #[game_function(0x004a_f020, untyped, sure)]
 pub fn weapon_skills_open();
 
 /// The weapon skills popup's per-frame update (slide, scroll bar, mouse; 2 when closed); replaced (popup_slide.rs: the slide on a timed curve; widescreen.rs: the frame's mouse in a wide frame).
-#[game_function(0x004a_f110, untyped, sure)]
-pub fn weapon_skills_update();
+#[game_function(0x004a_f110, thiscall, sure)]
+pub fn weapon_skills_update(this: WeaponSkillsPopup) -> u32;
 
 /// Draws the weapon skills popup (the hero's portrait and name, the weapons with their levels, a scroll bar); battle_panel_draw calls it first when 0x6c6249 is set.
 #[game_function(0x004a_f450, untyped, sure)]
@@ -27,24 +229,28 @@ pub fn weapon_skills_draw();
 pub fn stats_popup_open();
 
 /// The character stats popup's per-frame update (slide, mouse; 2 when closed); replaced (popup_slide.rs: the slide on a timed curve; widescreen.rs: the frame's mouse in a wide frame).
-#[game_function(0x004a_f890, untyped, sure)]
-pub fn stats_popup_update();
+#[game_function(0x004a_f890, thiscall, sure)]
+pub fn stats_popup_update(this: StatsPopup) -> u32;
 
 /// Draws the character stats popup (portrait, name, level, experience, HP, walk range, luck, accuracy, counter attack, calmness bars); battle_panel_draw calls it when 0x6c624a is set.
 #[game_function(0x004a_fe00, untyped, sure)]
 pub fn stats_popup_draw();
 
 /// Opens the item list panel (item_list.spr at 83,185; sorts the entries, sets the scroll bar); vtable 0x50b698 entry 0.
-#[game_function(0x004b_0ed0, untyped, sure)]
-pub fn item_list_open();
+#[game_function(0x004b_0ed0, thiscall, sure)]
+pub fn item_list_open(this: ItemList);
 
 /// The item list's per-frame update: tooltip, a click uses or picks the item, right click closes, true when the mouse is over it; replaced (item_list.rs).
-#[game_function(0x004b_0f90, untyped, sure)]
-pub fn item_list_update();
+#[game_function(0x004b_0f90, thiscall, sure)]
+pub fn item_list_update(this: ItemList) -> u32;
+
+/// Closes the item list: clears ITEM_LIST_OPEN and lets go of its sprite set.
+#[game_function(0x004b_1240, thiscall, guess)]
+pub fn item_list_close(this: ItemList);
 
 /// Draws the item list: background, scroll bar, the items with their counts; replaced (item_list.rs).
-#[game_function(0x004b_12f0, untyped, sure)]
-pub fn item_list_draw();
+#[game_function(0x004b_12f0, thiscall, sure)]
+pub fn item_list_draw(this: ItemList);
 
 /// Fills the item list with the items the active hero owns (stacks counted), then orders them (usable weapons first, ...).
 #[game_function(0x004b_1510, untyped, guess)]
@@ -58,6 +264,10 @@ pub fn panel_close_popups();
 #[game_function(0x004b_1d50, untyped, sure)]
 pub fn battle_panel_draw();
 
-/// Cdecl (hero): the battle panel after a hero change: closes the item list (0x4b2c3a), reopens an open stats or weapon skills popup for a new hero, f_004b2ca0(1), last hero 0x6c6028; replaced (panel_hero.rs: the list stays open).
-#[game_function(0x004b_2c30, untyped, sure)]
-pub fn panel_hero_changed();
+/// The battle panel after a hero change: closes the item list (0x4b2c3a), reopens an open stats or weapon skills popup for a new hero, panel_ammo_refresh(true), LAST_HERO; replaced (panel_hero.rs: the list stays open).
+#[game_function(0x004b_2c30, cdecl, sure)]
+pub fn panel_hero_changed(hero: Hero);
+
+/// Refreshes the ammo count shown for the active hero's weapon in hand (0x6c624c, from the hero's own stack of its ammo id): every 16th call, or at once when `now`.
+#[game_function(0x004b_2ca0, cdecl, sure)]
+pub fn panel_ammo_refresh(now: bool);

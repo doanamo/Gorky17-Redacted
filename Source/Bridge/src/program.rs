@@ -1,6 +1,7 @@
 //! The program: WinMain, start-up, the window's messages, the clock, the main loop and the screens.
 
 use bridge_macros::game_function;
+use crate::GameStr;
 
 /// WinMain: builds the device list, shows the driver dialog, runs the game.
 #[game_function(0x0040_12a0, untyped, sure)]
@@ -65,3 +66,7 @@ pub fn new_game_start();
 /// Reads a value of the game's registry key into a buffer (rmode, 0x84 bytes).
 #[game_function(0x0041_7290, untyped, guess)]
 pub fn read_registry_value();
+
+/// The path of a game file (kind 0-10: the folder; name), printed into one static buffer that the next call overwrites; inventory_open gets inventory.spr's path with kind 1.
+#[game_function(0x0044_a910, cdecl, guess)]
+pub fn game_file_path(kind: u32, name: GameStr) -> GameStr;

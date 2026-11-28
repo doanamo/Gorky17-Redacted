@@ -1,65 +1,73 @@
 //! selection_brackets.rs: the brackets around the active hero placed where the hero is drawn.
 //!
 //! The four corner brackets (`selection_brackets_draw`, f_0045b920, called by the modes' draws
-//! at the end of `location_frame`) are sprites at the hero's screen rectangle (hero object
-//! 0x651cb0, +0x64..+0x70: left, top, right, bottom). The game works that rectangle out only on
-//! a tick: the location's tick (`debug_keys_update`, f_004201d0) calls every object's vtable
-//! +0x5c, for characters `character_screen_rect` (f_0042a930), which projects the model and its
-//! attachments with the tick's position and camera. Once the characters and the camera were
-//! drawn between ticks (characters.rs, camera.rs), the brackets ran up to a tick ahead of the
-//! walking hero and jumped 30 times a second.
+//! at the end of `location_frame`) are sprites at the active hero's screen rectangle. The game
+//! works that rectangle out only on a tick: the location's tick (`debug_keys_update`,
+//! f_004201d0) calls every object's screen-rectangle method, for characters
+//! `character_screen_rect` (f_0042a930), which projects the model and its attachments with the
+//! tick's position and camera. Once the characters and the camera were drawn between ticks
+//! (characters.rs, camera.rs), the brackets ran up to a tick ahead of the walking hero and jumped
+//! 30 times a second.
 //!
 //! **How:** when the brackets are drawn, the rectangle is worked out again by the game's own
 //! function from what this drawing shows (the blended position, camera and projection), the
-//! brackets drawn there, and the tick's rectangle and depth (+0x325c, which the function sets
-//! too) put back, so the game's decisions see the original's state. Only inside a drawing that
-//! blends something (`ui_mouse::drawing`). `--tick-brackets` turns this off (the original).
+//! brackets drawn there, and the tick's rectangle and depth (which the function sets too) put
+//! back, so the game's decisions see the original's state. Only inside a drawing that blends
+//! something (`ui_mouse::drawing`). `--tick-brackets` turns this off (the original).
 //! With `--log-camera` a line per drawing: the tick's rectangle and the one drawn.
 
-use bridge::raw::{rd32, wr32, Cpu};
-use std::cell::Cell;
+use bridge::Flow;
+use bridge::battle::selection_brackets_draw;
+use bridge::characters::character_screen_rect;
+use bridge::heroes::{ACTIVE_HERO, Hero};
 
-pub const SELECTION_BRACKETS_DRAW: u32 = 0x0045_b920;
-const HERO: u32 = 0x0065_1cb0; // the active hero
-const SCREEN_RECT_ENTRY: u32 = 0x5c; // vtable entry the location's tick calls
-const CHARACTER_SCREEN_RECT: u32 = 0x0042_a930;
-/// Fields the function writes: the rectangle (+0x64..+0x70) and the nearest depth (+0x325c).
-const FIELDS: [u32; 5] = [0x64, 0x68, 0x6c, 0x70, 0x325c];
-
-thread_local! {
-    /// Inside our call of the original: the hook lets it run.
-    static CALLING: Cell<bool> = const { Cell::new(false) };
+/// The fields `character_screen_rect` writes: the rectangle and the nearest depth.
+#[derive(Clone, Copy)]
+struct ScreenRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    depth: f32,
 }
 
-fn pointer_ok(p: u32) -> bool {
-    (0x40_0000..0x7ff0_0000).contains(&p)
+impl ScreenRect {
+    fn of(hero: Hero) -> Self {
+        ScreenRect {
+            left: hero.screen_left().get(),
+            top: hero.screen_top().get(),
+            right: hero.screen_right().get(),
+            bottom: hero.screen_bottom().get(),
+            depth: hero.screen_depth().get(),
+        }
+    }
+    fn put_back(self, hero: Hero) {
+        hero.screen_left().set(self.left);
+        hero.screen_top().set(self.top);
+        hero.screen_right().set(self.right);
+        hero.screen_bottom().set(self.bottom);
+        hero.screen_depth().set(self.depth);
+    }
 }
 
-/// `selection_brackets_draw` has been called. True: drawn here (through the original).
-pub fn draw(c: &mut Cpu) -> bool {
-    if crate::state().tick_brackets || CALLING.with(Cell::get) || !crate::ui_mouse::drawing() {
-        return false;
+/// Hook on `selection_brackets_draw`: draws the brackets at the rectangle this drawing shows.
+pub fn draw() -> Flow {
+    if crate::state().tick_brackets || !crate::ui_mouse::drawing() {
+        return Flow::RunOriginal;
     }
-    let hero = rd32(HERO);
-    if !pointer_ok(hero) || !pointer_ok(rd32(hero)) || rd32(rd32(hero) + SCREEN_RECT_ENTRY) != CHARACTER_SCREEN_RECT {
-        return false;
-    }
-    let tick = FIELDS.map(|o| rd32(hero + o));
-    c.ecx = hero;
-    bridge::raw::call_guest(c, CHARACTER_SCREEN_RECT, &[]);
+    let Some(hero) = ACTIVE_HERO.get().filter(|hero| hero.has_character_screen_rect()) else {
+        return Flow::RunOriginal;
+    };
+    let tick = ScreenRect::of(hero);
+    character_screen_rect(hero);
     if crate::state().log_camera {
-        let shown = FIELDS.map(|o| rd32(hero + o) as i32);
+        let shown = ScreenRect::of(hero);
         eprintln!(
             "gorky17: brackets: tick {},{},{},{} shown {},{},{},{}",
-            tick[0] as i32, tick[1] as i32, tick[2] as i32, tick[3] as i32, shown[0], shown[1], shown[2], shown[3]
+            tick.left, tick.top, tick.right, tick.bottom, shown.left, shown.top, shown.right, shown.bottom
         );
     }
-    CALLING.with(|f| f.set(true));
-    bridge::raw::call_guest(c, SELECTION_BRACKETS_DRAW, &[]);
-    CALLING.with(|f| f.set(false));
-    for (o, v) in FIELDS.iter().zip(tick) {
-        wr32(hero + o, v);
-    }
-    c.esp += 4; // no arguments: only the return address
-    true
+    selection_brackets_draw::original();
+    tick.put_back(hero);
+    Flow::Done(())
 }

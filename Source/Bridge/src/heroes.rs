@@ -2,16 +2,97 @@
 
 use bridge_macros::{game_function, game_struct, vtable};
 use crate::{GameStr, Var};
+use crate::items::Item;
+use crate::world::WorldObject;
+use crate::sprites::{Rect, SpriteSet};
+use crate::value::fixed;
 
 /// A hero (one of the player's characters).
 #[game_struct]
-pub struct Hero {}
+pub struct Hero {
+    /// Its id (the party is sorted by it; the leader has the lowest).
+    #[at(0x58)]
+    id: u32,
+    /// Non-zero once it is marked deleted (DELETEOBJECT); the location's tick removes it.
+    #[at(0x60)]
+    deleted: u32,
+    /// Its screen rectangle's left edge (`character_screen_rect` works it out on each tick).
+    #[at(0x64)]
+    screen_left: i32,
+    /// Its screen rectangle's top edge.
+    #[at(0x68)]
+    screen_top: i32,
+    /// Its screen rectangle's right edge.
+    #[at(0x6c)]
+    screen_right: i32,
+    /// Its screen rectangle's bottom edge.
+    #[at(0x70)]
+    screen_bottom: i32,
+    /// Non-zero while a cutscene hides it ("away").
+    #[at(0x3114)]
+    away: u32,
+    /// The item in its hand (the weapon).
+    #[at(0x3250)]
+    hand: Option<Item>,
+    /// Its armour.
+    #[at(0x3258)]
+    armour: Option<Item>,
+    /// The nearest depth of its model on screen (`character_screen_rect` sets it with the rectangle).
+    #[at(0x325c)]
+    screen_depth: f32,
+    /// The item list's scroll position it had (kept per hero).
+    #[at(0x32c4)]
+    item_list_scroll: i32,
+    /// What its next action costs in action points (a battle's attack cost).
+    #[at(0x2460c)]
+    action_cost: f32,
+    /// Its turn record in a battle: non-zero once it has one (what it holds is not studied);
+    /// the inventory screen marks such a hero's portrait.
+    #[at(0x24610)]
+    turn_record: u32,
+    /// Points at its action points left in the battle.
+    #[at(0x248b0)]
+    action_points: Option<Var<i32>>,
+    /// Points at its party flag: 0 in the party, 1 not (yet, or any more); scripts set it
+    /// (`HERO_EnableEnumerate`, `SETHERO`), then `party_refresh` rebuilds the party.
+    #[at(0x24a40)]
+    party_flag: Option<Var<u32>>,
+}
+
+/// The party: the heroes the player has now, in order (`party_refresh` rebuilds it).
+#[game_struct]
+pub struct Party {
+    /// The heroes, `count` of them.
+    #[at(0x0)]
+    hero: [Option<Hero>],
+    /// How many heroes there are.
+    #[at(0x18)]
+    count: u32,
+}
+
+/// The game's one party.
+pub const PARTY: Party = Party(fixed(0x006b_4e78));
 
 #[vtable]
 impl Hero {
     /// The hero's name, the one items record as their owner (vtable +0x18).
     #[slot(0x18)]
     pub fn name(self) -> GameStr;
+}
+
+impl Hero {
+    /// The hero as a world object.
+    pub fn object(self) -> WorldObject {
+        WorldObject(self.0)
+    }
+    /// True when its screen rectangle comes from `character_screen_rect` (its vtable +0x5c),
+    /// which may then be called on it.
+    pub fn has_character_screen_rect(self) -> bool {
+        use crate::machine::rd32;
+        let plausible = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
+        let vtable = rd32(self.0.get());
+        plausible(self.0.get()) && plausible(vtable) && rd32(vtable + 0x5c) == crate::characters::character_screen_rect::FUNCTION.address()
+    }
 }
 
 /// The active hero: the one the player controls now.
@@ -30,24 +111,29 @@ pub fn hero_unequip_slot();
 pub fn hero_unequip_item();
 
 /// Updates what a hero holds after its equipped item (hero+0x3250) changed (item_list_update and the give call it on the hero).
-#[game_function(0x0042_b300, untyped, guess)]
-pub fn hero_update_held();
+#[game_function(0x0042_b300, thiscall, guess)]
+pub fn hero_update_held(this: Hero);
 
 /// Makes a hero the active one (ACTIVE_HERO; refused for 0 and in some states), then calls panel_hero_changed (0x45ad05, its only caller).
 #[game_function(0x0045_acb0, untyped, guess)]
 pub fn set_active_hero();
 
-/// Draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed (args: rect, sprite, state); hooked (portrait.rs) so the battle panel greys heroes out of attacks.
-#[game_function(0x0047_d6e0, untyped, guess)]
-pub fn draw_portrait();
+/// Draws a hero portrait sprite in a rectangle; state 2 normal, 3 with the bars of a hero who has acted; hooked (portrait.rs) so the battle panel marks heroes as the inventory does.
+#[game_function(0x0047_d6e0, cdecl, guess)]
+pub fn draw_portrait(rect: Option<Rect>, sprite: Option<SpriteSet>, state: u32);
 
-/// Rebuilds the party array (0x6b4e78, count 0x6b4e90) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader).
-#[game_function(0x0048_1ce0, untyped, sure)]
+/// The state of `draw_portrait` for a portrait as it is.
+pub const PORTRAIT_NORMAL: u32 = 2;
+/// The state of `draw_portrait` for a portrait with the bars of a hero who has acted.
+pub const PORTRAIT_ACTED: u32 = 3;
+
+/// Rebuilds the party (PARTY) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader).
+#[game_function(0x0048_1ce0, cdecl, sure)]
 pub fn party_refresh();
 
 /// True if the item (by id) is in the hero's list in table 0x5270a0 (heroes 29 and 24; Uzi, Shotgun and other weapons, not Medusa's attacks); its callers skip a held-weapon step when true.
-#[game_function(0x0048_1f50, untyped, guess)]
-pub fn hero_weapon_listed();
+#[game_function(0x0048_1f50, cdecl, guess)]
+pub fn hero_weapon_listed(hero_id: u32, item_id: u32) -> bool;
 
 /// The experience a level (0-19) needs, from a table; 0 otherwise.
 #[game_function(0x0048_f9c0, untyped, sure)]
@@ -57,9 +143,9 @@ pub fn hero_level_experience();
 #[game_function(0x0048_fa30, untyped, sure)]
 pub fn hero_add_experience();
 
-/// The level of an item (by name id) for the hero in ecx; 0 if none.
-#[game_function(0x0048_fdb0, untyped, guess)]
-pub fn item_level_for_hero();
+/// The hero's level with an item (by its item id); 0 if none.
+#[game_function(0x0048_fdb0, thiscall, guess)]
+pub fn item_level_for_hero(this: Hero, id: u32) -> i32;
 
 /// Thiscall on the target hero, (item, user): heals by the item's value (capped at the maximum) or clears a state for the special items (0x413-0x419); always 1.
 #[game_function(0x0048_ff50, untyped, sure)]

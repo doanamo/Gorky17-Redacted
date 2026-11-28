@@ -3,6 +3,7 @@
 //! area module instead. This module goes away once nothing uses it.
 
 use crate::function::{Flow, Function, Hook};
+use crate::value::{Handle, TOKEN};
 pub use crate::machine::{
     CALLBACK_RETURN, Cpu, Flags, Fpu, arg, base, call_guest, check_layout, copy, enter, fill, mem, push32, rd8, rd16, rd32,
     read_cstr, stdcall_return, wr8, wr16, wr32, write_bytes,
@@ -17,6 +18,23 @@ pub fn replace(function: Function, handler: impl Fn(&mut Cpu) -> bool + Send + S
 /// The function's entry address, for raw code that compares or calls it.
 pub fn address(function: Function) -> u32 {
     function.address()
+}
+
+/// From a raw hook: runs a typed hook (made by a declaration's `replace`) on these registers,
+/// as the function's hook would; true when it did the function's work. For a function whose one
+/// hook still has unported raw parts: keep the typed hook in a static, made once.
+pub fn run(hook: &Hook, c: &mut Cpu) -> bool {
+    hook.run(c)
+}
+
+/// A handle's guest address, for raw code working with ported modules.
+pub fn address_of<H: Handle>(handle: H) -> u32 {
+    handle.address(TOKEN).get()
+}
+
+/// The handle at a guest address (None for 0), for raw code working with ported modules.
+pub fn handle<H: Handle>(address: u32) -> Option<H> {
+    std::num::NonZeroU32::new(address).map(|a| H::from_address(a, TOKEN))
 }
 
 /// From inside a typed hook: hands the call to a raw handler, on the registers as they were at

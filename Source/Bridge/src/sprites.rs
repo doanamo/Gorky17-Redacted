@@ -1,7 +1,96 @@
 //! 2D pictures: sprite sets and their frames, textured rectangles, JPEG pictures.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::{GameStr, Var};
+use crate::value::fixed;
 
+/// A sprite set (a .spr file loaded): its frames.
+#[game_struct]
+pub struct SpriteSet {
+    /// How many frames it has.
+    #[at(0x8)]
+    frame_count: u32,
+    /// Its frame table: per frame (8 bytes) where its pixels start (from `pixels`) and its
+    /// dims (width in the low 15 bits, a "plain" flag 0x8000, height in the high 16 bits).
+    #[at(0xc)]
+    frame_table: u32,
+    /// Where the frames' pixel data starts.
+    #[at(0x10)]
+    pixels: u32,
+}
+
+/// 16-bit words of a sprite frame's data (`SpriteSet::frame`).
+#[game_struct]
+pub struct SpriteWords {
+    /// Word `index` from the frame's start.
+    #[at(0x0)]
+    word: [u16],
+}
+
+impl SpriteSet {
+    /// Frame `index`'s dims and pixel data, None for a frame it doesn't have.
+    pub fn frame(self, index: u32) -> Option<(u32, SpriteWords)> {
+        if index >= self.frame_count().get() {
+            return None;
+        }
+        let entry = self.frame_table().get().wrapping_add(8 * index);
+        let (offset, dims) = (crate::machine::rd32(entry), crate::machine::rd32(entry + 4));
+        let data = std::num::NonZeroU32::new(self.pixels().get().wrapping_add(offset))?;
+        Some((dims, SpriteWords(data)))
+    }
+}
+
+/// Where `draw_sprite_frame` draws: the picture and its clip rectangle.
+#[game_struct]
+pub struct SpriteTarget {
+    /// The picture's bytes per row.
+    #[at(0x0)]
+    pitch: u32,
+    /// The picture's pixels (16-bit).
+    #[at(0x4)]
+    pixels: Option<SpriteWords>,
+}
+
+/// `draw_sprite_frame`'s target.
+pub const SPRITE_TARGET: SpriteTarget = SpriteTarget(fixed(0x0054_c14c));
+/// `draw_sprite_frame`'s clip rectangle (right and bottom included).
+pub const SPRITE_CLIP: Rect = Rect(fixed(0x0054_c170));
+
+impl SpriteTarget {
+    /// The pixel at x, y of the picture (no bounds check: within the clip rectangle).
+    pub fn pixel(self, x: i32, y: i32) -> Option<Var<u16>> {
+        let pixels = self.pixels().get()?;
+        let at = (y as u32).wrapping_mul(self.pitch().get()).wrapping_add(2 * x as u32);
+        Some(Var::at(pixels.0.get().wrapping_add(at)))
+    }
+}
+
+/// The sprite sets loaded so far (`load_sprite_set` counts their references).
+#[game_struct]
+pub struct SpriteLibrary {}
+
+/// The game's one sprite library.
+pub const SPRITE_LIBRARY: SpriteLibrary = SpriteLibrary(fixed(0x0057_1708));
+
+/// Runs `f` with a rectangle in guest memory (on the game thread's stack, until `f` returns),
+/// for game functions that take one.
+pub fn with_rect<R>(left: i32, top: i32, right: i32, bottom: i32, f: impl FnOnce(Rect) -> R) -> R {
+    let bytes: Vec<u8> = [left, top, right, bottom].iter().flat_map(|v| v.to_le_bytes()).collect();
+    crate::value::with_stack_bytes(&bytes, |at| f(Rect(at)))
+}
+
+/// A rectangle on screen, in pixels.
+#[game_struct]
+pub struct Rect {
+    #[at(0x0)]
+    left: i32,
+    #[at(0x4)]
+    top: i32,
+    #[at(0x8)]
+    right: i32,
+    #[at(0xc)]
+    bottom: i32,
+}
 /// Draws a textured, colored rectangle, clipped to the screen: DrawPrimitive (fan of 4), or two triangles of the Software Renderer.
 #[game_function(0x0040_c0d0, untyped, sure)]
 pub fn draw_sprite();
@@ -10,13 +99,13 @@ pub fn draw_sprite();
 #[game_function(0x0040_c8e0, untyped, guess)]
 pub fn draw_rect_quad();
 
-/// Returns the sprite set (.spr) of that name, loading it the first time; later calls count references.
-#[game_function(0x0041_69e0, untyped, sure)]
-pub fn load_sprite_set();
+/// Returns the sprite set (.spr) of that file, loading it the first time; later calls count references.
+#[game_function(0x0041_69e0, thiscall, sure)]
+pub fn load_sprite_set(this: SpriteLibrary, file: GameStr) -> Option<SpriteSet>;
 
 /// Draws one frame of a sprite set (this) at x, y (frame, part rectangle or 0) into the target at 0x54c150, clipped to 0x54c170; the cursor is mouse.spr drawn at the mouse.
-#[game_function(0x0041_b920, untyped, sure)]
-pub fn draw_sprite_frame();
+#[game_function(0x0041_b920, thiscall, sure)]
+pub fn draw_sprite_frame(this: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>);
 
 /// A sprite frame's soft shadow: pixels the frame leaves uncovered but offset copies of its shape cover are darkened to 1/2, 5/8 or 3/4 per channel, read and written back (the carried item's, in the give and use modes' draws).
 #[game_function(0x0041_bdb0, untyped, sure)]
@@ -37,6 +126,10 @@ pub fn draw_sprite_row();
 /// Thiscall on a sprite set: draws a frame as a camera-facing sprite at a world position (float[3] pointer) with size, alpha and colour; hooked (effects.rs blends the position, size and alpha between ticks).
 #[game_function(0x0045_e150, untyped, guess)]
 pub fn sprite_draw_world();
+
+/// Fits a sprite frame into a rectangle (rect, sprite set, frame): the frame's width and height, then f_0047d6a0(rect, width, height).
+#[game_function(0x0047_d7b0, cdecl, guess)]
+pub fn fit_sprite_in_rect(rect: Rect, sprite: Option<SpriteSet>, frame: u32);
 
 /// Decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter.
 #[game_function(0x004a_e1e0, untyped, guess)]

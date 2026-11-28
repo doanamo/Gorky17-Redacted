@@ -6,6 +6,10 @@ use crate::Var;
 /// The mouse buttons pressed since the last frame, as bits: `LEFT_BUTTON`, `RIGHT_BUTTON`
 /// (what `mouse_button_pressed` tests).
 pub const MOUSE_PRESSED: Var<u32> = Var::at(0x0053_58d8);
+/// The mouse's x in the game's picture, in pixels.
+pub const MOUSE_X: Var<i32> = Var::at(0x0053_58b4);
+/// The mouse's y in the game's picture, in pixels.
+pub const MOUSE_Y: Var<i32> = Var::at(0x0053_58b8);
 /// The left button's bit in `MOUSE_PRESSED`.
 pub const LEFT_BUTTON: u32 = 1;
 /// The right button's bit in `MOUSE_PRESSED`.
@@ -20,8 +24,8 @@ pub fn input_message_handler();
 pub fn key_pressed();
 
 /// True if one of the mask's mouse buttons (1 left, 2 right; 0 any) was pressed since the last frame (MOUSE_PRESSED).
-#[game_function(0x0040_4810, untyped, guess)]
-pub fn mouse_button_pressed();
+#[game_function(0x0040_4810, cdecl, guess)]
+pub fn mouse_button_pressed(mask: u32) -> u32;
 
 /// Clears the mouse buttons pressed and clicked since the last clear (MOUSE_PRESSED, 0x5358dc); 0x404970 also clears those held.
 #[game_function(0x0040_4990, untyped, guess)]

@@ -177,6 +177,11 @@ fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     if convention == "thiscall" && names.is_empty() {
         return Err(Error::new(function.sig.span(), "a thiscall game function takes `this` first"));
     }
+    if let ReturnType::Type(_, t) = &function.sig.output
+        && matches!(guest_size(t), Some(4)) && quote!(#t).to_string() == "f32"
+    {
+        return Err(Error::new(t.span(), "a float result comes in st0, which a declaration cannot read yet"));
+    }
     let convention = convention_path(&convention);
     let result = result_type(&function.sig.output);
     let count = names.len();

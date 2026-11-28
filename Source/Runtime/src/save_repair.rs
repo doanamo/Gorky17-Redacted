@@ -87,11 +87,11 @@ pub fn run(c: &mut Cpu, actions: &[Action]) {
     for (n, action) in actions.iter().enumerate() {
         match action {
             Action::Give(name) => {
-                let (Some(hero), Some(leader)) = (crate::party::hero_named(c, name), crate::party::leader(c)) else {
+                let (Some(hero), Some(leader)) = (crate::party::hero_named(name), crate::party::leader()) else {
                     eprintln!("gorky17: repair: give {name}: no such hero or no leader");
                     continue;
                 };
-                let (moved, merged) = crate::party::give_items(c, hero, leader);
+                let (moved, merged) = crate::party::give_items(hero, leader);
                 eprintln!("gorky17: repair: {name}: {moved} items to the leader, {merged} ammo stacks added to theirs");
             }
             Action::Weapon(script, owner) | Action::Equip(script, owner) | Action::Ammo(script, owner, _) => {
@@ -139,7 +139,7 @@ const HERO_UPDATE_HELD: u32 = 0x0042_b300;
 
 /// Puts the item object named `name` into the hand of the hero `owner`.
 fn equip(c: &mut Cpu, name: &str, owner: &str) {
-    let Some(hero) = crate::party::hero_named(c, owner) else {
+    let Some(hero) = crate::party::hero_named(owner).map(bridge::raw::address_of) else {
         eprintln!("gorky17: repair: equip: no hero {owner}");
         return;
     };

@@ -71,6 +71,17 @@ integer! {
     i32: 4, rd32, wr32;
 }
 
+/// A float argument (pushed as its 32 bits). Not a result: those come in st0, which the
+/// declarations refuse.
+impl Register for f32 {
+    fn from_reg(value: u32, _: Token) -> Self {
+        f32::from_bits(value)
+    }
+    fn to_reg(self, _: Token) -> u32 {
+        self.to_bits()
+    }
+}
+
 impl GuestValue for f32 {
     const SIZE: u32 = 4;
     fn load(address: u32, _: Token) -> Self {
@@ -128,6 +139,14 @@ pub trait Handle: sealed::Address {}
 pub(crate) fn null(what: &str) -> ! {
     eprintln!("gorky17: fatal: a null {what} where the game never has one");
     std::process::exit(2);
+}
+
+/// A fixed object's address, for a handle constant (the bridge's declarations only).
+pub(crate) const fn fixed(address: u32) -> NonZeroU32 {
+    match NonZeroU32::new(address) {
+        Some(address) => address,
+        None => panic!("a fixed object at address 0"),
+    }
 }
 
 /// A place in guest memory holding a `T`.
@@ -237,20 +256,93 @@ pub(crate) use handle_values;
 
 handle_values!([T] Var<T>);
 
+/// Anything below this is not a guest pointer (the first 64 KB are never mapped).
+pub(crate) const MIN_POINTER: u32 = 0x1_0000;
+
+impl<H: Handle> Var<Option<H>> {
+    /// The pointer here, when it is a real pointer: None for anything below 64 KB (never
+    /// mapped). For fields that hold junk in objects of another kind, or before they are set.
+    pub fn get_checked(self) -> Option<H> {
+        let value = crate::machine::rd32(self.address.get());
+        if value < MIN_POINTER { None } else { NonZeroU32::new(value).map(|a| H::from_address(a, TOKEN)) }
+    }
+}
+
 /// A zero-terminated string in guest memory (the game's text is Windows-1252).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct GameStr(NonZeroU32);
+pub struct GameStr(pub(crate) NonZeroU32);
 
 impl GameStr {
     /// Its bytes, without the terminating zero.
     pub fn to_bytes(self) -> Vec<u8> {
         crate::machine::read_cstr(self.0.get())
     }
+    /// True when its text is `text`, ignoring ASCII case (as the game compares names).
+    pub fn eq_ignore_ascii_case(self, text: &[u8]) -> bool {
+        let at = |i: usize| crate::machine::rd8(self.0.get().wrapping_add(i as u32));
+        text.iter().enumerate().all(|(i, b)| at(i).eq_ignore_ascii_case(b)) && at(text.len()) == 0
+    }
     /// Its text, for logs (bytes above 0x7f shown as their Windows-1252 Latin-1 subset).
     pub fn to_string_lossy(self) -> String {
         self.to_bytes().into_iter().map(char::from).collect()
     }
 }
+/// Runs `f` with `text` as a zero-terminated string in guest memory, for game functions that
+/// take one. It lives on the game thread's stack, below what is in use, until `f` returns.
+pub fn with_game_str<R>(text: &[u8], f: impl FnOnce(GameStr) -> R) -> R {
+    let mut bytes = text.to_vec();
+    bytes.push(0);
+    with_stack_bytes(&bytes, |at| f(GameStr(at)))
+}
+
+/// Runs `f` with `bytes` copied to the game thread's stack, below what is in use, until `f`
+/// returns (`f` gets their address; game calls inside it push below them).
+pub(crate) fn with_stack_bytes<R>(bytes: &[u8], f: impl FnOnce(NonZeroU32) -> R) -> R {
+    let c = crate::machine::current();
+    // SAFETY: the bridge's registers of this game thread; no reference is held across `f`.
+    let saved = unsafe { (*c).esp };
+    let at = (saved - bytes.len() as u32) & !3;
+    crate::machine::write_bytes(at, bytes);
+    unsafe { (*c).esp = at - 16 };
+    let result = f(NonZeroU32::new(at).unwrap_or_else(|| null("stack")));
+    unsafe { (*c).esp = saved };
+    result
+}
+
+/// A text buffer of the game's: a fixed place holding a zero-terminated string of at most
+/// `capacity - 1` bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TextBuffer {
+    text: GameStr,
+    capacity: u32,
+}
+
+impl TextBuffer {
+    /// The buffer at a guest address (the bridge's declarations only).
+    pub(crate) const fn at(address: u32, capacity: u32) -> Self {
+        TextBuffer { text: GameStr(fixed(address)), capacity }
+    }
+    /// Its text as a string the game's functions take.
+    pub fn text(self) -> GameStr {
+        self.text
+    }
+    /// True when it holds no text.
+    pub fn is_empty(self) -> bool {
+        crate::machine::rd8(self.text.0.get()) == 0
+    }
+    /// Its bytes, without the terminating zero (at most `capacity - 1`).
+    pub fn to_bytes(self) -> Vec<u8> {
+        let start = self.text.0.get();
+        (0..self.capacity - 1).map(|i| crate::machine::rd8(start + i)).take_while(|&b| b != 0).collect()
+    }
+    /// Writes `text` into it (cut to fit), zero-terminated.
+    pub fn set(self, text: &[u8]) {
+        let text = &text[..text.len().min(self.capacity as usize - 1)];
+        crate::machine::write_bytes(self.text.0.get(), text);
+        crate::machine::wr8(self.text.0.get() + text.len() as u32, 0);
+    }
+}
+
 impl fmt::Debug for GameStr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{:?}", self.to_string_lossy())

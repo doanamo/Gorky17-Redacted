@@ -1,6 +1,7 @@
 //! The text canvas (2D drawing on the locked picture), the fonts and the game's texts.
 
 use bridge_macros::game_function;
+use crate::GameStr;
 
 /// The text canvas (0x53d438) made from the target's pixels 0x54b1e4, width 0x53d52c, height, pitch; every text drawing gets it.
 #[game_function(0x0040_84c0, untyped, guess)]
@@ -27,8 +28,8 @@ pub fn canvas_draw_line();
 pub fn canvas_printf();
 
 /// The text for a string id (the game's language table; wraps 0x0040f370).
-#[game_function(0x0045_ba60, untyped, sure)]
-pub fn get_string();
+#[game_function(0x0045_ba60, cdecl, sure)]
+pub fn get_string(id: u32) -> GameStr;
 
 /// The width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances.
 #[game_function(0x0047_ab90, untyped, sure)]
@@ -46,10 +47,14 @@ pub fn menu_font_new();
 #[game_function(0x0047_b160, untyped, sure)]
 pub fn draw_menu_text();
 
-/// Draws a text on the text canvas (text_canvas) at x, y in a colour, with a shadow when asked (f_00435820 twice).
-#[game_function(0x0047_b4e0, untyped, guess)]
-pub fn draw_text();
+/// Draws a text in a font on the text canvas (text_canvas) at x, y in a colour (the screen's pixel format), with a shadow when asked (f_00435820 twice).
+#[game_function(0x0047_b4e0, cdecl, guess)]
+pub fn draw_text(font: u32, x: i32, y: i32, text: GameStr, colour: u32, shadow: bool);
 
-/// Draws a text centred on x (its width from f_0047b5e0), via draw_text; the battle panel's HP numbers.
-#[game_function(0x0047_b640, untyped, guess)]
-pub fn draw_text_centred();
+/// The width of a text in a font, in pixels.
+#[game_function(0x0047_b5e0, cdecl, guess)]
+pub fn text_width(font: u32, text: GameStr) -> i32;
+
+/// Draws a text centred on x (its width from text_width), via draw_text; the battle panel's HP numbers.
+#[game_function(0x0047_b640, cdecl, guess)]
+pub fn draw_text_centred(font: u32, x: i32, y: i32, text: GameStr, colour: u32, shadow: bool);

@@ -2,16 +2,16 @@
 //! as many columns as it needs, side by side, instead of four rows and a scroll bar.
 //!
 //! **The original** (`item_list_open` `f_004b0ed0`, `item_list_update` `f_004b0f90`,
-//! `item_list_draw` `f_004b12f0`, the three entries of the panel's vtable at 0x50b698): the panel
-//! is the sprite set `item_list.spr` (frame 0: 101x227 pixels, a border, a dark area 75 wide for
-//! the items at x 6-80, a scroll bar track at x 81-100; frame 1: the scroll handle) drawn at the
-//! panel's position (floats at this+0x18/0x1c, (83, 185)). Four item cells, a table of four
-//! rectangles in the data (0x52b338 + 16 per row: left, top, right, bottom, relative to the
-//! panel: 74x52 pixels, 53 apart). `this+4` is the number of entries, `this+0xc` the list (each
-//! entry: number owned, the item, a "used" flag); the list is sorted when it opens
-//! (`f_004b1510`: weapons the hero can use first, ...). The scroll bar is a widget in the panel
-//! (this+0x28; `f_004aea50` handles the mouse, wheel and keys, `f_004ae970` returns its position:
-//! the first item shown; range 0 to count - 4, kept per hero at hero+0x32c4). The update shows
+//! `item_list_draw` `f_004b12f0`, the three entries of the panel's vtable): the panel is the
+//! sprite set `item_list.spr` (frame 0: 101x227 pixels, a border, a dark area 75 wide for the
+//! items at x 6-80, a scroll bar track at x 81-100; frame 1: the scroll handle) drawn at the
+//! panel's position (83, 185). Four item cells, a table of four rectangles in the data (left,
+//! top, right, bottom, relative to the panel: 74x52 pixels, 53 apart). The list object holds the
+//! number of entries and the entries (each: number owned, the item, a "used" flag); the list is
+//! sorted when it opens (`f_004b1510`: weapons the hero can use first, ...). The scroll bar is a
+//! widget in the panel (`scroll_widget_update` `f_004aea50` handles the mouse, wheel and keys,
+//! `scroll_widget_position` `f_004ae970` returns its position: the first item shown; range 0 to
+//! count - 4, kept per hero). The update shows
 //! the tooltip of the item under the mouse, lets a click use the item (or, in a target mode,
 //! pick it), closes the panel on a right click and answers whether the mouse is over the panel.
 //!
@@ -33,9 +33,21 @@
 //! Thrower, ...) shows them in its cell the way the battle panel shows them for the weapon in hand
 //! (`draw_charges`), which the original list never did.
 
-use bridge::raw::{Cpu, rd32, wr32};
 use crate::state;
-use bridge::raw::call_guest;
+use bridge::battle::{BATTLE_RUNNING, enter_aim_mode, enter_battle_give_item_mode, enter_battle_use_item_mode, enter_give_item_mode, enter_use_item_mode};
+use bridge::canvas::{draw_text, draw_text_centred};
+use bridge::heroes::{ACTIVE_HERO, draw_portrait, hero_update_held, hero_weapon_listed};
+use bridge::input::{LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, mouse_button_pressed};
+use bridge::interface::item_tooltip_set;
+use bridge::items::{Item, KIND_AMMO, PLACE_BAG, PLACE_HAND, item_set_place};
+use bridge::panel::{
+    ITEM_LIST_CELL, ITEM_LIST_OPEN, ITEM_PICKING, ItemList, ItemListEntry, PANEL_SPRITES, item_list_close, panel_ammo_refresh,
+    scroll_widget_set, scroll_widget_update,
+};
+use bridge::renderer::SCREEN_FORMAT;
+use bridge::sound::{INTERFACE_SOUND_PLACE, ITEM_CHOOSE_SOUND, sound_slot_play};
+use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame, fit_sprite_in_rect, with_rect};
+use bridge::{Flow, with_game_str};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The entries and columns last printed (--trace).
@@ -66,55 +78,29 @@ const AREA_BOTTOM: i32 = 219;
 const FRAME_H: i32 = 227;
 const KEEP_TOP: i32 = 40;
 const KEEP_BOTTOM: i32 = 40;
-/// Where the game draws (the cursor.rs pair): the picture and its bytes per row.
-const TARGET_PIXELS: u32 = 0x0054_c150;
-const TARGET_PITCH: u32 = 0x0054_c14c;
-
-const CELLS: u32 = 0x0052_b338;
-const HERO: u32 = 0x0065_1cb0;
-const MOUSE_X: u32 = 0x0053_58b4;
-const MOUSE_Y: u32 = 0x0053_58b8;
-/// The draw clip rectangle: left, top, right, bottom (inclusive).
-const CLIP: u32 = 0x0054_c170;
-/// A sprite set drawn over an item that is in use (equipped), frame 0x2b.
-const MARK_SPRITES: u32 = 0x006c_61dc;
-/// The "item list is open" flag, and the one set while an item is being chosen for use.
-const OPEN_FLAG: u32 = 0x006c_6248;
-const PICKING: u32 = 0x006c_624b;
-const USE_MODE: u32 = 0x0069_6ea0;
-
-// The game's functions this one calls (names: the bridge's `#[game_function]` declarations).
-const SCROLL_UPDATE: u32 = 0x004a_ea50;
-const SCROLL_SET: u32 = 0x004a_e8f0;
-const IS_RIGHT_OR_LEFT_DOWN: u32 = 0x0040_4810;
-const CLOSE_PANEL: u32 = 0x004b_1240;
-const SHOW_TOOLTIP: u32 = 0x0045_c6b0;
-const PLAY_SOUND: u32 = 0x0043_27f0;
-const SAME_OWNER: u32 = 0x0048_1f50;
-const DRAW_ITEM: u32 = 0x0047_d6e0;
-const DRAW_ITEM_2: u32 = 0x0047_d7b0;
-const DRAW_TEXT: u32 = 0x0047_b4e0;
-/// The battle panel's text routine (font, x, y, text, colour, 0), used for its charges number.
-const DRAW_TEXT_PANEL: u32 = 0x0047_b640;
-const DRAW_SPRITE_FRAME: u32 = 0x0041_b920;
-/// The item's vtable: 0x6c nonzero for a weapon, 0xd0 nonzero when it has charges, 0xd8 the
-/// charges left (all thiscall, no arguments; as `battle_panel_draw` `f_004b1d50` uses them).
-const VT_WEAPON: u32 = 0x6c;
-const VT_HAS_CHARGES: u32 = 0xd0;
-const VT_CHARGES: u32 = 0xd8;
-/// Frames of the mark sprite set (game_box.spr, 21x20): a red battery (drawn with the number when
-/// the count is above 0) and a green one (drawn alone at 0).
+/// The scroll bar's place relative to the panel's top left corner (the right column's), and its
+/// track's length with four rows.
+const SCROLL_DX: i32 = 81;
+const SCROLL_DY: i32 = 26;
+const SCROLL_TRACK: i32 = 175;
+/// The fonts of the counts in the cells and of the charges.
+const COUNT_FONT: u32 = 3;
+const CHARGES_FONT: u32 = 2;
+/// Where a cell's count is (from its right and its top), its battery and the charges' number
+/// (from its left and its top).
+const COUNT_DX: i32 = 14;
+const COUNT_DY: i32 = 7;
+const BATTERY_DX: i32 = 3;
+const BATTERY_DY: i32 = 34;
+const CHARGES_DX: i32 = 24;
+const CHARGES_DY: i32 = 43;
+/// The frame of an item's sprite set the list draws, and the panel's frame marking an item in use.
+const ITEM_FRAME: u32 = 1;
+const USED_MARK: u32 = 0x2b;
+/// The frames of the panel's sprite set (game_box.spr, 21x20) for charges: a red battery (drawn
+/// with the number when the count is above 0) and a green one (drawn alone at 0).
 const FRAME_COUNT: u32 = 0x2d;
 const FRAME_ZERO: u32 = 0x2e;
-const SPRINTF: u32 = 0x004f_7355;
-
-fn i(a: u32) -> i32 {
-    rd32(a) as i32
-}
-
-fn float(a: u32) -> f32 {
-    f32::from_bits(rd32(a))
-}
 
 fn rows(count: i32) -> i32 {
     if count > BASE_ROWS { MAX_ROWS } else { BASE_ROWS }
@@ -147,36 +133,34 @@ impl Layout {
 }
 
 /// Works the layout out and fits the scroll bar to it: at the right end and the new bottom, its
-/// range and step; the panel is `this`.
-fn layout(c: &mut Cpu, this: u32) -> Layout {
-    let count = i(this + 4);
+/// range and step.
+fn layout(this: ItemList) -> Layout {
+    let count = this.count().get();
     let (rows, cols) = (rows(count), columns(count));
-    let l = Layout {
-        rows,
-        cols,
-        x: float(this + 0x18) as i32,
-        y: float(this + 0x1c) as i32 - ROW_PITCH * (rows - BASE_ROWS),
-    };
-    let widget = this + 0x28;
-    wr32(widget + 8, (l.x + 0x51 + PITCH * (cols - 1)) as u32);
-    wr32(widget + 0xc, (l.y + 0x1a) as u32);
-    wr32(widget + 0x24, rows as u32);
-    let track = 0xaf + ROW_PITCH * (rows - BASE_ROWS);
+    let l = Layout { rows, cols, x: this.x().get() as i32, y: this.y().get() as i32 - ROW_PITCH * (rows - BASE_ROWS) };
+    let scroll = this.scroll();
+    scroll.x().set(l.x + SCROLL_DX + PITCH * (cols - 1));
+    scroll.y().set(l.y + SCROLL_DY);
+    scroll.step().set(rows);
+    let track = SCROLL_TRACK + ROW_PITCH * (rows - BASE_ROWS);
     let max = if count > l.slots() { (count - l.slots() + rows - 1) / rows * rows } else { 0 };
-    if i(widget + 0x30) != max || i(widget + 0x14) != track {
-        wr32(widget + 0x30, max as u32);
-        wr32(widget + 0x14, track as u32);
-        c.ecx = widget;
-        let cur = rd32(widget + 0x34);
-        call_guest(c, SCROLL_SET, &[cur]); // clamps the position and moves the handle
+    if scroll.max().get() != max || scroll.track().get() != track {
+        scroll.max().set(max);
+        scroll.track().set(track);
+        scroll_widget_set(scroll, scroll.position().get()); // clamps the position and moves the handle
     }
     l
 }
 
 /// The first item shown: the scroll position down to a whole column.
-fn first_shown(this: u32, rows: i32) -> i32 {
-    let max = i(this + 0x28 + 0x30);
-    (i(this + 0x28 + 0x34).max(0) / rows * rows).min(max)
+fn first_shown(this: ItemList, rows: i32) -> i32 {
+    let scroll = this.scroll();
+    (scroll.position().get().max(0) / rows * rows).min(scroll.max().get())
+}
+
+/// Entry `index` of the list.
+fn entry(this: ItemList, index: i32) -> Option<ItemListEntry> {
+    this.entries().get()?.entry(index as u32).get()
 }
 
 /// The screen rectangle (left, top, right, bottom) of item number `n` (counted from the first
@@ -184,11 +168,12 @@ fn first_shown(this: u32, rows: i32) -> i32 {
 /// place, whole numbers.
 fn cell(l: &Layout, n: i32) -> (i32, i32, i32, i32) {
     let (col, row) = (n / l.rows, n % l.rows);
+    let c = ITEM_LIST_CELL;
     (
-        i(CELLS) + l.x + PITCH * col,
-        i(CELLS + 4) + l.y + ROW_PITCH * row,
-        i(CELLS + 8) + l.x + PITCH * col,
-        i(CELLS + 12) + l.y + ROW_PITCH * row,
+        c.left().get() + l.x + PITCH * col,
+        c.top().get() + l.y + ROW_PITCH * row,
+        c.right().get() + l.x + PITCH * col,
+        c.bottom().get() + l.y + ROW_PITCH * row,
     )
 }
 
@@ -254,12 +239,12 @@ fn corner(dx: i32, sx: i32, sy: i32) -> i32 {
 
 /// Draws the panel's background (frame 0 of the item list's sprite set) into the game's picture,
 /// inside the game's clip rectangle.
-fn draw_background(l: &Layout, set: u32) {
+fn draw_background(l: &Layout, set: SpriteSet) {
     let Some(f) = crate::cursor::guest_frame(set, 0) else {
         return;
     };
-    let (pixels, pitch) = (rd32(TARGET_PIXELS), rd32(TARGET_PITCH));
-    let (cl, ct, cr, cb) = (i(CLIP), i(CLIP + 4), i(CLIP + 8), i(CLIP + 12));
+    let clip = SPRITE_CLIP;
+    let (cl, ct, cr, cb) = (clip.left().get(), clip.top().get(), clip.right().get(), clip.bottom().get());
     let sx: Vec<i32> = (0..l.width()).map(|dx| source_x(l, dx)).collect();
     for dy in 0..l.height() {
         let py = l.y + dy;
@@ -273,41 +258,45 @@ fn draw_background(l: &Layout, set: u32) {
             if px < cl || px > cr {
                 continue;
             }
-            if let Some(v) = f.pixels[row + corner(dx as i32, x, sy) as usize] {
-                bridge::raw::wr16(pixels.wrapping_add(py as u32 * pitch + 2 * px as u32), v);
+            if let Some(v) = f.pixels[row + corner(dx as i32, x, sy) as usize]
+                && let Some(pixel) = SPRITE_TARGET.pixel(px, py)
+            {
+                pixel.set(v);
             }
         }
     }
 }
 
-/// What the original's `ret` does for a fastcall function without stack arguments.
-fn done(c: &mut Cpu, value: u32) -> bool {
-    c.eax = value;
-    c.esp += 4;
-    true
+/// The colour of the list's numbers, as the original works it out from the screen's pixel
+/// format: 0xd2, 0xd2 and 0xc0 in its three channels, in the format's order.
+fn number_colour() -> u32 {
+    [0xd2, 0xd2, 0xc0]
+        .iter()
+        .enumerate()
+        .map(|(k, &value): (usize, &i32)| {
+            let channel = SCREEN_FORMAT.channel(k as u32);
+            ((value >> (channel.right().get() & 31)) << (channel.left().get() & 31)) as u32
+        })
+        .fold(0, |a, v| a | v)
 }
 
-/// `item_list_update` (f_004b0f90; fastcall: ecx = the panel; returns true when the mouse is
-/// over it). Returns true if our code did the work.
-pub fn update(c: &mut Cpu) -> bool {
-    let this = c.ecx;
-    let l = layout(c, this);
-    let widget = this + 0x28;
-    c.ecx = widget;
-    call_guest(c, SCROLL_UPDATE, &[]);
-    let hero = rd32(HERO);
-    if hero != 0 {
-        wr32(hero + 0x32c4, rd32(widget + 0x34));
+/// Hook on `item_list_update` (true when the mouse is over the list).
+pub fn update(this: ItemList) -> Flow<u32> {
+    let l = layout(this);
+    let scroll = this.scroll();
+    scroll_widget_update(scroll);
+    let hero = ACTIVE_HERO.get();
+    if let Some(hero) = hero {
+        hero.item_list_scroll().set(scroll.position().get());
     }
-    if call_guest(c, IS_RIGHT_OR_LEFT_DOWN, &[2]) != 0 {
-        bridge::raw::wr8(PICKING, 0);
-        c.ecx = this;
-        call_guest(c, CLOSE_PANEL, &[]);
-        return done(c, 1);
+    if mouse_button_pressed(RIGHT_BUTTON) != 0 {
+        ITEM_PICKING.set(false);
+        item_list_close(this);
+        return Flow::Done(1);
     }
-    let count = i(this + 4);
+    let count = this.count().get();
     let first = first_shown(this, l.rows);
-    let (mx, my) = (i(MOUSE_X), i(MOUSE_Y));
+    let (mx, my) = (MOUSE_X.get(), MOUSE_Y.get());
     for n in 0..l.slots() {
         if !inside(cell(&l, n), mx, my) {
             continue;
@@ -316,145 +305,117 @@ pub fn update(c: &mut Cpu) -> bool {
         if index >= count {
             break;
         }
-        let item = rd32(rd32(rd32(this + 0xc) + 4 * index as u32) + 4);
-        call_guest(c, SHOW_TOOLTIP, &[item, hero]);
-        if call_guest(c, IS_RIGHT_OR_LEFT_DOWN, &[1]) == 0 {
+        let item = entry(this, index).and_then(|e| e.item().get());
+        item_tooltip_set(item, hero);
+        if mouse_button_pressed(LEFT_BUTTON) == 0 {
             break;
         }
-        call_guest(c, PLAY_SOUND, &[0x0051_f5f4, 0x0069_71f8, 0x3f80_0000]);
-        if bridge::raw::rd8(PICKING) != 0 {
-            bridge::raw::wr8(PICKING, 0);
-            bridge::raw::wr8(OPEN_FLAG, 0);
-            call_guest(c, if rd32(USE_MODE) == 0 { 0x0045_b380 } else { 0x0045_b3a0 }, &[item]);
-            return done(c, 1);
+        sound_slot_play(ITEM_CHOOSE_SOUND, INTERFACE_SOUND_PLACE, 1.0);
+        let (Some(item), Some(hero)) = (item, ACTIVE_HERO.get()) else {
+            break;
+        };
+        if ITEM_PICKING.get() {
+            ITEM_PICKING.set(false);
+            ITEM_LIST_OPEN.set(false);
+            if BATTLE_RUNNING.get() == 0 { enter_give_item_mode(item) } else { enter_battle_give_item_mode(item) }
+            return Flow::Done(1);
         }
-        if call_guest(c, SAME_OWNER, &[rd32(rd32(HERO) + 0x58), rd32(item + 0x58)]) & 0xff == 0 {
-            if rd32(USE_MODE) == 0 {
-                call_guest(c, 0x0045_b390, &[item]);
+        if !hero_weapon_listed(hero.id().get(), item.id().get()) {
+            if BATTLE_RUNNING.get() == 0 {
+                enter_use_item_mode(item);
+            } else if item.weapon() == 0 {
+                enter_battle_use_item_mode(item);
             } else {
-                c.ecx = item;
-                let f = rd32(rd32(item) + 0x6c);
-                let flag = call_guest(c, f, &[]);
-                call_guest(c, if flag == 0 { 0x0045_b3d0 } else { 0x0045_b3e0 }, &[item]);
+                enter_aim_mode(item);
             }
         }
-        let held = rd32(HERO) + 0x3250;
-        let before = rd32(held);
-        if before != 0 {
-            c.ecx = before;
-            call_guest(c, 0x004a_dd00, &[1]);
-        }
-        wr32(held, item);
-        c.ecx = item;
-        call_guest(c, 0x004a_dd00, &[0xb]);
-        c.ecx = rd32(HERO);
-        call_guest(c, 0x0042_b300, &[]);
-        bridge::raw::wr8(OPEN_FLAG, 0);
-        call_guest(c, 0x004b_2ca0, &[1]);
+        take_in_hand(item);
+        ITEM_LIST_OPEN.set(false);
+        panel_ammo_refresh(true);
         break;
     }
     // Is the mouse over the panel?
-    let set = rd32(this + 0x24);
-    if set == 0 {
-        return done(c, 0);
+    if this.sprites().get().is_none() {
+        return Flow::Done(0);
     }
-    let (mut w, mut h) = (0, 0);
-    if i(set + 8) > 0 {
-        let dims = rd32(rd32(set + 0xc) + 4);
-        (w, h) = ((dims & 0x7fff) as i32, (dims >> 16) as i32);
-    }
-    let _ = (w, h);
     let over = inside((l.x, l.y, l.x + l.width() - 1, l.y + l.height() - 1), mx, my);
-    done(c, over as u32)
+    Flow::Done(over as u32)
 }
 
-/// Calls entry `offset` of the item's vtable (thiscall, no arguments).
-fn virtual_call(c: &mut Cpu, item: u32, offset: u32) -> i32 {
-    c.ecx = item;
-    let f = rd32(rd32(item) + offset);
-    call_guest(c, f, &[]) as i32
+/// The active hero takes the item in hand; the one held before goes back to the bag.
+fn take_in_hand(item: Item) {
+    let Some(hero) = ACTIVE_HERO.get() else { return };
+    if let Some(before) = hero.hand().get() {
+        item_set_place(before, PLACE_BAG);
+    }
+    hero.hand().set(Some(item));
+    item_set_place(item, PLACE_HAND);
+    hero_update_held(hero);
 }
 
 /// The charges of a weapon that has them, drawn in its cell the way the battle panel draws them
-/// for the hero's weapon slot (`battle_panel_draw` `f_004b1d50`, 0x4b21f0): the red battery and the
-/// number when the count is above 0, else the green battery alone; the battery at the cell's
-/// left + 3, top + 0x22, the number at left + 0x18, top + 0x2b in font 2. The six item classes
-/// with charges all return `max([item+0x1ab4], 0)` (Shocker, Flame Thrower, ...). The original list
-/// shows them nowhere; the panel only for the weapon in hand. `text` is room for the number on
-/// the guest stack.
-fn draw_charges(c: &mut Cpu, item: u32, r: (i32, i32, i32, i32), text: u32) {
-    if virtual_call(c, item, VT_WEAPON) == 0 || virtual_call(c, item, VT_HAS_CHARGES) == 0 {
+/// for the hero's weapon slot (`battle_panel_draw` `f_004b1d50`): the red battery and the number
+/// when the count is above 0, else the green battery alone. The six item classes with charges
+/// all give the charges left, at least 0 (Shocker, Flame Thrower, ...). The original list shows
+/// them nowhere; the panel only for the weapon in hand.
+fn draw_charges(item: Item, r: (i32, i32, i32, i32)) {
+    if item.weapon() == 0 || item.has_charges() == 0 {
         return;
     }
-    let charges = virtual_call(c, item, VT_CHARGES);
+    let charges = item.charges();
     let frame = if charges < 1 { FRAME_ZERO } else { FRAME_COUNT };
-    c.ecx = rd32(MARK_SPRITES);
-    call_guest(c, DRAW_SPRITE_FRAME, &[(r.0 + 3) as u32, (r.1 + 0x22) as u32, frame, 0]);
+    if let Some(marks) = PANEL_SPRITES.get() {
+        draw_sprite_frame(marks, r.0 + BATTERY_DX, r.1 + BATTERY_DY, frame, None);
+    }
     if charges < 1 {
         return;
     }
-    call_guest(c, SPRINTF, &[text, 0x0051_c948, charges as u32]);
-    let shade = |value: u32, right: u32, left: u32| ((value as i32 >> (rd32(right) & 31)) << (rd32(left) & 31)) as u32;
-    let color = shade(0xd2, 0x0053_d66c, 0x0053_d670) | shade(0xd2, 0x0053_d674, 0x0053_d678) | shade(0xc0, 0x0053_d67c, 0x0053_d680);
-    call_guest(c, DRAW_TEXT_PANEL, &[2, (r.0 + 0x18) as u32, (r.1 + 0x2b) as u32, text, color, 0]);
+    let colour = number_colour();
+    with_game_str(charges.to_string().as_bytes(), |text| draw_text_centred(CHARGES_FONT, r.0 + CHARGES_DX, r.1 + CHARGES_DY, text, colour, false));
 }
 
-/// `item_list_draw` (f_004b12f0; fastcall: ecx = the panel, nothing returned).
-pub fn draw(c: &mut Cpu) -> bool {
-    let this = c.ecx;
-    let set = rd32(this + 0x24);
-    if set == 0 {
-        return done(c, c.eax);
-    }
+/// Hook on `item_list_draw`.
+pub fn draw(this: ItemList) -> Flow {
+    let Some(set) = this.sprites().get() else {
+        return Flow::Done(());
+    };
+    let count = this.count().get();
     if state().trace {
-        let shape = (i(this + 4), rows(i(this + 4)), columns(i(this + 4)));
+        let shape = (count, rows(count), columns(count));
         if LAST.swap(shape.0 * 256 + shape.1 * 16 + shape.2, Ordering::Relaxed) != shape.0 * 256 + shape.1 * 16 + shape.2 {
             eprintln!("gorky17: item list: {} entries, {} rows, {} columns", shape.0, shape.1, shape.2);
         }
     }
-    let l = layout(c, this);
-    let saved_esp = c.esp;
-    c.esp -= 0x200; // room for a rectangle and a string, below the stack in use
-    let (rect, text) = (c.esp + 0x40, c.esp + 0x80);
+    let l = layout(this);
     draw_background(&l, set);
     // The scroll bar (arrows and handle).
-    let widget = this + 0x28;
-    c.ecx = widget;
-    call_guest(c, rd32(rd32(widget)), &[]);
+    this.scroll().draw();
     // The items.
-    let (first, count) = (first_shown(this, l.rows), i(this + 4));
-    let list = rd32(this + 0xc);
+    let first = first_shown(this, l.rows);
     for n in 0..l.slots() {
         let index = first + n;
         if index >= count {
             break;
         }
-        let entry = rd32(list + 4 * index as u32);
-        let item = rd32(entry + 4);
-        let sprite = rd32(item + 0x3a4);
-        if sprite == 0 {
-            continue;
-        }
+        let Some(entry) = entry(this, index) else { continue };
+        let Some(item) = entry.item().get() else { continue };
+        let Some(sprite) = item.sprite().get() else { continue };
         let r = cell(&l, n);
-        for (k, v) in [r.0, r.1, r.2, r.3].iter().enumerate() {
-            wr32(rect + 4 * k as u32, *v as u32);
+        with_rect(r.0, r.1, r.2, r.3, |rect| {
+            draw_portrait(Some(rect), Some(sprite), ITEM_FRAME);
+            fit_sprite_in_rect(rect, Some(sprite), ITEM_FRAME);
+        });
+        let owned = entry.count().get();
+        if item.kind_number() == KIND_AMMO || owned > 1 {
+            let colour = number_colour();
+            with_game_str(owned.to_string().as_bytes(), |text| draw_text(COUNT_FONT, r.2 - COUNT_DX, r.1 + COUNT_DY, text, colour, true));
         }
-        call_guest(c, DRAW_ITEM, &[rect, sprite, 1]);
-        call_guest(c, DRAW_ITEM_2, &[rect, sprite, 1]);
-        if rd32(rd32(item + 0x368)) == 10 || i(entry) > 1 {
-            call_guest(c, SPRINTF, &[text, 0x0051_c948, rd32(entry)]);
-            let shade = |value: u32, right: u32, left: u32| ((value as i32 >> (rd32(right) & 31)) << (rd32(left) & 31)) as u32;
-            let color = shade(0xd2, 0x0053_d66c, 0x0053_d670) | shade(0xd2, 0x0053_d674, 0x0053_d678) | shade(0xc0, 0x0053_d67c, 0x0053_d680);
-            call_guest(c, DRAW_TEXT, &[3, (r.2 - 14) as u32, (r.1 + 7) as u32, text, color, 1]);
-        }
-        draw_charges(c, item, r, text);
-        if bridge::raw::rd8(entry + 8) != 0 {
-            wr32(rect, (r.0 - 1) as u32);
-            call_guest(c, DRAW_ITEM, &[rect, rd32(MARK_SPRITES), 0x2b]);
+        draw_charges(item, r);
+        if entry.used().get() {
+            with_rect(r.0 - 1, r.1, r.2, r.3, |rect| draw_portrait(Some(rect), PANEL_SPRITES.get(), USED_MARK));
         }
     }
-    c.esp = saved_esp;
-    done(c, c.eax)
+    Flow::Done(())
 }
 
 #[cfg(test)]

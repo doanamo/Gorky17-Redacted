@@ -83,8 +83,8 @@ pub mod video;
 /// The objects of the current location or battle.
 pub mod world;
 
-pub use function::{Convention, Flow, Function, Hook, install};
-pub use value::{GameStr, GuestValue, Handle, Register, Token, Var};
+pub use function::{Caller, Convention, Flow, Function, Hook, caller, install};
+pub use value::{GameStr, GuestValue, Handle, Register, TextBuffer, Token, Var, with_game_str};
 
 #[cfg(test)]
 mod tests;

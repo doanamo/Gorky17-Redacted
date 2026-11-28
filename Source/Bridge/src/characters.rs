@@ -1,6 +1,7 @@
 //! Characters (heroes, enemies, obstacles): making and drawing them.
 
 use bridge_macros::game_function;
+use crate::heroes::Hero;
 
 /// Makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery).
 #[game_function(0x0042_1cf0, untyped, guess)]
@@ -22,9 +23,9 @@ pub fn character_draw();
 #[game_function(0x0042_a620, untyped, guess)]
 pub fn character_draw_fading();
 
-/// A character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into +0x64..+0x70 (left, top, right, bottom) and the nearest depth into +0x325c; selection_brackets.rs calls it again when drawing.
-#[game_function(0x0042_a930, untyped, sure)]
-pub fn character_screen_rect();
+/// A character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into the screen rectangle and the nearest depth (Hero's screen_ fields); selection_brackets.rs calls it again when drawing.
+#[game_function(0x0042_a930, thiscall, sure)]
+pub fn character_screen_rect(this: Hero);
 
 /// Makes a hero or fighter (.hro, .ftr; object_load) by its script's classType (0-0x12): classes 0x50d290-0x50de58 (14, 0xe8 apart) and 0x50e028.
 #[game_function(0x004b_c6c0, untyped, guess)]

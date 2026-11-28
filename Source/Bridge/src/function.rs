@@ -108,6 +108,28 @@ pub(crate) fn call(function: Function, convention: Convention, args: &[u32]) -> 
 thread_local! {
     /// A function whose next call runs the original even though it is hooked (`original`).
     static BYPASS: Cell<u32> = const { Cell::new(0) };
+    /// The return address of the typed hook running on this thread (0: none).
+    static CALLER: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Where a game function was called from: its return address, for logs and traces.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Caller(u32);
+
+impl fmt::LowerHex for Caller {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::LowerHex::fmt(&self.0, f)
+    }
+}
+impl fmt::Debug for Caller {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:#x}", self.0)
+    }
+}
+
+/// Inside a typed hook: where the hooked function was called from.
+pub fn caller() -> Caller {
+    Caller(CALLER.with(Cell::get))
 }
 
 /// Calls a hooked game function's own code, skipping its replace hook for this one call.
@@ -141,8 +163,7 @@ impl Hook {
         Hook { function, kind: Kind::Replace(handler) }
     }
 
-    /// Runs a replace hook as `rt_replaced` would (the bridge's tests).
-    #[cfg(test)]
+    /// Runs a replace hook as `rt_replaced` would (`raw::run`, the bridge's tests).
     pub(crate) fn run(&self, c: *mut Cpu) -> bool {
         match &self.kind {
             Kind::Replace(handler) => handler(c),
@@ -170,7 +191,10 @@ impl Hook {
                     _ => rd32(esp + 4 + 4 * (i - registers) as u32),
                 };
             }
-            match run(&values[..args]) {
+            let outer = CALLER.with(|caller| caller.replace(rd32(esp)));
+            let flow = run(&values[..args]);
+            CALLER.with(|caller| caller.set(outer));
+            match flow {
                 Flow::Raw(raw) => unsafe {
                     (*c).ecx = ecx;
                     (*c).edx = edx;

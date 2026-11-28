@@ -2,14 +2,14 @@
 //!
 //! **The original:** `facing_arrows_draw` (f_00453380) draws `facingArrow.3df` on the free
 //! fields next to the hero (`facing_arrow_draw`, f_00453040, one per side). Each arrow's size
-//! swings with `sin(PHASE)`, and every call adds STEP (1.0, a constant at 0x5247a0) to PHASE:
+//! swings with the sine of a phase, and every call adds a step (1.0, a constant) to it:
 //! one step per **drawn frame**. So the pulse runs as fast as the game draws: about 4.8 times
 //! a second at 30 frames a second, twice that at the 60 the port (and a fast Windows PC) draws.
 //!
 //! **How:** before each drawing of the location the phase is set from the game's own time:
-//! one STEP per **tick** (30 a second), blended between ticks by the game's fraction, so it
+//! one step per **tick** (30 a second), blended between ticks by the game's fraction, so it
 //! moves smoothly on every frame and as fast at 60 frames as the original did at 30. The
-//! game's own `+= STEP` still runs, so we set it one STEP back. The phase is kept within one
+//! game's own step still runs, so we set it one step back. The phase is kept within one
 //! turn of the circle (the size only depends on its sine).
 //! `--frame-arrows` turns this off (the original).
 //!
@@ -20,15 +20,9 @@
 
 use std::cell::Cell;
 
-use bridge::raw::{arg, rd32, wr32, Cpu};
 use crate::state;
-use bridge::raw::call_guest;
-
-/// `facing_arrows_draw` (cdecl, two arguments; hooks.txt).
-pub const FACING_ARROWS_DRAW: u32 = 0x0045_3380;
-
-const PHASE: u32 = 0x0065_1c9c; // float, radians: the arrows' pulse
-const STEP: u32 = 0x0052_47a0; // float: what each drawing adds to PHASE (1.0)
+use bridge::Flow;
+use bridge::battle::{FACING_ARROW_PHASE, FACING_ARROW_STEP, facing_arrows_draw};
 
 /// The phase for a game time of `tick + fraction` ticks, one `step` per tick, within one turn.
 fn phase(tick: u32, fraction: f32, step: f32) -> f32 {
@@ -38,8 +32,8 @@ fn phase(tick: u32, fraction: f32, step: f32) -> f32 {
 
 /// Before the location's drawing (camera.rs).
 pub fn before_draw(tick: u32, fraction: f32) {
-    let step = f32::from_bits(rd32(STEP));
-    wr32(PHASE, (phase(tick, fraction, step) - step).to_bits());
+    let step = FACING_ARROW_STEP.get();
+    FACING_ARROW_PHASE.set(phase(tick, fraction, step) - step);
 }
 
 thread_local! {
@@ -52,18 +46,15 @@ pub fn drawing() -> bool {
     DRAWING.with(Cell::get)
 }
 
-/// `facing_arrows_draw` has been called: runs it with its draws marked. Returns true if our
-/// code did the work.
-pub fn draw(c: &mut Cpu) -> bool {
-    if state().original_arrows || drawing() {
-        return false;
+/// Hook on `facing_arrows_draw`: runs it with its draws marked.
+pub fn draw(field_x: i32, field_y: i32) -> Flow {
+    if state().original_arrows {
+        return Flow::RunOriginal;
     }
-    let args = [arg(c, 0), arg(c, 1)];
     DRAWING.with(|d| d.set(true));
-    call_guest(c, FACING_ARROWS_DRAW, &args);
+    facing_arrows_draw::original(field_x, field_y);
     DRAWING.with(|d| d.set(false));
-    c.esp += 4; // a plain `ret` (cdecl)
-    true
+    Flow::Done(())
 }
 
 #[cfg(test)]

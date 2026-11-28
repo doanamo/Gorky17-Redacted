@@ -1,7 +1,12 @@
 //! Sound: sound objects (Miles), positional sounds, music and speech.
 
 use bridge_macros::game_function;
+use crate::{GameStr, Var};
 
+/// The sound of picking an item in the item list, "Itemchoose".
+pub const ITEM_CHOOSE_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_f5f4));
+/// Where the interface's sounds play (three floats: x, y, z; the item list passes it).
+pub const INTERFACE_SOUND_PLACE: Var<f32> = Var::at(0x0069_71f8);
 /// Sets the music player object's speech volume (+4, 0-100, clamped): the registry's `vvolume`; play_speech scales it to Miles' 0-127.
 #[game_function(0x0040_ebe0, untyped, sure)]
 pub fn music_player_set_voice_volume();
@@ -33,6 +38,10 @@ pub fn positional_sound_start();
 /// Per frame: stops the sound once it no longer plays, else updates its volume and pan from its place.
 #[game_function(0x0043_2720, untyped, sure)]
 pub fn positional_sound_update();
+
+/// Plays a sound by name at a place (x, y, z) at a volume, in the first free of the 16 sound slots; the slot, or -1 when all are busy.
+#[game_function(0x0043_27f0, cdecl, guess)]
+pub fn sound_slot_play(name: GameStr, place: Var<f32>, volume: f32) -> i32;
 
 /// A positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0); full volume within 320 px, no pan within 320 px across.
 #[game_function(0x0043_2a70, untyped, sure)]

@@ -1,6 +1,28 @@
 //! The renderer: DirectDraw and Direct3D set-up, frames, the render target, render states and textures.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::value::fixed;
+
+/// How one colour channel goes into the screen's pixels: `(value >> right) << left`.
+#[game_struct]
+pub struct ChannelShift {
+    #[at(0x0)]
+    right: u32,
+    #[at(0x4)]
+    left: u32,
+}
+
+/// The screen's pixel format as the game's 2D drawing uses it: three channels' shifts (which is
+/// red, green or blue depends on the format).
+#[game_struct]
+pub struct PixelFormat {
+    /// Channel `index` (0-2).
+    #[at(0x0, stride = 8)]
+    channel: [ChannelShift],
+}
+
+/// The screen's pixel format.
+pub const SCREEN_FORMAT: PixelFormat = PixelFormat(fixed(0x0053_d66c));
 
 /// Reads the Direct3D device's caps, enumerates texture formats, looks up four of them.
 #[game_function(0x0040_7560, untyped, sure)]

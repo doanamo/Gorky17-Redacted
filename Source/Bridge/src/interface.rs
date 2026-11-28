@@ -1,12 +1,22 @@
 //! The interface over the location: its sprites, tooltips, the cursor's text, keys.
 
 use bridge_macros::game_function;
+use crate::{TextBuffer, Var};
+use crate::sprites::SpriteSet;
+use crate::heroes::Hero;
+use crate::items::Item;
 
-/// Draws the text buffer 0x651b50 beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen).
+/// The cursor's sprite set, mouse.spr (`load_interface_sprites` loads it; None before).
+pub const MOUSE_SPRITES: Var<Option<SpriteSet>> = Var::at(0x0065_1b4c);
+
+/// The text the tooltip and the cursor's text draw (`item_tooltip_set` writes an item's).
+pub const TOOLTIP_TEXT: TextBuffer = TextBuffer::at(0x0065_1b50, 0x100);
+
+/// Draws TOOLTIP_TEXT beside the mouse (x + 40), kept left of x 638 (fixed: the 640 screen).
 #[game_function(0x0045_5d90, untyped, guess)]
 pub fn cursor_text_draw();
 
-/// Loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, kept at 0x651b4c).
+/// Loads the interface's fonts and sprite sets, among them mouse.spr (the cursor, MOUSE_SPRITES).
 #[game_function(0x0045_a190, untyped, guess)]
 pub fn load_interface_sprites();
 
@@ -14,10 +24,10 @@ pub fn load_interface_sprites();
 #[game_function(0x0045_a870, untyped, guess)]
 pub fn game_keys_update();
 
-/// Draws the tooltip text buffer (0x651b50) at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row).
-#[game_function(0x0045_bef0, untyped, sure)]
+/// Draws TOOLTIP_TEXT at the mouse, white, font 2, kept on screen; replaced (item_tooltip.rs: second row).
+#[game_function(0x0045_bef0, cdecl, sure)]
 pub fn tooltip_draw();
 
 /// Writes an item's tooltip into the buffer: healing item (kind 0x14) "Name +N HP", weapon with a level "Name Lv.N", else the name; replaced (item_tooltip.rs).
-#[game_function(0x0045_c6b0, untyped, sure)]
-pub fn item_tooltip_set();
+#[game_function(0x0045_c6b0, cdecl, sure)]
+pub fn item_tooltip_set(item: Option<Item>, hero: Option<Hero>);

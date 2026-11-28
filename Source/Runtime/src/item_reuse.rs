@@ -4,18 +4,18 @@
 //!
 //! **The original:** out of battle, a click on an item in the item list (`item_list_update`,
 //! `f_004b0f90`, here item_list.rs; the list opens with the arrow right of the hand on the panel)
-//! puts the item in the active hero's hand (hero+0x3250; the weapon there goes back to the bag)
-//! and enters the *use mode* `use_item_mode_update` (`f_00450af0`; the mode object holds the item
-//! at +0x68 and the previous mode at +0x6c; `use_item_mode_enter` `f_00450ad0`). A left click on a
+//! puts the item in the active hero's hand (the weapon there goes back to the bag) and enters
+//! the *use mode* `use_item_mode_update` (`f_00450af0`; the mode object holds the item and the
+//! previous mode; `use_item_mode_enter` `f_00450ad0`). A left click on a
 //! hero (portrait or on the ground) uses the item: `use_healing_item` (`f_0047b900`) heals through
 //! `hero_apply_healing_item` (`f_0048ff50`), takes the item out of the hand (`hero_unequip_item`
-//! `f_0042b2d0`, which also clears its owner) and marks it deleted (+0x60). Every item of a
+//! `f_0042b2d0`, which also clears its owner) and marks it deleted. Every item of a
 //! "stack" is an object of its own: the list only counts the hero's items with the same id. Then
 //! the mode ends (`f_00450e80` puts the previous mode back), the hand is empty, and the next
 //! bandage has to be picked from the list again.
 //!
 //! **The hook** (`replace` on `use_item_mode_update`, after aim.rs): runs the original update
-//! itself (a flag lets that call through). When the click used the item (its deleted mark went
+//! itself (`original`, past the hook). When the click used the item (its deleted mark went
 //! from 0 to 1), the hero still owns another item with the same id (in the bag or the hand, not
 //! deleted; the owner read before the use) and the mode was ended by its own cancel (the current
 //! mode is its previous one again), it puts that item in the mode and in the empty hand, as the
@@ -29,142 +29,100 @@
 //! four bandages in one turn, so battles keep the original.
 //! `--original-item-use` turns it off.
 
-use bridge::raw::{Cpu, rd32, read_cstr, wr32};
 use crate::state;
-use bridge::raw::call_guest;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use bridge::Flow;
+use bridge::battle::{BattleMode, CURRENT_MODE, use_item_mode_cancel, use_item_mode_update};
+use bridge::heroes::{ACTIVE_HERO, Hero, hero_update_held};
+use bridge::items::{Item, PLACE_BAG, PLACE_HAND, item_set_place};
+use bridge::world::{self, WorldObject};
+use std::sync::Mutex;
 
-/// Set while our code calls the original update (rt_replaced then lets it run).
-static CALLING: AtomicBool = AtomicBool::new(false);
-/// The mode object we kept current after a use, and the hero who used the item (0 if none).
-static KEPT_MODE: AtomicU32 = AtomicU32::new(0);
-static KEPT_HERO: AtomicU32 = AtomicU32::new(0);
-/// The item we put in that mode (a mode entered again from the list holds another one).
-static KEPT_ITEM: AtomicU32 = AtomicU32::new(0);
+/// At most this many objects are walked in the level's list (a guard against a broken list).
+const MAX_OBJECTS: usize = 100_000;
 
-/// `use_item_mode_update` (f_00450af0; fastcall, ecx = the mode's object, returns 1).
-pub const USE_ITEM_MODE_UPDATE: u32 = 0x0045_0af0;
-/// Its cancel (f_00450e80; fastcall, ecx = the mode's object): the previous mode back.
-const USE_ITEM_MODE_CANCEL: u32 = 0x0045_0e80;
-/// The mode object's fields: the item, the previous mode.
-const MODE_ITEM: u32 = 0x68;
-const MODE_PREVIOUS: u32 = 0x6c;
-
-/// The current mode's object.
-const CURRENT_MODE: u32 = 0x0065_1cbc;
-/// The active hero.
-const HERO: u32 = 0x0065_1cb0;
-/// The level's objects: the list's head, an object's next.
-const OBJECTS: u32 = 0x0063_bcb8;
-const NEXT: u32 = 0x2c0;
-/// Object fields: the item id, the deleted mark, the pointer to the place (1 bag, 0xb hand), the
-/// pointer to the owner's name.
-const ID: u32 = 0x58;
-const DELETED: u32 = 0x60;
-const PLACE: u32 = 0x344;
-const OWNER: u32 = 0x354;
-const PLACE_BAG: u32 = 1;
-const PLACE_HAND: u32 = 0xb;
-/// The vtable's "is an item" method.
-const V_IS_ITEM: u32 = 0x68;
-/// Hero field: the item in the hand.
-const HAND: u32 = 0x3250;
-/// `item_set_place` (f_004add00): thiscall on an item, (place).
-const ITEM_SET_PLACE: u32 = 0x004a_dd00;
-/// `hero_update_held` (f_0042b300): thiscall on a hero, updates what the hero holds.
-const HERO_UPDATE_HELD: u32 = 0x0042_b300;
-
-/// True while our own call of the original update runs: the hook must let it through.
-pub fn calling_original() -> bool {
-    CALLING.load(Ordering::Relaxed)
+/// A use mode we kept current after a use: the mode, the hero who used the item, and the item
+/// we put in it (a mode entered again from the list holds another one).
+#[derive(Clone, Copy)]
+struct Kept {
+    mode: BattleMode,
+    hero: Hero,
+    item: Item,
 }
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 /// The name of an item's owner (empty if none).
-fn owner_name(item: u32) -> Vec<u8> {
-    let name = rd32(item + OWNER);
-    if name > 0x1_0000 { read_cstr(name) } else { Vec::new() }
+fn owner_name(item: Item) -> Vec<u8> {
+    item.owner().get_checked().map_or_else(Vec::new, |name| name.to_bytes())
 }
 
-/// Another item with `used`'s id owned by `owner`, in the bag or the hand and not deleted; 0 if
-/// none. (The owner is read before the use: taking the item out of the hand clears its owner.)
-fn next_of_kind(c: &mut Cpu, used: u32, owner: &[u8]) -> u32 {
-    let id = rd32(used + ID);
+/// Another item with `used`'s id owned by `owner`, in the bag or the hand and not deleted. (The
+/// owner is read before the use: taking the item out of the hand clears its owner.)
+fn next_of_kind(used: Item, owner: &[u8]) -> Option<Item> {
     if owner.is_empty() {
-        return 0;
+        return None;
     }
-    let mut o = rd32(OBJECTS);
-    while o != 0 {
-        if o != used && rd32(o + ID) == id && rd32(o + DELETED) == 0 {
-            c.ecx = o;
-            let is_item = call_guest(c, rd32(rd32(o) + V_IS_ITEM), &[]) != 0;
-            let place = rd32(o + PLACE);
-            if is_item && place > 0x1_0000 && [PLACE_BAG, PLACE_HAND].contains(&rd32(place)) && owner_name(o).eq_ignore_ascii_case(owner) {
-                return o;
-            }
-        }
-        o = rd32(o + NEXT);
-    }
-    0
+    let id = used.id().get();
+    world::objects(MAX_OBJECTS)
+        .filter(|&o| o != used.object())
+        .filter_map(WorldObject::as_item)
+        .filter(|o| o.id().get() == id && o.deleted().get() == 0)
+        .find(|o| {
+            let place = o.place().get_checked().map(|p| p.get());
+            place.is_some_and(|p| p == PLACE_BAG || p == PLACE_HAND) && o.owner().get_checked().is_some_and(|n| n.eq_ignore_ascii_case(owner))
+        })
 }
 
-/// `use_item_mode_update` has been called and aim.rs did not take it. Returns true if our code
-/// did the work (the original then is not run again).
-pub fn update(c: &mut Cpu) -> bool {
-    if state().original_item_use || calling_original() {
-        return false;
+/// Hook on `use_item_mode_update`, when aim.rs did not take the call: runs the original itself
+/// and keeps the mode for the next item of the same kind.
+pub fn update(this: BattleMode) -> Flow<u32> {
+    if state().original_item_use {
+        return Flow::RunOriginal;
     }
-    let this = c.ecx;
-    let hero = rd32(HERO);
+    let mode = this.as_use_item_mode();
+    let hero = ACTIVE_HERO.get();
+    let item = mode.item().get();
     // A mode we kept: end it once it no longer fits (another active hero, the item gone).
-    let item = rd32(this + MODE_ITEM);
-    if KEPT_MODE.load(Ordering::Relaxed) == this && KEPT_ITEM.load(Ordering::Relaxed) == item {
-        if hero != KEPT_HERO.load(Ordering::Relaxed) || item == 0 || rd32(item + DELETED) != 0 {
-            KEPT_MODE.store(0, Ordering::Relaxed);
-            if rd32(CURRENT_MODE) == this {
-                c.ecx = this;
-                call_guest(c, USE_ITEM_MODE_CANCEL, &[]);
-            }
-            if state().trace {
-                eprintln!("gorky17: item reuse: kept mode ended (hero or item changed)");
-            }
-            c.eax = 1;
-            c.esp += 4; // a plain `ret`
-            return true;
+    let kept = *KEPT.lock().unwrap();
+    if let Some(kept) = kept.filter(|k| k.mode == this && Some(k.item) == item)
+        && (hero != Some(kept.hero) || item.is_none_or(|i| i.deleted().get() != 0))
+    {
+        *KEPT.lock().unwrap() = None;
+        if CURRENT_MODE.get() == Some(this) {
+            use_item_mode_cancel(this);
         }
-    }
-    let was_deleted = item == 0 || rd32(item + DELETED) != 0;
-    let owner = if was_deleted { Vec::new() } else { owner_name(item) };
-    CALLING.store(true, Ordering::Relaxed);
-    c.ecx = this;
-    let result = call_guest(c, USE_ITEM_MODE_UPDATE, &[]);
-    CALLING.store(false, Ordering::Relaxed);
-    let used = !was_deleted && rd32(item + DELETED) != 0;
-    if used {
-        KEPT_MODE.store(0, Ordering::Relaxed);
-        let previous = rd32(this + MODE_PREVIOUS);
-        let ended_by_cancel = rd32(CURRENT_MODE) == previous && previous != this;
-        let next = if ended_by_cancel && rd32(HERO) == hero && hero != 0 { next_of_kind(c, item, &owner) } else { 0 };
-        if next != 0 {
-            wr32(this + MODE_ITEM, next);
-            wr32(CURRENT_MODE, this); // as its enter function did; the previous mode stays at +0x6c
-            if rd32(hero + HAND) == 0 {
-                wr32(hero + HAND, next);
-                c.ecx = next;
-                call_guest(c, ITEM_SET_PLACE, &[PLACE_HAND]);
-                c.ecx = hero;
-                call_guest(c, HERO_UPDATE_HELD, &[]);
-            }
-            KEPT_MODE.store(this, Ordering::Relaxed);
-            KEPT_HERO.store(hero, Ordering::Relaxed);
-            KEPT_ITEM.store(next, Ordering::Relaxed);
+        if state().trace {
+            eprintln!("gorky17: item reuse: kept mode ended (hero or item changed)");
         }
-        eprintln!(
-            "gorky17: item reuse: item {:#x} used, {}",
-            rd32(item + ID),
-            if next != 0 { "the next one stays picked" } else { "none left: the mode ends" }
-        );
+        return Flow::Done(1);
     }
-    c.eax = result;
-    c.esp += 4; // a plain `ret`
-    true
+    let unused = item.filter(|i| i.deleted().get() == 0);
+    let owner = unused.map_or_else(Vec::new, owner_name);
+    let result = use_item_mode_update::original(this);
+    let Some(item) = unused.filter(|i| i.deleted().get() != 0) else {
+        return Flow::Done(result);
+    };
+    // The item was used.
+    *KEPT.lock().unwrap() = None;
+    let previous = mode.previous().get();
+    let ended_by_cancel = CURRENT_MODE.get() == previous && previous != Some(this);
+    let next = match hero {
+        Some(hero) if ended_by_cancel && ACTIVE_HERO.get() == Some(hero) => next_of_kind(item, &owner).map(|next| (hero, next)),
+        _ => None,
+    };
+    if let Some((hero, next)) = next {
+        mode.item().set(Some(next));
+        CURRENT_MODE.set(Some(this)); // as its enter function did; the previous mode stays
+        if hero.hand().get().is_none() {
+            hero.hand().set(Some(next));
+            item_set_place(next, PLACE_HAND);
+            hero_update_held(hero);
+        }
+        *KEPT.lock().unwrap() = Some(Kept { mode: this, hero, item: next });
+    }
+    eprintln!(
+        "gorky17: item reuse: item {:#x} used, {}",
+        item.id().get(),
+        if next.is_some() { "the next one stays picked" } else { "none left: the mode ends" }
+    );
+    Flow::Done(result)
 }

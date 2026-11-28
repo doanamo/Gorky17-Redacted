@@ -1,7 +1,8 @@
 //! The objects of the current location or battle: characters, items, effects.
 
 use bridge_macros::{game_function, game_struct, vtable};
-use crate::Var;
+use crate::{GameStr, Var};
+use crate::heroes::Hero;
 use crate::items::Item;
 
 /// Any object of the location: a character, an item, an effect. Items are world objects
@@ -15,6 +16,12 @@ pub struct WorldObject {
 
 #[vtable]
 impl WorldObject {
+    /// The object's name (vtable +0x18).
+    #[slot(0x18)]
+    pub fn name(self) -> GameStr;
+    /// True when the object is a hero (vtable +0x64; enemies are characters too, but not heroes).
+    #[slot(0x64)]
+    pub fn is_hero(self) -> bool;
     /// True when the object is an item (vtable +0x68).
     #[slot(0x68)]
     pub fn is_item(self) -> bool;
@@ -25,6 +32,10 @@ impl WorldObject {
     /// something else where an item keeps its fields).
     pub fn as_item(self) -> Option<Item> {
         self.is_item().then(|| Item(self.0))
+    }
+    /// The object as a hero, when it is one (asks its `is_hero` method).
+    pub fn as_hero(self) -> Option<Hero> {
+        self.is_hero().then(|| Hero(self.0))
     }
 }
 
@@ -50,5 +61,5 @@ pub fn find_object_by_name();
 pub fn world_object_add();
 
 /// Unlinks an object from the list OBJECTS (prev +0x2bc, next +0x2c0) and calls its destructor (vtable +0x1c, 1); its two callers (the location tick 0x420397, change_location 0x41f16f) pass only objects with the deleted mark +0x60; hooked (party.rs: a deleted hero's items to the leader).
-#[game_function(0x0043_1ce0, untyped, sure)]
-pub fn world_object_remove();
+#[game_function(0x0043_1ce0, cdecl, sure)]
+pub fn world_object_remove(object: WorldObject);

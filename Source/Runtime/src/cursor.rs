@@ -2,8 +2,8 @@
 //!
 //! The game draws its cursor itself, into its 640x480 picture: a frame of the sprite set
 //! mouse.spr (17 frames, in Game/dat/common/sprite.dat), which load_interface_sprites
-//! (f_0045a190) keeps at MOUSE_SPRITES. Some 20 places draw one with draw_sprite_frame
-//! (f_0041b920) at the mouse position the game keeps at MOUSE_X/MOUSE_Y: the pointer with its
+//! (f_0045a190) keeps (`MOUSE_SPRITES`). Some 20 places draw one with draw_sprite_frame
+//! (f_0041b920) at the mouse position the game keeps (`MOUSE_X`, `MOUSE_Y`): the pointer with its
 //! corner there, the battle cursors centred on it, the frame picked by what's under the mouse
 //! (in attack mode by the hit chance, it seems). Drawn into the picture, the cursor reaches the
 //! screen a frame or two after the mouse moved, and feels laggy.
@@ -25,23 +25,13 @@
 //! against the game's own drawing: before each cursor draw it works out what the game will
 //! draw, and at the flip compares that with the picture.
 
-use bridge::raw::{Cpu, rd16, rd32};
+use bridge::input::{MOUSE_X, MOUSE_Y};
+use bridge::interface::MOUSE_SPRITES;
+use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame};
+use bridge::{Caller, Flow, Var};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-/// `draw_sprite_frame` (thiscall: the set; x, y, frame, source rectangle or 0).
-const DRAW_SPRITE_FRAME: u32 = 0x0041_b920;
-/// Where load_interface_sprites keeps the mouse.spr sprite set (0 before it's loaded).
-const MOUSE_SPRITES: u32 = 0x0065_1b4c;
-/// The mouse position the game draws its cursor at (picture pixels).
-const MOUSE_X: u32 = 0x0053_58b4;
-const MOUSE_Y: u32 = 0x0053_58b8;
-/// Where draw_sprite_frame draws: the picture's address and bytes per row, and the clip
-/// rectangle (left, top, right, bottom; right and bottom included).
-const TARGET_PIXELS: u32 = 0x0054_c150;
-const TARGET_PITCH: u32 = 0x0054_c14c;
-const CLIP: u32 = 0x0054_c170;
 
 /// The Mac's cursor shows the game's (main.rs sets it: not with --deterministic, --background
 /// or --software-cursor).
@@ -74,25 +64,25 @@ pub struct Frame {
 }
 
 /// Decodes one frame of a sprite set, as draw_sprite_frame draws it. `dims`: width (low 15
-/// bits), a "plain" flag (0x8000) and height (high 16 bits); `data`: where its pixels start;
-/// `rd`: reads a 16-bit word.
+/// bits), a "plain" flag (0x8000) and height (high 16 bits); `rd`: reads the 16-bit word at a
+/// byte offset from the frame's data.
 /// - Plain frames: a key color, a word that is 0 when the key color is transparent, then every
 ///   pixel, row by row.
 /// - The others are compressed, row by row: a row's length in words (counting itself), then
 ///   codes up to a 0: below 0x8000 skip that many pixels (transparent); 0x8000-0xbfff the next
 ///   word's color, (code & 0x3fff) times; from 0xc000 (code & 0x3fff) pixels as they are.
-pub fn decode_frame(dims: u32, data: u32, rd: impl Fn(u32) -> u16) -> Frame {
+pub fn decode_frame(dims: u32, rd: impl Fn(u32) -> u16) -> Frame {
     let (width, height) = ((dims & 0x7fff) as usize, (dims >> 16) as usize);
     let mut pixels = vec![None; width * height];
     if dims & 0x8000 != 0 {
-        let (key, keyed) = (rd(data), rd(data + 2) == 0);
+        let (key, keyed) = (rd(0), rd(2) == 0);
         for (i, p) in pixels.iter_mut().enumerate() {
-            let v = rd(data + 4 + 2 * i as u32);
+            let v = rd(4 + 2 * i as u32);
             *p = if keyed && v == key { None } else { Some(v) };
         }
         return Frame { width, height, pixels };
     }
-    let mut row_start = data;
+    let mut row_start = 0u32;
     for y in 0..height {
         let row = &mut pixels[y * width..(y + 1) * width];
         let (mut at, mut x) = (row_start + 2, 0usize);
@@ -125,31 +115,26 @@ pub fn decode_frame(dims: u32, data: u32, rd: impl Fn(u32) -> u16) -> Frame {
     Frame { width, height, pixels }
 }
 
-/// A frame of a sprite set in guest memory: its table (set + 0xc) has 8 bytes per frame, where
-/// its pixels start (from set + 0x10) and its dims. None for a frame it doesn't have.
-pub fn guest_frame(set: u32, frame: u32) -> Option<Frame> {
-    if frame >= rd32(set + 8) {
-        return None;
-    }
-    let entry = rd32(set + 0xc) + 8 * frame;
-    Some(decode_frame(rd32(entry + 4), rd32(set + 0x10) + rd32(entry), rd16))
+/// A frame of a sprite set in guest memory, decoded. None for a frame it doesn't have.
+pub fn guest_frame(set: SpriteSet, frame: u32) -> Option<Frame> {
+    let (dims, words) = set.frame(frame)?;
+    Some(decode_frame(dims, |offset| words.word(offset / 2).get()))
 }
 
 /// The frames drawn as the cursor since the last flip: (frame, x and y relative to the mouse).
 struct Drawn {
-    set: u32,
     frames: Vec<(Frame, i32, i32)>,
 }
 
 struct State {
     /// The (caller, frame, x - mouse x, y - mouse y) already printed (--trace-cursor).
-    seen: BTreeSet<(u32, u32, i32, i32)>,
+    seen: BTreeSet<(Caller, u32, i32, i32)>,
     drawn: Drawn,
     /// What the window shows now (None: no cursor).
     shown: Option<Picture>,
-    /// --check-cursor: the pixels the game is expected to draw (address, value) for the draws
-    /// since the last flip, and the counts so far (draws, pixels, pixels that differed).
-    expected: Vec<(u32, u16)>,
+    /// --check-cursor: the pixels the game is expected to draw (x, y, the pixel, its value) for
+    /// the draws since the last flip, and the counts so far (draws, pixels, pixels that differed).
+    expected: Vec<(i32, i32, Var<u16>, u16)>,
     checked: (u64, u64, u64),
     /// Flips so far (the frame numbers of the trace lines), and frames with differences
     /// reported (--check-cursor; the first 10 are printed).
@@ -159,7 +144,7 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     seen: BTreeSet::new(),
-    drawn: Drawn { set: 0, frames: Vec::new() },
+    drawn: Drawn { frames: Vec::new() },
     shown: None,
     expected: Vec::new(),
     checked: (0, 0, 0),
@@ -167,18 +152,16 @@ static STATE: Mutex<State> = Mutex::new(State {
     reported: 0,
 });
 
-/// draw_sprite_frame (f_0041b920), thiscall: ecx = the sprite set; x, y, frame, then a clip
-/// pointer or 0; ret 0x10. Returns true if it took the call (the hardware cursor's frames).
-pub fn draw_sprite_frame(c: &mut Cpu) -> bool {
-    let set = c.ecx;
-    if set == 0 || set != rd32(MOUSE_SPRITES) {
-        return false;
+/// Part of the hook on `draw_sprite_frame` (f_0041b920): takes the call for the hardware
+/// cursor's frames, and draws the software cursor over the panel's layer.
+pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> Flow {
+    if MOUSE_SPRITES.get() != Some(set) {
+        return Flow::RunOriginal;
     }
-    let (x, y, frame, clip) = (rd32(c.esp + 4) as i32, rd32(c.esp + 8) as i32, rd32(c.esp + 12), rd32(c.esp + 16));
-    let (dx, dy) = (x - rd32(MOUSE_X) as i32, y - rd32(MOUSE_Y) as i32);
+    let (dx, dy) = (x - MOUSE_X.get(), y - MOUSE_Y.get());
     let mut s = STATE.lock().unwrap();
     if TRACE.load(Ordering::Relaxed) {
-        let caller = rd32(c.esp);
+        let caller = bridge::caller();
         if s.seen.insert((caller, frame, dx, dy)) {
             let size = guest_frame(set, frame).map(|f| (f.width, f.height)).unwrap_or((0, 0));
             eprintln!("gorky17: cursor: frame {frame} ({}x{}) at mouse {dx:+},{dy:+} from {caller:#x}", size.0, size.1);
@@ -186,11 +169,11 @@ pub fn draw_sprite_frame(c: &mut Cpu) -> bool {
     }
     // Only whole frames over the mouse point are the cursor (a part of a frame, with a clip
     // pointer, or one drawn elsewhere is left to the game).
-    let Some(f) = (if clip == 0 { guest_frame(set, frame) } else { None }) else {
-        return false;
+    let Some(f) = (if part.is_none() { guest_frame(set, frame) } else { None }) else {
+        return Flow::RunOriginal;
     };
     if dx > 0 || dy > 0 || -dx >= f.width as i32 || -dy >= f.height as i32 {
-        return false;
+        return Flow::RunOriginal;
     }
     if CHECK.load(Ordering::Relaxed) {
         expect_drawing(&mut s, &f, x, y);
@@ -198,19 +181,20 @@ pub fn draw_sprite_frame(c: &mut Cpu) -> bool {
     if !hardware() {
         // The game draws it; over a wide frame's scaled panel, the panel's layer gets a hole.
         drop(s);
-        return crate::widescreen::draw_over_panel(c, DRAW_SPRITE_FRAME, 4);
+        return match crate::widescreen::over_panel_with(|| draw_sprite_frame::original(set, x, y, frame, part)) {
+            Some(()) => Flow::Done(()),
+            None => Flow::RunOriginal,
+        };
     }
-    s.drawn.set = set;
     s.drawn.frames.push((f, dx, dy));
-    c.esp += 4 + 0x10;
-    true
+    Flow::Done(())
 }
 
 /// --check-cursor: what the game's drawing of `f` at x, y will leave in its picture (clipped as
 /// it clips), from the picture as it is now.
 fn expect_drawing(s: &mut State, f: &Frame, x: i32, y: i32) {
-    let (pixels, pitch) = (rd32(TARGET_PIXELS), rd32(TARGET_PITCH));
-    let (left, top, right, bottom) = (rd32(CLIP) as i32, rd32(CLIP + 4) as i32, rd32(CLIP + 8) as i32, rd32(CLIP + 12) as i32);
+    let clip = SPRITE_CLIP;
+    let (left, top, right, bottom) = (clip.left().get(), clip.top().get(), clip.right().get(), clip.bottom().get());
     s.checked.0 += 1;
     for fy in 0..f.height as i32 {
         for fx in 0..f.width as i32 {
@@ -218,9 +202,9 @@ fn expect_drawing(s: &mut State, f: &Frame, x: i32, y: i32) {
             if px < left || px > right || py < top || py > bottom {
                 continue;
             }
-            let at = pixels.wrapping_add(py as u32 * pitch + 2 * px as u32);
-            let value = f.pixels[(fy * f.width as i32 + fx) as usize].unwrap_or_else(|| rd16(at));
-            s.expected.push((at, value));
+            let Some(at) = SPRITE_TARGET.pixel(px, py) else { continue };
+            let value = f.pixels[(fy * f.width as i32 + fx) as usize].unwrap_or_else(|| at.get());
+            s.expected.push((px, py, at, value));
         }
     }
 }
@@ -253,14 +237,12 @@ pub fn frame_finished() {
     s.flips += 1;
     if CHECK.load(Ordering::Relaxed) {
         let expected = std::mem::take(&mut s.expected);
-        let wrong: Vec<&(u32, u16)> = expected.iter().filter(|(at, v)| rd16(*at) != *v).collect();
-        if let Some((at, v)) = wrong.first() {
-            // Where (picture x, y, from the target's address and pitch), for the first few.
+        let wrong: Vec<&(i32, i32, Var<u16>, u16)> = expected.iter().filter(|(_, _, at, v)| at.get() != *v).collect();
+        if let Some((x, y, at, v)) = wrong.first() {
+            // Where, for the first few.
             s.reported += 1;
             if s.reported <= 10 {
-                let (base, pitch) = (rd32(TARGET_PIXELS), rd32(TARGET_PITCH));
-                let off = at.wrapping_sub(base);
-                eprintln!("gorky17: cursor check: frame {}: {} of {} pixels differ, first at {},{}: expected {v:#06x}, drawn {:#06x}", s.flips, wrong.len(), expected.len(), off % pitch / 2, off / pitch, rd16(*at));
+                eprintln!("gorky17: cursor check: frame {}: {} of {} pixels differ, first at {x},{y}: expected {v:#06x}, drawn {:#06x}", s.flips, wrong.len(), expected.len(), at.get());
             }
         }
         s.checked.1 += expected.len() as u64;
@@ -365,13 +347,13 @@ mod tests {
     fn decodes_compressed_and_plain_frames() {
         // 4x2: row 1 skip 1, two of 0x1234, one 0xabcd as is; row 2 one copied, skip 3.
         let rows = [7, 1, 0x8002, 0x1234, 0xc001, 0xabcd, 0, 4, 0xc001, 0x0f0f, 3, 0];
-        let f = decode_frame(4 | 2 << 16, 0, reader(&rows));
+        let f = decode_frame(4 | 2 << 16, reader(&rows));
         assert_eq!(f.pixels, [None, Some(0x1234), Some(0x1234), Some(0xabcd), Some(0x0f0f), None, None, None]);
         // Plain 2x2 with key color 7 transparent; with the second word not 0, nothing is.
         let keyed = [7, 0, 7, 1, 2, 7];
-        assert_eq!(decode_frame(2 | 0x8000 | 2 << 16, 0, reader(&keyed)).pixels, [None, Some(1), Some(2), None]);
+        assert_eq!(decode_frame(2 | 0x8000 | 2 << 16, reader(&keyed)).pixels, [None, Some(1), Some(2), None]);
         let opaque = [7, 1, 7, 1, 2, 7];
-        assert_eq!(decode_frame(2 | 0x8000 | 2 << 16, 0, reader(&opaque)).pixels, [Some(7), Some(1), Some(2), Some(7)]);
+        assert_eq!(decode_frame(2 | 0x8000 | 2 << 16, reader(&opaque)).pixels, [Some(7), Some(1), Some(2), Some(7)]);
     }
 
     #[test]
@@ -391,7 +373,7 @@ mod tests {
         let sword = |a: usize| u32::from_le_bytes(spr[a..a + 4].try_into().unwrap());
         assert_eq!((&spr[0..4], sword(8)), (&b"spr1"[..], 17));
         let rd = |a: u32| u16::from_le_bytes([spr[a as usize], spr[a as usize + 1]]);
-        let frames: Vec<Frame> = (0..17).map(|i| decode_frame(sword(0x10 + 8 * i), sword(0xc + 8 * i), rd)).collect();
+        let frames: Vec<Frame> = (0..17).map(|i| decode_frame(sword(0x10 + 8 * i), |o| rd(sword(0xc + 8 * i) + o))).collect();
         let sizes: Vec<(usize, usize)> = frames.iter().map(|f| (f.width, f.height)).collect();
         assert_eq!(sizes[..8], [(32, 26), (45, 45), (34, 29), (36, 23), (39, 44), (32, 36), (24, 24), (45, 45)]);
         assert!(sizes[8..].iter().all(|&s| s == (45, 45)));

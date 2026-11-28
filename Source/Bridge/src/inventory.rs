@@ -1,8 +1,13 @@
 //! The inventory screen (screen 2).
 
 use bridge_macros::game_function;
-use crate::Var;
+use crate::{GameStr, Var};
 use crate::items::Item;
+use crate::value::fixed;
+
+/// The file name of the inventory screen's sprite set, "inventory.spr" (frame 3: the bars across
+/// a portrait of a hero who has acted).
+pub const INVENTORY_SPRITES_FILE: GameStr = GameStr(fixed(0x0051_f5cc));
 
 /// The item held on the mouse in the inventory screen. `inventory_update` sets it when an item
 /// is picked up (and the item's place to 0); every way of putting it down clears it.

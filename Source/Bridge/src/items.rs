@@ -1,8 +1,9 @@
 //! Items: in a hero's bag or hands, in a chest, on the ground. An item is a world object
 //! (`WorldObject::as_item`).
 
-use bridge_macros::{game_function, game_struct};
+use bridge_macros::{game_function, game_struct, vtable};
 use crate::{GameStr, Var};
+use crate::sprites::SpriteSet;
 use crate::world::WorldObject;
 
 /// An item object.
@@ -11,23 +12,64 @@ pub struct Item {
     /// Its item id (the same for every item of one sort, such as one ammo type).
     #[at(0x58)]
     id: u32,
+    /// Non-zero once it is marked deleted (used up, DELETEOBJECT); the location's tick removes it.
+    #[at(0x60)]
+    deleted: u32,
     /// Where it is: points at a place number (`PLACE_BAG`, ...); 0 while held on the mouse.
     #[at(0x344)]
     place: Option<Var<u32>>,
+    /// Its owner's name (`item_owner_from_script` reads it from the script variable "Owner").
+    #[at(0x354)]
+    owner: Option<GameStr>,
     /// Points at its kind number (`KIND_AMMO`, ...). Several items share one kind number.
     #[at(0x368)]
     kind: Option<Var<u32>>,
+    /// Points at its count (ammo).
+    #[at(0x36c)]
+    count: Option<Var<u32>>,
+    /// Points at the health points it gives (a healing item).
+    #[at(0x370)]
+    healing: Option<Var<i32>>,
+    /// Its picture (a sprite set; the item list draws frame 1).
+    #[at(0x3a4)]
+    sprite: Option<SpriteSet>,
+    /// Points at its damage (a weapon; the inventory's item box shows it).
+    #[at(0x1a70)]
+    damage: Option<Var<i32>>,
+    /// Points at the percentage of its damage that light armour stops (a weapon).
+    #[at(0x1a84)]
+    light_armour_stops: Option<Var<i32>>,
+    /// Points at the percentage of its damage that medium armour stops (a weapon).
+    #[at(0x1a88)]
+    medium_armour_stops: Option<Var<i32>>,
+    /// Points at the percentage of its damage that heavy armour stops (a weapon).
+    #[at(0x1a8c)]
+    heavy_armour_stops: Option<Var<i32>>,
+}
+
+#[vtable]
+impl Item {
+    /// Non-zero when the item is a weapon (vtable +0x6c; the inventory's item box shows stats
+    /// only then).
+    #[slot(0x6c)]
+    pub fn weapon(self) -> u32;
+    /// Non-zero when the item has charges (vtable +0xd0: the Shocker, the Flame Thrower, ...).
+    #[slot(0xd0)]
+    pub fn has_charges(self) -> u32;
+    /// The charges left (vtable +0xd8).
+    #[slot(0xd8)]
+    pub fn charges(self) -> i32;
 }
 
 /// The place number of a hero's bag.
 pub const PLACE_BAG: u32 = 1;
+/// The place number of a hero's hand.
+pub const PLACE_HAND: u32 = 0xb;
 /// The kind number of ammo: the item keeps a count, and taking more adds to a stack.
 pub const KIND_AMMO: u32 = 10;
-/// A kind number of plain items, which are given with `set_item_owner` and keep their object.
+/// A kind number of plain items, which are given with `set_item_owner` and keep their object;
+/// the healing items have it.
 pub const KIND_PLAIN: u32 = 0x14;
-
-/// Anything below this is not a guest pointer (the first 64 KB are never mapped).
-const MIN_POINTER: u32 = 0x1_0000;
 
 impl Item {
     /// The item as a world object.
@@ -36,10 +78,8 @@ impl Item {
     }
     /// Its kind number, or 0 when its kind pointer is not a real pointer.
     pub fn kind_number(self) -> u32 {
-        use crate::value::sealed::Address;
-        // Read as a plain number: a broken kind pointer must not be followed.
-        let pointer = crate::machine::rd32(self.kind().address(crate::value::TOKEN).get());
-        if pointer < MIN_POINTER { 0 } else { crate::machine::rd32(pointer) }
+        // A broken kind pointer must not be followed.
+        self.kind().get_checked().map_or(0, |kind| kind.get())
     }
     /// Puts it in its owner's bag (what a right click on the held item does).
     pub fn put_in_bag(self) {
@@ -66,13 +106,13 @@ pub fn find_owner_item_stack(id: u32, owner: GameStr) -> Option<Item>;
 pub fn item_owner_from_script();
 
 /// Sets the item's script variable "Owner" (arg: the new owner's name), then item_owner_from_script; the give and SetOwner use it.
-#[game_function(0x004a_dad0, untyped, sure)]
-pub fn set_item_owner();
+#[game_function(0x004a_dad0, thiscall, sure)]
+pub fn set_item_owner(this: Item, owner: GameStr);
 
 /// Draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c.
 #[game_function(0x004a_db20, untyped, guess)]
 pub fn item_draw();
 
-/// Thiscall on an item, (place): 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
-#[game_function(0x004a_dd00, untyped, sure)]
-pub fn item_set_place();
+/// Sets an item's place: 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
+#[game_function(0x004a_dd00, thiscall, sure)]
+pub fn item_set_place(this: Item, place: u32);
