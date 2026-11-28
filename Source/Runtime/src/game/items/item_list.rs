@@ -269,7 +269,7 @@ fn draw_background(l: &Layout, set: SpriteSet) {
 
 /// The colour of the list's numbers, as the original works it out from the screen's pixel
 /// format: 0xd2, 0xd2 and 0xc0 in its three channels, in the format's order.
-fn number_colour() -> u32 {
+pub(crate) fn number_colour() -> u32 {
     [0xd2, 0xd2, 0xc0]
         .iter()
         .enumerate()

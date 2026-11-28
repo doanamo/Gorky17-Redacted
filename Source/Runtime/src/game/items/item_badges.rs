@@ -12,6 +12,10 @@
 //! are free: the bag shows a stack's count at the upper right, the panel and the item list the
 //! ammo or charges at the lower left (the list its counts at the upper right).
 //!
+//! **Hand slots** (the inventory's and the panel's) also get the count the bag shows for a stack
+//! (the game shows none there): the item in the hand plus the bag's items of the same id (the
+//! bag never holds the hand's item), so a thrown weapon shows the throws left.
+//!
 //! **Here** the hook on `fit_sprite_in_rect` draws the badges after the picture when the
 //! rectangle is one of those slots and the sprite set is that slot's item's, so they land in the
 //! picture the game is drawing into (the panel's, moved or scaled in a wide frame) and under what
@@ -21,11 +25,13 @@
 //! game's tooltip shows (string 0x241, "Lv." in English, "Poz." in Polish). A damage of 0 is not
 //! shown.
 
+use crate::game::items::item_list::number_colour;
 use crate::game::items::item_tooltip::{damage_colour, level_text, weapon_damage};
 use bridge::canvas::{draw_text, text_width};
 use bridge::heroes::{ACTIVE_HERO, Hero};
 use bridge::inventory::{BAG_CELL_COUNT, BAG_CELLS, HAND_SLOT, INVENTORY_BAG, INVENTORY_BAG_COUNT, INVENTORY_HERO, INVENTORY_SCROLL};
-use bridge::items::Item;
+use bridge::items::{Item, KIND_AMMO, PLACE_BAG};
+use bridge::world::{self, WorldObject};
 use bridge::panel::WEAPON_SLOT;
 use bridge::sprites::{Rect, SpriteSet};
 use bridge::with_game_str;
@@ -47,6 +53,13 @@ const DAMAGE_Y: i32 = 7;
 const LEVEL_X: i32 = 4;
 const LEVEL_DY: i32 = 43;
 const LEVEL_BOTTOM: i32 = 10;
+/// A hand slot's count: the font and place of the item list's stack counts (from the right and
+/// the top), which clear the panel slot's right edge with two digits.
+const COUNT_FONT: u32 = 3;
+const COUNT_DX: i32 = 14;
+const COUNT_DY: i32 = 7;
+/// A guard against a broken object list.
+const MAX_OBJECTS: usize = 100_000;
 /// The game's text tag for its yellow (the tooltip's level).
 const YELLOW: &[u8] = b"<yellow>";
 
@@ -66,15 +79,44 @@ pub fn draw(item: Item, hero: Option<Hero>, left: i32, top: i32, right: i32, bot
     }
 }
 
-/// The item and its hero shown in `rect`, when it is one of the game's item slots.
-fn slot_item(rect: Rect) -> Option<(Item, Option<Hero>)> {
+/// How many of a hand item's sort its hero has: the one in the hand and those in the bag with
+/// the same item id (for ammo, the counts), as `item_list_fill_and_sort` counts the bag's.
+fn hand_count(item: Item, hero: Hero) -> i32 {
+    let Some(name) = hero.name().map(|n| n.to_bytes()) else { return 1 };
+    let id = item.id().get();
+    let ammo = item.kind_number() == KIND_AMMO;
+    let amount = |i: Item| if ammo { i.count().get().map_or(0, |c| c.get() as i32) } else { 1 };
+    // Only an item has an owner name: ask first (other objects have junk there).
+    let in_bag: i32 = world::objects(MAX_OBJECTS)
+        .filter_map(WorldObject::as_item)
+        .filter(|&i| i != item && i.id().get() == id)
+        .filter(|i| i.place().get().is_some_and(|p| p.get() == PLACE_BAG))
+        .filter(|i| i.owner().get_checked().is_some_and(|owner| owner.eq_ignore_ascii_case(&name)))
+        .map(amount)
+        .sum();
+    amount(item) + in_bag
+}
+
+/// The count of a hand slot's item, where the bag shows a stack's count (font 3 at its upper
+/// right): for ammo, or when the hero has more than one.
+fn draw_hand_count(item: Item, hero: Hero, top: i32, right: i32) {
+    let count = hand_count(item, hero);
+    if item.kind_number() != KIND_AMMO && count < 2 {
+        return;
+    }
+    with_game_str(count.to_string().as_bytes(), |text| draw_text(COUNT_FONT, right - COUNT_DX, top + COUNT_DY, text, number_colour(), true));
+}
+
+/// The item and its hero shown in `rect`, when it is one of the game's item slots, and whether
+/// it is a hand slot.
+fn slot_item(rect: Rect) -> Option<(Item, Option<Hero>, bool)> {
     if rect == WEAPON_SLOT {
         let hero = ACTIVE_HERO.get()?;
-        return Some((hero.hand().get()?, Some(hero)));
+        return Some((hero.hand().get()?, Some(hero), true));
     }
     if rect == HAND_SLOT {
         let hero = INVENTORY_HERO.get()?;
-        return Some((hero.hand().get()?, Some(hero)));
+        return Some((hero.hand().get()?, Some(hero), true));
     }
     let cell = (0..BAG_CELL_COUNT).find(|&i| BAG_CELLS.rect(i) == rect)?;
     let index = INVENTORY_SCROLL.position().get() + cell as i32;
@@ -82,7 +124,7 @@ fn slot_item(rect: Rect) -> Option<(Item, Option<Hero>)> {
         return None;
     }
     let item = INVENTORY_BAG.get()?.item(index as u32).get()?;
-    Some((item, INVENTORY_HERO.get()))
+    Some((item, INVENTORY_HERO.get(), false))
 }
 
 /// After `fit_sprite_in_rect` drew `sprite` in `rect`: the badges, when the rectangle is an item
@@ -91,9 +133,13 @@ pub fn after_fit(rect: Rect, sprite: Option<SpriteSet>) {
     if ORIGINAL_ITEM_BADGES.load(Ordering::Relaxed) {
         return;
     }
-    let Some((item, hero)) = slot_item(rect) else { return };
+    let Some((item, hero, hand)) = slot_item(rect) else { return };
     if sprite.is_none() || item.sprite().get() != sprite {
         return;
     }
-    draw(item, hero, rect.left().get(), rect.top().get(), rect.right().get(), rect.bottom().get());
+    let (top, right) = (rect.top().get(), rect.right().get());
+    draw(item, hero, rect.left().get(), top, right, rect.bottom().get());
+    if let (true, Some(hero)) = (hand, hero) {
+        draw_hand_count(item, hero, top, right);
+    }
 }
