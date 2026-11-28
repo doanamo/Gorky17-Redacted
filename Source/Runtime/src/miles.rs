@@ -3,7 +3,7 @@
 //! The game uses Miles' "quick" API only, 8 functions (RUNTIME.md, "Miles Sound System: what
 //! the game calls"). `f_0040fa10` starts it with `AIL_quick_startup(1, 0, 44100,
 //! 16, 2)` (digital sound at 44.1 kHz, 16 bits, stereo; no MIDI) and keeps the result in its
-//! sound flag 0x54c47c; the video player shuts it down before each video and starts it again
+//! sound flag (`sound::MILES_ON`); the video player shuts it down before each video and starts it again
 //! after. Sounds come as whole files in memory (`AIL_quick_load_mem`): **WAV** (uncompressed;
 //! the effects) and **MP3** (the music, MPEG-1, and the speech, MPEG-2). Both are decoded at once
 //! into the mixer's format (ffmpeg.rs: MP3 through FFmpeg, WAV here, both resampled to 44.1 kHz
@@ -17,7 +17,6 @@
 //! **Shutdown keeps the loaded sounds** (stops them): the game starts Miles again after each
 //! video, and keeping its handles valid is the safe choice whether or not it loads them again.
 
-use bridge::raw::rd8;
 use bridge::windows::WinCall;
 use std::sync::Arc;
 use std::time::Duration;
@@ -183,8 +182,8 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         }
         "_AIL_quick_load_mem@8" => {
             // (data, size) -> handle, 0 = failed.
-            let (p, size) = (c.arg(0), c.arg(1));
-            let data: Vec<u8> = (0..size).map(|i| rd8(p + i)).collect();
+            let size = c.arg(1);
+            let data = c.arg_buffer(0, size).map(|b| b.read()).unwrap_or_default();
             // A music track GOG's soundtrack has (load_music noted it): that instead.
             let decoded = match crate::soundtrack::replacement(&data) {
                 Some(ost) => Ok((ost, "MP3 from the soundtrack".to_string())),

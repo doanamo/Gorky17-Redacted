@@ -14,19 +14,19 @@
 //!   in brackets its share of the time. It counts time, not how hard the GPU works then: at a
 //!   low clock the same work is busy longer, and macOS's GPU history may show less.
 //!
-//! **The game's own counter** is a tuning variable also called `fps` (0x592794): when set,
-//! `location_frame` (`f_004205b0`) calls `fps_counter_draw` (`f_0040fee0`), which prints
+//! **The game's own counter** is a tuning variable also called `fps` (`console::FPS_TUNING`):
+//! when set, `location_frame` calls `fps_counter_draw`, which prints
 //! "%dfps, tm: %.1f MB (%d) %d, %d,  snd:%d" at the top left of a location (DATAMINE.md, "The
 //! developer console"). The console tries commands before variables, so our command hides it;
 //! `fps game` turns the game's own counter on and off instead.
 //!
 //! **The command** is registered as the game registers its own (`console_command_register`
-//! `f_00418ca0` fills a 16-byte node: name, function, previous, next, and puts it first in the
-//! list 0x56f280): our node and its name are in the runtime's part of the guest heap, the
+//! fills a 16-byte node: name, function, previous, next, and puts it first in the list
+//! `CONSOLE_COMMANDS`): our node and its name are in the runtime's part of the guest heap, the
 //! function is a placeholder address (bridge::windows) whose calls reach `call`.
 //! It is registered when the console first runs (console.rs), after the game's own.
 
-use bridge::raw::{rd32, read_cstr, wr32};
+use bridge::console::FPS_TUNING;
 use bridge::windows::WinCall;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -35,8 +35,6 @@ use std::time::{Duration, Instant};
 /// Whether the overlay is shown (`fps`, `--fps`).
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// The game's own `fps` tuning variable (an int, 0 = off).
-const GAME_FPS: u32 = 0x0059_2794;
 /// The placeholder name of our command's function.
 const COMMAND_FUNCTION: &str = "GORKY17!console_fps";
 /// How long each shown average covers.
@@ -66,12 +64,11 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
     if name != COMMAND_FUNCTION {
         return false;
     }
-    let args = c.arg(0);
-    let line = if args == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(args)).trim().to_ascii_lowercase() };
+    let line = c.arg_str(0).map(|t| String::from_utf8_lossy(&t).trim().to_ascii_lowercase()).unwrap_or_default();
     match line.as_str() {
         "on" | "1" => set_enabled(true),
         "off" | "0" => set_enabled(false),
-        "game" => wr32(GAME_FPS, (rd32(GAME_FPS) == 0) as u32),
+        "game" => FPS_TUNING.set((FPS_TUNING.get() == 0) as u32),
         _ => set_enabled(!enabled()),
     }
     c.ret(0, 0); // cdecl: the caller removes the argument

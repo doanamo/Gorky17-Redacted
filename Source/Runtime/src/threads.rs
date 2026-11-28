@@ -1,7 +1,7 @@
 //! Game threads: CreateThread, ExitThread and Sleep.
 //!
-//! The game starts a second thread for the loading screen's animation (0x410f50, started by
-//! 0x410ef0): every 20 ms it draws the next picture straight onto the screen, until the main
+//! The game starts a second thread for the loading screen's animation
+//! (`location::loading_animation_thread`, started by `start_loading_animation`): every 20 ms it draws the next picture straight onto the screen, until the main
 //! thread sets a flag. The two threads share no locks, only flags and Sleep (the game imports
 //! no other thread function).
 //!
@@ -21,7 +21,6 @@
 //! step (clock.rs, STEP), so a thread that waits in a Sleep(0) loop lets virtual time pass, as
 //! real time passes while it spins.
 
-use bridge::raw::wr32;
 use bridge::windows::{ThreadMemory, WinCall};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -186,14 +185,12 @@ pub fn call(c: &mut WinCall) -> bool {
         }
         "KERNEL32.DLL!CreateThread" => {
             // (security, stack size, start, parameter, flags, thread id out)
-            let (stack_size, start, param, flags, id_out) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5));
+            let (stack_size, start, param, flags) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
             if flags != 0 {
                 c.fatal_at(start, &format!("CreateThread with flags {flags:#x} (not supported yet)"));
             }
             let handle = create(start, param, stack_size);
-            if id_out != 0 {
-                wr32(id_out, (handle - THREAD_HANDLES) / 4 + 1);
-            }
+            c.set_out(5, (handle - THREAD_HANDLES) / 4 + 1);
             c.ret(6, handle);
         }
         "KERNEL32.DLL!ExitThread" => c.exit_thread(c.arg(0)),

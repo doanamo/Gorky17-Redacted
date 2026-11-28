@@ -79,6 +79,17 @@ integer! {
     i32: 4, rd32, wr32;
 }
 
+impl GuestValue for u64 {
+    const SIZE: u32 = 8;
+    fn load(address: u32, _: Token) -> Self {
+        rd32(address) as u64 | (rd32(address.wrapping_add(4)) as u64) << 32
+    }
+    fn store(address: u32, value: Self, _: Token) {
+        wr32(address, value as u32);
+        wr32(address.wrapping_add(4), (value >> 32) as u32);
+    }
+}
+
 /// A float argument (pushed as its 32 bits). Not a result: those come in st0, which the
 /// declarations refuse.
 impl Register for f32 {

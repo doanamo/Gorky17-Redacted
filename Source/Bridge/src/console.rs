@@ -78,6 +78,9 @@ impl ConsoleCommand {
 /// The console's commands, newest first (console_run_command looks a name up here).
 pub const CONSOLE_COMMANDS: Var<Option<ConsoleCommand>> = Var::at(0x0056_f280);
 
+/// The tuning variable `fps` (an int, 0 = off): when set, location_frame calls fps_counter_draw, the game's own counter.
+pub const FPS_TUNING: Var<u32> = Var::at(0x0059_2794);
+
 /// The game's debug flag (the command-line switch anch760722): arms the console, the developer keys and a log file.
 pub const DEBUG_FLAG: Var<bool> = Var::at(0x0054_c466);
 

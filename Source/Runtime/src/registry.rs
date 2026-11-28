@@ -17,7 +17,7 @@
 //!   values, closes it), so settings survive a crash.
 //! - Key and value names don't care about case, as on Windows.
 
-use bridge::raw::{rd32, read_cstr, wr32, write_bytes};
+use bridge::Var;
 use bridge::windows::WinCall;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -321,17 +321,15 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
     let Some(function) = name.strip_prefix("ADVAPI32.DLL!") else { return false };
     let mut guard = shared();
     let r = &mut *guard;
-    let text = |a: u32| if a == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(a)).into_owned() };
+    let text = |n: u32| c.arg_str(n).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
     match function {
         "RegCreateKeyExA" => {
             // (parent, sub key, reserved, class, options, access, security, result, disposition)
-            let (parent, sub, result, disposition) = (c.arg(0), text(c.arg(1)), c.arg(7), c.arg(8));
+            let (parent, sub) = (c.arg(0), text(1));
             let status = match r.create_key(parent, &sub) {
                 Some((handle, created)) => {
-                    wr32(result, handle);
-                    if disposition != 0 {
-                        wr32(disposition, if created { REG_CREATED_NEW_KEY } else { REG_OPENED_EXISTING_KEY });
-                    }
+                    c.set_out(7, handle);
+                    c.set_out(8, if created { REG_CREATED_NEW_KEY } else { REG_OPENED_EXISTING_KEY });
                     ERROR_SUCCESS
                 }
                 None => ERROR_INVALID_HANDLE,
@@ -347,8 +345,8 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         }
         "RegSetValueExA" => {
             // (key, name, reserved, type, data, size)
-            let (handle, name, kind, data, size) = (c.arg(0), text(c.arg(1)), c.arg(3), c.arg(4), c.arg(5));
-            let bytes: Vec<u8> = (0..size).map(|i| bridge::raw::rd8(data + i)).collect();
+            let (handle, name, kind, size) = (c.arg(0), text(1), c.arg(3), c.arg(5));
+            let bytes = c.arg_buffer(4, size).map(|b| b.read()).unwrap_or_default();
             let ok = r.set_value(handle, &name, kind, &bytes);
             drop(bytes);
             if crate::state().trace {
@@ -359,23 +357,21 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "RegQueryValueExA" => {
             // (key, name, reserved, type out, data out, size in/out): without a data buffer it
             // reports only the type and size; a buffer that is too small gets ERROR_MORE_DATA.
-            let (handle, name, type_out, data_out, size_io) = (c.arg(0), text(c.arg(1)), c.arg(3), c.arg(4), c.arg(5));
+            let (handle, name, size_io) = (c.arg(0), text(1), c.arg_at::<Var<u32>>(5));
             let status = match r.query_value(handle, &name) {
                 Ok((kind, data)) => {
-                    if type_out != 0 {
-                        wr32(type_out, kind);
-                    }
-                    let room = if size_io != 0 { rd32(size_io) } else { 0 };
-                    let status = if data_out != 0 && (data.len() as u32) > room {
-                        ERROR_MORE_DATA
-                    } else {
-                        if data_out != 0 {
-                            write_bytes(data_out, data);
+                    c.set_out(3, kind);
+                    let room = size_io.map_or(0, |s| s.get());
+                    let status = match c.arg_buffer(4, room) {
+                        Some(_) if (data.len() as u32) > room => ERROR_MORE_DATA,
+                        Some(out) => {
+                            out.write(data);
+                            ERROR_SUCCESS
                         }
-                        ERROR_SUCCESS
+                        None => ERROR_SUCCESS,
                     };
-                    if size_io != 0 {
-                        wr32(size_io, data.len() as u32);
+                    if let Some(s) = size_io {
+                        s.set(data.len() as u32);
                     }
                     status
                 }

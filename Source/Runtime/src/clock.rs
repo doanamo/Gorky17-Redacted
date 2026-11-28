@@ -1,8 +1,8 @@
 //! Time: every clock the game can read, from one place, real or deterministic.
 //!
 //! The game's clocks (RUNTIME.md, "The deterministic clock"):
-//! - `QueryPerformanceCounter` / `QueryPerformanceFrequency`: the game's own clock (0x402c00,
-//!   seconds as counter / frequency); `timeGetTime` is only its fallback when the counter is
+//! - `QueryPerformanceCounter` / `QueryPerformanceFrequency`: the game's own clock (seconds as
+//!   counter / frequency); `timeGetTime` is only its fallback when the counter is
 //!   missing, which never happens here;
 //! - `GetSystemTimeAsFileTime`: the C runtime's `clock()`;
 //! - `GetLocalTime`: time stamps in a debug log;
@@ -15,8 +15,8 @@
 //! it on by n ms without waiting. A game loop that waits for time to pass still gets there,
 //! and how far time moves depends only on what the game did, never on how fast the Mac is.
 
-use bridge::raw::{wr16, wr32};
 use bridge::windows::WinCall;
+use bridge::windows::types::SystemTime as WinSystemTime;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How far each reading moves the virtual clock on.
@@ -203,7 +203,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
     let trace = s.trace;
     match name {
         "KERNEL32.DLL!QueryPerformanceFrequency" => {
-            write64(c.arg(0), COUNTER_FREQUENCY);
+            c.set_out(0, COUNTER_FREQUENCY);
             c.ret(1, 1)
         }
         "KERNEL32.DLL!QueryPerformanceCounter" => {
@@ -211,7 +211,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             if trace {
                 eprintln!("  QueryPerformanceCounter -> {t}");
             }
-            write64(c.arg(0), t);
+            c.set_out(0, t);
             c.ret(1, 1)
         }
         "KERNEL32.DLL!GetTickCount" => {
@@ -223,26 +223,26 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             if trace {
                 eprintln!("  GetSystemTimeAsFileTime -> {t}");
             }
-            write64(c.arg(0), t);
+            c.set_out(0, t);
             c.ret(1, 0)
         }
         "KERNEL32.DLL!GetLocalTime" => {
-            // SYSTEMTIME: eight 16-bit fields.
             let d = clock.local_time();
-            let p = c.arg(0);
-            for (i, v) in [d.year, d.month, d.day_of_week, d.day, d.hour, d.minute, d.second, d.milliseconds].into_iter().enumerate() {
-                wr16(p + 2 * i as u32, v);
+            if let Some(t) = c.arg_at::<WinSystemTime>(0) {
+                t.year().set(d.year);
+                t.month().set(d.month);
+                t.day_of_week().set(d.day_of_week);
+                t.day().set(d.day);
+                t.hour().set(d.hour);
+                t.minute().set(d.minute);
+                t.second().set(d.second);
+                t.milliseconds().set(d.milliseconds);
             }
             c.ret(1, 0)
         }
         _ => return false,
     }
     true
-}
-
-fn write64(p: u32, v: u64) {
-    wr32(p, v as u32);
-    wr32(p + 4, (v >> 32) as u32);
 }
 
 #[cfg(test)]

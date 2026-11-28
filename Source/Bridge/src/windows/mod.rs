@@ -10,10 +10,16 @@
 //! original would have) and `rt_frame_extra` (the width patches, widescreen).
 
 use crate::machine::{self, Cpu, rd32};
+use crate::value::{GuestValue, Handle, TOKEN, Var};
 use crate::Caller;
+use std::num::NonZeroU32;
 use std::ffi::{CStr, c_char};
 use std::sync::{Mutex, OnceLock};
 
+pub mod types;
+
+/// The exe's instance handle: its load address (the loader maps it at its preferred base).
+pub const INSTANCE: u32 = 0x0040_0000;
 /// Windows functions are reached through placeholder addresses: IMPORT_BASE + their number
 /// (`placeholder`). A call to one ends in rt_dispatch_external, which looks the name up.
 pub const IMPORT_BASE: u32 = 0xffff_0000;
@@ -352,4 +358,136 @@ fn fatal_at(c: &Cpu, addr: u32, what: &str) -> ! {
     let words: Vec<String> = (0..8).map(|i| format!("{:08x}", rd32(c.esp.wrapping_add(4 * i)))).collect();
     eprintln!("  stack: {}", words.join(" "));
     std::process::exit(2);
+}
+
+/// Windows data in guest memory: what a Windows function is given (pointer arguments: out
+/// values, structures, buffers, strings) and the memory the stand-ins hand out themselves (heap
+/// blocks, surfaces, file views). Windows structures are declared below as `#[game_struct]`s;
+/// one value behind a pointer is a `Var`.
+///
+/// The handle `H` at a Windows pointer (an argument, or one the stand-ins keep); None for null.
+pub fn at<H: Handle>(address: u32) -> Option<H> {
+    NonZeroU32::new(address).map(|a| H::from_address(a, TOKEN))
+}
+
+/// A handle's address, to hand a Windows pointer back to the game (a result, an out value).
+pub fn address_of<H: Handle>(handle: H) -> u32 {
+    handle.address(TOKEN).get()
+}
+
+/// A zero-terminated string at a Windows pointer (bytes: the game uses Windows-1252).
+pub fn read_str(address: u32) -> Vec<u8> {
+    machine::read_cstr(address)
+}
+
+impl WinCall {
+    /// Pointer argument `n` as the handle `H`; None for null.
+    pub fn arg_at<H: Handle>(&self, n: u32) -> Option<H> {
+        at(self.arg(n))
+    }
+    /// String argument `n`; None for null.
+    pub fn arg_str(&self, n: u32) -> Option<Vec<u8>> {
+        let address = self.arg(n);
+        (address != 0).then(|| read_str(address))
+    }
+    /// Writes `value` through pointer argument `n` (an out value), unless it is null; true if
+    /// it was written.
+    pub fn set_out<T: GuestValue>(&self, n: u32, value: T) -> bool {
+        match self.arg_at::<Var<T>>(n) {
+            Some(out) => {
+                out.set(value);
+                true
+            }
+            None => false,
+        }
+    }
+    /// Buffer argument `n`, `len` bytes long; None for null.
+    pub fn arg_buffer(&self, n: u32, len: u32) -> Option<Buffer> {
+        Buffer::at(self.arg(n), len)
+    }
+}
+
+/// A run of bytes in guest memory (a buffer, a string's room, pixels): what Windows functions
+/// read and write byte by byte.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Buffer {
+    address: NonZeroU32,
+    len: u32,
+}
+
+impl Buffer {
+    /// The `len` bytes at a Windows pointer; None for null.
+    pub fn at(address: u32, len: u32) -> Option<Buffer> {
+        NonZeroU32::new(address).map(|address| Buffer { address, len })
+    }
+    /// Its guest address, to hand back to the game.
+    pub fn address(self) -> u32 {
+        self.address.get()
+    }
+    pub fn len(self) -> u32 {
+        self.len
+    }
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+    /// The `len` bytes from `offset` on (cut to this buffer).
+    pub fn part(self, offset: u32, len: u32) -> Buffer {
+        let offset = offset.min(self.len);
+        Buffer { address: self.address.saturating_add(offset), len: len.min(self.len - offset) }
+    }
+    /// A copy of its bytes.
+    pub fn read(self) -> Vec<u8> {
+        self.with(|bytes| bytes.to_vec())
+    }
+    /// Runs `f` on its bytes, without a copy (pixels).
+    pub fn with<R>(self, f: impl FnOnce(&[u8]) -> R) -> R {
+        // SAFETY: guest memory is one reserved 4 GB block, so any 32-bit range lies inside it;
+        // only this game thread touches it while `f` runs (threads.rs: one thread at a time).
+        f(unsafe { std::slice::from_raw_parts(machine::base().add(self.address.get() as usize), self.len as usize) })
+    }
+    /// Runs `f` on its bytes to change them in place (pixels).
+    pub fn with_mut<R>(self, f: impl FnOnce(&mut [u8]) -> R) -> R {
+        // SAFETY: as `with`; no other reference to these bytes is alive while `f` runs.
+        f(unsafe { std::slice::from_raw_parts_mut(machine::base().add(self.address.get() as usize), self.len as usize) })
+    }
+    /// Writes `bytes` from its start (at most its length).
+    pub fn write(self, bytes: &[u8]) {
+        machine::write_bytes(self.address.get(), &bytes[..bytes.len().min(self.len as usize)]);
+    }
+    /// Sets every byte to `value`.
+    pub fn fill(self, value: u8) {
+        machine::fill(self.address.get(), self.len, value);
+    }
+    /// Copies its bytes over the start of `to` (as many as fit; they may overlap).
+    pub fn copy_to(self, to: Buffer) {
+        machine::copy(to.address.get(), self.address.get(), self.len.min(to.len));
+    }
+    /// Writes `text` and a terminating zero, cut to fit; the bytes written, without the zero.
+    pub fn write_str(self, text: &[u8]) -> u32 {
+        if self.len == 0 {
+            return 0;
+        }
+        let n = text.len().min(self.len as usize - 1);
+        machine::write_bytes(self.address.get(), &text[..n]);
+        machine::wr8(self.address.get() + n as u32, 0);
+        n as u32
+    }
+    /// Its bytes as 16-bit words (little-endian), as many whole ones as it holds.
+    pub fn words(self) -> Vec<u16> {
+        self.with(|b| b.chunks_exact(2).map(|w| u16::from_le_bytes([w[0], w[1]])).collect())
+    }
+    /// Writes 16-bit words from its start (as many as fit).
+    pub fn write_words(self, words: &[u16]) {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        self.write(&bytes);
+    }
+    /// Its bytes as 32-bit values (little-endian), as many whole ones as it holds.
+    pub fn dwords(self) -> Vec<u32> {
+        self.with(|b| b.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect())
+    }
+    /// Writes 32-bit values from its start (as many as fit).
+    pub fn write_dwords(self, values: &[u32]) {
+        let bytes: Vec<u8> = values.iter().flat_map(|w| w.to_le_bytes()).collect();
+        self.write(&bytes);
+    }
 }

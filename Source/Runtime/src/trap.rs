@@ -6,10 +6,10 @@
 //! window does it.
 //!
 //! **When it holds:** the window is the active one, the game is not in a menu, and `--free-cursor`
-//! was not given. The game's *screen* number (0x53d0c8) says where it is: **3 is both the main
-//! menu and the in-game menu** (Escape: resume, load, save, options, exit), so the cursor is free
-//! there: the window can be moved, resized, left, and the menu's own entries are all inside it
-//! anyway. 0 is the start-up before the first menu. Everything else (the game, loading) holds it.
+//! was not given. The game's *screen* number (`program::CURRENT_SCREEN`) says where it is: **3 is
+//! both the main menu and the in-game menu** (Escape: resume, load, save, options, exit), so the
+//! cursor is free there: the window can be moved, resized, left, and the menu's own entries are
+//! all inside it anyway. 0 is the start-up before the first menu. Everything else (the game, loading) holds it.
 //! Leaving the window with Cmd+Tab (or any focus change) releases it at once; so does Mission Control
 //! (`mission_control_showing`), which does not change the window's focus.
 //!
@@ -23,9 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// The game's current screen (draw_screen, `f_00405e10`): 3 is the main menu and the in-game menu.
-const SCREEN: u32 = 0x0053_d0c8;
-const MENU_SCREEN: u32 = 3;
+/// The start-up's screen number (before the main menu first shows).
 const START_SCREEN: u32 = 0;
 
 /// `--free-cursor`: never hold the cursor (set before the window opens).
@@ -53,7 +51,7 @@ type Rect = (f64, f64, f64, f64);
 
 /// Whether the game's screen is one where the cursor is held.
 pub fn holds_on_screen(screen: u32) -> bool {
-    screen != MENU_SCREEN && screen != START_SCREEN
+    screen != bridge::program::SCREEN_MENU && screen != START_SCREEN
 }
 
 /// Whether the cursor is being held now (the game wants it, the trap is on).
@@ -63,7 +61,7 @@ pub fn holding() -> bool {
 
 /// Flip (ddraw.rs, the game thread): the game's screen may have changed.
 pub fn game_frame() {
-    let holds = holds_on_screen(bridge::raw::rd32(SCREEN));
+    let holds = holds_on_screen(bridge::program::CURRENT_SCREEN.get());
     WANTED.store(holds, Ordering::Relaxed);
     crate::vsync::set_menu(!holds); // the menus (and the start-up) draw at most 60 a second
 }

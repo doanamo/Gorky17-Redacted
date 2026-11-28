@@ -16,7 +16,6 @@
 //! section 15 applies (nothing that needs cleanup alive while it runs). The dialog's state lives
 //! in the runtime's state, not on the stack.
 
-use bridge::raw::read_cstr;
 use bridge::windows::WinCall;
 
 /// The game's own rasterizer's list item: selected with --software; otherwise the first other
@@ -121,7 +120,7 @@ fn call_dialog_proc(c: &mut WinCall, dialog_proc: u32, message: u32, wparam: u32
 }
 
 fn text(p: u32) -> String {
-    if p == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(p)).into_owned() }
+    if p == 0 { String::new() } else { String::from_utf8_lossy(&bridge::windows::read_str(p)).into_owned() }
 }
 
 /// Runs the dialog function `function` (USER32, without the DLL name). False if it isn't one.
@@ -229,7 +228,7 @@ mod tests {
     fn list_box_selection() {
         let mut l = ListBox::default();
         assert_eq!(l.selected(), None);
-        assert_eq!(l.add(0x53d538, "Software Renderer".into()), 0);
+        assert_eq!(l.add(0x1, "Software Renderer".into()), 0);
         assert_eq!(l.add(0x1000, "Primary Display Driver RGB".into()), 1);
         assert_eq!(l.add(0x2000, "Primary Display Driver HAL".into()), 2);
         // Prefix, ignoring case, from the top (-1) or after an item, wrapping around.

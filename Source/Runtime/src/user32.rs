@@ -22,8 +22,8 @@
 //! the rules of Recompiler Design section 15 apply: nothing that needs cleanup (Vec, String,
 //! locks) is alive while it runs.
 
-use bridge::raw::{rd32, read_cstr, wr32};
 use bridge::windows::WinCall;
+use bridge::windows::types::{Msg, Point, Rect, WndClassEx};
 use crate::window::{self, Event, Request};
 use std::collections::VecDeque;
 
@@ -41,8 +41,6 @@ const FIRST_ATOM: u32 = 0xc000;
 const WM_CREATE: u32 = 0x0001;
 const WM_SIZE: u32 = 0x0005;
 const WM_ACTIVATE: u32 = 0x0006;
-/// The game's quit flag (0 running, 1 close asked, 2 ending): set by its window procedure for WM_CLOSE.
-const QUIT_FLAG: u32 = 0x535888;
 const WM_SHOWWINDOW: u32 = 0x0018;
 const WM_ACTIVATEAPP: u32 = 0x001c;
 const WM_NCCREATE: u32 = 0x0081;
@@ -53,8 +51,6 @@ const GWL_HINSTANCE: i32 = -6;
 const GWL_STYLE: i32 = -16;
 const GWL_EXSTYLE: i32 = -20;
 const GWL_USERDATA: i32 = -21;
-/// The exe's instance handle (its load address).
-const INSTANCE: u32 = 0x0040_0000;
 const SWP_NOSIZE: u32 = 0x1;
 
 struct Class {
@@ -117,7 +113,7 @@ impl User32 {
     /// message pump (`f_00403d00`) sees it and ends the game the way the game's own exit does
     /// (`f_00401f20`, `exit_with_message`).
     fn request_close(&mut self) {
-        wr32(QUIT_FLAG, 1);
+        bridge::program::QUIT.set(1);
     }
 
     /// The mouse now (picture pixels): the newest position given to the game's queue, the
@@ -262,10 +258,9 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             c.ret(2, ICON_HANDLES + (id & 0xffff));
         }
         "RegisterClassExA" => {
-            // WNDCLASSEXA: size 0, style 4, window procedure 8, ..., class name 40.
-            let p = c.arg(0);
-            let (window_proc, class_name) = (rd32(p + 8), rd32(p + 40));
-            let name = if class_name < 0x1_0000 { format!("#{class_name}") } else { String::from_utf8_lossy(&read_cstr(class_name)).into_owned() };
+            let Some(class) = c.arg_at::<WndClassEx>(0) else { c.fatal("RegisterClassExA without a class") };
+            let (window_proc, class_name) = (class.window_proc().get(), class.class_name().get());
+            let name = if class_name < 0x1_0000 { format!("#{class_name}") } else { String::from_utf8_lossy(&bridge::windows::read_str(class_name)).into_owned() };
             u.classes.push(Class { name, window_proc });
             c.ret(1, FIRST_ATOM + u.classes.len() as u32 - 1);
         }
@@ -286,17 +281,19 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             c.ret(3, 1);
         }
         "SetRect" => {
-            let p = c.arg(0);
-            for i in 0..4 {
-                wr32(p + 4 * i, c.arg(1 + i));
+            if let Some(r) = c.arg_at::<Rect>(0) {
+                r.left().set(c.arg(1) as i32);
+                r.top().set(c.arg(2) as i32);
+                r.right().set(c.arg(3) as i32);
+                r.bottom().set(c.arg(4) as i32);
             }
             c.ret(5, 1);
         }
         "CreateWindowExA" => {
             // (ex style, class, title, style, x, y, width, height, parent, menu, instance, param)
             let class = c.arg(1);
-            let class_name = if class < 0x1_0000 { format!("#{class}") } else { String::from_utf8_lossy(&read_cstr(class)).into_owned() };
-            let title = if c.arg(2) == 0 { String::new() } else { String::from_utf8_lossy(&read_cstr(c.arg(2))).into_owned() };
+            let class_name = if class < 0x1_0000 { format!("#{class}") } else { String::from_utf8_lossy(&bridge::windows::read_str(class)).into_owned() };
+            let title = c.arg_str(2).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
             let (width, height) = (c.arg(6), c.arg(7));
             let window_proc = u.classes.iter().find(|k| k.name.eq_ignore_ascii_case(&class_name)).map(|k| k.window_proc);
             let Some(window_proc) = window_proc else {
@@ -379,16 +376,21 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "PeekMessageA" => {
             // (message out, window, first, last, flags): the next message in the range (0, 0:
             // any), removed with PM_REMOVE. MSG: window, message, wParam, lParam, time, point.
-            let (out, first, last, flags) = (c.arg(0), c.arg(2), c.arg(3), c.arg(4));
+            let (out, first, last, flags) = (c.arg_at::<Msg>(0), c.arg(2), c.arg(3), c.arg(4));
             u.collect_events();
             let wanted = |m: u32| (first == 0 && last == 0) || (first..=last).contains(&m);
             let found = u.queue.iter().position(|m| wanted(m[1]));
             let result = match found {
                 Some(i) => {
                     let m = if flags & PM_REMOVE != 0 { u.queue.remove(i).unwrap() } else { u.queue[i] };
-                    let time = crate::state().clock.ticks();
-                    for (k, v) in [m[0], m[1], m[2], m[3], time, 0, 0].into_iter().enumerate() {
-                        wr32(out + 4 * k as u32, v);
+                    if let Some(out) = out {
+                        out.window().set(m[0]);
+                        out.message().set(m[1]);
+                        out.wparam().set(m[2]);
+                        out.lparam().set(m[3]);
+                        out.time().set(crate::state().clock.ticks());
+                        out.point().x().set(0);
+                        out.point().y().set(0);
                     }
                     1
                 }
@@ -399,8 +401,8 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "TranslateMessage" => {
             // (MSG): a key press that types a character gets its WM_CHAR (WM_SYSCHAR with Alt)
             // posted, to come next. Returns whether it translated.
-            let m = c.arg(0);
-            let (hwnd, message, wparam, lparam) = (rd32(m), rd32(m + 4), rd32(m + 8), rd32(m + 12));
+            let Some(m) = c.arg_at::<Msg>(0) else { c.fatal("TranslateMessage without a message") };
+            let (hwnd, message, wparam, lparam) = (m.window().get(), m.message().get(), m.wparam().get(), m.lparam().get());
             let translated = match u.input.take_char(message, wparam, lparam) {
                 Some([cm, cw, cl]) => {
                     u.queue.push_front([hwnd, cm, cw, cl]);
@@ -411,8 +413,8 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             c.ret(1, translated);
         }
         "DispatchMessageA" => {
-            let m = c.arg(0);
-            let (hwnd, message, wparam, lparam) = (rd32(m), rd32(m + 4), rd32(m + 8), rd32(m + 12));
+            let Some(m) = c.arg_at::<Msg>(0) else { c.fatal("DispatchMessageA without a message") };
+            let (hwnd, message, wparam, lparam) = (m.window().get(), m.message().get(), m.wparam().get(), m.lparam().get());
             let result = match u.window(hwnd).map(|w| w.window_proc) {
                 Some(window_proc) => call_window_proc(c, window_proc, hwnd, message, wparam, lparam),
                 None => 0,
@@ -455,9 +457,11 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             // (point): the mouse in screen coordinates: the game's window covers its 640x480
             // screen, so the point in the picture (input.rs; the centre until it moves).
             u.collect_events();
-            let (p, (x, y)) = (c.arg(0), u.input.mouse);
-            wr32(p, x);
-            wr32(p + 4, y);
+            let (x, y) = u.input.mouse;
+            if let Some(p) = c.arg_at::<Point>(0) {
+                p.x().set(x as i32);
+                p.y().set(y as i32);
+            }
             c.ret(1, 1);
         }
         "GetAsyncKeyState" => {
@@ -477,11 +481,14 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             c.ret(1, 1);
         }
         "GetClientRect" | "GetWindowRect" => {
-            let (hwnd, rect) = (c.arg(0), c.arg(1));
+            let (hwnd, rect) = (c.arg(0), c.arg_at::<Rect>(1));
             let result = match u.window(hwnd) {
                 Some(w) => {
-                    for (i, v) in [0, 0, w.width, w.height].into_iter().enumerate() {
-                        wr32(rect + 4 * i as u32, v);
+                    if let Some(r) = rect {
+                        r.left().set(0);
+                        r.top().set(0);
+                        r.right().set(w.width as i32);
+                        r.bottom().set(w.height as i32);
                     }
                     1
                 }
@@ -505,7 +512,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
                 GWL_EXSTYLE => &mut w.ex_style,
                 GWL_USERDATA => &mut w.user_data,
                 GWL_HINSTANCE if !set => {
-                    c.ret(n, INSTANCE);
+                    c.ret(n, bridge::windows::INSTANCE);
                     return true;
                 }
                 _ => {
