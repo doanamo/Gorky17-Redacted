@@ -443,9 +443,10 @@ pub struct Buffer {
 }
 
 impl Buffer {
-    /// The `len` bytes at a Windows pointer; None for null.
+    /// The `len` bytes at a Windows pointer, cut where guest memory ends (4 GB); None for null.
     pub fn at(address: u32, len: u32) -> Option<Buffer> {
-        NonZeroU32::new(address).map(|address| Buffer { address, len })
+        let room = (1u64 << 32) - address as u64;
+        NonZeroU32::new(address).map(|address| Buffer { address, len: (len as u64).min(room) as u32 })
     }
     /// Its guest address, to hand back to the game.
     pub fn address(self) -> u32 {
@@ -468,8 +469,9 @@ impl Buffer {
     }
     /// Runs `f` on its bytes, without a copy (pixels).
     pub fn with<R>(self, f: impl FnOnce(&[u8]) -> R) -> R {
-        // SAFETY: guest memory is one reserved 4 GB block, so any 32-bit range lies inside it;
-        // only this game thread touches it while `f` runs (threads.rs: one thread at a time).
+        // SAFETY: guest memory is one mapped block of 4 GB (and a page), and a buffer never runs
+        // past 4 GB (`at`, `part`); only this game thread touches it while `f` runs (threads.rs:
+        // one thread at a time).
         f(unsafe { std::slice::from_raw_parts(machine::base().add(self.address.get() as usize), self.len as usize) })
     }
     /// Runs `f` on its bytes to change them in place (pixels).
@@ -516,5 +518,21 @@ impl Buffer {
     pub fn write_dwords(self, values: &[u32]) {
         let bytes: Vec<u8> = values.iter().flat_map(|w| w.to_le_bytes()).collect();
         self.write(&bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Buffer;
+
+    #[test]
+    fn buffers_end_at_4_gb() {
+        assert_eq!(Buffer::at(0, 16), None);
+        assert_eq!(Buffer::at(0x1000, 16).map(|b| b.len()), Some(16));
+        assert_eq!(Buffer::at(0xffff_fff0, 0x100).map(|b| b.len()), Some(0x10));
+        assert_eq!(Buffer::at(0xffff_ffff, u32::MAX).map(|b| b.len()), Some(1));
+        let b = Buffer::at(0xffff_fff0, 0x10).unwrap();
+        assert_eq!((b.part(8, 100).address(), b.part(8, 100).len()), (0xffff_fff8, 8));
+        assert_eq!(b.part(100, 4).len(), 0);
     }
 }

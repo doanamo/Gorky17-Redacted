@@ -6,7 +6,7 @@ Hard facts about running the recompiled game on macOS that the code doesn't show
 ## How the runtime works
 
 ### Guest memory and the null guard
-- **Layout:** the whole 4 GB guest space is one reservation (`bridge::windows::memory` has the map); the first 64 KB is inaccessible, as on Windows.
+- **Layout:** the whole 4 GB guest space is one reservation (`bridge::windows::memory` has the map); the first 64 KB is inaccessible, as on Windows. One host page more is mapped past 4 GB, so a 16- or 32-bit access at the last addresses stays inside the mapping (the generated C and the bridge do no bounds checks), and the bridge cuts a Windows buffer at 4 GB, so a game-supplied pointer and length can never reach past it.
 - **Null guard:** macOS reports a protected-page access as SIGBUS, not SIGSEGV. A guest fault prints one line naming read/write and the recompiled function, exit code 2; a fault outside guest memory crashes normally (139). Written in C because it needs the arm64 `ucontext_t`. Check: `test_memory_guard.c` in `TestRuntime.sh`.
 - **Limits:** no register dump, no guest instruction address; only the game thread has an alternate signal stack, so a native stack overflow on the loading thread is not reported.
 

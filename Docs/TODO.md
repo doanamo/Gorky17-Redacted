@@ -68,7 +68,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
-- `bridge::windows::Buffer` takes any address and length from the game: a range that runs past 4 GB (a pointer near the top with a large length) makes a host slice past guest memory's mapping, undefined behaviour reached from safe runtime code; `Buffer::at` should refuse or clamp it [Bridge · High]
 - A hero whose name method returns null (half torn down, not fully loaded) now stops the game with a fatal error in `party.rs` (`give_items`, `hero_named`: the name is declared non-null); the code before the bridge moved nothing then [Gameplay · Medium]
 - `#[game_function(..., untyped, hook = replace)]` compiles without making `replace` or `original`, yet the function counts as hooked, so every start stops with "declared hooked but has no hook"; the macro should refuse it [Bridge · Low]
 - `span_patch.rs`' test no longer covers the patcher's two legitimate callers (the runtime cannot build those `Caller`s): the bridge should declare them so the test can check they are not redirected [Verify · Low]

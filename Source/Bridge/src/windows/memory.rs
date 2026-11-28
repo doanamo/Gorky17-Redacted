@@ -44,7 +44,10 @@ const HOST_PAGE: u32 = 0x4000;
 /// The lowest 64 KB then become inaccessible, as on Windows, so guest null pointers crash.
 /// Once at startup (the runtime's unit tests: once per test program).
 pub fn reserve() {
-    let p = unsafe { mmap(std::ptr::null_mut(), 1usize << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) };
+    // Past the 4 GB, one more host page: a word read or written at the last addresses (a 32-bit
+    // value at 0xffff_fffe) stays inside the mapping. Longer runs are cut at 4 GB (`Buffer`).
+    let size = (1usize << 32) + HOST_PAGE as usize;
+    let p = unsafe { mmap(std::ptr::null_mut(), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) };
     if p as isize == -1 {
         eprintln!("cannot reserve 4 GB of guest memory");
         std::process::exit(3);
