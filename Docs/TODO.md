@@ -124,7 +124,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Optimisation
 
-- The Windows door's per-call costs: `name_of` locks the names' mutex on every Windows call, `placeholder` searches the names linearly, and `--trace` formats and stores a string for every copied-code call (once per drawn line in the Software Renderer) [Low]
 - `widescreen::over_layer` copies the locked picture twice per draw over the scaled panel (tooltip, cursor text, software cursor); comparing `after` in place, as before the bridge, saves up to 2.4 MB of copying a frame [Low]
 - `item_reuse::next_of_kind` calls the game's `as_item` on every object in the level before filtering on id and deleted; filtering first saves hundreds of guest calls per item use [Low]
 

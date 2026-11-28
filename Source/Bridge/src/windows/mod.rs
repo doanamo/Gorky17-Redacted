@@ -14,7 +14,8 @@ use crate::value::{GuestValue, Handle, TOKEN, Var};
 use crate::Caller;
 use std::num::NonZeroU32;
 use std::ffi::{CStr, c_char};
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, OnceLock, RwLock};
 
 pub mod com;
 pub mod directshow;
@@ -148,29 +149,41 @@ fn handlers() -> &'static Handlers {
     })
 }
 
-/// The Windows function names by placeholder (index = address - IMPORT_BASE): the exe's imports
-/// first, then any made at run time (GetProcAddress, COM methods, callbacks of our own).
-static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+/// The Windows function names with a placeholder: the exe's imports first, then any made at run
+/// time (GetProcAddress, COM methods, callbacks of our own). Made at startup and now and then
+/// after; read on every call to a Windows function, hence a read-write lock.
+struct Names {
+    /// By placeholder (index = address - IMPORT_BASE).
+    list: Vec<&'static str>,
+    /// Each name's index in `list`.
+    index: HashMap<&'static str, u32>,
+}
+
+static NAMES: LazyLock<RwLock<Names>> = LazyLock::new(|| RwLock::new(Names { list: Vec::new(), index: HashMap::new() }));
 
 /// The placeholder address for the Windows function `name` ("KERNEL32.DLL!GetVersion"), made
 /// the first time; a call to it reaches the runtime's handler as a `WinCall` of that name.
 pub fn placeholder(name: &str) -> u32 {
-    let mut names = NAMES.lock().unwrap();
-    let index = names.iter().position(|n| *n == name).unwrap_or_else(|| {
-        names.push(Box::leak(name.to_string().into_boxed_str()));
-        names.len() - 1
+    if let Some(&index) = NAMES.read().unwrap().index.get(name) {
+        return IMPORT_BASE + index;
+    }
+    let mut names = NAMES.write().unwrap();
+    let names = &mut *names;
+    let index = *names.index.entry(Box::leak(name.to_string().into_boxed_str())).or_insert_with_key(|name| {
+        names.list.push(name);
+        names.list.len() as u32 - 1
     });
-    IMPORT_BASE + index as u32
+    IMPORT_BASE + index
 }
 
 /// Every Windows function name with a placeholder, in placeholder order.
 pub fn names() -> Vec<&'static str> {
-    NAMES.lock().unwrap().clone()
+    NAMES.read().unwrap().list.clone()
 }
 
 fn name_of(address: u32) -> Option<&'static str> {
     let index = address.checked_sub(IMPORT_BASE)? as usize;
-    NAMES.lock().unwrap().get(index).copied()
+    NAMES.read().unwrap().list.get(index).copied()
 }
 
 /// A call of a Windows function, at its start: its arguments on the stack above the return
@@ -253,8 +266,10 @@ impl WinCall {
 }
 
 thread_local! {
-    /// Copied and generated code addresses already traced (once each).
-    static TRACED: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+    /// Copied code addresses already traced (once each).
+    static TRACED_COPIES: std::cell::RefCell<HashSet<u32>> = Default::default();
+    /// Generated code already traced (once per address and kind: the line).
+    static TRACED_GENERATED: std::cell::RefCell<HashSet<String>> = Default::default();
 }
 
 /// Every call to an address that isn't a recompiled function: Windows functions (placeholders),
@@ -278,7 +293,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
     // The Software Renderer calls its copied span code for every line it draws, so only the
     // first call of each address is traced.
     if unsafe { rt_copied_code(c, addr) } != 0 {
-        if trace && TRACED.with(|t| t.borrow_mut().insert(format!("copied {addr:#x}"))) {
+        if trace && TRACED_COPIES.with(|t| t.borrow_mut().insert(addr)) {
             eprintln!("call copied code {addr:#x} (hand-written C; first call, later ones not traced)");
         }
         return;
@@ -292,7 +307,7 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
             if n > 0 {
                 let text = String::from_utf8_lossy(&text[..(n as usize).min(text.len() - 1)]).to_string();
                 let line = format!("call generated code {addr:#x} ({text}; hand-written C; first call, later ones not traced)");
-                if TRACED.with(|t| t.borrow_mut().insert(line.clone())) {
+                if TRACED_GENERATED.with(|t| t.borrow_mut().insert(line.clone())) {
                     eprintln!("{line}");
                 }
             }
