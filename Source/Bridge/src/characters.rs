@@ -29,9 +29,16 @@ pub struct Character {
     queue_write: u32,
     #[at(0x30cc)]
     queue_read: u32,
-    /// Non-zero while a cutscene hides it ("away").
+    /// Non-zero while a cutscene hides it ("away"), and for good once it has died
+    /// (`character_die`).
     #[at(0x3114)]
     away: u32,
+    /// Non-zero once its death's fade-out has started (`ACTION_START_FADE`): `character_update`
+    /// then takes the tuning variable fighter_fade_speed from the fade counter +0x311c (255,
+    /// drawn as the body's alpha) each tick, and at 0 sets the object's +0x60, which takes it out
+    /// of the location.
+    #[at(0x3118)]
+    fading: u32,
     /// Its drawing state (`character_draw`): 0 plain, `DRAW_ELECTRIFIED`, 3 and 4 with an
     /// attachment placed, 6 fading by +0x3260; set by its queued actions.
     #[at(0x3120)]
@@ -61,8 +68,18 @@ pub struct Character {
     /// the game's status label has no text for it (status_label.rs adds one). The turns of a
     /// state count down at the end of its own side's turn (enemy_turn_start for the heroes',
     /// enemy_turn_end for the enemies'); it misses its side's turns while above 0.
+    /// Who started its last state (fighter_start_state's attacker; not set before one starts):
+    /// when a state's damage at the start of its turn kills it (f_004903d0), a hero there gets
+    /// the kill (f_0048fd40).
+    #[at(0x2_48d8)]
+    state_attacker: Option<Character>,
     #[at(0x2_48e0)]
     frozen: i32,
+    /// Poisoned, by level (fighter_start_state sets 3; 0 when not): the start of its side's turn
+    /// (f_004903d0) takes 5, 10 or 15 health for level 1, 2 or 3 through its vtable 0xcc
+    /// (fighter_hit), shown as an effect on it.
+    #[at(0x2_48e4)]
+    poisoned: i32,
     /// Turns left tranquilized (fighter_start_state; 0 when not): it can neither move nor attack.
     #[at(0x2_48f4)]
     tranquilized: i32,
@@ -126,6 +143,17 @@ pub fn body_owner() -> Option<Character> {
 #[game_function(0x0042_1cf0, untyped, guess)]
 pub fn actor_create();
 
+/// A character's death: sets `away`, then queues the animation "death" (kind 0x13), a step
+/// that waits for its end (0x1b), an `ACTION_WAIT` of the tuning variable actor_fade_delay's
+/// ticks and `ACTION_START_FADE`; the party is rebuilt when it is a hero (f_00481ce0).
+#[game_function(0x0042_5340, untyped, sure)]
+pub fn character_die();
+
+/// A character's tick (thiscall): its action queue (`action`), the death's fade-out
+/// (`fading`), its busy countdown (`unit_busy`).
+#[game_function(0x0042_62d0, untyped, sure)]
+pub fn character_update();
+
 /// Draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body.
 #[game_function(0x0042_94f0, untyped, guess)]
 pub fn character_draw_weapon();
@@ -158,6 +186,8 @@ pub struct QueuedAction {
 pub const ACTION_QUEUE_LENGTH: u32 = 512;
 /// A queued step that waits its `count` of ticks.
 pub const ACTION_WAIT: u32 = 0x16;
+/// A queued step that starts the death's fade-out (`fading`); done at once.
+pub const ACTION_START_FADE: u32 = 0x2c;
 /// A queued step that ends the draw state (back to 0).
 pub const ACTION_END_STATE: u32 = 0x2e;
 

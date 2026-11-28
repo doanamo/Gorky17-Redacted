@@ -214,6 +214,9 @@ pub struct State {
     /// --original-enemy-ai: enemies plan as the original, often keeping out of the heroes' reach
     /// when they cannot attack (enemy_ai.rs; by default they close in and attack when they can).
     pub aggressive_enemies: bool,
+    /// --original-death-wait: the enemies' turn waits for a unit that died there to fade out
+    /// completely, as the original (death_wait.rs; by default until its death animation ends).
+    pub original_death_wait: bool,
     /// --original-stun-turns: the player's freezing and tranquilizing weapons stun an enemy for
     /// two turns, as the original (stun_turns.rs; by default one).
     pub short_stuns: bool,
@@ -710,6 +713,7 @@ fn game() {
         enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
         aggressive_enemies: !flag("--original-enemy-ai"),
         short_stuns: !flag("--original-stun-turns"),
+        original_death_wait: flag("--original-death-wait"),
         software_zoom: flag("--software-zoom"),
         frame_arrows: flag("--frame-arrows"),
         original_arrows: flag("--original-arrows"),

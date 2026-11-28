@@ -86,6 +86,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Enemies join the fight**: an enemy out of reach closes in, taking the safest of the nearest squares, and queues behind units in its way; one that can attack does, even outnumbered. `enemy_ai.rs`. Off: `--original-enemy-ai`.
 - **One-turn stuns**: darts, stun grenades, the stun gun and the liquid nitrogen thrower stun an enemy for its next turn only (the original: two). `stun_turns.rs`. Off: `--original-stun-turns`.
 - **Shorter enemy-turn pauses**: the waits at the enemy turn's start, before an enemy's attack and after turn effects cut to a third, none before the next enemy; walking and attacks keep their timing. `enemy_turn.rs`. Off: `--original-enemy-pauses` (`--enemy-pauses`, `--enemy-gap PERCENT`).
+- **No wait for fading bodies**: in the enemies' turn, a unit killed by a poison or fire effect holds the turn only for its death animation; the next effect starts while the body fades. `death_wait.rs`. Off: `--original-death-wait`.
 - **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--original-span-patch`.
 
 ## Less work for the same picture

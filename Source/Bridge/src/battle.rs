@@ -329,7 +329,9 @@ pub const ENEMY_TURN_START_WAIT: Var<i32> = Var::at(0x006c_4ea0);
 pub const ENEMY_TURN_AFTER_ATTACK_WAIT: Var<i32> = Var::at(0x006c_4ea4);
 /// After each start- or end-of-turn effect shown on a unit (60).
 pub const ENEMY_TURN_EFFECT_WAIT: Var<i32> = Var::at(0x006c_4ebc);
-/// The enemy acting now (none between enemies).
+/// The enemy acting now (none between enemies), or the unit whose start- or end-of-turn effect
+/// shows (a hero too); while that unit is dead the effect phases wait until fighter_tick clears
+/// it at the end of its fade-out (death_wait.rs).
 pub const ACTING_ENEMY: Var<Option<Unit>> = Var::at(0x006c_4e8c);
 
 /// A unit's busy countdown (+0x319c) above 0: 3 while it moves, then counts down; enemy_turn_update waits on the acting enemy until it is 0.
@@ -565,6 +567,11 @@ pub fn battle_use_healing_item();
 #[game_function(0x0047_c120, untyped, sure)]
 pub fn attack_start();
 
+/// A fighter's tick (its class's vtable): character_update, then, once its fade-out has ended
+/// (+0x60 set, `Character::fading`), clears ACTING_ENEMY when it is this one.
+#[game_function(0x0048_e970, untyped, sure)]
+pub fn fighter_tick();
+
 /// Thiscall on a unit, (x, y, unused): takes it off its grid square and puts it on (x, y) (grid_x, grid_y); the enemy planner moves the enemy to each square it tries, then back.
 #[game_function(0x0048_eed0, thiscall, sure)]
 pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
@@ -572,6 +579,12 @@ pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
 /// A fighter's skill with a weapon (by id), in percent: 10 x its level with it (item_level_for_hero; 100 below level 1); weapon_attack_roll's damage clusters at this share.
 #[game_function(0x0048_fe10, thiscall, sure)]
 pub fn fighter_weapon_skill(this: Unit, weapon_id: u32) -> i32;
+
+/// A fighter's death (thiscall, two arguments): its states cleared, `character_die` (vtable
+/// 0xc4), then an enemy's death checks for the battle's end (f_00498200: victory_begin when no
+/// enemy is left alive).
+#[game_function(0x0049_0570, untyped, guess)]
+pub fn fighter_death();
 
 /// Thiscall on a fighter (its vtable 0xcc), (damage, weapon, attacker, apply): nothing when away; fighter_take_hit when apply is set, then the hit's effects.
 #[game_function(0x0049_0e80, untyped, guess)]
@@ -621,7 +634,7 @@ pub fn enemy_turn_start();
 #[game_function(0x0049_8550, untyped, guess)]
 pub fn enemy_turn_end();
 
-/// The enemies' turn, one tick: waits on the countdowns ENEMY_TURN_*_WAIT and the acting enemy (ACTING_ENEMY, unit_busy); picks the next enemy.
+/// The enemies' turn, one tick: waits on the countdowns ENEMY_TURN_*_WAIT and the acting enemy (ACTING_ENEMY, unit_busy; in the effect phases, on a dead one until it is cleared); picks the next enemy.
 #[game_function(0x0049_8650, untyped, sure)]
 pub fn enemy_turn_update();
 

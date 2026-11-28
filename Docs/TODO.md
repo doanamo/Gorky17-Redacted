@@ -78,6 +78,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Split `render/renderer.rs` (the Direct3D path on Metal, one `Renderer` with an impl of about 1,800 lines) into modules by job: set-up and pipelines, textures and their copies, the draw path, locks and the picture's paint, the frame's end; the helpers and tests follow what they serve [Medium]
 - Hooks an exception can cross: list the hooked functions (`hook = replace` or `entry`) that sit between a game `throw` and its `catch` (`ExceptionUsage.py` against the bridge's declared hooks), check their hooks keep no `Drop` values or locks across game calls (`Design.md`, section 15, rule 2), and make that list a check so a new hook on one is noticed [Low]
+- Check whether any cutscene sets a unit's +0x3114 (the bridge's `away`): `character_die` sets it for good at a death, and the enemy turn, the hit code and the victory check read it as "dead"; if only deaths set it, rename it `dead` [Low]
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
 - Tests: the `newgame` group skips the start-up videos, so its opening never has the Direct3D bridge's marked black under the video (`RUNTIME.md`, "Video layer"); add a run that plays them briefly (`--skip-videos-after 3`) and checks the opening's video layer [Low]
 
