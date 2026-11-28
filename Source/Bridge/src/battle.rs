@@ -101,6 +101,9 @@ pub struct Unit {
     /// Non-zero while a cutscene hides it ("away").
     #[at(0x3114)]
     away: u32,
+    /// Its busy countdown (`unit_busy`): above 0 while it moves (3), then counting down.
+    #[at(0x319c)]
+    busy: i32,
     /// Its armour, an item: a hero's worn armour, an enemy's from its template (the armour's
     /// value and immunities, `Item::armour_value`, `Item::immune`).
     #[at(0x3258)]
@@ -573,9 +576,9 @@ pub fn selection_brackets_draw();
 #[game_function(0x0047_ba50, untyped, sure)]
 pub fn battle_use_healing_item();
 
-/// Thiscall on the battle grid, (attacker, its x, y, target x, y, weapon, ...): an attack: the weapon's ammo (vtable 0x104, 0xcc), its targets (0xe8), weapon_attack_roll (0xec), the attack's animation; 0 when it starts, 1-3 when refused (messages 0x201, 0x202, 0x20d).
-#[game_function(0x0047_c120, untyped, sure)]
-pub fn attack_start();
+/// An attack (this: the battle, whose first field is GRID's grid; the last argument is 1 from the aiming mode): the weapon's reach and ammo (vtable 0x104, 0xcc), its targets (0xe8), weapon_attack_roll (0xec), the attack's animation; 0 when it starts, 1-3 when refused (messages 0x201, 0x202, 0x20d); heroes' and enemies' attacks alike; hooked (attack_cards.rs).
+#[game_function(0x0047_c120, thiscall, sure, hook = replace)]
+pub fn attack_start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> u32;
 
 /// A fighter's tick (its class's vtable): character_update, then, once its fade-out has ended
 /// (+0x60 set, `Character::fading`), clears ACTING_ENEMY when it is this one.

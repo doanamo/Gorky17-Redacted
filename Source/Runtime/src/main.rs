@@ -106,8 +106,8 @@
 //!   --original-status-label  no "frozen" in the label over a frozen character (the original
 //!                      has no text for it; status_label.rs)
 //!   --original-unit-info  a unit's info beside the mouse, as the original, not cards beside the
-//!                      units, and no attack preview while aiming (unit_cards.rs,
-//!                      attack_preview.rs)
+//!                      units, no attack preview while aiming and no targets' cards
+//!                      during an attack (unit_cards.rs, attack_preview.rs, attack_cards.rs)
 //!   --original-shock-end  Metal: the electrified look stops at once when the state ends,
 //!                      not fading out (shock_fade.rs)
 //!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)

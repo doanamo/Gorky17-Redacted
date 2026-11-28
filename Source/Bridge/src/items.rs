@@ -137,6 +137,17 @@ impl Item {
             (efficiency > 0).then_some(efficiency)
         })
     }
+
+    /// The tiles a hit at tile `to` from tile `from` covers (`area`, as `hit_efficiency`); none
+    /// when the hit can't be made.
+    pub fn hit_tiles(self, from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+        crate::value::with_stack_bytes(&[0; AREA_SCRATCH], |at| {
+            let count = Var::<i32>::at(at.get());
+            let efficiency = self.area(from.0, from.1, to.0, to.1, Some(Var::<u8>::at(at.get() + 4)), Some(count), -1);
+            let n = if efficiency > 0 { count.get().clamp(0, (AREA_SCRATCH as i32 - 4) / 2) as u32 } else { 0 };
+            (0..n).map(|i| (Var::<i8>::at(at.get() + 4 + 2 * i).get() as i32, Var::<i8>::at(at.get() + 5 + 2 * i).get() as i32)).collect()
+        })
+    }
 }
 
 /// The scratch buffer `hit_efficiency` gives `area`: the count and the tiles, 2 bytes each (as

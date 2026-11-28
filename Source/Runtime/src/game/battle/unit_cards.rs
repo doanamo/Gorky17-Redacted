@@ -29,7 +29,8 @@
 //! the tile's middle from the unit's screen rectangle's bottom middle (which also stands in when
 //! that fails), the widescreen zoom undone and put back around it. Cards stay within the screen and above the battle panel;
 //! one that would overlap a card placed before it (they are placed top to bottom) is moved the
-//! least it takes to clear it. `--original-unit-info` turns the cards off (with the attack preview).
+//! least it takes to clear it. While an attack plays, its targets' cards join the others
+//! (attack_cards.rs). `--original-unit-info` turns the cards off (with the attack preview).
 
 use crate::game::items::item_tooltip::color;
 use bridge::battle::{
@@ -398,9 +399,10 @@ fn draw_card(card: &Card, at: Box) {
 }
 
 /// Draws cards for the units with their rows and the most damage a hit could do (shown on the
-/// health bar), each below its unit, clear of each other. The mouse and TOOLTIP_TEXT are as
-/// before afterwards.
-pub fn draw_cards(units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
+/// health bar), and plain ones for the targets of the attack under way (attack_cards.rs), each
+/// below its unit, clear of each other. The mouse and TOOLTIP_TEXT are as before afterwards.
+pub fn draw_cards(mut units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
+    super::attack_cards::add_targets(&mut units);
     if units.is_empty() {
         return;
     }

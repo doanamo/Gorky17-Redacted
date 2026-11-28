@@ -96,8 +96,8 @@ pub fn signature_hide();
 #[game_function(0x0045_aad0, untyped, guess)]
 pub fn signature_draw();
 
-/// location_frame's last step: the current mode's draw (CURRENT_MODE, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches.
-#[game_function(0x0045_ac10, untyped, sure)]
+/// location_frame's last step: the current mode's draw (CURRENT_MODE, vtable +8; the level-up popup draws here) and, while 0x64eb14 is set (PANORAMA_ON), the cutscene letterbox: black bars 640 wide at the top and bottom, 0x64eafc rows; widened by width patches; hooked (attack_cards.rs).
+#[game_function(0x0045_ac10, cdecl, sure, hook = replace)]
 pub fn location_mode_draw();
 
 /// Thiscall: the constructor of a level (class 0x50b888, for every .lev: object_load, f_00473cd0): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).

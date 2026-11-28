@@ -13,7 +13,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
-#   aim      a click on the battle panel while aiming cancels the aim, the damage preview under the crosshair (~20 s)
+#   aim      a click on the battle panel while aiming cancels the aim, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
 #   items    the item list panel in columns, a click on an item of the second column (~15 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
@@ -517,6 +517,14 @@ group_aim() {
     run "$d/preview.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPreview.txt --quit-after-frames 1360 \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PreviewLoad"
     expect "aim: the preview card on the spider"   "$(grep -E '^gorky17: attack preview: ' "$d/preview.txt" | sed 's/^gorky17: attack preview: //' | paste -sd'|' -)" "35-44? damage, 100% hit"
+    # attack_cards.rs (attack_start's hook): BattleAttackCards.txt fires the rocket at the spider
+    # with the mouse moved off it, then ends the turn and the spider attacks Sullivan: each
+    # attack keeps its one target's card until the attacker and target stop acting, plus 1 s.
+    use_battle_save "$d/CardsLoad"
+    run "$d/cards.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 2500 \
+        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/CardsLoad"
+    expect "aim: the targets' cards, both attacks" "$(grep -E '^gorky17: attack cards: ' "$d/cards.txt" | sed 's/^gorky17: attack cards: //' | paste -sd'|' -)" \
+        "1 target(s) from 6,6 at 2,6|over after 4.41 s|1 target(s) from 4,5 at 6,6|over after 5.78 s"
 }
 
 group_items() {
