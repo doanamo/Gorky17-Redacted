@@ -79,7 +79,6 @@ Things the original game does on purpose or by oversight that the port could do 
 - Declare each hook in one place: a `hook` argument in `#[game_function]` (`Source/Bridge/macros`), with `hooks.txt`'s function lines generated from the declarations [Low]
 - Tests: give `ReproChest.sh` a scenario that does not depend on the user's quick save and reaches the bug (a hero without a stack of some ammo: Medusa, or a stack lost with `--original-inventory`), so the chest hook's typed path (window rows, world objects, `find_owner_item_stack`, `original`) runs; it has not run since the port to the bridge [Medium]
 - Tests: `ReproParty.sh` and `ReproMacFadden.sh` start from the user's own saves (slot 1, the quick save), which have moved on: neither reaches its case any more (no hero leaves, MacFadden is not in the party), so `party.rs` has not run since the port to the bridge. Give them saves of their own or a scenario made with the console (`level`, a scriptlet that removes a hero) [Medium]
-- Tests: `TestRuntime.sh build`'s "replacement hooks generated" expects an older hook list: the generated code also has 0x454c80, 0x45b920 and 0x47ad40 (all in hooks.txt). Check they belong there and update the expected list [Low]
 
 ## Runtime
 
