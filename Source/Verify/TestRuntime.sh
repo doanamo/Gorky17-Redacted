@@ -13,7 +13,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
-#   aim      a click on the battle panel while aiming cancels the aim, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
+#   aim      a click on the battle panel while aiming cancels the aim, one on empty ground does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
 #   items    the item list panel in columns, a click on an item of the second column (~15 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
@@ -502,12 +502,15 @@ group_aim() {
     # hidden behind it); now a click on the panel is first given to battle_panel_update
     # (f_004b2440), as the normal mode does, and cancels the aim. BattleAimPanel.txt aims (frame
     # 1010) and clicks on the panel (1110): the Mac's cursor is the crosshair from 1011, the pointer
-    # again at 1111. (A right click still cancels, a click on the ground still attacks: the original.)
+    # again at 1111. (A right click still cancels: the original.) Before that, at 1050, a click on
+    # an empty tile next to Cole (fists: weapon class 0xa) is ignored (empty_attack.rs) and the aim
+    # stays; the original punches the empty tile.
     use_battle_save "$d/AimLoad"
     run "$d/aim.txt" --trace --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPanel.txt --quit-after-frames 1200 --saves "$d/AimLoad"
     local R="$d/aim.txt"
     expect "aim: ends at frame 1200"          "$code" 4
     expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' "$R" | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "mode 0x452520 is running|click on the battle panel in mode 0x452520, cancelled"
+    expect "aim: the empty tile not attacked"  "$(grep -E '^gorky17: empty attack: ' "$R" | sed 's/^gorky17: empty attack: //' | paste -sd'|' -)" "nothing to hit at 5,4 (weapon class 0xa), the click ignored"
     expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' "$R" | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
         "1011: 45x45, hotspot 22,22|1041: 45x45, hotspot 22,22|1101: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
     # attack_preview.rs (aim_mode_draw's hook): BattleAimPreview.txt aims Sullivan's rocket

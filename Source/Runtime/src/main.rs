@@ -108,6 +108,8 @@
 //!   --original-unit-info  a unit's info beside the mouse, as the original, not cards beside the
 //!                      units, no attack preview while aiming and no targets' cards
 //!                      during an attack (unit_cards.rs, attack_preview.rs, attack_cards.rs)
+//!   --original-empty-attacks  a click while aiming attacks the tile even when the hit would
+//!                      cover no unit (empty_attack.rs)
 //!   --original-shock-end  Metal: the electrified look stops at once when the state ends,
 //!                      not fading out (shock_fade.rs)
 //!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
@@ -366,6 +368,9 @@ pub struct State {
     /// --original-unit-info: a unit's info beside the mouse as in the original, no cards beside
     /// the units and no attack preview while aiming (unit_cards.rs, attack_preview.rs).
     pub original_unit_info: bool,
+    /// --original-empty-attacks: a click while aiming attacks the tile even when the hit would
+    /// cover no unit, as in the original (empty_attack.rs).
+    pub original_empty_attacks: bool,
     /// --original-shock-end: the electrified look stops at once when the state ends, as in the
     /// original, instead of fading out (shock_fade.rs).
     pub original_shock_end: bool,
@@ -787,6 +792,7 @@ fn game() {
         original_text_edges: flag("--original-text-edges"),
         original_status_label: flag("--original-status-label"),
         original_unit_info: flag("--original-unit-info"),
+        original_empty_attacks: flag("--original-empty-attacks"),
         original_shock_end: flag("--original-shock-end"),
         original_depth_lock: flag("--original-depth-lock"),
         original_interface_lock: flag("--original-interface-lock"),

@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, enemy_ai, enemy_damage, enemy_health, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards};
+use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -62,7 +62,11 @@ pub fn install() {
         battle::threat_at::replace(enemy_ai::threat),
         battle::path_distance::replace(enemy_ai::distance),
         battle::grid_cell_free::replace(enemy_ai::cell_free),
-        battle::aim_mode_update::replace(|mode| aim::update(mode, &aim::AIM)),
+        // A click on the panel cancels the aim (aim.rs); one that would hit nothing does nothing.
+        battle::aim_mode_update::replace(|mode| match aim::update(mode, &aim::AIM) {
+            Flow::RunOriginal => empty_attack::update(mode),
+            done => done,
+        }),
         battle::aim_mode_draw::replace(attack_preview::aim_draw),
         // While an attack plays, its targets keep cards (attack_cards.rs).
         battle::attack_start::replace(attack_cards::start),

@@ -1,5 +1,6 @@
 # Aiming and the battle panel (aim.rs, --trace; TestRuntime.sh): loads the battle repro save, walks
-# into the first battle as Battle.txt does, starts an attack aim and clicks on the panel.
+# into the first battle as Battle.txt does, starts an attack aim, clicks on an empty tile (ignored)
+# and then on the panel.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
@@ -11,5 +12,6 @@
 1000 move 125 445   # the attack box (fists)
 1010 click left     # attack mode: the cursor a crosshair
 1040 move 330 250   # on a red tile next to Cole (frame 16)
+1050 click left     # no unit there: nothing happens, the aim stays (empty_attack.rs)
 1100 move 60 445    # onto the panel
 1110 click left     # a click on the panel: the aim ends, the pointer is back

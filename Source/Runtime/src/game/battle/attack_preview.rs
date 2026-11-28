@@ -196,7 +196,7 @@ struct Preview {
 
 /// The units the hit covers, in the order the game lists them (`weapon_targets`: the mode's area
 /// tiles, each unit once), without units away.
-fn covered(mode: AimMode) -> Vec<Unit> {
+pub(super) fn covered(mode: AimMode) -> Vec<Unit> {
     let Some(grid) = GRID.get() else { return Vec::new() };
     let mut units: Vec<Unit> = Vec::new();
     for i in 0..mode.area_count().get().clamp(0, 1000) as u32 {
