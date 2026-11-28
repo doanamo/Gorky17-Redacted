@@ -62,10 +62,11 @@ fn next_of_kind(used: Item, owner: &[u8]) -> Option<Item> {
         return None;
     }
     let id = used.id().get();
+    // Id and deleted mark are every object's: they are checked before asking the game whether
+    // the object is an item, so only the few candidates cost a call.
     world::objects(MAX_OBJECTS)
-        .filter(|&o| o != used.object())
+        .filter(|&o| o != used.object() && o.id().get() == id && o.deleted().get() == 0)
         .filter_map(WorldObject::as_item)
-        .filter(|o| o.id().get() == id && o.deleted().get() == 0)
         .find(|o| {
             let place = o.place().get_checked().map(|p| p.get());
             place.is_some_and(|p| p == PLACE_BAG || p == PLACE_HAND) && o.owner().get_checked().is_some_and(|n| n.eq_ignore_ascii_case(owner))

@@ -124,7 +124,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Optimisation
 
-- `item_reuse::next_of_kind` calls the game's `as_item` on every object in the level before filtering on id and deleted; filtering first saves hundreds of guest calls per item use [Low]
 
 ### Rendering and GPU
 
