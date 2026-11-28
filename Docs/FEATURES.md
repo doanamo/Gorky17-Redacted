@@ -72,7 +72,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Click cancels a target mode** without the panel acting on it. `aim.rs`. Off: none.
 - **Hidden panel comes back** when a battle or cutscene starts or ends and after a location loads. `hud_restore.rs`. Off: `--original-hud`.
 - **Unit info on the unit**: in a battle, a hovered unit's health, name and known immunities show as a card just below the unit's feet instead of at the mouse; heroes' health bars are green. Cards stay put while the unit animates or the mouse moves, and never overlap each other. `unit_cards.rs`. Off: `--original-unit-info`.
-- **Attack preview**: while aiming, each unit the hit would cover (all of a grenade's blast) gets a card; on its left are the damage it would take ("?" while its armour is unknown), the hit chance and the attacker's level with the weapon. `attack_preview.rs`, `texts.txt`. Off: `--original-unit-info`.
+- **Attack preview**: while aiming, each unit the hit would cover (all of a grenade's blast) gets a card; on its left are the damage it would take ("?" while its armour is unknown), the hit chance and the attacker's level with the weapon. The part of its health bar the most damage would take pulses (all of it when the hit could kill). `attack_preview.rs`, `texts.txt`. Off: `--original-unit-info`.
 - **Frozen in the status label**: a frozen character's label says so ("frozen", "zamrożony", in the release's language), alone or after its other states. `status_label.rs`, `texts.txt`. Off: `--original-status-label`.
 - **Loading spinner** shows at least two full turns. `loading.rs`. Off: none.
 - **Developer console** opens with F11 or ` ~ without the developer switch. `console.rs`. Off: `--original-console`.

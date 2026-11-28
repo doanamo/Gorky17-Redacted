@@ -327,11 +327,11 @@ pub fn aim_draw(mode: BattleMode) -> Flow {
         (Some(hero), Some(weapon)) if !previews.is_empty() => item_level_for_hero(hero, weapon.id().get()),
         _ => 0,
     };
-    let mut cards: Vec<(Unit, Vec<Row>)> = previews.iter().map(|(unit, p)| (*unit, rows(p, level))).collect();
+    let mut cards: Vec<(Unit, Vec<Row>, Option<i32>)> = previews.iter().map(|(unit, p)| (*unit, rows(p, level), Some(p.high))).collect();
     if let Some(unit) = hovered
         && !cards.iter().any(|c| c.0 == unit)
     {
-        cards.push((unit, Vec::new()));
+        cards.push((unit, Vec::new(), None));
     }
     unit_cards::draw_cards(cards);
     Flow::Done(())

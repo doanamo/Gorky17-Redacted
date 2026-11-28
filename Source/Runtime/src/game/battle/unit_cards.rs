@@ -15,7 +15,10 @@
 //! **Cards:** the same drawing, with the mouse moved to the card's place around the call (and the
 //! name put in TOOLTIP_TEXT), so it is the game's own. Left of it a column of rows the caller
 //! gives (attack_preview.rs: damage, hit chance, weapon level), right-aligned against the info.
-//! A hero's health bar is green: the drawn fill is repainted.
+//! A hero's health bar is green: the drawn fill is repainted. With a damage given (the top of
+//! the preview's range), the part of the fill that much damage would take pulses between its
+//! colour and a dim one (`PULSE_*`, on the runtime's clock so it runs at any frame rate): all of
+//! it when the hit could kill.
 //! **Layout:** each card hangs from a point on the board that stays put while the unit animates
 //! and the mouse moves: under its tile, `FEET_DROP` of the way from the tile's middle (where
 //! its feet stand) to its lowest corner on the screen (a large monster's several tiles count as
@@ -40,6 +43,7 @@ use bridge::renderer::SCREEN_FORMAT;
 use crate::platform::mac::cursor::guest_frame;
 use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet};
 use bridge::with_game_str;
+use bridge::Var;
 use std::cell::Cell;
 
 /// The tooltip's font and the distance between rows.
@@ -63,6 +67,10 @@ const BAR_FILL: u32 = 1;
 const BAR_FILL_X: i32 = 1;
 /// A hero's health bar's colour (red, green, blue) where the game's fill has its middle red.
 const HERO_BAR: (u32, u32, u32) = (0x30, 0xb0, 0x28);
+/// The damage a hit could do on the health bar: one pulse's length in seconds, and the darkest
+/// share of its colour it fades to.
+const PULSE_SECONDS: f64 = 0.8;
+const PULSE_DIM: f64 = 0.3;
 /// The space kept between a card and its unit or another card, and between a card's columns.
 const CARD_GAP: i32 = 4;
 const COLUMN_GAP: i32 = 6;
@@ -118,6 +126,8 @@ struct Card {
     /// The name for the game's info, None for a unit that has none.
     name: Option<Vec<u8>>,
     hero: bool,
+    /// The most damage the hit could do, shown on the health bar; None without a hit.
+    damage: Option<i32>,
     rows: Vec<Row>,
     rows_width: i32,
     size: (i32, i32),
@@ -148,21 +158,21 @@ fn icon_rows(unit: Unit) -> i32 {
     rows
 }
 
-/// The card of a unit with rows on its left.
-fn card(unit: Unit, rows: Vec<Row>) -> Card {
+/// The card of a unit with rows on its left and the most damage a hit could do.
+fn card(unit: Unit, rows: Vec<Row>, damage: Option<i32>) -> Card {
     let rows_width = rows.iter().map(|r| width(&r.text)).max().unwrap_or(0);
     let rows_height = rows.len() as i32 * ROW;
     let anchor = feet(unit);
     let hero = unit.object().is_hero();
     if !unit.object().shows_info() {
-        return Card { unit, name: None, hero, rows, rows_width, size: (rows_width, rows_height), anchor };
+        return Card { unit, name: None, hero, damage, rows, rows_width, size: (rows_width, rows_height), anchor };
     }
     let name = get_string(unit.id().get()).to_bytes();
     let icons = icon_rows(unit);
     let info_height = if icons > 0 { INFO_ICONS + icons * INFO_ICON_ROW } else { INFO_NAME + ROW };
     let info_width = width(&name).max(INFO_MIN_WIDTH);
     let gap = if rows.is_empty() { 0 } else { COLUMN_GAP };
-    Card { unit, name: Some(name), hero, rows, rows_width, size: (rows_width + gap + info_width, info_height.max(rows_height)), anchor }
+    Card { unit, name: Some(name), hero, damage, rows, rows_width, size: (rows_width + gap + info_width, info_height.max(rows_height)), anchor }
 }
 
 /// A screen point (of the unzoomed picture, as the picking takes it: whole pixels) on the
@@ -288,35 +298,79 @@ fn middle_pixel(set: Option<SpriteSet>, frame: u32) -> Option<u16> {
     f.pixels[f.height / 2 * f.width + f.width / 2]
 }
 
-/// Paints the health bar's fill the game's info just drew for the unit (the info's left at x,
-/// its top at y) green (`HERO_BAR`). Each pixel takes that colour times its red against the fill's
-/// middle pixel's, so the fill keeps its light top and dark bottom row. The fill is as wide as the fill frame less one times the health's share,
-/// truncated, as the game draws it.
-fn green_bar(unit: Unit, x: i32, y: i32) {
+/// The health bar's fill the game's info just drew for a unit (the info's left at x, its top at
+/// y): its left, top and height, the fill frame's width, the unit's health and maximum.
+struct Fill {
+    left: i32,
+    top: i32,
+    height: i32,
+    full: i32,
+    health: i32,
+    max: i32,
+}
+
+fn fill(unit: Unit, x: i32, y: i32) -> Option<Fill> {
+    let (dims, _) = HEALTH_BAR_SPRITES.get()?.frame(BAR_FILL)?;
+    let c = unit.character();
+    let (health, max) = (c.health().get()?.get(), c.max_health().get()?.get());
+    (max > 0).then_some(Fill { left: x + BAR_FILL_X, top: y + INFO_BAR, height: (dims >> 16) as i32, full: (dims & 0x7fff) as i32, health, max })
+}
+
+/// How wide the game draws the fill for a health: the fill frame less one times the health's
+/// share, truncated, at most the frame.
+fn fill_width(health: i32, max: i32, full: i32) -> i32 {
+    ((health.max(0) as f64 / max as f64 * (full - 1) as f64) as i32).min(full)
+}
+
+/// The part of the fill (from, to, in pixels from its left) that `damage` would take: from the
+/// width after the damage to the width now, at least a pixel; None when nothing is drawn.
+fn damage_span(health: i32, max: i32, full: i32, damage: i32) -> Option<(i32, i32)> {
+    let now = fill_width(health, max, full);
+    (damage > 0 && now > 0).then(|| (fill_width(health - damage, max, full).min(now - 1), now))
+}
+
+/// Calls `f` on each pixel of the fill's columns from..to that is on the sprites' target and
+/// within their clip.
+fn each_fill_pixel(fill: &Fill, (from, to): (i32, i32), mut f: impl FnMut(Var<u16>)) {
+    let (cl, ct, cr, cb) = (SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get());
+    for py in fill.top.max(ct)..(fill.top + fill.height).min(cb + 1) {
+        for px in (fill.left + from).max(cl)..(fill.left + to).min(cr + 1) {
+            if let Some(pixel) = SPRITE_TARGET.pixel(px, py) {
+                f(pixel);
+            }
+        }
+    }
+}
+
+/// Paints the fill green (`HERO_BAR`). Each pixel takes that colour times its red against the
+/// fill frame's middle pixel's, so the fill keeps its light top and dark bottom row.
+fn green_bar(fill: &Fill) {
     let format = channels();
     let Some(middle) = middle_pixel(HEALTH_BAR_SPRITES.get(), BAR_FILL) else { return };
     let middle_red = split(middle, format)[2].max(1);
     let (r, g, b) = HERO_BAR;
     let green = [b, g, r];
-    let Some((dims, _)) = HEALTH_BAR_SPRITES.get().and_then(|s| s.frame(BAR_FILL)) else { return };
-    let c = unit.character();
-    let (Some(health), Some(max)) = (c.health().get(), c.max_health().get()) else { return };
-    let (full, h) = ((dims & 0x7fff) as i32, (dims >> 16) as i32);
-    let max = max.get();
-    if max <= 0 {
-        return;
-    }
-    let w = ((health.get() as f64 / max as f64 * (full - 1) as f64) as i32).min(full);
-    let (left, top) = (x + BAR_FILL_X, y + INFO_BAR);
-    let (cl, ct, cr, cb) = (SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get());
-    for py in top.max(ct)..(top + h).min(cb + 1) {
-        for px in left.max(cl)..(left + w).min(cr + 1) {
-            if let Some(pixel) = SPRITE_TARGET.pixel(px, py) {
-                let red = split(pixel.get(), format)[2];
-                pixel.set(join(green.map(|c| c * red / middle_red), format));
-            }
-        }
-    }
+    each_fill_pixel(fill, (0, fill_width(fill.health, fill.max, fill.full)), |pixel| {
+        let red = split(pixel.get(), format)[2];
+        pixel.set(join(green.map(|c| c * red / middle_red), format));
+    });
+}
+
+/// The share of its colour the pulsing part of the fill has at a time in seconds: 1 at the
+/// pulse's start, `PULSE_DIM` halfway.
+fn pulse(seconds: f64) -> f64 {
+    let wave = 0.5 + 0.5 * (seconds / PULSE_SECONDS * std::f64::consts::TAU).cos();
+    PULSE_DIM + (1.0 - PULSE_DIM) * wave
+}
+
+/// Pulses the part of the fill `damage` would take (`damage_span`).
+fn pulse_damage(fill: &Fill, damage: i32) {
+    let Some(span) = damage_span(fill.health, fill.max, fill.full, damage) else { return };
+    let format = channels();
+    let share = pulse(crate::state().clock.now().as_secs_f64());
+    each_fill_pixel(fill, span, |pixel| {
+        pixel.set(join(split(pixel.get(), format).map(|c| (c as f64 * share) as u32), format));
+    });
 }
 
 /// Draws one card at its place: its rows right-aligned on the left, then the game's info drawn
@@ -332,18 +386,25 @@ fn draw_card(card: &Card, at: Box) {
         MOUSE_X.set(x - INFO_FROM_MOUSE);
         MOUSE_Y.set(at.y);
         cursor_text_draw::original(Some(card.unit));
-        if card.hero {
-            green_bar(card.unit, x, at.y);
+        if let Some(fill) = fill(card.unit, x, at.y) {
+            if card.hero {
+                green_bar(&fill);
+            }
+            if let Some(damage) = card.damage {
+                pulse_damage(&fill, damage);
+            }
         }
     }
 }
 
-/// Draws cards for the units with their rows, each below its unit, clear of each other. The mouse and TOOLTIP_TEXT are as before afterwards.
-pub fn draw_cards(units: Vec<(Unit, Vec<Row>)>) {
+/// Draws cards for the units with their rows and the most damage a hit could do (shown on the
+/// health bar), each below its unit, clear of each other. The mouse and TOOLTIP_TEXT are as
+/// before afterwards.
+pub fn draw_cards(units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
     if units.is_empty() {
         return;
     }
-    let cards: Vec<Card> = units.into_iter().map(|(unit, rows)| card(unit, rows)).collect();
+    let cards: Vec<Card> = units.into_iter().map(|(unit, rows, damage)| card(unit, rows, damage)).collect();
     let max_x = 640 + crate::game::widescreen::frame_extra() as i32;
     let max_y = if PANEL_SHOWN.get() { PANEL_TOP } else { SCREEN_BOTTOM };
     let (mouse, text) = ((MOUSE_X.get(), MOUSE_Y.get()), TOOLTIP_TEXT.to_bytes());
@@ -388,7 +449,7 @@ pub fn hover_info(unit: Option<Unit>) -> bool {
     }
     match unit {
         Some(unit) if enabled() => {
-            draw_cards(vec![(unit, Vec::new())]);
+            draw_cards(vec![(unit, Vec::new(), None)]);
             true
         }
         _ => false,
@@ -411,6 +472,24 @@ mod tests {
                 assert!(!a.overlaps(*b), "{a:?} {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn damage_span_is_what_the_damage_takes() {
+        // Fill frame 41 wide: 40 pixels for full health.
+        assert_eq!(damage_span(100, 100, 41, 25), Some((30, 40)));
+        // A hit that could kill takes all of it; a tiny one at least a pixel.
+        assert_eq!(damage_span(20, 100, 41, 50), Some((0, 8)));
+        assert_eq!(damage_span(100, 100, 41, 1), Some((39, 40)));
+        assert_eq!(damage_span(100, 100, 41, 0), None);
+        assert_eq!(damage_span(0, 100, 41, 10), None);
+    }
+
+    #[test]
+    fn pulse_fades_and_returns() {
+        assert!((pulse(0.0) - 1.0).abs() < 1e-9);
+        assert!((pulse(PULSE_SECONDS / 2.0) - PULSE_DIM).abs() < 1e-9);
+        assert!((pulse(PULSE_SECONDS) - 1.0).abs() < 1e-9);
     }
 
     #[test]
