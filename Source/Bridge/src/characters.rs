@@ -22,6 +22,10 @@ pub struct Character {
     /// Non-zero while a cutscene hides it ("away").
     #[at(0x3114)]
     away: u32,
+    /// Its drawing state (`character_draw`): 0 plain, `DRAW_ELECTRIFIED`, 3 and 4 with an
+    /// attachment placed, 6 fading by +0x3260; set by its queued actions.
+    #[at(0x3120)]
+    draw_state: u32,
     /// Points at its x, y and z in the world (character_draw_model sets the model's transform from them).
     #[at(0x2_456c)]
     x: Option<Var<f32>>,
@@ -107,9 +111,12 @@ pub fn character_draw_weapon();
 #[game_function(0x0042_a080, untyped, sure)]
 pub fn character_draw_model();
 
-/// A character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): effects by state (+0x3120), then character_draw_model; draws nothing while the death fade counter +0x311c is below 255.
-#[game_function(0x0042_a2e0, untyped, sure)]
-pub fn character_draw();
+/// A character's 3D drawing (vtable +0x50 of the character classes 0x50a244, 0x50868c; location_frame calls it per object): character_draw_model, with an effect pass over the model while frozen (ice level +0x3268: (5 - level).3df) or in DRAW_ELECTRIFIED (current.3df, scrolled by the frame count), else by its draw state; draws nothing while the death fade counter +0x311c is below 255; hooked (shock_fade.rs).
+#[game_function(0x0042_a2e0, thiscall, sure, hook = replace)]
+pub fn character_draw(this: Character);
+
+/// The draw state of an electrified character (a stun gun's hit): `current.3df` moving over it.
+pub const DRAW_ELECTRIFIED: u32 = 2;
 
 /// A character's translucent drawing in the late pass (called first by character_status_draw): state 6 (+0x3120) fades by +0x3260; else a dead fighter's fade-out while +0x311c is 1-254 (blend mode 2, alpha +0x311c / 255), through character_draw_model.
 #[game_function(0x0042_a620, untyped, guess)]

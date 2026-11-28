@@ -1217,7 +1217,10 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| c.arg_buffer(5, 2 * c.arg(6)).map(|b| b.words()).unwrap_or_default());
                 let texture = dd.surface(dd.texture0).map(|t| crate::render::renderer::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format, facing_arrow: crate::game::motion::facing_arrows::drawing() });
                 match (read_vertices(fvf, vertices, count, dd.texture_set), dd.target_mems()) {
-                    (Some(v), Some((t, d))) => {
+                    (Some(mut v), Some((t, d))) => {
+                        if dd.texture_set == 1 {
+                            crate::game::motion::shock_fade::dim_pass(&mut v);
+                        }
                         if s.log_shadow {
                             crate::testing::studies::log_shadow_draw(kind, &v, indices.as_deref(), &dd.render_states);
                         }

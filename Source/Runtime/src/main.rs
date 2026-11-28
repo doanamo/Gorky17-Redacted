@@ -104,6 +104,8 @@
 //!   --original-music   the game's own music even when a soundtrack is there
 //!   --original-status-label  no "frozen" in the label over a frozen character (the original
 //!                      has no text for it; status_label.rs)
+//!   --original-shock-end  Metal: the electrified look stops at once when the state ends,
+//!                      not fading out (shock_fade.rs)
 //!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
 //!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
 //!                      strips of closed buttons beside it (else it is scaled to the width)
@@ -329,6 +331,9 @@ pub struct State {
     /// --original-status-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
+    /// --original-shock-end: the electrified look stops at once when the state ends, as in the
+    /// original, instead of fading out (shock_fade.rs).
+    pub original_shock_end: bool,
     /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
     /// --original-shadows), 512 (the default; render/shadows/resolution.rs) or 1024.
     pub shadow_texture: u32,
@@ -729,6 +734,7 @@ fn game() {
         original_blood: flag("--original-blood"),
         original_text_edges: flag("--original-text-edges"),
         original_status_label: flag("--original-status-label"),
+        original_shock_end: flag("--original-shock-end"),
         original_depth_lock: flag("--original-depth-lock"),
         original_interface_lock: flag("--original-interface-lock"),
         shadow_texture: render::shadows::resolution::side(flag("--original-shadows"), value("--shadow-texture")),

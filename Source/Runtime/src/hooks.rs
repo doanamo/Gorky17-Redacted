@@ -13,7 +13,7 @@ use crate::render::{self, depth_calibration, empty_locks, text_edges};
 use crate::game::battle::{aim, enemy_turn, hud_restore, panel_hero, portrait, status_label};
 use crate::game::items::{chest_take, inventory_close, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
-use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, ui_mouse};
+use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
 use crate::game::span_patch;
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
@@ -112,6 +112,7 @@ pub fn install() {
             Flow::Done(())
         }),
         characters::character_status_draw::replace(status_label::status_draw),
+        characters::character_draw::replace(shock_fade::draw),
         menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),
         menu::menu_draw_shadows::replace(|| wide_menu::draw_wrapper(menu::menu_draw_shadows::original, false)),
         menu::menu_draw_title::replace(|| wide_menu::draw_wrapper(menu::menu_draw_title::original, false)),
