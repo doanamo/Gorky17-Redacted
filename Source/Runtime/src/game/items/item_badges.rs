@@ -34,19 +34,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// `--original-item-badges`: item pictures without the damage and level.
 pub static ORIGINAL_ITEM_BADGES: AtomicBool = AtomicBool::new(false);
 
-/// The badges' font (the one of the stack counts) and its height in pixels.
-const FONT: u32 = 3;
-const FONT_HEIGHT: i32 = 9;
-/// How far the damage stays from the rectangle's left and top, about as far in as the stack
-/// counts are from the right and top (the bag's 10 from the right, the item list's 14, both 7
-/// from the top).
-const DAMAGE_X: i32 = 12;
+/// The badges' font (the small one of the ammo and charges numbers).
+const FONT: u32 = 2;
+/// Where the damage is, from the rectangle's left and top: its left edge in line with the
+/// ammo or charges icon at the lower left (the battery frame drawn at 3, its pixels from 4).
+const DAMAGE_X: i32 = 4;
 const DAMAGE_Y: i32 = 7;
-/// How far the level stays from the rectangle's right and bottom: closer than the damage, as
-/// the level is long, so it clears the ammo or charges at the lower left (the panel's slot is
-/// 68 wide, its ammo number ends at 30).
+/// Where the level is: its right edge this far from the rectangle's right, and at the height
+/// of the ammo or charges number (drawn at the rectangle's top + 43 on the panel and in the
+/// item list), higher in a smaller rectangle (the inventory's cells, 46 and 47 high) so it
+/// stays inside.
 const LEVEL_X: i32 = 4;
-const LEVEL_Y: i32 = 4;
+const LEVEL_DY: i32 = 43;
+const LEVEL_BOTTOM: i32 = 10;
 /// The game's text tag for its yellow (the tooltip's level).
 const YELLOW: &[u8] = b"<yellow>";
 
@@ -61,7 +61,7 @@ pub fn draw(item: Item, hero: Option<Hero>, left: i32, top: i32, right: i32, bot
     if let Some(level) = hero.and_then(|hero| level_text(item, hero)) {
         let width = with_game_str(&level, |text| text_width(FONT, text));
         let drawn = [YELLOW, level.as_slice()].concat();
-        let (x, y) = (right - LEVEL_X - width, bottom - LEVEL_Y - FONT_HEIGHT);
+        let (x, y) = (right - LEVEL_X - width, (top + LEVEL_DY).min(bottom - LEVEL_BOTTOM));
         with_game_str(&drawn, |text| draw_text(FONT, x, y, text, 0, true));
     }
 }
