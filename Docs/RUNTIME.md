@@ -334,6 +334,12 @@ Characters' models drawn as curved surfaces (`render/models/mod.rs`, `loop_subdi
 - **Named actors:** actors (`.act`, animated scenery) include people, creatures, corpses and the pontoon, which are smoothed by name; props (pipes, logs, machines, barriers, bathtubs) are not. `ListActors.py` lists all 44 actors. Unverified in a run: thieves, hounds, museum soldiers, Spetsnaz, corpses.
 - **Named models:** the barrel (sides curve, rims stay creases; never seen on screen) and the sphinx (large flat plates at 90–150° that swell, so a lower sharp angle and less size correction).
 
+### Effect passes over a model
+- **Frozen and electrified** are drawn by `character_draw` (`f_0042a2e0`) as a second pass over each mesh part: it sets a callback (0x64ea14) that the part draw (`f_0044e3e0`) runs instead of its plain draw, once the part's vertices and indices are built. The callback draws the triangles, then again with the effect's texture (`f_0040aa30`).
+- **Frozen:** an ice level (+0x3268, 0-4) eases toward +0x3264 (capped at 4; `fighter_start_state` sets 100) one step every other tick; level L uses `(5 - L).3df`. **Electrified** (state 2 in +0x3120, started by a queued action) uses `current.3df`, its coordinates tiled by 0x5928fc and offset by the frame count (u by t, v by cos 2t), so the pattern moves.
+- **The second pass:** on Direct3D additive (blend mode 1), depth as for the body, stage 0 reading the vertices' second coordinate set (TEXCOORDINDEX 1) with wrapping, set back after; in the Software Renderer at 0.6 alpha (blend mode 2) without depth writes. A model vertex is 40 bytes: position, rhw, diffuse, specular, then two coordinate pairs; the second is the model's second set times (0x51c9bc, 0x51c9c0) plus (0x54b194, 0x54b198), where the electrified tiling and scroll go.
+- **On Metal** both are lost (`TODO.md`): the smooth models replace only a part's first draw, and stage states and the second coordinate set are not passed on.
+
 ### Finding the part's draw
 - **One triangle per visible face:** the game culls faces itself and writes the visible faces, in order, into an index list; the next indexed draw is the part, triangle t = visible face t. The triangle count alone is not proof: a clipped draw can match it, so corners are checked too.
 - **Clipped at the screen edge:** the game clips faces against the view planes into fans with new vertices; corners are then recovered from the game's vertex cache, and faces not wholly recoverable are treated as culled. A part with no whole face on screen is drawn as the game made it.
