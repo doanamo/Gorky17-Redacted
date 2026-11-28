@@ -84,12 +84,21 @@ pub const PARTY: Party = Party(fixed(0x006b_4e78));
 
 #[vtable]
 impl Hero {
-    /// The hero's name, the one items record as their owner (vtable +0x18).
+    /// The hero's name, the one items record as their owner (vtable +0x18); None for null (a
+    /// hero half torn down or not fully loaded).
     #[slot(0x18)]
-    pub fn name(self) -> GameStr;
+    pub fn name(self) -> Option<GameStr>;
 }
 
 impl Hero {
+    /// Whether the hero's name is `name` (any case); false for a hero without one.
+    pub fn is_named(self, name: &[u8]) -> bool {
+        self.name().is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }
+    /// The hero's name for a log line ("(no name)" for none).
+    pub fn name_text(self) -> String {
+        self.name().map_or_else(|| "(no name)".into(), GameStr::to_string_lossy)
+    }
     /// The hero as a world object.
     pub fn object(self) -> WorldObject {
         WorldObject(self.0)

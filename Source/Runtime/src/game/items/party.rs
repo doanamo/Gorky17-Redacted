@@ -75,11 +75,11 @@ pub fn flag(hero: Hero) -> u32 {
 /// file), nothing at all from Medusa. Returns (items moved, ammo stacks added to the leader's).
 /// Also used by `save_repair.rs`.
 pub fn give_items(hero: Hero, leader: Hero) -> (u32, u32) {
-    let name = hero.name();
+    // A hero without a name (half torn down, not fully loaded) owns nothing by name.
+    let (Some(name), Some(leader_name)) = (hero.name(), leader.name()) else { return (0, 0) };
     if name.eq_ignore_ascii_case(KEEPS_ITEMS) {
         return (0, 0);
     }
-    let leader_name = leader.name();
     let name_bytes = name.to_bytes();
     // The items first, then the changes: a change of owner must not affect the walk.
     // Only an item has an owner name: ask first (other objects have junk there).
@@ -124,7 +124,7 @@ pub fn leader() -> Option<Hero> {
 
 /// The hero of the level with this name (any case), in the party or not.
 pub fn hero_named(name: &str) -> Option<Hero> {
-    heroes().into_iter().find(|h| h.name().eq_ignore_ascii_case(name.as_bytes()))
+    heroes().into_iter().find(|h| h.is_named(name.as_bytes()))
 }
 
 /// Hook on `party_refresh` (f_00481ce0): always lets the original run.
@@ -144,8 +144,8 @@ pub fn refresh() -> Flow {
         let (moved, merged) = give_items(hero, leader);
         eprintln!(
             "gorky17: {} left the party: {moved} items to {}, {merged} ammo stacks added to theirs",
-            hero.name().to_string_lossy(),
-            leader.name().to_string_lossy()
+            hero.name_text(),
+            leader.name_text()
         );
     }
     Flow::RunOriginal
@@ -163,8 +163,8 @@ pub fn removed(object: WorldObject) -> Flow {
     let (moved, merged) = give_items(hero, leader);
     eprintln!(
         "gorky17: {} was deleted in the party: {moved} items to {}, {merged} ammo stacks added to theirs",
-        hero.name().to_string_lossy(),
-        leader.name().to_string_lossy()
+        hero.name_text(),
+        leader.name_text()
     );
     Flow::RunOriginal
 }

@@ -262,7 +262,7 @@ fn smoothed_object(object: Option<WorldObject>) -> bool {
     if let Some(answer) = ACTORS.with_borrow(|a| a.get(&key).copied()) {
         return answer;
     }
-    let name = object.name().to_string_lossy();
+    let name = object.name_text();
     let answer = SMOOTH_ACTORS.iter().any(|x| name.starts_with(x));
     if crate::state().log_smooth {
         eprintln!("gorky17: smooth: actor {:#x} name {name:?} smoothed {answer}", place(object));
@@ -287,7 +287,7 @@ fn log_object(faces: i32) {
         return;
     };
     let character = BODY.get() && (MODEL.get().and_then(smoothed_model).is_some() || smoothed_object(object));
-    let name = o.name().to_string_lossy();
+    let name = o.name_text();
     let model = MODEL.get();
     eprintln!(
         "gorky17: smooth: object {:#x} kind {} name {name:?} character {character} faces {faces} from {:#x} model {} {:?}",

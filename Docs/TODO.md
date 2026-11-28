@@ -68,7 +68,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
-- A hero whose name method returns null (half torn down, not fully loaded) now stops the game with a fatal error in `party.rs` (`give_items`, `hero_named`: the name is declared non-null); the code before the bridge moved nothing then [Gameplay · Medium]
 - `#[game_function(..., untyped, hook = replace)]` compiles without making `replace` or `original`, yet the function counts as hooked, so every start stops with "declared hooked but has no hook"; the macro should refuse it [Bridge · Low]
 - `span_patch.rs`' test no longer covers the patcher's two legitimate callers (the runtime cannot build those `Caller`s): the bridge should declare them so the test can check they are not redirected [Verify · Low]
 - `RunReports.sh` fails in a worktree with its default output folder: Ghidra's headless analyzer refuses a project path with an element starting with `.` (`.worktrees`), and the absolute path fails too as it holds a space and `$logs` is unquoted. Workaround: pass a symlink without dot or space to `Tools/Analysis/Output` as the output folder [Analysis · Medium]

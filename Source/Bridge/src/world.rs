@@ -30,9 +30,9 @@ pub struct WorldObject {
 
 #[vtable]
 impl WorldObject {
-    /// The object's name (vtable +0x18).
+    /// The object's name (vtable +0x18); None for null.
     #[slot(0x18)]
-    pub fn name(self) -> GameStr;
+    pub fn name(self) -> Option<GameStr>;
     /// True when the object is a hero (vtable +0x64; enemies are characters too, but not heroes).
     #[slot(0x64)]
     pub fn is_hero(self) -> bool;
@@ -42,6 +42,14 @@ impl WorldObject {
 }
 
 impl WorldObject {
+    /// Whether its name is `name` (any case); false for an object without one.
+    pub fn is_named(self, name: &[u8]) -> bool {
+        self.name().is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }
+    /// Its name for a log line ("(no name)" for none).
+    pub fn name_text(self) -> String {
+        self.name().map_or_else(|| "(no name)".into(), GameStr::to_string_lossy)
+    }
     /// The object as an item, when it is one (asks its `is_item` method: other objects have
     /// something else where an item keeps its fields).
     pub fn as_item(self) -> Option<Item> {

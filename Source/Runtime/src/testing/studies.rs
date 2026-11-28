@@ -112,7 +112,7 @@ pub fn dump_items(frame: u32) {
         eprintln!(
             "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x} name={:?} pos={}{charges}",
             place(item),
-            text(Some(object.name())),
+            text(object.name()),
             item.id().get(),
             text(item.owner().get_checked()),
             number(item.kind().get_checked()),
@@ -129,7 +129,7 @@ pub fn dump_items(frame: u32) {
         .map(|i| match PARTY.hero(i).get() {
             Some(hero) => {
                 let at = hero.object().as_character().and_then(|c| c.placement()).map_or("-".into(), |p| position(&p));
-                format!("{} at {at}", text(Some(hero.name())))
+                format!("{} at {at}", text(hero.name()))
             }
             None => "<0x0>".into(),
         })
@@ -139,7 +139,7 @@ pub fn dump_items(frame: u32) {
     // the deleted mark (set by the scriptlet command DELETEOBJECT).
     let heroes: Vec<String> = crate::game::items::party::heroes()
         .into_iter()
-        .map(|hero| format!("{} flag={} deleted={}", hero.name().to_string_lossy(), crate::game::items::party::flag(hero), hero.deleted().get()))
+        .map(|hero| format!("{} flag={} deleted={}", hero.name_text(), crate::game::items::party::flag(hero), hero.deleted().get()))
         .collect();
     eprintln!("gorky17: items frame {frame}: heroes {heroes:?}");
 }

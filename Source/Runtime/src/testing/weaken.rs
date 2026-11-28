@@ -36,7 +36,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             continue;
         }
         health_at.set(1);
-        eprintln!("gorky17: weaken: {} health {health} -> 1 (of {max})", object.name().to_string_lossy());
+        eprintln!("gorky17: weaken: {} health {health} -> 1 (of {max})", object.name_text());
     }
     c.ret(0, 0); // cdecl: the caller removes the argument
     true

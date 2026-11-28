@@ -124,7 +124,7 @@ pub fn run(actions: &[Action]) {
                 start_scriptlet(text);
                 eprintln!("gorky17: repair: scriptlet {name} started");
             }
-            Action::Delete(name) | Action::Enable(name) => match objects(100_000).find(|o| o.name().eq_ignore_ascii_case(name.as_bytes())) {
+            Action::Delete(name) | Action::Enable(name) => match objects(100_000).find(|o| o.is_named(name.as_bytes())) {
                 Some(object) if matches!(action, Action::Delete(_)) => {
                     object.deleted().set(1);
                     eprintln!("gorky17: repair: {name} marked deleted");
@@ -159,7 +159,7 @@ fn equip(name: &str, owner: &str) {
         eprintln!("gorky17: repair: equip: no hero {owner}");
         return;
     };
-    let Some(item) = objects(100_000).filter_map(|o| o.as_item()).find(|i| i.object().name().eq_ignore_ascii_case(name.as_bytes())) else {
+    let Some(item) = objects(100_000).filter_map(|o| o.as_item()).find(|i| i.object().is_named(name.as_bytes())) else {
         eprintln!("gorky17: repair: equip: no object {name}");
         return;
     };

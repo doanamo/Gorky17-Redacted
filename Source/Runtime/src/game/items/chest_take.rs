@@ -48,7 +48,7 @@ pub fn take(window: ChestWindow) -> Flow<u32> {
     let (Some(plain_kind), Some(hero)) = (plain_kind, ACTIVE_HERO.get()) else {
         return Flow::RunOriginal;
     };
-    let owner = hero.name();
+    let Some(owner) = hero.name() else { return Flow::RunOriginal };
     let mut changed: [Option<(Item, Option<Var<u32>>)>; MAX_CHANGED] = [None; MAX_CHANGED];
     let mut count = 0;
     for row in (0..rows as u32).map(|r| window.row(r)) {
