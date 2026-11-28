@@ -67,6 +67,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
+- A target killed by an attack keeps its attack card (`attack_cards.rs`) with its health below zero, e.g. "-37/60" for the spider killed by a rocket (`ReproDeath.sh`): show 0 instead [Interface · Low]
 - The item tooltip (`item_tooltip.rs`) shows every plain item's healing value as "+N HP": +10 HP for the tranquilizer antidote and +0 HP for the gas antidote, which heal nothing and cure a state instead (`RUNTIME.md`, "Healing items"); show what they cure [Interface · Low]
 - The quick save toast times itself with `Clock::ticks` (`quick_save.rs`, at the save and on each frame it is drawn), which is `GetTickCount`'s reading and moves the deterministic clock on by 1 ms each time: a deterministic run with a toast shifts the game's timing from there. Read `Clock::now` instead, which leaves the clock where it is; the `QuickSave` checks' values may move [Runtime · Low]
 - `RunReports.sh` fails in a worktree with its default output folder: Ghidra's headless analyzer refuses a project path with an element starting with `.` (`.worktrees`), and the absolute path fails too as it holds a space and `$logs` is unquoted. Workaround: pass a symlink without dot or space to `Tools/Analysis/Output` as the output folder [Analysis · Medium]

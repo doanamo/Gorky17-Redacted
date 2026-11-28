@@ -216,26 +216,34 @@ fn grid_to_screen(g: (f64, f64), guess: (f64, f64)) -> Option<((f64, f64), [f64;
     Some(((x, y), slope))
 }
 
-/// The tiles a unit stands on (larger monsters stand on several): the first and last column
-/// and row of those around its tile that hold it, just its tile when none does.
-fn footprint(unit: Unit) -> ((i32, i32), (i32, i32)) {
+/// The first and last column and row of the tiles a unit stands on.
+pub type Tiles = ((i32, i32), (i32, i32));
+
+/// The tiles a unit stands on (larger monsters stand on several): those around its tile that
+/// hold it, just its tile when none does or without the grid. None when it is off the grid: the
+/// game takes a fighter off it when it dies (its tile -1,-1).
+pub fn footprint(unit: Unit) -> Option<Tiles> {
     let (tx, ty) = (unit.grid_x().get(), unit.grid_y().get());
-    let Some(grid) = GRID.get() else { return ((tx, ty), (tx, ty)) };
+    let Some(grid) = GRID.get() else { return Some(((tx, ty), (tx, ty))) };
+    if grid.cell(tx, ty).is_none() {
+        return None;
+    }
     let mut held = (-FOOTPRINT_REACH..=FOOTPRINT_REACH)
         .flat_map(|dy| (-FOOTPRINT_REACH..=FOOTPRINT_REACH).map(move |dx| (tx + dx, ty + dy)))
         .filter(|&(x, y)| grid.cell(x, y).and_then(|c| c.battle_unit()) == Some(unit));
-    let Some(first) = held.next() else { return ((tx, ty), (tx, ty)) };
-    held.fold((first, first), |((x0, y0), (x1, y1)), (x, y)| ((x0.min(x), y0.min(y)), (x1.max(x), y1.max(y))))
+    let Some(first) = held.next() else { return Some(((tx, ty), (tx, ty))) };
+    Some(held.fold((first, first), |((x0, y0), (x1, y1)), (x, y)| ((x0.min(x), y0.min(y)), (x1.max(x), y1.max(y)))))
 }
 
 /// The point a unit's card hangs from: below the middle of the tiles it stands on, `FEET_DROP`
 /// of the way to their lowest corner on the screen (the corners from the slope at the middle),
-/// the widescreen zoom put back. Without the grid (or where it can't be inverted) its screen rectangle's bottom
-/// middle.
+/// the widescreen zoom put back. A target killed by an attack under way is off the grid: the
+/// tiles it last stood on (attack_cards.rs). Without the grid or the tiles (or where the grid
+/// can't be inverted) its screen rectangle's bottom middle.
 fn feet(unit: Unit) -> (i32, i32) {
     let c = unit.character();
     let fallback = ((c.screen_left().get() + c.screen_right().get()) / 2, c.screen_bottom().get());
-    let ((x0, y0), (x1, y1)) = footprint(unit);
+    let Some(((x0, y0), (x1, y1))) = footprint(unit).or_else(|| super::attack_cards::last_tiles(unit)) else { return fallback };
     let middle = ((x0 + x1 + 1) as f64 / 2.0, (y0 + y1 + 1) as f64 / 2.0);
     let half = ((x1 - x0 + 1) as f64 / 2.0, (y1 - y0 + 1) as f64 / 2.0);
     let guess = crate::game::widescreen::unzoom_point(fallback.0, fallback.1);

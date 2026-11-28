@@ -21,7 +21,9 @@
 //! and while a living target has an action queued or is busy (`Unit::busy`); then
 //! `HOLD_SECONDS` more so the hit can be read. What the attacker does afterwards does not count.
 //! At most `MAX_SECONDS` from the call. A target killed by the hit keeps its card (empty health
-//! bar) but does not hold the cards up with its death and fade-out. A new attack replaces them.
+//! bar) but does not hold the cards up with its death and fade-out. The game takes a dead
+//! fighter off the grid at once, so its card stays below the tiles it last stood on. A new
+//! attack replaces the cards.
 //! **Drawn** with the cards the modes draw (the aiming mode's preview, the hovered unit), so they
 //! never overlap; in a frame where no mode draws cards, after the current mode's draw
 //! (`location_mode_draw`). `--original-unit-info` turns them off with the cards.
@@ -43,6 +45,8 @@ const MAX_SECONDS: f64 = 15.0;
 struct Attack {
     attacker: Unit,
     targets: Vec<Unit>,
+    /// The tiles each target last stood on (none if it never was on the grid).
+    tiles: Vec<Option<unit_cards::Tiles>>,
     /// The targets' health as last seen.
     health: Vec<Option<i32>>,
     /// When `attack_start` started it, when its animation started (the cards shown from then)
@@ -111,6 +115,7 @@ pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: 
         let attack = Attack {
             attacker,
             health: targets.iter().map(|&u| health(u)).collect(),
+            tiles: targets.iter().map(|&u| unit_cards::footprint(u)).collect(),
             targets,
             started: now(),
             shown: None,
@@ -179,6 +184,11 @@ fn targets() -> Vec<Unit> {
     ATTACK.with(|a| {
         let mut slot = a.borrow_mut();
         let Some(attack) = slot.as_mut() else { return Vec::new() };
+        for (tiles, &unit) in attack.tiles.iter_mut().zip(&attack.targets) {
+            if let Some(standing) = unit_cards::footprint(unit) {
+                *tiles = Some(standing);
+            }
+        }
         let step = if unit_cards::enabled() { step(attack, now()) } else { Step::Over };
         match step {
             Step::Waiting => Vec::new(),
@@ -188,6 +198,16 @@ fn targets() -> Vec<Unit> {
                 Vec::new()
             }
         }
+    })
+}
+
+/// The tiles a target of the attack under way last stood on: a killed target's card stays there
+/// (unit_cards.rs, `feet`).
+pub fn last_tiles(unit: Unit) -> Option<unit_cards::Tiles> {
+    ATTACK.with(|a| {
+        let slot = a.borrow();
+        let attack = slot.as_ref()?;
+        attack.targets.iter().position(|&u| u == unit).and_then(|i| attack.tiles[i])
     })
 }
 
