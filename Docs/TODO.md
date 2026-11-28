@@ -74,7 +74,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Bridge
 
-- Port the rest of the Windows layer: `ddraw.rs`, `direct3d.rs`, `display.rs` and `amstream.rs` still use `bridge::raw` (surfaces' pixels, DirectDraw and Direct3D structures, vtables, the hook raw parts); give them the bridge's Windows structures and buffers and unlist them from `CheckBoundary.sh` [Medium]
+- Port the rest of the Windows layer: `ddraw.rs` still uses `bridge::raw` (DirectDraw and Direct3D structures: surface descriptions, pixel formats, capabilities, vertices; surfaces' pixels; COM vtables); give it the bridge's Windows structures and buffers and unlist it from `CheckBoundary.sh` [Medium]
 - Remove `bridge::raw` once nothing uses it (also its bridge between ported and unported code: `raw::handle` in `weaken.rs`), then `#![deny(unsafe_code)]` on the runtime with a commented allow only on the platform modules (Metal, FFmpeg, audio) [Low]
 
 ## Runtime

@@ -6,17 +6,13 @@
 //! game's code run, `Done(result)` returns from the game function. When several features want
 //! the same function, its one hook here calls them in order.
 //!
-//! The `raw::replace(area::name::FUNCTION, |c| …)` hooks belong to modules not yet ported to the
-//! bridge's named items (Docs/TODO.md); they work on the registers and return true when they did
-//! the function's work.
-//!
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
 use crate::*;
 use bridge::{
     Flow, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
-    raw, renderer, shadows, software, sound, sprites, video, world,
+    renderer, shadows, software, sound, sprites, video, world,
 };
 
 /// A mesh part's faces: `--log-meshes` prints it, the smoothing notes the part, the shadow maps
@@ -132,7 +128,7 @@ pub fn install() {
         fades::fade_draw::replace(|level, second| widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))),
         panel::item_list_draw::replace(item_list::draw),
         heroes::draw_portrait::replace(portrait::draw),
-        raw::replace(sprites::sprite_shadow_draw::FUNCTION, |c| direct3d::shadow_drawn(c)),
+        sprites::sprite_shadow_draw::replace(direct3d::shadow_drawn),
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),

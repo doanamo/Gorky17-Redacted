@@ -546,12 +546,9 @@ impl Video {
     }
 
     /// Shows the video at `time` seconds: decodes every picture up to that time and converts the
-    /// latest into `pixels` (RGB 565, `pitch` bytes per row, at least width × height). False if
-    /// no new picture was due.
-    ///
-    /// # Safety
-    /// `pixels` must point to `pitch * height` writable bytes.
-    pub unsafe fn show(&mut self, time: f64, pixels: *mut u8, pitch: usize) -> bool {
+    /// latest into `pixels` (RGB 565, `pitch` bytes per row, at least width × height; rows that
+    /// don't fit are left out). False if no new picture was due.
+    pub fn show(&mut self, time: f64, pixels: &mut [u8], pitch: usize) -> bool {
         // The newest picture whose time has come (the ones before it are skipped).
         let mut due = None;
         loop {
@@ -580,9 +577,10 @@ impl Video {
         let Some(p) = due else { return false };
         let row = 2 * self.width as usize;
         for (y, line) in p.game.chunks_exact(self.width as usize).enumerate() {
-            // SAFETY: the caller vouches for `pixels`: height rows of `pitch` bytes, at least
-            // width × 2 used.
-            unsafe { std::ptr::copy_nonoverlapping(line.as_ptr() as *const u8, pixels.add(y * pitch), row) };
+            let Some(dst) = pixels.get_mut(y * pitch..y * pitch + row) else { break };
+            for (d, s) in dst.chunks_exact_mut(2).zip(line) {
+                d.copy_from_slice(&s.to_le_bytes());
+            }
         }
         self.full = p.full;
         self.source = p.source;

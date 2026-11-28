@@ -105,6 +105,9 @@ pub fn sound_set_pan();
 #[game_function(0x0045_0530, untyped, sure)]
 pub fn sound_set_volume();
 
-/// Sets the effects' master volume (double 0.0-1.0, clamped; global 0x523ee0): the registry's `mvolume` / 100.
+/// The effects' master volume, 0.0-1.0 (set_master_volume sets it).
+pub const MASTER_VOLUME: Var<f64> = Var::at(0x0052_3ee0);
+
+/// Sets the effects' master volume (double 0.0-1.0, clamped; MASTER_VOLUME): the registry's `mvolume` / 100.
 #[game_function(0x0045_05a0, untyped, sure)]
 pub fn set_master_volume();

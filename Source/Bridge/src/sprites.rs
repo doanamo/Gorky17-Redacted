@@ -109,8 +109,8 @@ pub fn load_sprite_set(this: SpriteLibrary, file: GameStr) -> Option<SpriteSet>;
 pub fn draw_sprite_frame(this: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>);
 
 /// A sprite frame's soft shadow: pixels the frame leaves uncovered but offset copies of its shape cover are darkened to 1/2, 5/8 or 3/4 per channel, read and written back (the carried item's, in the give and use modes' draws).
-#[game_function(0x0041_bdb0, untyped, sure, hook = replace)]
-pub fn sprite_shadow_draw();
+#[game_function(0x0041_bdb0, thiscall, sure, hook = replace)]
+pub fn sprite_shadow_draw(sprites: SpriteSet, x: i32, y: i32, frame: u32);
 
 /// Copies 16-bit pixels with MMX (8 bytes at a time); draw_sprite_row_mmx's copy.
 #[game_function(0x0041_c3a0, untyped, sure)]

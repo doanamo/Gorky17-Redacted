@@ -15,9 +15,6 @@
 #   - "+ 0x" or "+0x" (struct offsets: the bridge declares fields).
 # The bridge's types do the rest: handles and Vars give no address, and the traits that read
 # memory or turn handles into numbers need a token only the bridge can make.
-# hooks.rs is checked too, but it also installs the hooks of the unported modules: there
-# `raw::replace`, `raw::legacy`, `raw::address` and `raw::run` (and importing `raw`) are allowed;
-# every other raw:: use is not.
 #
 # UNPORTED lists the modules not yet ported to the bridge's named items (Docs/TODO.md). They are
 # not checked. The list may only shrink: a listed module that no longer needs it (nothing above
@@ -31,7 +28,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 source Tools/Analysis/Scripts/Expect.sh
 
-UNPORTED="amstream ddraw direct3d display"
+UNPORTED="ddraw"
 HOST="arrow_texture input loop_subdivision"
 
 # Every finding as "<rule> <module>:<line>", for every module (the unported ones too).
@@ -40,7 +37,6 @@ findings() {
     for f in Source/Runtime/src/*.rs; do
         awk -v module="$(basename "$f" .rs)" '
         function report(rule) { print rule, module ":" FNR }
-        BEGIN { hooks = (module == "hooks") }
         {
             line = $0
             # Hex literals in the game image (underscores and leading zeros ignored).
@@ -50,15 +46,15 @@ findings() {
                 gsub(/_/, "", h); sub(/^0+/, "", h)
                 if (length(h) == 6 && h ~ /^[4-9a-f]/) { report("address"); break }
             }
-            # raw:: uses (hooks.rs: only replace, legacy, address and run).
+            # raw:: uses.
             s = line; bad = 0
             while (match(s, /raw::[A-Za-z_]*/)) {
-                name = substr(s, RSTART + 5, RLENGTH - 5); before = substr(s, 1, RSTART - 1); s = substr(s, RSTART + RLENGTH)
+                before = substr(s, 1, RSTART - 1); s = substr(s, RSTART + RLENGTH)
                 # A path ending in raw:: other than bridge::raw:: is not ours (std::os::raw::c_int).
                 if (before ~ /[A-Za-z0-9_]$/ || (before ~ /::$/ && before !~ /(^|[^A-Za-z0-9_])bridge::$/)) continue
-                if (!hooks || !(name == "replace" || name == "legacy" || name == "address" || name == "run")) bad = 1
+                bad = 1
             }
-            if (!hooks && (line ~ /bridge::raw([^:A-Za-z0-9_]|$)/ || line ~ /use bridge::[{][^}]*(^|[^A-Za-z0-9_])raw([^A-Za-z0-9_:]|$)/)) bad = 1
+            if (line ~ /bridge::raw([^:A-Za-z0-9_]|$)/ || line ~ /use bridge::[{][^}]*(^|[^A-Za-z0-9_])raw([^A-Za-z0-9_:]|$)/) bad = 1
             if (bad) report("raw")
             if (line ~ /(^|[^A-Za-z0-9_])Cpu([^A-Za-z0-9_]|$)/) report("cpu")
             if (line ~ /(^|[^A-Za-z0-9_])(rd|wr)(8|16|32)([^A-Za-z0-9_]|$)/) report("memory")
@@ -92,7 +88,7 @@ of() {
 
 echo "== The runtime names no machine-level detail (checked:$checked)"
 expect "no game addresses (hex 0x00400000-0x00ffffff)" "$(of address)" ""
-expect "no raw:: (hooks.rs: replace, legacy, address, run)" "$(of raw)" ""
+expect "no raw::"                                   "$(of raw)" ""
 expect "no Cpu"                                     "$(of cpu)" ""
 expect "no rd8/16/32, wr8/16/32"                    "$(of memory)" ""
 expect "no call_guest"                              "$(of call_guest)" ""

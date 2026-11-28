@@ -34,6 +34,8 @@
 //! All Metal work goes to the queue the window also uses (display.rs, `metal`), so it runs in
 //! the order it was sent. The only waits are the reads back into guest memory.
 
+use bridge::Flow;
+use bridge::windows::Buffer as GuestBuffer;
 use crate::display::HEIGHT;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -55,22 +57,21 @@ fn cols() -> usize {
 /// The rectangles (x0, y0, x1, y1) `sprite_shadow_draw` may darken since the interface Lock.
 static SHADOWS: std::sync::Mutex<Vec<[usize; 4]>> = std::sync::Mutex::new(Vec::new());
 
-/// sprite_shadow_draw is called (thiscall: ecx = the sprite set; x, y, frame): notes the
+/// sprite_shadow_draw is called (the sprite set; x, y, frame): notes the
 /// rectangle it may darken, the frame's own moved 3 rows down, so that only pixels there can be
 /// taken as shadow. Elsewhere a drawn colour that happens to equal such a darkening of the
 /// background in memory showed the GPU's picture through the interface (the level-up screen
 /// over fire). The original then runs.
-pub fn shadow_drawn(c: &bridge::raw::Cpu) -> bool {
-    use bridge::raw::rd32;
-    let (x, y, frame) = (rd32(c.esp + 4) as i32 as i64, rd32(c.esp + 8) as i32 as i64 + 3, rd32(c.esp + 12));
-    let size = rd32(rd32(c.ecx + 0xc) + 8 * frame + 4);
+pub fn shadow_drawn(sprites: bridge::sprites::SpriteSet, x: i32, y: i32, frame: u32) -> Flow {
+    let Some((size, _)) = sprites.frame(frame) else { return Flow::RunOriginal };
+    let (x, y) = (x as i64, y as i64 + 3);
     let (w, h) = ((size & 0x7fff) as i64, (size >> 16) as i64);
     let clamp = |v: i64, max: usize| v.clamp(0, max as i64) as usize;
     let r = [clamp(x, cols()), clamp(y, H), clamp(x + w, cols()), clamp(y + h, H)];
     if r[0] < r[2] && r[1] < r[3] {
         SHADOWS.lock().unwrap().push(r);
     }
-    false
+    Flow::RunOriginal
 }
 
 /// Pixel (x, y) lies in one of `shadows`' rectangles.
@@ -104,7 +105,7 @@ pub struct Mem {
 impl Mem {
     /// The 16-bit value at (x, y) of a locked Z-buffer.
     pub fn depth(&self, x: u32, y: u32) -> u16 {
-        bridge::raw::rd16(self.pixels + y * self.pitch + 2 * x)
+        GuestBuffer::at(self.pixels + y * self.pitch + 2 * x, 2).map_or(0, |b| b.with(|v| u16::from_le_bytes([v[0], v[1]])))
     }
 }
 
@@ -279,11 +280,9 @@ struct Pass {
     encoder: Encoder,
 }
 
-/// The game's current screen (`draw_screen`, `f_00405e10`): 1 a location (battles too), 3 the
+/// The game's current screen (`program::CURRENT_SCREEN`): 1 a location (battles too), 3 the
 /// main menu (and the in-game menu).
-const SCREEN: u32 = 0x0053_d0c8;
-const LOCATION_SCREEN: u32 = 1;
-const MENU_SCREEN: u32 = 3;
+use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION as LOCATION_SCREEN, SCREEN_MENU as MENU_SCREEN};
 
 /// How far (in game pixels) a filter reads around a pixel: bilinear 1, Catmull-Rom 2; MetalFX
 /// doesn't say, so a safe 4.
@@ -1562,7 +1561,7 @@ impl Renderer {
         if self.filter != Filter::MetalFx {
             return self.filter;
         }
-        match bridge::raw::rd32(SCREEN) {
+        match CURRENT_SCREEN.get() {
             MENU_SCREEN => Filter::MetalFx,
             LOCATION_SCREEN if !self.targets[index].interface => Filter::MetalFx,
             _ => Filter::Sharp,
@@ -2959,7 +2958,7 @@ fn study(frame: u64, surface: u32, fill: &[u16], after: &[u16]) {
             rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x + 1), rect[3].max(y + 1)];
         }
     }
-    eprintln!("gorky17: study: frame {frame} screen {} surface {surface:#x} written {n} rect {},{},{},{} hash {hash:016x}", bridge::raw::rd32(SCREEN), rect[0], rect[1], rect[2], rect[3]);
+    eprintln!("gorky17: study: frame {frame} screen {} surface {surface:#x} written {n} rect {},{},{},{} hash {hash:016x}", CURRENT_SCREEN.get(), rect[0], rect[1], rect[2], rect[3]);
     if let Some(dir) = crate::state().study_lock_dump.as_ref().filter(|_| frame % 100 == 0) {
         let bytes: Vec<u8> = after.iter().flat_map(|p| p.to_le_bytes()).collect();
         let path = dir.join(format!("frame-{frame:05}-lock-{lock:05}-surface-{surface:x}-{cols}.raw"));
@@ -3083,11 +3082,13 @@ fn guest_texels(t: &TextureSource) -> Vec<u16> {
     let (w, h) = (t.width.max(1) as usize, t.height.max(1) as usize);
     let mut texels = vec![0u16; w * h];
     for (y, row) in texels.chunks_exact_mut(w).enumerate() {
-        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 2 × width).
-        let src = unsafe { std::slice::from_raw_parts(bridge::raw::base().add((t.pixels + y as u32 * t.pitch) as usize) as *const u8, w * 2) };
-        for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
-            *p = u16::from_le_bytes([b[0], b[1]]);
-        }
+        // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
+        let Some(src) = GuestBuffer::at(t.pixels + y as u32 * t.pitch, 2 * w as u32) else { break };
+        src.with(|src| {
+            for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
+                *p = u16::from_le_bytes([b[0], b[1]]);
+            }
+        });
     }
     texels
 }
@@ -3213,23 +3214,27 @@ fn read_surface(pixels: u32, pitch: u32) -> Vec<u16> {
 /// Writes a 640×480 16-bit picture into guest memory at `pixels`, `pitch` bytes per row.
 fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
     for (y, row) in picture.chunks_exact(cols()).enumerate() {
-        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
-        let dst = unsafe { std::slice::from_raw_parts_mut(bridge::raw::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
-        for (x, p) in row.iter().enumerate() {
-            dst[2 * x..2 * x + 2].copy_from_slice(&p.to_le_bytes());
-        }
+        // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
+        let Some(dst) = GuestBuffer::at(pixels + y as u32 * pitch, 2 * cols() as u32) else { return };
+        dst.with_mut(|dst| {
+            for (x, p) in row.iter().enumerate() {
+                dst[2 * x..2 * x + 2].copy_from_slice(&p.to_le_bytes());
+            }
+        });
     }
 }
 
 /// Flips `mask` in every pixel of the 640×480 16-bit picture in guest memory at `pixels`.
 fn xor_picture(pixels: u32, pitch: u32, mask: u16) {
     for y in 0..H {
-        // SAFETY: the surface's rows are inside guest memory (made by ddraw.rs, pitch >= 1280).
-        let row = unsafe { std::slice::from_raw_parts_mut(bridge::raw::base().add((pixels + y as u32 * pitch) as usize), cols() * 2) };
-        for p in row.chunks_exact_mut(2) {
-            let v = u16::from_le_bytes([p[0], p[1]]) ^ mask;
-            p.copy_from_slice(&v.to_le_bytes());
-        }
+        // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
+        let Some(row) = GuestBuffer::at(pixels + y as u32 * pitch, 2 * cols() as u32) else { return };
+        row.with_mut(|row| {
+            for p in row.chunks_exact_mut(2) {
+                let v = u16::from_le_bytes([p[0], p[1]]) ^ mask;
+                p.copy_from_slice(&v.to_le_bytes());
+            }
+        });
     }
 }
 
@@ -3431,14 +3436,15 @@ mod tests {
 
     #[test]
     fn colors_convert_both_ways() {
-        assert_eq!(widen565(0xffff), 0xffffff);
-        assert_eq!(widen565(0xf800), 0xff0000);
+        let rgb = |r: u32, g: u32, b: u32| r << 16 | g << 8 | b;
+        assert_eq!(widen565(0xffff), rgb(255, 255, 255));
+        assert_eq!(widen565(0xf800), rgb(255, 0, 0));
         for p in [0u16, 0x1234, 0xf800, 0x07e0, 0x001f, 0xffff, 0x8410] {
             assert_eq!(narrow565(widen565(p)), p, "{p:#x}");
         }
         // ARGB 4444 and 1555 texels, and 565 (no alpha: opaque).
         assert_eq!(convert_texel(0xf00f, [0x0f00, 0x00f0, 0x000f, 0xf000]), 0xff0000ff);
-        assert_eq!(convert_texel(0x7c00, [0x7c00, 0x03e0, 0x001f, 0x8000]), 0x00ff0000);
+        assert_eq!(convert_texel(0x7c00, [0x7c00, 0x03e0, 0x001f, 0x8000]), rgb(255, 0, 0)); // alpha 0
         assert_eq!(convert_texel(0x07e0, [0xf800, 0x07e0, 0x001f, 0]), 0xff00ff00);
     }
 }
