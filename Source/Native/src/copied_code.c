@@ -85,7 +85,7 @@ static void pixels_8bit(Cpu *c, uint32_t copy) {
 static void pixels_16bit(Cpu *c, uint32_t copy) {
     uint32_t steps = M32(copy + 0x09), below_a = M32(copy + 0x14), below_b = M32(copy + 0x1a);
     uint32_t dst = c->ecx, src = c->edx;
-    /* The shadows' soft edge (shadow_penumbra.rs) writes the row itself when it has one. */
+    /* The shadows' soft edge (render/shadows/penumbra.rs) writes the row itself when it has one. */
     if (rt_shadow_texels(dst, src, steps)) { c->esp += 4; return; }
     do {
         Sums s = add_two_rows(src, below_a, below_b);
@@ -233,7 +233,7 @@ static int unchanged(const CopiedRoutine *r, uint32_t copy) {
 
 /* The bytes each routine's buffer held when `unchanged` last passed, so a call with the same
  * bytes (the usual case: the shadows' copy runs once per row of every used cell, thousands of
- * times a frame at 1024 x 1024: shadow_resolution.rs) needs one memcmp instead of the byte-by-byte
+ * times a frame at 1024 x 1024: render/shadows/resolution.rs) needs one memcmp instead of the byte-by-byte
  * check. Any change (a new patch value, or anything else) falls back to that check. */
 enum { MAX_COPY = 1024 };
 static uint8_t verified[ROUTINES][MAX_COPY];

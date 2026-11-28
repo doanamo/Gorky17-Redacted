@@ -1,5 +1,5 @@
 #!/usr/bin/env python3 -I
-"""Reads the runtime's --log-objects lines (studies.rs) and looks for fields that behave like a
+"""Reads the runtime's --log-objects lines (testing/studies.rs) and looks for fields that behave like a
 position: 32-bit floats that change from one drawing to the next.
 
 Usage: Tools/Analysis/Scripts/ObjectLog.py LOG [OBJECT | --positions]

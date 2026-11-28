@@ -1,4 +1,4 @@
-# Input for ReproWidescreen.sh with --level-up 600 (studies.rs: the active hero gains a level
+# Input for ReproWidescreen.sh with --level-up 600 (testing/studies.rs: the active hero gains a level
 # then): the level-up screen in a wide frame (854). Loads the newest save (as Continue.txt); the
 # level-up popup slides in from the frame's right edge at about frame 900 and stops centred
 # (widescreen.rs, level_up_draw). Then a click on Luck's "+" (533,258: the popup moved so its card is centred,

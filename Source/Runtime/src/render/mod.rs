@@ -1,0 +1,17 @@
+//! Rendering: the game's Direct3D 6 drawing done by Metal (`renderer`), and what improves it: the
+//! render scale, sharp 3D text, the zoom, the screen locks, smooth models (`models`), shadow maps
+//! and their soft edges (`shadows`), upscaled and new textures (`textures`).
+
+// Unsafe: Metal (objc2 bindings), and vertex data handed to it as bytes.
+#[allow(unsafe_code)]
+pub mod renderer;
+pub mod scale;
+// Unsafe: pthread_set_qos_class_self_np for its worker thread's priority.
+#[allow(unsafe_code)]
+pub mod text_edges;
+pub mod depth_calibration;
+pub mod empty_locks;
+pub mod zoom;
+pub mod models;
+pub mod shadows;
+pub mod textures;

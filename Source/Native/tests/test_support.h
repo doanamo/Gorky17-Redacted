@@ -80,7 +80,7 @@ __attribute__((weak)) void rt_entered(Cpu *c, uint32_t function) { (void)c; (voi
 __attribute__((weak)) int rt_replaced(Cpu *c, uint32_t function) { (void)c; (void)function; return 0; }
 /* Width patches (hooks.txt `width`): no widescreen, the original 640. */
 __attribute__((weak)) uint32_t rt_frame_extra(void) { return 0; }
-/* The shadow texture's row copy (shadow_penumbra.rs): 0, the copied code's own copy. */
+/* The shadow texture's row copy (render/shadows/penumbra.rs): 0, the copied code's own copy. */
 __attribute__((weak)) int rt_shadow_texels(uint32_t dst, uint32_t src, uint32_t steps) { (void)dst; (void)src; (void)steps; return 0; }
 
 static Cpu cpu;

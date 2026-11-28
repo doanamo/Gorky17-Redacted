@@ -9,15 +9,16 @@
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
-use crate::direct3d::{self, depth_calibration, empty_locks, shadow_map, shadow_penumbra, shadow_resolution, smooth_models, text_edges};
-use crate::features::battle::{aim, enemy_turn, hud_restore, panel_hero, portrait};
-use crate::features::items::{chest_take, inventory_close, item_list, item_reuse, item_tooltip, party};
-use crate::features::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
-use crate::features::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, ui_mouse};
-use crate::features::span_patch;
-use crate::features::widescreen::{self, wide_menu};
-use crate::mac::cursor;
-use crate::{state, studies};
+use crate::render::{self, depth_calibration, empty_locks, text_edges};
+use crate::game::battle::{aim, enemy_turn, hud_restore, panel_hero, portrait};
+use crate::game::items::{chest_take, inventory_close, item_list, item_reuse, item_tooltip, party};
+use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
+use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, ui_mouse};
+use crate::game::span_patch;
+use crate::game::widescreen::{self, wide_menu};
+use crate::platform::mac::cursor;
+use crate::state;
+use crate::testing::studies;
 use bridge::{
     Flow, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
     renderer, shadows, software, sound, sprites, video, world,
@@ -27,8 +28,8 @@ use bridge::{
 /// take its faces.
 fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> Flow {
     studies::log_mesh(faces, count, function);
-    smooth_models::note_part(faces, count);
-    shadow_map::mesh_faces(faces, count)
+    render::models::note_part(faces, count);
+    render::shadows::map::mesh_faces(faces, count)
 }
 
 /// The tooltip: the quick save's toast, then the item tooltip (item_tooltip.rs) or the game's.
@@ -136,7 +137,7 @@ pub fn install() {
         fades::fade_draw::replace(|level, second| widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))),
         panel::item_list_draw::replace(item_list::draw),
         heroes::draw_portrait::replace(portrait::draw),
-        sprites::sprite_shadow_draw::replace(direct3d::renderer::shadow_drawn),
+        sprites::sprite_shadow_draw::replace(render::renderer::shadow_drawn),
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),
@@ -194,19 +195,19 @@ pub fn install() {
         renderer::measure_zbuffer_depths::replace(depth_calibration::measure),
         shadows::shadow_project_caster::replace(|this, ground, first, second, min, max, object, model| {
             studies::log_shadow_caster(ground, min, max, object);
-            shadow_penumbra::caster(this, ground, first, second, min, max, object, model)
+            render::shadows::penumbra::caster(this, ground, first, second, min, max, object, model)
         }),
-        shadows::shadow_texture_upload::replace(shadow_penumbra::upload),
-        models::object_draw::replace(smooth_models::note_model),
+        shadows::shadow_texture_upload::replace(render::shadows::penumbra::upload),
+        models::object_draw::replace(render::models::note_model),
         models::mesh_faces_a::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_a")),
         models::mesh_faces_b::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_b")),
-        shadows::shadow_fill_casters::replace(shadow_map::skip_game_fill),
+        shadows::shadow_fill_casters::replace(render::shadows::map::skip_game_fill),
         software::patch_span_lit_ztest_stipple::replace(span_patch::patch),
         bridge::console::console_keys_update::replace(console::keys_update),
         panel::panel_hero_changed::replace(panel_hero::hero_changed),
         video::play_video_file::replace(video_skip::play_video_file),
         bridge::input::key_pressed::replace(video_skip::key_pressed),
-        shadows::shadow_texture_create::replace(shadow_resolution::create),
+        shadows::shadow_texture_create::replace(render::shadows::resolution::create),
         sound::load_music::replace(soundtrack::load_music),
     ]);
 }

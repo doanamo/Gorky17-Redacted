@@ -80,7 +80,7 @@ pub type ShadowTexels = fn(buffer: ShadowBuffer, row: u32, column: u32, texels: 
 
 static SHADOW_TEXELS: OnceLock<ShadowTexels> = OnceLock::new();
 
-/// Sets what writes the shadow texture's rows (shadow_penumbra.rs), once.
+/// Sets what writes the shadow texture's rows (render/shadows/penumbra.rs), once.
 pub fn set_shadow_texels(f: ShadowTexels) {
     let _ = SHADOW_TEXELS.set(f);
 }
@@ -128,7 +128,7 @@ pub fn shadow_fill_triangle();
 #[game_function(0x0041_8d50, untyped, guess)]
 pub fn shadow_frame_reset();
 
-/// Registers a shadow caster and projects its bounding box for the shadow buffer (thiscall on the shadow object: ground height, two mesh words, the box's min and max, the object, the model; ret 1Ch); hooked (shadow_penumbra.rs notes the caster's feet).
+/// Registers a shadow caster and projects its bounding box for the shadow buffer (thiscall on the shadow object: ground height, two mesh words, the box's min and max, the object, the model; ret 1Ch); hooked (render/shadows/penumbra.rs notes the caster's feet).
 #[game_function(0x0041_9970, thiscall, guess, hook = replace)]
 pub fn shadow_project_caster(
     this: ShadowCasters,

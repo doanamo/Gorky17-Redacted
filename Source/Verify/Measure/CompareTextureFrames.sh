@@ -1,5 +1,5 @@
 #!/bin/bash
-# The battle repro with the original and the upscaled textures (texture_upscale.rs), a frame
+# The battle repro with the original and the upscaled textures (render/textures/upscale.rs), a frame
 # saved every STEP (default 50) up to FRAMES (default 1200), at 2x; each pair compared with
 # DiffBmp.py (threshold 24), to find where the upscaled textures look different (e.g. lost
 # transparency). Prints one line per frame: darker and brighter pixel counts.

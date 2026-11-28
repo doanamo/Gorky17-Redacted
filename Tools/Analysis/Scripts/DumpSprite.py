@@ -1,6 +1,6 @@
 """Dumps the frames of a sprite set (*.spr in Game/dat/*/sprite.dat) to PNG files and prints sizes.
 Usage: python3 -I Tools/Analysis/Scripts/DumpSprite.py <name.spr> <OutputDir> [sprite.dat]
-Format: see decode_frame in Source/Runtime/src/mac/cursor.rs (16-bit 565 pixels, 0 = transparent codes)."""
+Format: see decode_frame in Source/Runtime/src/platform/mac/cursor.rs (16-bit 565 pixels, 0 = transparent codes)."""
 import struct, sys, zlib, os
 
 def png(path, w, h, rgba):

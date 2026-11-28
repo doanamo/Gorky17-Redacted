@@ -3,7 +3,7 @@
 
 Usage: Tools/Analysis/Scripts/ItemsByOwner.py LOG[:FRAME] [LOG[:FRAME] ...]
 
-Reads the first `gorky17: items frame N:` block of each log (or the block of FRAME) (studies.rs,
+Reads the first `gorky17: items frame N:` block of each log (or the block of FRAME) (testing/studies.rs,
 dump_items), skips objects that are not items (kind unreadable) and deleted ones, and prints one
 line per (owner, item id, kind) with the number of objects in each log, marking the lines that
 differ. Owner names are compared without case ("Sullivan" and "sullivan" are one hero).

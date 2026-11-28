@@ -115,7 +115,7 @@ int rt_replaced(Cpu *c, uint32_t function);
 uint32_t rt_frame_extra(void);
 
 /* Bridge (shadows.rs): the shadow texture's row copy (copied_code.c, pixels_16bit): writes the
- * row's texels with the soft edge (the runtime's shadow_penumbra.rs) and returns 1, or 0 for the
+ * row's texels with the soft edge (the runtime's render/shadows/penumbra.rs) and returns 1, or 0 for the
  * game's copy. */
 int rt_shadow_texels(uint32_t dst, uint32_t src, uint32_t steps);
 

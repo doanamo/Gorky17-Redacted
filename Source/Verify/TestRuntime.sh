@@ -164,7 +164,7 @@ group_build() {
     expect "game functions exported (named in crash reports)" "$(nm -gU "$PB" | grep -c ' _f_' | tr -d ' ')" 8439
     # The committed FFmpeg bindings are what Tools/Bindings makes from this FFmpeg.
     cargo run --offline --release --quiet --manifest-path Tools/Bindings/Cargo.toml -- ffmpeg "$B" "$root/$d/ffmpeg_bindings.rs" > "$d/bindings.txt" 2>&1 || true
-    expect "FFmpeg bindings up to date"        "$(cmp -s "$d/ffmpeg_bindings.rs" Source/Runtime/src/mac/ffmpeg_bindings.rs && echo same || echo differ)" same
+    expect "FFmpeg bindings up to date"        "$(cmp -s "$d/ffmpeg_bindings.rs" Source/Runtime/src/platform/mac/ffmpeg_bindings.rs && echo same || echo differ)" same
     # Hooks (the bridge's declarations with `hook = replace` or `hook = entry`): the recompiler
     # writes the call to rt_replaced or rt_entered at the start of each, and nowhere else. The
     # declarations are read here by FunctionNames.py, apart from the build's own reader.
@@ -525,7 +525,7 @@ group_items() {
 
 group_direct3d() {
     local d="$out/direct3d"; rm -rf "$d"; mkdir -p "$d/Screens"
-    # Phase 4b: the battle drawn through Direct3D on Metal (the default, --metal; direct3d/renderer.rs) at a fixed
+    # Phase 4b: the battle drawn through Direct3D on Metal (the default, --metal; render/renderer.rs) at a fixed
     # 2x (1280x960). The game calibrates its Z-buffer on the way (measure_zbuffer_depths, gives up
     # with "DirectX initialization failure" on a uniform read-back), loads the battle and draws
     # its characters through Direct3D. Pictures: the 640x480 copy in guest memory (trace hash,
@@ -544,7 +544,7 @@ group_direct3d() {
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
     # The "Enemy Turn" text's font is an ARGB 4444 texture; MetalFX gives opaque alpha,
     # so upscaled it would show in black boxes: its alpha comes from the game's texture
-    # (texture_upscale.rs). Its frame 1200 (BattleTurnText.txt).
+    # (render/textures/upscale.rs). Its frame 1200 (BattleTurnText.txt).
     use_battle_save "$d/BattleLoadTurn"
     run "$d/direct3d_turn.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleTurnText.txt --quit-after-frames 1200 --saves "$d/BattleLoadTurn"
     same "direct3d: Enemy Turn text (alpha)" "$(frames "$d/direct3d_turn.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"

@@ -3,7 +3,7 @@
 
 Usage: Tools/Analysis/Scripts/CompareItems.py LOG_A FRAME_A LOG_B FRAME_B [HERO_NAME ...]
 
-Reads the `gorky17: items frame N:` blocks (studies.rs, dump_items) and prints, for each hero
+Reads the `gorky17: items frame N:` blocks (testing/studies.rs, dump_items) and prints, for each hero
 (default: sullivan), every item id the hero owns in A and B with kind, count and place, and marks
 the ids that only one of the two has.
 """

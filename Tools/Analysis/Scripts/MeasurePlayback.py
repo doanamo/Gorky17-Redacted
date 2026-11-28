@@ -1,4 +1,4 @@
-"""Measures what the runtime's sound path does to the music's quality (Source/Runtime/src/mac/audio.rs,
+"""Measures what the runtime's sound path does to the music's quality (Source/Runtime/src/platform/mac/audio.rs,
 ffmpeg.rs). Usage:
   python3 -I Tools/Analysis/Scripts/MeasurePlayback.py <GameMusicDir> <SoundtrackDir> <WorkDir>
 1. Resampling: playing 44.1 kHz sounds on a 48 kHz device by taking the nearest sample (audio.rs

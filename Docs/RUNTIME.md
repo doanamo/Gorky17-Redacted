@@ -135,7 +135,7 @@ Costs: `PERFORMANCE.md`.
 
 ## The picture: Direct3D on Metal
 
-The game's Direct3D 6 drawing runs on Metal (`direct3d/renderer.rs`) at the window's resolution; this is the default, the Software Renderer the alternative. Tests and repro scripts use the Software Renderer except the `direct3d` group.
+The game's Direct3D 6 drawing runs on Metal (`render/renderer.rs`) at the window's resolution; this is the default, the Software Renderer the alternative. Tests and repro scripts use the Software Renderer except the `direct3d` group.
 
 ### What the game draws through Direct3D
 - **Pretransformed vertices only:** the game transforms and lights everything itself; Direct3D only rasterizes, so scaling the picture means scaling screen x and y.
@@ -188,7 +188,7 @@ The game's Direct3D 6 drawing runs on Metal (`direct3d/renderer.rs`) at the wind
 - **Skipped Locks** (`empty_locks.rs`): the main menu's Lock when no visible item draws anything, the console's when it is closed, and the 1-pixel black border (original bug). A skipped Lock returns failure and the game skips that drawing, so the main menu frame is pure GPU work. Repro: `CompareMenuLocks.sh`.
 
 ### Render scale and the interface layer
-- **Render scale** (`render_scale.rs`): the twins (MetalFX, shadows, 3D) can be smaller than the window and are upscaled at the end. Costs: `PERFORMANCE.md`, "Render scale".
+- **Render scale** (`render/scale.rs`): the twins (MetalFX, shadows, 3D) can be smaller than the window and are upscaled at the end. Costs: `PERFORMANCE.md`, "Render scale".
 - **Interface layer:** pixels the game writes in the interface pass are also drawn at output size, so text stays sharp under a render scale; any later write into the twin that frame falls back to the twin's copy to keep order. Unverified: a fade between locations. Compare: `CompareWideInterfaceLock.sh`.
 - **Layer textures are never rewritten while a recorded frame may still read them** (`display.rs`, `LayerTextures`): the window's command buffer for a Direct3D frame waits on the game's queue and can run after the next frame's layers are uploaded. With one texture that frame showed the next frame's interface over its own picture, which held the interface where it was a frame before: a carried item and its text left a faint trail at fast mouse moves, in full screen only. `--save-screens` composes each frame on the spot and never showed it; check on screen.
 
@@ -255,7 +255,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 
 - **Original:** the arrows' pulse phase advances one radian per **drawn frame**, so it speeds up with the frame rate (about 4.8 pulses/s at 30 fps, 9.5 at 60). Arrows show in step mode, entered by clicking the hero's tile.
 - **Port:** phase is driven by ticks plus fraction: the original speed at 30 fps, smooth at any rate.
-- **Game texture:** 32×32 ARGB4444, binary alpha, a symmetrical arrow with a dark brown drop shadow on the right and bottom only. The game samples with wrap addressing, so our replacement (`arrow_texture.rs`, generated) keeps its edge texels clear.
+- **Game texture:** 32×32 ARGB4444, binary alpha, a symmetrical arrow with a dark brown drop shadow on the right and bottom only. The game samples with wrap addressing, so our replacement (`render/textures/arrow.rs`, generated) keeps its edge texels clear.
 - **Smooth models:** an arrow's quad must never be taken for a pending character part; the general leak of a noted part is a bug in `TODO.md`.
 - **Repros:** `Source/Verify/Inputs/TrabantFacing.txt` (frame 1330); `Source/Verify/Inputs/BattleFacing.txt` via `ReproBattle.sh` (frame 1170).
 
@@ -285,7 +285,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 
 ## Shadows
 
-Direct3D (Metal) only; the Software Renderer draws the game's shadows unchanged. Entry points: `shadow_map.rs` (default), `shadow_resolution.rs` and `shadow_penumbra.rs` (the game's shadows, sharper and soft-edged). Effect: `FEATURES.md`; costs: `PERFORMANCE.md`, "The shadow pass".
+Direct3D (Metal) only; the Software Renderer draws the game's shadows unchanged. Entry points: `render/shadows/map.rs` (default), `render/shadows/resolution.rs` and `render/shadows/penumbra.rs` (the game's shadows, sharper and soft-edged). Effect: `FEATURES.md`; costs: `PERFORMANCE.md`, "The shadow pass".
 
 ### How the game draws its shadows
 
@@ -318,7 +318,7 @@ Direct3D (Metal) only; the Software Renderer draws the game's shadows unchanged.
 - **Known gap:** silhouette pixels with no match in the facing buffer (1–2 px) miss the characters' own lighting.
 
 ## Smooth models
-Characters' models drawn as curved surfaces (`smooth_models.rs`, `loop_subdivision.rs`; Metal only). Costs: PERFORMANCE.md; open work: TODO.md.
+Characters' models drawn as curved surfaces (`render/models/mod.rs`, `loop_subdivision.rs`; Metal only). Costs: PERFORMANCE.md; open work: TODO.md.
 
 ### The models' shapes
 - **Characters:** one body mesh (≈176–640 faces) plus 1–7 small parts (12–54 faces); other objects are small and boxy.
@@ -476,7 +476,7 @@ Entry point `soundtrack.rs`.
 ### Video layer
 - **The cinematics are letterboxed 16:9 by line doubling:** the game writes each of 180 rows to every other screen row (rows 60–418), leaving black lines. The source is not interlaced (a 360-row render shrunk to 180), so the missing rows exist nowhere and must be upscaled.
 - **`topware` and `logo` are drawn 1:1, centred.**
-- **The game never clears the rows between:** they keep what the screen held. After the Direct3D bridge has drawn, that is its black as left in memory, marked (`0x0821`, `direct3d/renderer.rs`), not 0; whether and when it shows depends on timing (the opening after played start-up videos, at full speed). The layer takes both as black; without the layer the window shows the raw interlaced 640 picture.
+- **The game never clears the rows between:** they keep what the screen held. After the Direct3D bridge has drawn, that is its black as left in memory, marked (`0x0821`, `render/renderer.rs`), not 0; whether and when it shows depends on timing (the opening after played start-up videos, at full speed). The layer takes both as black; without the layer the window shows the raw interlaced 640 picture.
 - **Check:** `StudyVideos.sh`, `ReproVideo.sh`; `newgame` group.
 - **Not checked on screen:** the 12 in-game cinematics other than the opening.
 
@@ -526,7 +526,7 @@ Entry point `video_skip.rs`.
 - **Hooks:** a hooked function says so in its declaration (`hook = replace` or `hook = entry`; only then does it get `original` and `replace`, or `entry`); the recompiler builds the calls from those declarations and the bridge's build script lists them for the startup check (one scanner, `Source/Bridge/declared_hooks.rs`). `Source/Runtime/src/hooks.rs` gives each exactly one hook, and the bridge stops the program at startup when they disagree (a declared hook without a hook, a hook on an undeclared function, a wrong kind, a function hooked twice). The entry log names the function as declared (`entered win_main`). Features sharing a function are called in order by its one hook.
 - **Typed hooks** get the arguments as the convention passes them and return a `Flow`: `RunOriginal` (the bridge puts ecx and edx back first, as game calls inside the hook may change them) or `Done(result)` (eax set unless the function returns nothing, a float result pushed on the x87 stack; the return address popped, and the stack arguments too unless cdecl). A hook that changes an argument calls `original` with the new value and returns `Done`. `name::original(...)` calls the hooked function's own code once, past its hook.
 - **Composing hooks:** a feature that wraps another's work (widescreen.rs moving the mouse or the drawing target around the panel's code, the item list's or the tooltip's) takes it as a closure, so one typed hook composes them.
-- **Game memory the runtime passes:** strings and rectangles the game's functions take are made on the game thread's stack for the length of a closure (`with_game_str`, `sprites::with_rect`); the game's fixed text buffers are `TextBuffer`s (cut to their size). A field that may hold junk (another kind of object, not set yet) is read with `get_checked` (None below 64 KB and from 2 GB on: the game is not large-address-aware, and a word such as -1 followed as a pointer would read past the end of guest memory). Float arguments are passed as their bits. A float result comes in st0 and is declared `f64`, as the emulator holds it (a double): x87 results are not always exact in `f32`, and an `f32` result is refused at build time. Memory the game keeps is allocated with its own allocator and never freed (`GameStr::lasting` for a string a menu item keeps, `allocate` on menu fonts, console commands and script arguments); the game's file object is made on the stack around a closure (`canvas::with_game_file`). A callback the game calls by an address we hand it (the main menu's "continue" button) is a placeholder address in the Windows layer's table (`bridge::windows::placeholder`), dispatched by name in `main.rs` like a Windows function. The studies that look at memory by its addresses (pixel search, saved globals, the camera pipeline's words, an object's bytes) are `bridge::study`'s; the runtime's studies.rs only parses the options and prints. `bridge::caller()` gives a typed hook's return address as a `Caller`, for traces and to compare with the call sites the bridge declares (`characters::BODY_DRAW`, `software::SPAN_PATCH_SLIP`, `models::is_mesh_part_draw`); a register a game function leaves for its callees is read by a bridge function named for what it holds (`characters::body_owner`). The generated C's calls into our code other than hooks are the bridge's too (`rt_shadow_texels`, which hands each row to the handler the runtime registers with `shadows::set_shadow_texels`).
+- **Game memory the runtime passes:** strings and rectangles the game's functions take are made on the game thread's stack for the length of a closure (`with_game_str`, `sprites::with_rect`); the game's fixed text buffers are `TextBuffer`s (cut to their size). A field that may hold junk (another kind of object, not set yet) is read with `get_checked` (None below 64 KB and from 2 GB on: the game is not large-address-aware, and a word such as -1 followed as a pointer would read past the end of guest memory). Float arguments are passed as their bits. A float result comes in st0 and is declared `f64`, as the emulator holds it (a double): x87 results are not always exact in `f32`, and an `f32` result is refused at build time. Memory the game keeps is allocated with its own allocator and never freed (`GameStr::lasting` for a string a menu item keeps, `allocate` on menu fonts, console commands and script arguments); the game's file object is made on the stack around a closure (`canvas::with_game_file`). A callback the game calls by an address we hand it (the main menu's "continue" button) is a placeholder address in the Windows layer's table (`bridge::windows::placeholder`), dispatched by name in `platform::call` like a Windows function. The studies that look at memory by its addresses (pixel search, saved globals, the camera pipeline's words, an object's bytes) are `bridge::study`'s; the runtime's testing/studies.rs only parses the options and prints. `bridge::caller()` gives a typed hook's return address as a `Caller`, for traces and to compare with the call sites the bridge declares (`characters::BODY_DRAW`, `software::SPAN_PATCH_SLIP`, `models::is_mesh_part_draw`); a register a game function leaves for its callees is read by a bridge function named for what it holds (`characters::body_owner`). The generated C's calls into our code other than hooks are the bridge's too (`rt_shadow_texels`, which hands each row to the handler the runtime registers with `shadows::set_shadow_texels`).
 - **Exceptions:** a game exception may `longjmp` over a hook that calls game code (`Tools/Recompiler/Design.md`, section 15), so such hooks keep no `Drop` values or lock guards across those calls (`chest_take.rs` uses fixed arrays for that reason).
 - **Checks:** the startup check above; the bridge's unit tests (smoke: each convention's arguments, result and stack on a stand-in for guest memory and the generated code); `CheckBoundary.sh` (smoke) for every runtime module (no game addresses, offsets, registers or guest memory; `unsafe` allowed only on the platform modules, in main.rs, each with its reason), whose list of host-only modules may only shrink; the `build` group checks that the generated code calls our code at exactly the declared hooks (read by FunctionNames.py, apart from the build's own scanner).
 
@@ -597,7 +597,7 @@ Entry point `video_skip.rs`.
 - Repro: `WideVictory.txt` with `ReproBattle.sh`; `PrintBrightness.py`.
 
 ### Inventory screen redraws
-- **The inventory repaints only changed pixels**, at 30 fps while flipping at 60; filtered output must repaint neighbours as far as the filter reads, or tooltip and drag fringes stay behind (`direct3d/renderer.rs`).
+- **The inventory repaints only changed pixels**, at 30 fps while flipping at 60; filtered output must repaint neighbours as far as the filter reads, or tooltip and drag fringes stay behind (`render/renderer.rs`).
 - **Check:** `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.bmp`) with its game picture scaled by the sharp filter; a drag of `InventoryDrag.txt` leaves no stale pixel, in widescreen and in real time too.
 
 ### Blood from a hit

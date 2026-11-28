@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compares the pictures with and without skipping pixels the twin already shows (direct3d/renderer.rs,
+# Compares the pictures with and without skipping pixels the twin already shows (render/renderer.rs,
 # `Target::painted`; --paint-all paints them all, as before): the direct3d test's battle at 2x,
 # deterministic, its frame 1200 saved both ways, the 640x480 picture and the full-size twin.
 # Usage: Source/Verify/Measure/ComparePaint.sh [game options]

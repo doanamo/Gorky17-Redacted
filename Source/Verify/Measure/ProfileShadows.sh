@@ -7,7 +7,7 @@
 #   on       the shadow maps (the default)
 #   noshade  the shadow maps, the shadow pass returning at once (--shadow-debug 3): all the
 #            work but the pass's shading of the frame's pixels
-# Then one run with --profile-shadows: the stages' times per frame (shadow_map.rs, `Profile`;
+# Then one run with --profile-shadows: the stages' times per frame (render/shadows/map.rs, `Profile`;
 # its GPU passes are waited for, so the run itself is slower).
 #
 # Usage: Source/Verify/Measure/ProfileShadows.sh [scales...]   (default: 2 4.72; 4.72 is a

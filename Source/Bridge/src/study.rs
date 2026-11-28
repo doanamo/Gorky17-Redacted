@@ -1,5 +1,5 @@
 //! Studies: tools that look at guest memory by its addresses, for finding where the game keeps
-//! what (the runtime's studies.rs has the options). They read and print; they change nothing.
+//! what (the runtime's testing/studies.rs has the options). They read and print; they change nothing.
 
 use crate::machine::{base, rd32};
 use crate::world::WorldObject;

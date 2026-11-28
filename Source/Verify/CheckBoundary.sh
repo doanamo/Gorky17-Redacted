@@ -15,7 +15,7 @@
 # unsafe code (main.rs); it is allowed only on the declarations of the platform modules (in their
 # folder's mod.rs) and on main.rs's state global, each after a comment that says why.
 #
-# Modules are named by their path under Source/Runtime/src, without ".rs" (mac/display).
+# Modules are named by their path under Source/Runtime/src, without ".rs" (platform/mac/display).
 #
 # HOST lists host-side modules that never touch the game (pixels, keys, meshes, no `bridge`): their
 # hex numbers are colours (0xRRGGBB) and key codes ("+ 0x20"), so the address and offset rules
@@ -26,7 +26,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 source Tools/Analysis/Scripts/Expect.sh
 
-HOST="direct3d/arrow_texture windows/input direct3d/smooth_models/loop_subdivision"
+HOST="render/textures/arrow platform/input render/models/loop_subdivision"
 
 # Every finding as "<rule> <module>:<line>", for every module.
 findings() {

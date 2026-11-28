@@ -1,4 +1,4 @@
-# The "Enemy Turn" text in the first battle (texture_upscale.rs: its font is an ARGB 4444
+# The "Enemy Turn" text in the first battle (render/textures/upscale.rs: its font is an ARGB 4444
 # texture, transparent by its alpha; around frame 1200): loads the battle repro save, walks into
 # the first battle as Battle.txt does and ends the heroes' turn
 # (ReproBattle.sh with INPUT=Source/Verify/Inputs/BattleTurnText.txt; CompareTextureFrames.sh).

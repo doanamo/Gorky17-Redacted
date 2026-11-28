@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""FindValues.py: finds 32-bit values in a saved globals file (`--save-globals`, studies.rs).
+"""FindValues.py: finds 32-bit values in a saved globals file (`--save-globals`, testing/studies.rs).
 
 Usage: python3 -I FindValues.py GLOBALS.bin VALUE [VALUE...]
 A VALUE is an integer (640, 0x280) or a float with a dot or an `f` (320.0, 427f). Prints each
-4-byte-aligned address holding it (the file starts at studies.rs GLOBALS' first address,
+4-byte-aligned address holding it (the file starts at testing/studies.rs GLOBALS' first address,
 0x51b000) and a count per value. Used for widescreen: which globals still hold 640 or 320
 after the game was given a wider screen.
 """

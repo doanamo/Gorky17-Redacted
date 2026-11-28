@@ -1,4 +1,4 @@
-# Input for ReproWidescreen.sh with --game-over 600 (studies.rs: the game over screen started
+# Input for ReproWidescreen.sh with --game-over 600 (testing/studies.rs: the game over screen started
 # then): the game over screen in a wide frame (854). Loads the newest save (as Continue.txt);
 # after about 180 frames the location fades out and the game over screen covers the whole frame
 # (widescreen.rs, game_over_start; the copy's width patch), its texts centred. Then a click on

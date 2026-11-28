@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The lowest faces of one mesh part (a character's feet; RUNTIME.md, "Loop subdivision").
 
-Reads a game log made with --log-meshes (studies.rs `log_mesh`) and, for one mesh list's first
+Reads a game log made with --log-meshes (testing/studies.rs `log_mesh`) and, for one mesh list's first
 shape, takes the faces whose corners all lie in the lowest SHARE of the part along the axis it is
 tallest in (its height) and prints: the part's extent, those faces' count, and every edge between
 two of them or one of them and another face: its length (as a share of the part's height) and the
