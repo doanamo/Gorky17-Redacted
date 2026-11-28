@@ -1157,37 +1157,40 @@ pub fn over_panel_with<R>(draw: impl FnOnce() -> R) -> Option<R> {
 /// `over_panel_with`'s work, with a panel layer at `place`.
 fn over_layer<R>(place: PanelPlace, draw: impl FnOnce() -> R) -> R {
     let PanelPlace { locked, pitch, w, pw, first } = place;
-    // The locked picture is `pitch` × 480 bytes (`draw_scaled` checked it).
+    // The locked picture is `pitch` × 480 bytes (`draw_scaled` checked it), 2 bytes a pixel.
     let start = locked.bytes((first * pitch) as i32);
-    let len = ((HEIGHT - first) * pitch) as usize;
-    let before = start.read_bytes(len);
+    let (stride, len) = ((pitch / 2) as usize, ((HEIGHT - first) * pitch / 2) as usize);
+    let before = start.with_slice(len, |rows| rows.to_vec());
     let r = draw();
-    let after = start.read_bytes(len);
-    if before == after {
-        return r;
-    }
     let mut holes = 0;
-    crate::platform::mac::display::edit_layer(|layer| {
-        if layer.width != pw as usize || layer.frame_width != w as usize {
-            return;
+    // The rows after the draw are compared where they are, without a second copy.
+    let changed = start.with_slice(len, |after| {
+        if before == after {
+            return false;
         }
-        for fy in first..HEIGHT {
-            let row = ((fy - first) * pitch) as usize;
-            for fx in 0..w {
-                let i = row + 2 * fx as usize;
-                if before[i..i + 2] != after[i..i + 2] {
-                    let (xs, ys) = layer_cover(fx, fy, w, pw);
-                    for y in ys {
-                        for x in xs.clone() {
-                            layer.pixels[(y * pw + x) as usize] = 0;
+        crate::platform::mac::display::edit_layer(|layer| {
+            if layer.width != pw as usize || layer.frame_width != w as usize {
+                return;
+            }
+            for fy in first..HEIGHT {
+                let row = (fy - first) as usize * stride;
+                for fx in 0..w {
+                    let i = row + fx as usize;
+                    if before[i] != after[i] {
+                        let (xs, ys) = layer_cover(fx, fy, w, pw);
+                        for y in ys {
+                            for x in xs.clone() {
+                                layer.pixels[(y * pw + x) as usize] = 0;
+                            }
                         }
+                        holes += 1;
                     }
-                    holes += 1;
                 }
             }
-        }
+        });
+        true
     });
-    if crate::state().log_camera {
+    if changed && crate::state().log_camera {
         eprintln!("gorky17: widescreen: drawn over the panel: {holes} frame pixels");
     }
     r

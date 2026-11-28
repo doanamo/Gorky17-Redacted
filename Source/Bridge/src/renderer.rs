@@ -80,16 +80,14 @@ impl Pixels {
     pub fn within(self, start: Pixels, bytes: u32) -> bool {
         self.0.get().wrapping_sub(start.0.get()) < bytes
     }
-    /// Lends the `len` pixels from here to `f`, which must not run game code.
+    /// Lends the `len` pixels from here to `f` (cut where guest memory ends, at 4 GB), which must
+    /// not run game code.
     pub fn with_slice<R>(self, len: usize, f: impl FnOnce(&mut [u16]) -> R) -> R {
-        // SAFETY: guest memory is one 4 GB block; no game code runs while `f` holds the slice
-        // (the game thread is the one running `f`).
+        let len = len.min(((1usize << 32) - self.0.get() as usize) / 2);
+        // SAFETY: guest memory is one mapped block of 4 GB (and a page) and the slice ends
+        // within it; no game code runs while `f` holds the slice (the game thread is the one
+        // running `f`).
         f(unsafe { std::slice::from_raw_parts_mut(crate::machine::base().add(self.0.get() as usize) as *mut u16, len) })
-    }
-    /// A copy of the `len` bytes from here.
-    pub fn read_bytes(self, len: usize) -> Vec<u8> {
-        // SAFETY: as in `with_slice`.
-        unsafe { std::slice::from_raw_parts(crate::machine::base().add(self.0.get() as usize), len) }.to_vec()
     }
     /// Sets the `len` bytes from here to 0.
     pub fn clear_bytes(self, len: u32) {
