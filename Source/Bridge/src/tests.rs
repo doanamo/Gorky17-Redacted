@@ -1,6 +1,6 @@
 //! The bridge's calling-convention code, on a host buffer standing in for guest memory and a
 //! `dispatch` standing in for the generated code: what a typed hook reads, what it pops and sets
-//! on `Done`, what it puts back on `RunOriginal` and before a raw handler, and what the call
+//! on `Done`, what it puts back on `RunOriginal`, and what the call
 //! wrappers pass and restore.
 
 use bridge_macros::game_function;
@@ -145,23 +145,6 @@ fn calling_conventions() {
     assert!(!hook.run(c));
     assert_eq!(unsafe { ((*c).ecx, (*c).edx, (*c).esp) }, (1, 2, entry));
 
-    // A raw handler gets the entry registers back, even after game calls.
-    let hook = this_plus::replace(|_, _| {
-        assert_eq!(fast3(2, 3, 4), 10);
-        crate::raw::legacy(|c| {
-            assert_eq!(c.ecx, 7);
-            c.eax = 77;
-            c.esp += 8;
-            true
-        })
-    });
-    unsafe {
-        (*c).esp = STACK;
-        (*c).ecx = 7;
-    }
-    let entry = enter_frame(unsafe { &mut *c }, &[1]);
-    assert!(hook.run(c));
-    assert_eq!(unsafe { ((*c).eax, (*c).esp) }, (77, entry + 8));
 
     // Through rt_replaced: the hook does the work; `original` runs the function's own code
     // once, and the hook again on the next call.

@@ -31,7 +31,7 @@
 //! function starts.
 //!
 //! A float result is declared `f64`: it comes in st0, as the emulator holds it (a double).
-//! - `name::FUNCTION`: the `Function` (its name, and the address for `raw` hooks).
+//! - `name::FUNCTION`: the `Function` (its name and address).
 //!
 //! An untyped one makes only `name::FUNCTION`: type it before calling it.
 //!

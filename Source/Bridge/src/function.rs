@@ -23,10 +23,6 @@ pub enum Flow<T = ()> {
     RunOriginal,
     /// The game function returns this, without running its own code.
     Done(T),
-    /// A raw handler (`raw::legacy`) takes over, on the registers as they were at the entry.
-    /// Goes away with `raw`.
-    #[doc(hidden)]
-    Raw(fn(&mut Cpu) -> bool),
 }
 
 /// How a game function takes its arguments (MSVC x86).
@@ -150,7 +146,7 @@ pub(crate) fn call_float_original(function: Function, convention: Convention, ar
     machine::pop_st0()
 }
 
-/// A hook, made by a function's `replace` or `entry` (or `raw::replace`), and put in
+/// A hook, made by a function's `replace` or `entry`, and put in
 /// place with `install`.
 pub struct Hook {
     function: Function,
@@ -175,7 +171,8 @@ impl Hook {
         Hook { function, kind: Kind::Replace(handler) }
     }
 
-    /// Runs a replace hook as `rt_replaced` would (`raw::run`, the bridge's tests).
+    /// Runs a replace hook as `rt_replaced` would (the bridge's tests).
+    #[cfg(test)]
     pub(crate) fn run(&self, c: *mut Cpu) -> bool {
         match &self.kind {
             Kind::Replace(handler) => handler(c),
@@ -207,11 +204,6 @@ impl Hook {
             let flow = run(&values[..args]);
             CALLER.with(|caller| caller.set(outer));
             match flow {
-                Flow::Raw(raw) => unsafe {
-                    (*c).ecx = ecx;
-                    (*c).edx = edx;
-                    raw(&mut *c)
-                },
                 Flow::RunOriginal => {
                     // Game calls inside the hook may have changed the argument registers.
                     unsafe {

@@ -58,7 +58,7 @@ Source/BuildGame.sh                           # the game, incremental (cargo --o
 ./RunGame.sh [options]                        # builds when anything changed, then runs Build/gorky17 (build log: Build/Logs/BuildGame.txt)
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
-Source/Verify/CheckBoundary.sh                # no raw game addresses, offsets or registers in the ported runtime modules (part of smoke; its unported and host lists may only shrink)
+Source/Verify/CheckBoundary.sh                # no raw game addresses, offsets or registers in the runtime, unsafe only in platform modules (part of smoke; its host list may only shrink)
 ```
 All checking scripts print `ok`/`DIFF` (or `skip`) for each documented number (helper `Expect.sh`) and exit 1 on any difference.
 **Building while playing:** `Source/BuildGame.sh` may run while a game is open. It writes `Build/gorky17.new` and renames it over `Build/gorky17`. Never overwrite the program in place: macOS kills the running game.
@@ -109,8 +109,8 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - Generated code is plain C: one 4 GB guest memory at the original addresses, `void f(Cpu*)`, lazy flags, a dispatch table, x87 as `double`. Exceptions resume through `setjmp`/`longjmp` in the 25 functions with try blocks (`Design.md`).
 - The MSVC C runtime and libjpeg are translated like game code.
 - The exception machinery is C (`Source/Native/`), for good. Rust is for the platform.
-- Layers: Native (C) ↔ Bridge ↔ Runtime. Only the bridge touches the guest CPU, the stack, calling conventions and raw guest memory; the runtime uses its named items, so it reads like the game's own code. Feature code is safe Rust; `unsafe` stays in the bridge and in the platform modules (Metal, FFmpeg, audio).
-- The runtime names no game address (game code, the C runtime, unknown code, globals) and no struct offset: each gets a declaration in the bridge, with a doc comment, even when only guessed. Pointers are fine, as the bridge's typed handles. `CheckBoundary.sh` enforces it for ported modules; the rest still use `bridge::raw`, to be ported (`TODO.md`, Bridge).
+- Layers: Native (C) ↔ Bridge ↔ Runtime. Only the bridge touches the guest CPU, the stack, calling conventions and raw guest memory; the runtime uses its named items, so it reads like the game's own code. Feature code is safe Rust: the runtime denies `unsafe`, allowed (with its reason, in main.rs) only on the platform modules that call macOS frameworks and C libraries (Metal, AppKit, FFmpeg, libc) and on the runtime's state global; the rest stays in the bridge.
+- The runtime names no game address (game code, the C runtime, unknown code, globals) and no struct offset: each gets a declaration in the bridge, with a doc comment, even when only guessed. Pointers are fine, as the bridge's typed handles. `CheckBoundary.sh` enforces it.
 - Code the game copies (20 routines) or generates at run time (pixel converters) runs as hand-written C that reads the patched values.
 - No re-implementation: the game stays recompiled C, and changes come by progressive hooking. A hooked function is declared with `hook = entry` or `hook = replace` in its bridge declaration (the recompiler writes the call from that), and has exactly one hook in `Source/Runtime/src/hooks.rs` (the bridge checks it at startup); `Source/Native/hooks.txt` has the `width` patches.
 - The recompiler is touched only when the game shows a mistake. No Unicorn; Rosetta stays removed.

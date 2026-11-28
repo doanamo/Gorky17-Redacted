@@ -1,6 +1,6 @@
 //! The guest CPU and guest memory, as the recompiled C sees them (Source/Native/include/guest.h),
 //! and calls into game code. The rest of the bridge builds its named items on these; the runtime
-//! reaches them only through `raw`, which goes away once every module is ported.
+//! never reaches them directly.
 //!
 //! `Cpu` is a copy of guest.h's struct. `check_layout` compares it with the C compiler's layout
 //! (native.o's rt_cpu_layout) at startup, so the two can't drift apart silently.
@@ -135,11 +135,6 @@ pub fn push32(c: &mut Cpu, v: u32) {
     wr32(c.esp, v);
 }
 
-/// The n-th argument of a Windows function (stdcall: right after the return address).
-pub fn arg(c: &Cpu, n: u32) -> u32 {
-    rd32(c.esp + 4 + 4 * n)
-}
-
 /// Returns from a stdcall Windows function: result in eax, the callee removes its arguments.
 pub fn stdcall_return(c: &mut Cpu, args: u32, value: u32) {
     c.eax = value;
@@ -150,7 +145,7 @@ pub fn stdcall_return(c: &mut Cpu, args: u32, value: u32) {
 /// the game's `ret` only pops it.
 pub const CALLBACK_RETURN: u32 = 0xfffe_0010;
 
-/// Calls game code from inside a Windows function or a raw hook: the arguments pushed right to
+/// Calls game code from inside a Windows function or a hook: the arguments pushed right to
 /// left, then CALLBACK_RETURN; returns eax. The stack pointer is put back afterwards, whether the
 /// callee removed its arguments (stdcall) or not.
 /// Recompiler Design section 15: the caller holds nothing that needs cleanup meanwhile.

@@ -15,7 +15,6 @@
 //!   Tools/Analysis/Scripts/FunctionNames.py).
 //! - `windows`: the Windows layer's door: Windows function calls as `WinCall`s for the runtime's
 //!   stand-ins, game threads' start, and the generated C's other calls out (`rt_fatal`).
-//! - `raw`: the machine level for modules not yet ported (goes away).
 //!
 //! **Rules** (Docs/PROJECT.md): the runtime names no game address and no struct offset; whatever
 //! it needs gets a declaration here, with a doc comment, even when the name is a guess. Pointers
@@ -24,7 +23,6 @@
 mod machine;
 mod value;
 mod function;
-pub mod raw;
 
 /// Battles: the modes, the enemies' turn, victory, the game over, the summary.
 pub mod battle;

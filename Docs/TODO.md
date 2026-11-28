@@ -72,10 +72,6 @@ Things the original game does on purpose or by oversight that the port could do 
 - The shadow map's per-object code (`shadow_map.rs`: caster test, feet depth samples) takes the drawn object from the location's current object (0x592868), which the late drawing pass leaves at the main pass's last object, so a dying enemy's fade-out could be taken for that object (a hero, say, whose shadow then gains the fading body). Check with `ReproDeath.sh` and `--log-shadow`, and take the character as `smooth_models.rs` does if so [Graphics · Low]
 - After leaving full screen and coming back (render scale on), taking a drawable waits 7–8 ms on average on the presenter thread and about 1 frame in 10 is replaced before the window shows it (454 of 503); the game keeps 120. Find why the window server holds the drawables longer then (not at the first full screen: under 1 ms) [Frame rate · Medium]
 
-## Bridge
-
-- Remove `bridge::raw` once nothing uses it (also its bridge between ported and unported code: `raw::handle` in `weaken.rs`), then `#![deny(unsafe_code)]` on the runtime with a commented allow only on the platform modules (Metal, FFmpeg, audio) [Low]
-
 ## Runtime
 
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]

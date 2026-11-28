@@ -147,6 +147,11 @@
 //! Rules for this code (Recompiler Design section 15): functions called from C are
 //! `extern "C-unwind"`, and while they call into C that may longjmp (game code, exceptions)
 //! they hold nothing that needs cleanup (no String/Vec/locks alive across the call).
+//! Game memory and the guest CPU are reached only through the bridge, so the runtime has no
+//! unsafe code of its own: only the modules that talk to macOS frameworks and C libraries
+//! (marked below) may use it.
+
+#![deny(unsafe_code)]
 
 mod aim;
 mod hooks;
@@ -154,6 +159,8 @@ mod amstream;
 mod arrow_texture;
 mod audio;
 mod blood;
+// Unsafe: localtime_r for the local time zone's offset.
+#[allow(unsafe_code)]
 mod clock;
 mod chest_take;
 mod continue_game;
@@ -162,21 +169,36 @@ mod ddraw;
 mod dialog;
 mod empty_locks;
 mod enemy_turn;
+// Unsafe: Metal (objc2 bindings), and vertex data handed to it as bytes.
+#[allow(unsafe_code)]
 mod direct3d;
+// Unsafe: Metal and Core Animation (objc2 bindings), their objects moved to the window thread.
+#[allow(unsafe_code)]
 mod display;
+// Unsafe: FFmpeg's C API.
+#[allow(unsafe_code)]
 mod ffmpeg;
-#[allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, clippy::all)]
+// Unsafe: FFmpeg's C declarations (bindgen).
+#[allow(unsafe_code, non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, clippy::all)]
 mod ffmpeg_bindings;
 mod files;
 mod studies;
+// Unsafe: Metal (objc2 bindings).
+#[allow(unsafe_code)]
 mod texture_study;
+// Unsafe: Metal and MetalFX (objc2 bindings).
+#[allow(unsafe_code)]
 mod texture_upscale;
+// Unsafe: pthread_set_qos_class_self_np for its worker thread's priority.
+#[allow(unsafe_code)]
 mod text_edges;
 mod free_ranges;
 mod hud_restore;
 mod heap;
 mod inventory_close;
 mod console;
+// Unsafe: getrusage for the process's CPU time.
+#[allow(unsafe_code)]
 mod fps_overlay;
 mod item_list;
 mod item_reuse;
@@ -195,6 +217,8 @@ mod portrait;
 mod quick_save;
 mod render_scale;
 mod save_repair;
+// Unsafe: Metal (objc2 bindings), and its buffers' contents.
+#[allow(unsafe_code)]
 mod shadow_map;
 mod smooth_models;
 mod shadow_penumbra;
@@ -203,6 +227,8 @@ mod soundtrack;
 mod span_patch;
 mod registry;
 mod threads;
+// Unsafe: Core Graphics' cursor functions.
+#[allow(unsafe_code)]
 mod trap;
 mod depth_calibration;
 mod camera;
@@ -215,10 +241,14 @@ mod ui_mouse;
 mod user32;
 mod virtual_memory;
 mod video_skip;
+// Unsafe: CADisplayLink and Core Video (objc2 bindings and C).
+#[allow(unsafe_code)]
 mod vsync;
 mod widescreen;
 mod weaken;
 mod wide_menu;
+// Unsafe: AppKit and Core Animation (objc2 bindings).
+#[allow(unsafe_code)]
 mod window;
 mod zoom;
 
@@ -487,10 +517,21 @@ pub fn save_now(every: u32, from: u32, n: u32) -> bool {
     n >= from && n % every == 0
 }
 
+// Unsafe: the runtime's state is one global, set once at startup before the game runs; game
+// threads and Windows calls reach it from the threads the game started (the original game kept
+// the same data in its own globals without locks).
+#[allow(unsafe_code)]
 static mut STATE: Option<State> = None;
 
+#[allow(unsafe_code)] // see STATE
 pub fn state() -> &'static mut State {
     unsafe { (*(&raw mut STATE)).as_mut().expect("runtime not started") }
+}
+
+/// Sets the runtime's state, once, before the game's first thread starts.
+#[allow(unsafe_code)] // see STATE
+fn set_state(state: State) {
+    unsafe { STATE = Some(state) };
 }
 
 fn main() {
@@ -713,116 +754,114 @@ fn game() {
     if flag("--metal") && flag("--software") {
         eprintln!("gorky17: warning: --metal and --software both given: the Software Renderer draws");
     }
-    unsafe {
-        STATE = Some(State {
-            trace: flag("--trace"),
-            test_picture: flag("--test-picture"),
-            direct3d: !flag("--software"),
-            affine_textures: flag("--affine-textures"),
-            tick_mouse: flag("--tick-mouse"),
-            tick_camera: flag("--tick-camera"),
-            tick_characters: flag("--tick-characters"),
-            tick_brackets: flag("--tick-brackets"),
-            tick_effects: flag("--tick-effects"),
-            original_popup_slide: flag("--original-popup-slide"),
-            enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
-            enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
-            software_zoom: flag("--software-zoom"),
-            frame_arrows: flag("--frame-arrows"),
-            original_arrows: flag("--original-arrows"),
-            frame_shake: flag("--frame-shake"),
-            timer_flip: flag("--timer-flip"),
-            paint_all: flag("--paint-all"),
-            log_camera: flag("--log-camera"),
-            trace_sprites: flag("--trace-sprites"),
-            log_shadow: flag("--log-shadow"),
-            log_meshes: flag("--log-meshes"),
-            log_smooth: flag("--log-smooth"),
-            video_master_volume: !flag("--original-video-volume"),
-            smooth_models: !flag("--no-smooth-models") && !flag("--original-models"),
-            smooth_objects: flag("--smooth-objects"),
-            wireframe_characters: flag("--wireframe-characters"),
-            smooth_shading: !flag("--no-smooth-shading"),
-            smooth_loop: value("--smooth-method").as_deref() != Some("pn"),
-            smooth_keep: value("--smooth-keep").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=8.0).contains(v)).unwrap_or(3.0),
-            smooth_steps: value("--smooth-steps").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=3).contains(v)).unwrap_or(1),
-            smooth_fill: value("--smooth-fill").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(1.0),
-            smooth_detail: value("--smooth-detail").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=100.0).contains(v)).unwrap_or(3.0),
-            smooth_band_step: value("--smooth-band-step").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=90.0).contains(v)).unwrap_or(30.0),
-            smooth_level: value("--smooth-level").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=8).contains(v)).unwrap_or(3),
-            smooth_round: value("--smooth-round").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=0.33).contains(v)).unwrap_or(0.33),
-            smooth_corner: value("--smooth-corner").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=3.0).contains(v)).unwrap_or(2.0),
-            smooth_crease: value("--smooth-crease").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=180.0).contains(v)).unwrap_or(150.0),
-            log_bridge: flag("--log-bridge"),
-            log_slivers: flag("--log-slivers"),
-            dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
-            original_picture_edges: flag("--original-picture-edges"),
-            log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
-            original_chests: flag("--original-chests"),
-            original_span_patch: flag("--original-span-patch"),
-            original_inventory: flag("--original-inventory"),
-            original_console: flag("--original-console"),
-            level: value("--level"),
-            original_item_list_switch: flag("--original-item-list-switch"),
-            original_hud: flag("--original-hud"),
-            original_item_use: flag("--original-item-use"),
-            original_blood: flag("--original-blood"),
-            original_text_edges: flag("--original-text-edges"),
-            original_depth_lock: flag("--original-depth-lock"),
-            original_interface_lock: flag("--original-interface-lock"),
-            shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
-            shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
-            dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
-            shadow_maps: !flag("--no-shadow-maps") && !flag("--original-shadows"),
-            shadow_all_faces: flag("--shadow-all-faces"),
-            game_shadow_fill: flag("--game-shadow-fill"),
-            study_lock_fill: value("--study-lock-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
-            study_lock_dump: value("--study-lock-dump").map(std::path::PathBuf::from),
-            study_depth_fill: value("--study-depth-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
-            profile_shadows: flag("--profile-shadows"),
-            shadow_strength: value("--shadow-strength").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=2.0).contains(v)).unwrap_or(1.0),
-            shadow_body: value("--shadow-body").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(0.75),
-            shadow_debug: value("--shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
-            texture_scale: texture_upscale::scale(flag("--original-textures"), value("--texture-scale")),
-            direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
-            msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
-            filter: match value("--filter").as_deref() {
-                Some("smooth") => direct3d::Filter::Smooth,
-                Some("sharp") => direct3d::Filter::Sharp,
-                _ => direct3d::Filter::MetalFx,
-            },
-            find_pixels: value("--find-pixels").and_then(|v| studies::parse(&v)),
-            save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
-            dump_items: value("--dump-items").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
-            level_up: value("--level-up").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
-            panorama: value("--panorama").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
-            game_over: value("--game-over").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
-            victory: value("--victory").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
-            repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
-            save_screens: value("--save-screens").map(std::path::PathBuf::from),
-            screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
-            screens_from: value("--screens-from").and_then(|v| v.parse().ok()).unwrap_or(0),
-            quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
-            save_sound: value("--save-sound").map(std::path::PathBuf::from),
-            skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
-            stop_at_winmain: flag("--stop-at-winmain"),
-            k32: kernel32::Kernel32::new(),
-            files: {
-                let mut files = files::Files::new(game, saves);
-                if flag("--skip-intro-videos") {
-                    files.hidden = files::INTRO_VIDEOS.to_vec();
-                }
-                files
-            },
-            clock: clock::Clock::new(flag("--deterministic")),
-            user32: user32::User32::with_script(script),
-            ddraw: ddraw::DirectDraw::default(),
-            ole32: ole32::Ole32::default(),
-            amstream: amstream::AmStream::default(),
-            miles: miles::Miles::default(),
-            soundtrack,
-        });
-    }
+    set_state(State {
+        trace: flag("--trace"),
+        test_picture: flag("--test-picture"),
+        direct3d: !flag("--software"),
+        affine_textures: flag("--affine-textures"),
+        tick_mouse: flag("--tick-mouse"),
+        tick_camera: flag("--tick-camera"),
+        tick_characters: flag("--tick-characters"),
+        tick_brackets: flag("--tick-brackets"),
+        tick_effects: flag("--tick-effects"),
+        original_popup_slide: flag("--original-popup-slide"),
+        enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
+        enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
+        software_zoom: flag("--software-zoom"),
+        frame_arrows: flag("--frame-arrows"),
+        original_arrows: flag("--original-arrows"),
+        frame_shake: flag("--frame-shake"),
+        timer_flip: flag("--timer-flip"),
+        paint_all: flag("--paint-all"),
+        log_camera: flag("--log-camera"),
+        trace_sprites: flag("--trace-sprites"),
+        log_shadow: flag("--log-shadow"),
+        log_meshes: flag("--log-meshes"),
+        log_smooth: flag("--log-smooth"),
+        video_master_volume: !flag("--original-video-volume"),
+        smooth_models: !flag("--no-smooth-models") && !flag("--original-models"),
+        smooth_objects: flag("--smooth-objects"),
+        wireframe_characters: flag("--wireframe-characters"),
+        smooth_shading: !flag("--no-smooth-shading"),
+        smooth_loop: value("--smooth-method").as_deref() != Some("pn"),
+        smooth_keep: value("--smooth-keep").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=8.0).contains(v)).unwrap_or(3.0),
+        smooth_steps: value("--smooth-steps").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=3).contains(v)).unwrap_or(1),
+        smooth_fill: value("--smooth-fill").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(1.0),
+        smooth_detail: value("--smooth-detail").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=100.0).contains(v)).unwrap_or(3.0),
+        smooth_band_step: value("--smooth-band-step").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=90.0).contains(v)).unwrap_or(30.0),
+        smooth_level: value("--smooth-level").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=8).contains(v)).unwrap_or(3),
+        smooth_round: value("--smooth-round").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=0.33).contains(v)).unwrap_or(0.33),
+        smooth_corner: value("--smooth-corner").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=3.0).contains(v)).unwrap_or(2.0),
+        smooth_crease: value("--smooth-crease").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=180.0).contains(v)).unwrap_or(150.0),
+        log_bridge: flag("--log-bridge"),
+        log_slivers: flag("--log-slivers"),
+        dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
+        original_picture_edges: flag("--original-picture-edges"),
+        log_objects: value("--log-objects").and_then(|v| studies::parse_range(&v)),
+        original_chests: flag("--original-chests"),
+        original_span_patch: flag("--original-span-patch"),
+        original_inventory: flag("--original-inventory"),
+        original_console: flag("--original-console"),
+        level: value("--level"),
+        original_item_list_switch: flag("--original-item-list-switch"),
+        original_hud: flag("--original-hud"),
+        original_item_use: flag("--original-item-use"),
+        original_blood: flag("--original-blood"),
+        original_text_edges: flag("--original-text-edges"),
+        original_depth_lock: flag("--original-depth-lock"),
+        original_interface_lock: flag("--original-interface-lock"),
+        shadow_texture: shadow_resolution::side(flag("--original-shadows"), value("--shadow-texture")),
+        shadow_penumbra: shadow_penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
+        dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
+        shadow_maps: !flag("--no-shadow-maps") && !flag("--original-shadows"),
+        shadow_all_faces: flag("--shadow-all-faces"),
+        game_shadow_fill: flag("--game-shadow-fill"),
+        study_lock_fill: value("--study-lock-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
+        study_lock_dump: value("--study-lock-dump").map(std::path::PathBuf::from),
+        study_depth_fill: value("--study-depth-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
+        profile_shadows: flag("--profile-shadows"),
+        shadow_strength: value("--shadow-strength").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=2.0).contains(v)).unwrap_or(1.0),
+        shadow_body: value("--shadow-body").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(0.75),
+        shadow_debug: value("--shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
+        texture_scale: texture_upscale::scale(flag("--original-textures"), value("--texture-scale")),
+        direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
+        msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
+        filter: match value("--filter").as_deref() {
+            Some("smooth") => direct3d::Filter::Smooth,
+            Some("sharp") => direct3d::Filter::Sharp,
+            _ => direct3d::Filter::MetalFx,
+        },
+        find_pixels: value("--find-pixels").and_then(|v| studies::parse(&v)),
+        save_globals: value("--save-globals").and_then(|v| studies::parse_globals(&v)),
+        dump_items: value("--dump-items").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+        level_up: value("--level-up").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+        panorama: value("--panorama").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+        game_over: value("--game-over").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+        victory: value("--victory").map(|v| studies::parse_frames(&v)).unwrap_or_default(),
+        repair_items: value("--repair-items").map(|v| save_repair::parse(&v).unwrap_or_else(|| panic!("--repair-items: cannot read {v:?}"))),
+        save_screens: value("--save-screens").map(std::path::PathBuf::from),
+        screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
+        screens_from: value("--screens-from").and_then(|v| v.parse().ok()).unwrap_or(0),
+        quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
+        save_sound: value("--save-sound").map(std::path::PathBuf::from),
+        skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
+        stop_at_winmain: flag("--stop-at-winmain"),
+        k32: kernel32::Kernel32::new(),
+        files: {
+            let mut files = files::Files::new(game, saves);
+            if flag("--skip-intro-videos") {
+                files.hidden = files::INTRO_VIDEOS.to_vec();
+            }
+            files
+        },
+        clock: clock::Clock::new(flag("--deterministic")),
+        user32: user32::User32::with_script(script),
+        ddraw: ddraw::DirectDraw::default(),
+        ole32: ole32::Ole32::default(),
+        amstream: amstream::AmStream::default(),
+        miles: miles::Miles::default(),
+        soundtrack,
+    });
 
     // The first thread: data block and stack; then the entry point, as if called.
     let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);

@@ -243,10 +243,6 @@ impl WinCall {
         // SAFETY: as above; the WinCall is the only user while the handler runs.
         unsafe { &mut *self.cpu }
     }
-    /// The registers, for code not yet ported (`raw::cpu`).
-    pub(crate) fn raw_cpu(&mut self) -> &mut Cpu {
-        self.cpu_mut()
-    }
 }
 
 thread_local! {
