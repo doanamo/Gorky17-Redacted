@@ -170,9 +170,14 @@ pub fn item_level_for_hero(this: Hero, id: u32) -> i32;
 #[game_function(0x0048_ff50, untyped, sure)]
 pub fn hero_apply_healing_item();
 
-/// Starts a state when the fighter's resistance (f_004caa80, by the script's pr* order: 1 fire, 5 freeze, 6 tranquilizer, 7 gas, 8 flammability) and its armour let it: 1 burning (+0x248dc, 3-4 turns), 2 frozen (+0x248e0, 2-3 turns; +0x3264 = 100), 3 poisoned (+0x248e4, 3-4 turns), 4 flammable (+0x248ec), 5 +0x248f0, 6 tranquilized (+0x248f4, 2-3 turns), 8 poisoned (+0x248e8); 1 when started. The turns are one more while 0x6c4e88 is set (not studied).
-#[game_function(0x0049_00f0, thiscall, guess)]
+/// Starts a state when the fighter's resistance (f_004caa80, by the script's pr* order: 1 fire, 5 freeze, 6 tranquilizer, 7 gas, 8 flammability) and its armour let it: 1 burning (+0x248dc, 3 turns), 2 frozen (+0x248e0, 2; +0x3264 = 100), 3 poisoned (+0x248e4, 3), 4 flammable (+0x248ec), 5 +0x248f0, 6 tranquilized (+0x248f4, 2), 8 poisoned (+0x248e8); one turn more in the enemies' turn (ENEMY_TURN_RUNNING); the weapon's effect_time is not read; 1 when started; hooked (stun_turns.rs).
+#[game_function(0x0049_00f0, thiscall, sure, hook = replace)]
 pub fn fighter_start_state(this: Character, kind: u32, attacker: u32) -> u32;
+
+/// fighter_start_state's kind for frozen (a liquid nitrogen hit).
+pub const STATE_FROZEN: u32 = 2;
+/// fighter_start_state's kind for tranquilized (darts, stun grenades, the stun gun).
+pub const STATE_TRANQUILIZED: u32 = 6;
 
 /// Stores the hero class's vtable 0x50a244 in an object (35 bytes; a constructor's tail).
 #[game_function(0x0049_2340, untyped, guess)]

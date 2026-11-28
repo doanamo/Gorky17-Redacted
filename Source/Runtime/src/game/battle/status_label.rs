@@ -1,7 +1,7 @@
 //! status_label.rs: "frozen" in the label over a frozen character, as the label shows the other
 //! states (a fix: the original has no text for it).
 //!
-//! **The original:** freezing weapons freeze a fighter for 2-3 turns (`fighter_start_state`,
+//! **The original:** freezing weapons freeze a fighter for 2 turns (`fighter_start_state`,
 //! f_004900f0, the character's `frozen` count): it can neither move nor attack. The label over a
 //! character (`character_status_draw`, f_004dc700) joins the texts of the states it has
 //! (string.tab 526-530: tranquilized, poisoned, flammable, enraged) with " + " and draws the line

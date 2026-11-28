@@ -181,6 +181,9 @@ pub const ACTION_WAIT_BEFORE_ATTACK: u32 = 0x32;
 /// An action kind: the wait showing the attacker and the target (45 ticks, the camera on them).
 pub const ACTION_WAIT_SHOWING_TARGET: u32 = 0x33;
 
+/// Non-zero during the enemies' turn (enemy_turn_start sets it, enemy_turn_end clears it).
+pub const ENEMY_TURN_RUNNING: Var<u32> = Var::at(0x006c_4e88);
+
 /// The enemies' turn waits while these countdowns (in ticks) run (`enemy_turn_update`):
 /// before the turn's first enemy (80; 90 after a spawning unit's turn).
 pub const ENEMY_TURN_START_WAIT: Var<i32> = Var::at(0x006c_4ea0);

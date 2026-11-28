@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, enemy_ai, enemy_turn, hud_restore, panel_hero, portrait, status_label};
+use crate::game::battle::{aim, enemy_ai, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns};
 use crate::game::items::{chest_take, inventory_close, item_list, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -48,6 +48,7 @@ pub fn install() {
         chest::chest_take_items::replace(chest_take::take),
         battle::enemy_turn_mode_update::replace(|_mode| enemy_turn::update()),
         battle::enemy_plan_commit::replace(enemy_ai::commit),
+        heroes::fighter_start_state::replace(stun_turns::start),
         battle::threat_at::replace(enemy_ai::threat),
         battle::path_distance::replace(enemy_ai::distance),
         battle::grid_cell_free::replace(enemy_ai::cell_free),

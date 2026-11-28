@@ -210,6 +210,9 @@ pub struct State {
     /// --original-enemy-ai: enemies plan as the original, often keeping out of the heroes' reach
     /// when they cannot attack (enemy_ai.rs; by default they close in and attack when they can).
     pub aggressive_enemies: bool,
+    /// --original-stun-turns: the player's freezing and tranquilizing weapons stun an enemy for
+    /// two turns, as the original (stun_turns.rs; by default one).
+    pub short_stuns: bool,
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
@@ -696,6 +699,7 @@ fn game() {
         enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
         enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
         aggressive_enemies: !flag("--original-enemy-ai"),
+        short_stuns: !flag("--original-stun-turns"),
         software_zoom: flag("--software-zoom"),
         frame_arrows: flag("--frame-arrows"),
         original_arrows: flag("--original-arrows"),

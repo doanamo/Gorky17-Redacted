@@ -55,9 +55,14 @@ pub struct Character {
     #[at(0x2_48ac)]
     max_health: Option<Var<i32>>,
     /// Turns left frozen (fighter_start_state; 0 when not): it can neither move nor attack, and
-    /// the game's status label has no text for it (status_label.rs adds one).
+    /// the game's status label has no text for it (status_label.rs adds one). The turns of a
+    /// state count down at the end of its own side's turn (enemy_turn_start for the heroes',
+    /// enemy_turn_end for the enemies'); it misses its side's turns while above 0.
     #[at(0x2_48e0)]
     frozen: i32,
+    /// Turns left tranquilized (fighter_start_state; 0 when not): it can neither move nor attack.
+    #[at(0x2_48f4)]
+    tranquilized: i32,
 }
 
 impl Character {
