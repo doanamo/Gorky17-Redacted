@@ -52,7 +52,6 @@ pub fn install() {
         }),
         battle::enemy_plan_commit::replace(enemy_ai::commit),
         location::level_init::entry(enemy_health::level_made),
-        battle::victory_start::replace(enemy_health::won),
         heroes::fighter_start_state::replace(stun_turns::start),
         script::script_preprocess_file::replace(enemy_damage::preprocess),
         battle::threat_at::replace(enemy_ai::threat),

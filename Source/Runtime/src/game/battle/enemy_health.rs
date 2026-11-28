@@ -20,21 +20,18 @@
 //! party, in play or not yet (one enabled later in the battle counts too), once. Prints
 //! `gorky17: enemy health: NAME A/MAX -> B/MAX'` for each, `(boss)` after a boss's name.
 //!
-//! **Characters who join later** keep their object: the Medusa of the corner battle (her
-//! `medusa.hro` is that battle's) joins the party in the observatory, with the health she ended
-//! the battle with. So a `replace` hook on `victory_start` gives every scaled character of the
-//! heroes' class (a `.hro`) still in the level its own maximum back, and its health divided by
-//! the factor (at most that maximum). Prints `gorky17: enemy health: NAME back to A/MAX`.
+//! **Medusa keeps her health** in both her battles: beside the party in the corner battle (her
+//! `medusa.hro`, the object that later joins in the observatory, with the health she ends the
+//! battle with) and against it in her crazed fight (`03md_medusa1`, a `.ftr`).
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bridge::battle::{BATTLE_RUNNING, BattleMode};
+use bridge::battle::BATTLE_RUNNING;
 use bridge::characters::Character;
 use bridge::heroes::PARTY;
 use bridge::program::CURRENT_LEVEL;
 use bridge::world::WorldObject;
-use bridge::{Flow, Place, Var, place};
+use bridge::{Var, place};
 
 /// A level was made since the last tick: its battle (if it is one) is not scaled yet.
 static NEW_LEVEL: AtomicBool = AtomicBool::new(false);
@@ -46,11 +43,8 @@ const MOST: usize = 32;
 /// An enemy: the fighter, its health and maximum.
 type Enemy = (Character, Var<i32>, Var<i32>);
 
-/// A scaled character of the heroes' class: where it is, its own maximum and the factor.
-type Scaled = (Place, i32, f32);
-
-/// The scaled characters of the heroes' class in this battle, to put back at its victory.
-static SCALED: Mutex<[Option<Scaled>; MOST]> = Mutex::new([None; MOST]);
+/// Medusa's objects: the corner battle's `.hro` and the crazed fight's `.ftr`.
+const MEDUSA: [&[u8]; 2] = [b"medusa", b"03md_medusa1"];
 
 /// Entry hook on `level_init`: a level is being made.
 pub fn level_made() {
@@ -73,7 +67,7 @@ fn scale(enemy_scale: f32, boss_scale: f32) {
     let mut enemies: [Option<Enemy>; MOST] = [None; MOST];
     let mut count = 0;
     for object in bridge::world::objects(10_000) {
-        if count == MOST || !object.is_fighter() || in_party(object) {
+        if count == MOST || !object.is_fighter() || in_party(object) || MEDUSA.iter().any(|name| object.is_named(name)) {
             continue;
         }
         let Some(fighter) = object.as_character() else { continue };
@@ -83,8 +77,7 @@ fn scale(enemy_scale: f32, boss_scale: f32) {
         }
     }
     let strongest = enemies.iter().flatten().map(|(_, _, max)| max.get()).max().unwrap_or(0);
-    let mut joiners: [Option<Scaled>; MOST] = [None; MOST];
-    for (i, &(fighter, health, max)) in enemies.iter().flatten().enumerate() {
+    for &(fighter, health, max) in enemies.iter().flatten() {
         let object = fighter.object();
         let (old_health, old_max) = (health.get(), max.get());
         if old_max <= 0 {
@@ -95,31 +88,9 @@ fn scale(enemy_scale: f32, boss_scale: f32) {
         let (new_health, new_max) = (scaled(old_health, factor), scaled(old_max, factor));
         health.set(new_health);
         max.set(new_max);
-        if object.is_hero_class() {
-            joiners[i] = Some((place(object), old_max, factor));
-        }
         let what = if boss { " (boss)" } else { "" };
         eprintln!("gorky17: enemy health: {}{what} {old_health}/{old_max} -> {new_health}/{new_max}", object.name_text());
     }
-    *SCALED.lock().unwrap_or_else(|e| e.into_inner()) = joiners;
-}
-
-/// Hook on `victory_start`: the scaled characters of the heroes' class get their own health back.
-pub fn won(_mode: BattleMode) -> Flow {
-    let joiners = std::mem::replace(&mut *SCALED.lock().unwrap_or_else(|e| e.into_inner()), [None; MOST]);
-    for object in bridge::world::objects(10_000) {
-        let Some(&(_, own_max, factor)) = joiners.iter().flatten().find(|(at, ..)| *at == place(object)) else { continue };
-        if !object.is_hero_class() {
-            continue;
-        }
-        let Some(fighter) = object.as_character() else { continue };
-        let (Some(health), Some(max)) = (fighter.health().get_checked(), fighter.max_health().get_checked()) else { continue };
-        let back = unscaled(health.get(), factor, own_max);
-        health.set(back);
-        max.set(own_max);
-        eprintln!("gorky17: enemy health: {} back to {back}/{own_max}", object.name_text());
-    }
-    Flow::RunOriginal
 }
 
 /// Whether the object is one of the party's heroes (`PARTY`): the player's side. A character
@@ -139,18 +110,9 @@ fn scaled(value: i32, factor: f32) -> i32 {
     (whole + 9) / 10 * 10
 }
 
-/// A scaled health value divided by the factor again: rounded, at least 1 (a living
-/// character), at most its own maximum; 0 stays 0.
-fn unscaled(value: i32, factor: f32, own_max: i32) -> i32 {
-    if value <= 0 {
-        return value;
-    }
-    ((value as f32 / factor).round() as i32).clamp(1, own_max)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{scaled, unscaled};
+    use super::scaled;
 
     #[test]
     fn rounds_up_to_tens_when_scaled() {
@@ -161,14 +123,5 @@ mod tests {
         assert_eq!(scaled(1, 0.1), 10);
         assert_eq!(scaled(75, 1.0), 75);
         assert_eq!(scaled(0, 1.3), 0);
-    }
-
-    #[test]
-    fn puts_back() {
-        assert_eq!(unscaled(160, 1.3, 120), 120);
-        assert_eq!(unscaled(100, 1.3, 120), 77);
-        assert_eq!(unscaled(1, 1.3, 120), 1);
-        assert_eq!(unscaled(0, 1.3, 120), 0);
-        assert_eq!(unscaled(50, 0.5, 60), 60);
     }
 }
