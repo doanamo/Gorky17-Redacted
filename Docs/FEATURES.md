@@ -83,6 +83,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Chest ammo kept** when the hero has no stack of it. `chest_take.rs`. Off: `--original-chests`.
 - **Held item kept** when the inventory closes. `inventory_close.rs`. Off: `--original-inventory`.
 - **Next bandage stays picked** after an item is used out of battle. `item_reuse.rs`. Off: `--original-item-use`.
+- **Gas antidote cures poison**, as its description says, without healing (the original used it up doing nothing). `gas_antidote.rs`. Off: `--original-gas-antidote`.
 - **A leaving hero's items go to the leader** (Medusa's do not), also when the hero dies in a cutscene. `party.rs`. Off: none.
 - **Enemies join the fight**: an enemy out of reach closes in, taking the safest of the nearest squares, and queues behind units in its way; one that can attack does, even outnumbered. `enemy_ai.rs`. Off: `--original-enemy-ai`.
 - **One-turn stuns**: darts, stun grenades, the stun gun and the liquid nitrogen thrower stun an enemy for its next turn only (the original: two). `stun_turns.rs`. Off: `--original-stun-turns`.

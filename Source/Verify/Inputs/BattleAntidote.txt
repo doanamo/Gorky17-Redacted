@@ -1,0 +1,20 @@
+# The combat gas antidote on a poisoned hero (gas_antidote.rs; ReproGasAntidote.sh, which poisons
+# Sullivan and gives him the antidote at frame 1000 with --repair-items). Loads the battle repro
+# save, walks into the first battle as Battle.txt does, opens the item list, picks the antidote
+# (the last cell, with three of Sullivan's items deleted so the list fits without scrolling) and
+# clicks his portrait. With the fix the poison is cleared; with --original-gas-antidote nothing
+# happens. The antidote is used up either way.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 165 445   # the item list button (the arrow right of the hand; 57 is the give button)
+1060 click left     # the item list opens
+1150 move 125 375   # onto the antidote (the fifth row of the first column)
+1200 click left     # picks it: the use mode
+1250 move 295 445   # onto Sullivan's portrait
+1300 click left     # uses it on him

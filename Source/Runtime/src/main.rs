@@ -220,6 +220,9 @@ pub struct State {
     /// --original-stun-turns: the player's freezing and tranquilizing weapons stun an enemy for
     /// two turns, as the original (stun_turns.rs; by default one).
     pub short_stuns: bool,
+    /// --original-gas-antidote: the combat gas antidote does nothing, as the original
+    /// (gas_antidote.rs; by default it cures poison).
+    pub gas_antidote: bool,
     /// --original-double-hits: Garcia's Short Attack and the Squeaker's attack deal their damage
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
@@ -734,6 +737,7 @@ fn game() {
         enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
         aggressive_enemies: !flag("--original-enemy-ai"),
         short_stuns: !flag("--original-stun-turns"),
+        gas_antidote: !flag("--original-gas-antidote"),
         double_hits: !flag("--original-double-hits"),
         original_death_wait: flag("--original-death-wait"),
         enemy_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--enemy-health"), 1.3) },
