@@ -314,7 +314,7 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
     );
     // The shadow map study: the vertex nearest the drawn object's feet (shadow_penumbra.rs), and
     // the feet in camera space, to fit the screen depth against the camera's.
-    if let Some((_, feet)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == o) {
+    if let Some((_, feet)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == bridge::raw::handle(o)) {
         let d = |p: &crate::direct3d::Vertex| (p.x - feet.screen.0).hypot(p.y - feet.screen.1);
         // The scenery's depth under the feet: the Z-buffer in guest memory, where the game wrote
         // the background's depths this frame (16 bits, 0..65535 = 0..1).
@@ -336,7 +336,7 @@ pub fn log_shadow_draw(kind: u32, v: &[crate::direct3d::Vertex], indices: Option
     // The shadow map study, stricter: every vertex taken back from the screen into the caster's
     // model space, its camera depth from the screen depth by two guesses (H1: -z; H2: the fit
     // -(z + 0.030861) / 1.022620); how many land inside the caster's box (1 model unit to spare).
-    if let Some((_, c)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == o) {
+    if let Some((_, c)) = crate::shadow_penumbra::STUDY_FEET.lock().unwrap().iter().find(|e| e.0 == bridge::raw::handle(o)) {
         let (w, h) = (rd32(0x51_cbc0) as f32, rd32(0x51_cbc4) as f32);
         let k = f32::from_bits(rd32(0x50_8558));
         let inv = invert3(c.m);

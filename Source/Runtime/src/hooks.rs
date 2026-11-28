@@ -28,6 +28,14 @@ static SPRITE_FRAME_TYPED: LazyLock<Hook> = LazyLock::new(|| {
         cursor::draw(set, x, y, frame, part)
     })
 });
+static SHADOW_CASTER: LazyLock<Hook> = LazyLock::new(|| shadows::shadow_project_caster::replace(shadow_penumbra::caster));
+/// A mesh part's faces: the smoothing notes the part, the shadow maps take its faces.
+fn mesh_faces(faces: Option<models::MeshFaces>, count: i32) -> Flow {
+    smooth_models::note_part(faces, count);
+    shadow_map::mesh_faces(faces, count)
+}
+static MESH_FACES_A: LazyLock<Hook> = LazyLock::new(|| models::mesh_faces_a::replace(|faces, count, _| mesh_faces(faces, count)));
+static MESH_FACES_B: LazyLock<Hook> = LazyLock::new(|| models::mesh_faces_b::replace(|faces, count, _| mesh_faces(faces, count)));
 static ITEM_LIST_UPDATE: LazyLock<Hook> = LazyLock::new(|| panel::item_list_update::replace(item_list::update));
 static ITEM_TOOLTIP_DRAW: LazyLock<Hook> = LazyLock::new(|| interface::tooltip_draw::replace(item_tooltip::draw));
 
@@ -142,29 +150,14 @@ pub fn install() {
         panel::item_list_draw::replace(item_list::draw),
         heroes::draw_portrait::replace(portrait::draw),
         raw::replace(sprites::sprite_shadow_draw::FUNCTION, |c| direct3d::shadow_drawn(c)),
-        raw::replace(bridge::effects::particle_hit_init::FUNCTION, |c| blood::init(c)),
-        raw::replace(bridge::effects::particles_update::FUNCTION, |c| {
-            let function = raw::address(bridge::effects::particles_update::FUNCTION);
-            blood::tick_or_draw(c, function)
-        }),
-        raw::replace(bridge::effects::particles_draw::FUNCTION, |c| {
-            let function = raw::address(bridge::effects::particles_draw::FUNCTION);
-            blood::tick_or_draw(c, function)
-        }),
+        bridge::effects::particle_hit_init::replace(blood::init),
+        bridge::effects::particles_update::replace(blood::tick),
+        bridge::effects::particles_draw::replace(blood::draw),
         battle::facing_arrows_draw::replace(facing_arrows::draw),
         battle::selection_brackets_draw::replace(selection_brackets::draw),
-        raw::replace(sprites::sprite_draw_world::FUNCTION, |c| {
-            let function = raw::address(sprites::sprite_draw_world::FUNCTION);
-            effects::draw_call(c, function)
-        }),
-        raw::replace(models::model_transform_matrix::FUNCTION, |c| {
-            let function = raw::address(models::model_transform_matrix::FUNCTION);
-            effects::draw_call(c, function)
-        }),
-        raw::replace(models::set_model_transform::FUNCTION, |c| {
-            let function = raw::address(models::set_model_transform::FUNCTION);
-            effects::draw_call(c, function)
-        }),
+        sprites::sprite_draw_world::replace(effects::sprite),
+        models::model_transform_matrix::replace(effects::model),
+        models::set_model_transform::replace(effects::transform),
         interface::item_tooltip_set::replace(item_tooltip::show),
         raw::replace(canvas::draw_menu_char::FUNCTION, |c| text_edges::draw_char(c)),
         raw::replace(canvas::menu_font_new::FUNCTION, |c| text_edges::font_new(c)),
@@ -209,33 +202,31 @@ pub fn install() {
         raw::replace(bridge::camera::zoom_to::FUNCTION, |c| widescreen::zoom_to(c)),
         raw::replace(battle::screen_to_ground::FUNCTION, |c| widescreen::screen_to_ground(c)),
         raw::replace(models::set_view_frustum::FUNCTION, |c| wide_menu::set_view_frustum(c)),
-        raw::replace(renderer::lock_render_target::FUNCTION, |c| empty_locks::lock(c)),
-        raw::replace(renderer::measure_zbuffer_depths::FUNCTION, |c| depth_calibration::measure(c)),
-        raw::replace(shadows::shadow_project_caster::FUNCTION, |c| shadow_penumbra::caster(c)),
-        raw::replace(shadows::shadow_texture_upload::FUNCTION, |c| shadow_penumbra::upload(c)),
-        raw::replace(models::object_draw::FUNCTION, |c| {
-            smooth_models::note_model(c);
-            false
+        renderer::lock_render_target::replace(empty_locks::lock),
+        renderer::measure_zbuffer_depths::replace(depth_calibration::measure),
+        raw::replace(shadows::shadow_project_caster::FUNCTION, |c| {
+            studies::log_shadow_caster(c);
+            raw::run(&SHADOW_CASTER, c)
         }),
+        shadows::shadow_texture_upload::replace(shadow_penumbra::upload),
+        models::object_draw::replace(smooth_models::note_model),
         raw::replace(models::mesh_faces_a::FUNCTION, |c| {
             let function = raw::address(models::mesh_faces_a::FUNCTION);
             studies::log_mesh(c, function);
-            smooth_models::note_part(c);
-            shadow_map::mesh_faces(c)
+            raw::run(&MESH_FACES_A, c)
         }),
         raw::replace(models::mesh_faces_b::FUNCTION, |c| {
             let function = raw::address(models::mesh_faces_b::FUNCTION);
             studies::log_mesh(c, function);
-            smooth_models::note_part(c);
-            shadow_map::mesh_faces(c)
+            raw::run(&MESH_FACES_B, c)
         }),
-        raw::replace(shadows::shadow_fill_casters::FUNCTION, |c| shadow_map::skip_game_fill(c)),
-        raw::replace(software::patch_span_lit_ztest_stipple::FUNCTION, |c| span_patch::patch(c)),
+        shadows::shadow_fill_casters::replace(shadow_map::skip_game_fill),
+        software::patch_span_lit_ztest_stipple::replace(span_patch::patch),
         raw::replace(bridge::console::console_keys_update::FUNCTION, |c| console::keys_update(c)),
         panel::panel_hero_changed::replace(panel_hero::hero_changed),
         raw::replace(video::play_video_file::FUNCTION, |c| video_skip::play_video_file(c)),
         raw::replace(bridge::input::key_pressed::FUNCTION, |c| video_skip::key_pressed(c)),
-        raw::replace(shadows::shadow_texture_create::FUNCTION, |c| shadow_resolution::create(c)),
+        shadows::shadow_texture_create::replace(shadow_resolution::create),
         raw::replace(sound::load_music::FUNCTION, |c| soundtrack::load_music(c)),
     ]);
 }

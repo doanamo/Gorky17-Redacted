@@ -1,6 +1,41 @@
 //! The camera: position, zoom, projection, scrolling, glides and eases, the screen shake.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::Var;
+use crate::value::fixed;
+
+/// The camera (one object): the view's scale and place in the map, and the map's size.
+#[game_struct]
+pub struct Camera {
+    /// The scale the frame is drawn at: the zoom (1.0 to 2.0; more for a narrow battle zoomed to fit).
+    #[at(0x54)]
+    scale: f32,
+    /// The view's top left in the map, in whole pixels (`camera_move_to` clamps it to the map).
+    #[at(0x58)]
+    x: i32,
+    #[at(0x5c)]
+    y: i32,
+    /// The view's size in map pixels (the screen's divided by the scale).
+    #[at(0x60)]
+    view_width: i32,
+    #[at(0x64)]
+    view_height: i32,
+    /// The map's size.
+    #[at(0x68)]
+    map_width: i32,
+    #[at(0x6c)]
+    map_height: i32,
+}
+
+pub const CAMERA: Camera = Camera(fixed(0x0054_c100));
+/// The zoom (1.0 to 2.0), moved toward ZOOM_TARGET once per tick by `zoom_step`; `location_frame` gives it to the camera's scale every frame.
+pub const ZOOM: Var<f32> = Var::at(0x0051_eccc);
+/// Where the zoom is going (`zoom_to`).
+pub const ZOOM_TARGET: Var<f32> = Var::at(0x0051_dff0);
+/// The screen shake's counter (`shake_start`): `location_frame` shakes while it is not 0 and takes one off per drawn frame.
+pub const SHAKE_COUNTER: Var<u32> = Var::at(0x0059_286c);
+/// Non-zero while the camera may go past the map's edges (`location_frame` sets it while it shakes).
+pub const CAMERA_UNCLAMPED: Var<u8> = Var::at(0x0059_283d);
 
 /// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also a blended camera move between two points (0x59276c, whole pixels).
 #[game_function(0x0041_fe80, untyped, sure)]
@@ -15,7 +50,7 @@ pub fn zoom_to();
 pub fn shake_start();
 
 /// The 3D projection from the camera's whole-pixel position (0x54c158) and scale; called after every camera move.
-#[game_function(0x0042_cf60, untyped, guess)]
+#[game_function(0x0042_cf60, cdecl, guess)]
 pub fn camera_build_projection();
 
 /// Moves the camera with keys (key state f_00404220) through camera_move_to.
@@ -30,9 +65,9 @@ pub fn camera_update_view();
 #[game_function(0x0043_0200, untyped, sure)]
 pub fn camera_move_to();
 
-/// Sets the camera's scale (+0x54, float: the zoom) and calls camera_update_view.
-#[game_function(0x0043_02b0, untyped, guess)]
-pub fn camera_set_scale();
+/// Sets the camera's scale (the zoom) and calls camera_update_view, which clamps the position when `clamp` is not 0.
+#[game_function(0x0043_02b0, thiscall, guess)]
+pub fn camera_set_scale(this: Camera, scale: f32, clamp: u32);
 
 /// Eases the camera to a point (cdecl, 2 arguments), putting it at x 320 of the screen (the float the camera's follow code subtracts, and a centre of camera + 140h); hooked (widescreen.rs).
 #[game_function(0x0045_c160, untyped, guess)]

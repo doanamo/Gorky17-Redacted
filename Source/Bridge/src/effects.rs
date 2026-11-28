@@ -1,6 +1,217 @@
 //! The effects of battles and the world: projectiles, attack effects, particles, smoke, sparks.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::Var;
+use crate::value::fixed;
+use crate::world::{Point, WorldObject};
+
+/// A projectile (the base class: vtable +0x20 is projectile_setup; the exhaust and glow drawn behind a rocket are worked out from these).
+#[game_struct]
+pub struct Projectile {
+    /// Where it is.
+    #[at(0x2e0, inline)]
+    position: Point,
+    /// The angle (radians, only grows) the draw turns its model by.
+    #[at(0x320)]
+    spin: f32,
+}
+
+/// A particle system (vtable +0x24 is particles_update).
+#[game_struct]
+pub struct Particles {
+    /// How many particles it has.
+    #[at(0x2d0)]
+    count: u32,
+    /// Its particles (a block of `count`).
+    #[at(0x2e0)]
+    block: Option<ParticleBlock>,
+}
+
+/// A particle system's particles.
+#[game_struct]
+pub struct ParticleBlock {
+    #[at(0x0, stride = 0x2c)]
+    particle: [Particle],
+}
+
+/// One particle.
+#[game_struct]
+pub struct Particle {
+    #[at(0x0, inline)]
+    position: Point,
+    #[at(0xc)]
+    size: f32,
+    /// Added to the position every tick (gravity is added to it).
+    #[at(0x10, inline)]
+    velocity: Point,
+    /// Counts up while it shrinks; it goes when the count reaches PARTICLE_COUNTER_END.
+    #[at(0x24)]
+    shrink: i32,
+    #[at(0x28)]
+    dead: bool,
+}
+
+/// The size of a particle in a block.
+const PARTICLE_BYTES: u32 = 0x2c;
+
+impl ParticleBlock {
+    /// A new block of `count` particles, all zero, from the game's heap (operator_new).
+    pub fn allocate(count: u32) -> Option<ParticleBlock> {
+        let bytes = count.checked_mul(PARTICLE_BYTES)?;
+        let at = std::num::NonZeroU32::new(crate::crt::operator_new(bytes))?;
+        crate::machine::fill(at.get(), bytes, 0);
+        Some(ParticleBlock(at))
+    }
+    /// Gives the block back to the game's heap (operator_delete).
+    pub fn free(self) {
+        crate::crt::operator_delete(self.0.get());
+    }
+}
+
+impl Particles {
+    /// True for a ParticleHit (the blood of a hit, made by particle_hit_init; its vtable is 0x509b98).
+    pub fn is_hit(self) -> bool {
+        crate::machine::rd32(self.0.get()) == 0x0050_9b98
+    }
+}
+
+/// Gravity: added to every particle's velocity each tick.
+pub const GRAVITY: Point = Point(fixed(0x006d_2a98));
+/// The particle counters' end: a landed particle goes when its timer reaches it, a shrinking one when its shrink counter does (40 ticks, shared by every particle system).
+pub const PARTICLE_COUNTER_END: Var<i32> = Var::at(0x006d_2aec);
+/// Where a landed particle starts to fade: its alpha falls from 1 at this count to 0 at PARTICLE_COUNTER_END (10).
+pub const PARTICLE_FADE_FROM: Var<i32> = Var::at(0x006d_2ad4);
+
+/// The sparks circling a character (vtable +0x24 is sparks_update).
+#[game_struct]
+pub struct Sparks {
+    /// SPARK_COUNT of them.
+    #[at(0x348, stride = 0x20)]
+    spark: [Spark],
+}
+
+pub const SPARK_COUNT: u32 = 10;
+
+/// One spark of `Sparks`.
+#[game_struct]
+pub struct Spark {
+    /// Where round the character it is (radians, kept within one turn).
+    #[at(0x0)]
+    angle: f32,
+    #[at(0x8)]
+    height: f32,
+}
+
+/// A battle message such as a damage number (vtable +0x24 is message_update).
+#[game_struct]
+pub struct BattleMessage {
+    /// Its stage (rising, flashing, fading): what `alpha` means.
+    #[at(0x2f4)]
+    stage: i32,
+    /// Its height on screen, in whole pixels.
+    #[at(0x300)]
+    y: i32,
+    /// Its alpha, but its colour while it flashes (by the stage).
+    #[at(0x308)]
+    alpha: f32,
+}
+
+/// A fading text (vtable +0x24 is fading_text_update).
+#[game_struct]
+pub struct FadingText {
+    /// Its two alphas.
+    #[at(0x30c)]
+    alpha: f32,
+    #[at(0x310)]
+    second_alpha: f32,
+}
+
+/// The energy beam (vtable +0x24 is energy_beam_update).
+#[game_struct]
+pub struct EnergyBeam {
+    /// Radians, kept within one turn.
+    #[at(0x2e8)]
+    angle: f32,
+    #[at(0x2ec)]
+    alpha: f32,
+}
+
+/// The particle stream from an enemy's hands (vtable +0x24 is hand_stream_update).
+#[game_struct]
+pub struct HandStream {
+    /// Its particles (`count` of them, at most HAND_STREAM_MOST).
+    #[at(0x2d0, stride = 0x1c)]
+    particle: [Point],
+    #[at(0x16a4)]
+    count: u32,
+}
+
+pub const HAND_STREAM_MOST: u32 = 180;
+
+/// The particle spray from an enemy's hands (vtable +0x24 is hand_spray_update).
+#[game_struct]
+pub struct HandSpray {
+    /// Its particles (`count` of them, at most HAND_SPRAY_MOST).
+    #[at(0x2cc, stride = 0x1c)]
+    particle: [Point],
+    #[at(0xaa4)]
+    count: u32,
+}
+
+pub const HAND_SPRAY_MOST: u32 = 70;
+
+/// The shape spinning on a tile (an enemy's attack; vtable +0x24 is spinning_tile_update).
+#[game_struct]
+pub struct SpinningTile {
+    /// Radians, kept within one turn.
+    #[at(0x2fc)]
+    angle: f32,
+}
+
+/// The effects whose draw works out where to draw from fields of their own (so the draw
+/// functions' hooks cannot see them move), by class.
+#[derive(Clone, Copy)]
+pub enum Effect {
+    Projectile(Projectile),
+    Particles(Particles),
+    Sparks(Sparks),
+    Message(BattleMessage),
+    FadingText(FadingText),
+    EnergyBeam(EnergyBeam),
+    HandStream(HandStream),
+    HandSpray(HandSpray),
+    SpinningTile(SpinningTile),
+}
+
+impl WorldObject {
+    /// The object as one of the `Effect` classes, by its vtable's tick update (+0x24) or, for
+    /// the projectiles' base class, its setup (+0x20).
+    pub fn as_effect(self) -> Option<Effect> {
+        let a = self.0;
+        let update = |f: crate::Function| self.has_entry(0x24, f);
+        Some(if self.has_entry(0x20, projectile_setup::FUNCTION) {
+            Effect::Projectile(Projectile(a))
+        } else if update(particles_update::FUNCTION) {
+            Effect::Particles(Particles(a))
+        } else if update(sparks_update::FUNCTION) {
+            Effect::Sparks(Sparks(a))
+        } else if update(crate::battle::message_update::FUNCTION) {
+            Effect::Message(BattleMessage(a))
+        } else if update(fading_text_update::FUNCTION) {
+            Effect::FadingText(FadingText(a))
+        } else if update(energy_beam_update::FUNCTION) {
+            Effect::EnergyBeam(EnergyBeam(a))
+        } else if update(hand_stream_update::FUNCTION) {
+            Effect::HandStream(HandStream(a))
+        } else if update(hand_spray_update::FUNCTION) {
+            Effect::HandSpray(HandSpray(a))
+        } else if update(spinning_tile_update::FUNCTION) {
+            Effect::SpinningTile(SpinningTile(a))
+        } else {
+            return None;
+        })
+    }
+}
 
 /// Tick of the sparks circling a character (class 0x5087a0, +0x24): 10 sparks of 0x20 bytes at +0x348, angle += speed (within one turn), height += rising speed.
 #[game_function(0x0042_5f10, untyped, guess)]
@@ -111,20 +322,34 @@ pub fn fading_text_update();
 pub fn particles_init();
 
 /// Tick of a particle system (classes 0x509ad4, 0x509b98, 0x50f3e0): +0x2d0 particles of 0x2c bytes at +0x2e0, x, y, z += velocity, size x shrink factor.
-#[game_function(0x004c_c8b0, untyped, guess)]
-pub fn particles_update();
+#[game_function(0x004c_c8b0, thiscall, guess)]
+pub fn particles_update(this: Particles) -> u32;
 
 /// Late draw of classes 0x509ad4, 0x50f3e0: each live particle as a sprite at its own x, y, z.
 #[game_function(0x004c_ca30, untyped, guess)]
 pub fn particles_draw_flat();
 
 /// Constructor of a ParticleHit (class 0x509b98, the blood of a hit; 12 args: wound, direction point, count, size, spread, vspeed, delta, speed, delta, sprite, 2 counters): each particle at the wound, a random angle in the fan, one random speed (blood.rs reseeds it).
-#[game_function(0x004c_cbe0, untyped, guess)]
-pub fn particle_hit_init();
+#[game_function(0x004c_cbe0, thiscall, guess)]
+pub fn particle_hit_init(
+    this: Particles,
+    wound: Point,
+    toward: Point,
+    count: i32,
+    size: f32,
+    spread: f32,
+    vspeed: f32,
+    vspeed_delta: f32,
+    speed: f32,
+    speed_delta: f32,
+    sprite: u32,
+    first_counter: u32,
+    second_counter: u32,
+) -> u32;
 
 /// Late draw of class 0x509b98: each live particle as a sprite at the origin +0x2e4 plus its x, y, z scaled (computed on the stack).
-#[game_function(0x004c_ce20, untyped, guess)]
-pub fn particles_draw();
+#[game_function(0x004c_ce20, thiscall, guess)]
+pub fn particles_draw(this: Particles) -> u32;
 
 /// Tick of a smoke trail (class 0x5094b0, behind rockets and missiles): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps.
 #[game_function(0x004c_d2b0, untyped, guess)]

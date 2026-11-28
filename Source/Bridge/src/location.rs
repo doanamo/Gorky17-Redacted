@@ -1,6 +1,11 @@
 //! The location screen (screen 1): changing location, the loading screen, drawing a frame, the caption.
 
 use bridge_macros::game_function;
+use crate::Var;
+use crate::world::WorldObject;
+
+/// The object the location is drawing: location_frame sets it in its main pass (only with shadows on); the late pass (statuses, a dying enemy's fade-out) leaves the main pass's last.
+pub const DRAWING_OBJECT: Var<Option<WorldObject>> = Var::at(0x0059_2868);
 
 /// Stops a running loading animation, then starts loading_animation_thread (CreateThread, 64 KB stack).
 #[game_function(0x0041_0ef0, untyped, sure)]

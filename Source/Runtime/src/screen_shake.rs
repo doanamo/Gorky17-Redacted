@@ -1,10 +1,10 @@
 //! screen_shake.rs: the screen shake lasts as long and moves as fast at any frame rate.
 //!
-//! **The original:** `shake_start` (f_004205a0) sets a counter (SHAKE, 0x59286c). Three things
+//! **The original:** `shake_start` (f_004205a0) sets a counter (`SHAKE_COUNTER`). Three things
 //! call it: the scriptlet command `EARTHQUAKE(n)` (`run_scriptlet_command`, f_004763f0; used
 //! by `01_port_wybuch`, 50, and the hotel doors' rocket, 10) and the battle attack of kind 27
 //! (`attack_effect_start`, f_004863c0, for `attack_sq_life` frames). While it is not zero,
-//! `location_frame` (f_004205b0) saves the camera and the no-clamp flag (NO_CLAMP, so
+//! `location_frame` (f_004205b0) saves the camera and the no-clamp flag (`CAMERA_UNCLAMPED`, so
 //! `camera_move_to` and `camera_update_view` let the position past the map's edge), adds
 //! `rand()%6` to x and to y (`rand()%4` once the counter is 10 or less), draws, puts the
 //! camera back and **takes one from the counter: once per drawn frame**. So the shake is as
@@ -21,13 +21,17 @@
 //! is set as the original sets it; afterwards all three are put back.
 //! `--frame-shake` turns this off (the original).
 
-use bridge::raw::{rd32, rd8, wr32, wr8};
+use bridge::camera::{CAMERA, CAMERA_UNCLAMPED, SHAKE_COUNTER};
 use std::cell::Cell;
 
-const SHAKE: u32 = 0x0059_286c; // the shake's counter (`shake_start`)
-const NO_CLAMP: u32 = 0x0059_283d; // byte: the camera may go past the map's edge
-const CAMERA_X: u32 = 0x0054_c158;
-const CAMERA_Y: u32 = 0x0054_c15c;
+fn camera() -> (i32, i32) {
+    (CAMERA.x().get(), CAMERA.y().get())
+}
+
+fn set_camera((x, y): (i32, i32)) {
+    CAMERA.x().set(x);
+    CAMERA.y().set(y);
+}
 
 #[derive(Clone, Copy, Default)]
 struct Shake {
@@ -75,7 +79,7 @@ fn shown_offset(tick: u32, counter: u32, fraction: f32) -> (i32, i32) {
 pub fn before_draw(tick: u32, fraction: f32, location: bool) {
     let mut s = SHAKE_STATE.with(Cell::get);
     s.shown = None;
-    let mut counter = rd32(SHAKE);
+    let mut counter = SHAKE_COUNTER.get();
     if !location || counter == 0 {
         s.tick = None;
         SHAKE_STATE.with(|c| c.set(s));
@@ -83,23 +87,22 @@ pub fn before_draw(tick: u32, fraction: f32, location: bool) {
     }
     if let Some(last) = s.tick {
         counter = counter.saturating_sub(tick.wrapping_sub(last).min(counter));
-        wr32(SHAKE, counter);
+        SHAKE_COUNTER.set(counter);
     }
     s.tick = Some(tick);
     if counter != 0 {
-        let camera = (rd32(CAMERA_X) as i32, rd32(CAMERA_Y) as i32);
+        let camera = camera();
         let (dx, dy) = shown_offset(tick, counter, fraction);
         let shown = (camera.0 + dx, camera.1 + dy);
         if crate::state().log_camera {
             eprintln!("gorky17: shake: tick {tick} fraction {fraction:.3} counter {counter} offset {dx},{dy}");
         }
         s.counter = counter;
-        s.flag = rd8(NO_CLAMP);
+        s.flag = CAMERA_UNCLAMPED.get();
         s.shown = Some((shown, camera));
-        wr32(SHAKE, 0);
-        wr8(NO_CLAMP, 1);
-        wr32(CAMERA_X, shown.0 as u32);
-        wr32(CAMERA_Y, shown.1 as u32);
+        SHAKE_COUNTER.set(0);
+        CAMERA_UNCLAMPED.set(1);
+        set_camera(shown);
     }
     SHAKE_STATE.with(|c| c.set(s));
 }
@@ -111,13 +114,12 @@ pub fn after_draw() -> bool {
     let Some((shown, camera)) = s.shown.take() else { return false };
     SHAKE_STATE.with(|c| c.set(s));
     // A shake started while drawing (not seen) wins over ours.
-    if rd32(SHAKE) == 0 {
-        wr32(SHAKE, s.counter);
+    if SHAKE_COUNTER.get() == 0 {
+        SHAKE_COUNTER.set(s.counter);
     }
-    wr8(NO_CLAMP, s.flag);
-    if (rd32(CAMERA_X) as i32, rd32(CAMERA_Y) as i32) == shown {
-        wr32(CAMERA_X, camera.0 as u32);
-        wr32(CAMERA_Y, camera.1 as u32);
+    CAMERA_UNCLAMPED.set(s.flag);
+    if self::camera() == shown {
+        set_camera(camera);
         return true;
     }
     false

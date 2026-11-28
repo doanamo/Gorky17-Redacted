@@ -4,7 +4,7 @@
 //! skip.
 //!
 //! **Which objects:** the level's object list (0x63bcb8, linked by +0x2c0), active ones (+0x5c)
-//! of the fighters' classes (smooth_models.rs, `CHARACTER_VTABLES`) other than the heroes'
+//! of the fighters' classes (`WorldObject::is_fighter`) other than the heroes'
 //! (0x50a244). Health is an int pointed to by +0x248a8, its maximum by +0x248ac (as the
 //! health label over a fighter reads them, `f_00455d90`; `console_heal`, `f_00410920`).
 //! Prints `gorky17: weaken: NAME health A -> 1 (of MAX)` for each.
@@ -41,7 +41,8 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
         let here = object;
         object = rd32(here + NEXT);
         let vtable = rd32(here);
-        if rd32(here + ACTIVE) == 0 || vtable == HERO_CLASS || !crate::smooth_models::is_character(vtable) {
+        let Some(fighter) = bridge::raw::handle::<bridge::world::WorldObject>(here) else { continue };
+        if rd32(here + ACTIVE) == 0 || vtable == HERO_CLASS || !fighter.is_fighter() {
             continue;
         }
         let (at, max_at) = (rd32(here + HEALTH), rd32(here + MAX_HEALTH));
@@ -53,7 +54,7 @@ pub fn call(c: &mut Cpu, name: &str) -> bool {
             continue;
         }
         wr32(at, 1);
-        eprintln!("gorky17: weaken: {} health {health} -> 1 (of {max})", crate::smooth_models::object_name(c, here));
+        eprintln!("gorky17: weaken: {} health {health} -> 1 (of {max})", fighter.name().to_string_lossy());
     }
     stdcall_return(c, 0, 0); // cdecl: the caller removes the argument
     true

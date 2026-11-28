@@ -114,8 +114,9 @@ int rt_replaced(Cpu *c, uint32_t function);
  * it). Added to the immediates the hooks file's `width` lines name. */
 uint32_t rt_frame_extra(void);
 
-/* Runtime: the shadow texture's row copy (copied_code.c, pixels_16bit): writes the row's texels
- * with the soft edge (shadow_penumbra.rs) and returns 1, or 0 for the game's copy. */
+/* Bridge (shadows.rs): the shadow texture's row copy (copied_code.c, pixels_16bit): writes the
+ * row's texels with the soft edge (the runtime's shadow_penumbra.rs) and returns 1, or 0 for the
+ * game's copy. */
 int rt_shadow_texels(uint32_t dst, uint32_t src, uint32_t steps);
 
 /* Stop with a message: something the original program would crash on, or a recompiler gap. */

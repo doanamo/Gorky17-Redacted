@@ -1,6 +1,50 @@
 //! The menu screen (screen 3): the main menu and its drawing, the load and save slots, saving and loading games.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::Var;
+
+/// A menu screen's menu (the main menu, the load and save menus, ...).
+#[game_struct]
+pub struct Menu {
+    /// The first item shown.
+    #[at(0x14)]
+    first_shown: i32,
+    /// How many items it has.
+    #[at(0x18)]
+    count: i32,
+    /// Its items (`count` of them).
+    #[at(0x28)]
+    items: Option<MenuItems>,
+    /// How many items it shows from `first_shown` on.
+    #[at(0x38)]
+    shown: i32,
+}
+
+/// A menu's items.
+#[game_struct]
+pub struct MenuItems {
+    #[at(0x0)]
+    item: [Option<MenuItem>],
+}
+
+/// An item of a menu (a button, a load or save slot).
+#[game_struct]
+pub struct MenuItem {}
+
+impl MenuItem {
+    /// True when its software drawing method (vtable +0x20, which menu_draw_software calls per
+    /// item shown through f_00413160) only returns: `ret 4`, or `mov eax, value; ret 4` (the main
+    /// menu's item, 0x414900, returns 1). Only the load and save slots draw there.
+    pub fn draws_nothing_in_software(self) -> bool {
+        use crate::machine::{rd32, rd8};
+        let at = rd32(rd32(self.0.get()) + 0x20);
+        let ret4 = |a: u32| [rd8(a), rd8(a + 1), rd8(a + 2)] == [0xc2, 0x04, 0x00];
+        ret4(at) || (rd8(at) == 0xb8 && ret4(at + 5))
+    }
+}
+
+/// The current menu (menu_draw_software's `this`).
+pub const CURRENT_MENU: Var<Option<Menu>> = Var::at(0x0056_dde0);
 
 /// Releases the two thumbnail surfaces (0x54c880, the screen captured on entering the menu, and 0x54c7a0, the one loaded for the hovered slot); the menu's teardown calls it.
 #[game_function(0x0041_29e0, untyped, guess)]

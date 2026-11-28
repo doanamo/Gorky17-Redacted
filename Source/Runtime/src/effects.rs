@@ -1,66 +1,55 @@
 //! effects.rs: projectiles and effects drawn between ticks, like the characters (characters.rs).
 //!
-//! The game moves its effects only on a tick, 30 a second (each object's vtable +0x24), and the
+//! The game moves its effects only on a tick, 30 a second (each object's tick update), and the
 //! location's drawing shows them where the last tick left them. Every effect is an object of the
-//! game's list (0x63bcb8) with a layout of its own; `ObjectClasses.py` lists the 66 classes that
-//! draw in the location's late pass (vtable +0x54) and RUNTIME.md, "Projectiles and effects
+//! game's list with a layout of its own; `ObjectClasses.py` lists the 66 classes that draw in
+//! the location's late pass and RUNTIME.md, "Projectiles and effects
 //! between ticks", what each one moves per tick (read from the decompiled updates). Two ways
 //! cover them, both working like characters.rs (the values set to the blend of the last two
-//! ticks by the game's fraction, FRACTION, before the drawing, and put back after it):
+//! ticks by the game's fraction before the drawing, and put back after it):
 //!
 //! **1. Where the draw functions get a position from memory** (the general way, for any class,
 //! a weapon's or an enemy's): the three functions every effect draws through take a pointer to
 //! its x, y, z: `sprite_draw_world` (f_0045e150: a sprite at a point, with size and alpha),
 //! `model_transform_matrix` (f_0044f400: a model at a point with a rotation matrix and a scale)
 //! and `set_model_transform` (f_0044f260: a point, an angle and a scale). They are hooked
-//! (hooks.txt, `replace`, the original always runs): while the location draws, a pointer into
+//! (the original always runs): while the location draws, a pointer into
 //! the heap (not the stack, not the exe's globals) is a place the game keeps from tick to tick
 //! (an object's field, a smoke puff in a ring, a particle in an array), so it is tracked by its
 //! address; its three floats are set to the blend in memory for the rest of the drawing, and the
 //! call's own size, alpha, angle and scale (by value, on the stack) are blended with them.
-//! Covered so: every projectile, the sprite particles (smoke, sparks: 0x508f4c, 0x509010,
-//! 0x5090d4), the rocket's smoke trail (0x5094b0), the flat particle arrays (0x509ad4, 0x50f3e0),
-//! debris (0x509de8), the enemies' projectiles (0x50ac68) and one of their attacks (0x50adf8),
-//! and whatever else draws so. Most of the enemies' attack effects do not: they set the model
-//! matrix (f_0044f5d0, not hooked) from points on the stack.
+//! Covered so: every projectile, the sprite particles (smoke, sparks), the rocket's smoke trail,
+//! the flat particle arrays, debris, the enemies' projectiles and one of their attacks, and
+//! whatever else draws so (`ObjectClasses.py` names the classes). Most of the enemies' attack
+//! effects do not: they set the model matrix (f_0044f5d0, not hooked) from points on the stack.
 //!
 //! **2. Where the draw code computes the position itself** (on the stack, from fields the hook
-//! cannot see): RULES names those classes by their tick's update (vtable +0x24) and the fields to
-//! blend in the object before the drawing: the projectiles (base class, +0x20 `projectile_setup`
-//! f_0049b6e0: x, y, z at +0x2e0 and the spin +0x320 the draw turns the model by; the exhaust and
-//! glow drawn behind a rocket are computed from them), the particle systems (`particles_update`
-//! f_004cc8b0: an array at +0x2e0 of +0x2d0 particles of 0x2c bytes, x, y, z and size), the
-//! sparks circling a character (`sparks_update` f_00425f10: 10 of 0x20 bytes at +0x348, angle
-//! and height), the battle messages such as damage numbers (`message_update` f_004c8c20: y in
-//! pixels +0x300, +0x308 an alpha or a colour by the stage +0x2f4), fading texts
-//! (`fading_text_update` f_004cc040: alphas +0x30c, +0x310), the energy beam
-//! (`energy_beam_update` f_004a7260: angle +0x2e8, alpha +0x2ec) and
-//! the enemies' attacks that move (made by `attack_effect_start` f_004863c0 by the attack's
-//! kind): the particle streams from the attacker's hands (`hand_stream_update` f_0049fdc0, up to
-//! 180 of 0x1c bytes at +0x2d0, count +0x16a4; `hand_spray_update` f_004a0bf0, up to 70 at
-//! +0x2cc, count +0xaa4) and the shape spinning on a tile (`spinning_tile_update` f_004a9820:
-//! angle +0x2fc). Their other attacks stand still or are drawn at the attacker's hands (named
+//! cannot see): the bridge names those classes (`world::WorldObject::as_effect`, by their
+//! tick's update) and their fields, which are blended in the object before the drawing: the
+//! projectiles (the position and the spin the draw turns the model by; the exhaust and glow
+//! drawn behind a rocket are computed from them), the particle systems (position and size of
+//! each particle), the sparks circling a character (angle and height), the battle messages such
+//! as damage numbers (the height in pixels, and an alpha or a colour by the stage), fading texts
+//! (two alphas), the energy beam (angle, alpha) and the enemies' attacks that move (made by
+//! `attack_effect_start` f_004863c0 by the attack's kind): the particle streams and sprays from
+//! the attacker's hands and the shape spinning on a tile (its angle). Their other attacks stand still or are drawn at the attacker's hands (named
 //! points of its model, read while the location draws), which do not move during an attack.
 //!
 //! **Not blended (tick-locked by design):** sprite animation frames (whole frames chosen by a
-//! counter or the tick count), the burning ground's grid (0x50aedc: fixed cells, frames by tick),
-//! the lightning (0x50b134: new random bolts each tick), effects that grow by an integer counter
-//! (0x509d24, and the enemies' growing beam 0x50aad8: a new jittered point each tick), and anything whose value jumps (more than JUMP units in a tick: spawned, reused).
+//! counter or the tick count), the burning ground's grid (fixed cells, frames by tick), the
+//! lightning (new random bolts each tick), effects that grow by an integer counter (and the
+//! enemies' growing beam: a new jittered point each tick), and anything whose value jumps (more
+//! than JUMP units in a tick: spawned, reused).
 //! `--tick-effects` turns all of this off (the original). With `--log-camera`, a line per drawing:
 //! the objects and places blended.
 
-use bridge::raw::{rd32, wr32, Cpu};
+use bridge::effects::{Effect, HAND_SPRAY_MOST, HAND_STREAM_MOST, SPARK_COUNT};
+use bridge::models::{model_transform_matrix, set_model_transform};
+use bridge::sprites::{SpriteSet, sprite_draw_world};
+use bridge::world::{Point, objects};
+use bridge::{Flow, Place, Var, place};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-
-const OBJECTS: u32 = 0x0063_bcb8; // the game's object list
-const NEXT: u32 = 0x2c0;
-const ACTIVE: u32 = 0x5c; // drawn by the location when not 0
-
-/// The hooked draw functions (hooks.txt).
-pub const SPRITE_DRAW_WORLD: u32 = 0x0045_e150;
-pub const MODEL_TRANSFORM_MATRIX: u32 = 0x0044_f400;
-pub const SET_MODEL_TRANSFORM: u32 = 0x0044_f260;
 
 /// A larger move in one tick is a jump (a new effect at a reused place), not motion. The fastest
 /// projectiles move about 10 units a tick (the rocket 8.3).
@@ -68,6 +57,8 @@ const JUMP: f32 = 64.0;
 /// A larger turn in one tick is not blended.
 const TURN: f32 = 2.0;
 const TAU: f32 = std::f32::consts::TAU;
+/// The most particles of a particle system taken as real (more is a broken count).
+const MOST_PARTICLES: u32 = 4096;
 
 /// What a value is, for blending.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -82,10 +73,9 @@ enum Value {
     Spin,
     /// A whole number of pixels (blended, then rounded).
     Pixels,
-    /// A float whose meaning depends on the object's stage, an int at this offset from the item
-    /// (a message's +0x308 is its alpha, but its colour while it flashes): blended only between
-    /// ticks of the same stage.
-    Staged(u32),
+    /// A float whose meaning depends on the object's stage (a message's alpha, but its colour
+    /// while it flashes): blended only between ticks of the same stage.
+    Staged,
     /// The stage tracked with a Staged value: any change is a jump.
     Stage,
 }
@@ -96,110 +86,73 @@ impl Value {
     }
 }
 
-/// A class's fields to blend: where, and what each one is.
-struct Field {
-    at: u32,
-    value: Value,
+/// A field of an effect to blend before the drawing.
+#[derive(Clone, Copy)]
+enum Field {
+    Point(Point),
+    /// A float: Scalar, Angle or Spin.
+    Float(Value, Var<f32>),
+    Pixels(Var<i32>),
+    /// The value and its stage.
+    Staged(Var<f32>, Var<i32>),
 }
 
-/// Where a class keeps the fields: in the object, or in an array of items.
-enum Layout {
-    Object(&'static [Field]),
-    /// Items at a fixed offset in the object.
-    Inline { base: u32, stride: u32, count: u32, fields: &'static [Field] },
-    /// Items at a fixed offset in the object, as many as the object's count says (at most `most`,
-    /// the room the object has for them).
-    Counted { base: u32, stride: u32, count: u32, most: u32, fields: &'static [Field] },
-    /// Items in a block the object points to, with their count in the object.
-    Pointed { pointer: u32, count: u32, stride: u32, fields: &'static [Field] },
+impl Field {
+    /// Where it is: the key it is tracked by.
+    fn key(self) -> Place {
+        match self {
+            Field::Point(p) => p.x().place(),
+            Field::Float(_, v) | Field::Staged(v, _) => v.place(),
+            Field::Pixels(v) => v.place(),
+        }
+    }
+    fn kinds(self) -> &'static [Value] {
+        match self {
+            Field::Point(_) => &[Value::Point],
+            Field::Float(Value::Angle, _) => &[Value::Angle],
+            Field::Float(Value::Spin, _) => &[Value::Spin],
+            Field::Float(..) => &[Value::Scalar],
+            Field::Pixels(_) => &[Value::Pixels],
+            Field::Staged(..) => &[Value::Staged, Value::Stage],
+        }
+    }
+    /// Its values now (whole pixels and the stage as floats).
+    fn read(self) -> Vec<f32> {
+        match self {
+            Field::Point(p) => p.coordinates().map(|v| v.get()).to_vec(),
+            Field::Float(_, v) => vec![v.get()],
+            Field::Pixels(v) => vec![v.get() as f32],
+            Field::Staged(v, stage) => vec![v.get(), stage.get() as f32],
+        }
+    }
 }
 
-struct Rule {
-    /// The vtable entry (offset) and the function in it that names the class.
-    entry: u32,
-    function: u32,
-    layout: Layout,
-    name: &'static str,
+/// The fields of an effect to blend, and its name for the log.
+fn fields(effect: Effect) -> (Vec<Field>, &'static str) {
+    use Field::Float;
+    use Value::{Angle, Scalar, Spin};
+    match effect {
+        Effect::Projectile(p) => (vec![Field::Point(p.position()), Float(Spin, p.spin())], "projectile"),
+        Effect::Particles(p) => {
+            let n = p.count().get();
+            let block = p.block().get().filter(|&b| place(b).is_lasting() && n <= MOST_PARTICLES);
+            let fields = block
+                .map(|b| (0..n).flat_map(|i| [Field::Point(b.particle(i).position()), Float(Scalar, b.particle(i).size())]).collect())
+                .unwrap_or_default();
+            (fields, "particles")
+        }
+        Effect::Sparks(s) => (
+            (0..SPARK_COUNT).flat_map(|i| [Float(Angle, s.spark(i).angle()), Float(Scalar, s.spark(i).height())]).collect(),
+            "sparks",
+        ),
+        Effect::Message(m) => (vec![Field::Pixels(m.y()), Field::Staged(m.alpha(), m.stage())], "message"),
+        Effect::FadingText(t) => (vec![Float(Scalar, t.alpha()), Float(Scalar, t.second_alpha())], "fading text"),
+        Effect::EnergyBeam(b) => (vec![Float(Angle, b.angle()), Float(Scalar, b.alpha())], "energy beam"),
+        Effect::HandStream(h) => ((0..h.count().get().min(HAND_STREAM_MOST)).map(|i| Field::Point(h.particle(i))).collect(), "hand stream"),
+        Effect::HandSpray(h) => ((0..h.count().get().min(HAND_SPRAY_MOST)).map(|i| Field::Point(h.particle(i))).collect(), "hand spray"),
+        Effect::SpinningTile(t) => (vec![Float(Angle, t.angle())], "spinning tile"),
+    }
 }
-
-const RULES: &[Rule] = &[
-    Rule {
-        entry: 0x20,
-        function: 0x0049_b6e0,
-        layout: Layout::Object(&[Field { at: 0x2e0, value: Value::Point }, Field { at: 0x320, value: Value::Spin }]),
-        name: "projectile",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x004c_c8b0,
-        layout: Layout::Pointed {
-            pointer: 0x2e0,
-            count: 0x2d0,
-            stride: 0x2c,
-            fields: &[Field { at: 0, value: Value::Point }, Field { at: 0xc, value: Value::Scalar }],
-        },
-        name: "particles",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x0042_5f10,
-        layout: Layout::Inline {
-            base: 0x348,
-            stride: 0x20,
-            count: 10,
-            fields: &[Field { at: 0, value: Value::Angle }, Field { at: 8, value: Value::Scalar }],
-        },
-        name: "sparks",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x004c_8c20,
-        layout: Layout::Object(&[Field { at: 0x300, value: Value::Pixels }, Field { at: 0x308, value: Value::Staged(0x2f4) }]),
-        name: "message",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x004c_c040,
-        layout: Layout::Object(&[Field { at: 0x30c, value: Value::Scalar }, Field { at: 0x310, value: Value::Scalar }]),
-        name: "fading text",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x004a_7260,
-        layout: Layout::Object(&[Field { at: 0x2e8, value: Value::Angle }, Field { at: 0x2ec, value: Value::Scalar }]),
-        name: "energy beam",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x0049_fdc0,
-        layout: Layout::Counted {
-            base: 0x2d0,
-            stride: 0x1c,
-            count: 0x16a4,
-            most: 180,
-            fields: &[Field { at: 0, value: Value::Point }],
-        },
-        name: "hand stream",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x004a_0bf0,
-        layout: Layout::Counted {
-            base: 0x2cc,
-            stride: 0x1c,
-            count: 0xaa4,
-            most: 70,
-            fields: &[Field { at: 0, value: Value::Point }],
-        },
-        name: "hand spray",
-    },
-    Rule {
-        entry: 0x24,
-        function: 0x004a_9820,
-        layout: Layout::Object(&[Field { at: 0x2fc, value: Value::Angle }]),
-        name: "spinning tile",
-    },
-];
 
 /// The values of one place (up to six floats) after the last two ticks.
 #[derive(Clone, Copy)]
@@ -249,7 +202,7 @@ fn jumped(kinds: &[Value], previous: &[f32], current: &[f32]) -> bool {
             let bad = match k {
                 Value::Point | Value::Pixels => !(d <= JUMP),
                 Value::Spin => !(d <= TURN),
-                Value::Angle | Value::Scalar | Value::Staged(_) => !d.is_finite(),
+                Value::Angle | Value::Scalar | Value::Staged => !d.is_finite(),
                 Value::Stage => d != 0.0,
             };
             if bad {
@@ -261,28 +214,38 @@ fn jumped(kinds: &[Value], previous: &[f32], current: &[f32]) -> bool {
     false
 }
 
+/// A value written into memory for the drawing in progress: where, shown, the tick's.
+#[derive(Clone, Copy)]
+enum Written {
+    Float(Var<f32>, f32, f32),
+    Pixels(Var<i32>, i32, i32),
+}
+
+impl Written {
+    fn place(self) -> Place {
+        match self {
+            Written::Float(v, ..) => v.place(),
+            Written::Pixels(v, ..) => v.place(),
+        }
+    }
+}
+
 thread_local! {
-    /// The places tracked, by their first float's address.
-    static TRACKS: RefCell<HashMap<u32, Track>> = RefCell::new(HashMap::new());
+    /// The places tracked, by their first value's place.
+    static TRACKS: RefCell<HashMap<Place, Track>> = RefCell::new(HashMap::new());
     /// The places seen in the drawing in progress, with the values shown (the hook's second
     /// call for a place, such as the shadow pass and then the picture, gets the same ones).
-    static SHOWN: RefCell<HashMap<u32, [f32; 6]>> = RefCell::new(HashMap::new());
-    /// Values written into memory for the drawing in progress: (address, shown, the tick's).
-    static WRITTEN: RefCell<Vec<(u32, u32, u32)>> = const { RefCell::new(Vec::new()) };
+    static SHOWN: RefCell<HashMap<Place, [f32; 6]>> = RefCell::new(HashMap::new());
+    /// Values written into memory for the drawing in progress.
+    static WRITTEN: RefCell<Vec<Written>> = const { RefCell::new(Vec::new()) };
     /// The drawing in progress: (tick, fraction), while the location draws with blending on.
     static DRAWING: Cell<Option<(u32, f32)>> = const { Cell::new(None) };
     /// Counts for --log-camera: objects by the rules, places by the hook, of them blended.
     static COUNTS: Cell<(u32, u32, u32)> = const { Cell::new((0, 0, 0)) };
 }
 
-/// A place the game keeps from tick to tick: the heap or a VirtualAlloc region (kernel32.rs,
-/// virtual_memory.rs), not the stack and not the exe's globals.
-fn kept(p: u32, esp: u32) -> bool {
-    (0x1000_0000..0x7ff0_0000).contains(&p) && !(esp..esp.saturating_add(0x10_0000)).contains(&p)
-}
-
 /// Tracks the place at `key` with the values `now` and returns the values to show.
-fn track(key: u32, kinds: &[Value], now: &[f32], tick: u32, fraction: f32) -> [f32; 6] {
+fn track(key: Place, kinds: &[Value], now: &[f32], tick: u32, fraction: f32) -> [f32; 6] {
     TRACKS.with(|tracks| {
         let mut tracks = tracks.borrow_mut();
         let mut fresh = [0.0; 6];
@@ -305,7 +268,7 @@ fn track(key: u32, kinds: &[Value], now: &[f32], tick: u32, fraction: f32) -> [f
 }
 
 /// With --log-camera: a place's point as the tick left it and as shown (EffectsLog.py).
-fn log_point(tick: u32, name: &str, key: u32, now: &[f32], shown: &[f32]) {
+fn log_point(tick: u32, name: &str, key: Place, now: &[f32], shown: &[f32]) {
     if crate::state().log_camera {
         eprintln!(
             "gorky17: effects: tick {tick} {name} obj {key:#x} now {},{},{} shown {},{},{}",
@@ -314,60 +277,44 @@ fn log_point(tick: u32, name: &str, key: u32, now: &[f32], shown: &[f32]) {
     }
 }
 
-/// Writes `shown` into memory at `addresses` where it differs, to put back after the drawing.
-fn write(addresses: &[u32], now: &[f32], shown: &[f32]) {
+/// Writes `shown` into `places` where it differs from `now`, to put back after the drawing.
+fn write(places: &[Var<f32>], now: &[f32], shown: &[f32]) {
     WRITTEN.with(|w| {
         let mut w = w.borrow_mut();
-        for i in 0..addresses.len() {
+        for i in 0..places.len() {
             if shown[i].to_bits() != now[i].to_bits() {
-                wr32(addresses[i], shown[i].to_bits());
-                w.push((addresses[i], shown[i].to_bits(), now[i].to_bits()));
+                places[i].set(shown[i]);
+                w.push(Written::Float(places[i], shown[i], now[i]));
             }
         }
     });
 }
 
-/// Blends the fields of one item (an object or an array entry) at `base` by the rule's fields.
-fn blend_fields(base: u32, fields: &[Field], tick: u32, fraction: f32, name: &str) -> bool {
-    let mut moved = false;
-    for field in fields {
-        let n = field.value.width();
-        let addresses: Vec<u32> = (0..n as u32).map(|i| base + field.at + 4 * i).collect();
-        let now: Vec<f32> = addresses.iter().map(|&a| f32::from_bits(rd32(a))).collect();
-        // Pixels are whole numbers in the object (an int): blended as floats, written back as ints.
-        let mut now_f: Vec<f32> = if field.value == Value::Pixels { addresses.iter().map(|&a| rd32(a) as i32 as f32).collect() } else { now.clone() };
-        // A staged value is tracked with its stage, so that a new stage starts afresh.
-        let staged;
-        let kinds: &[Value] = match field.value {
-            Value::Staged(stage) => {
-                now_f.push(rd32(base + stage) as i32 as f32);
-                staged = [field.value, Value::Stage];
-                &staged
-            }
-            _ => std::slice::from_ref(&field.value),
-        };
-        let shown = track(base + field.at, kinds, &now_f, tick, fraction);
-        if field.value == Value::Pixels {
-            if shown[0] as i32 != now_f[0] as i32 {
-                let v = shown[0] as i32 as u32;
-                WRITTEN.with(|w| w.borrow_mut().push((addresses[0], v, rd32(addresses[0]))));
-                wr32(addresses[0], v);
-                moved = true;
-            }
-        } else {
-            moved |= shown[..n] != now[..];
-            write(&addresses, &now, &shown[..n]);
-            if field.value == Value::Point {
-                log_point(tick, name, base + field.at, &now, &shown);
+/// Blends one field of an effect.
+fn blend_field(field: Field, tick: u32, fraction: f32, name: &str) {
+    let now = field.read();
+    let key = field.key();
+    let shown = track(key, field.kinds(), &now, tick, fraction);
+    match field {
+        // Whole numbers in the object: blended as floats, written back as whole numbers.
+        Field::Pixels(v) => {
+            if shown[0] as i32 != now[0] as i32 {
+                let value = shown[0] as i32;
+                WRITTEN.with(|w| w.borrow_mut().push(Written::Pixels(v, value, v.get())));
+                v.set(value);
             }
         }
-        SHOWN.with(|s| s.borrow_mut().insert(base + field.at, shown));
+        Field::Point(p) => {
+            write(&p.coordinates(), &now, &shown[..3]);
+            log_point(tick, name, key, &now, &shown);
+        }
+        Field::Float(_, v) | Field::Staged(v, _) => write(&[v], &now[..1], &shown[..1]),
     }
-    moved
+    SHOWN.with(|s| s.borrow_mut().insert(key, shown));
 }
 
-/// Before the location's drawing (camera.rs): the rules' objects set to the blend, and the hook
-/// armed for the drawing. Without `blend_now` (--tick-effects) the tick's values are shown.
+/// Before the location's drawing (camera.rs): the effects' fields set to the blend, and the
+/// hooks armed for the drawing. Without `blend_now` (--tick-effects) the tick's values are shown.
 pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     WRITTEN.with(|w| w.borrow_mut().clear());
     SHOWN.with(|s| s.borrow_mut().clear());
@@ -375,94 +322,52 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     // --tick-effects: the same tracking with the tick's values shown (nothing written), so that
     // --log-camera can compare the two.
     let fraction = if blend_now { fraction } else { 1.0 };
-    let mut object = rd32(OBJECTS);
     let mut count = 0;
-    let mut objects = 0;
-    while (0x40_0000..0x7ff0_0000).contains(&object) && count < 10_000 {
-        count += 1;
-        let here = object;
-        object = rd32(object + NEXT);
-        let vtable = rd32(here);
-        if rd32(here + ACTIVE) == 0 || !(0x40_0000..0x80_0000).contains(&vtable) {
+    for object in objects(10_000) {
+        if object.drawn().get() == 0 {
             continue;
         }
-        let Some(rule) = RULES.iter().find(|r| rd32(vtable + r.entry) == r.function) else { continue };
-        objects += 1;
-        match rule.layout {
-            Layout::Object(fields) => {
-                blend_fields(here, fields, tick, fraction, rule.name);
-            }
-            Layout::Inline { base, stride, count, fields } => {
-                for i in 0..count {
-                    blend_fields(here + base + i * stride, fields, tick, fraction, rule.name);
-                }
-            }
-            Layout::Counted { base, stride, count, most, fields } => {
-                for i in 0..rd32(here + count).min(most) {
-                    blend_fields(here + base + i * stride, fields, tick, fraction, rule.name);
-                }
-            }
-            Layout::Pointed { pointer, count, stride, fields } => {
-                let block = rd32(here + pointer);
-                let n = rd32(here + count);
-                if kept(block, 0) && n <= 4096 {
-                    for i in 0..n {
-                        blend_fields(block + i * stride, fields, tick, fraction, rule.name);
-                    }
-                }
-            }
+        let Some(effect) = object.as_effect() else { continue };
+        count += 1;
+        let (fields, name) = fields(effect);
+        for field in fields {
+            blend_field(field, tick, fraction, name);
         }
     }
-    COUNTS.with(|c| c.set((objects, 0, 0)));
+    COUNTS.with(|c| c.set((count, 0, 0)));
     DRAWING.with(|d| d.set(Some((tick, fraction))));
 }
 
-/// One of the hooked draw functions has been called (hooks.txt `replace`): while the location
-/// draws, the position it is given (and its size, alpha, angle or scale) set to the blend.
-/// Always lets the original run.
-pub fn draw_call(c: &mut Cpu, function: u32) -> bool {
-    let Some((tick, fraction)) = DRAWING.with(Cell::get) else { return false };
-    let p = bridge::raw::arg(c, 0);
-    if !kept(p, c.esp) {
-        return false;
+/// While the location draws, the point a draw function is given set to the blend (in memory,
+/// for the rest of the drawing), and its by-value values (`args`, what `kinds` says after the
+/// point) blended with it. The values to call the original with, when they changed.
+fn blend_call(point: Option<Point>, kinds: &[Value], name: &str, args: &[f32]) -> Option<Vec<f32>> {
+    let (tick, fraction) = DRAWING.with(Cell::get)?;
+    let point = point?;
+    let key = point.x().place();
+    if !key.is_lasting() {
+        return None;
     }
-    // The by-value arguments to blend with the point: their stack slots (argument numbers).
-    let (kinds, args): (&[Value], &[u32]) = match function {
-        // (point, frame, size, alpha, r, g, b)
-        SPRITE_DRAW_WORLD => (&[Value::Point, Value::Scalar, Value::Scalar], &[2, 3]),
-        // (point, rotation matrix, scale)
-        MODEL_TRANSFORM_MATRIX => (&[Value::Point, Value::Scalar], &[2]),
-        // (point, angle, scale)
-        SET_MODEL_TRANSFORM => (&[Value::Point, Value::Angle, Value::Scalar], &[1, 2]),
-        _ => return false,
-    };
-    let point = [p, p + 4, p + 8];
-    // Already blended by a rule or by characters.rs for this drawing: the args only.
-    let done = SHOWN.with(|s| s.borrow().get(&p).copied());
-    if done.is_none() && (crate::characters::written(p) || WRITTEN.with(|w| w.borrow().iter().any(|e| point.contains(&e.0)))) {
-        return false;
+    let coordinates = point.coordinates();
+    // Already blended by an effect's fields or by characters.rs for this drawing: the args only.
+    let done = SHOWN.with(|s| s.borrow().get(&key).copied());
+    let places = coordinates.map(|v| v.place());
+    if done.is_none() && (crate::characters::written(point) || WRITTEN.with(|w| w.borrow().iter().any(|e| places.contains(&e.place())))) {
+        return None;
     }
-    let slot = |n: u32| c.esp + 4 + 4 * n;
     let shown = match done {
         Some(shown) => shown,
         None => {
             let mut now = [0.0f32; 6];
             for i in 0..3 {
-                now[i] = f32::from_bits(rd32(point[i]));
+                now[i] = coordinates[i].get();
             }
-            for (i, &n) in args.iter().enumerate() {
-                now[3 + i] = f32::from_bits(rd32(slot(n)));
-            }
+            now[3..3 + args.len()].copy_from_slice(args);
             let len = 3 + args.len();
-            let shown = track(p, kinds, &now[..len], tick, fraction);
-            write(&point, &now[..3], &shown[..3]);
-            let name = match function {
-                SPRITE_DRAW_WORLD => "sprite",
-                MODEL_TRANSFORM_MATRIX => "model",
-                _ => "transform",
-            };
-            log_point(tick, name, p, &now[..3], &shown);
-            SHOWN.with(|s| s.borrow_mut().insert(p, shown));
+            let shown = track(key, kinds, &now[..len], tick, fraction);
+            write(&coordinates, &now[..3], &shown[..3]);
+            log_point(tick, name, key, &now[..3], &shown);
+            SHOWN.with(|s| s.borrow_mut().insert(key, shown));
             COUNTS.with(|k| {
                 let (o, h, b) = k.get();
                 k.set((o, h + 1, b + (shown[..len] != now[..len]) as u32));
@@ -472,14 +377,43 @@ pub fn draw_call(c: &mut Cpu, function: u32) -> bool {
     };
     // The call's own values (only those the drawing passes for this place: a second call with
     // other sizes or alphas, such as a glow, keeps its own).
-    for (i, &n) in args.iter().enumerate() {
-        let now = f32::from_bits(rd32(slot(n)));
-        let tracked = TRACKS.with(|t| t.borrow().get(&p).map(|t| t.current[3 + i]));
-        if tracked == Some(now) {
-            wr32(slot(n), shown[3 + i].to_bits());
+    let mut out = args.to_vec();
+    let mut changed = false;
+    for (i, &now) in args.iter().enumerate() {
+        let tracked = TRACKS.with(|t| t.borrow().get(&key).map(|t| t.current[3 + i]));
+        if tracked == Some(now) && shown[3 + i].to_bits() != now.to_bits() {
+            out[i] = shown[3 + i];
+            changed = true;
         }
     }
-    false
+    changed.then_some(out)
+}
+
+/// Hook on `sprite_draw_world`: the point, size and alpha blended.
+pub fn sprite(this: SpriteSet, point: Option<Point>, frame: u32, size: f32, alpha: f32, red: u32, green: u32, blue: u32) -> Flow {
+    let Some(v) = blend_call(point, &[Value::Point, Value::Scalar, Value::Scalar], "sprite", &[size, alpha]) else {
+        return Flow::RunOriginal;
+    };
+    sprite_draw_world::original(this, point, frame, v[0], v[1], red, green, blue);
+    Flow::Done(())
+}
+
+/// Hook on `model_transform_matrix`: the point and scale blended.
+pub fn model(point: Option<Point>, matrix: u32, scale: f32) -> Flow {
+    let Some(v) = blend_call(point, &[Value::Point, Value::Scalar], "model", &[scale]) else {
+        return Flow::RunOriginal;
+    };
+    model_transform_matrix::original(point, matrix, v[0]);
+    Flow::Done(())
+}
+
+/// Hook on `set_model_transform`: the point, angle and scale blended.
+pub fn transform(point: Option<Point>, angle: f32, scale: f32) -> Flow {
+    let Some(v) = blend_call(point, &[Value::Point, Value::Angle, Value::Scalar], "transform", &[angle, scale]) else {
+        return Flow::RunOriginal;
+    };
+    set_model_transform::original(point, v[0], v[1]);
+    Flow::Done(())
 }
 
 /// After the drawing: the tick's values back, where the drawing left ours.
@@ -490,9 +424,18 @@ pub fn after_draw() {
         eprintln!("gorky17: effects: drawn: {objects} objects by rule, {places} places by the hook, {blended} of them blended");
     }
     WRITTEN.with(|written| {
-        for (address, shown, tick) in written.borrow_mut().drain(..).rev() {
-            if rd32(address) == shown {
-                wr32(address, tick);
+        for w in written.borrow_mut().drain(..).rev() {
+            match w {
+                Written::Float(v, shown, tick) => {
+                    if v.get().to_bits() == shown.to_bits() {
+                        v.set(tick);
+                    }
+                }
+                Written::Pixels(v, shown, tick) => {
+                    if v.get() == shown {
+                        v.set(tick);
+                    }
+                }
             }
         }
     });
@@ -525,7 +468,7 @@ mod tests {
         assert_eq!(blend(&[Value::Pixels], &[100.0], &[103.0], 0.5)[0], 102.0);
         // A message's colour fading to 0, then its alpha at 1 in the next stage: not blended
         // (the blend would show the text nearly transparent for a tick).
-        let staged = [Value::Staged(0x2f4), Value::Stage];
+        let staged = [Value::Staged, Value::Stage];
         assert!(jumped(&staged, &[0.03, 2.0], &[1.0, 3.0]));
         assert!(!jumped(&staged, &[0.5, 2.0], &[0.4, 2.0]));
         assert!(jumped(&[Value::Spin], &[0.0], &[3.0]));

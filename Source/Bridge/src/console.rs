@@ -1,6 +1,18 @@
 //! The developer console and the debug keys.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::Var;
+
+/// The developer console.
+#[game_struct]
+pub struct Console {
+    /// Not 0 while it shows lines (console_lines_draw draws only then).
+    #[at(0x76dc)]
+    showing: u8,
+}
+
+/// The console's object (console_lines_draw's `this`).
+pub const CONSOLE: Var<Option<Console>> = Var::at(0x0056_e260);
 
 /// The developer console's "level NAME": new_game_start, then change_location to NAME (a folder of dat/; default 01__port_bulldozer).
 #[game_function(0x0040_5c30, untyped, sure)]

@@ -7,7 +7,7 @@
 //! N = 2 × the argument, plus 5 spare rows). Each frame the shadow polygons are filled into the
 //! buffer (`shadow_fill_triangle` → `shadow_buffer_triangle`, `f_0040d810` → `f_0043e100`, scaled by N × 0.5 from the view's −1..1), and
 //! `shadow_texture_upload` (`f_0040d150`) turns every 2 × 2 block of it into one texel (four
-//! levels of darkness: the copied routine at 0x53d100, `copied_code.c`) and draws the used
+//! levels of darkness: a copied routine, `copied_code.c`) and draws the used
 //! cells of the 8 × 8 grid (`shadow_cells_make`, `f_0040cf70`) as textured squares over the
 //! screen. So a 640 × 480 screen gets 256 × 256 texels: 2.5 × 1.9 screen pixels each, and
 //! smoothed by the texture filter on top.
@@ -22,7 +22,8 @@
 //! 0x100 becomes the side chosen (`--shadow-texture 256|512|1024`, default 512);
 //! `--original-shadows` keeps 0x100.
 
-use bridge::raw::{Cpu, rd32, wr32};
+use bridge::Flow;
+use bridge::shadows::shadow_texture_create;
 
 /// The game's texture side.
 const ORIGINAL: u32 = 0x100;
@@ -48,14 +49,12 @@ pub fn side(original: bool, asked: Option<String>) -> u32 {
     }
 }
 
-/// Hook on `shadow_texture_create` (f_0040cc30, cdecl, one argument): returns false, so the
-/// original always runs, with the argument changed.
-pub fn create(c: &mut Cpu) -> bool {
-    let arg = c.esp + 4;
-    let side = crate::state().shadow_texture;
-    if rd32(arg) == ORIGINAL && side != ORIGINAL {
-        wr32(arg, side);
-        eprintln!("gorky17: shadows: texture {side} x {side} (the game's {ORIGINAL})");
+/// Hook on `shadow_texture_create`: the original, with our side for the game's.
+pub fn create(side: u32) -> Flow<u32> {
+    let ours = crate::state().shadow_texture;
+    if side != ORIGINAL || ours == ORIGINAL {
+        return Flow::RunOriginal;
     }
-    false
+    eprintln!("gorky17: shadows: texture {ours} x {ours} (the game's {ORIGINAL})");
+    Flow::Done(shadow_texture_create::original(ours))
 }

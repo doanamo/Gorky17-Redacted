@@ -31,11 +31,10 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 source Tools/Analysis/Scripts/Expect.sh
 
-UNPORTED="amstream blood camera characters clock console continue_game ddraw depth_calibration
-dialog direct3d display effects empty_locks files fps_overlay heap hud_restore kernel32 keys
-loader loading main miles ole32 quick_save registry save_repair screen_shake shadow_map
-shadow_penumbra shadow_resolution smooth_models soundtrack span_patch studies text_edges
-threads trap ui_mouse user32 video_skip virtual_memory weaken wide_menu widescreen zoom"
+UNPORTED="amstream clock console continue_game ddraw dialog direct3d display files fps_overlay
+heap hud_restore kernel32 keys loader loading main miles ole32 quick_save registry save_repair
+soundtrack studies text_edges threads trap ui_mouse user32 video_skip virtual_memory weaken
+wide_menu widescreen"
 HOST="arrow_texture input loop_subdivision"
 
 # Every finding as "<rule> <module>:<line>", for every module (the unported ones too).

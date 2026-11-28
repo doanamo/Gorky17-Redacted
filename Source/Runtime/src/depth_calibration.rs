@@ -1,7 +1,6 @@
 //! depth_calibration.rs: the game's Z-buffer measurement, answered as a 640×480 Z-buffer would.
 //!
-//! `measure_zbuffer_depths` (f_0040bba0, cdecl, 6 argument words: the table 0x571764, two
-//! doubles, a flag) runs while a location loads (`f_0041cc70`, `f_0041dca0`). With Direct3D it
+//! `measure_zbuffer_depths` (f_0040bba0: the table, two doubles, a flag) runs while a location loads (`f_0041cc70`, `f_0041dca0`). With Direct3D it
 //! draws 256×256 one-pixel triangles at known depths and reads the Z-buffer back into a table;
 //! the game writes the backgrounds' depths through that table every frame, and the 3D
 //! characters are hidden behind scenery by the depth test against them.
@@ -12,35 +11,24 @@
 //! triangles, and at many sizes characters showed in front of walls (RUNTIME.md,
 //! "Characters behind scenery: the Z-buffer calibration").
 
-use bridge::raw::{Cpu, rd32};
-use std::sync::atomic::{AtomicBool, Ordering};
+use bridge::Flow;
+use bridge::renderer::measure_zbuffer_depths;
 
-const MEASURE: u32 = 0x0040_bba0;
-const ARGUMENT_WORDS: u32 = 6;
-
-/// Inside our call of the original: the hook lets it run.
-static MEASURING: AtomicBool = AtomicBool::new(false);
-
-/// `measure_zbuffer_depths` has been called. True: done here (through the original).
-pub fn measure(c: &mut Cpu) -> bool {
-    if MEASURING.load(Ordering::Relaxed) || crate::state().ddraw.metal.is_none() {
-        return false;
+/// Hook on `measure_zbuffer_depths`: the original, with the exact Z-buffer on (direct3d.rs).
+pub fn measure(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, offset_high: u32, last: u32) -> Flow<u32> {
+    if crate::state().ddraw.metal.is_none() {
+        return Flow::RunOriginal;
     }
-    let args: Vec<u32> = (1..=ARGUMENT_WORDS).map(|i| rd32(c.esp + 4 * i)).collect();
     crate::shadow_map::new_location();
     if crate::state().log_shadow {
         // The shadow map study: the table's scale and offset (Z = A · value / 65536 + B).
         let double = |lo: u32, hi: u32| f64::from_bits((hi as u64) << 32 | lo as u64);
-        eprintln!("gorky17: shadow: depth table A {} B {}", double(args[1], args[2]), double(args[3], args[4]));
+        eprintln!("gorky17: shadow: depth table A {} B {}", double(scale_low, scale_high), double(offset_low, offset_high));
     }
     exact(true);
-    MEASURING.store(true, Ordering::Relaxed);
-    let result = bridge::raw::call_guest(c, MEASURE, &args);
-    MEASURING.store(false, Ordering::Relaxed);
+    let result = measure_zbuffer_depths::original(table, scale_low, scale_high, offset_low, offset_high, last);
     exact(false);
-    c.eax = result;
-    c.esp += 4; // cdecl: the caller removes the arguments
-    true
+    Flow::Done(result)
 }
 
 fn exact(on: bool) {

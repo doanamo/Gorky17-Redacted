@@ -3,11 +3,11 @@
 //! `RUNTIME.md`, "The models' shapes" and "Which parts are smoothed").
 //!
 //! **What the game gives:** each mesh part is drawn by `mesh_faces_a` (`f_00446f20`) or
-//! `mesh_faces_b` (`f_00447460`): cdecl, the face list, the face count, a vertex callback. A face is
-//! 0x20 bytes (plane normal and d, then three vertex pointers; a vertex has its model-space
-//! position behind +0, a position index at +8, a vertex index at +0xC). The poses are written into
-//! the positions before each drawing. The game culls the faces turned from the camera and writes
-//! the visible ones' indices, in face order, into its list at 0x63e0e8, which the next indexed draw
+//! `mesh_faces_b` (`f_00447460`): the face list, the face count, a vertex callback. A face has
+//! its plane (normal and d) and three corners; a corner has its model-space position, a position
+//! index and a vertex index (`models::MeshFace`). The poses are written into the positions before
+//! each drawing. The game culls the faces turned from the camera and writes the visible ones'
+//! indices, in face order, into its index list, which the next indexed draw
 //! uses: drawn triangle t is visible face t, corner for corner (battle repro: every first draw
 //! after a part whose triangle count is its visible count; `--log-smooth` counts them).
 //! Except at the screen's edge: `mesh_faces_b` clips the faces against the view planes (those
@@ -49,8 +49,15 @@
 #[path = "loop_subdivision.rs"]
 mod loop_subdivision;
 
-use bridge::raw::rd32;
 use crate::direct3d::Vertex;
+use bridge::characters::{BODY_DRAW, body_owner};
+use bridge::location::DRAWING_OBJECT;
+use bridge::models::{
+    DRAW_NUMBER, MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, Model, VERTEX_CACHE, VERTEX_CACHE_SIZE, VIEW_TRANSFORM,
+    is_mesh_index_list, is_mesh_part_draw,
+};
+use bridge::world::WorldObject;
+use bridge::{Flow, Place, caller, place};
 use std::cell::RefCell;
 
 /// A quick hash for the small integer keys here (position ids): the standard SipHash was a fifth
@@ -80,21 +87,18 @@ impl std::hash::Hasher for QuickHash {
 
 pub(crate) type QuickMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<QuickHash>>;
 
-/// The game's index list for a mesh part's visible faces.
-const INDEX_LIST: u32 = 0x0063_e0e8;
-
 /// One face of the part.
 #[derive(Clone, Copy, Debug)]
 pub struct Face {
-    /// Position indices (+8 of each vertex).
+    /// Position indices (of each corner).
     pub position: [u32; 3],
-    /// Vertex indices (+0xC of each vertex): the game's per-draw vertex cache is keyed by them.
+    /// Vertex indices (of each corner): the game's per-draw vertex cache is keyed by them.
     pub vertex: [u32; 3],
     /// Model-space positions.
     pub at: [[f32; 3]; 3],
     /// The game draws it (its cull test: eye · normal (+ d) <= 0).
     pub visible: bool,
-    /// Texture coordinates per corner (the vertex's +0x10, +0x14: the same as the game draws),
+    /// Texture coordinates per corner (the same as the game draws),
     /// for drawing a face the game culled (loop_subdivision.rs).
     pub uv: [[f32; 2]; 3],
 }
@@ -120,7 +124,7 @@ impl Transform {
 
 struct Part {
     /// The game's face list (the part's identity for its kept layout).
-    list: u32,
+    list: Place,
     faces: Vec<Face>,
     transform: Transform,
     perspective: bool,
@@ -133,14 +137,14 @@ struct Part {
 
 thread_local! {
     static PART: RefCell<Option<Part>> = const { RefCell::new(None) };
-    static MODEL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static MODEL: std::cell::Cell<Option<Model>> = const { std::cell::Cell::new(None) };
     static BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The character whose body the model is (`BODY`), 0 otherwise.
-    static BODY_OF: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The character whose body the model is (`BODY`).
+    static BODY_OF: std::cell::Cell<Option<WorldObject>> = const { std::cell::Cell::new(None) };
     /// The rounded layouts of the parts seen, by face list.
-    static LAYOUTS: RefCell<QuickMap<u32, Layout>> = RefCell::new(QuickMap::default());
+    static LAYOUTS: RefCell<QuickMap<Place, Layout>> = RefCell::new(QuickMap::default());
     /// `--smooth-method loop`: each part's subdivision, by its face list.
-    static LOOP_LAYOUTS: RefCell<QuickMap<u32, loop_subdivision::LoopLayout>> = RefCell::new(QuickMap::default());
+    static LOOP_LAYOUTS: RefCell<QuickMap<Place, loop_subdivision::LoopLayout>> = RefCell::new(QuickMap::default());
     /// `--log-smooth`: parts refined, draws left (no match, no fit), triangles in and out, time,
     /// parts clipped at the screen's edge (their corners from the vertex cache).
     static COUNTS: RefCell<[u64; 7]> = const { RefCell::new([0; 7]) };
@@ -157,182 +161,148 @@ fn on() -> bool {
 /// Like `refine`, only a draw with one triangle per visible face (a part with nothing visible
 /// draws nothing, and the next draw, the battle grid's marker, must not count as its).
 pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool {
+    // index_at: where the draw's indices are (ddraw.rs passes the call's argument).
     crate::state().wireframe_characters
         && !crate::facing_arrows::drawing()
         && kind == 4
-        && index_at == INDEX_LIST
+        && is_mesh_index_list(index_at)
         && PART.with_borrow(|p| p.as_ref().is_some_and(|p| indices.is_some_and(|i| i.len() == 3 * p.faces.iter().filter(|f| f.visible).count())))
 }
 
-/// Where `character_draw_model` (f_0042a080) calls `object_draw` for the character's own model
-/// (the return address). The weapon in its hands is drawn by `character_draw_weapon` (f_004294f0,
-/// from 0x429768) and other objects' models from elsewhere: those are left alone (weapons,
-/// mostly right angles, come out inflated).
-const BODY_DRAW: u32 = 0x0042_a125;
-
-/// At `object_draw` (f_0044d310; the original runs after): the model whose parts follow (ecx; it
-/// begins with its name), and whether it is a character's own body (`BODY_DRAW`), and whose:
-/// `character_draw_model`'s this, kept in edi from its start (0x42a084) across this call.
-pub fn note_model(c: &bridge::raw::Cpu) {
+/// Hook on `object_draw` (f_0044d310; the original runs after): the model whose parts follow,
+/// and whether it is a character's own body (drawn by `character_draw_model`, f_0042a080, from
+/// `characters::BODY_DRAW`), and whose. The weapon in its hands is drawn from elsewhere and left
+/// alone (weapons, mostly right angles, come out inflated).
+pub fn note_model(model: Model, _first: u32, _second: u32, _third: u32, _fourth: u32, _fifth: u32) -> Flow {
     if on() {
-        MODEL.set(c.ecx);
-        BODY.set(rd32(c.esp) == BODY_DRAW);
-        BODY_OF.set(if BODY.get() { c.edi } else { 0 });
+        let from = caller();
+        MODEL.set(Some(model));
+        BODY.set(from == BODY_DRAW);
+        BODY_OF.set(if BODY.get() { body_owner().map(|c| c.object()) } else { None });
         if crate::state().log_smooth {
-            log_model(c.ecx, rd32(c.esp));
+            log_model(model, from);
         }
     }
+    Flow::RunOriginal
 }
 
 /// `--log-smooth`: a model, once: its name, where it is drawn from (`BODY_DRAW` for a character's
-/// own) and its parts' names (count +0x20, records of 0x88 bytes at [+0x24], each beginning with
-/// its name; e.g. Sullivan's `czapka_brk4`, his cap).
-fn log_model(model: u32, from: u32) {
+/// own) and its parts' names (e.g. Sullivan's `czapka_brk4`, his cap).
+fn log_model(model: Model, from: bridge::Caller) {
     thread_local! {
-        static SEEN: RefCell<QuickMap<u32, ()>> = RefCell::new(QuickMap::default());
+        static SEEN: RefCell<QuickMap<Place, ()>> = RefCell::new(QuickMap::default());
     }
-    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
-    if !ok(model) || SEEN.with_borrow_mut(|s| s.insert(model, ()).is_some()) {
+    if SEEN.with_borrow_mut(|s| s.insert(place(model), ()).is_some()) {
         return;
     }
-    let (count, parts) = (rd32(model + 0x20), rd32(model + 0x24));
-    eprintln!("gorky17: smooth: model {model:#x} {:?} parts {count} at {parts:#x} drawn from {from:#x}", model_name(model));
-    if !ok(parts) || count > 64 {
+    let count = model.part_count().get();
+    eprintln!("gorky17: smooth: model {:#x} {:?} parts {count} drawn from {from:#x}", place(model), model_name(Some(model)));
+    let Some(parts) = model.parts().get_checked() else { return };
+    if count > 64 {
         return;
     }
-    let names: Vec<String> = (0..count).map(|i| model_name(parts + 0x88 * i)).collect();
+    let names: Vec<String> = (0..count).map(|i| short(parts.part(i).name().to_string_lossy())).collect();
     eprintln!("gorky17: smooth:   parts {names:?}");
 }
 
-fn model_name(model: u32) -> String {
-    if (0x1_0000..0x7ff0_0000).contains(&model) { String::from_utf8_lossy(&bridge::raw::read_cstr(model)).chars().take(40).collect() } else { "?".into() }
+fn short(name: String) -> String {
+    name.chars().take(40).collect()
 }
 
-/// `mesh_part_draw` (f_004c65c0, 0x4c65c0 up to its `ret` at 0x4c66d9): the object's parts, called
-/// only from `object_draw`. A call of `mesh_faces_a` or `mesh_faces_b` whose return address lies in
-/// it is a part's draw. Eleven other routines (enemy attack effects, the facing arrows) call them
-/// for their own meshes: those are never smoothed, whatever model or object was drawn before them.
-const MESH_PART_DRAW: std::ops::Range<u32> = 0x004c_65c0..0x004c_66da;
+fn model_name(model: Option<Model>) -> String {
+    model.map_or("?".into(), |m| short(m.name().to_string_lossy()))
+}
 
-/// At a mesh part's drawing (the hooks on `mesh_faces_a`, `mesh_faces_b`; the original runs after).
-pub fn note_part(c: &mut bridge::raw::Cpu) {
+/// At a mesh part's drawing (the hooks on `mesh_faces_a`, `mesh_faces_b`; the original runs
+/// after). Only a call from `mesh_part_draw` (f_004c65c0, called only from `object_draw`) is a
+/// part's draw: eleven other routines (enemy attack effects, the facing arrows) call them for
+/// their own meshes, never smoothed, whatever model or object was drawn before them.
+pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     if !on() {
         return;
     }
     if crate::state().log_smooth {
-        log_object(c);
+        log_object(count);
     }
-    if !MESH_PART_DRAW.contains(&rd32(c.esp)) {
+    if !is_mesh_part_draw(caller()) {
         PART.set(None);
         return;
     }
     let object = drawn_object();
     // A character's (or named actor's) own model only, not the weapon in its hands.
-    let model_crease = if BODY.get() { smoothed_model(MODEL.get()) } else { None };
-    let smoothed = crate::state().smooth_objects || (BODY.get() && (model_crease.is_some() || smoothed_object(c, object)));
-    PART.set(if smoothed { read_part(c).map(|p| Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), ..p }) } else { None });
+    let model_crease = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
+    let smoothed = crate::state().smooth_objects || (BODY.get() && (model_crease.is_some() || smoothed_object(object)));
+    PART.set(if smoothed { read_part(faces, count).map(|p| Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), ..p }) } else { None });
 }
 
 /// The object whose part is drawn: for a character's body the character itself (`BODY_OF`),
-/// else the location's current object (0x592868). The location sets that only in its main
-/// drawing pass (`location_frame`, f_004205b0, 0x4209a4, and only with shadows on); a dying
-/// enemy's fade-out is drawn in the later pass (class entry +0x54, f_004dc700, then f_0042a620:
-/// blend mode 2, alpha from its counter +0x311c falling from 255), where 0x592868 still names the
-/// main pass's last object (an item on the ground, say), and the fading body went unsmoothed.
-fn drawn_object() -> u32 {
-    if BODY.get() && BODY_OF.get() != 0 { BODY_OF.get() } else { rd32(0x59_2868) }
+/// else the location's current object. The location sets that only in its main drawing pass
+/// (`location_frame`, f_004205b0, and only with shadows on); a dying enemy's fade-out is drawn in
+/// the later pass (`character_status_draw`, f_004dc700, then `character_draw_fading`,
+/// f_0042a620), where the current object still names the main pass's last object (an item on
+/// the ground, say), and the fading body went unsmoothed.
+fn drawn_object() -> Option<WorldObject> {
+    if BODY.get() && BODY_OF.get().is_some() { BODY_OF.get() } else { DRAWING_OBJECT.get() }
 }
 
-/// An object's name, from its class's name method (vtable +0x18, f_00431b20 for the characters'
-/// classes: a lookup of [[object + 8] + 0x98]).
-pub fn object_name(c: &mut bridge::raw::Cpu, object: u32) -> String {
-    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
-    let saved = (c.ecx, c.eax, c.edx);
-    c.ecx = object;
-    let name = bridge::raw::call_guest(c, rd32(rd32(object) + 0x18), &[]);
-    (c.ecx, c.eax, c.edx) = saved;
-    if ok(name) { String::from_utf8_lossy(&bridge::raw::read_cstr(name)).into_owned() } else { "?".into() }
-}
-
-/// Whether the object drawing is smoothed: a hero or fighter (`CHARACTER_VTABLES`), or animated
-/// scenery (`.act`, `ACTOR_VTABLE`) whose name starts with one of `SMOOTH_ACTORS`. An actor's
-/// answer is kept per object (and its +8, which names it), so its name is looked up once.
-fn smoothed_object(c: &mut bridge::raw::Cpu, object: u32) -> bool {
+/// Whether the object drawing is smoothed: a hero or fighter (`WorldObject::is_fighter`), or
+/// animated scenery (`.act`, `is_actor`) whose name starts with one of `SMOOTH_ACTORS`. An
+/// actor's answer is kept per object (and what names it), so its name is looked up once.
+fn smoothed_object(object: Option<WorldObject>) -> bool {
     thread_local! {
-        static ACTORS: RefCell<QuickMap<(u32, u32), bool>> = RefCell::new(QuickMap::default());
+        static ACTORS: RefCell<QuickMap<(WorldObject, u32), bool>> = RefCell::new(QuickMap::default());
     }
-    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
-    if !ok(object) || !ok(rd32(object)) {
-        return false;
-    }
-    let vtable = rd32(object);
-    if is_character(vtable) {
+    let Some(object) = object else { return false };
+    if object.is_fighter() {
         return true;
     }
-    if vtable != ACTOR_VTABLE {
+    if !object.is_actor() {
         return false;
     }
-    let key = (object, rd32(object + 8));
+    let key = (object, object.definition().get());
     if let Some(answer) = ACTORS.with_borrow(|a| a.get(&key).copied()) {
         return answer;
     }
-    let name = object_name(c, object);
+    let name = object.name().to_string_lossy();
     let answer = SMOOTH_ACTORS.iter().any(|x| name.starts_with(x));
     if crate::state().log_smooth {
-        eprintln!("gorky17: smooth: actor {object:#x} name {name:?} smoothed {answer}");
+        eprintln!("gorky17: smooth: actor {:#x} name {name:?} smoothed {answer}", place(object));
     }
     ACTORS.with_borrow_mut(|a| a.insert(key, answer));
     answer
 }
 
-/// `--log-smooth`: each object drawing meshes, once: its vtable, kind (+0x58), name (the vtable's
-/// name method, +0x18), whether it draws as a character, and its part's face count (to tell
-/// which objects are crates).
-fn log_object(c: &mut bridge::raw::Cpu) {
+/// `--log-smooth`: each object drawing meshes, once: its id, name (its class's name method),
+/// whether it draws as a character, and its part's face count (to tell which objects are
+/// crates).
+fn log_object(faces: i32) {
     thread_local! {
-        static SEEN: RefCell<QuickMap<(u32, u32), ()>> = RefCell::new(QuickMap::default());
+        static SEEN: RefCell<QuickMap<(Option<WorldObject>, i32), ()>> = RefCell::new(QuickMap::default());
     }
-    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
     let object = drawn_object();
-    let faces = rd32(c.esp + 8);
     if SEEN.with_borrow_mut(|s| s.insert((object, faces), ()).is_some()) {
         return;
     }
-    if !ok(object) || !ok(rd32(object)) {
-        eprintln!("gorky17: smooth: object {object:#x} (none) faces {faces}");
+    let Some(o) = object else {
+        eprintln!("gorky17: smooth: object 0x0 (none) faces {faces}");
         return;
-    }
-    let vtable = rd32(object);
-    let character = BODY.get() && (smoothed_model(MODEL.get()).is_some() || smoothed_object(c, object));
-    let name = object_name(c, object);
-    // Where the part's draw came from: the return address, and two frames up by ebp (which
-    // function draws a body, a head or a carried weapon).
+    };
+    let character = BODY.get() && (MODEL.get().and_then(smoothed_model).is_some() || smoothed_object(object));
+    let name = o.name().to_string_lossy();
     let model = MODEL.get();
-    let (up1, up2) = (format!("model {model:#x} "), format!("{:?}", model_name(model)));
     eprintln!(
-        "gorky17: smooth: object {object:#x} vtable {vtable:#x} kind {} name {name:?} character {character} faces {faces} from {:#x} {up1}{up2}",
-        rd32(object + 0x58),
-        rd32(c.esp)
+        "gorky17: smooth: object {:#x} kind {} name {name:?} character {character} faces {faces} from {:#x} model {} {:?}",
+        place(o),
+        o.id().get(),
+        caller(),
+        model.map_or("0x0".into(), |m| format!("{:#x}", place(m))),
+        model_name(model)
     );
 }
 
-/// The classes (vtables) of the heroes and fighters, the only objects smoothed (`read_part`). 23
-/// classes draw themselves with `character_draw` (f_0042a2e0), scenery among them: the objects'
-/// loader `object_load` (f_004310f0) makes each kind by its file's extension, and only `.hro` and
-/// `.ftr` go through `character_create` (f_004bc6c0), which picks one of these by the script's
-/// classType; `.act` (animated scenery, 0x50868c), `.obs` (obstacles: the breakable crates,
-/// 0x50e1f8), `.obs_i` (0x50e2e0) and `.are` (0x50e3c8, 0x50e4b4, 0x50e5a0) are left alone
-/// (Tools/Analysis/Scripts/CharacterClasses.py; RUNTIME.md, "Which parts are smoothed").
-/// Also the hero class 0x50a244 and the fighters' base 0x50a128.
-const CHARACTER_VTABLES: [u32; 17] = [
-    0x0050_a128, 0x0050_a244, 0x0050_d290, 0x0050_d378, 0x0050_d460, 0x0050_d548, 0x0050_d630, 0x0050_d718, 0x0050_d800, 0x0050_d8e8, 0x0050_d9d0, 0x0050_dab8, 0x0050_dba0, 0x0050_dc88, 0x0050_dd70,
-    0x0050_de58, 0x0050_e028,
-];
-
-/// The class of animated scenery (`.act` files, `actor_create`, f_00421cf0): left alone unless
-/// its name starts with one of `SMOOTH_ACTORS` (some are creatures or rounded things, others
-/// may be flat panels). `--log-smooth` prints each actor's name once.
-const ACTOR_VTABLE: u32 = 0x0050_868c;
+/// Animated scenery (`.act` files, `actor_create`, f_00421cf0) is left alone unless its name
+/// starts with one of `SMOOTH_ACTORS` (some are creatures or rounded things, others may be flat
+/// panels). `--log-smooth` prints each actor's name once.
 // The game's 44 actors (Tools/Analysis/Scripts/ListActors.py, from each location's other.dat):
 // the people and creatures are smoothed: the singing mutant, the thieves
 // (`thief_a`, `thief_b`), the hounds (`01ps_hound1`, `2`), the NATO soldiers (`nato1`..`5` in the
@@ -342,8 +312,8 @@ const ACTOR_VTABLE: u32 = 0x0050_868c;
 const SMOOTH_ACTORS: [&str; 10] = ["ponton", "singingmutant", "thief_", "01ps_hound", "nato", "l_nato", "specnaz", "01ps_trup", "05ge_a_corpse", "05in_a_corpse"];
 
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
-/// sharp-edge angle: `beczka` (Polish: barrel), the exploding barrels in battles (class 0x50e1f8,
-/// the crates' `.obs`, e.g. `05g3_barrel1`); 60°: their sides (about
+/// sharp-edge angle: `beczka` (Polish: barrel), the exploding barrels in battles (the crates'
+/// class, `.obs`, e.g. `05g3_barrel1`); 60°: their sides (about
 /// 50° apart) round into a cylinder, their rims (90°) stay edges, rounded along a band.
 /// Also models whose large plates swell when curved past 90° (the default `--smooth-crease` is
 /// 150°, so boxes such as boots round off): `sfinks`, the sphinx (`01b_sfinks`: else its head
@@ -353,59 +323,49 @@ const SMOOTH_MODELS: [(&str, f32, Option<f32>); 2] = [("beczka", 60.0, None), ("
 
 /// A model named in `SMOOTH_MODELS`: its sharp-edge angle and size correction (the name read
 /// once per model).
-fn smoothed_model(model: u32) -> Option<(f32, Option<f32>)> {
+fn smoothed_model(model: Model) -> Option<(f32, Option<f32>)> {
     thread_local! {
-        static MODELS: RefCell<QuickMap<u32, Option<(f32, Option<f32>)>>> = RefCell::new(QuickMap::default());
+        static MODELS: RefCell<QuickMap<Place, Option<(f32, Option<f32>)>>> = RefCell::new(QuickMap::default());
     }
-    if let Some(answer) = MODELS.with_borrow(|m| m.get(&model).copied()) {
+    if let Some(answer) = MODELS.with_borrow(|m| m.get(&place(model)).copied()) {
         return answer;
     }
-    let name = model_name(model);
+    let name = model_name(Some(model));
     let answer = SMOOTH_MODELS.iter().find(|x| name.starts_with(x.0)).map(|x| (x.1, x.2));
-    MODELS.with_borrow_mut(|m| m.insert(model, answer));
+    MODELS.with_borrow_mut(|m| m.insert(place(model), answer));
     answer
 }
 
-pub fn is_character(vtable: u32) -> bool {
-    CHARACTER_VTABLES.contains(&vtable)
-}
-
-fn read_part(c: &bridge::raw::Cpu) -> Option<Part> {
-    let ok = |p: u32| (0x1_0000..0x7ff0_0000).contains(&p);
-    let f = |a: u32| f32::from_bits(rd32(a));
-    let (list, count) = (rd32(c.esp + 4), rd32(c.esp + 8));
-    let eye_at = rd32(0x64_2618);
-    if !ok(list) || !ok(eye_at) || count == 0 || count > 20_000 {
+fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
+    let (Some(list), Some(eye_at)) = (faces, MESH_EYE.get_checked()) else { return None };
+    if !(1..=20_000).contains(&count) {
         return None;
     }
     // Which objects are smoothed is decided by `note_part` (`smoothed_object`: heroes, fighters
     // and the named actors: crates, barrels and other scenery are made of
     // flat panels the rounding bends; a list of what to smooth, not of what to leave). What a
     // character carries is drawn as part of it.
-    let perspective = bridge::raw::rd8(0x64_2674) != 0;
-    let eye = [f(eye_at), f(eye_at + 4), f(eye_at + 8)];
+    let perspective = MESH_EYE_IS_POINT.get();
+    let eye = crate::shadow_map::point_values(eye_at);
     let mut faces = Vec::with_capacity(count as usize);
-    for i in 0..count {
-        let face = list + 0x20 * i;
-        let value = eye[0] * f(face) + eye[1] * f(face + 4) + eye[2] * f(face + 8) + if perspective { f(face + 0xc) } else { 0.0 };
+    for i in 0..count as u32 {
+        let face = list.face(i);
+        let n = crate::shadow_map::point_values(face.normal());
+        let value = eye[0] * n[0] + eye[1] * n[1] + eye[2] * n[2] + if perspective { face.d().get() } else { 0.0 };
         let mut fc = Face { position: [0; 3], vertex: [0; 3], at: [[0.0; 3]; 3], visible: value <= 0.0, uv: [[0.0; 2]; 3] };
         for k in 0..3 {
-            let vertex = rd32(face + 0x10 + 4 * k as u32);
-            if !ok(vertex) || !ok(rd32(vertex)) {
-                return None;
-            }
-            let p = rd32(vertex);
-            fc.position[k] = rd32(vertex + 8);
-            fc.vertex[k] = rd32(vertex + 0xc);
-            fc.uv[k] = [f(vertex + 0x10), f(vertex + 0x14)];
-            fc.at[k] = [f(p), f(p + 4), f(p + 8)];
+            let vertex = face.vertex(k as u32).get_checked()?;
+            let p = vertex.position().get_checked()?;
+            fc.position[k] = vertex.position_index().get();
+            fc.vertex[k] = vertex.index().get();
+            fc.uv[k] = [vertex.u().get(), vertex.v().get()];
+            fc.at[k] = crate::shadow_map::point_values(p);
         }
         faces.push(fc);
     }
-    let m = |a: u32| -> [f32; 9] { std::array::from_fn(|i| f(a + 4 * i as u32)) };
-    let v3 = |a: u32| -> [f32; 3] { std::array::from_fn(|i| f(a + 4 * i as u32)) };
-    let transform = Transform { a: m(0x64_8b50), ta: v3(0x64_8b40), b: m(0x64_8c30), tb: v3(0x64_8c20) };
-    Some(Part { list, faces, transform, perspective, crease: None, keep: None })
+    let ((a, ta), (b, tb)) = (crate::shadow_map::transform_values(VIEW_TRANSFORM), crate::shadow_map::transform_values(MESH_TRANSFORM));
+    let transform = Transform { a, ta, b, tb };
+    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None })
 }
 
 /// `--log-smooth`: how finely a new layout is cut (some parts, the feet and
@@ -463,7 +423,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             });
         }
     };
-    if kind != 4 || index_at != INDEX_LIST || ix.iter().any(|&i| i as usize >= vertices.len()) {
+    if kind != 4 || !is_mesh_index_list(index_at) || ix.iter().any(|&i| i as usize >= vertices.len()) {
         count(1, 1);
         return None;
     }
@@ -527,21 +487,20 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     Some(out)
 }
 
-/// The game's vertex cache, filled by the mesh routines' vertex callback during their draw:
-/// per vertex index (a vertex's +0xC) a stamp (0x64ac70) and the drawn vertex's index (0x64ac74),
-/// valid when the stamp is the draw's number (0x642614).
-const VERTEX_STAMP: u32 = 0x0064_ac70;
-const DRAW_NUMBER: u32 = 0x0064_2614;
-
-/// The vertex cache of the draw in progress: where the draw put vertex `v` (a vertex's +0xC),
-/// an index among its `vertex_count` vertices, or None if it has not drawn it.
+/// The game's vertex cache of the draw in progress (filled by the mesh routines' vertex
+/// callback during their draw): where the draw put vertex `v` (a corner's vertex index), an
+/// index among its `vertex_count` vertices, or None if it has not drawn it.
 fn vertex_cache(vertex_count: usize) -> impl Fn(u32) -> Option<u16> {
-    let stamp = rd32(DRAW_NUMBER);
+    let stamp = DRAW_NUMBER.get();
     move |v: u32| {
-        if v > 0x10_0000 || rd32(VERTEX_STAMP + 8 * v) != stamp {
+        if v > VERTEX_CACHE_SIZE {
             return None;
         }
-        let i = rd32(VERTEX_STAMP + 8 * v + 4);
+        let entry = VERTEX_CACHE.entry(v);
+        if entry.stamp().get() != stamp {
+            return None;
+        }
+        let i = entry.index().get();
         ((i as usize) < vertex_count).then_some(i as u16)
     }
 }

@@ -20,8 +20,24 @@
 //! (all feet at about one depth, height toward the camera), so there only the offset is
 //! measured (`note_feet`).
 
+use bridge::location::DRAWING_OBJECT;
+use bridge::models::{MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE, Transform, VIEW_TRANSFORM};
+use bridge::program::CURRENT_SCREEN;
+use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH, view_setup_c};
+use bridge::shadows::ShadowCasters;
+use bridge::software::set_stipple_opacity;
+use bridge::world::{Point, WorldObject};
+use bridge::{Flow, place};
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
+
+/// A caster: the object drawn (None when the game names none).
+type Object = Option<WorldObject>;
+
+/// An object for the log, as a hex number.
+pub fn object_hex(object: Object) -> String {
+    object.map_or("0x0".into(), |o| format!("{:#x}", place(o)))
+}
 
 /// The samples kept per location (the oldest go first).
 const MAX_SAMPLES: usize = 2048;
@@ -139,7 +155,7 @@ fn fit(samples: &[(f32, f32)]) -> Option<(Line, usize)> {
 struct State {
     calibration: Calibration,
     /// Feet waiting for their caster's first draw: (object, screen x, y, camera depth).
-    pending: Vec<(u32, f32, f32, f32)>,
+    pending: Vec<(Object, f32, f32, f32)>,
     /// Draws since the last log line (`--log-shadow`).
     logged: u32,
 }
@@ -163,7 +179,7 @@ pub fn new_location() {
 /// With the walk's orthographic camera all feet lie at about one depth (0.499–0.501 in the
 /// repro): the ground the characters stand on faces the camera, and so does the walk's scenery
 /// ground under them (scenery Z 0.0021 deeper on most draws), so only the offset is measured.
-pub fn note_feet(object: u32, x: f32, y: f32, depth: f32) {
+pub fn note_feet(object: Object, x: f32, y: f32, depth: f32) {
     with(|s| {
         s.pending.retain(|p| p.0 != object);
         if s.pending.len() < 64 {
@@ -175,7 +191,7 @@ pub fn note_feet(object: u32, x: f32, y: f32, depth: f32) {
 /// A Direct3D draw (ddraw.rs) into a target whose Z-buffer is `zbuffer`: if the object drawn is
 /// a caster whose feet wait, the scenery's depth under them becomes a sample.
 pub fn before_draw(zbuffer: &crate::direct3d::Mem) {
-    let object = bridge::raw::rd32(0x59_2868);
+    let object = DRAWING_OBJECT.get();
     with(|s| {
         let Some(i) = s.pending.iter().position(|p| p.0 == object) else {
             return;
@@ -186,7 +202,7 @@ pub fn before_draw(zbuffer: &crate::direct3d::Mem) {
             return;
         }
         let (px, py) = (x.round().min(w - 1.0) as u32, y.round().min(h - 1.0) as u32);
-        let z = bridge::raw::rd16(zbuffer.pixels + py * zbuffer.pitch + 2 * px) as f32 / 65535.0;
+        let z = zbuffer.depth(px, py) as f32 / 65535.0;
         s.calibration.add(x, y, depth, z);
         if crate::state().log_shadow {
             s.logged += 1;
@@ -386,10 +402,10 @@ impl Drop for Timer {
 /// the casters as the map was fitted around them anew each frame.
 fn soft_edge_spare(points: &[[f32; 3]]) -> f32 {
     let across = 2.0 * crate::shadow_penumbra::MAX_RADIUS / 640.0;
-    if bridge::raw::rd8(0x5a_5b80) == 0 {
+    if !PERSPECTIVE.get() {
         return across;
     }
-    let k = f32::from_bits(bridge::raw::rd32(0x50_8558)).abs().max(1e-3);
+    let k = PERSPECTIVE_SCALE.get().abs().max(1e-3);
     let farthest = points.iter().map(|p| -p[2]).fold(0.0f32, f32::max);
     across * farthest / k
 }
@@ -425,11 +441,11 @@ pub fn screen_to_camera(x: f32, y: f32, z: f32, w: f32, h: f32, perspective: Opt
 #[derive(Default)]
 struct Frame {
     /// The objects registered as casters (`note_feet`).
-    casters: HashSet<u32>,
+    casters: HashSet<Object>,
     /// Their triangles in camera space, three points each.
     triangles: Vec<[f32; 3]>,
     /// Each point's object (whose shadow it casts).
-    owners: Vec<u32>,
+    owners: Vec<Object>,
     /// At each of their points, n · L of the smooth vertex normal (`mesh_faces`, from the last
     /// frame's light; 1 without one).
     facing: Vec<f32>,
@@ -438,7 +454,7 @@ struct Frame {
     offsets: Vec<[f32; 3]>,
     /// `--log-shadow`: per object, the point nearest the camera by both routes (from the model,
     /// `mesh_faces`; back from the screen, `collect`), to compare.
-    nearest: std::collections::HashMap<u32, ([f32; 3], [f32; 3])>,
+    nearest: std::collections::HashMap<Object, ([f32; 3], [f32; 3])>,
 }
 
 thread_local! {
@@ -450,8 +466,8 @@ thread_local! {
 }
 
 /// A caster's light this frame (shadow_penumbra.rs, in camera space) and its feet.
-pub fn note_light(light: [f32; 3], feet: [f32; 3], object: u32) {
-    let perspective = bridge::raw::rd8(0x5a_5b80) != 0;
+pub fn note_light(light: [f32; 3], feet: [f32; 3], object: Object) {
+    let perspective = PERSPECTIVE.get();
     FRAME.with_borrow_mut(|f| {
         f.casters.insert(object);
         if perspective {
@@ -465,11 +481,10 @@ pub fn note_light(light: [f32; 3], feet: [f32; 3], object: u32) {
 /// A Direct3D draw (ddraw.rs) of a caster's mesh: with `--log-shadow`, which way its triangles
 /// face on screen (how the culling was found). The map's triangles come from `mesh_faces`.
 pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<&[u16]>, states: &std::collections::BTreeMap<u32, u32>) {
-    use bridge::raw::rd32;
     if !crate::state().log_shadow || vertices.len() <= 8 || states.get(&14) != Some(&1) {
         return;
     }
-    let object = rd32(0x59_2868);
+    let object = DRAWING_OBJECT.get();
     FRAME.with_borrow_mut(|f| {
         if !f.casters.contains(&object) {
             return;
@@ -491,8 +506,8 @@ pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<
         // draws only tell which way the game's triangles face (`--log-shadow`), and give the
         // nearest point back from the screen.
         if crate::state().log_shadow {
-            let (w, h) = (rd32(0x51_cbc0) as f32, rd32(0x51_cbc4) as f32);
-            let perspective = (bridge::raw::rd8(0x5a_5b80) != 0).then(|| f32::from_bits(rd32(0x50_8558)));
+            let (w, h) = (PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32);
+            let perspective = PERSPECTIVE.get().then(|| PERSPECTIVE_SCALE.get());
             let e = f.nearest.entry(object).or_insert(([0.0, 0.0, -1e9], [0.0, 0.0, -1e9]));
             for v in vertices {
                 let p = screen_to_camera(v.x, v.y, v.z, w, h, perspective);
@@ -508,7 +523,7 @@ pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<
                 let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
                 if area > 0.0 { cw += 1 } else if area < 0.0 { ccw += 1 }
             }
-            eprintln!("gorky17: shadow: facing obj {object:#x} triangles {} clockwise {cw} counter {ccw} cullmode {:?}", order.len() / 3, states.get(&22));
+            eprintln!("gorky17: shadow: facing obj {} triangles {} clockwise {cw} counter {ccw} cullmode {:?}", object_hex(object), order.len() / 3, states.get(&22));
         }
     });
 }
@@ -517,49 +532,51 @@ pub fn collect(kind: u32, vertices: &[crate::direct3d::Vertex], indices: Option<
 /// in the battle repro, 1 093 353 face the camera, with Direct3D's culling off. So the faces
 /// turned away from the camera never reach `collect`, and the light, which sees the casters from
 /// another side, looks through them. The test is in the mesh drawing that `f_004c65c0` calls,
-/// `f_00446f20` and `f_00447460` (cdecl: the face list, the face count, a vertex callback): each
-/// face (0x20 bytes: normal at +0, +4, +8, d at +0xC, vertex pointers at +0x10, +0x14, +0x18; a
-/// vertex's position behind the pointer at +0) is drawn only if eye · normal (+ d with the
-/// perspective camera, flag 0x642674; without it the eye is a direction) is at most 0, the eye in
-/// the mesh's model space behind the pointer at 0x642618.
+/// `f_00446f20` and `f_00447460` (the face list, the face count, a vertex callback): each face
+/// is drawn only if eye · normal (+ d with the perspective camera; without it the eye is a
+/// direction) is at most 0, the eye in the mesh's model space (`models::MeshFace`).
 ///
-/// `mesh_faces` (`replace` hook on both, the original always runs): for a caster's mesh this
-/// frame, all its faces, those the game will drop as well as those it draws, go into the shadow
-/// map's triangles, through the same transform to camera space as the shadow code's (camera = A · (B · p + b) + a: A, a at
-/// 0x648b50, 0x648b40; B, b at 0x648c30, 0x648c20). The game's drawing is unchanged (both
-/// renderers).
-pub fn mesh_faces(c: &bridge::raw::Cpu) -> bool {
-    timed("mesh faces (CPU)", || mesh_faces_timed(c))
+/// `mesh_faces` (hook on both, the original always runs): for a caster's mesh this frame, all
+/// its faces, those the game will drop as well as those it draws, go into the shadow map's
+/// triangles, through the same transform to camera space as the shadow code's (camera =
+/// A · (B · p + b) + a: the view's transform after the mesh's). The game's drawing is unchanged
+/// (both renderers).
+pub fn mesh_faces(faces: Option<MeshFaces>, count: i32) -> Flow {
+    timed("mesh faces (CPU)", || mesh_faces_timed(faces, count));
+    Flow::RunOriginal
 }
 
-fn mesh_faces_timed(c: &bridge::raw::Cpu) -> bool {
-    use bridge::raw::{rd8, rd32};
-    let f = |a: u32| f32::from_bits(rd32(a));
-    let object = rd32(0x59_2868);
+/// A transform's 3 × 3 matrix and translation.
+pub fn transform_values(t: Transform) -> ([f32; 9], [f32; 3]) {
+    (t.matrix().values(), point_values(t.translation()))
+}
+
+pub fn point_values(p: Point) -> [f32; 3] {
+    p.coordinates().map(|v| v.get())
+}
+
+fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
+    let object = DRAWING_OBJECT.get();
     // The Software Renderer has no use for a shadow map: its drawing stays exactly the game's.
     if !crate::state().direct3d {
-        return false;
+        return;
     }
     let caster = FRAME.with_borrow(|fr| fr.casters.contains(&object));
     if crate::state().log_shadow {
         // Which objects draw meshes, and whether they are this frame's casters (the user's
         // speckles: parts perhaps missing from the map).
-        let n = rd32(c.esp + 8);
-        eprintln!("gorky17: shadow: mesh obj {object:#x} faces {n} caster {caster} screen {}", rd32(0x53_d0c8));
+        eprintln!("gorky17: shadow: mesh obj {} faces {count} caster {caster} screen {}", object_hex(object), CURRENT_SCREEN.get());
     }
     if !caster {
-        return false;
+        return;
     }
-    let (faces, count) = (rd32(c.esp + 4), rd32(c.esp + 8) as i32);
-    let eye_at = rd32(0x64_2618);
-    if count < 1 || count > 100_000 || !(0x1_0000..0x7ff0_0000).contains(&faces) || !(0x1_0000..0x7ff0_0000).contains(&eye_at) {
-        return false;
+    let (Some(faces), Some(eye_at)) = (faces, MESH_EYE.get_checked()) else { return };
+    if !(1..=100_000).contains(&count) {
+        return;
     }
-    let eye = [f(eye_at), f(eye_at + 4), f(eye_at + 8)];
-    let with_d = rd8(0x64_2674) != 0;
-    let m = |a: u32| -> [f32; 9] { std::array::from_fn(|i| f(a + 4 * i as u32)) };
-    let v3 = |a: u32| -> [f32; 3] { std::array::from_fn(|i| f(a + 4 * i as u32)) };
-    let (ma, ta, mb, tb) = (m(0x64_8b50), v3(0x64_8b40), m(0x64_8c30), v3(0x64_8c20));
+    let eye = point_values(eye_at);
+    let with_d = MESH_EYE_IS_POINT.get();
+    let ((ma, ta), (mb, tb)) = (transform_values(VIEW_TRANSFORM), transform_values(MESH_TRANSFORM));
     let apply = |m: &[f32; 9], t: [f32; 3], p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r]) };
     let to_camera = |p: [f32; 3]| apply(&ma, ta, apply(&mb, tb, p));
     // This call's points, in vectors kept between calls (cleared here; an early return below
@@ -570,9 +587,9 @@ fn mesh_faces_timed(c: &bridge::raw::Cpu) -> bool {
     let mut culled_count = 0;
     let mut flipped = 0;
     for i in 0..count as u32 {
-        let face = faces + 0x20 * i;
-        let n = v3(face);
-        let value = dot(eye, n) + if with_d { f(face + 0xc) } else { 0.0 };
+        let face = faces.face(i);
+        let n = point_values(face.normal());
+        let value = dot(eye, n) + if with_d { face.d().get() } else { 0.0 };
         // Every face, drawn or culled, from the model through one transform: taken from the
         // draws (back from the screen) and from here, the two kinds met with thin gaps.
         if value > 0.0 {
@@ -581,12 +598,10 @@ fn mesh_faces_timed(c: &bridge::raw::Cpu) -> bool {
         let mut t = [[0.0; 3]; 3];
         let mut pm = [[0.0; 3]; 3];
         for k in 0..3 {
-            let vertex = rd32(face + 0x10 + 4 * k);
-            let position = rd32(vertex);
-            if !(0x1_0000..0x7ff0_0000).contains(&vertex) || !(0x1_0000..0x7ff0_0000).contains(&position) {
-                return false;
-            }
-            pm[k as usize] = v3(position);
+            let Some(position) = face.vertex(k).get_checked().and_then(|v| v.position().get_checked()) else {
+                return;
+            };
+            pm[k as usize] = point_values(position);
             t[k as usize] = to_camera(pm[k as usize]);
         }
         // Wound outward (counter-clockwise seen from outside), by the game's own test: a face it
@@ -605,8 +620,9 @@ fn mesh_faces_timed(c: &bridge::raw::Cpu) -> bool {
         static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 200 == 0 {
             let e = to_camera(eye);
-            eprintln!("gorky17: shadow: faces obj {object:#x} {count} culled {culled_count} flipped {flipped} eye in camera space {:.5} {:.5} {:.5} perspective {with_d}", e[0], e[1], e[2]);
-            eprintln!("gorky17: shadow: matrices obj {object:#x} A {:?} B {:?} b {:?}", ma, mb, tb);
+            let o = object_hex(object);
+            eprintln!("gorky17: shadow: faces obj {o} {count} culled {culled_count} flipped {flipped} eye in camera space {:.5} {:.5} {:.5} perspective {with_d}", e[0], e[1], e[2]);
+            eprintln!("gorky17: shadow: matrices obj {o} A {:?} B {:?} b {:?}", ma, mb, tb);
         }
     }
     if crate::state().log_shadow {
@@ -626,7 +642,6 @@ fn mesh_faces_timed(c: &bridge::raw::Cpu) -> bool {
         fr.facing.extend(facing);
     });
     SCRATCH.set((culled, model));
-    false
 }
 
 thread_local! {
@@ -734,25 +749,21 @@ struct ShadowParams {
 /// location. Its two settings are still made as the original makes them,
 /// `view_setup_c` (`f_0040d610`) first and `f_00438d50(1.0)` last. `--game-shadow-fill` keeps
 /// the fill.
-pub fn skip_game_fill(c: &mut bridge::raw::Cpu) -> bool {
+pub fn skip_game_fill(_this: ShadowCasters, _first: u32, _second: u32) -> Flow {
     let s = crate::state();
     if !(s.shadow_maps && s.direct3d) || s.game_shadow_fill {
-        return false;
+        return Flow::RunOriginal;
     }
-    let saved = (c.ecx, c.edx);
-    bridge::raw::call_guest(c, 0x0040_d610, &[]);
-    bridge::raw::call_guest(c, 0x0043_8d50, &[1.0f32.to_bits()]);
-    (c.ecx, c.edx) = saved;
-    c.esp += 12; // the return address and two arguments
-    true
+    view_setup_c();
+    set_stipple_opacity(1.0);
+    Flow::Done(())
 }
 
 /// `--shadow-maps`: replaces `shadow_texture_upload` (`f_0040d150`, called once a frame after
 /// the 3D scene, where the game draws its shadow squares; cdecl): the casters drawn into the map,
 /// then the shadow pass over the frame instead of the game's squares (direct3d.rs,
 /// `shadow_pass`). Returns true: the game's own shadows are not drawn.
-pub fn shadow_pass_instead(c: &mut bridge::raw::Cpu) -> bool {
-    use bridge::raw::{rd8, rd16, rd32};
+pub fn shadow_pass_instead() -> Flow {
     PROFILE.with_borrow_mut(|p| p.frames += 1);
     let view = FRAME.with_borrow(|frame| {
         let light = frame_light(frame)?;
@@ -770,8 +781,7 @@ pub fn shadow_pass_instead(c: &mut bridge::raw::Cpu) -> bool {
     if let (Some((view, light, map_commands)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
         let cols = crate::widescreen::width() as usize;
         let Some(m) = s.ddraw.metal.as_mut() else {
-            c.esp += 4;
-            return true;
+            return Flow::Done(());
         };
         let scenery = timed("Z-buffer values (CPU)", || m.scenery_values(z));
         let line = scenery_line();
@@ -780,7 +790,8 @@ pub fn shadow_pass_instead(c: &mut bridge::raw::Cpu) -> bool {
             FRAME.with_borrow(|fr| {
                 for (o, (m, sc)) in &fr.nearest {
                     if m[2] > -1e8 && sc[2] > -1e8 {
-                        eprintln!("gorky17: shadow: nearest obj {o:#x} model {:.5} {:.5} {:.5} screen {:.5} {:.5} {:.5}", m[0], m[1], m[2], sc[0], sc[1], sc[2]);
+                        let o = object_hex(*o);
+                        eprintln!("gorky17: shadow: nearest obj {o} model {:.5} {:.5} {:.5} screen {:.5} {:.5} {:.5}", m[0], m[1], m[2], sc[0], sc[1], sc[2]);
                     }
                 }
             });
@@ -789,16 +800,16 @@ pub fn shadow_pass_instead(c: &mut bridge::raw::Cpu) -> bool {
             // How finely the scenery's depth varies: a column (x 200, y 250..300) of 16-bit values.
             static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 600 == 0 {
-                let column: Vec<String> = (250..300).map(|y| format!("{}", rd16(z.pixels + y * z.pitch + 400))).collect();
+                let column: Vec<String> = (250..300).map(|y| format!("{}", z.depth(200, y))).collect();
                 eprintln!("gorky17: shadow: scenery column x 200 y 250..300: {}", column.join(" "));
             }
         }
         let params = ShadowParams {
             light: view.rows,
-            frame_w: rd32(0x51_cbc0) as f32,
-            frame_h: rd32(0x51_cbc4) as f32,
-            k: f32::from_bits(rd32(0x50_8558)),
-            perspective: (rd8(0x5a_5b80) != 0) as u32,
+            frame_w: PROJECTION_WIDTH.get() as f32,
+            frame_h: PROJECTION_HEIGHT.get() as f32,
+            k: PERSPECTIVE_SCALE.get(),
+            perspective: PERSPECTIVE.get() as u32,
             slope: line.slope,
             offset: line.offset,
             strength: s.shadow_strength * STRENGTH,
@@ -841,8 +852,7 @@ pub fn shadow_pass_instead(c: &mut bridge::raw::Cpu) -> bool {
             }
         });
     }
-    c.esp += 4; // cdecl: pop the return address
-    true
+    Flow::Done(())
 }
 
 /// This frame's light: the battle's point, or the mean of the walk's offsets (a direction).
@@ -854,9 +864,9 @@ pub fn shadow_pass_instead(c: &mut bridge::raw::Cpu) -> bool {
 /// Each point with its caster's number in `w` (its place in this frame's feet, from 1; 0 for a
 /// caster without feet): the map keeps whose shadow each texel is (`Gpu::owner`).
 /// Written into `out` (at least as long as `triangles`), the number of points written.
-fn away_from_light_into(triangles: &[[f32; 3]], owners: &[u32], light: Light, out: &mut [[f32; 4]]) -> usize {
+fn away_from_light_into(triangles: &[[f32; 3]], owners: &[Object], light: Light, out: &mut [[f32; 4]]) -> usize {
     let objects = crate::shadow_penumbra::feet_objects();
-    let number = |o: u32| objects.iter().position(|&f| f == o).map_or(0.0, |i| (i + 1) as f32);
+    let number = |o: Object| objects.iter().position(|&f| f == o).map_or(0.0, |i| (i + 1) as f32);
     let all = crate::state().shadow_all_faces;
     let mut n = 0;
     for (t, o) in triangles.chunks_exact(3).zip(owners.chunks_exact(3)) {
@@ -1191,7 +1201,7 @@ impl Gpu {
     /// The caster triangles (camera space) turned away from the light, into the map as the light
     /// sees them, each point with its caster's number in `w` (`away_from_light_into`). Returns
     /// the command buffer (the map and its closing).
-    fn draw(&mut self, triangles: &[[f32; 3]], owners: &[u32], light: Light, view: &LightView) -> Option<crate::direct3d::CommandBuffer> {
+    fn draw(&mut self, triangles: &[[f32; 3]], owners: &[Object], light: Light, view: &LightView) -> Option<crate::direct3d::CommandBuffer> {
         use objc2_metal::*;
         use std::ptr::NonNull;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();

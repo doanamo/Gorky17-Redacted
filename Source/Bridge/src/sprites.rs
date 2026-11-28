@@ -1,5 +1,6 @@
 //! 2D pictures: sprite sets and their frames, textured rectangles, JPEG pictures.
 
+use crate::world::Point;
 use bridge_macros::{game_function, game_struct};
 use crate::{GameStr, Var};
 use crate::value::fixed;
@@ -124,8 +125,8 @@ pub fn draw_sprite_row_mmx();
 pub fn draw_sprite_row();
 
 /// Thiscall on a sprite set: draws a frame as a camera-facing sprite at a world position (float[3] pointer) with size, alpha and colour; hooked (effects.rs blends the position, size and alpha between ticks).
-#[game_function(0x0045_e150, untyped, guess)]
-pub fn sprite_draw_world();
+#[game_function(0x0045_e150, thiscall, guess)]
+pub fn sprite_draw_world(this: SpriteSet, point: Option<Point>, frame: u32, size: f32, alpha: f32, red: u32, green: u32, blue: u32);
 
 /// Fits a sprite frame into a rectangle (rect, sprite set, frame): the frame's width and height, then f_0047d6a0(rect, width, height).
 #[game_function(0x0047_d7b0, cdecl, guess)]

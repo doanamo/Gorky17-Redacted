@@ -1,7 +1,15 @@
 //! The program: WinMain, start-up, the window's messages, the clock, the main loop and the screens.
 
 use bridge_macros::game_function;
-use crate::GameStr;
+use crate::{GameStr, Var};
+
+/// The screen draw_screen draws (1: the location, battles too).
+pub const CURRENT_SCREEN: Var<u32> = Var::at(0x0053_d0c8);
+pub const SCREEN_LOCATION: u32 = 1;
+/// The ticks main_loop has run (30 a second).
+pub const TICKS: Var<u32> = Var::at(0x0054_c46c);
+/// The time since the last tick, in ticks (main_loop sets it before drawing; the characters' animation blends by it).
+pub const TICK_FRACTION: Var<f32> = Var::at(0x0053_5958);
 
 /// WinMain: builds the device list, shows the driver dialog, runs the game.
 #[game_function(0x0040_12a0, untyped, sure)]

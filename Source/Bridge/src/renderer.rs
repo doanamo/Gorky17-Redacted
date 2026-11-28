@@ -1,6 +1,7 @@
 //! The renderer: DirectDraw and Direct3D set-up, frames, the render target, render states and textures.
 
 use bridge_macros::{game_function, game_struct};
+use crate::{Caller, Var};
 use crate::value::fixed;
 
 /// How one colour channel goes into the screen's pixels: `(value >> right) << left`.
@@ -23,6 +24,19 @@ pub struct PixelFormat {
 
 /// The screen's pixel format.
 pub const SCREEN_FORMAT: PixelFormat = PixelFormat(fixed(0x0053_d66c));
+
+/// The width and height of the frame the projection is built for (640 x 480; wider with widescreen.rs). draw_main_menu draws its border at these edges, edge_scroll_smooth scrolls at the right one.
+pub const PROJECTION_WIDTH: Var<i32> = Var::at(0x0051_cbc0);
+pub const PROJECTION_HEIGHT: Var<i32> = Var::at(0x0051_cbc4);
+
+/// Calls of lock_render_target, by their return addresses: draw_main_menu's for menu_draw_software and for the picture's black border.
+pub const LOCK_FOR_MENU_SOFTWARE: Caller = Caller(0x0041_6712);
+pub const LOCK_FOR_MENU_BORDER: Caller = Caller(0x0041_6949);
+/// draw_screen's for console_lines_draw (on every screen).
+pub const LOCK_FOR_CONSOLE: Caller = Caller(0x0040_5f0a);
+/// location_frame's for the background before the 3D (the game writes the whole picture) and for the interface after it.
+pub const LOCK_FOR_LOCATION_BACKGROUND: Caller = Caller(0x0042_0837);
+pub const LOCK_FOR_LOCATION_INTERFACE: Caller = Caller(0x0042_0a3a);
 
 /// Reads the Direct3D device's caps, enumerates texture formats, looks up four of them.
 #[game_function(0x0040_7560, untyped, sure)]
@@ -53,8 +67,10 @@ pub fn begin_frame();
 pub fn end_frame();
 
 /// GetRenderTarget and Lock (DDSURFACEDESC2): sets the drawing pointer, pitch and size.
-#[game_function(0x0040_7f50, untyped, sure)]
-pub fn lock_render_target();
+///
+/// Its arguments: where to put the pointer and the pitch, and two flags; false when the lock failed (the callers then skip their drawing and use none of what it would set).
+#[game_function(0x0040_7f50, cdecl, sure)]
+pub fn lock_render_target(pointer: u32, pitch: u32, first_flag: u32, second_flag: u32) -> bool;
 
 /// Locks the primary surface (the screen) for drawing straight onto it; sets the screen pointer and pitch.
 #[game_function(0x0040_80c0, untyped, sure)]
@@ -165,15 +181,17 @@ pub fn is_software_renderer();
 pub fn view_setup_b();
 
 /// Direct3D only: draws 256x256 one-pixel triangles at known depths with the Z-buffer on, reads the Z-buffer back into the table 0x571764 (65536 16-bit values) that turns background depths into Z values; callers retry 10 times, then "DirectX initialization failure"; hooked (depth_calibration.rs) to answer as a 640x480 Z-buffer.
-#[game_function(0x0040_bba0, untyped, sure)]
-pub fn measure_zbuffer_depths();
+///
+/// Its arguments: the table (0x571764), the doubles A and B of Z = A · value / 65536 + B (each as its low and high word), and 0.
+#[game_function(0x0040_bba0, cdecl, sure)]
+pub fn measure_zbuffer_depths(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, offset_high: u32, last: u32) -> u32;
 
 /// Clips a horizontal run (start, length) to the renderer's width (+8).
 #[game_function(0x0040_be60, untyped, guess)]
 pub fn clip_to_renderer_width();
 
 /// Another copy of view_setup_a's centre and scale set-up (from the renderer's width and height).
-#[game_function(0x0040_d610, untyped, sure)]
+#[game_function(0x0040_d610, cdecl, sure)]
 pub fn view_setup_c();
 
 /// Another copy of view_setup_a's centre and scale set-up; runs while the location's characters are drawn (Software Renderer).

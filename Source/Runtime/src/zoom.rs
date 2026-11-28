@@ -1,6 +1,6 @@
 //! zoom.rs: the location's zoom (Lucky's critical hits, scriptlet `ZOOM`) drawn by the GPU.
 //!
-//! **The original** (RUNTIME.md, "The zoom"): one float, the zoom (1.0 to
+//! **The original** (RUNTIME.md, "The zoom"): one float, the zoom (`camera::ZOOM`, 1.0 to
 //! 2.0), moved toward its target once per tick by `zoom_step` (`f_0041fe80`) and given to the
 //! camera's scale (`camera_set_scale`, `f_004302b0`). The game draws a zoomed frame in one of two
 //! ways. If the driver can stretch-blit (`DDCAPS_BLTSTRETCH`), `create_zoom_surface`
@@ -19,12 +19,7 @@
 //! exact one instead, from the camera's scale. The zoom also moves between ticks (camera.rs).
 //! `--software-zoom` keeps the CPU's way (no stretch-blits reported).
 
-use bridge::raw::rd32;
-
-/// The camera's scale (camera object 0x54c100, +0x54, a float): the zoom the frame is drawn at.
-const CAMERA_SCALE: u32 = 0x0054_c154;
-/// The game's zoom (a float, 1.0 to 2.0): `location_frame` gives it to the camera every frame.
-pub const ZOOM: u32 = 0x0051_eccc;
+use bridge::camera::CAMERA;
 
 /// The visible rectangle at `scale` as `camera_update_view` (f_00430070) works it out: for each
 /// axis, half the screen minus half the screen divided by the scale, truncated (`_ftol`), at
@@ -44,7 +39,7 @@ fn game_rect_of(width: u32, scale: f32) -> [u32; 4] {
 /// The exact rectangle (fractions of a pixel) for a `Blt`'s source rectangle `rect`, if it is the
 /// zoom's view at the camera's scale; None for any other rectangle.
 pub fn exact_rect(rect: [u32; 4]) -> Option<[f32; 4]> {
-    let scale = f32::from_bits(rd32(CAMERA_SCALE));
+    let scale = CAMERA.scale().get();
     // The frame's width: 640, or wider (widescreen.rs; a narrow battle is zoomed beyond 2).
     let width = crate::widescreen::active();
     if !(scale > 1.0 && scale <= 4.0) || game_rect_of(width, scale) != rect {

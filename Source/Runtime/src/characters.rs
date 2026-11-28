@@ -5,11 +5,10 @@
 //! was not: once the camera moved on every frame (camera.rs), a walking character stood still on
 //! screen every other frame and jumped on the next, against the moving scenery.
 //!
-//! **Where the position is:** a character is an object of the game's list (0x63bcb8, next
-//! pointer at +0x2c0) whose draw entry (vtable +0x50) is `character_draw` (f_0042a2e0); the
-//! location's drawing calls it for every object with +0x5c set. It draws the model through
-//! `character_draw_model` (f_0042a080), which reads x, y and z through the pointers at +0x2456c,
-//! +0x24570 and +0x24574 and the angle (radians) through +0x2457c, and sets the model's world
+//! **Where the position is:** a character is an object of the game's list whose 3D drawing is
+//! `character_draw` (f_0042a2e0); the location's drawing calls it for every object it draws.
+//! It draws the model through `character_draw_model` (f_0042a080), which reads x, y and z and
+//! the angle (radians) through four pointers in the character, and sets the model's world
 //! transform from them (`set_model_transform`, f_0044f260).
 //!
 //! **How:** as for the camera: before each drawing of the location the four values are set to
@@ -22,17 +21,11 @@
 //! `--tick-characters` turns this off (the original). With `--log-camera` (a study) a line per
 //! character and drawing: the tick's values and the ones shown.
 
-use bridge::raw::{rd32, wr32};
+use bridge::Var;
+use bridge::world::{Point, WorldObject, objects};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-const OBJECTS: u32 = 0x0063_bcb8; // the game's object list
-const NEXT: u32 = 0x2c0;
-const ACTIVE: u32 = 0x5c; // drawn by the location when not 0
-const DRAW_ENTRY: u32 = 0x50; // vtable entry of the location's 3D drawing
-const CHARACTER_DRAW: u32 = 0x0042_a2e0;
-/// The pointers to x, y, z (+0x2456c, +0x24570, +0x24574) and the angle (+0x2457c).
-const POSITION: [u32; 4] = [0x2_456c, 0x2_4570, 0x2_4574, 0x2_457c];
 /// A larger move in one tick is a jump, not walking (walking moves about 5 units a tick).
 const JUMP: f32 = 64.0;
 /// A larger turn in one tick is not blended (turning moves about 0.1 radians a tick).
@@ -49,13 +42,9 @@ struct Track {
 }
 
 thread_local! {
-    static TRACKS: RefCell<HashMap<u32, Track>> = RefCell::new(HashMap::new());
-    /// Values written for the drawing in progress: (address, shown, the tick's).
-    static WRITTEN: RefCell<Vec<(u32, u32, u32)>> = const { RefCell::new(Vec::new()) };
-}
-
-fn pointer_ok(p: u32) -> bool {
-    (0x40_0000..0x7ff0_0000).contains(&p)
+    static TRACKS: RefCell<HashMap<WorldObject, Track>> = RefCell::new(HashMap::new());
+    /// Values written for the drawing in progress: (where, shown, the tick's).
+    static WRITTEN: RefCell<Vec<(Var<f32>, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The shorter way from `a` to `b` around a circle of radians.
@@ -110,27 +99,20 @@ fn jumped(previous: [f32; 4], current: [f32; 4]) -> bool {
 /// it is drawn from to the blended ones.
 pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     let mut seen = Vec::new();
-    let mut object = rd32(OBJECTS);
-    let mut count = 0;
     TRACKS.with(|tracks| {
         let mut tracks = tracks.borrow_mut();
         WRITTEN.with(|written| {
             let mut written = written.borrow_mut();
             written.clear();
-            while pointer_ok(object) && count < 10_000 {
-                count += 1;
-                let vtable = rd32(object);
-                let here = object;
-                object = rd32(object + NEXT);
-                if rd32(here + ACTIVE) == 0 || !pointer_ok(vtable) || rd32(vtable + DRAW_ENTRY) != CHARACTER_DRAW {
+            for here in objects(10_000) {
+                if here.drawn().get() == 0 {
                     continue;
                 }
-                let at = POSITION.map(|o| rd32(here + o));
-                if !at.iter().all(|&p| pointer_ok(p)) {
+                let Some(at) = here.as_character().and_then(|c| c.placement()) else {
                     continue;
-                }
+                };
                 seen.push(here);
-                let now = at.map(|p| f32::from_bits(rd32(p)));
+                let now = at.map(|v| v.get());
                 let t = tracks.entry(here).or_insert(Track { tick, previous: now, current: now });
                 let gap = tick.wrapping_sub(t.tick);
                 if gap == 1 {
@@ -150,14 +132,15 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 let shown = if blend_now { blend(t.previous, t.current, fraction) } else { now };
                 if crate::state().log_camera {
                     eprintln!(
-                        "gorky17: characters: tick {tick} obj {here:#x} now {},{},{},{} shown {},{},{},{}",
+                        "gorky17: characters: tick {tick} obj {:#x} now {},{},{},{} shown {},{},{},{}",
+                        at[0].place(),
                         now[0], now[1], now[2], now[3], shown[0], shown[1], shown[2], shown[3]
                     );
                 }
                 for i in 0..4 {
                     if shown[i] != now[i] {
-                        wr32(at[i], shown[i].to_bits());
-                        written.push((at[i], shown[i].to_bits(), now[i].to_bits()));
+                        at[i].set(shown[i]);
+                        written.push((at[i], shown[i], now[i]));
                     }
                 }
             }
@@ -166,17 +149,18 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     });
 }
 
-/// True if this drawing has set one of the three floats at `p` (effects.rs leaves them alone).
-pub fn written(p: u32) -> bool {
-    WRITTEN.with(|w| w.borrow().iter().any(|e| (p..p + 12).contains(&e.0)))
+/// True if this drawing has set one of a point's coordinates (effects.rs leaves them alone).
+pub fn written(point: Point) -> bool {
+    let coordinates = point.coordinates();
+    WRITTEN.with(|w| w.borrow().iter().any(|e| coordinates.contains(&e.0)))
 }
 
 /// After the drawing: the tick's values back, where the drawing left ours.
 pub fn after_draw() {
     WRITTEN.with(|written| {
-        for (address, shown, tick) in written.borrow_mut().drain(..).rev() {
-            if rd32(address) == shown {
-                wr32(address, tick);
+        for (at, shown, tick) in written.borrow_mut().drain(..).rev() {
+            if at.get().to_bits() == shown.to_bits() {
+                at.set(tick);
             }
         }
     });

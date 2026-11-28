@@ -186,6 +186,40 @@ impl<T> Clone for Var<T> {
     }
 }
 impl<T> Copy for Var<T> {}
+impl<T> Var<T> {
+    /// Where it is, as an identity to key tables by and to print.
+    pub fn place(self) -> Place {
+        Place(self.address.get())
+    }
+}
+
+/// Where a value is in guest memory: an identity to key tables by and to print (the runtime
+/// cannot turn it back into a value to read).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Place(u32);
+
+impl Place {
+    /// A place the game keeps from tick to tick: the heap or a VirtualAlloc region, not the
+    /// stack (the megabyte above the game thread's stack pointer) and not the exe's globals.
+    pub fn is_lasting(self) -> bool {
+        let c = crate::machine::current();
+        // SAFETY: the bridge's registers of this game thread, read once.
+        let esp = unsafe { (*c).esp };
+        (0x1000_0000..0x7ff0_0000).contains(&self.0) && !(esp..esp.saturating_add(0x10_0000)).contains(&self.0)
+    }
+}
+
+/// Where a game object is (see `Place`).
+pub fn place<H: Handle>(object: H) -> Place {
+    Place(object.address(TOKEN).get())
+}
+
+impl fmt::LowerHex for Place {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::LowerHex::fmt(&self.0, f)
+    }
+}
+
 impl<T> PartialEq for Var<T> {
     fn eq(&self, other: &Self) -> bool {
         self.address == other.address

@@ -34,6 +34,7 @@
 //! `--widescreen WIDTH` (for tests): that width in a window too (even, 640 to 960);
 //! `--widescreen-surfaces WIDTH`: surfaces that wide, frames 640 (a window on a wide display).
 
+use bridge::camera::{ZOOM, ZOOM_TARGET};
 use bridge::raw::{rd32, rd8, wr16, wr32, wr8, Cpu};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -161,7 +162,6 @@ fn wanted_base() -> f32 {
 }
 
 /// The game's zoom value and its target (floats, 1.0 to 2.0 in the original).
-const ZOOM_TARGET: u32 = 0x0051_dff0;
 /// The base zoom put into ZOOM and ZOOM_TARGET (f32 bits).
 static BASE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
@@ -176,8 +176,8 @@ pub fn sync_zoom() {
         return;
     }
     let (applied, wanted) = (base(), wanted_base());
-    for at in [crate::zoom::ZOOM, ZOOM_TARGET] {
-        let mut v = f32::from_bits(rd32(at));
+    for zoom in [ZOOM, ZOOM_TARGET] {
+        let mut v = zoom.get();
         if !v.is_finite() {
             continue;
         }
@@ -187,7 +187,7 @@ pub fn sync_zoom() {
         if wanted != applied {
             v = v / applied * wanted;
         }
-        wr32(at, v.to_bits());
+        zoom.set(v);
     }
     BASE.store(wanted.to_bits(), Ordering::Relaxed);
 }
@@ -206,9 +206,9 @@ pub fn zoom_to(c: &mut Cpu) -> bool {
     IN_ZOOM_TO.store(true, Ordering::Relaxed);
     let result = bridge::raw::call_guest(c, ZOOM_TO, &args);
     IN_ZOOM_TO.store(false, Ordering::Relaxed);
-    let t = f32::from_bits(rd32(ZOOM_TARGET));
+    let t = ZOOM_TARGET.get();
     if t.is_finite() {
-        wr32(ZOOM_TARGET, (t * base()).to_bits());
+        ZOOM_TARGET.set(t * base());
     }
     c.eax = result;
     c.esp += 4; // cdecl: only the return address
@@ -240,7 +240,7 @@ fn unzoom(p: i32, size: i32, zoom: f32) -> i32 {
 /// Replacement hook for `screen_to_ground`: while a map is zoomed to fit (the base zoom isn't
 /// 1), the screen point is moved back through the zoom first, then the original runs (false).
 pub fn screen_to_ground(c: &mut Cpu) -> bool {
-    let zoom = f32::from_bits(rd32(crate::zoom::ZOOM));
+    let zoom = ZOOM.get();
     if base() == 1.0 || !zoom.is_finite() || zoom <= 0.0 || ORIGINAL_TILE_PICKING.load(Ordering::Relaxed) {
         return false;
     }

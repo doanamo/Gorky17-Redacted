@@ -114,7 +114,7 @@ thread_local! {
 
 /// Where a game function was called from: its return address, for logs and traces.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Caller(u32);
+pub struct Caller(pub(crate) u32);
 
 impl fmt::LowerHex for Caller {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

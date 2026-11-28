@@ -1,13 +1,13 @@
 //! blood.rs: the blood a hit sprays out of a character, remade as a spray of many small drops
 //! that fade slowly.
 //!
-//! **The original:** a hit (`character_hit_blood` f_00491510) makes a ParticleHit (class
-//! 0x509b98) with `particle_hit_init` (f_004ccbe0, thiscall, 12 arguments: the wound's point,
+//! **The original:** a hit (`character_hit_blood` f_00491510) makes a ParticleHit with
+//! `particle_hit_init` (f_004ccbe0, 12 arguments: the wound's point,
 //! a point toward the attacker's side, then the character's `blood_particle_count`, `_size`, a spread
 //! angle (1.2 π), `blood_vspeed`, `_vspeed_delta`, `blood_speed`, `_speed_delta`, the sprite
 //! "RedCircle" and two start counters). It seeds that many particles (usually a handful), all
 //! the same size and at the wound, each with a random direction in the 216° fan and one random
-//! speed; `particles_update` (f_004cc8b0) then moves them under gravity (0x6d2a98), shrinks them
+//! speed; `particles_update` (f_004cc8b0) then moves them under gravity, shrinks them
 //! 2% a tick, and on reaching the ground (z 0) turns them into a splat (sprite frame 3) that
 //! fades and goes; `particles_draw` (f_004cce20) draws each at the origin + 0.877 × its point.
 //! It reads as a few big red circles dropped around the character.
@@ -19,67 +19,38 @@
 //!   (toward the attacker's side: in ReproBlood.sh the drops land toward the shooter), fast
 //!   and rising, which arc down and leave small splats;
 //! - a fine mist of tiny drops in a wider cone that shrink away in mid-air within a few ticks
-//!   (the particle's shrink counter +0x24 started near its end);
+//!   (the particle's shrink counter started near its end);
 //! - a few heavier drops that fall almost straight down from the wound, the larger splats;
 //! - a little spray out of the other side, short-lived.
 //!
 //! Landed drops stay a second and then fade slowly over ten (`tick_or_draw`: while a
-//! ParticleHit ticks and draws, the game's counter end 0x6d2aec and fade start 0x6d2ad4, 40 and
-//! 10 ticks, shared by every particle system, are set to 330 and 30 and put back after).
+//! ParticleHit ticks and draws, the game's particle counter end and fade start, 40 and 10 ticks,
+//! shared by every particle system, are set to 330 and 30 and put back after).
 //!
 //! Every drop has its own size, speed, angle and start point, so no two hits look the same. The
 //! game's tick and draw are the original's, so this changes only the seeding, nothing per frame.
-//! `--original-blood` keeps the original particles. Hooks: hooks.txt, `replace` on `particle_hit_init`,
-//! `particles_update` and `particles_draw`.
+//! `--original-blood` keeps the original particles. Hooks: `particle_hit_init`, `particles_update`
+//! and `particles_draw`.
 
-use bridge::raw::{arg, rd32, stdcall_return, wr32, wr8, Cpu};
 use crate::state;
-use bridge::raw::call_guest;
+use bridge::Flow;
+use bridge::effects::{
+    GRAVITY, PARTICLE_COUNTER_END, PARTICLE_FADE_FROM, ParticleBlock, Particles, particle_hit_init, particles_draw, particles_update,
+};
+use bridge::world::Point;
 use std::cell::Cell;
 
-/// `particle_hit_init` (f_004ccbe0): thiscall, 12 stack arguments (`ret 30h`).
-pub const PARTICLE_HIT_INIT: u32 = 0x004c_cbe0;
-const ARGS: u32 = 12;
-/// The game's allocator and its free (cdecl): operator new (f_00402950), delete (f_004028c0).
-const ALLOCATE: u32 = 0x0040_2950;
-const FREE: u32 = 0x0040_28c0;
-/// Gravity, a vector of three floats added to each particle's velocity every tick.
-const GRAVITY: u32 = 0x006d_2a98;
-/// The particle counters' end (an int): a landed drop goes when its timer reaches it, a
-/// shrinking one when its shrink counter does.
-const COUNTER_END: u32 = 0x006d_2aec;
-/// Where a landed drop starts to fade (an int): its alpha falls from 1 at this count to 0 at
-/// COUNTER_END.
-const FADE_FROM: u32 = 0x006d_2ad4;
-/// While a ParticleHit ticks and draws, the two are set to ours: a splat stays for a second,
-/// then fades slowly over ten (30 ticks a second; the game's are 40 for every particle system).
-const SLOW_END: u32 = 330;
-const SLOW_FADE_FROM: u32 = 30;
-
-// `particles_update` (f_004cc8b0, shared by three classes) and `particles_draw` (f_004cce20):
-// thiscall, no arguments.
-
-/// ParticleHit's vtable.
-const PARTICLE_HIT: u32 = 0x0050_9b98;
-
-/// ParticleHit fields.
-const COUNT: u32 = 0x2d0;
-const ARRAY: u32 = 0x2e0;
-/// A particle: x, y, z +0x0, size +0xc, velocity +0x10, landed timer +0x1c (0 in flight),
-/// fade counter +0x20, shrink counter +0x24 (ints), dead +0x28 (byte).
-const PARTICLE: u32 = 0x2c;
-const P_SIZE: u32 = 0xc;
-const P_VELOCITY: u32 = 0x10;
-const P_SHRINK: u32 = 0x24;
-const P_DEAD: u32 = 0x28;
+/// While a ParticleHit ticks and draws, the game's particle counter end and fade start are set
+/// to ours: a splat stays for a second, then fades slowly over ten (30 ticks a second; the
+/// game's are 40 and 10 for every particle system).
+const SLOW_END: i32 = 330;
+const SLOW_FADE_FROM: i32 = 30;
 
 /// How many drops for each particle of the original (the game's counts are small), at most MAX.
 const MULTIPLY: u32 = 7;
 const MAX: u32 = 200;
 
 thread_local! {
-    /// True while our own call of the original runs: the hook lets it through.
-    static CALLING: Cell<bool> = const { Cell::new(false) };
     /// The generator's state; seeded once, it goes on from hit to hit.
     static SEED: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
 }
@@ -112,94 +83,106 @@ impl Random {
     }
 }
 
-fn f(a: u32) -> f32 {
-    f32::from_bits(rd32(a))
-}
-fn set_f(a: u32, v: f32) {
-    wr32(a, v.to_bits());
-}
-
-/// `particle_hit_init` has been called. Returns true if our code did the work.
-pub fn init(c: &mut Cpu) -> bool {
-    if state().original_blood || CALLING.with(|x| x.get()) {
-        return false;
-    }
-    let this = c.ecx;
-    let args: Vec<u32> = (0..ARGS).map(|n| arg(c, n)).collect();
-    CALLING.with(|x| x.set(true));
-    c.ecx = this;
-    let result = call_guest(c, PARTICLE_HIT_INIT, &args);
-    CALLING.with(|x| x.set(false));
-    if result != 0 && rd32(this + ARRAY) != 0 {
-        spray(c, this, &args);
-    }
-    stdcall_return(c, ARGS, result);
-    true
+/// The settings of a hit, as `particle_hit_init` gets them.
+#[derive(Clone, Copy)]
+struct Hit {
+    wound: Point,
+    toward: Point,
+    count: i32,
+    size: f32,
+    spread: f32,
+    vspeed: f32,
+    vspeed_delta: f32,
+    speed: f32,
+    speed_delta: f32,
 }
 
-/// `particles_update` or `particles_draw` has been called. For a ParticleHit, runs it with the
-/// slow fade's counter end and fade start, then puts the game's back. Returns true if our code
-/// did the work.
-pub fn tick_or_draw(c: &mut Cpu, function: u32) -> bool {
-    let this = c.ecx;
-    if state().original_blood || CALLING.with(|x| x.get()) || rd32(this) != PARTICLE_HIT {
-        return false;
+/// Hook on `particle_hit_init`: the original, then our spray in place of its particles.
+pub fn init(
+    this: Particles,
+    wound: Point,
+    toward: Point,
+    count: i32,
+    size: f32,
+    spread: f32,
+    vspeed: f32,
+    vspeed_delta: f32,
+    speed: f32,
+    speed_delta: f32,
+    sprite: u32,
+    first_counter: u32,
+    second_counter: u32,
+) -> Flow<u32> {
+    if state().original_blood {
+        return Flow::RunOriginal;
     }
-    let (end, fade) = (rd32(COUNTER_END), rd32(FADE_FROM));
-    wr32(COUNTER_END, SLOW_END);
-    wr32(FADE_FROM, SLOW_FADE_FROM);
-    CALLING.with(|x| x.set(true));
-    call_guest(c, function, &[]);
-    CALLING.with(|x| x.set(false));
-    wr32(COUNTER_END, end);
-    wr32(FADE_FROM, fade);
-    c.esp += 4; // a plain `ret`
-    true
+    let result = particle_hit_init::original(
+        this, wound, toward, count, size, spread, vspeed, vspeed_delta, speed, speed_delta, sprite, first_counter, second_counter,
+    );
+    if result != 0 {
+        spray(this, &Hit { wound, toward, count, size, spread, vspeed, vspeed_delta, speed, speed_delta });
+    }
+    Flow::Done(result)
+}
+
+/// Hook on `particles_update` and `particles_draw`: for a ParticleHit, the original with the
+/// slow fade's counter end and fade start, then the game's put back.
+fn tick_or_draw(this: Particles, original: fn(Particles) -> u32) -> Flow<u32> {
+    if state().original_blood || !this.is_hit() {
+        return Flow::RunOriginal;
+    }
+    let (end, fade) = (PARTICLE_COUNTER_END.get(), PARTICLE_FADE_FROM.get());
+    PARTICLE_COUNTER_END.set(SLOW_END);
+    PARTICLE_FADE_FROM.set(SLOW_FADE_FROM);
+    let result = original(this);
+    PARTICLE_COUNTER_END.set(end);
+    PARTICLE_FADE_FROM.set(fade);
+    Flow::Done(result)
+}
+
+/// Hook on `particles_update`.
+pub fn tick(this: Particles) -> Flow<u32> {
+    tick_or_draw(this, particles_update::original)
+}
+
+/// Hook on `particles_draw`.
+pub fn draw(this: Particles) -> Flow<u32> {
+    tick_or_draw(this, particles_draw::original)
 }
 
 /// Replaces the particles of a ParticleHit just made by the original with our spray.
-fn spray(c: &mut Cpu, this: u32, args: &[u32]) {
-    let (wound, toward) = (args[0], args[1]);
-    let count = args[2] as i32;
-    let size = f32::from_bits(args[3]);
-    let vspeed = f32::from_bits(args[5]);
-    let vspeed_delta = f32::from_bits(args[6]);
-    let speed = f32::from_bits(args[7]);
-    let speed_delta = f32::from_bits(args[8]);
+fn spray(this: Particles, hit: &Hit) {
+    let Hit { wound, toward, count, size, spread, vspeed, vspeed_delta, speed, speed_delta } = *hit;
     if count <= 0 || !(size > 0.0) {
         return;
     }
-    let old = rd32(this + ARRAY);
-    let n = rd32(this + COUNT);
+    let Some(old) = this.block().get() else { return };
+    let n = this.count().get();
     // The start height the original gives every particle (the same for all).
-    let height = f(old + 8);
-    let end = SLOW_END as i32;
+    let height = old.particle(0).position().z().get();
+    let end = SLOW_END;
     // The original fan's direction on the ground (toward the attacker's side).
-    let (dx, dy) = (f(toward) - f(wound), f(toward + 4) - f(wound + 4));
+    let (dx, dy) = (toward.x().get() - wound.x().get(), toward.y().get() - wound.y().get());
     let heading = dy.atan2(dx);
     // A typical speed and rise of the original's particles.
     let base_speed = (speed + 0.5 * speed_delta).max(0.01);
     let base_rise = (vspeed + 0.5 * vspeed_delta) * base_speed;
-    let gravity = [f(GRAVITY), f(GRAVITY + 4), f(GRAVITY + 8)];
+    let gravity = GRAVITY.coordinates().map(|v| v.get());
     let total = (n * MULTIPLY).clamp(n, MAX);
     if state().trace {
         eprintln!(
-            "gorky17: blood: count {count} size {size} spread {} vspeed {vspeed} +{vspeed_delta} speed {speed} +{speed_delta} height {height} end {} fade from {} gravity {gravity:?} heading {heading} -> {total} drops",
-            f32::from_bits(args[4]), rd32(COUNTER_END), rd32(FADE_FROM)
+            "gorky17: blood: count {count} size {size} spread {spread} vspeed {vspeed} +{vspeed_delta} speed {speed} +{speed_delta} height {height} end {} fade from {} gravity {gravity:?} heading {heading} -> {total} drops",
+            PARTICLE_COUNTER_END.get(),
+            PARTICLE_FADE_FROM.get()
         );
     }
 
-    let bytes = total * PARTICLE;
-    let array = call_guest(c, ALLOCATE, &[bytes]);
-    if array == 0 {
-        return;
-    }
-    bridge::raw::fill(array, bytes, 0);
+    let Some(block) = ParticleBlock::allocate(total) else { return };
     let r = Random;
     // Where the wound is, a little different each hit.
     let wound_z = height * r.range(0.85, 1.1);
     for i in 0..total {
-        let p = array + i * PARTICLE;
+        let p = block.particle(i);
         let kind = r.unit();
         let (sz, spd, rise, spread, back, life);
         if kind < 0.5 {
@@ -236,19 +219,22 @@ fn spray(c: &mut Cpu, this: u32, args: &[u32]) {
             life = 0;
         }
         let angle = heading + if back { std::f32::consts::PI } else { 0.0 } + spread * r.normal();
-        set_f(p, r.range(-0.15, 0.15) * size);
-        set_f(p + 4, r.range(-0.15, 0.15) * size);
-        set_f(p + 8, wound_z + r.range(-0.2, 0.2) * size);
-        set_f(p + P_SIZE, sz);
-        set_f(p + P_VELOCITY, spd * angle.cos());
-        set_f(p + P_VELOCITY + 4, spd * angle.sin());
-        set_f(p + P_VELOCITY + 8, rise);
+        let position = p.position();
+        position.x().set(r.range(-0.15, 0.15) * size);
+        position.y().set(r.range(-0.15, 0.15) * size);
+        position.z().set(wound_z + r.range(-0.2, 0.2) * size);
+        p.size().set(sz);
+        let velocity = p.velocity();
+        velocity.x().set(spd * angle.cos());
+        velocity.y().set(spd * angle.sin());
+        velocity.z().set(rise);
         if life > 0 && end > life {
-            wr32(p + P_SHRINK, (end - life) as u32);
+            p.shrink().set(end - life);
         }
-        wr8(p + P_DEAD, 0);
+        p.dead().set(false);
     }
-    wr32(this + ARRAY, array);
-    wr32(this + COUNT, total);
-    call_guest(c, FREE, &[old]);
+    this.block().set(Some(block));
+    this.count().set(total);
+    old.free();
 }
+

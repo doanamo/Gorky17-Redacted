@@ -49,7 +49,7 @@ pub fn draw_screen(c: &mut Cpu) -> bool {
     let result = bridge::raw::call_guest(c, DRAW_SCREEN, &[]);
     DRAWING.store(false, Ordering::Relaxed);
     crate::widescreen::after_draw();
-    crate::camera::after_draw(c);
+    crate::camera::after_draw();
     wr32(MOUSE_X, tick.0);
     wr32(MOUSE_Y, tick.1);
     c.eax = result;

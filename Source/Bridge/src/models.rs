@@ -1,6 +1,157 @@
 //! 3D models: the view, transforms, meshes and their faces, animation.
 
-use bridge_macros::game_function;
+use crate::world::Point;
+use crate::{Caller, GameStr, Var};
+use crate::value::fixed;
+use bridge_macros::{game_function, game_struct};
+
+/// A 3 x 3 matrix (rows of three floats).
+#[game_struct]
+pub struct Matrix3 {
+    #[at(0x0)]
+    element: [f32],
+}
+
+impl Matrix3 {
+    /// Its nine values, row by row.
+    pub fn values(self) -> [f32; 9] {
+        std::array::from_fn(|i| self.element(i as u32).get())
+    }
+}
+
+/// A transform as the game keeps it: a translation, then (16 bytes on) a 3 x 3 matrix;
+/// p' = matrix · p + translation.
+#[game_struct]
+pub struct Transform {
+    #[at(0x0, inline)]
+    translation: Point,
+    #[at(0x10, inline)]
+    matrix: Matrix3,
+}
+
+/// World to camera (view_matrix_pointers gives it): with MESH_TRANSFORM, a mesh's point in
+/// camera space is VIEW_TRANSFORM (MESH_TRANSFORM (p)).
+pub const VIEW_TRANSFORM: Transform = Transform(fixed(0x0064_8b40));
+/// The mesh being drawn to the world (model_matrix_pointers gives it).
+pub const MESH_TRANSFORM: Transform = Transform(fixed(0x0064_8c20));
+/// What shadow_project_caster leaves for the caster: its box's space to camera space.
+pub const CASTER_TRANSFORM: Transform = Transform(fixed(0x0056_f2a0));
+/// shadow_project_caster's light into the caster's box space: the matrix and the translation behind these pointers.
+pub const CASTER_LIGHT_MATRIX: Var<Option<Matrix3>> = Var::at(0x0056_f2e0);
+pub const CASTER_LIGHT_TRANSLATION: Var<Option<Point>> = Var::at(0x0056_f2dc);
+/// The camera is a perspective one (battles: a screen point is x · PERSPECTIVE_SCALE / z); else orthographic (walking).
+pub const PERSPECTIVE: Var<bool> = Var::at(0x005a_5b80);
+pub const PERSPECTIVE_SCALE: Var<f32> = Var::at(0x0050_8558);
+
+/// The eye in the model space of the mesh being drawn (the cull test of mesh_faces_a and mesh_faces_b).
+pub const MESH_EYE: Var<Option<Point>> = Var::at(0x0064_2618);
+/// The eye is a point (the perspective camera: the cull test adds a face's d); else a direction.
+pub const MESH_EYE_IS_POINT: Var<bool> = Var::at(0x0064_2674);
+
+/// A face of a mesh part.
+#[game_struct]
+pub struct MeshFace {
+    /// Its plane: the normal and d. The game draws the face when eye · normal (+ d with the eye a point) is at most 0.
+    #[at(0x0, inline)]
+    normal: Point,
+    #[at(0xc)]
+    d: f32,
+    /// Its three corners.
+    #[at(0x10)]
+    vertex: [Option<MeshVertex>],
+}
+
+/// The faces mesh_faces_a and mesh_faces_b are given.
+#[game_struct]
+pub struct MeshFaces {
+    #[at(0x0, stride = 0x20)]
+    face: [MeshFace],
+}
+
+/// A corner of a mesh face.
+#[game_struct]
+pub struct MeshVertex {
+    /// Its position in model space.
+    #[at(0x0)]
+    position: Option<Point>,
+    /// Its position's number in the part (shared by the corners at one point).
+    #[at(0x8)]
+    position_index: u32,
+    /// Its number in the part: the draw's vertex cache is keyed by it.
+    #[at(0xc)]
+    index: u32,
+    /// Its texture coordinates.
+    #[at(0x10)]
+    u: f32,
+    #[at(0x14)]
+    v: f32,
+}
+
+/// The draw in progress's number: a vertex cache entry is valid when its stamp is this.
+pub const DRAW_NUMBER: Var<u32> = Var::at(0x0064_2614);
+
+/// The draw's vertex cache, filled by the mesh routines' vertex callback: per vertex index (MeshVertex::index) a stamp and the drawn vertex's index.
+#[game_struct]
+pub struct VertexCache {
+    #[at(0x0, stride = 8)]
+    entry: [VertexCacheEntry],
+}
+
+#[game_struct]
+pub struct VertexCacheEntry {
+    #[at(0x0)]
+    stamp: u32,
+    #[at(0x4)]
+    index: u32,
+}
+
+pub const VERTEX_CACHE: VertexCache = VertexCache(fixed(0x0064_ac70));
+/// The most vertex indices the cache is taken to hold.
+pub const VERTEX_CACHE_SIZE: u32 = 0x10_0000;
+
+/// Whether an indexed draw's index list (its address, as the Direct3D call gets it) is the one mesh_faces_a and mesh_faces_b fill with a part's visible faces (0x63e0e8).
+pub fn is_mesh_index_list(address: u32) -> bool {
+    address == 0x0063_e0e8
+}
+
+/// Whether a call of mesh_faces_a or mesh_faces_b comes from mesh_part_draw (f_004c65c0 up to its `ret` at 0x4c66d9): an object's own parts, through object_draw. Eleven other routines (enemy attack effects, the facing arrows) call them for meshes of their own.
+pub fn is_mesh_part_draw(from: Caller) -> bool {
+    (0x004c_65c0..0x004c_66da).contains(&from.0)
+}
+
+/// A model: its name first, then its parts.
+#[game_struct]
+pub struct Model {
+    #[at(0x20)]
+    part_count: u32,
+    #[at(0x24)]
+    parts: Option<ModelParts>,
+}
+
+impl Model {
+    /// Its name (the model begins with it).
+    pub fn name(self) -> GameStr {
+        GameStr(self.0)
+    }
+}
+
+/// A model's parts.
+#[game_struct]
+pub struct ModelParts {
+    #[at(0x0, stride = 0x88)]
+    part: [ModelPart],
+}
+
+/// A part of a model (a mesh).
+#[game_struct]
+pub struct ModelPart {}
+
+impl ModelPart {
+    /// Its name (the part begins with it; e.g. Sullivan's `czapka_brk4`, his cap).
+    pub fn name(self) -> GameStr {
+        GameStr(self.0)
+    }
+}
 
 /// Sets the 3D view from a frustum (cdecl: left, right, bottom, top, near, far, eye pointer); draw_main_menu's background: x -320..320, y -240..240, eye at z 800.
 #[game_function(0x0044_16e0, untyped, guess)]
@@ -15,28 +166,28 @@ pub fn view_matrix_pointers();
 pub fn model_matrix_pointers();
 
 /// Draws a mesh part's faces that face the camera (eye . normal (+ d with perspective, 0x642674) <= 0; eye at [0x642618]): indices to 0x63e0e8, vertices transformed on demand.
-#[game_function(0x0044_6f20, untyped, guess)]
-pub fn mesh_faces_a();
+#[game_function(0x0044_6f20, cdecl, guess)]
+pub fn mesh_faces_a(faces: Option<MeshFaces>, count: i32, vertex_callback: u32);
 
 /// mesh_faces_a with clipping: each face's corners get outcodes against the six view planes (0x64259c, 4 floats each); faces wholly outside one are left out, faces across one are clipped (polygon_clip_plane) and drawn as fans with new vertices.
-#[game_function(0x0044_7460, untyped, guess)]
-pub fn mesh_faces_b();
+#[game_function(0x0044_7460, cdecl, guess)]
+pub fn mesh_faces_b(faces: Option<MeshFaces>, count: i32, vertex_callback: u32);
 
 /// Clips a face's linked vertex list against one view plane for mesh_faces_b, making new vertices on it; 0 when nothing is left.
 #[game_function(0x0044_90f0, untyped, guess)]
 pub fn polygon_clip_plane();
 
-/// Draws an object's mesh parts (mesh_part_draw); in the shadow pass (0x571701 set) registers it as a caster instead (shadow_project_caster).
-#[game_function(0x0044_d310, untyped, guess)]
-pub fn object_draw();
+/// Draws an object's mesh parts (mesh_part_draw); in the shadow pass (0x571701 set) registers it as a caster instead (shadow_project_caster). Its other arguments are not known.
+#[game_function(0x0044_d310, thiscall, guess)]
+pub fn object_draw(this: Model, first: u32, second: u32, third: u32, fourth: u32, fifth: u32);
 
 /// Sets the world transform for the next model from a position (float[3]), an angle and a scale, through the camera's rotation (0x6b6b18) and offset.
-#[game_function(0x0044_f260, untyped, guess)]
-pub fn set_model_transform();
+#[game_function(0x0044_f260, cdecl, guess)]
+pub fn set_model_transform(point: Option<Point>, angle: f32, scale: f32);
 
 /// Sets the world transform for the next model from a position (float[3] pointer), a 3x3 rotation matrix and a scale, through the camera; hooked (effects.rs blends the position between ticks).
-#[game_function(0x0044_f400, untyped, guess)]
-pub fn model_transform_matrix();
+#[game_function(0x0044_f400, cdecl, guess)]
+pub fn model_transform_matrix(point: Option<Point>, matrix: u32, scale: f32);
 
 /// Sets a model's pose between two keyframes by the fraction since the tick (mode 1), or from the pose at an animation change to the new first keyframe (mode 2, +0x1c start and +0x20 step): 3D animation is smooth at any frame rate.
 #[game_function(0x0044_fdc0, untyped, sure)]

@@ -101,6 +101,13 @@ pub struct Mem {
     pub pitch: u32,
 }
 
+impl Mem {
+    /// The 16-bit value at (x, y) of a locked Z-buffer.
+    pub fn depth(&self, x: u32, y: u32) -> u16 {
+        bridge::raw::rd16(self.pixels + y * self.pitch + 2 * x)
+    }
+}
+
 /// A texture's surface as the game filled it, for uploading.
 pub struct TextureSource {
     pub surface: u32,

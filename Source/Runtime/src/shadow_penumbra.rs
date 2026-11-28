@@ -6,36 +6,42 @@
 //! own length (`radius_at`).
 //!
 //! **The original** (shadow_resolution.rs has the rest): each frame `shadow_fill_triangle`
-//! (`f_0040d810`) fills the casters' projected mesh triangles into an N × N byte buffer (0x54bf04,
-//! N at 0x54bf0c; one byte per point, 0 or 1, the whole screen); `shadow_texture_upload`
-//! (`f_0040d150`) turns each used cell's 2 × 2 blocks into texels with the copied routine at
-//! 0x53d100 (copied_code.c, `pixels_16bit`: the block's sum 0..4 picks one of five grey levels
+//! (`f_0040d810`) fills the casters' projected mesh triangles into an N × N byte buffer (one byte
+//! per point, 0 or 1, the whole screen); `shadow_texture_upload` (`f_0040d150`) turns each used
+//! cell's 2 × 2 blocks into texels with a copied routine (copied_code.c, `pixels_16bit`: the
+//! block's sum 0..4 picks one of five grey levels
 //! 0, 0x40, 0x80, 0xc0, 0xff from tables `shadow_texture_create` filled). So every edge is at
 //! most one texel soft.
 //!
 //! **The change:**
 //! - `caster` (wraps `shadow_project_caster`, `f_00419970`): after the original registers a
 //!   caster, its feet (the middle of the bounding box's bottom, at the ground height the game
-//!   projects onto) go to the screen with the transform the original just left at 0x56f2b0
-//!   (3 × 3) and 0x56f2a0 (translation), the perspective (0x5a5b80, 0x508558) and the screen size
-//!   (0x51cbc0, 0x51cbc4), as the original does for the box's corners (x' = (x + 1) · W / 2,
+//!   projects onto) go to the screen with the transform the original just left
+//!   (`models::CASTER_TRANSFORM`), the perspective and the frame's size, as the original does for
+//!   the box's corners (x' = (x + 1) · W / 2,
 //!   y' = (1 − y) · H / 2). The shadow's length: the top of the box projected from the light onto
 //!   the ground as the original projects its corners (its tip), taken to the screen the same way.
-//! - `upload` (replace hook on `shadow_texture_upload`, the original always runs): the used
+//! - `upload` (hook on `shadow_texture_upload`, the original always runs): the used
 //!   cells' 2 × 2 sums become a coverage grid (T × T, T = N / 2) and its summed-area table; each
 //!   texel's blur radius comes from its distance to the nearest feet on screen and that shadow's
 //!   length (`radius_at`, at most `MAX_RADIUS` screen pixels), and its level the mean coverage of a box that size around it
 //!   (blended between the two whole sizes around the radius, so it grows smoothly). Texels outside
 //!   the used cells count as no shadow.
-//! - `rt_shadow_texels` (called by copied_code.c's `pixels_16bit` for every row): a row of the
-//!   shadow buffer gets the blurred levels instead, as texels of the texture's format (worked out
+//! - `texels` (the bridge's `rt_shadow_texels`, called by copied_code.c's `pixels_16bit` for
+//!   every row): a row of the shadow buffer gets the blurred levels instead, as texels of the texture's format (worked out
 //!   from the game's own tables, so the levels 0x40, 0x80, 0xc0, 0xff give the game's texels
 //!   exactly). Near the feet the radius is under half a texel and the texel is the game's.
 //!
 //! `--shadow-penumbra F` (the radius at a shadow's tip as a share of its length; 0 = off),
 //! `--original-shadows` turns it off.
 
-use bridge::raw::{Cpu, rd8, rd32, wr16};
+use bridge::models::{CASTER_LIGHT_MATRIX, CASTER_LIGHT_TRANSLATION, CASTER_TRANSFORM, Model, PERSPECTIVE, PERSPECTIVE_SCALE};
+use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
+use bridge::shadows::{
+    SHADOW_BUFFER, SHADOW_BUFFER_SIDE, SHADOW_CELLS, SHADOW_LEVELS, ShadowBuffer, ShadowCasters, set_shadow_texels, shadow_project_caster,
+};
+use bridge::world::{Point, WorldObject};
+use bridge::Flow;
 use std::sync::Mutex;
 
 /// The blur radius at a shadow's tip, as a share of the shadow's length on screen, unless asked
@@ -46,16 +52,6 @@ const MIN_LENGTH: f32 = 20.0;
 /// The widest blur radius, in screen pixels (game pixels, 640 × 480 or wider).
 pub const MAX_RADIUS: f32 = 16.0;
 
-const SHADOW_BUFFER: u32 = 0x54_bf04;
-const SHADOW_SIDE: u32 = 0x54_bf0c;
-const CELLS: u32 = 0x54_b200;
-const CELL_SIZE: u32 = 0x34;
-const SCREEN_W: u32 = 0x51_cbc0;
-const SCREEN_H: u32 = 0x51_cbc4;
-/// The level tables `shadow_texture_create` fills: entry i (0..4) is grey level
-/// 0, 0x40, 0x80, 0xc0, 0xff in the texture's format (pixels_16bit uses the low 16 bits).
-const LEVELS_TABLE: u32 = 0x53_d320;
-const SHADOW_PROJECT_CASTER: u32 = 0x41_9970;
 
 /// The radius factor from the options (main.rs): 0 with --original-shadows, else
 /// --shadow-penumbra's value (0 or more), else the default.
@@ -80,7 +76,7 @@ struct Foot {
     x: f32,
     y: f32,
     length: f32,
-    object: u32,
+    object: Option<WorldObject>,
 }
 
 /// The blur radius (screen pixels) at `d` screen pixels from the nearest feet, whose shadow is
@@ -94,7 +90,7 @@ fn radius_at(d: f32, length: f32, factor: f32) -> f32 {
 
 /// The blurred levels for this frame's upload.
 struct Levels {
-    buffer: u32,
+    buffer: ShadowBuffer,
     side: u32,
     /// T × T levels 0..=256 (256 = full shadow).
     level: Vec<u16>,
@@ -106,40 +102,43 @@ struct Penumbra {
     /// This frame's casters' feet on screen.
     feet: Vec<Foot>,
     levels: Option<Levels>,
-    /// Set while our own call of `shadow_project_caster` runs.
-    calling: bool,
-    /// Work buffers kept between frames: the summed-area table, the 2 × 2 sums, the levels.
+    /// Work buffers kept between frames: the summed-area table, the 2 × 2 sums, the levels, two
+    /// rows of the shadow buffer.
     sat: Vec<u32>,
     sums: Vec<u8>,
     levels_kept: Option<Vec<u16>>,
+    rows: Vec<u8>,
 }
 
-static STATE: Mutex<Penumbra> = Mutex::new(Penumbra { feet: Vec::new(), levels: None, calling: false, sat: Vec::new(), sums: Vec::new(), levels_kept: None });
-
-fn f(a: u32) -> f32 {
-    f32::from_bits(rd32(a))
-}
+static STATE: Mutex<Penumbra> =
+    Mutex::new(Penumbra { feet: Vec::new(), levels: None, sat: Vec::new(), sums: Vec::new(), levels_kept: None, rows: Vec::new() });
 
 /// A model-space point of the caster registered last, on screen as the original puts its box's
-/// corners: the transform it left at 0x56f2b0 (3 × 3) and 0x56f2a0, the perspective (0x5a5b80,
-/// 0x508558), then x' = (x + 1) · W / 2, y' = (1 − y) · H / 2.
+/// corners: the transform it left, the perspective, then x' = (x + 1) · W / 2, y' = (1 − y) · H / 2.
 fn to_screen(p: [f32; 3]) -> (f32, f32) {
     let mut v = to_camera(p);
-    if rd8(0x5a_5b80) != 0 && v[2] != 0.0 {
-        let k = f(0x50_8558) / v[2];
+    if PERSPECTIVE.get() && v[2] != 0.0 {
+        let k = PERSPECTIVE_SCALE.get() / v[2];
         v[0] *= k;
         v[1] *= k;
     }
-    let (w, h) = (rd32(SCREEN_W) as f32, rd32(SCREEN_H) as f32);
+    let (w, h) = (PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32);
     ((v[0] + 1.0) * (w / 2.0), (1.0 - v[1]) * (h / 2.0))
 }
 
-/// A model-space point of the caster registered last in camera space: the transform the original
-/// left at 0x56f2b0 (3 × 3) and 0x56f2a0.
+/// The transform the original left for the caster registered last: (3 × 3, translation).
+fn caster_transform() -> ([f32; 9], [f32; 3]) {
+    (CASTER_TRANSFORM.matrix().values(), CASTER_TRANSFORM.translation().coordinates().map(|v| v.get()))
+}
+
+/// A model-space point of the caster registered last in camera space.
 fn to_camera(p: [f32; 3]) -> [f32; 3] {
-    let m: [f32; 9] = std::array::from_fn(|i| f(0x56_f2b0 + 4 * i as u32));
-    let t: [f32; 3] = std::array::from_fn(|i| f(0x56_f2a0 + 4 * i as u32));
+    let (m, t) = caster_transform();
     std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r])
+}
+
+fn values(p: Point) -> [f32; 3] {
+    p.coordinates().map(|v| v.get())
 }
 
 /// `--log-shadow` (the shadow map study): per object drawn, the last registered caster's feet on
@@ -153,74 +152,82 @@ pub struct StudyFeet {
     pub min: [f32; 3],
     pub max: [f32; 3],
 }
-pub static STUDY_FEET: Mutex<Vec<(u32, StudyFeet)>> = Mutex::new(Vec::new());
+pub static STUDY_FEET: Mutex<Vec<(Option<WorldObject>, StudyFeet)>> = Mutex::new(Vec::new());
 
-/// Hook on `shadow_project_caster` (f_00419970, thiscall: ecx the shadow object; stack: return
-/// address, ground height, two mesh words, the box's min and max (pointers to 3 floats), the
-/// object, the model; `ret 1Ch`): runs the original, then notes the feet of a caster it took.
-pub fn caster(c: &mut Cpu) -> bool {
-    if STATE.lock().unwrap().calling {
-        return false;
-    }
-    crate::studies::log_shadow_caster(c);
+/// Hook on `shadow_project_caster` (f_00419970: the shadow object; the ground height, two mesh
+/// words, the box's min and max, the object, the model): runs the original, then notes the feet
+/// of a caster it took.
+pub fn caster(
+    this: ShadowCasters,
+    ground: f32,
+    first_mesh_word: u32,
+    second_mesh_word: u32,
+    min: Point,
+    max: Point,
+    object: Option<WorldObject>,
+    model: Option<Model>,
+) -> Flow<u32> {
     if crate::state().shadow_penumbra <= 0.0 {
-        return false;
+        return Flow::RunOriginal;
     }
-    let this = c.ecx;
-    let args: [u32; 7] = std::array::from_fn(|i| rd32(c.esp + 4 + 4 * i as u32));
-    let before = rd32(this + 0x2000);
-    STATE.lock().unwrap().calling = true;
-    bridge::raw::call_guest(c, SHADOW_PROJECT_CASTER, &args);
+    let before = this.count().get();
+    let result = shadow_project_caster::original(this, ground, first_mesh_word, second_mesh_word, min, max, object, model);
+    let after = this.count().get();
+    if after != before + 1 {
+        return Flow::Done(result);
+    }
     let mut s = STATE.lock().unwrap();
-    s.calling = false;
-    let after = rd32(this + 0x2000);
-    if after == before + 1 {
-        if after == 1 {
-            s.feet.clear(); // the first caster since `shadow_frame_reset`
-        }
-        let (ground, min, max) = (f32::from_bits(args[0]), args[3], args[4]);
-        let (cx, cz) = ((f(min) + f(max)) / 2.0, (f(min + 8) + f(max + 8)) / 2.0);
-        let foot = to_screen([cx, ground, cz]);
-        // The scenery's depth line (shadow_map.rs) measures the Z-buffer under the feet.
-        let feet_camera = to_camera([cx, ground, cz]);
-        crate::shadow_map::note_feet(args[5], foot.0, foot.1, -feet_camera[2]);
-        // The tip: the top of the box projected from the light onto the ground, as the original
-        // projects the corners (the light in model space from the matrix behind 0x56f2e0 and the
-        // translation behind 0x56f2dc, the light at +0x240c).
-        let (lm, lt) = (rd32(0x56_f2e0), rd32(0x56_f2dc));
-        let light: [f32; 3] = std::array::from_fn(|i| f(this + 0x240c + 4 * i as u32));
-        let l: [f32; 3] = std::array::from_fn(|r| (0..3).map(|k| f(lm + 4 * (3 * r + k) as u32) * light[k]).sum::<f32>() + f(lt + 4 * r as u32));
-        // The shadow map (shadow_map.rs): the light in camera space.
-        crate::shadow_map::note_light(to_camera(l), feet_camera, args[5]);
-        let top = [cx, f(max + 4), cz];
-        let length = if l[1] > top[1] + 0.01 && top[1] > ground {
-            let k = (top[1] - ground) / (top[1] - l[1]);
-            let tip = to_screen(std::array::from_fn(|i| top[i] + (l[i] - top[i]) * k));
-            (tip.0 - foot.0).hypot(tip.1 - foot.1).max(MIN_LENGTH)
-        } else {
-            f32::INFINITY // the light below the top: no tip on the ground
-        };
-        if s.feet.len() < 256 {
-            s.feet.push(Foot { x: foot.0, y: foot.1, length, object: args[5] });
-        }
-        if crate::state().log_shadow {
-            eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);
-            let (camera, light) = (to_camera([cx, ground, cz]), to_camera(l));
-            eprintln!(
-                "gorky17: shadow: camera obj {:#x} feet {:.5} {:.5} {:.5} light {:.4} {:.4} {:.4} perspective {} k {}",
-                args[5], camera[0], camera[1], camera[2], light[0], light[1], light[2], rd8(0x5a_5b80), f(0x50_8558)
-            );
-            let mut study = STUDY_FEET.lock().unwrap();
-            study.retain(|e| e.0 != args[5]);
-            let m: [f32; 9] = std::array::from_fn(|i| f(0x56_f2b0 + 4 * i as u32));
-            let t: [f32; 3] = std::array::from_fn(|i| f(0x56_f2a0 + 4 * i as u32));
-            let (lo, hi) = (std::array::from_fn(|i| f(min + 4 * i as u32)), std::array::from_fn(|i| f(max + 4 * i as u32)));
-            study.push((args[5], StudyFeet { screen: foot, camera, m, t, min: lo, max: hi }));
-        }
+    if after == 1 {
+        s.feet.clear(); // the first caster since `shadow_frame_reset`
     }
-    // thiscall: pop the return address and the 7 arguments.
-    c.esp += 4 + 28;
-    true
+    let (lo, hi) = (values(min), values(max));
+    let (cx, cz) = ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0);
+    let foot = to_screen([cx, ground, cz]);
+    // The scenery's depth line (shadow_map.rs) measures the Z-buffer under the feet.
+    let feet_camera = to_camera([cx, ground, cz]);
+    crate::shadow_map::note_feet(object, foot.0, foot.1, -feet_camera[2]);
+    // The tip: the top of the box projected from the light onto the ground, as the original
+    // projects the corners (the light in model space through the light's matrix and translation).
+    let (Some(lm), Some(lt)) = (CASTER_LIGHT_MATRIX.get(), CASTER_LIGHT_TRANSLATION.get()) else {
+        return Flow::Done(result);
+    };
+    let (lm, lt) = (lm.values(), values(lt));
+    let light = values(this.light());
+    let l: [f32; 3] = std::array::from_fn(|r| (0..3).map(|k| lm[3 * r + k] * light[k]).sum::<f32>() + lt[r]);
+    // The shadow map (shadow_map.rs): the light in camera space.
+    crate::shadow_map::note_light(to_camera(l), feet_camera, object);
+    let top = [cx, hi[1], cz];
+    let length = if l[1] > top[1] + 0.01 && top[1] > ground {
+        let k = (top[1] - ground) / (top[1] - l[1]);
+        let tip = to_screen(std::array::from_fn(|i| top[i] + (l[i] - top[i]) * k));
+        (tip.0 - foot.0).hypot(tip.1 - foot.1).max(MIN_LENGTH)
+    } else {
+        f32::INFINITY // the light below the top: no tip on the ground
+    };
+    if s.feet.len() < 256 {
+        s.feet.push(Foot { x: foot.0, y: foot.1, length, object });
+    }
+    if crate::state().log_shadow {
+        eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);
+        let (camera, light) = (to_camera([cx, ground, cz]), to_camera(l));
+        eprintln!(
+            "gorky17: shadow: camera obj {} feet {:.5} {:.5} {:.5} light {:.4} {:.4} {:.4} perspective {} k {}",
+            crate::shadow_map::object_hex(object),
+            camera[0],
+            camera[1],
+            camera[2],
+            light[0],
+            light[1],
+            light[2],
+            PERSPECTIVE.get() as u8,
+            PERSPECTIVE_SCALE.get()
+        );
+        let mut study = STUDY_FEET.lock().unwrap();
+        study.retain(|e| e.0 != object);
+        let (m, t) = caster_transform();
+        study.push((object, StudyFeet { screen: foot, camera, m, t, min: lo, max: hi }));
+    }
+    Flow::Done(result)
 }
 
 /// The texture's texel for each level 0..=256, from the game's five table entries (grey 0, 0x40,
@@ -347,16 +354,16 @@ pub fn feet() -> Vec<[f32; 4]> {
 }
 
 /// The casters' objects, in the order of `feet`.
-pub fn feet_objects() -> Vec<u32> {
+pub fn feet_objects() -> Vec<Option<WorldObject>> {
     STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| f.object).collect()
 }
 
-/// Replace hook on `shadow_texture_upload` (f_0040d150): works out this frame's blurred levels,
-/// then lets the original run (its row copies come to `rt_shadow_texels`). With shadow maps (the default)
-/// the shadow maps' pass instead (shadow_map.rs), and the game's shadows are not drawn.
-pub fn upload(c: &mut Cpu) -> bool {
+/// Hook on `shadow_texture_upload` (f_0040d150): works out this frame's blurred levels, then
+/// lets the original run (its row copies come to `texels`). With shadow maps (the default) the
+/// shadow maps' pass instead (shadow_map.rs), and the game's shadows are not drawn.
+pub fn upload() -> Flow {
     if crate::state().shadow_maps && crate::state().direct3d {
-        return crate::shadow_map::shadow_pass_instead(c);
+        return crate::shadow_map::shadow_pass_instead();
     }
     let factor = crate::state().shadow_penumbra;
     let mut s = STATE.lock().unwrap();
@@ -364,25 +371,27 @@ pub fn upload(c: &mut Cpu) -> bool {
         s.levels_kept = Some(l.level);
     }
     if factor <= 0.0 {
-        return false;
+        return Flow::RunOriginal;
     }
-    let (buffer, side) = (rd32(SHADOW_BUFFER), rd32(SHADOW_SIDE));
+    let (Some(buffer), side) = (SHADOW_BUFFER.get(), SHADOW_BUFFER_SIDE.get()) else {
+        return Flow::RunOriginal;
+    };
     let t = (side / 2) as usize;
-    if buffer == 0 || t < 8 || t % 8 != 0 {
-        return false;
+    if t < 8 || t % 8 != 0 {
+        return Flow::RunOriginal;
     }
-    let entries: [u16; 5] = std::array::from_fn(|i| rd32(LEVELS_TABLE + 4 * i as u32) as u16);
+    let entries: [u16; 5] = std::array::from_fn(|i| SHADOW_LEVELS.level(i as u32).get() as u16);
     let Some(texel) = texel_table(entries) else {
-        return false;
+        return Flow::RunOriginal;
     };
     // The used cells: cell k is the texture's block (k % 8, k / 8) of T/8 × T/8 texels.
     let cell = t / 8;
-    let used: [bool; 64] = std::array::from_fn(|k| f(CELLS + CELL_SIZE * k as u32) != 0.0);
+    let used: [bool; 64] = std::array::from_fn(|k| SHADOW_CELLS.cell(k as u32).used().get() != 0.0);
     if !used.iter().any(|&u| u) {
-        return false;
+        return Flow::RunOriginal;
     }
     // The used cells' bounding rectangle, a blur's width larger each way.
-    let (w, h) = (rd32(SCREEN_W) as f32, rd32(SCREEN_H) as f32);
+    let (w, h) = (PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32);
     let (per_x, per_y) = (w / t as f32, h / t as f32); // screen pixels per texel
     let widest = ((MAX_RADIUS / per_x).ceil() as usize + 1, (MAX_RADIUS / per_y).ceil() as usize + 1);
     let cols = (0..64).filter(|&k| used[k]).map(|k| k % 8);
@@ -398,19 +407,21 @@ pub fn upload(c: &mut Cpu) -> bool {
     for y in area.y0..area.y1 {
         sums[y * t + area.x0..y * t + area.x1].fill(0);
     }
-    let mem = bridge::raw::base();
     let n = side as usize;
+    let mut two_rows = std::mem::take(&mut s.rows);
+    two_rows.resize(2 * n, 0);
     for k in (0..64).filter(|&k| used[k]) {
         let (cx, cy) = ((k % 8) * cell, (k / 8) * cell);
         for y in cy..cy + cell {
-            let rows = unsafe { std::slice::from_raw_parts(mem.add((buffer + (2 * y) as u32 * side) as usize), 2 * n) };
-            let (top, below) = rows.split_at(n);
+            buffer.read((2 * y) as u32 * side, &mut two_rows);
+            let (top, below) = two_rows.split_at(n);
             for x in cx..cx + cell {
                 let s = top[2 * x] as u32 + top[2 * x + 1] as u32 + below[2 * x] as u32 + below[2 * x + 1] as u32;
                 sums[y * t + x] = s.min(4) as u8;
             }
         }
     }
+    s.rows = two_rows;
     let feet = s.feet.clone();
     let radius = |x: usize, y: usize| -> (f32, f32) {
         let (sx, sy) = ((x as f32 + 0.5) * per_x, (y as f32 + 0.5) * per_y);
@@ -429,35 +440,31 @@ pub fn upload(c: &mut Cpu) -> bool {
     s.sat = sat;
     s.sums = sums;
     s.levels = Some(Levels { buffer, side, level, texel });
-    false
+    set_shadow_texels(texels);
+    Flow::RunOriginal
 }
 
-/// From copied_code.c (`pixels_16bit`, the shadow texture's row copy: `steps` steps of 4
-/// texels from 8 buffer bytes; dst the texture row, src the buffer row): writes the row's
-/// blurred texels and returns 1, or 0 to let the game's copy run (not a shadow row, or no
-/// penumbra this frame).
-#[unsafe(no_mangle)]
-pub extern "C" fn rt_shadow_texels(dst: u32, src: u32, steps: u32) -> i32 {
+/// The shadow texture's row copy (the bridge's `rt_shadow_texels`): the row of `texels.len()`
+/// texels starting at the shadow buffer's `row` and `column` gets this frame's blurred levels;
+/// false to let the game's copy run (not a shadow row, or no penumbra this frame).
+fn texels(buffer: ShadowBuffer, row: u32, column: u32, texels: &mut [u16]) -> bool {
     let s = STATE.lock().unwrap();
     let Some(l) = &s.levels else {
-        return 0;
+        return false;
     };
-    let size = l.side * l.side;
-    if src < l.buffer || src >= l.buffer + size {
-        return 0;
+    if l.buffer != buffer || l.side != SHADOW_BUFFER_SIDE.get() {
+        return false;
     }
-    let offset = src - l.buffer;
-    let (row, col) = (offset / l.side, offset % l.side);
     let t = (l.side / 2) as usize;
-    let (y, x0) = ((row / 2) as usize, (col / 2) as usize);
-    let n = 4 * steps as usize;
-    if row % 2 != 0 || col % 2 != 0 || y >= t || x0 + n > t {
-        return 0;
+    let (y, x0) = ((row / 2) as usize, (column / 2) as usize);
+    let n = texels.len();
+    if row % 2 != 0 || column % 2 != 0 || y >= t || x0 + n > t {
+        return false;
     }
-    for i in 0..n {
-        wr16(dst + 2 * i as u32, l.texel[l.level[y * t + x0 + i] as usize]);
+    for (i, out) in texels.iter_mut().enumerate() {
+        *out = l.texel[l.level[y * t + x0 + i] as usize];
     }
-    1
+    true
 }
 
 #[cfg(test)]

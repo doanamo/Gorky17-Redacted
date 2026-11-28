@@ -1,7 +1,70 @@
 //! Characters (heroes, enemies, obstacles): making and drawing them.
 
-use bridge_macros::game_function;
+use bridge_macros::{game_function, game_struct};
+use crate::Var;
 use crate::heroes::Hero;
+use crate::world::WorldObject;
+
+/// A character (hero, enemy, obstacle, animated scenery): a world object drawn by `character_draw`.
+#[game_struct]
+pub struct Character {
+    /// Points at its x, y and z in the world (character_draw_model sets the model's transform from them).
+    #[at(0x2_456c)]
+    x: Option<Var<f32>>,
+    #[at(0x2_4570)]
+    y: Option<Var<f32>>,
+    #[at(0x2_4574)]
+    z: Option<Var<f32>>,
+    /// Points at its angle (radians).
+    #[at(0x2_457c)]
+    angle: Option<Var<f32>>,
+}
+
+impl Character {
+    /// The character as a world object.
+    pub fn object(self) -> WorldObject {
+        WorldObject(self.0)
+    }
+    /// The places of x, y, z and the angle, when all four pointers are set.
+    pub fn placement(self) -> Option<[Var<f32>; 4]> {
+        Some([self.x().get_checked()?, self.y().get_checked()?, self.z().get_checked()?, self.angle().get_checked()?])
+    }
+}
+
+impl WorldObject {
+    /// The object as a character, when it is one (its 3D drawing, vtable +0x50, is `character_draw`).
+    pub fn as_character(self) -> Option<Character> {
+        self.has_entry(0x50, character_draw::FUNCTION).then(|| Character(self.0))
+    }
+    /// A hero or a fighter: one of the classes character_create picks by the script's classType
+    /// (.hro and .ftr files), the hero class 0x50a244 and the fighters' base 0x50a128. 23 classes
+    /// draw themselves with character_draw, scenery among them: `.act` (animated scenery,
+    /// `is_actor`), `.obs` (obstacles: the breakable crates, 0x50e1f8), `.obs_i` (0x50e2e0) and
+    /// `.are` (0x50e3c8, 0x50e4b4, 0x50e5a0) are not fighters
+    /// (Tools/Analysis/Scripts/CharacterClasses.py).
+    pub fn is_fighter(self) -> bool {
+        const FIGHTERS: [u32; 17] = [
+            0x0050_a128, 0x0050_a244, 0x0050_d290, 0x0050_d378, 0x0050_d460, 0x0050_d548, 0x0050_d630, 0x0050_d718, 0x0050_d800,
+            0x0050_d8e8, 0x0050_d9d0, 0x0050_dab8, 0x0050_dba0, 0x0050_dc88, 0x0050_dd70, 0x0050_de58, 0x0050_e028,
+        ];
+        FIGHTERS.contains(&crate::machine::rd32(self.0.get()))
+    }
+    /// Animated scenery (`.act` files, actor_create; class 0x50868c).
+    pub fn is_actor(self) -> bool {
+        crate::machine::rd32(self.0.get()) == 0x0050_868c
+    }
+}
+
+/// object_draw's call in character_draw_model for the character's own model (the weapon in its hands is drawn by character_draw_weapon, from 0x429768; other objects' models from elsewhere).
+pub const BODY_DRAW: crate::Caller = crate::Caller(0x0042_a125);
+
+/// In a hook on object_draw called from BODY_DRAW: the character whose body it is (character_draw_model keeps its this in edi from its start, 0x42a084, across the call).
+pub fn body_owner() -> Option<Character> {
+    let c = crate::machine::current();
+    // SAFETY: the bridge's registers of this game thread, read once.
+    let edi = unsafe { (*c).edi };
+    std::num::NonZeroU32::new(edi).map(Character)
+}
 
 /// Makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery).
 #[game_function(0x0042_1cf0, untyped, guess)]

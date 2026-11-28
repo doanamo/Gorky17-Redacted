@@ -84,7 +84,7 @@ pub mod video;
 pub mod world;
 
 pub use function::{Caller, Convention, Flow, Function, Hook, caller, install};
-pub use value::{GameStr, GuestValue, Handle, Register, TextBuffer, Token, Var, with_game_str};
+pub use value::{GameStr, GuestValue, Handle, Place, Register, TextBuffer, Token, Var, place, with_game_str};
 
 #[cfg(test)]
 mod tests;

@@ -42,7 +42,9 @@
 //! It makes a handle type (a game object's address, which only the bridge can see) with one
 //! accessor per field: `row.picked()`, a `Var` to `get` and `set`. A field typed `[T]` is an
 //! array of values (`row.item(i)`, a `Var`); `#[at(OFFSET, stride = N)] name: [S]` is an array of
-//! structs inside this one, N bytes apart (`window.row(i)`, a handle). Offsets must go up and
+//! structs inside this one, N bytes apart (`window.row(i)`, a handle), and
+//! `#[at(OFFSET, inline)] name: S` one struct inside this one (`effect.position()`, a handle).
+//! Offsets must go up and
 //! fields of known size must not overlap. A field we don't understand yet still gets a name and
 //! a doc saying what is known: the runtime never writes an offset.
 //!
@@ -212,27 +214,31 @@ fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
     })
 }
 
-/// `#[at(OFFSET)]` or `#[at(OFFSET, stride = N)]`.
+/// `#[at(OFFSET)]`, `#[at(OFFSET, stride = N)]` or `#[at(OFFSET, inline)]`.
 struct At {
     offset: u32,
     offset_literal: LitInt,
     stride: Option<LitInt>,
+    inline: bool,
 }
 
 impl Parse for At {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let offset_literal: LitInt = input.parse()?;
         let offset = offset_literal.base10_parse()?;
-        let mut stride = None;
+        let (mut stride, mut inline) = (None, false);
         if input.parse::<Option<Token![,]>>()?.is_some() {
             let key: Ident = input.parse()?;
-            if key != "stride" {
-                return Err(Error::new(key.span(), "expected `stride = N`"));
+            if key == "inline" {
+                inline = true;
+            } else if key == "stride" {
+                input.parse::<Token![=]>()?;
+                stride = Some(input.parse()?);
+            } else {
+                return Err(Error::new(key.span(), "expected `stride = N` or `inline`"));
             }
-            input.parse::<Token![=]>()?;
-            stride = Some(input.parse()?);
         }
-        Ok(At { offset, offset_literal, stride })
+        Ok(At { offset, offset_literal, stride, inline })
     }
 }
 
@@ -289,6 +295,18 @@ fn game_struct_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         let field_docs = docs(&field.attrs);
         let offset = &at.offset_literal;
         let accessor = match (&field.ty, &at.stride) {
+            (ty, None) if at.inline => {
+                end = None;
+                quote! {
+                    #(#field_docs)*
+                    pub fn #field_name(self) -> #ty {
+                        <#ty as crate::value::sealed::Address>::from_address(
+                            ::std::num::NonZeroU32::new(self.0.get() + #offset).unwrap_or_else(|| crate::value::null(stringify!(#ty))),
+                            crate::value::TOKEN,
+                        )
+                    }
+                }
+            }
             (Type::Slice(slice), Some(stride)) => {
                 end = None;
                 let element = &slice.elem;

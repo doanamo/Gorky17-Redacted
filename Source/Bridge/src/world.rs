@@ -9,6 +9,15 @@ use crate::items::Item;
 /// (`as_item`).
 #[game_struct]
 pub struct WorldObject {
+    /// What names it: its class's name method looks the name up through it.
+    #[at(0x8)]
+    definition: u32,
+    /// Its number (kind and instance; heroes and items have their own meaning for it).
+    #[at(0x58)]
+    id: u32,
+    /// Not 0 while the location draws the object.
+    #[at(0x5c)]
+    drawn: u32,
     /// The next object in `OBJECTS`.
     #[at(0x2c0)]
     next: Option<WorldObject>,
@@ -36,6 +45,31 @@ impl WorldObject {
     /// The object as a hero, when it is one (asks its `is_hero` method).
     pub fn as_hero(self) -> Option<Hero> {
         self.is_hero().then(|| Hero(self.0))
+    }
+    /// True when its vtable's entry at `slot` is `function`: the way to tell a class by what it
+    /// does (its tick's update, its draw).
+    pub(crate) fn has_entry(self, slot: u32, function: crate::Function) -> bool {
+        use crate::machine::rd32;
+        let vtable = rd32(self.0.get());
+        (0x40_0000..0x80_0000).contains(&vtable) && rd32(vtable + slot) == function.address()
+    }
+}
+
+/// A point in the world: x, y, z (floats), inside an object.
+#[game_struct]
+pub struct Point {
+    #[at(0x0)]
+    x: f32,
+    #[at(0x4)]
+    y: f32,
+    #[at(0x8)]
+    z: f32,
+}
+
+impl Point {
+    /// Its three coordinates as places in memory, x first.
+    pub fn coordinates(self) -> [Var<f32>; 3] {
+        [self.x(), self.y(), self.z()]
     }
 }
 
