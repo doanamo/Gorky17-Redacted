@@ -1,6 +1,7 @@
-//! empty_attack.rs: while aiming, a click whose hit would cover no unit does nothing; the aim
-//! stays (an addition: the original attacks any tile in reach, so a misplaced click or the
-//! wrong weapon spends the hero's action on empty ground).
+//! empty_attack.rs: while aiming, a click whose hit would reach no enemy or obstacle (empty
+//! ground, or only the party) does nothing but the game's "refused" sound; the aim stays (an
+//! addition: the original attacks any tile in reach, so a misplaced click or the wrong weapon
+//! spends the hero's action on empty ground or on a hero).
 //!
 //! **The game's aim** (`aim_mode_update`, `f_00452520`): a left click hands the tile under the
 //! mouse to `attack_start`, which starts the attack whenever the weapon reaches the tile, a unit
@@ -8,18 +9,22 @@
 //! tile covers (its area tiles, the weapon's area method), the same tiles the attack then hits.
 //!
 //! **The check** runs after aim.rs's (a click on the battle panel cancels first): on a left click,
-//! when no unit stands on any area tile (a fighter of either side or an obstacle such as a
-//! barrel; attack_preview.rs `covered`), the press is cleared before the original runs,
-//! so it acts as without a click. A blast that covers a unit anywhere in it (a grenade beside an
-//! enemy) still goes off. Off the weapon's reach the game would refuse anyway.
+//! when no enemy and no obstacle (a barrel, a crate) stands on any area tile (attack_preview.rs
+//! `covered`; heroes and the museum terminal, which the party protects, do not count), the press
+//! is cleared before the original runs, so it acts as without a click, and `battle_noammo`
+//! plays as `attack_start` plays it for a tile out of reach. A blast that reaches an enemy
+//! anywhere in it still goes off, heroes in it or not (the preview shows their cards). A tile off
+//! the weapon's reach is left to the game, which refuses it with its own message and the sound.
 //!
 //! **Kept:** weapons whose use on an empty tile is the point: PLACED_CLASSES.
 //! `--original-empty-attacks` turns it off.
 
 use super::attack_preview;
 use crate::state;
-use bridge::battle::{BattleMode, tile_at};
+use bridge::battle::{BattleMode, Unit, tile_at};
+use bridge::heroes::ACTIVE_HERO;
 use bridge::input::{LEFT_BUTTON, MOUSE_PRESSED, MOUSE_X, MOUSE_Y};
+use bridge::sound::{INTERFACE_SOUND_PLACE, NO_AMMO_SOUND, sound_slot_play};
 use bridge::Flow;
 
 /// The hero weapon classes (`classType`, the weapon's attack kind) used on an empty tile on
@@ -28,8 +33,14 @@ use bridge::Flow;
 /// (18: placed on its tile, which must be empty; the cut `cw_distractor.s` too).
 const PLACED_CLASSES: [i32; 3] = [9, 16, 18];
 
+/// Whether a hit is refused, from whether each unit it covers is the party's: when it covers
+/// nothing else. One enemy or obstacle among them is enough, heroes hit with it or not.
+fn refused(mut ours: impl Iterator<Item = bool>) -> bool {
+    ours.all(|o| o)
+}
+
 /// Hook on `aim_mode_update`, after aim.rs: the original, without the click when it would hit
-/// nothing.
+/// no enemy or obstacle.
 pub fn update(mode: BattleMode) -> Flow<u32> {
     if state().original_empty_attacks || MOUSE_PRESSED.get() & LEFT_BUTTON == 0 {
         return Flow::RunOriginal;
@@ -37,14 +48,39 @@ pub fn update(mode: BattleMode) -> Flow<u32> {
     let aim = mode.as_aim_mode();
     let Some(weapon) = aim.weapon().get() else { return Flow::RunOriginal };
     let class = weapon.attack_kind().get_checked().map_or(0, |k| k.get());
-    if PLACED_CLASSES.contains(&class) || !attack_preview::covered(aim).is_empty() {
+    // Off the weapon's reach the game refuses the click itself, with its message and the sound.
+    let (x, y) = tile_at(MOUSE_X.get(), MOUSE_Y.get());
+    let hero = ACTIVE_HERO.get().map(|h| h.as_unit());
+    let from = hero.map_or((-1, -1), |h| (h.grid_x().get(), h.grid_y().get()));
+    if weapon.hit_efficiency(from, (x, y)).is_none() {
+        return Flow::RunOriginal;
+    }
+    let units = attack_preview::covered(aim);
+    // Heroes and the museum terminal are the party's; anything else (an enemy, a barrel) is a target.
+    let ours = |u: &Unit| u.object().is_hero() || u.object().as_terminal().is_some();
+    if PLACED_CLASSES.contains(&class) || !refused(units.iter().map(ours)) {
         return Flow::RunOriginal;
     }
     if state().trace {
-        let (x, y) = tile_at(MOUSE_X.get(), MOUSE_Y.get());
-        eprintln!("gorky17: empty attack: nothing to hit at {x},{y} (weapon class {class:#x}), the click ignored");
+        let what = if units.is_empty() { "nothing to hit" } else { "only the party to hit" };
+        eprintln!("gorky17: empty attack: {what} at {x},{y} (weapon class {class:#x}), the click ignored");
     }
     // The press is gone for this frame, so nothing else acts on it either.
     MOUSE_PRESSED.set(MOUSE_PRESSED.get() & !LEFT_BUTTON);
+    sound_slot_play(NO_AMMO_SOUND, INTERFACE_SOUND_PLACE, 1.0);
     Flow::RunOriginal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refused;
+
+    #[test]
+    fn a_hit_needs_an_enemy_or_obstacle() {
+        assert!(refused([].into_iter()));
+        assert!(refused([true, true].into_iter()));
+        assert!(!refused([false].into_iter()));
+        // A sacrifice: an enemy hit together with heroes still goes.
+        assert!(!refused([true, false, true].into_iter()));
+    }
 }

@@ -13,7 +13,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
-#   aim      a click on the battle panel while aiming cancels the aim, one on empty ground does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
+#   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
 #   items    the item list panel in columns, a click on an item of the second column (~15 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
@@ -125,7 +125,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "171 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "172 passed"
     # The bridge's own tests (its calling conventions, on a stand-in for guest memory and dispatch).
     set +e
     cargo test --offline --quiet --manifest-path Source/Bridge/Cargo.toml > "$d/bridge_tests.txt" 2>&1
@@ -520,6 +520,14 @@ group_aim() {
     run "$d/preview.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPreview.txt --quit-after-frames 1360 \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PreviewLoad"
     expect "aim: the preview card on the spider"   "$(grep -E '^gorky17: attack preview: ' "$d/preview.txt" | sed 's/^gorky17: attack preview: //' | paste -sd'|' -)" "35-44? damage, 100% hit"
+    # empty_attack.rs: BattleAimParty.txt aims the rocket launcher at an empty tile beside the other
+    # hero (8,4; the blast covers the party, no enemy): ignored. Then at an empty tile beside the spider (3,4): its
+    # blast reaches the spider, so the rocket fires (attack_cards.rs traces the attack).
+    use_battle_save "$d/PartyLoad"
+    run "$d/party.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimParty.txt --quit-after-frames 1250 \
+        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PartyLoad"
+    expect "aim: the party alone not attacked"   "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/party.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
+        "empty attack: only the party to hit at 8,4 (weapon class 0x5), the click ignored|attack cards: 1 target(s) from 6,4 at 3,4"
     # attack_cards.rs (attack_start's hook): BattleAttackCards.txt fires the rocket at the spider
     # with the mouse moved off it, then ends the turn and the spider attacks Sullivan: each
     # target's card shows from the attack's animation on (the spider's plan, made 2 s before,

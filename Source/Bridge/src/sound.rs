@@ -16,6 +16,9 @@ pub const SOUND_DEAD_ZONE: Var<f32> = Var::at(0x0063_bcdc);
 pub const ITEM_CHOOSE_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_f5f4));
 /// The menu's sound of a choice taken, "keyaccept".
 pub const KEY_ACCEPT_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_dbf0));
+/// The battle's sound of an attack refused, "battle_noammo": `attack_start` plays it (at
+/// INTERFACE_SOUND_PLACE, volume 1) for a tile out of the weapon's reach or a weapon without ammo.
+pub const NO_AMMO_SOUND: GameStr = GameStr(crate::value::fixed(0x0052_6d7c));
 /// Where the interface's sounds play (three floats: x, y, z; the item list passes it).
 pub const INTERFACE_SOUND_PLACE: Var<f32> = Var::at(0x0069_71f8);
 /// Sets the music player object's speech volume (+4, 0-100, clamped): the registry's `vvolume`; play_speech scales it to Miles' 0-127.

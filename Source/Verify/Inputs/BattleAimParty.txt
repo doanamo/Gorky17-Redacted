@@ -1,0 +1,20 @@
+# Attacks that would hit only the party (empty_attack.rs, --trace; TestRuntime.sh aim): loads the
+# battle repro save, walks into the first battle as Battle.txt does; Cole Sullivan (at 6,4, a
+# rocket launcher and rockets from --repair-items at frame 1000) aims beside the other hero (8,4):
+# the blast covers only the party, so the click is ignored with the refused sound. (The other
+# hero's own tile, 7,3, is inside the rocket's least range: the game refuses that itself.) Then
+# he fires at an empty tile beside the spider (3,4), whose blast reaches it: that attack goes.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1040 move 125 445   # the attack box (now the rocket launcher)
+1050 click left     # attack mode
+1100 move 480 300   # an empty tile beside the other hero (8,4)
+1110 click left     # only the party in the blast: ignored
+1150 move 220 195   # an empty tile beside the spider (3,4)
+1160 click left     # the blast reaches the spider: fires
