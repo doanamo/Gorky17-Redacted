@@ -599,7 +599,9 @@ Entry point `video_skip.rs`.
 ### The item list in columns
 - **The original list shows four items with a scroll bar**; the port lays more entries out in columns (`item_list.rs`), built from the game's own sprite.
 - **The game shows charges only for the weapon in hand**; the list draws them per cell the same way.
-- **Not run:** more than 30 entries, 3–6 columns with scrolling, a charge count above 0. `items` group; `ItemListShot.sh` saves pictures.
+- **Ammo:** the battle panel's weapon slot shows a weapon's ammo (frame 0x2c and the number where the charges go) when its ammo id is above 0; the count is the hero's own stack of that id (`find_owner_item_stack` `f_0047d880`), refreshed every 16th panel update, and keeps its last value when the hero has no stack. The list draws it per weapon cell, 0 without a stack, and leaves the ammo entries out.
+- **The give button opens the same list:** `f_004b23d0` (the panel's give button, and two callers outside the panel) opens it and sets `ITEM_PICKING`; the item list button toggles it without. Ammo entries are listed only while that flag is set, so ammo can still be given.
+- **Not run:** more than 30 entries, 3–6 columns with scrolling, a charge count above 0, the list out of battle. `items` group (the give list and the plain one); `ItemListShot.sh` saves pictures (`SCRIPT=Source/Verify/Inputs/BattleItemListPlain.txt` for the plain one).
 
 ### The item list across a hero change
 - **The game always closes the item list on a hero change** (other popups are reopened for the new hero); the port keeps it open and refills it (`panel_hero.rs`). Repro: `ItemListSwitch.txt`.

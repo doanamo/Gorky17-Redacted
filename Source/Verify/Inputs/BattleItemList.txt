@@ -8,8 +8,8 @@
 200 move 120 340    # south-west of the party
 210 click left
 270 click left      # the battle starts; its grid is up by frame 1000
-1000 move 57 452    # the item list button
-1010 click left     # the item list opens
+1000 move 57 452    # the give button: the item list with ammo too
+1010 click left     # the item list opens to pick what to give
 1100 move 100 300   # onto an item
 1110 move 200 165   # onto the second column's first item (the hover shows its tooltip)
 1150 click left     # picks it

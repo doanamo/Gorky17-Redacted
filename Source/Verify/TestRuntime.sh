@@ -14,7 +14,8 @@
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
 #   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
-#   items    the item list panel in columns, a click on an item of the second column (~15 s)
+#   items    the item list panel in columns, a click on an item of the second column, ammo
+#            left out of the plain list (~25 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   all      every group (smoke too), side by side (~45 s)
@@ -551,16 +552,25 @@ group_items() {
     local d="$out/items"; rm -rf "$d"; mkdir -p "$d"
     # item_list_update and item_list_draw (f_004b0f90, f_004b12f0) are replacement hooks
     # (item_list.rs): the item list shows its items in a grid (5 rows, up to 6 columns). The
-    # first hero of the battle save has 9 entries: 5 rows, 2 columns. BattleItemList.txt opens the list
-    # (frame 1010), moves onto the first item of the second column (1110) and clicks it (1150):
-    # "Give Bayonet" (a target mode, the list closed). Pictures at 1100 (list open) and 1200.
+    # first hero of the battle save has 9 entries with its two ammo stacks: 5 rows, 2 columns.
+    # BattleItemList.txt opens the list with the give button (frame 1010; ammo is listed only for a
+    # give), moves onto the first item of the second column (1110) and clicks it (1150): "Give
+    # Bayonet" (a target mode, the list closed). Pictures at 1100 (list open) and 1200.
+    # BattleItemListPlain.txt opens it with its own button: 7 entries, ammo left out (the pistol
+    # and the rifle show theirs in their cells). Picture at 1100.
     use_battle_save "$d/ItemsLoad"
+    use_battle_save "$d/PlainLoad"
     run "$d/items.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemList.txt --quit-after-frames 1250 --saves "$d/ItemsLoad"
     local R="$d/items.txt"
     expect "items: ends at frame 1250"         "$code" 4
-    expect "items: 9 entries in 3 columns"     "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
+    expect "items: 9 entries in 2 columns"     "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
     same "items: picture with the list open" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
     same "items: picture after the pick" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
+    run "$d/plain.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/PlainLoad"
+    R="$d/plain.txt"
+    expect "items: plain list ends at frame 1150" "$code" 4
+    expect "items: plain list without ammo"    "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 5 rows, 2 columns"
+    same "items: picture of the plain list" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
 }
 
 group_direct3d() {

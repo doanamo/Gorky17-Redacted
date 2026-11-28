@@ -29,17 +29,23 @@
 //! scrolls a whole column at a time (step = rows, range = the entries that do not fit, rounded up
 //! to whole columns). With four entries or fewer the panel is the original's, pixel for pixel.
 //!
-//! **Charges**: a weapon with charges (Shocker, Flame
-//! Thrower, ...) shows them in its cell the way the battle panel shows them for the weapon in hand
-//! (`draw_charges`), which the original list never did.
+//! **Charges and ammo**: a weapon with charges (Shocker, Flame Thrower, ...) or one that fires
+//! ammo shows them in its cell the way the battle panel shows them for the weapon in hand
+//! (`draw_charges`, `draw_ammo`), which the original list never did.
+//!
+//! **Ammo entries** are left out (`shown`), since each weapon shows its ammo: the list keeps the
+//! things a hero uses. They stay while a give picks its item (`ITEM_PICKING`: the panel's give
+//! button opens the list for that), so ammo can still be handed to another hero, and with
+//! `--original-item-list-ammo`. The game's list is filled and sorted as before; only what is drawn
+//! and clicked skips them, so the order is the game's.
 
 use crate::state;
 use bridge::battle::{BATTLE_RUNNING, enter_aim_mode, enter_battle_give_item_mode, enter_battle_use_item_mode, enter_give_item_mode, enter_use_item_mode};
 use bridge::canvas::{draw_text, draw_text_centred};
-use bridge::heroes::{ACTIVE_HERO, draw_portrait, hero_update_held, hero_weapon_listed};
+use bridge::heroes::{ACTIVE_HERO, Hero, draw_portrait, hero_update_held, hero_weapon_listed};
 use bridge::input::{LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, mouse_button_pressed};
 use bridge::interface::item_tooltip_set;
-use bridge::items::{Item, KIND_AMMO, PLACE_BAG, PLACE_HAND, item_set_place};
+use bridge::items::{Item, KIND_AMMO, PLACE_BAG, PLACE_HAND, find_owner_item_stack, item_set_place};
 use bridge::panel::{
     ITEM_LIST_CELL, ITEM_LIST_OPEN, ITEM_PICKING, ItemList, ItemListEntry, PANEL_SPRITES, item_list_close, panel_ammo_refresh,
     scroll_widget_set, scroll_widget_update,
@@ -83,11 +89,11 @@ const KEEP_BOTTOM: i32 = 40;
 const SCROLL_DX: i32 = 81;
 const SCROLL_DY: i32 = 26;
 const SCROLL_TRACK: i32 = 175;
-/// The fonts of the counts in the cells and of the charges.
+/// The fonts of the counts in the cells and of the charges and ammo.
 const COUNT_FONT: u32 = 3;
 const CHARGES_FONT: u32 = 2;
-/// Where a cell's count is (from its right and its top), its battery and the charges' number
-/// (from its left and its top).
+/// Where a cell's count is (from its right and its top), its battery or ammo frame and the
+/// charges' or ammo's number (from its left and its top: the panel's places in its weapon slot).
 const COUNT_DX: i32 = 14;
 const COUNT_DY: i32 = 7;
 const BATTERY_DX: i32 = 3;
@@ -97,6 +103,8 @@ const CHARGES_DY: i32 = 43;
 /// The frame of an item's sprite set the list draws, and the panel's frame marking an item in use.
 const ITEM_FRAME: u32 = 1;
 const USED_MARK: u32 = 0x2b;
+/// The frame of the panel's sprite set (game_box.spr) for ammo, drawn where the battery is.
+const FRAME_AMMO: u32 = 0x2c;
 /// The frames of the panel's sprite set (game_box.spr, 21x20) for charges: a red battery (drawn
 /// with the number when the count is above 0) and a green one (drawn alone at 0).
 const FRAME_COUNT: u32 = 0x2d;
@@ -132,10 +140,9 @@ impl Layout {
     }
 }
 
-/// Works the layout out and fits the scroll bar to it: at the right end and the new bottom, its
-/// range and step.
-fn layout(this: ItemList) -> Layout {
-    let count = this.count().get();
+/// Works the layout out for `count` entries shown and fits the scroll bar to it: at the right
+/// end and the new bottom, its range and step.
+fn layout(this: ItemList, count: i32) -> Layout {
     let (rows, cols) = (rows(count), columns(count));
     let l = Layout { rows, cols, x: this.x().get() as i32, y: this.y().get() as i32 - ROW_PITCH * (rows - BASE_ROWS) };
     let scroll = this.scroll();
@@ -161,6 +168,14 @@ fn first_shown(this: ItemList, rows: i32) -> i32 {
 /// Entry `index` of the list.
 fn entry(this: ItemList, index: i32) -> Option<ItemListEntry> {
     this.entries().get()?.entry(index as u32).get()
+}
+
+/// The entries the list shows, as indices of the game's list: all but ammo, or all of them while
+/// a give picks its item or with `--original-item-list-ammo`.
+fn shown(this: ItemList) -> Vec<i32> {
+    let all = ITEM_PICKING.get() || state().original_item_list_ammo;
+    let is_ammo = |i: i32| entry(this, i).and_then(|e| e.item().get()).is_some_and(|item| item.kind_number() == KIND_AMMO);
+    (0..this.count().get()).filter(|&i| all || !is_ammo(i)).collect()
 }
 
 /// The screen rectangle (left, top, right, bottom) of item number `n` (counted from the first
@@ -282,7 +297,9 @@ pub(crate) fn number_colour() -> u32 {
 
 /// Hook on `item_list_update` (true when the mouse is over the list).
 pub fn update(this: ItemList) -> Flow<u32> {
-    let l = layout(this);
+    let shown = shown(this);
+    let count = shown.len() as i32;
+    let l = layout(this, count);
     let scroll = this.scroll();
     scroll_widget_update(scroll);
     let hero = ACTIVE_HERO.get();
@@ -294,7 +311,6 @@ pub fn update(this: ItemList) -> Flow<u32> {
         item_list_close(this);
         return Flow::Done(1);
     }
-    let count = this.count().get();
     let first = first_shown(this, l.rows);
     let (mx, my) = (MOUSE_X.get(), MOUSE_Y.get());
     for n in 0..l.slots() {
@@ -305,7 +321,7 @@ pub fn update(this: ItemList) -> Flow<u32> {
         if index >= count {
             break;
         }
-        let item = entry(this, index).and_then(|e| e.item().get());
+        let item = entry(this, shown[index as usize]).and_then(|e| e.item().get());
         item_tooltip_set(item, hero);
         if mouse_button_pressed(LEFT_BUTTON) == 0 {
             break;
@@ -374,19 +390,38 @@ fn draw_charges(item: Item, r: (i32, i32, i32, i32)) {
     with_game_str(charges.to_string().as_bytes(), |text| draw_text_centred(CHARGES_FONT, r.0 + CHARGES_DX, r.1 + CHARGES_DY, text, colour, false));
 }
 
+/// The ammo of a weapon that fires it, drawn in its cell the way the battle panel draws it for
+/// the hero's weapon slot (`battle_panel_draw`): the ammo frame where the battery goes and the
+/// number of the hero's own stack of the weapon's ammo id (as `panel_ammo_refresh` counts it; 0
+/// without a stack), also at 0. The panel draws it only for an ammo id above 0.
+fn draw_ammo(item: Item, hero: Hero, r: (i32, i32, i32, i32)) {
+    if item.weapon() == 0 {
+        return;
+    }
+    let Some(id) = item.ammo_id().filter(|&id| id as i32 > 0) else { return };
+    let Some(owner) = hero.name() else { return };
+    let ammo = find_owner_item_stack(id, owner).and_then(|stack| stack.count().get()).map_or(0, |c| c.get() as i32);
+    if let Some(marks) = PANEL_SPRITES.get() {
+        draw_sprite_frame(marks, r.0 + BATTERY_DX, r.1 + BATTERY_DY, FRAME_AMMO, None);
+    }
+    let colour = number_colour();
+    with_game_str(ammo.to_string().as_bytes(), |text| draw_text_centred(CHARGES_FONT, r.0 + CHARGES_DX, r.1 + CHARGES_DY, text, colour, false));
+}
+
 /// Hook on `item_list_draw`.
 pub fn draw(this: ItemList) -> Flow {
     let Some(set) = this.sprites().get() else {
         return Flow::Done(());
     };
-    let count = this.count().get();
+    let shown = shown(this);
+    let count = shown.len() as i32;
     if state().trace {
         let shape = (count, rows(count), columns(count));
         if LAST.swap(shape.0 * 256 + shape.1 * 16 + shape.2, Ordering::Relaxed) != shape.0 * 256 + shape.1 * 16 + shape.2 {
             eprintln!("gorky17: item list: {} entries, {} rows, {} columns", shape.0, shape.1, shape.2);
         }
     }
-    let l = layout(this);
+    let l = layout(this, count);
     draw_background(&l, set);
     // The scroll bar (arrows and handle).
     this.scroll().draw();
@@ -397,7 +432,7 @@ pub fn draw(this: ItemList) -> Flow {
         if index >= count {
             break;
         }
-        let Some(entry) = entry(this, index) else { continue };
+        let Some(entry) = entry(this, shown[index as usize]) else { continue };
         let Some(item) = entry.item().get() else { continue };
         let Some(sprite) = item.sprite().get() else { continue };
         let r = cell(&l, n);
@@ -411,6 +446,9 @@ pub fn draw(this: ItemList) -> Flow {
             with_game_str(owned.to_string().as_bytes(), |text| draw_text(COUNT_FONT, r.2 - COUNT_DX, r.1 + COUNT_DY, text, colour, true));
         }
         draw_charges(item, r);
+        if let Some(hero) = ACTIVE_HERO.get() {
+            draw_ammo(item, hero, r);
+        }
         crate::game::items::item_badges::draw(item, ACTIVE_HERO.get(), r.0, r.1, r.2, r.3);
         if entry.used().get() {
             with_rect(r.0 - 1, r.1, r.2, r.3, |rect| draw_portrait(Some(rect), PANEL_SPRITES.get(), USED_MARK));
