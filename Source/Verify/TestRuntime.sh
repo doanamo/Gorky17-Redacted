@@ -131,6 +131,11 @@ group_smoke() {
     cargo test --offline --quiet --manifest-path Source/Bridge/Cargo.toml > "$d/bridge_tests.txt" 2>&1
     set -e
     expect "bridge tests passed"               "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/bridge_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "2 passed"
+    # The declaration attributes' own tests (what they refuse to build).
+    set +e
+    cargo test --offline --quiet --manifest-path Source/Bridge/macros/Cargo.toml > "$d/macro_tests.txt" 2>&1
+    set -e
+    expect "bridge macro tests passed"         "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/macro_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "1 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
     Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1

@@ -205,6 +205,11 @@ fn game_function_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
         if !function.sig.inputs.is_empty() || !matches!(function.sig.output, ReturnType::Default) {
             return Err(Error::new(function.sig.span(), "an untyped game function is declared as `fn name();`"));
         }
+        // A replace hook needs the arguments and result: without them there is no `replace`
+        // or `original`, yet the recompiler and the startup check would count it as hooked.
+        if hook == Some(HookKind::Replace) {
+            return Err(Error::new(function.sig.span(), "`hook = replace` needs a typed function: give its convention and signature"));
+        }
         return Ok(quote! {
             #(#docs)*
             #vis mod #name {
@@ -500,4 +505,23 @@ fn vtable_impl(args: Tokens, item: Tokens) -> syn::Result<Tokens> {
             #(#out)*
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::game_function_impl;
+    use quote::quote;
+
+    fn error(args: super::Tokens, item: super::Tokens) -> Option<String> {
+        game_function_impl(args, item).err().map(|e| e.to_string())
+    }
+
+    #[test]
+    fn hooks_on_untyped_functions() {
+        // An entry hook needs no signature; a replace hook does.
+        assert_eq!(error(quote!(0x0040_1000, untyped, guess, hook = entry), quote!(pub fn f();)), None);
+        let refused = error(quote!(0x0040_1000, untyped, guess, hook = replace), quote!(pub fn f();));
+        assert!(refused.is_some_and(|e| e.contains("needs a typed function")));
+        assert_eq!(error(quote!(0x0040_1000, cdecl, guess, hook = replace), quote!(pub fn f(a: u32) -> u32;)), None);
+    }
 }

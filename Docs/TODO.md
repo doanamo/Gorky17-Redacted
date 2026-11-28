@@ -68,7 +68,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
-- `#[game_function(..., untyped, hook = replace)]` compiles without making `replace` or `original`, yet the function counts as hooked, so every start stops with "declared hooked but has no hook"; the macro should refuse it [Bridge · Low]
 - `span_patch.rs`' test no longer covers the patcher's two legitimate callers (the runtime cannot build those `Caller`s): the bridge should declare them so the test can check they are not redirected [Verify · Low]
 - `RunReports.sh` fails in a worktree with its default output folder: Ghidra's headless analyzer refuses a project path with an element starting with `.` (`.worktrees`), and the absolute path fails too as it holds a space and `$logs` is unquoted. Workaround: pass a symlink without dot or space to `Tools/Analysis/Output` as the output folder [Analysis · Medium]
 - The shadow map's per-object code (`render/shadows/map.rs`: caster test, feet depth samples) takes the drawn object from the location's current object (0x592868), which the late drawing pass leaves at the main pass's last object, so a dying enemy's fade-out could be taken for that object (a hero, say, whose shadow then gains the fading body). Check with `ReproDeath.sh` and `--log-shadow`, and take the character as `render/models/mod.rs` does if so [Graphics · Low]
