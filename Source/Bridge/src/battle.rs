@@ -499,8 +499,8 @@ pub fn game_over_update();
 #[game_function(0x0045_46d0, untyped, sure)]
 pub fn game_over_draw();
 
-/// A battle won: the heroes play their victory animation (kind 0x12), the victory mode 0x64fd68 becomes current (90 and 150 ticks); --victory calls it.
-#[game_function(0x0045_4890, thiscall, sure)]
+/// A battle won: the heroes play their victory animation (kind 0x12), the victory mode 0x64fd68 becomes current (90 and 150 ticks); --victory calls it; hooked (enemy_health.rs).
+#[game_function(0x0045_4890, thiscall, sure, hook = replace)]
 pub fn victory_start(this: BattleMode);
 
 /// The victory mode's update: counts down, plays the music 'victory', then (or on a click) victory_end.
