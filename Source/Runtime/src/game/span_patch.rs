@@ -43,10 +43,15 @@ pub fn patch(copy: u32, frame: u32, z_buffer: u32, texture: u32, light_table: u3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bridge::software::SPAN_PATCH_RIGHT;
 
     #[test]
     fn only_the_slip_is_redirected() {
         assert!(applies(SPAN_PATCH_SLIP, false));
         assert!(!applies(SPAN_PATCH_SLIP, true));
+        // The patcher's own two calls keep it.
+        for right in SPAN_PATCH_RIGHT {
+            assert!(!applies(right, false));
+        }
     }
 }
