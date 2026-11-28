@@ -11,6 +11,10 @@
 //! --save-sound records them, following the virtual clock), and
 //! miles.rs follows a sound's progress by the clock alone (in every mode), so what the game sees
 //! never depends on the audio thread.
+//!
+//! **Music on and off** (Cmd+M, window.rs): the voices of the game's music (miles.rs marks them)
+//! fade out over MUSIC_FADE and stay silent, while the game goes on playing them as before, so
+//! they fade back in where the music has got to. Nothing the game sees changes.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{Arc, Mutex};
@@ -27,6 +31,8 @@ struct Voice {
     right: f32,
     /// Stopped: frames left of its fade-out (FADE long); None while it plays.
     fading: Option<usize>,
+    /// One of the game's music tracks (Cmd+M silences those).
+    music: bool,
 }
 
 /// A stopped sound fades out over this many frames (10 ms) instead of ending mid-wave, which
@@ -35,9 +41,22 @@ const FADE: usize = 441;
 /// The id of voices fading out: no longer the game's sound (it may start the same handle again).
 const FADED: u32 = u32::MAX;
 
+/// Seconds the music takes to fade out or back in at Cmd+M.
+const MUSIC_FADE: f32 = 0.25;
+
+/// The player has turned the music off (Cmd+M); the mixer fades it towards this.
+static MUSIC_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Cmd+M: turns the music off, or on again; returns whether it is now off.
+pub fn toggle_music() -> bool {
+    !MUSIC_OFF.fetch_xor(true, std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Default)]
 struct Mixer {
     voices: Vec<Voice>,
+    /// How far the music is faded down: 0 heard in full, 1 silent.
+    music_down: f32,
 }
 
 impl Mixer {
@@ -51,10 +70,19 @@ impl Mixer {
 
     /// Adds the voices into `out`: stereo frames at the mixer's rate, one sound frame each.
     fn mix(&mut self, out: &mut [f32]) {
+        self.mix_music_off(out, MUSIC_OFF.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// `mix`, with the music fading towards off (`music_off`) or on.
+    fn mix_music_off(&mut self, out: &mut [f32], music_off: bool) {
         out.fill(0.0);
+        let (from, target) = (self.music_down, if music_off { 1.0 } else { 0.0 });
+        let step = 1.0 / (MUSIC_FADE * crate::platform::mac::ffmpeg::MIX_RATE as f32);
+        // How far down the music is after `frames` more frames.
+        let down = |frames: usize| if from < target { (from + step * frames as f32).min(target) } else { (from - step * frames as f32).max(target) };
         self.voices.retain_mut(|v| {
             let frames = v.samples.len() / 2;
-            for frame in out.chunks_mut(2) {
+            for (k, frame) in out.chunks_mut(2).enumerate() {
                 let fade = match v.fading.as_mut() {
                     Some(0) => return false,
                     Some(n) => {
@@ -62,7 +90,7 @@ impl Mixer {
                         *n as f32 / FADE as f32
                     }
                     None => 1.0,
-                };
+                } * if v.music { 1.0 - down(k + 1) } else { 1.0 };
                 if v.at >= frames {
                     if v.plays == 1 || frames == 0 {
                         return false;
@@ -79,6 +107,7 @@ impl Mixer {
             }
             true
         });
+        self.music_down = down(out.len() / 2);
         for s in out.iter_mut() {
             *s = s.clamp(-1.0, 1.0);
         }
@@ -163,12 +192,13 @@ impl Audio {
     // right moment of the recording even where no frame was flipped (videos).
 
     /// Starts sound `id` from its beginning (stopping it first if it plays), `plays` times
-    /// (0 = for ever), at the given volumes (0.0-1.0 each side).
-    pub fn play(&mut self, now: std::time::Duration, id: u32, samples: Arc<Vec<i16>>, plays: u32, left: f32, right: f32) {
+    /// (0 = for ever), at the given volumes (0.0-1.0 each side); `music`: one of the game's
+    /// music tracks.
+    pub fn play(&mut self, now: std::time::Duration, id: u32, samples: Arc<Vec<i16>>, plays: u32, left: f32, right: f32, music: bool) {
         self.record_until(now);
         let mut m = self.voices();
         m.fade_out(|v| v.id == id);
-        m.voices.push(Voice { id, samples, at: 0, plays, left, right, fading: None });
+        m.voices.push(Voice { id, samples, at: 0, plays, left, right, fading: None, music });
     }
 
     pub fn set_volume(&mut self, now: std::time::Duration, id: u32, left: f32, right: f32) {
@@ -280,13 +310,13 @@ mod tests {
         // the voice is gone.
         let mut m = Mixer::default();
         let s = Arc::new(vec![16384i16, -16384, 8192, 0]);
-        m.voices.push(Voice { id: 1, samples: s.clone(), at: 0, plays: 2, left: 1.0, right: 0.5, fading: None });
+        m.voices.push(Voice { id: 1, samples: s.clone(), at: 0, plays: 2, left: 1.0, right: 0.5, fading: None, music: false });
         let mut out = [9.0f32; 10];
         m.mix(&mut out);
         assert_eq!(out[..8], [0.5, -0.25, 0.25, 0.0, 0.5, -0.25, 0.25, 0.0]);
         assert!(m.voices.is_empty());
         // For ever (0): still there after many rounds.
-        m.voices.push(Voice { id: 2, samples: s, at: 0, plays: 0, left: 1.0, right: 1.0, fading: None });
+        m.voices.push(Voice { id: 2, samples: s, at: 0, plays: 0, left: 1.0, right: 1.0, fading: None, music: false });
         let mut big = [0.0f32; 1000];
         m.mix(&mut big);
         assert_eq!(m.voices.len(), 1);
@@ -296,7 +326,7 @@ mod tests {
     fn stopping_fades_out() {
         // A steady sound stopped: it falls to 0 over FADE frames, step by step, and is then gone.
         let mut m = Mixer::default();
-        m.voices.push(Voice { id: 7, samples: Arc::new(vec![16384i16; 2 * 2000]), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None });
+        m.voices.push(Voice { id: 7, samples: Arc::new(vec![16384i16; 2 * 2000]), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None, music: false });
         m.fade_out(|v| v.id == 7);
         let mut out = vec![0.0f32; 2 * (FADE + 10)];
         m.mix(&mut out);
@@ -304,6 +334,31 @@ mod tests {
         assert!(out.chunks(2).zip(out.chunks(2).skip(1)).all(|(a, b)| b[0] <= a[0] && a[0] - b[0] < 0.002));
         assert_eq!(out[2 * (FADE - 1)], 0.0);
         assert!(m.voices.is_empty());
+    }
+
+    #[test]
+    fn music_fades_out_and_back_in() {
+        // Music and an effect, both steady: turned off, only the music falls, step by step, to
+        // silence after MUSIC_FADE, and stays there while it goes on playing; turned on, it rises
+        // back the same way.
+        let mut m = Mixer::default();
+        let steady = Arc::new(vec![16384i16; 2 * 1000]);
+        m.voices.push(Voice { id: 1, samples: steady.clone(), at: 0, plays: 0, left: 1.0, right: 0.0, fading: None, music: true });
+        m.voices.push(Voice { id: 2, samples: steady, at: 0, plays: 0, left: 0.0, right: 1.0, fading: None, music: false });
+        let fade = (MUSIC_FADE * crate::platform::mac::ffmpeg::MIX_RATE as f32) as usize;
+        let mut out = vec![0.0f32; 2 * fade];
+        m.mix_music_off(&mut out, true);
+        assert!(out[0] < 0.5 && out[0] > 0.499);
+        assert!(out.chunks(2).zip(out.chunks(2).skip(1)).all(|(a, b)| b[0] <= a[0] && a[0] - b[0] < 1e-4));
+        assert!(out[2 * (fade - 1)].abs() < 1e-6);
+        assert!(out.chunks(2).all(|f| f[1] == 0.5));
+        m.mix_music_off(&mut out, true);
+        assert!(out.chunks(2).all(|f| f[0] == 0.0 && f[1] == 0.5));
+        assert_eq!(m.voices.len(), 2);
+        m.mix_music_off(&mut out, false);
+        assert!(out[0] > 0.0 && out[0] < 0.001);
+        assert!(out.chunks(2).zip(out.chunks(2).skip(1)).all(|(a, b)| b[0] >= a[0]));
+        assert!((out[2 * (fade - 1)] - 0.5).abs() < 1e-6);
     }
 
     /// What the conversion to 48 kHz adds to a tone at -6 dBFS, in dB below the tone: the
@@ -318,7 +373,7 @@ mod tests {
             [v, v]
         }).collect();
         let mixer = Arc::new(Mutex::new(Mixer::default()));
-        mixer.lock().unwrap().voices.push(Voice { id: 1, samples: Arc::new(tone), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None });
+        mixer.lock().unwrap().voices.push(Voice { id: 1, samples: Arc::new(tone), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None, music: false });
         let mut o = Output::new(mixer, rate).unwrap();
         let mut out = vec![0.0f32; 24_000 * channels];
         o.fill(&mut out, channels);

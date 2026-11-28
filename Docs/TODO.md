@@ -120,6 +120,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Check that every option the game offers is kept between runs (`Saves/Registry.reg`) (from the Phase 4 roadmap) [Low]
 - Change `Saves/Registry.reg` into a readable config file (INI, JSON or similar) [Medium]
+- Remember the music's Cmd+M off/on state between runs (`audio.rs`), and show a toast when it changes [Low]
 
 ## Optimisation
 

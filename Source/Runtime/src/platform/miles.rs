@@ -33,6 +33,8 @@ struct Sound {
     halted: bool,
     volume: u32,
     pan: u32,
+    /// Loaded by the game's music player (load_music): Cmd+M turns it off.
+    music: bool,
 }
 
 impl Sound {
@@ -189,7 +191,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             let handle = match decoded {
                 Ok((samples, what)) => {
                     let handle = SOUND_HANDLES + 4 * m.sounds.len() as u32;
-                    let snd = Sound { samples, started: None, halted: false, volume: 127, pan: 64 };
+                    let snd = Sound { samples, started: None, halted: false, volume: 127, pan: 64, music: crate::game::menus::soundtrack::loading_music() };
                     if trace {
                         eprintln!("  sound {handle:#x}: {what}, {size} bytes, {:.2} s", snd.length().as_secs_f64());
                     }
@@ -223,7 +225,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
                     snd.halted = false;
                     let (l, r) = snd.sides();
                     if let Some(a) = m.audio.as_mut() {
-                        a.play(now, h, snd.samples.clone(), plays, l, r);
+                        a.play(now, h, snd.samples.clone(), plays, l, r, snd.music);
                     }
                     if trace {
                         eprintln!("  sound {h:#x} plays {} at {} ms", if plays == 0 { "for ever".to_string() } else { format!("{plays}x") }, now.as_millis());
@@ -296,7 +298,7 @@ mod tests {
         wav.extend_from_slice(&pcm);
         let (samples, what) = decode(&wav).unwrap();
         assert_eq!(what, "WAV, 22050 Hz, 1 channel(s), 16 bits");
-        let mut snd = Sound { samples: Arc::new(samples), started: None, halted: false, volume: 127, pan: 64 };
+        let mut snd = Sound { samples: Arc::new(samples), started: None, halted: false, volume: 127, pan: 64, music: false };
         assert!((snd.length().as_secs_f64() - 0.5).abs() < 0.002);
         // Status by the clock: loaded, playing twice its length, then done.
         let t = Duration::from_secs(10);

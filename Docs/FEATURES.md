@@ -58,6 +58,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Video skip**: one key or click skips all the start-up videos; cinematics skip with Escape only. `video_skip.rs`. Off: `--original-video-skip`.
 - **Video volume** follows the effects volume. `amstream.rs`. Off: `--original-video-volume`.
 - **GOG soundtrack** plays instead of the game's music when present, at the game's loudness. `soundtrack.rs`. Off: `--original-music` (`--soundtrack`, `--soundtrack-levels`).
+- **Music off and on**: Cmd+M fades the music out or back in over a quarter of a second; effects, speech and videos keep playing. `audio.rs`. Off: none.
 
 ## Interface
 - **Continue** in the main menu: loads the newest save. `continue_game.rs`. Off: none.

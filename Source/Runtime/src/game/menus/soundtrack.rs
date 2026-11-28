@@ -9,8 +9,8 @@
 //! the positional sounds' check, `f_004504b0`), so a track of another length changes only where
 //! it ends or loops, not the game's timing.
 //!
-//! **The hook** (on `load_music`, the original always runs): when the original will
-//! load a track, its name is noted; Miles' `AIL_quick_load_mem` (miles.rs) then takes the note
+//! **The hook** (on `load_music`, the original always runs, called from the hook): when the
+//! original will load a track, its name is noted; Miles' `AIL_quick_load_mem` (miles.rs) then takes the note
 //! and, if the soundtrack has that track, decodes the OST file instead of the game's bytes.
 //! **At the game's loudness:** the OST is mastered 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB
 //! quieter), which put the music too loud against the effects and speech, so each track is
@@ -22,6 +22,9 @@
 //! before the title are ignored, as is case). `--soundtrack <folder>` reads another folder;
 //! `--original-music` plays the game's own music (the tests do, so a soundtrack present doesn't
 //! change their sound).
+//!
+//! **Music marked as music:** whatever Miles loads while the original runs is a music track, so
+//! miles.rs marks it, the soundtrack's or the game's, for Cmd+M (audio.rs, music on and off).
 
 use bridge::sound::{MILES_ON, MusicPlayer};
 use bridge::{Flow, GameStr};
@@ -64,6 +67,8 @@ pub struct Soundtrack {
     folder: Option<PathBuf>,
     /// The track load_music is about to give to AIL_quick_load_mem.
     pending: Option<String>,
+    /// load_music's original is running: what Miles loads now is music.
+    loading: bool,
     /// --soundtrack-levels: the OST as mastered, not at the game's loudness.
     own_levels: bool,
     /// Decoded OST tracks, levelled, by game name (None: none in the folder or not decodable),
@@ -80,22 +85,37 @@ impl Soundtrack {
     }
 }
 
-/// Hook on `load_music` (f_0040eed0): notes the name when the original will load it; the
-/// original always runs.
-pub fn load_music(player: MusicPlayer, slot: u32, name: Option<GameStr>, _once: u32) -> Flow {
+/// Hook on `load_music` (f_0040eed0): notes the name when the original will load it, then runs
+/// the original, marking what it loads as music.
+pub fn load_music(player: MusicPlayer, slot: u32, name: Option<GameStr>, once: u32) -> Flow {
+    note_track(player, slot, name);
+    crate::state().soundtrack.loading = true;
+    bridge::sound::load_music::original(player, slot, name, once);
+    let st = &mut crate::state().soundtrack;
+    st.loading = false;
+    st.pending = None;
+    Flow::Done(())
+}
+
+/// Whether load_music's original is running (miles.rs: the sound loaded now is music).
+pub fn loading_music() -> bool {
+    crate::state().soundtrack.loading
+}
+
+/// Notes the track load_music's original will load, when the soundtrack is on.
+fn note_track(player: MusicPlayer, slot: u32, name: Option<GameStr>) {
     let st = &mut crate::state().soundtrack;
     st.pending = None;
     if st.folder.is_none() || MILES_ON.get() == 0 {
-        return Flow::RunOriginal;
+        return;
     }
-    let Some(name) = name else { return Flow::RunOriginal };
+    let Some(name) = name else { return };
     let name = read_name(name);
     // The original's own check: the slot already holds this track.
     if read_name(player.slot(slot).name()).eq_ignore_ascii_case(&name) {
-        return Flow::RunOriginal;
+        return;
     }
     st.pending = Some(name);
-    Flow::RunOriginal
 }
 
 /// A track's name, at most 0x20 bytes (a slot's buffer).

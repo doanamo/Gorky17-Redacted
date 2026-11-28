@@ -335,7 +335,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
                     // The game's master volume for effects (`sound::MASTER_VOLUME`, set from
                     // `mvolume`): the videos follow it too.
                     let master = if s.video_master_volume { bridge::sound::MASTER_VOLUME.get().clamp(0.0, 1.0) as f32 } else { 1.0 };
-                    audio.play(at, sound_voice(this), samples, 1, master, master)
+                    audio.play(at, sound_voice(this), samples, 1, master, master, false)
                 }
                 None => audio.stop(at, sound_voice(this)),
             }

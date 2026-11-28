@@ -449,6 +449,7 @@ Entry points: `miles.rs`, `audio.rs`, `ffmpeg.rs`.
 ### Mixer and output
 - **Voices add like Miles':** samples can clip where voices overlap; this is the original's behaviour.
 - **Stopping fades out over 10 ms:** the game routinely starts and immediately halts sounds (e.g. the click when loading a save); a hard cut would click.
+- **Music off and on (Cmd+M)** fades only the mixer's music voices (0.25 s), so the game keeps playing and crossfading its tracks unaware, and the music comes back where it has got to. A music voice is any sound Miles loads while `load_music` (`f_0040eed0`) runs: the game loads every track there and nothing else, and speech and video sound stay audible. The setting is not saved. Cmd+M is free: winit's menu has no Minimize item (Cmd+M usually minimises a Mac window). Check: the mixer's unit test; input scripts can't send Cmd+M, so hearing it needs a real run.
 - **Deterministic and background runs open no device.** Recordings of the same deterministic run are byte-identical (`TestRuntime.sh golden`).
 
 ### Volume options

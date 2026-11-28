@@ -547,6 +547,15 @@ impl ApplicationHandler<Request> for App {
                         }
                         return;
                     }
+                    // Cmd+M is ours too (music off and on, audio.rs): the window has no Minimize
+                    // menu item to take it (winit's menu has none).
+                    if code == KeyCode::KeyM && self.modifiers.super_key() && !self.modifiers.control_key() && !self.modifiers.alt_key() {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            let off = crate::platform::mac::audio::toggle_music();
+                            eprintln!("gorky17: music {}", if off { "off" } else { "on" });
+                        }
+                        return;
+                    }
                     if crate::game::menus::quick_save::key(code, event.state == ElementState::Pressed, event.repeat, self.modifiers.super_key()) {
                         return;
                     }
