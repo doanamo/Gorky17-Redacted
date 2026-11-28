@@ -1,4 +1,4 @@
-# Widescreen: the camera move a battle starts after a step (widescreen.rs, camera_move;
+# Widescreen: the camera move a battle starts after a step (widescreen.rs, camera_jump;
 # ReproBattle.sh --widescreen 854). Loads the battle repro save and walks into the first battle as
 # Battle.txt does, then makes Cole Sullivan step: a click on him enters step mode, a click on the
 # tile next to him steps there, and the game moves the camera to him (f_004c8f40). Coordinates are

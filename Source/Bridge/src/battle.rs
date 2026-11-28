@@ -118,16 +118,16 @@ pub fn battle_mode_update();
 pub fn ground_point_act();
 
 /// Starts the battle summary (mode 0x650460, vtable 0x508c40): box at x 10 (a width patch: centred), y 50, the heroes' rows, the scroll bar, the Close rectangle 0x524788 moved once; hooked (widescreen.rs).
-#[game_function(0x0045_1d70, untyped, sure)]
-pub fn battle_summary_start();
+#[game_function(0x0045_1d70, thiscall, sure)]
+pub fn battle_summary_start(this: BattleSummary);
 
 /// The battle summary's per-frame update (its rows, scroll bar, the Close button at 0x524788); hooked: the box, scroll bar and button re-placed when the frame's width changes (widescreen.rs).
-#[game_function(0x0045_1f60, untyped, sure)]
-pub fn battle_summary_update();
+#[game_function(0x0045_1f60, thiscall, sure)]
+pub fn battle_summary_update(this: BattleSummary) -> u32;
 
 /// Draws the battle summary from its x, y (+0x260, +0x264): frame, each hero's row (portrait, name, results), Close; hooked as the update.
-#[game_function(0x0045_2120, untyped, sure)]
-pub fn battle_summary_draw();
+#[game_function(0x0045_2120, thiscall, sure)]
+pub fn battle_summary_draw(this: BattleSummary);
 
 /// The attack aiming mode's per-frame update: right click cancels, left click attacks the tile under the mouse; hooked (aim.rs) so a click on the battle panel cancels.
 #[game_function(0x0045_2520, thiscall, sure)]
@@ -194,6 +194,45 @@ pub fn game_over_start(this: BattleMode);
 pub const GAME_OVER_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fdc0));
 /// The victory mode (the heroes' victory animation, then the battle summary).
 pub const VICTORY_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fd68));
+
+/// The game over screen's own fields.
+#[game_struct]
+pub struct GameOverScreen {
+    /// Its picture: a 640 x 480 copy of the screen and a header (game_over_start allocates it).
+    #[at(0x10)]
+    picture: Option<crate::crt::HeapBlock>,
+}
+pub const GAME_OVER_SCREEN: GameOverScreen = GameOverScreen(crate::value::fixed(0x0064_fdc0));
+/// game_over_draw's call of screen_rect_draw (its picture).
+pub const GAME_OVER_PICTURE_DRAW: crate::Caller = crate::Caller(0x0045_46f4);
+
+/// The battle summary (a mode).
+#[game_struct]
+pub struct BattleSummary {
+    /// The box's place.
+    #[at(0x260)]
+    x: i32,
+    #[at(0x264)]
+    y: i32,
+    /// Its scroll bar's x (the scroll bar object at +0x268 keeps it at its +8).
+    #[at(0x270)]
+    scroll_x: i32,
+}
+/// The summary's Close button rectangle, and whether it is still unmoved (battle_summary_start
+/// moves it by the box's place the first time).
+pub const SUMMARY_CLOSE_RECT: crate::sprites::Rect = crate::sprites::Rect(crate::value::fixed(0x0052_4788));
+pub const SUMMARY_CLOSE_RECT_UNMOVED: Var<u32> = Var::at(0x0052_479c);
+
+/// A battle message (the turn texts, the texts at map points).
+#[game_struct]
+pub struct ScreenMessage {
+    /// The point its text is centred on.
+    #[at(0x2fc)]
+    x: i32,
+    /// Set when pinned to the screen (only the turn texts), else at a map point.
+    #[at(0x304)]
+    pinned: u32,
+}
 
 /// The game over mode's update: after the wait fades the location out, copies the screen's 640 x 480 into the buffer (screen_rect_copy; widened by a width patch), then the YES/NO choice by the mouse's y (above 340: yes) and keys.
 #[game_function(0x0045_4380, untyped, sure)]
@@ -264,8 +303,8 @@ pub fn selection_brackets_draw();
 pub fn battle_use_healing_item();
 
 /// Battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first).
-#[game_function(0x0049_7b90, untyped, guess)]
-pub fn screen_to_ground();
+#[game_function(0x0049_7b90, cdecl, guess)]
+pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> u32;
 
 /// (opening) starts the enemies' turn: the EnemyStartTurn script, the turn's flags, the start countdown 0x6c4ea0 (80 ticks; 0 when opening is set: the battle's first turn, the enemies appearing).
 #[game_function(0x0049_8310, untyped, sure)]
@@ -304,5 +343,5 @@ pub fn message_init();
 pub fn message_update();
 
 /// Draws a battle message: the text in the menu font (draw_menu_text) centred on +0x2fc, +0x300, minus the camera unless +0x304 is set (pinned: only the turn texts), faded by its state; hooked: pinned ones centred in the frame's width every frame (widescreen.rs).
-#[game_function(0x004c_8d50, untyped, sure)]
-pub fn message_draw();
+#[game_function(0x004c_8d50, thiscall, sure)]
+pub fn message_draw(this: ScreenMessage);

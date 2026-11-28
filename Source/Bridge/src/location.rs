@@ -1,7 +1,7 @@
 //! The location screen (screen 1): changing location, the loading screen, drawing a frame, the caption.
 
-use bridge_macros::game_function;
-use crate::Var;
+use bridge_macros::{game_function, game_struct};
+use crate::{Caller, Var};
 use crate::world::WorldObject;
 
 /// The object the location is drawing: location_frame sets it in its main pass (only with shadows on); the late pass (statuses, a dying enemy's fade-out) leaves the main pass's last.
@@ -18,6 +18,18 @@ pub const LOADING_COUNTER: Var<u32> = Var::at(0x0054_c794);
 pub const LOADING_FRAMES: Var<u32> = Var::at(0x0054_c530);
 /// The loaded loading animation (0 if none).
 pub const LOADING_ANIMATION: Var<u32> = Var::at(0x0054_c528);
+/// The loading animation's frames' table: its first frame's size.
+pub const LOADING_FRAME_TABLE: Var<Option<SpriteFrameSize>> = Var::at(0x0054_c534);
+
+/// A sprite frame's entry: its size (+4: the width in the low 15 bits, the height in the high 16).
+#[game_struct]
+pub struct SpriteFrameSize {
+    #[at(0x4)]
+    size: u32,
+}
+
+/// draw_screen's call of location_frame_thunk (the fades between locations call it too).
+pub const LOCATION_FRAME_FROM_DRAW_SCREEN: Caller = Caller(0x0040_5e46);
 /// True while loading_animation_thread is alive.
 pub const LOADING_THREAD_ALIVE: Var<bool> = Var::at(0x0054_c790);
 /// True while loading_animation_thread may draw (the loading functions switch it off and on).
@@ -48,7 +60,7 @@ pub fn debug_keys_update();
 pub fn location_frame();
 
 /// Jumps to location_frame (draw_screen's screen 1; the fades call it too); hooked (widescreen.rs).
-#[game_function(0x0042_da80, untyped, sure)]
+#[game_function(0x0042_da80, cdecl, sure)]
 pub fn location_frame_thunk();
 
 /// Stretches one row of 16-bit pixels, nearest neighbour, with a 16.16 fixed-point step (draw_background_scaled's rows).

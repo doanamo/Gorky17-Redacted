@@ -3,6 +3,9 @@
 use bridge_macros::game_function;
 use crate::Var;
 
+/// Whether the game may use MMX (set at start from the CPU's features).
+pub const MMX_ON: Var<bool> = Var::at(0x0065_9114);
+
 /// Draws the location once, copies it (f_004815a0) and presents darker copies (f_00481810) for a given time, until a key or click.
 #[game_function(0x0041_ef60, untyped, guess)]
 pub fn fade_out_location();
@@ -24,20 +27,20 @@ pub fn screen_copy_alloc();
 pub fn screen_copy_free();
 
 /// Copies the locked screen (at most 640 x 480, rows of 1280 bytes) into the copy buffer (the squeeze transition's picture).
-#[game_function(0x0048_1280, untyped, guess)]
-pub fn screen_copy();
+#[game_function(0x0048_1280, cdecl, guess)]
+pub fn screen_copy() -> u32;
 
 /// Copies the screen into the copy buffer and prepares the second picture 614400 bytes in (f_00480c70), for fading (change_location).
-#[game_function(0x0048_1360, untyped, guess)]
-pub fn screen_copy_for_fade();
+#[game_function(0x0048_1360, cdecl, guess)]
+pub fn screen_copy_for_fade(first: u32) -> u32;
 
 /// The same as screen_copy_for_fade (fade_out_location's).
-#[game_function(0x0048_15a0, untyped, guess)]
-pub fn screen_copy_for_fade_2();
+#[game_function(0x0048_15a0, cdecl, guess)]
+pub fn screen_copy_for_fade_2(first: u32) -> u32;
 
 /// (level, ...) draws the copy darkened by the level into the locked screen, at most 640 x 480 (fade_row; with MMX the row code at 0x480f90 through the pointer 0x6b4c60).
-#[game_function(0x0048_1810, untyped, guess)]
-pub fn fade_draw();
+#[game_function(0x0048_1810, cdecl, guess)]
+pub fn fade_draw(level: u32, second: u32) -> u32;
 
 /// The location fade's level (1 the picture, 0 black).
 pub const FADE_LEVEL: Var<f32> = Var::at(0x0059_2850);

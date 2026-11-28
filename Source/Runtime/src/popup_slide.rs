@@ -54,6 +54,13 @@ impl Popup {
     fn index(self) -> usize {
         self as usize
     }
+    /// The same popup for widescreen.rs.
+    fn wide(self) -> crate::widescreen::Popup {
+        match self {
+            Popup::WeaponSkills => crate::widescreen::Popup::WeaponSkills,
+            Popup::Stats => crate::widescreen::Popup::Stats,
+        }
+    }
     fn function(self) -> Function {
         match self {
             Popup::WeaponSkills => weapon_skills_update::FUNCTION,
@@ -196,28 +203,28 @@ fn next(slide: Option<Slide>, x: f32, target: f32) -> Option<Slide> {
 
 /// Runs a popup's update: through widescreen.rs's mouse move when it moves the mouse, else the
 /// update's own code.
-fn run_update<H: bridge::Handle>(p: Popup, this: H) -> u32 {
-    crate::widescreen::popup_update_with(p.function(), this, || p.original()).unwrap_or_else(|| p.original())
+fn run_update(p: Popup) -> u32 {
+    crate::widescreen::popup_update_with(p.wide(), || p.original()).unwrap_or_else(|| p.original())
 }
 
 /// Hook on `weapon_skills_update`.
 pub fn update_weapon_skills(this: WeaponSkillsPopup) -> Flow<u32> {
-    update(Popup::WeaponSkills, this, this == WEAPON_SKILLS)
+    update(Popup::WeaponSkills, this == WEAPON_SKILLS)
 }
 
 /// Hook on `stats_popup_update`.
 pub fn update_stats(this: StatsPopup) -> Flow<u32> {
-    update(Popup::Stats, this, this == STATS_POPUP)
+    update(Popup::Stats, this == STATS_POPUP)
 }
 
 /// A popup's update (`ours`: on the panel's own popup object): the original (through
 /// widescreen.rs's mouse move) with its slide put on our curve.
-fn update<H: bridge::Handle>(p: Popup, this: H, ours: bool) -> Flow<u32> {
+fn update(p: Popup, ours: bool) -> Flow<u32> {
     if !ours {
         return Flow::RunOriginal;
     }
     if crate::state().original_popup_slide {
-        return match crate::widescreen::popup_update_with(p.function(), this, || p.original()) {
+        return match crate::widescreen::popup_update_with(p.wide(), || p.original()) {
             Some(result) => Flow::Done(result),
             None => Flow::RunOriginal,
         };
@@ -255,7 +262,7 @@ fn update<H: bridge::Handle>(p: Popup, this: H, ours: bool) -> Flow<u32> {
         t.slide = None;
     }
     TRACKS.with(|c| c.set(tracks));
-    let result = run_update(p, this);
+    let result = run_update(p);
     if let Some((target, state)) = put_back {
         p.target_x(p.open()).set(target);
         // The game changed the state itself (a close started): its own, else the real one back.

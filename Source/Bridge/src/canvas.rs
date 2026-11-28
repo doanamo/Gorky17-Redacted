@@ -68,6 +68,35 @@ pub fn game_file_close(this: GameFile);
 #[game_function(0x0040_84c0, untyped, guess)]
 pub fn text_canvas();
 
+/// The text canvas the 2D texts and pictures are drawn on.
+#[game_struct]
+pub struct TextCanvas {
+    /// Bytes from one row to the next.
+    #[at(0x8)]
+    pitch: u32,
+    /// Its clip rectangle, inclusive.
+    #[at(0x14)]
+    left: i32,
+    #[at(0x18)]
+    top: i32,
+    #[at(0x1c)]
+    right: i32,
+    #[at(0x20)]
+    bottom: i32,
+    /// Its pixels and the bytes a pixel.
+    #[at(0x24)]
+    pixels: Option<crate::renderer::Pixels>,
+    #[at(0x28)]
+    pixel_bytes: u32,
+}
+
+/// A screen_rect_copy picture: its header's width.
+#[game_struct]
+pub struct ScreenPicture {
+    #[at(0x0)]
+    width: i32,
+}
+
 /// Writes a surface as a BMP into an open game file.
 #[game_function(0x0042_c220, cdecl, guess)]
 pub fn write_surface_bmp(file: GameFile, surface: Surface);
@@ -77,8 +106,8 @@ pub fn write_surface_bmp(file: GameFile, surface: Surface);
 pub fn screen_rect_copy();
 
 /// Thiscall on the text canvas (x, y, buffer; ret 0Ch): draws a screen_rect_copy buffer (header: width, height; pixels from +0x10) at x, y, clipped to the canvas; hooked for game_over_draw's call (widescreen.rs).
-#[game_function(0x0043_4930, untyped, sure)]
-pub fn screen_rect_draw();
+#[game_function(0x0043_4930, thiscall, sure)]
+pub fn screen_rect_draw(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture);
 
 /// Copies a rectangle of a surface into the canvas (this): x, y, surface, source x, y, width, height (ret 1Ch); the slot picture.
 #[game_function(0x0043_4f70, thiscall, guess)]

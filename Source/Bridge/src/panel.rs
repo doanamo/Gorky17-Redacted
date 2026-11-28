@@ -103,6 +103,10 @@ pub const PORTRAIT_RECTS: PortraitRects = PortraitRects(fixed(0x0052_b3e8));
 /// The battle panel's sprite set (frame 2: the strip under each portrait; frame 3: the active
 /// hero's border; frame 0x2b: the item list's picked mark).
 pub const PANEL_SPRITES: Var<Option<SpriteSet>> = Var::at(0x006c_61dc);
+/// Where the panel image (PANEL_SPRITES frame 0, 640 x 68) is drawn: 0, 412; lower while it
+/// slides away.
+pub const PANEL_X: Var<i32> = Var::at(0x006c_6030);
+pub const PANEL_Y: Var<i32> = Var::at(0x006c_6034);
 
 /// A popup state's target place (whole pixels).
 #[game_struct]
@@ -221,8 +225,8 @@ pub fn weapon_skills_open();
 pub fn weapon_skills_update(this: WeaponSkillsPopup) -> u32;
 
 /// Draws the weapon skills popup (the hero's portrait and name, the weapons with their levels, a scroll bar); battle_panel_draw calls it first when 0x6c6249 is set.
-#[game_function(0x004a_f450, untyped, sure)]
-pub fn weapon_skills_draw();
+#[game_function(0x004a_f450, thiscall, sure)]
+pub fn weapon_skills_draw(this: WeaponSkillsPopup);
 
 /// Opens the battle panel's character stats popup (thiscall on 0x6c5fd0; x 450, y 60): it slides in from the right edge; battle_panel_update calls it for the chart button, flag 0x6c624a.
 #[game_function(0x004a_f780, untyped, sure)]
@@ -233,8 +237,8 @@ pub fn stats_popup_open();
 pub fn stats_popup_update(this: StatsPopup) -> u32;
 
 /// Draws the character stats popup (portrait, name, level, experience, HP, walk range, luck, accuracy, counter attack, calmness bars); battle_panel_draw calls it when 0x6c624a is set.
-#[game_function(0x004a_fe00, untyped, sure)]
-pub fn stats_popup_draw();
+#[game_function(0x004a_fe00, thiscall, sure)]
+pub fn stats_popup_draw(this: StatsPopup);
 
 /// Opens the item list panel (item_list.spr at 83,185; sorts the entries, sets the scroll bar); vtable 0x50b698 entry 0.
 #[game_function(0x004b_0ed0, thiscall, sure)]
@@ -261,7 +265,7 @@ pub fn item_list_fill_and_sort();
 pub fn panel_close_popups();
 
 /// Draws the battle panel: open popups (item list), portraits with HP bars, the pressed button, the weapon in hand with its ammo (frame 0x2c) and charges (item vtable 0xd0 has charges, 0xd8 how many; frames 0x2d/0x2e).
-#[game_function(0x004b_1d50, untyped, sure)]
+#[game_function(0x004b_1d50, cdecl, sure)]
 pub fn battle_panel_draw();
 
 /// The battle panel after a hero change: closes the item list (0x4b2c3a), reopens an open stats or weapon skills popup for a new hero, panel_ammo_refresh(true), LAST_HERO; replaced (panel_hero.rs: the list stays open).

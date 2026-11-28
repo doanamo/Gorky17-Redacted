@@ -61,7 +61,7 @@ impl ParticleBlock {
     }
     /// Gives the block back to the game's heap (operator_delete).
     pub fn free(self) {
-        crate::crt::operator_delete(self.0.get());
+        crate::crt::operator_delete(Some(crate::crt::HeapBlock(self.0)));
     }
 }
 

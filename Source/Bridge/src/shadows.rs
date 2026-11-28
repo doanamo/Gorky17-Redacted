@@ -55,6 +55,11 @@ pub struct ShadowCell {
     /// Not 0 when a caster's shadow falls in the cell this frame.
     #[at(0x0)]
     used: f32,
+    /// Its screen rectangle's left and right edges (made once for a 640 screen: 80 a cell).
+    #[at(0x14)]
+    left: f32,
+    #[at(0x1c)]
+    right: f32,
 }
 
 pub const SHADOW_CELLS: ShadowCells = ShadowCells(fixed(0x0054_b200));

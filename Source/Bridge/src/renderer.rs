@@ -43,9 +43,79 @@ pub struct RenderDevice {
     mode_width: u32,
     #[at(0xc)]
     mode_height: u32,
+    /// The rectangle `clear_target` gives Direct3D's Clear2: left and right (set up for 640).
+    #[at(0x20)]
+    clear_left: u32,
+    #[at(0x28)]
+    clear_right: u32,
 }
 
 pub const RENDER_DEVICE: Var<Option<RenderDevice>> = Var::at(0x0054_b138);
+/// The view set-ups' factors: the centre is the width times the first (0.5); the x scale the
+/// centre times the second with VIEW_SCALE_FLAG (0.996), else the third (0.998).
+pub const VIEW_CENTRE_FACTOR: Var<f32> = Var::at(0x0050_8368);
+pub const VIEW_SCALE_FACTOR_FLAGGED: Var<f32> = Var::at(0x0050_8340);
+pub const VIEW_SCALE_FACTOR: Var<f32> = Var::at(0x0050_8338);
+pub const VIEW_SCALE_FLAG: Var<bool> = Var::at(0x0054_5694);
+
+/// 16-bit pixels in guest memory: a picture, a row or one pixel. The runtime moves through a
+/// picture with these methods; the slices they lend are only valid while no game code runs.
+#[game_struct]
+pub struct Pixels {}
+
+impl Pixels {
+    /// `n` pixels on (back when negative).
+    pub fn offset(self, n: i32) -> Pixels {
+        self.bytes(n.wrapping_mul(2))
+    }
+    /// `bytes` bytes on (rows: the pitch times the row; back when negative).
+    pub fn bytes(self, bytes: i32) -> Pixels {
+        Pixels(fixed(self.0.get().wrapping_add(bytes as u32)))
+    }
+    /// The same place in a picture that starts at `to` instead of `from`.
+    pub fn moved(self, from: Pixels, to: Pixels) -> Pixels {
+        Pixels(fixed(self.0.get().wrapping_sub(from.0.get()).wrapping_add(to.0.get())))
+    }
+    /// Whether it lies within the `bytes` bytes from `start`.
+    pub fn within(self, start: Pixels, bytes: u32) -> bool {
+        self.0.get().wrapping_sub(start.0.get()) < bytes
+    }
+    /// Lends the `len` pixels from here to `f`, which must not run game code.
+    pub fn with_slice<R>(self, len: usize, f: impl FnOnce(&mut [u16]) -> R) -> R {
+        // SAFETY: guest memory is one 4 GB block; no game code runs while `f` holds the slice
+        // (the game thread is the one running `f`).
+        f(unsafe { std::slice::from_raw_parts_mut(crate::machine::base().add(self.0.get() as usize) as *mut u16, len) })
+    }
+    /// A copy of the `len` bytes from here.
+    pub fn read_bytes(self, len: usize) -> Vec<u8> {
+        // SAFETY: as in `with_slice`.
+        unsafe { std::slice::from_raw_parts(crate::machine::base().add(self.0.get() as usize), len) }.to_vec()
+    }
+    /// Sets the `len` bytes from here to 0.
+    pub fn clear_bytes(self, len: u32) {
+        crate::machine::fill(self.0.get(), len, 0);
+    }
+    /// A picture of `bytes` bytes from the game's heap (operator_new), aligned to 32 bytes as the
+    /// camera's constructor aligns its zoom buffer: the block's own start is kept just before it,
+    /// so the game can free it. Never freed here.
+    pub fn allocate(bytes: u32) -> Option<Pixels> {
+        let block = crate::crt::operator_new(bytes + 0x40)?.0.get();
+        let aligned = (block + 0x23) & !0x1f;
+        crate::machine::wr32(aligned - 4, block);
+        Some(Pixels(fixed(aligned)))
+    }
+}
+
+/// The picture the game draws into now (the render target, from the last lock): its pixels,
+/// pitch in bytes and the size the lock reported.
+pub const LOCKED_PIXELS: Var<Option<Pixels>> = Var::at(0x0053_d668);
+pub const LOCKED_PITCH: Var<u32> = Var::at(0x0053_d664);
+pub const LOCKED_WIDTH: Var<u32> = Var::at(0x0053_d52c);
+pub const LOCKED_HEIGHT: Var<u32> = Var::at(0x0053_d530);
+/// The pixels the text canvas is made from (`text_canvas`, with LOCKED_WIDTH, for every text).
+pub const CANVAS_PIXELS: Var<Option<Pixels>> = Var::at(0x0054_b1e4);
+/// Not 0 when the render API zooms (the camera then draws straight into the target).
+pub const HARDWARE_ZOOM: Var<u32> = Var::at(0x0054_b1e8);
 
 /// Calls of lock_render_target, by their return addresses: draw_main_menu's for menu_draw_software and for the picture's black border.
 pub const LOCK_FOR_MENU_SOFTWARE: Caller = Caller(0x0041_6712);
@@ -90,12 +160,12 @@ pub fn end_frame();
 #[game_function(0x0040_7f50, cdecl, sure)]
 pub fn lock_render_target(pointer: u32, pitch: u32, first_flag: u32, second_flag: u32) -> bool;
 
-/// Locks the primary surface (the screen) for drawing straight onto it; sets the screen pointer and pitch.
-#[game_function(0x0040_80c0, untyped, sure)]
-pub fn lock_screen();
+/// Locks the primary surface (the screen) for drawing straight onto it: its pixels and pitch into the two variables (the game passes LOCKED_PIXELS and LOCKED_PITCH); false if it did not lock.
+#[game_function(0x0040_80c0, cdecl, sure)]
+pub fn lock_screen(pixels: Var<Option<Pixels>>, pitch: Var<u32>, wait: u32) -> bool;
 
 /// Unlocks the primary surface locked by lock_screen.
-#[game_function(0x0040_81c0, untyped, sure)]
+#[game_function(0x0040_81c0, cdecl, sure)]
 pub fn unlock_screen();
 
 /// Unlock and Release of the render target locked by lock_render_target.

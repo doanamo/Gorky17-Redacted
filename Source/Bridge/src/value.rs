@@ -100,6 +100,19 @@ impl GuestValue for f32 {
     }
 }
 
+/// A double in memory (8 bytes).
+impl GuestValue for f64 {
+    const SIZE: u32 = 8;
+    fn load(address: u32, _: Token) -> Self {
+        f64::from_bits(rd32(address) as u64 | (rd32(address + 4) as u64) << 32)
+    }
+    fn store(address: u32, value: Self, _: Token) {
+        let bits = value.to_bits();
+        wr32(address, bits as u32);
+        wr32(address + 4, (bits >> 32) as u32);
+    }
+}
+
 /// A one-byte flag in memory; as a result, the low byte of eax (what the game's `test al, al`
 /// looks at).
 impl GuestValue for bool {

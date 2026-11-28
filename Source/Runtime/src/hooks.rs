@@ -7,26 +7,17 @@
 //!
 //! The `raw::replace(area::name::FUNCTION, |c| …)` hooks belong to modules not yet ported to the
 //! bridge's named items (Docs/TODO.md); they work on the registers and return true when they did
-//! the function's work. Where such a hook also has ported parts, those are typed hooks made once
-//! (the statics below) and run from it with `raw::run`.
+//! the function's work.
 //!
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
 use crate::*;
-use std::sync::LazyLock;
 use bridge::{
     Flow, Hook, battle, canvas, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
     raw, renderer, shadows, software, sound, sprites, video, world,
 };
 
-/// Typed parts of hooks that still have raw parts (run with `raw::run`), made once.
-static LOADING_START: LazyLock<Hook> = LazyLock::new(|| {
-    location::start_loading_animation::replace(|| {
-        text_edges::precache_fonts();
-        loading::start()
-    })
-});
 /// A mesh part's faces: `--log-meshes` prints it, the smoothing notes the part, the shadow maps
 /// take its faces.
 fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> Flow {
@@ -34,8 +25,14 @@ fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> F
     smooth_models::note_part(faces, count);
     shadow_map::mesh_faces(faces, count)
 }
-static ITEM_LIST_UPDATE: LazyLock<Hook> = LazyLock::new(|| panel::item_list_update::replace(item_list::update));
-static ITEM_TOOLTIP_DRAW: LazyLock<Hook> = LazyLock::new(|| interface::tooltip_draw::replace(item_tooltip::draw));
+
+/// The tooltip: the quick save's toast, then the item tooltip (item_tooltip.rs) or the game's.
+fn tooltip() {
+    quick_save::draw_toast();
+    if let Flow::RunOriginal = item_tooltip::draw() {
+        interface::tooltip_draw::original();
+    }
+}
 
 /// Puts every hook in place (once, at startup).
 pub fn install() {
@@ -72,35 +69,40 @@ pub fn install() {
         }),
         // The loading screen is 640 wide (widescreen.rs: the fade before it was wide).
         // The 3D fonts' fields, if not made yet, while the screen shows (text_edges.rs).
-        raw::replace(location::start_loading_animation::FUNCTION, |c| {
-            widescreen::before_loading(c);
+        location::start_loading_animation::replace(|| {
+            widescreen::before_loading();
             widescreen::after_draw();
-            raw::run(&LOADING_START, c)
+            text_edges::precache_fonts();
+            loading::start()
         }),
-        raw::replace(location::location_frame_thunk::FUNCTION, |c| widescreen::location_frame_outside(c)),
+        location::location_frame_thunk::replace(widescreen::location_frame_outside),
         // A location has loaded: the panel hidden with Space comes back (hud_restore.rs).
         location::stop_loading_animation::replace(|| {
             hud_restore::restore("location loaded");
             loading::stop()
         }),
-        raw::replace(panel::item_list_update::FUNCTION, |c| widescreen::interface(c, widescreen::ITEM_LIST_UPDATE) || raw::run(&ITEM_LIST_UPDATE, c)),
-        raw::replace(panel::battle_panel_draw::FUNCTION, |c| {
-            let function = raw::address(panel::battle_panel_draw::FUNCTION);
-            widescreen::interface(c, function)
+        // The item list's update (item_list.rs) with the mouse in the panel's place (widescreen.rs).
+        panel::item_list_update::replace(|this| {
+            Flow::Done(widescreen::item_list_update(|| match item_list::update(this) {
+                Flow::Done(result) => result,
+                _ => panel::item_list_update::original(this),
+            }))
         }),
-        raw::replace(battle::battle_panel_update::FUNCTION, |c| {
-            let function = raw::address(battle::battle_panel_update::FUNCTION);
-            widescreen::interface(c, function)
-        }),
-        raw::replace(battle::panel_portrait_at_mouse::FUNCTION, |c| {
-            let function = raw::address(battle::panel_portrait_at_mouse::FUNCTION);
-            widescreen::interface(c, function)
-        }),
+        panel::battle_panel_draw::replace(|| widescreen::panel_draw(panel::battle_panel_draw::original)),
+        battle::battle_panel_update::replace(|| widescreen::panel_update(battle::battle_panel_update::original)),
+        battle::panel_portrait_at_mouse::replace(|| widescreen::portrait_at_mouse(battle::panel_portrait_at_mouse::original)),
         panel::stats_popup_update::replace(popup_slide::update_stats),
         panel::weapon_skills_update::replace(popup_slide::update_weapon_skills),
-        raw::replace(panel::stats_popup_draw::FUNCTION, |c| widescreen::level_up_draw(c)),
-        raw::replace(battle::game_over_start::FUNCTION, |c| widescreen::game_over_start(c)),
-        raw::replace(canvas::draw_menu_text::FUNCTION, |c| widescreen::game_over_text(c)),
+        panel::stats_popup_draw::replace(widescreen::level_up_draw),
+        battle::game_over_start::replace(widescreen::game_over_start),
+        canvas::draw_menu_text::replace(|this, x, y, text, scale, colour, flag| {
+            let moved = widescreen::game_over_text_x(x);
+            if moved == x {
+                return Flow::RunOriginal;
+            }
+            canvas::draw_menu_text::original(this, moved, y, text, scale, colour, flag);
+            Flow::Done(())
+        }),
         menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),
         menu::menu_draw_shadows::replace(|| wide_menu::draw_wrapper(menu::menu_draw_shadows::original, false)),
         menu::menu_draw_title::replace(|| wide_menu::draw_wrapper(menu::menu_draw_title::original, false)),
@@ -112,39 +114,21 @@ pub fn install() {
         menu::menu_shadow_offset::replace(wide_menu::shadow_offset),
         canvas::blit_surface_rect::replace(wide_menu::slot_picture),
         sprites::draw_sprite::replace(wide_menu::draw_sprite),
-        raw::replace(sound::sound_place_volume_pan::FUNCTION, |c| widescreen::sound_centre(c)),
-        raw::replace(bridge::camera::camera_ease_to_point::FUNCTION, |c| {
-            let function = raw::address(bridge::camera::camera_ease_to_point::FUNCTION);
-            widescreen::camera_ease(c, function)
+        sound::sound_place_volume_pan::replace(widescreen::sound_centre),
+        bridge::camera::camera_ease_to_point::replace(|first, second| {
+            widescreen::camera_ease(|| bridge::camera::camera_ease_to_point::original(first, second))
         }),
-        raw::replace(bridge::camera::camera_ease_between::FUNCTION, |c| {
-            let function = raw::address(bridge::camera::camera_ease_between::FUNCTION);
-            widescreen::camera_ease(c, function)
+        bridge::camera::camera_ease_between::replace(|character, second, third| {
+            widescreen::camera_ease(|| bridge::camera::camera_ease_between::original(character, second, third))
         }),
-        raw::replace(bridge::camera::camera_glide_init::FUNCTION, |c| {
-            let function = raw::address(bridge::camera::camera_glide_init::FUNCTION);
-            widescreen::camera_move(c, function)
+        bridge::camera::camera_glide_init::replace(widescreen::camera_glide),
+        bridge::camera::camera_move_to::replace(widescreen::camera_jump),
+        fades::screen_copy::replace(|| widescreen::without_mmx("screen_copy", fades::screen_copy::original)),
+        fades::screen_copy_for_fade::replace(|first| widescreen::without_mmx("screen_copy_for_fade", || fades::screen_copy_for_fade::original(first))),
+        fades::screen_copy_for_fade_2::replace(|first| {
+            widescreen::without_mmx("screen_copy_for_fade_2", || fades::screen_copy_for_fade_2::original(first))
         }),
-        raw::replace(bridge::camera::camera_move_to::FUNCTION, |c| {
-            let function = raw::address(bridge::camera::camera_move_to::FUNCTION);
-            widescreen::camera_move(c, function)
-        }),
-        raw::replace(fades::screen_copy::FUNCTION, |c| {
-            let function = raw::address(fades::screen_copy::FUNCTION);
-            widescreen::without_mmx(c, function)
-        }),
-        raw::replace(fades::screen_copy_for_fade::FUNCTION, |c| {
-            let function = raw::address(fades::screen_copy_for_fade::FUNCTION);
-            widescreen::without_mmx(c, function)
-        }),
-        raw::replace(fades::screen_copy_for_fade_2::FUNCTION, |c| {
-            let function = raw::address(fades::screen_copy_for_fade_2::FUNCTION);
-            widescreen::without_mmx(c, function)
-        }),
-        raw::replace(fades::fade_draw::FUNCTION, |c| {
-            let function = raw::address(fades::fade_draw::FUNCTION);
-            widescreen::without_mmx(c, function)
-        }),
+        fades::fade_draw::replace(|level, second| widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))),
         panel::item_list_draw::replace(item_list::draw),
         heroes::draw_portrait::replace(portrait::draw),
         raw::replace(sprites::sprite_shadow_draw::FUNCTION, |c| direct3d::shadow_drawn(c)),
@@ -159,29 +143,30 @@ pub fn install() {
         interface::item_tooltip_set::replace(item_tooltip::show),
         canvas::draw_menu_char::replace(text_edges::draw_char),
         canvas::menu_font_new::replace(text_edges::font_new),
-        raw::replace(interface::tooltip_draw::FUNCTION, |c| {
-            widescreen::over_panel(c, |c| {
-                quick_save::draw_toast();
-                raw::run(&ITEM_TOOLTIP_DRAW, c)
-            })
+        // Drawn after the panel: a hole in the scaled panel's layer where they draw (widescreen.rs).
+        interface::tooltip_draw::replace(|| {
+            widescreen::over_panel_with(tooltip).unwrap_or_else(tooltip);
+            Flow::Done(())
         }),
-        raw::replace(battle::battle_summary_start::FUNCTION, |c| widescreen::battle_summary_start(c)),
-        raw::replace(battle::battle_summary_update::FUNCTION, |c| widescreen::battle_summary_place(c)),
-        raw::replace(battle::battle_summary_draw::FUNCTION, |c| widescreen::battle_summary_place(c)),
-        raw::replace(battle::message_draw::FUNCTION, |c| widescreen::message_draw(c)),
-        raw::replace(canvas::screen_rect_draw::FUNCTION, |c| widescreen::game_over_picture(c)),
-        raw::replace(dialogue::dialogue_draw::FUNCTION, |c| {
-            let function = raw::address(dialogue::dialogue_draw::FUNCTION);
-            widescreen::dialogue_draw(c, function)
+        interface::cursor_text_draw::replace(|first| {
+            match widescreen::over_panel_with(|| interface::cursor_text_draw::original(first)) {
+                Some(()) => Flow::Done(()),
+                None => Flow::RunOriginal,
+            }
         }),
-        raw::replace(dialogue::dialogue_box_draw::FUNCTION, |c| {
-            let function = raw::address(dialogue::dialogue_box_draw::FUNCTION);
-            widescreen::dialogue_draw(c, function)
+        battle::battle_summary_start::replace(widescreen::battle_summary_start),
+        battle::battle_summary_update::replace(|this| {
+            widescreen::battle_summary_place(this);
+            Flow::RunOriginal
         }),
-        raw::replace(interface::cursor_text_draw::FUNCTION, |c| {
-            let function = raw::address(interface::cursor_text_draw::FUNCTION);
-            widescreen::draw_over_panel(c, function, 1)
+        battle::battle_summary_draw::replace(|this| {
+            widescreen::battle_summary_place(this);
+            Flow::RunOriginal
         }),
+        battle::message_draw::replace(widescreen::message_draw),
+        canvas::screen_rect_draw::replace(widescreen::game_over_picture),
+        dialogue::dialogue_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_draw::original(this))),
+        dialogue::dialogue_box_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_box_draw::original(this))),
         heroes::party_refresh::replace(party::refresh),
         world::world_object_remove::replace(party::removed),
         menu::build_main_menu::replace(continue_game::build_menu),
@@ -196,9 +181,9 @@ pub fn install() {
             hud_restore::frame();
             ui_mouse::draw_screen()
         }),
-        raw::replace(bridge::camera::camera_update_view::FUNCTION, |c| widescreen::update_view(c)),
-        raw::replace(bridge::camera::zoom_to::FUNCTION, |c| widescreen::zoom_to(c)),
-        raw::replace(battle::screen_to_ground::FUNCTION, |c| widescreen::screen_to_ground(c)),
+        bridge::camera::camera_update_view::replace(|this, clamp| widescreen::update_view(this, clamp as u8 != 0)),
+        bridge::camera::zoom_to::replace(widescreen::zoom_to),
+        battle::screen_to_ground::replace(widescreen::screen_to_ground),
         models::set_view_frustum::replace(wide_menu::set_view_frustum),
         renderer::lock_render_target::replace(empty_locks::lock),
         renderer::measure_zbuffer_depths::replace(depth_calibration::measure),

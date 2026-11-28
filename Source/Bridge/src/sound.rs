@@ -2,6 +2,15 @@
 
 use bridge_macros::{game_function, game_struct};
 use crate::{GameStr, Var};
+use crate::world::Point;
+
+/// The x sound_place_volume_pan adds to the camera's x for the screen's centre (320.0, a double;
+/// read by it only).
+pub const SOUND_CENTRE_X: Var<f64> = Var::at(0x0050_8a30);
+/// Sound settings it reads (floats): the distance from the centre heard at full volume (320) and
+/// the pan's dead zone around the centre (320).
+pub const SOUND_NEAR: Var<f32> = Var::at(0x0063_bd0c);
+pub const SOUND_DEAD_ZONE: Var<f32> = Var::at(0x0063_bcdc);
 
 /// The sound of picking an item in the item list, "Itemchoose".
 pub const ITEM_CHOOSE_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_f5f4));
@@ -65,8 +74,8 @@ pub fn positional_sound_update();
 pub fn sound_slot_play(name: GameStr, place: Var<f32>, volume: f32) -> i32;
 
 /// A positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0); full volume within 320 px, no pan within 320 px across.
-#[game_function(0x0043_2a70, untyped, sure)]
-pub fn sound_place_volume_pan();
+#[game_function(0x0043_2a70, cdecl, sure)]
+pub fn sound_place_volume_pan(place: Point, volume: Var<f32>, pan: Var<f32>);
 
 /// The sound object: loads a sound file into memory and gives it to Miles (AIL_quick_load_mem).
 #[game_function(0x0045_0340, untyped, sure)]
