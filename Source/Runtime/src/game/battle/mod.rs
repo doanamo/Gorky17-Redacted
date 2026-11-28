@@ -2,6 +2,7 @@
 //! the hidden HUD's return, the frozen state in the label over a character.
 
 pub mod aim;
+pub mod enemy_ai;
 pub mod enemy_turn;
 pub mod panel_hero;
 pub mod portrait;

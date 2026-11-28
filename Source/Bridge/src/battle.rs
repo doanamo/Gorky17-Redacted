@@ -52,6 +52,120 @@ pub struct Unit {
     /// Its current action, or none.
     #[at(0x2_4568)]
     action: Option<Action>,
+    /// Its square on the battle grid (the planner moves it to each square it tries, then back).
+    #[at(0x2_4600)]
+    grid_x: i32,
+    #[at(0x2_4604)]
+    grid_y: i32,
+    /// Points at its walk range (`walk_range` in its script): the action points the enemy
+    /// planner's search starts with, and how far a hero's threat reaches (`hero_threat_map`).
+    #[at(0x2_48b0)]
+    walk_range: Option<Var<i32>>,
+    /// Non-zero (as for most enemies) while there are points to go to (`GOAL_POINT_COUNT`): the
+    /// planner then pulls it to the nearest 10000 times as hard; cleared when it gets there.
+    #[at(0x2_4904)]
+    heading_to_points: u32,
+    /// Points at the script variables that steer the enemy planner (`RUNTIME.md`, "Enemy AI"):
+    /// `aiMode` (0 nearest hero, 1 the `aiTarget` hero, 2 no plan, 3 guard a point),
+    /// `aicPlayerDist`, `aicGuardDist`, `aicAttack`, `aicDefense`, `moveLock`, `attackLock`.
+    #[at(0x2_4a24)]
+    ai_mode: Option<Var<i32>>,
+    #[at(0x2_4a28)]
+    ai_player_distance: Option<Var<i32>>,
+    #[at(0x2_4a2c)]
+    ai_guard_distance: Option<Var<i32>>,
+    #[at(0x2_4a30)]
+    ai_attack: Option<Var<i32>>,
+    #[at(0x2_4a34)]
+    ai_defense: Option<Var<i32>>,
+    #[at(0x2_4a38)]
+    move_lock: Option<Var<i32>>,
+    #[at(0x2_4a3c)]
+    attack_lock: Option<Var<i32>>,
+}
+
+/// How many points (units, listed at 0x6c1270) the enemies with heading_to_points set go to; 0
+/// in most battles.
+pub const GOAL_POINT_COUNT: Var<i32> = Var::at(0x006c_1290);
+
+/// The battle grid: cells of 0x30 bytes, each with one threat byte per hero
+/// (`hero_threat_map`, `threat_at`).
+#[game_struct]
+pub struct BattleGrid {
+    /// Its cells, row by row: bit 0 of the first byte set on floor a unit can stand on, the unit
+    /// standing there at +0xc, the heroes' threat bytes from +0x10.
+    #[at(0x98)]
+    cells: u32,
+    /// Its size in cells.
+    #[at(0xa4)]
+    width: i32,
+    #[at(0xa8)]
+    height: i32,
+}
+
+/// The battle's grid.
+pub const GRID: Var<Option<BattleGrid>> = Var::at(0x0069_6ea8);
+
+/// A cell of the battle grid: floor a unit can stand on, and what stands there.
+#[derive(Clone, Copy, Debug)]
+pub struct GridCell {
+    pub floor: bool,
+    pub unit: Option<crate::world::WorldObject>,
+}
+
+impl BattleGrid {
+    /// The cell at (x, y); none outside the grid.
+    pub fn cell(self, x: i32, y: i32) -> Option<GridCell> {
+        let (width, height) = (self.width().get(), self.height().get());
+        if x < 0 || y < 0 || x >= width || y >= height {
+            return None;
+        }
+        let at = self.cells().get().wrapping_add(((width * y + x) * 0x30) as u32);
+        Some(GridCell {
+            floor: crate::machine::rd8(at) & 1 != 0,
+            unit: std::num::NonZeroU32::new(crate::machine::rd32(at + 0xc)).map(crate::world::WorldObject),
+        })
+    }
+}
+
+/// The enemy planner's best plan so far (`enemy_plan_score` keeps it, `enemy_plan_commit`
+/// queues it): its score, `i32::MIN` before the search.
+pub const PLAN_SCORE: Var<i32> = Var::at(PLAN_START);
+/// Where the best plan starts in memory (its score).
+const PLAN_START: u32 = 0x006c_4bc8;
+/// The best plan's path: squares (x, y as two ints) from the start, `PLAN_LENGTH` of them.
+const PLAN_PATH: u32 = 0x006c_4bcc;
+/// The number of squares in the best plan's path (the start included).
+pub const PLAN_LENGTH: Var<i32> = Var::at(0x006c_4ccc);
+/// The path step the best plan attacks from.
+pub const PLAN_ATTACK_STEP: Var<i32> = Var::at(0x006c_4cd8);
+/// The attack the best plan makes (an object with the attack's vtable); 0 for none.
+pub const PLAN_ATTACK: Var<u32> = Var::at(0x006c_4cdc);
+/// The planner's best plan as a whole: score, path, length, target square, attack step and
+/// attack (0x6c4bc8 to 0x6c4ce0).
+const PLAN_WORDS: usize = 70;
+
+/// A copy of the enemy planner's best plan (`plan_snapshot`).
+pub struct PlanSnapshot([u32; PLAN_WORDS]);
+
+/// Copies the enemy planner's best plan.
+pub fn plan_snapshot() -> PlanSnapshot {
+    PlanSnapshot(std::array::from_fn(|i| crate::machine::rd32(PLAN_START + i as u32 * 4)))
+}
+
+impl PlanSnapshot {
+    /// Puts the copied plan back.
+    pub fn restore(&self) {
+        for (i, word) in self.0.iter().enumerate() {
+            crate::machine::wr32(PLAN_START + i as u32 * 4, *word);
+        }
+    }
+}
+
+/// The square at `step` of the best plan's path (0: where the enemy stands).
+pub fn plan_square(step: i32) -> (i32, i32) {
+    let at = PLAN_PATH + step.clamp(0, 31) as u32 * 8;
+    (crate::machine::rd32(at) as i32, crate::machine::rd32(at + 4) as i32)
 }
 
 /// An action in a unit's queue.
@@ -302,6 +416,14 @@ pub fn selection_brackets_draw();
 #[game_function(0x0047_ba50, untyped, sure)]
 pub fn battle_use_healing_item();
 
+/// Thiscall on a unit, (x, y, unused): takes it off its grid square and puts it on (x, y) (grid_x, grid_y); the enemy planner moves the enemy to each square it tries, then back.
+#[game_function(0x0048_eed0, thiscall, sure)]
+pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
+
+/// The heroes' threat on a grid square: the sum of its threat bytes, one per hero (hero_threat_map); only the enemy planner's scores call it; hooked (enemy_ai.rs: capped in the second search).
+#[game_function(0x0049_4f90, thiscall, sure, hook = replace)]
+pub fn threat_at(grid: BattleGrid, x: i32, y: i32) -> i32;
+
 /// Battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first).
 #[game_function(0x0049_7b90, cdecl, guess, hook = replace)]
 pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> u32;
@@ -318,9 +440,33 @@ pub fn enemy_turn_end();
 #[game_function(0x0049_8650, untyped, sure)]
 pub fn enemy_turn_update();
 
-/// Fastcall (enemy): plans the enemy's move and attack and queues its actions (vtable 0xe4); sets 0x6c4ea4 to 80 when the plan ends in an attack.
-#[game_function(0x0049_8d30, untyped, guess)]
+/// Fastcall (enemy): plans the enemy's move and attack (`RUNTIME.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2.
+#[game_function(0x0049_8d30, untyped, sure)]
 pub fn enemy_plan();
+
+/// Thiscall on an enemy, (depth, x, y, action points left, then five path values starting 0): the planner's search (vtable 0xdc of every fighter class): with action points left, moves the enemy to (x, y), scores the square (vtable 0xe0: enemy_plan_score or a class's copy of it) and, unless moveLock, goes on to the 8 neighbours it can walk to (1.0 straight, 1.5 diagonal).
+#[game_function(0x0049_8ed0, thiscall, sure)]
+pub fn enemy_plan_step(unit: Unit, depth: i32, x: i32, y: i32, action_points: f32, a: u32, b: u32, c: u32, d: u32, e: u32);
+
+/// The planner's score of the square a path ends on (vtable 0xe0; 13 classes have copies of it): the best attack along the path × aicAttack, minus threat_at × aicDefense, minus (no attack) or plus (attack) the walking distance to the nearest hero × aicPlayerDist; keeps the best in PLAN_SCORE and the plan after it.
+#[game_function(0x0049_9170, untyped, sure)]
+pub fn enemy_plan_score();
+
+/// Fastcall (enemy): queues the best plan's actions: the walk along its path, the attack at PLAN_ATTACK_STEP (the waits 0x32, 0x33) when PLAN_ATTACK is set; hooked (enemy_ai.rs: a second search first when the plan has no attack).
+#[game_function(0x0049_9770, fastcall, sure, hook = replace)]
+pub fn enemy_plan_commit(unit: Unit);
+
+/// Stdcall (x, y): the grid cell is floor with nobody on it (false outside the grid); path_distance's way through the grid and the enemy planner's steps ask it; hooked (enemy_ai.rs: heroes and enemies let through in a second search's distances).
+#[game_function(0x0049_a0a0, stdcall, sure, hook = replace)]
+pub fn grid_cell_free(x: i32, y: i32) -> bool;
+
+/// Thiscall on the moving enemy, (x, y, target x, target y): the walking distance from a square to next to the target for its size (breadth-first, 1.0 straight, 1.5 diagonal; other units block), -1 when there is no way (the planner then counts 100); hooked (enemy_ai.rs: no way counts the straight distance in the second search).
+#[game_function(0x0049_a630, thiscall, sure, hook = replace)]
+pub fn path_distance(unit: Unit, x: i32, y: i32, target_x: i32, target_y: i32) -> f64;
+
+/// Thiscall on a hero: fills the hero's threat layer of the battle grid: for every square it can walk to in its walk range, each square its attacks reach gets the hit's strength (the most of any); called for every hero (f_004982e0).
+#[game_function(0x0049_af80, untyped, sure)]
+pub fn hero_threat_map();
 
 /// The hero whose portrait on the battle panel is under the mouse (0 if none or the panel is hidden).
 #[game_function(0x004b_1a20, cdecl, sure, hook = replace)]

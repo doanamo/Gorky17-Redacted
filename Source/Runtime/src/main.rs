@@ -207,6 +207,9 @@ pub struct State {
     /// cut to that share of its 80 ticks (default 0: none; enemy_turn.rs). 100 with
     /// `--original-enemy-pauses`.
     pub enemy_gap: u32,
+    /// --original-enemy-ai: enemies plan as the original, often keeping out of the heroes' reach
+    /// when they cannot attack (enemy_ai.rs; by default they close in and attack when they can).
+    pub aggressive_enemies: bool,
     /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
@@ -692,6 +695,7 @@ fn game() {
         original_popup_slide: flag("--original-popup-slide"),
         enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
         enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
+        aggressive_enemies: !flag("--original-enemy-ai"),
         software_zoom: flag("--software-zoom"),
         frame_arrows: flag("--frame-arrows"),
         original_arrows: flag("--original-arrows"),
