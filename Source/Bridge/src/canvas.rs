@@ -121,8 +121,8 @@ pub fn canvas_draw_line();
 #[game_function(0x0043_57b0, untyped, guess)]
 pub fn canvas_printf();
 
-/// The text for a string id (the game's language table; wraps 0x0040f370).
-#[game_function(0x0045_ba60, cdecl, sure)]
+/// The text for a string id (the game's language table, string.tab; wraps 0x0040f370, the one reader of the table, which f_0040f470 loads); hooked (texts.rs: the corrections of texts.txt).
+#[game_function(0x0045_ba60, cdecl, sure, hook = replace)]
 pub fn get_string(id: u32) -> GameStr;
 
 /// The width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances.

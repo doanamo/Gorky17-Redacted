@@ -103,6 +103,8 @@
 //!                      at the game's loudness (soundtrack.rs)
 //!   --soundtrack-levels  the soundtrack at its own (mastered, louder) levels
 //!   --original-music   the game's own music even when a soundtrack is there
+//!   --original-texts   the game's own texts with their typos, not texts.txt's corrections
+//!                      (texts.rs)
 //!   --original-status-label  no "frozen" in the label over a frozen character (the original
 //!                      has no text for it; status_label.rs)
 //!   --original-unit-info  a unit's info beside the mouse, as the original, not cards beside the
@@ -505,7 +507,8 @@ pub struct State {
     pub miles: platform::miles::Miles,
     /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --original-music).
     pub soundtrack: game::menus::soundtrack::Soundtrack,
-    /// The port's own texts in the release's language (texts.rs).
+    /// The port's own texts in the release's language, and its corrections of the game's
+    /// (texts.rs; --original-texts: the game's texts as they are, typos included).
     pub texts: game::texts::Texts,
 }
 
@@ -706,7 +709,7 @@ fn game() {
     let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
     let soundtrack = game::menus::soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), flag("--soundtrack-levels"), &game);
-    let texts = game::texts::Texts::new(&game);
+    let texts = game::texts::Texts::new(&game, flag("--original-texts"));
     platform::registry::start(saves.join("Registry.reg"), platform::files::INSTALL_FOLDER);
     let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| platform::input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
         None => Vec::new(),

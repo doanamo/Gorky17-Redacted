@@ -69,7 +69,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Interface
 
-- Fix the game's typo in `string.tab` 807, "Odłona przed środkami trującymi" ("Osłona"), in `texts.txt` [Low]
 
 ## Gameplay
 

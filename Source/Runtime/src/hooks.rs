@@ -14,7 +14,7 @@ use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
-use crate::game::span_patch;
+use crate::game::{span_patch, texts};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
@@ -94,6 +94,7 @@ pub fn install() {
         battle::weapon_attack_roll::replace(weapon_levels::roll),
         heroes::fighter_start_state::replace(stun_turns::start),
         battle::bestiary_reveal::replace(immunity_messages::reveal),
+        canvas::get_string::replace(texts::get_string),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         script::script_preprocess_file::replace(|file, found| match stun_guns::preprocess(file, found) {
             Flow::RunOriginal => enemy_damage::preprocess(file, found),

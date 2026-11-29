@@ -2,6 +2,12 @@
 //! (lang.dat's string.tab) has texts only for what the original shows; a feature that shows
 //! something new takes its text from `texts.txt` (built in) by a key.
 //!
+//! **Corrections of the game's texts:** a `texts.txt` key `string_tab_N` replaces string.tab N in
+//! its language's release only (no English fallback: each release has its own table). The hook on
+//! `get_string` (the one reader of the table) returns it instead of the game's text; the game
+//! keeps the pointer, so the text is put once in the game's heap and lives on. Off:
+//! `--original-texts`.
+//!
 //! **Which language:** GOG sells the game in English, German, Spanish, French, Polish and Russian,
 //! one release (installer) per language, all with the same `gorky17.exe`. Each install names its
 //! language in GOG's `goggame-1207658744.info` next to the exe (`"languages": ["pl-PL"]`); its
@@ -12,6 +18,7 @@
 //! the Polish release is Windows-1250, and its fonts draw those bytes), so a text is turned from
 //! UTF-8 into that code page: Windows-1250 for Polish, 1251 for Russian, 1252 for the others.
 
+use bridge::{Flow, GameStr};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -44,39 +51,79 @@ const FILE: &str = include_str!("texts.txt");
 const GOG_INFO: &str = "goggame-1207658744.info";
 /// The language every key has, shown when the release's language has no text.
 const ENGLISH: &str = "en";
+/// The start of a key that corrects a text of string.tab, before its id.
+const STRING_TAB: &str = "string_tab_";
+
+/// A correction of a string.tab text: its bytes, and their copy in the game's heap once made.
+struct Correction {
+    text: Vec<u8>,
+    in_game: Option<GameStr>,
+}
 
 /// The texts of one language, in the game's code page.
 pub struct Texts {
     texts: HashMap<&'static str, Vec<u8>>,
+    /// The corrections of string.tab, by id.
+    corrections: HashMap<u32, Correction>,
 }
 
 impl Texts {
-    /// The texts in the language of the release in `game` (the exe's folder).
-    pub fn new(game: &Path) -> Texts {
+    /// The texts in the language of the release in `game` (the exe's folder); without the
+    /// corrections of string.tab when `original`.
+    pub fn new(game: &Path, original: bool) -> Texts {
         let language = std::fs::read_to_string(game.join(GOG_INFO)).ok().and_then(|info| language_of(&info));
         let language = language.unwrap_or_else(|| {
             eprintln!("gorky17: texts: no language in {GOG_INFO}, English used");
             ENGLISH.to_string()
         });
-        Texts::for_language(&language)
+        let mut texts = Texts::for_language(&language);
+        if original {
+            texts.corrections.clear();
+        }
+        texts
     }
 
     /// The texts in `language` (two letters), English where it has none.
     pub fn for_language(language: &str) -> Texts {
         let lines = parse(FILE).unwrap_or_else(|e| panic!("texts.txt: {e}"));
         let mut texts = HashMap::new();
+        let mut corrections = HashMap::new();
         for wanted in [ENGLISH, language] {
             for &(key, line_language, text) in lines.iter().filter(|l| l.1 == wanted) {
-                texts.insert(key, encode(line_language, text));
+                match string_tab_id(key) {
+                    Some(id) if line_language == language => {
+                        corrections.insert(id, Correction { text: encode(line_language, text), in_game: None });
+                    }
+                    Some(_) => {}
+                    None => {
+                        texts.insert(key, encode(line_language, text));
+                    }
+                }
             }
         }
-        Texts { texts }
+        Texts { texts, corrections }
     }
 
     /// The text for `key` in the game's code page (the key itself if `texts.txt` lacks it).
     pub fn get<'a>(&'a self, key: &'a str) -> &'a [u8] {
         self.texts.get(key).map_or(key.as_bytes(), Vec::as_slice)
     }
+}
+
+/// Hook on `get_string`: the corrected text for a string.tab id `texts.txt` corrects.
+pub fn get_string(id: u32) -> Flow<GameStr> {
+    let Some(correction) = crate::state().texts.corrections.get_mut(&id) else {
+        return Flow::RunOriginal;
+    };
+    if correction.in_game.is_none() {
+        correction.in_game = GameStr::lasting(&correction.text);
+    }
+    correction.in_game.map_or(Flow::RunOriginal, Flow::Done)
+}
+
+/// The string.tab id a key corrects (`string_tab_N`), if it is such a key.
+fn string_tab_id(key: &str) -> Option<u32> {
+    key.strip_prefix(STRING_TAB)?.parse().ok()
 }
 
 /// The language of a goggame-*.info file: the two letters of its first `"languages"` entry, lower case.
@@ -146,7 +193,11 @@ mod tests {
             assert!(seen.insert((key, language)), "{key} {language}: twice");
             assert!(!text.is_empty(), "{key} {language}: no text");
             assert!(text.chars().all(|c| code_page_byte(language, c).is_some()), "{key} {language}: {text} has a letter its code page lacks");
-            assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: no English line");
+            if key.starts_with(STRING_TAB) {
+                assert!(string_tab_id(key).is_some(), "{key}: no string.tab id");
+            } else {
+                assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: no English line");
+            }
         }
         for key in KEYS {
             assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: not in texts.txt");
@@ -164,6 +215,15 @@ mod tests {
         assert_eq!(Texts::for_language("en").get(FROZEN), b"frozen");
         assert_eq!(Texts::for_language("xx").get(FROZEN), b"frozen");
         assert_eq!(Texts::for_language("en").get("no such key"), b"no such key");
+    }
+
+    #[test]
+    fn corrections_only_in_their_language() {
+        let polish = Texts::for_language("pl");
+        assert_eq!(polish.corrections[&807].text, b"Os\xb3ona przed \x9crodkami truj\xb9cymi");
+        assert!(!polish.texts.contains_key("string_tab_807"));
+        assert!(!Texts::for_language("en").corrections.contains_key(&807));
+        assert!(!Texts::for_language("xx").corrections.contains_key(&807));
     }
 
     #[test]

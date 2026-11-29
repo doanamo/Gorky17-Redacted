@@ -81,6 +81,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Targets' cards during an attack**: while an attack plays, each unit it hits (the museum terminal too) keeps its card below it, a killed one below its body; the health a hit takes shows in the preview's dim colour, then shrinks away. `attack_cards.rs`. Off: `--original-unit-info`.
 - **Immunities said every time**: an enemy's immunity floats its "Osłona przed …" text (a damage type, a state, the Decoy) each time it holds, not only the first time its kind shows it. `immunity_messages.rs`. Off: `--original-immunity-messages`.
 - **Frozen in the status label**: a frozen character's label says so ("frozen", "zamrożony", in the release's language), alone or after its other states. `status_label.rs`, `texts.txt`. Off: `--original-status-label`.
+- **Typos fixed** in the game's own texts (string.tab), certain ones only: in Polish "Osłona przed środkami trującymi" (inventory, over immune enemies), "Środki medyczne i osłony ciała", "Shoggoth". `texts.rs`, `texts.txt`. Off: `--original-texts`.
 - **Loading spinner** shows at least two full turns. `loading.rs`. Off: none.
 - **Developer console** opens with F11 or ` ~ without the developer switch. `console.rs`. Off: `--original-console`.
 - **Timing overlay**: console command `fps` (frames a second, longest frame, CPU and GPU time). `fps_overlay.rs`. Off: none (`--fps`).
