@@ -24,8 +24,9 @@
 # Rust build output
 target/
 
-# Git worktrees (AGENTS.md, Git)
+# Git worktrees
 /.worktrees/
+/.claude/worktrees/
 
 # macOS
 .DS_Store

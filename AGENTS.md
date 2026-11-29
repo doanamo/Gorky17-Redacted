@@ -13,7 +13,7 @@ Then read `Docs/PROJECT.md`. It has the project's facts, conventions, test and r
 - **Make a merge commit, reset, or force** anything in git.
 
 ## Git: worktree, commit, merge, clean up
-1. **Worktree:** each change gets its own worktree and branch, in `.worktrees/<branch>` inside the main checkout (`git worktree add .worktrees/<branch> -b <branch>`), prepared with `Tools/LinkWorktree.sh`.
+1. **Worktree:** each change gets its own worktree and branch, prepared with `Tools/LinkWorktree.sh`.
 2. **Before every commit**, update the documents (next section). Every commit includes `Docs/TODO.md`. Then build (`Source/BuildGame.sh > Build/Logs/BuildGame.txt 2>&1`) and check `grep -iE 'warning|error' Build/Logs/BuildGame.txt` prints nothing: no compiler or linker warning or error may be committed, whether your change caused it or not. Fix the cause; don't silence it (no `#[allow]`, no flags) unless the code needs it and a comment says why.
 3. **Commit** finished work to the branch without asking. The subject has no prefix (no phase, step or milestone) and no semicolons ("X and Y", not "X; Y"). After the commit, show its full message (subject and body, no file list), then stop for the user's review. If the user has you work directly on `main`, ask before committing.
 4. **Merge** only when the user approves, with `git merge --ff-only <branch>` in the main checkout. If `main` has moved on and a rebase is simple (no conflicts, or only trivial ones), run `git rebase main` in the worktree, then fast-forward. Otherwise stop and ask. If the main checkout has uncommitted changes to `Docs/TODO.md` (the user's), adopt them: copy them into the branch's `TODO.md` and commit them there, restore the file in the main checkout once the copy matches, then fast-forward.

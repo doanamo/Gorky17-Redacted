@@ -4,7 +4,7 @@
 # expect_summary <name>: prints the total and exits 1 if anything differed.
 # output_dir <dir>: sets $out to the existing <dir> as an absolute path the report scripts can give
 #   Ghidra and use unquoted. Ghidra's headless analyzer refuses a project path with an element
-#   starting with "." (as in .worktrees/), and a space splits an unquoted path: if the path has
+#   starting with "." (as in .claude/worktrees/), and a space splits an unquoted path: if the path has
 #   either, $out is a link to <dir> in a new temporary folder (both removed on exit).
 output_dir() {
     out="$(cd "$1" && pwd)"
