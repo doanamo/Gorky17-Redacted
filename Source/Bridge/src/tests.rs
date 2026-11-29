@@ -5,7 +5,7 @@
 
 use bridge_macros::game_function;
 use crate::function::{self, Hook};
-use crate::machine::{self, CALLBACK_RETURN, Cpu, rd32, wr32};
+use crate::machine::{self, CALLBACK_RETURN, Cpu, Waiting, rd32, wr32};
 use crate::{Flow, Var};
 
 /// Where the fake game functions live, and the hooked one.
@@ -14,6 +14,7 @@ const DIFF: u32 = 0x1004;
 const THIS_PLUS: u32 = 0x1008;
 const FAST3: u32 = 0x100c;
 const HOOKED: u32 = 0x1010;
+const CONTINUE_ABOVE: u32 = 0x1014;
 /// The stack top of the fake thread, and a return address of a fake caller.
 const STACK: u32 = 0x8000;
 const CALLER: u32 = 0xdead;
@@ -37,6 +38,11 @@ pub fn fast3(a: u32, b: u32, c: u32) -> u32;
 /// thiscall, hooked: this + a + 1000 when its own code runs.
 #[game_function(0x1010, thiscall, sure, hook = replace)]
 pub fn hooked(this: u32, a: u32) -> u32;
+
+/// cdecl: as if a game exception continued in its caller's frame; returns how many of the
+/// runtime's waits that jumps over.
+#[game_function(0x1014, cdecl, sure)]
+pub fn continue_above() -> u32;
 
 unsafe extern "C-unwind" {
     fn rt_replaced(c: *mut Cpu, function: u32) -> i32;
@@ -65,6 +71,11 @@ extern "C-unwind" fn dispatch(c: *mut Cpu, address: u32) {
                 return; // the hook returned for it
             }
             (c.ecx + stack(0) + 1000, 1)
+        }
+        CONTINUE_ABOVE => {
+            let left = machine::continuing(sp + 4);
+            assert_eq!(left, [(sp, Waiting::Call { address: CONTINUE_ABOVE, name: Some("continue_above") })]);
+            (left.len() as u32, 0)
         }
         _ => panic!("no fake function at {address:#x}"),
     };
@@ -155,6 +166,10 @@ fn calling_conventions() {
     assert_eq!(hooked(3, 4), 12);
     assert_eq!(esp(c), STACK);
 
+    // A continuation above a call drops its wait; the call's own end then finds nothing to drop.
+    assert_eq!(continue_above(), 1);
+    assert!(machine::continuing(u32::MAX).is_empty());
+
     // Var: typed reads and writes in place.
     let v: Var<i32> = Var::at(0x2000);
     v.set(-5);
@@ -163,4 +178,17 @@ fn calling_conventions() {
     let flag: Var<bool> = Var::at(0x2004);
     wr32(0x2004, 0x100);
     assert!(!flag.get(), "a bool is one byte");
+}
+
+/// A continuation drops the waits entered below the catching frame, outermost first, and keeps
+/// the ones above it, which end as usual.
+#[test]
+fn continuations_drop_the_waits_they_jump_over() {
+    let hook = Waiting::Hook { function: HOOKED, outer_caller: CALLER };
+    let call = Waiting::Call { address: SUM3, name: Some("sum3") };
+    let left = machine::waiting(0x8000, hook, || machine::waiting(0x7f00, call, || machine::waiting(0x7e00, call, || machine::continuing(0x7f80))));
+    assert_eq!(left, [(0x7f00, call), (0x7e00, call)]);
+    let kept = machine::waiting(0x8000, hook, || machine::continuing(0x7000));
+    assert!(kept.is_empty());
+    assert!(machine::continuing(u32::MAX).is_empty());
 }

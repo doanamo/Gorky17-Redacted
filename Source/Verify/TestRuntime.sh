@@ -127,11 +127,12 @@ group_smoke() {
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
     expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "189 passed"
-    # The bridge's own tests (its calling conventions, on a stand-in for guest memory and dispatch).
+    # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
+    # stand-in for guest memory and dispatch).
     set +e
     cargo test --offline --quiet --manifest-path Source/Bridge/Cargo.toml > "$d/bridge_tests.txt" 2>&1
     set -e
-    expect "bridge tests passed"               "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/bridge_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "2 passed"
+    expect "bridge tests passed"               "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/bridge_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "3 passed"
     # The declaration attributes' own tests (what they refuse to build).
     set +e
     cargo test --offline --quiet --manifest-path Source/Bridge/macros/Cargo.toml > "$d/macro_tests.txt" 2>&1

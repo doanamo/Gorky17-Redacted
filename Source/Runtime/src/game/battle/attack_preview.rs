@@ -311,6 +311,10 @@ fn rows(preview: &Preview, level: i32) -> Vec<Row> {
 /// The last previews --trace printed (each new set is printed once).
 static TRACED: Mutex<Vec<Preview>> = Mutex::new(Vec::new());
 
+/// `aim_draw`'s previews, kept here while the game draws the aiming mode: a game exception may
+/// jump over that hook, which holds nothing to drop meanwhile (Recompiler Design section 15).
+static PREVIEWS: Mutex<Vec<(Unit, Preview)>> = Mutex::new(Vec::new());
+
 /// Hook on `aim_mode_draw`: the original without the game's info beside the mouse, then a card on
 /// each unit the hit covers with its preview, and one on the hovered unit when it is not covered.
 pub fn aim_draw(mode: BattleMode) -> Flow {
@@ -319,16 +323,20 @@ pub fn aim_draw(mode: BattleMode) -> Flow {
     }
     let aim = mode.as_aim_mode();
     let previews = previews(aim);
-    let shown: Vec<Preview> = previews.iter().map(|p| p.1).collect();
-    if crate::state().trace && !shown.is_empty() && *TRACED.lock().unwrap() != shown {
-        let line: Vec<String> = shown
-            .iter()
-            .map(|p| format!("{}-{}{} damage, {}% hit", p.low, p.high, if p.armour_unknown { "?" } else { "" }, p.hit))
-            .collect();
-        eprintln!("gorky17: attack preview: {}", line.join(" | "));
-        *TRACED.lock().unwrap() = shown;
+    if crate::state().trace {
+        let shown: Vec<Preview> = previews.iter().map(|p| p.1).collect();
+        if !shown.is_empty() && *TRACED.lock().unwrap() != shown {
+            let line: Vec<String> = shown
+                .iter()
+                .map(|p| format!("{}-{}{} damage, {}% hit", p.low, p.high, if p.armour_unknown { "?" } else { "" }, p.hit))
+                .collect();
+            eprintln!("gorky17: attack preview: {}", line.join(" | "));
+            *TRACED.lock().unwrap() = shown;
+        }
     }
+    *PREVIEWS.lock().unwrap() = previews;
     let hovered = unit_cards::capture_hover_info(|| aim_mode_draw::original(mode));
+    let previews = std::mem::take(&mut *PREVIEWS.lock().unwrap());
     let level = match (ACTIVE_HERO.get(), aim.weapon().get()) {
         (Some(hero), Some(weapon)) if !previews.is_empty() => item_level_for_hero(hero, weapon.id().get()),
         _ => 0,

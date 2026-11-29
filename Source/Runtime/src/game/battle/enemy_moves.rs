@@ -47,7 +47,7 @@
 //! Each enemies' turn logs its length (`the enemies' turn took N ticks`), with the switch off
 //! too. Off: `--original-enemy-moves`.
 
-use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, ACTION_WALK, Overlay, Unit};
+use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, ACTION_WALK, Overlay, SavedOverlay, Unit};
 use bridge::characters::{ACTION_PLACE, ACTION_QUEUE_LENGTH, Character};
 use bridge::items::Item;
 use bridge::{Flow, crt};
@@ -129,6 +129,11 @@ static MORE_TO_APPEAR: AtomicBool = AtomicBool::new(false);
 
 /// The unit `fighter_take_hit` is hitting now, for the counter-attack roll.
 static HIT_UNIT: Mutex<Option<Unit>> = Mutex::new(None);
+
+/// The square lists `overlays_draw` replaces, kept here while the game draws them: a game
+/// exception may jump over that hook, which holds nothing to drop meanwhile (Recompiler Design
+/// section 15).
+static SAVED_OVERLAYS: Mutex<Option<[SavedOverlay; 4]>> = Mutex::new(None);
 
 fn enabled() -> bool {
     crate::state().simultaneous_enemies
@@ -872,8 +877,11 @@ pub fn overlays_draw(height: f32) -> Flow<()> {
         Overlay::Attacker.set_squares(attacker);
         Overlay::Area.set_squares(area);
     }
+    drop((range, attack));
+    *SAVED_OVERLAYS.lock().unwrap() = Some(saved);
     battle::battle_overlays_draw::original(height);
-    for list in &saved {
+    let saved = SAVED_OVERLAYS.lock().unwrap().take();
+    for list in saved.iter().flatten() {
         list.restore();
     }
     battle::SHOW_MOVE_RANGE.set(shown);

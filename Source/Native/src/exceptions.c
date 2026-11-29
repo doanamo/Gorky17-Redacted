@@ -58,10 +58,12 @@ void rt_resume_pop(Cpu *c, Resume *r) {
 
 /* The C runtime has set esp and ebp to the catching function's frame. Its resume point is the
  * one whose function started with esp = ebp + 4 (push ebp; mov ebp, esp). Newer resume points
- * belong to functions that are being left; they are dropped. */
+ * belong to functions that are being left; they are dropped, and so are the runtime's hooks and
+ * calls below the frame (rt_continuing). */
 _Noreturn void rt_continue(Cpu *c, uint32_t target) {
     for (Resume *r = c->resume; r; r = r->older) {
         if (r->entry_esp == c->ebp + 4) {
+            rt_continuing(c, r->function, target);
             c->resume = r;
             _longjmp(r->jb, (int)target);
         }

@@ -27,6 +27,10 @@ pub fn fclose(file: u32) -> i32;
 #[game_function(0x004f_8119, cdecl, sure, hook = replace)]
 pub fn rand() -> i32;
 
+/// The C++ runtime's CallCatchBlock: runs a catch block inside an SEH __try/__except whose filter (0x4f9f96) takes a rethrow (`throw;`) from the block, and whose __except block (0x4f9f30) then returns continuation 0 so the exception goes on outward; the port cannot enter that block yet (RECOMPILER.md, "Exceptions").
+#[game_function(0x004f_9e8a, untyped, guess)]
+pub fn call_catch_block();
+
 /// A block of `bytes` from the game's heap (operator_new), all zero; None if the heap has none.
 pub(crate) fn allocate(bytes: u32) -> Option<std::num::NonZeroU32> {
     let at = operator_new(bytes)?.0;

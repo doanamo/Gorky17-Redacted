@@ -5,7 +5,7 @@
 //! `Cpu` is a copy of guest.h's struct. `check_layout` compares it with the C compiler's layout
 //! (native.o's rt_cpu_layout) at startup, so the two can't drift apart silently.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 /// The six arithmetic flags (guest.h `Flags`).
@@ -155,7 +155,8 @@ pub fn call_guest(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
         push32(c, a);
     }
     push32(c, CALLBACK_RETURN);
-    unsafe { dispatch(c, addr) };
+    let (esp, cpu): (u32, *mut Cpu) = (c.esp, &mut *c);
+    waiting(esp, Waiting::Call { address: addr, name: None }, || unsafe { dispatch(cpu, addr) });
     c.esp = saved_esp;
     c.eax
 }
@@ -166,6 +167,48 @@ thread_local! {
     /// thread keeps one `Cpu` for its whole life, so it never needs putting back, even when a
     /// game exception jumps over the entry.
     static CURRENT: Cell<*mut Cpu> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// What the runtime is waiting for in game code on this thread: a replace hook it is running, or
+/// game code it has called.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Waiting {
+    /// The replace hook on the function at `function`, and the hooked caller (`caller()`) outside
+    /// it.
+    Hook { function: u32, outer_caller: u32 },
+    /// A call of the game code at `address` (its name when the bridge declares it).
+    Call { address: u32, name: Option<&'static str> },
+}
+
+thread_local! {
+    /// The waits of this thread, innermost last, each with the guest stack pointer at its entry.
+    /// A game exception's continuation jumps over the ones below the catching frame and drops
+    /// them (`continuing`).
+    static WAITING: RefCell<Vec<(u32, Waiting)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` with `what` noted as waiting, entered with the guest stack pointer at `esp`. Holds
+/// nothing to drop while `f` runs (Recompiler Design section 15): a jump over it leaves the note,
+/// which `continuing` drops.
+pub(crate) fn waiting<R>(esp: u32, what: Waiting, f: impl FnOnce() -> R) -> R {
+    let depth = WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        w.push((esp, what));
+        w.len() - 1
+    });
+    let r = f();
+    WAITING.with(|w| w.borrow_mut().truncate(depth));
+    r
+}
+
+/// The waits a continuation with the guest stack pointer at `esp` (the catching frame's) jumps
+/// over, outermost first: the ones entered below it. They are forgotten.
+pub(crate) fn continuing(esp: u32) -> Vec<(u32, Waiting)> {
+    WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        let first = w.iter().position(|&(at, _)| at < esp).unwrap_or(w.len());
+        w.split_off(first)
+    })
 }
 
 /// Notes the registers of the game thread that has just called into Rust.
@@ -213,8 +256,9 @@ pub(crate) fn push_st0(value: f64) {
 }
 
 /// Calls game code at `addr` on the current game thread: `ecx`/`edx` set for the register
-/// conventions, the stack arguments pushed as `call_guest` does. Returns eax.
-pub(crate) fn call(addr: u32, ecx: Option<u32>, edx: Option<u32>, stack: &[u32]) -> u32 {
+/// conventions, the stack arguments pushed as `call_guest` does. Returns eax. `name`: the
+/// function's declared name, for `rt_continuing`'s log.
+pub(crate) fn call(addr: u32, name: &'static str, ecx: Option<u32>, edx: Option<u32>, stack: &[u32]) -> u32 {
     let c = current();
     unsafe {
         if let Some(v) = ecx {
@@ -230,7 +274,7 @@ pub(crate) fn call(addr: u32, ecx: Option<u32>, edx: Option<u32>, stack: &[u32])
         }
         (*c).esp = (*c).esp.wrapping_sub(4);
         wr32((*c).esp, CALLBACK_RETURN);
-        dispatch(c, addr);
+        waiting((*c).esp, Waiting::Call { address: addr, name: Some(name) }, || dispatch(c, addr));
         (*c).esp = saved_esp;
         (*c).eax
     }

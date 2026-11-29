@@ -15,6 +15,14 @@ use super::{Buffer, ThreadMemory, placeholder};
 use crate::machine::{self, rd16, rd32, read_cstr, wr32, write_bytes};
 use std::ffi::c_void;
 
+/// Whether the `size` bytes from `address` are all memory the game may touch (IsBadReadPtr and
+/// the like): from 64 KB to below 2 GB, a 32-bit program's memory on Windows, all of it readable
+/// and writable here. No bytes are always fine.
+pub fn accessible(address: u32, size: u32) -> bool {
+    use crate::value::{END_POINTER, MIN_POINTER};
+    size == 0 || (address >= MIN_POINTER && u64::from(address) + u64::from(size) <= u64::from(END_POINTER))
+}
+
 /// The main thread's stack and data block.
 pub const MAIN_THREAD: ThreadMemory = ThreadMemory { stack_limit: 0x0020_0000, stack_top: 0x0030_0000, tib: 0x7ffd_e000 };
 

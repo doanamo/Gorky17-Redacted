@@ -78,6 +78,8 @@ static inline void stdcall_return(Cpu *c, int args, uint32_t value) { c->eax = v
  * its own. */
 __attribute__((weak)) void rt_entered(Cpu *c, uint32_t function) { (void)c; (void)function; }
 __attribute__((weak)) int rt_replaced(Cpu *c, uint32_t function) { (void)c; (void)function; return 0; }
+/* A continuation (rt_continue): no runtime frames to drop in the tests. */
+__attribute__((weak)) void rt_continuing(Cpu *c, uint32_t function, uint32_t target) { (void)c; (void)function; (void)target; }
 /* Width patches (hooks.txt `width`): no widescreen, the original 640. */
 __attribute__((weak)) uint32_t rt_frame_extra(void) { return 0; }
 /* The shadow texture's row copy (render/shadows/penumbra.rs): 0, the copied code's own copy. */

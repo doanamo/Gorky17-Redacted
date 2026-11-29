@@ -58,6 +58,7 @@ use bridge::shadows::SHADOW_CELLS;
 use bridge::sound::{SOUND_CENTRE_X, SOUND_DEAD_ZONE, SOUND_NEAR};
 use bridge::world::Point;
 use bridge::{Flow, Var, caller, place};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 /// The game's screen height: always 480.
@@ -1186,14 +1187,24 @@ pub fn over_panel_with<R>(draw: impl FnOnce() -> R) -> Option<R> {
     panel_place().map(|place| over_layer(place, draw))
 }
 
+/// The rows `over_layer` copied before its draw, innermost last, kept here while the game draws:
+/// a game exception may jump over it, which holds nothing to drop meanwhile (Recompiler Design
+/// section 15).
+static ROWS_BEFORE: Mutex<Vec<Vec<u16>>> = Mutex::new(Vec::new());
+
 /// `over_panel_with`'s work, with a panel layer at `place`.
 fn over_layer<R>(place: PanelPlace, draw: impl FnOnce() -> R) -> R {
     let PanelPlace { locked, pitch, w, pw, first } = place;
     // The locked picture is `pitch` × 480 bytes (`draw_scaled` checked it), 2 bytes a pixel.
     let start = locked.bytes((first * pitch) as i32);
     let (stride, len) = ((pitch / 2) as usize, ((HEIGHT - first) * pitch / 2) as usize);
-    let before = start.with_slice(len, |rows| rows.to_vec());
+    let depth = {
+        let mut kept = ROWS_BEFORE.lock().unwrap();
+        kept.push(start.with_slice(len, |rows| rows.to_vec()));
+        kept.len() - 1
+    };
     let r = draw();
+    let before = ROWS_BEFORE.lock().unwrap().drain(depth..).next().unwrap_or_default();
     let mut holes = 0;
     // The rows after the draw are compared where they are, without a second copy.
     let changed = start.with_slice(len, |after| {

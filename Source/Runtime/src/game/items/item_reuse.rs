@@ -50,6 +50,10 @@ struct Kept {
 }
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
+/// The used item's owner, kept here while the game updates the mode: a game exception may jump
+/// over `update`, which holds nothing to drop meanwhile (Recompiler Design section 15).
+static OWNER: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
 /// The name of an item's owner (empty if none).
 fn owner_name(item: Item) -> Vec<u8> {
     item.owner().get_checked().map_or_else(Vec::new, |name| name.to_bytes())
@@ -97,8 +101,9 @@ pub fn update(this: BattleMode) -> Flow<u32> {
         return Flow::Done(1);
     }
     let unused = item.filter(|i| i.deleted().get() == 0);
-    let owner = unused.map_or_else(Vec::new, owner_name);
+    *OWNER.lock().unwrap() = unused.map_or_else(Vec::new, owner_name);
     let result = use_item_mode_update::original(this);
+    let owner = std::mem::take(&mut *OWNER.lock().unwrap());
     let Some(item) = unused.filter(|i| i.deleted().get() != 0) else {
         return Flow::Done(result);
     };

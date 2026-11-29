@@ -474,10 +474,18 @@ thread_local! {
 /// Runs `f` (a mode's draw) with the game's info beside the mouse and its name there left out,
 /// and returns the unit the info was for (the caller draws its card).
 pub fn capture_hover_info(f: impl FnOnce()) -> Option<Unit> {
-    let text = TOOLTIP_TEXT.to_bytes();
+    // The text waits in a plain array: a game exception may jump over this frame while `f` runs,
+    // so it holds nothing to drop (Recompiler Design section 15).
+    let mut text = [0u8; 0x100];
+    let len = {
+        let bytes = TOOLTIP_TEXT.to_bytes();
+        let len = bytes.len().min(text.len());
+        text[..len].copy_from_slice(&bytes[..len]);
+        len
+    };
     CAPTURED.with(|c| c.set(Some(None)));
     f();
-    TOOLTIP_TEXT.set(&text);
+    TOOLTIP_TEXT.set(&text[..len]);
     CAPTURED.with(|c| c.take()).flatten()
 }
 

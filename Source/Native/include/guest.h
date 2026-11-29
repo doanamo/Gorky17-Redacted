@@ -163,6 +163,10 @@ typedef struct Resume {
 void rt_resume_push(Cpu *c, Resume *r, uint32_t function);
 void rt_resume_pop(Cpu *c, Resume *r);
 _Noreturn void rt_continue(Cpu *c, uint32_t target);
+/* The runtime (Source/Bridge): the game continues in `function` at `target`, with the catching
+ * frame's esp and ebp set. Called by rt_continue before it jumps, so the runtime can drop and
+ * report its hooks and calls below that frame, which the jump leaves. */
+void rt_continuing(Cpu *c, uint32_t function, uint32_t target);
 #define RESUME_POINT(c, r, function) (rt_resume_push((c), (r), (function)), _setjmp((r)->jb))
 
 /* Windows functions implemented in C (Source/Native/src/exceptions.c), called like any import:

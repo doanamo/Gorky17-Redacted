@@ -11,7 +11,7 @@ use bridge::windows::kernel32::{
     MEM_RELEASE, MEM_RESERVE,
 };
 use bridge::windows::types::{CPINFO_SIZE, CpInfo, STARTUPINFO_SIZE, StartupInfo};
-use bridge::windows::{Buffer, read_str, read_wide_str};
+use bridge::windows::{Buffer, memory, read_str, read_wide_str};
 use bridge::windows::WinCall;
 use crate::platform::heap::Heap;
 use crate::platform::virtual_memory::Regions;
@@ -63,6 +63,17 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
     match function {
         // ---- Process and module information ----
         "GetVersion" => c.ret(0, VERSION_WINDOWS_98),
+        "IsBadReadPtr" | "IsBadWritePtr" => {
+            // (pointer, size): nonzero when part of it may not be touched. The C runtime checks
+            // a caught exception's object with these before copying it into the catch.
+            let bad = !memory::accessible(c.arg(0), c.arg(1));
+            c.ret(2, u32::from(bad))
+        }
+        "IsBadCodePtr" => {
+            // (function): nonzero when it is not in the game's memory.
+            let bad = !memory::accessible(c.arg(0), 1);
+            c.ret(1, u32::from(bad))
+        }
         "GetCommandLineA" => {
             // Just the program name: the game takes no arguments.
             if k.command_line == 0 {
