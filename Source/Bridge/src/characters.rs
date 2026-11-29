@@ -43,6 +43,14 @@ pub struct Character {
     /// attachment placed, 6 fading by +0x3260; set by its queued actions.
     #[at(0x3120)]
     draw_state: u32,
+    /// The angle (radians) its turn goes to: set when a turn (action 0x12) or a walk step (0x11)
+    /// starts, from the step or the direction of the next square.
+    #[at(0x31d4)]
+    turn_target: f32,
+    /// What its turn adds to its angle each tick (radians, signed for the shorter way round):
+    /// its script's rotSpeed, set with turn_target; `character_turn_step` reads it.
+    #[at(0x31d8)]
+    turn_speed: f32,
     /// The queued step it is doing, if any: `character_update` (f_004262d0) asks each tick
     /// whether it is done (f_00424df0), then starts the next.
     #[at(0x2_4568)]
@@ -158,6 +166,12 @@ pub fn body_owner() -> Option<Character> {
 /// Makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery).
 #[game_function(0x0042_1cf0, untyped, guess)]
 pub fn actor_create();
+
+/// Thiscall: one tick of a character's turn, for the turn (action 0x12), the walk (0x11) and
+/// one more action's update: adds turn_speed to its angle (wrapped to 0-2π), or sets the angle
+/// to turn_target and returns 1 once that is at most |turn_speed| away; hooked (turn_speed.rs).
+#[game_function(0x0042_4d30, thiscall, sure, hook = replace)]
+pub fn character_turn_step(this: Character) -> u32;
 
 /// A character's death: sets `away`, then queues the animation "death" (kind 0x13), a step
 /// that waits for its end (0x1b), an `ACTION_WAIT` of the tuning variable actor_fade_delay's

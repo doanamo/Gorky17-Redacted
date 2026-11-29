@@ -211,6 +211,9 @@ pub struct State {
     /// attacking enemy, before an attack, after a turn effect) cut to that share of their length
     /// (default 33; enemy_turn.rs). `--original-enemy-pauses` keeps them whole (100).
     pub enemy_pauses: u32,
+    /// `--turn-speed PERCENT`: characters turn round at that share of their speed in a battle
+    /// (default 150; turn_speed.rs). 100 with `--original-enemy-pauses`.
+    pub turn_speed: u32,
     /// `--enemy-gap PERCENT`: the pause after an attacking enemy, before the next one starts,
     /// cut to that share of its 80 ticks (default 0: none; enemy_turn.rs). 100 with
     /// `--original-enemy-pauses`.
@@ -680,7 +683,7 @@ fn game() {
     }
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--level", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--level", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -757,6 +760,7 @@ fn game() {
         tick_effects: flag("--tick-effects"),
         original_popup_slide: flag("--original-popup-slide"),
         enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
+        turn_speed: if flag("--original-enemy-pauses") { 100 } else { value("--turn-speed").and_then(|v| v.parse().ok()).filter(|v: &u32| (100..=400).contains(v)).unwrap_or(150) },
         enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
         aggressive_enemies: !flag("--original-enemy-ai"),
         short_stuns: !flag("--original-stun-turns"),

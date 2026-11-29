@@ -1,5 +1,5 @@
 //! The battle interface: aiming (no attack on empty ground) and its damage preview, units' info as cards beside them (the targets' during an attack), the enemies' turn (their moves at the same time), its deaths, their health, their attacks' damage and double blows, the battle panel's portraits and item list,
-//! the hidden HUD's return, the frozen state in the label over a character.
+//! the hidden HUD's return, the frozen state in the label over a character, faster turning.
 
 pub mod aim;
 pub mod attack_cards;
@@ -19,3 +19,4 @@ pub mod weapon_levels;
 pub mod hud_restore;
 pub mod status_label;
 pub mod stun_turns;
+pub mod turn_speed;

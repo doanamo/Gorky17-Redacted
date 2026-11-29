@@ -477,6 +477,8 @@ pub const ACTION_WAIT_SHOWING_TARGET: u32 = 0x33;
 pub const ACTION_AWAIT_COUNTERS: u32 = 0x34;
 /// An action kind: a walk to the next path square (a world point).
 pub const ACTION_WALK: u32 = 0x11;
+/// An action kind: a turn on the spot to an angle (`character_turn_step` each tick).
+pub const ACTION_TURN: u32 = 0x12;
 
 /// Non-zero during the enemies' turn (enemy_turn_start sets it, enemy_turn_end clears it).
 pub const ENEMY_TURN_RUNNING: Var<u32> = Var::at(0x006c_4e88);
