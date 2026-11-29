@@ -15,7 +15,7 @@
 //! that pass's vertex colours (diffuse and specular, which the texture is multiplied by and
 //! added to) down to black, which adds nothing: the current fades on a smooth curve while it
 //! keeps moving, and is gone when the original cuts it. Not with the Software Renderer, which
-//! draws the pass at a fixed 0.6 alpha. `--original-shock-end` turns this off.
+//! draws the pass at a fixed 0.6 alpha. `--no-fading-shock` turns this off.
 
 use bridge::characters::{ACTION_END_STATE, ACTION_WAIT, Character, DRAW_ELECTRIFIED, character_draw};
 use bridge::program::TICK_FRACTION;

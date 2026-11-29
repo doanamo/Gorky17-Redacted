@@ -13,7 +13,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 saves="${1:?usage: Tools/RepairSaveStunGun.sh SAVES_FOLDER}"
-[ -d "$saves/SaveGame" ] || { echo "no SaveGame folder in $saves"; exit 1; }
+[ -d "$saves" ] || { echo "no saves folder $saves"; exit 1; }
 if pgrep -f "gorky17.*--saves $saves( |$)" > /dev/null || { [ "$saves" = Saves ] && pgrep -x gorky17 > /dev/null; }; then
     echo "a game is running: close it first"; exit 1
 fi
@@ -31,4 +31,4 @@ set +e
     --repair-items "600;replace 03mob_shocker01 78 5" --quit-after-frames 900 > Build/Logs/RepairSaveStunGun.txt 2>&1
 set -e
 grep -E '^gorky17: (repair:|quick save|.*fatal)' Build/Logs/RepairSaveStunGun.txt | sed 's/^gorky17: //'
-ls -l "$saves/SaveGame/31.sav"
+ls -l "$saves/31.sav"

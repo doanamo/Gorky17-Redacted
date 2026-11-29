@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks the interface Lock without a read-back in widescreen (render/renderer.rs `lock`, `overlay`): each
 # input script is run on the battle repro save (ReproWidescreen.sh, Metal, deterministic,
-# background) with and without --original-interface-lock, and the saved 640-wide-frame pictures
+# background) with and without --no-skip-interface-lock, and the saved 640-wide-frame pictures
 # (every 50th frame) are compared (DiffBmp.py, threshold 40). Prints, per script, the number of
 # pictures, the largest "darker + brighter" pixel count and the frame it is at, and the
 # widest box of change. Pictures in Build/Repro/WideLockCompare/<script>/{new,old}/.
@@ -18,7 +18,7 @@ rm -rf "$out"; mkdir -p "$out"
 for s in "${scripts[@]}"; do
     n=${s%.txt}
     for v in new old; do
-        extra=(); [ $v = old ] && extra=(--original-interface-lock)
+        extra=(); [ $v = old ] && extra=(--no-skip-interface-lock)
         RENDERER="--metal --metal-scale $scale" INPUT="Source/Verify/Inputs/$s" SCREENS_EVERY=50 \
             Source/Verify/Repro/ReproWidescreen.sh battle 1400 "$width" "${extra[@]}" > "$out/$n-$v.log" 2>&1
         mkdir -p "$out/$n/$v"; cp Build/Repro/WidescreenScreens/frame_*[0-9].bmp "$out/$n/$v/" 2>/dev/null

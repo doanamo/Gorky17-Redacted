@@ -13,7 +13,7 @@
 //! function from what this drawing shows (the blended position, camera and projection), the
 //! brackets drawn there, and the tick's rectangle and depth (which the function sets too) put
 //! back, so the game's decisions see the original's state. Only inside a drawing that blends
-//! something (`ui_mouse::drawing`). `--tick-brackets` turns this off (the original).
+//! something (`ui_mouse::drawing`). `--no-smooth-brackets` turns this off (the original).
 //! With `--log-camera` a line per drawing: the tick's rectangle and the one drawn.
 
 use bridge::Flow;

@@ -22,7 +22,7 @@
 //! the curve at the updates so far plus the game's fraction of a tick (the list moved with it)
 //! and the tick's place back afterwards. `level_up_draw` (widescreen.rs) moves the level-up
 //! screen from that place.
-//! `--original-popup-slide` turns this off (the original).
+//! `--no-smooth-popups` turns this off (the original).
 
 use std::cell::Cell;
 

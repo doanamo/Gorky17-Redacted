@@ -17,7 +17,7 @@
 //! Whatever frame the game picks, it's shown: nothing here knows the cursor kinds.
 //!
 //! **Software cursor**, the game's own, in deterministic and background runs (so the tests'
-//! pictures stay as they were) and with --software-cursor. --hardware-cursor forces the Mac's
+//! pictures stay as they were) and with --no-mac-cursor. --hardware-cursor forces the Mac's
 //! even there, for tests.
 //!
 //! --trace-cursor prints each new way the cursor is drawn once (caller, frame, size, position
@@ -34,7 +34,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The Mac's cursor shows the game's (main.rs sets it: not with --deterministic, --background
-/// or --software-cursor).
+/// or --no-mac-cursor).
 pub static HARDWARE: AtomicBool = AtomicBool::new(false);
 /// --trace-cursor, --check-cursor (main.rs).
 pub static TRACE: AtomicBool = AtomicBool::new(false);

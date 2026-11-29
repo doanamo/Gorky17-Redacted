@@ -627,7 +627,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
         }
         "EnumDevices" if interface == "IDirect3D3" => {
             // (this, callback, context): callback(GUID, description, name, hardware desc,
-            // software desc, context) per device, until it returns 0. Unless --software, first a
+            // software desc, context) per device, until it returns 0. Unless --no-metal, first a
             // hardware device (drawn on Metal); always Microsoft's software device,
             // which the game copies into its Software Renderer entry.
             let (cb, context) = (c.arg(1), c.arg(2));
@@ -1063,7 +1063,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             // DDFLIP_WAIT (1, which the game always passes): Windows shows the new picture at the
             // screen's next refresh, so the game draws one frame per refresh. Here the display's
             // own next refresh (vsync.rs), or where it isn't pacing us, deterministic runs and
-            // with --timer-flip, the clock's 60 Hz (deterministic: moves on to it).
+            // with --no-vsync, the clock's 60 Hz (deterministic: moves on to it).
             // How long the frame waits here (the fps overlay's VSYNC, fps_overlay.rs).
             let waiting = std::time::Instant::now();
             if !s.clock.is_deterministic() {

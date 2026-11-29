@@ -59,7 +59,7 @@ fn marked_hero(place: u32) -> Option<Hero> {
 
 /// Hook on `draw_portrait`: a panel portrait the inventory would grey is drawn with its bars.
 pub fn draw(rect: Option<Rect>, sprite: Option<SpriteSet>, state: u32) -> Flow {
-    if state != PORTRAIT_NORMAL {
+    if state != PORTRAIT_NORMAL || !crate::state().turn_marks {
         return Flow::RunOriginal;
     }
     let Some(hero) = place_of(rect).and_then(marked_hero) else {
@@ -76,7 +76,7 @@ pub fn draw(rect: Option<Rect>, sprite: Option<SpriteSet>, state: u32) -> Flow {
 /// Part of the hook on `draw_sprite_frame`: after the panel's strip under a marked hero's
 /// portrait, draws the inventory screen's bars across the portrait. The call itself goes on.
 pub fn bars(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) {
-    if frame != STRIP_FRAME || part.is_none() || PANEL_SPRITES.get() != Some(set) || BATTLE_RUNNING.get() == 0 {
+    if frame != STRIP_FRAME || part.is_none() || PANEL_SPRITES.get() != Some(set) || BATTLE_RUNNING.get() == 0 || !crate::state().turn_marks {
         return;
     }
     let strip_of = |i: u32| {

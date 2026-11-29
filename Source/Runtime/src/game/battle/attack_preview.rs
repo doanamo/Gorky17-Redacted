@@ -42,7 +42,7 @@
 //! **Shown** on each covered unit's card (unit_cards.rs), left of its info: the damage in red,
 //! the hit chance, then the attacker's level with the weapon ("Lv.3", as the item tooltip). The
 //! hovered unit gets a card without them when the hit does not cover it.
-//! `--original-unit-info` turns it off with the cards.
+//! `--no-unit-cards` turns it off with the cards.
 
 use super::unit_cards::{self, Row};
 use crate::game::items::item_tooltip::LEVEL_TEXT;

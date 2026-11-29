@@ -47,6 +47,9 @@ const MUSIC_FADE: f32 = 0.25;
 /// The player has turned the music off (Cmd+M); the mixer fades it towards this.
 static MUSIC_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Cmd+M turns the music off and on (the setting `music-toggle`, main.rs); off, the key goes to the game.
+pub static MUSIC_TOGGLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Cmd+M: turns the music off, or on again; returns whether it is now off.
 pub fn toggle_music() -> bool {
     !MUSIC_OFF.fetch_xor(true, std::sync::atomic::Ordering::Relaxed)

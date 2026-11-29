@@ -12,7 +12,7 @@
 //! callers are single events (a hit, a state, an enemy's plan while a Decoy stands), so a
 //! message comes once each. The armour class (slot 9) is left alone. Prints
 //! `gorky17: immunity message: UNIT slot N again` for each message it brings back. Off:
-//! `--original-immunity-messages`.
+//! `--no-immunity-messages`.
 
 use bridge::battle::{Bestiary, Unit};
 use bridge::{Flow, place};

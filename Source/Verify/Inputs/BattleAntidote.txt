@@ -2,7 +2,7 @@
 # Sullivan and gives him the antidote at frame 1000 with --repair-items). Loads the battle repro
 # save, walks into the first battle as Battle.txt does, opens the item list, picks the antidote
 # (the last cell, with three of Sullivan's items deleted so the list fits without scrolling) and
-# clicks his portrait. With the fix the poison is cleared; with --original-gas-antidote nothing
+# clicks his portrait. With the fix the poison is cleared; with --no-working-gas-antidote nothing
 # happens. The antidote is used up either way.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"

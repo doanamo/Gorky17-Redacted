@@ -37,7 +37,7 @@
 //!   mirrored through the wide frame's centre;
 //! - the white glow and the flare at the mouse: unchanged (the mouse is the frame's).
 //!
-//! `--original-menu` keeps the 640 frame with bars.
+//! `--no-wide-menu` keeps the 640 frame with bars.
 
 use bridge::canvas::{Surface, blit_surface_rect};
 use bridge::input::MOUSE_X;
@@ -49,7 +49,7 @@ use bridge::world::Point;
 use bridge::{Flow, Var, caller};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `--original-menu`: the menu stays a 640 frame (bars in widescreen), as in the original.
+/// `--no-wide-menu`: the menu stays a 640 frame (bars in widescreen), as in the original.
 pub static ORIGINAL_MENU: AtomicBool = AtomicBool::new(false);
 
 /// One pan, down and back up, in seconds.
@@ -60,7 +60,7 @@ fn on() -> bool {
     !ORIGINAL_MENU.load(Ordering::Relaxed) && CURRENT_SCREEN.get() == SCREEN_MENU
 }
 
-/// The menu frame's width: the wanted (full screen's) width, 640 with `--original-menu`.
+/// The menu frame's width: the wanted (full screen's) width, 640 with `--no-wide-menu`.
 pub fn width(wanted: u32) -> u32 {
     if ORIGINAL_MENU.load(Ordering::Relaxed) { crate::game::widescreen::NARROW } else { wanted }
 }

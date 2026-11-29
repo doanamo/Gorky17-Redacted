@@ -45,7 +45,7 @@
 //!   each, which the next plan overwrites).
 //!
 //! Each enemies' turn logs its length (`the enemies' turn took N ticks`), with the switch off
-//! too. Off: `--original-enemy-moves`.
+//! too. Off: `--no-simultaneous-enemies`.
 
 use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, ACTION_WALK, Overlay, SavedOverlay, Unit};
 use bridge::characters::{ACTION_PLACE, ACTION_QUEUE_LENGTH, Character};

@@ -56,19 +56,19 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 Bugs in `gorky17.exe` itself (how fixes are made: `PROJECT.md`, Conventions). Numbers stay as they were, since code and `RUNTIME.md` refer to them; a fixed bug is removed and its number not reused. Add every new find here.
 
-- **2. Only pistols and rifles set a flammable target on fire**: of the heroes' weapons, only the pistols' and rifles' hit methods turn the flammable state into burning (`RUNTIME.md`, "What the classes do"; read from the hit methods, not seen in a run). The other guns (Uzi, shotgun) and the explosives (grenade, rocket launcher, Molotov) don't, so an enemy made flammable with a petrol or vodka bottle burns only when a pistol or rifle hits it. Not checked: whether the flame thrower and the Molotov set a fighter burning on their own. Fix: let the other guns and explosives set a flammable target burning too, behind an `--original-…` switch [Gameplay · Medium]
+- **2. Only pistols and rifles set a flammable target on fire**: of the heroes' weapons, only the pistols' and rifles' hit methods turn the flammable state into burning (`RUNTIME.md`, "What the classes do"; read from the hit methods, not seen in a run). The other guns (Uzi, shotgun) and the explosives (grenade, rocket launcher, Molotov) don't, so an enemy made flammable with a petrol or vodka bottle burns only when a pistol or rifle hits it. Not checked: whether the flame thrower and the Molotov set a fighter burning on their own. Fix: let the other guns and explosives set a flammable target burning too, behind an `--no-…` switch [Gameplay · Medium]
 
 
 ### Improvements to the original game
 
-Things the original game does on purpose or by oversight that the port could do better. Each change keeps a switch for the original (`--original-…`).
+Things the original game does on purpose or by oversight that the port could do better. Each change keeps a switch for the original (`--no-…`).
 
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
-- In the park battle (`01__port_park`, the battle that pairs Garcias with the Hornets for the fire combo) the second Garcia walks to (10, 17), diagonally beside Trantigne at (9, 16), and then neither moves nor attacks for the rest of the battle (`BattleFireCombo.txt`, the heroes only ending turns; the same with `--original-fire-combo`; why is not known) [Gameplay · Medium]
+- In the park battle (`01__port_park`, the battle that pairs Garcias with the Hornets for the fire combo) the second Garcia walks to (10, 17), diagonally beside Trantigne at (9, 16), and then neither moves nor attacks for the rest of the battle (`BattleFireCombo.txt`, the heroes only ending turns; the same with `--no-garcia-flammable-ai`; why is not known) [Gameplay · Medium]
 
 ### In the port
 
-- The arrival cutscene's zoomed DOLLY (new game, zoom 150 %, about frame 1750 of a real-time run clicking through the dialogue) shows black specks in the scenery and ragged black streaks along the picture's top and bottom, also with `--whole-pixel-camera` and with the build before the camera's sub-pixel drawing: find whether the zoom path (`zoom.rs`, the stretched depths) or the original game draws them, against `--software-zoom` [Graphics · Medium]
+- The arrival cutscene's zoomed DOLLY (new game, zoom 150 %, about frame 1750 of a real-time run clicking through the dialogue) shows black specks in the scenery and ragged black streaks along the picture's top and bottom, also with `--whole-pixel-camera` and with the build before the camera's sub-pixel drawing: find whether the zoom path (`zoom.rs`, the stretched depths) or the original game draws them, against `--no-sharp-zoom` [Graphics · Medium]
 
 ## Gameplay
 
@@ -80,11 +80,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Redesign stat distribution: players dump every point into Luck, because it is unclear what each stat does and why there is a choice. Make each stat's effect clear and give the choice a real trade-off [Medium]
 - The flammable status effect should last longer than one player turn [Medium]
 - Items that make enemies flammable (e.g. vodka) do almost nothing: the status should clearly raise fire damage, also on enemies already weak to fire, and on flame-resistant enemies (where it now has no effect) it could remove or reduce the resistance instead of being cancelled by it [Medium]
-- Soften the Puppet's front (`04__city_passing`): its own hit function passes on a tenth of the damage (at least 4) unless the attacker is behind it (`RUNTIME.md`, "Attacks: hit chance and damage"), so most hits feel like none, and fighting from behind hides the hero behind its body. Let the front and sides take e.g. half and keep the back as the weak spot (a hook on `f_004e1bb0`, off with an `--original-…` switch) - Needs total rebalance. Worst boss fight by far, before after Messiaha. [Medium]
-
-## Settings
-
-- Change `Saves/Registry.reg` into a readable config file (INI, JSON or similar) [Medium]
+- Soften the Puppet's front (`04__city_passing`): its own hit function passes on a tenth of the damage (at least 4) unless the attacker is behind it (`RUNTIME.md`, "Attacks: hit chance and damage"), so most hits feel like none, and fighting from behind hides the hero behind its body. Let the front and sides take e.g. half and keep the back as the weak spot (a hook on `f_004e1bb0`, off with an `--no-…` switch) - Needs total rebalance. Worst boss fight by far, before after Messiaha. [Medium]
 
 ## Optimisation
 

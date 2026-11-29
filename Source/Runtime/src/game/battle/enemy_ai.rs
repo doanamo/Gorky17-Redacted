@@ -24,7 +24,7 @@
 //!   first.
 //!
 //! Plans with an attack are kept, as are enemies that guard a point or stand still (aiMode 2
-//! and 3) or cannot move (moveLock). Off: `--original-enemy-ai`.
+//! and 3) or cannot move (moveLock). Off: `--no-aggressive-enemies`.
 //!
 //! **Lured enemies** (a Decoy stands and the enemy follows it, `heading_to_points`): the planner
 //! scores no attack and pulls the enemy to the nearest Decoy by its walking distance, 10000 times
@@ -44,7 +44,7 @@
 //! that did follows no later Decoy: a lured enemy stays lured after its plan, and the Decoy
 //! expires at the end of the enemies' turn after it is placed, so it costs each lured enemy that
 //! one turn, every Decoy anew. The threat
-//! cap and the attack boost only with the change above. Off: `--original-decoy`, with the
+//! cap and the attack boost only with the change above. Off: `--no-better-decoy`, with the
 //! Decoy's other changes (empty_attack.rs).
 
 use bridge::battle::{self, ACTION_WALK, BattleGrid, Unit};

@@ -5,7 +5,7 @@
 //! original game confined the cursor itself (`ClipCursor`, in windowed mode too); here the
 //! window does it.
 //!
-//! **When it holds:** the window is the active one, the game is not in a menu, and `--free-cursor`
+//! **When it holds:** the window is the active one, the game is not in a menu, and `--no-confine-cursor`
 //! was not given. The game's *screen* number (`program::CURRENT_SCREEN`) says where it is: **3 is
 //! both the main menu and the in-game menu** (Escape: resume, load, save, options, exit), so the
 //! cursor is free there: the window can be moved, resized, left, and the menu's own entries are
@@ -26,7 +26,7 @@ use std::time::Duration;
 /// The start-up's screen number (before the main menu first shows).
 const START_SCREEN: u32 = 0;
 
-/// `--free-cursor`: never hold the cursor (set before the window opens).
+/// `--no-confine-cursor`: never hold the cursor (set before the window opens).
 pub static DISABLED: AtomicBool = AtomicBool::new(false);
 /// The game says the cursor should be held (it is playing, not in a menu).
 static WANTED: AtomicBool = AtomicBool::new(false);

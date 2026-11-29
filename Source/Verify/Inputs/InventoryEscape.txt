@@ -1,9 +1,9 @@
 # The original's lost held item (inventory_close.rs): loads the battle repro save, opens Cole's
 # inventory, picks up his pistol and presses Escape with it on the mouse. Fixed: "gorky17:
 # inventory: closed with an item held, put back in the bag" and the pistol back in the bag
-# (place 1); with --original-inventory: no line, place 0. Run it with
+# (place 1); with --no-return-held-item: no line, place 0. Run it with
 # INPUT=Source/Verify/Inputs/InventoryEscape.txt Source/Verify/Repro/ReproBattle.sh --background
-# --deterministic --quit-after-frames 420 --dump-items 415 [--original-inventory].
+# --deterministic --quit-after-frames 420 --dump-items 415 [--no-return-held-item].
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 50 move 320 296     # main menu: onto "load"
 60 click left

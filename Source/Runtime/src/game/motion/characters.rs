@@ -18,7 +18,7 @@
 //! of more than JUMP units or a turn of more than TURN radians in one tick (a character placed
 //! somewhere), values changed outside a tick. Several ticks between drawings (a slow frame, up
 //! to MAX_GAP): the move over them is spread evenly (`after_gap`), so the blend goes on.
-//! `--tick-characters` turns this off (the original). With `--log-camera` (a study) a line per
+//! `--no-smooth-characters` turns this off (the original). With `--log-camera` (a study) a line per
 //! character and drawing: the tick's values and the ones shown.
 
 use bridge::Var;

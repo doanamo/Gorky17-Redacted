@@ -13,7 +13,7 @@
 //! **The hook** (`replace` on `fighter_start_state`): when it starts frozen or tranquilized on
 //! an enemy in the player's turn, the count is set to 1. Heroes, and states started in the
 //! enemies' turn (the enemies' own weapons), keep the original's counts. Off:
-//! `--original-stun-turns`.
+//! `--no-short-stuns`.
 
 use bridge::battle::ENEMY_TURN_RUNNING;
 use bridge::characters::Character;

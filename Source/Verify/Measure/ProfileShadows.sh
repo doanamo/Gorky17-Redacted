@@ -3,7 +3,7 @@
 # (ReproBattle.sh, Battle.txt) deterministically in the background, as ProfileRender.sh does:
 # each setting runs to frame A and to frame B, and (time B − time A) / (B − A) is one battle
 # frame's cost without start-up and loading. Settings, at each scale:
-#   off      --no-shadow-maps (the game's own shadows)
+#   off      --no-real-shadows (the game's own shadows)
 #   on       the shadow maps (the default)
 #   noshade  the shadow maps, the shadow pass returning at once (--shadow-debug 3): all the
 #            work but the pass's shading of the frame's pixels
@@ -39,7 +39,7 @@ for scale in "${scales[@]}"; do
     printf '  %-8s %8s %8s %10s\n' setting "to $A" "to $B" "ms/frame"
     for setting in off on noshade; do
         case $setting in
-            off) opts=(--no-shadow-maps) ;;
+            off) opts=(--no-real-shadows) ;;
             on) opts=() ;;
             noshade) opts=(--shadow-debug 3) ;;
         esac

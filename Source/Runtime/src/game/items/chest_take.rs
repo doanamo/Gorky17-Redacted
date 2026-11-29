@@ -14,7 +14,7 @@
 //! it to the hero with SetOwner: the item becomes the hero's stack, count and all. Only the first
 //! such item of each item id is changed, so a second one of the same id finds that new stack and
 //! is added to it. The pointers are put back when the original returns. Everything else is the
-//! original's. `--original-chests` turns the hook off.
+//! original's. `--no-keep-chest-ammo` turns the hook off.
 //!
 //! The window's layout is declared in the bridge (`bridge::chest`).
 

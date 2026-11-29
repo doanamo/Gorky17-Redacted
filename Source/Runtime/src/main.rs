@@ -16,113 +16,42 @@
 //! game runs on the "game" thread, from loading the exe to the end. Threads the game starts
 //! (CreateThread) get host threads of their own, but run one at a time (threads.rs).
 //!
-//! Usage: gorky17 [--trace] [--stop-at-winmain] [--deterministic] [--saves <folder>] [path/to/gorky17.exe]
+//! Usage: gorky17 [switches] [path/to/gorky17.exe]
+//! Every setting in Settings.ini (settings.rs, which also says which file is read) is a switch
+//! too, and the command line wins over the file: --name turns it on, --no-name off (an
+//! improvement's way back to the original game), --name VALUE gives a value. The other switches,
+//! for running, tests, studies and comparing with the original (their defaults are the code's):
+//!   --metal-scale <n>  Direct3D drawn at a fixed 640×480 times n (1-8), not at the window's size
+//!   --smooth-steps <n>  Loop subdivision's steps for smooth models, 1-3 (default 1)
+//!   --no-smooth-shading  smooth models keep the game's colours on each face
+//!   --smooth-method loop|pn  how models are rounded (default loop; pn: PN triangles, tuned by
+//!                      --smooth-level, --smooth-crease, --smooth-round, --smooth-corner,
+//!                      --smooth-band-step, --smooth-detail and --smooth-fill), --smooth-keep F
+//!                      (rounds of making up Loop's shrinking, default 3); render/models
+//!   --whole-pixel-camera  the blended camera rounded to whole pixels (camera.rs)
+//!   --fraction-at-draw  motion blended at the time the drawing starts, not at the display's
+//!                      refresh the frame waits for (game/motion/frame_time.rs)
+//!   --video-lookahead <n>  video pictures denoised together before and after each (0-6, default 3)
+//!   --no-span-patch    the Software Renderer's span fault as the original has it (span_patch.rs)
+//!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock,
+//!   --no-skip-interface-lock  the original's extra work for the picture, for comparing (empty_locks.rs)
 //!   --trace            print every Windows call with its caller and result
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
+//!   --settings <file>  the settings file (default: Settings.ini in the --saves folder if given and there,
+//!                      else next to the game folder)
 //!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it);
-//!                      without it the game starts as the last run ended (Saves/Registry.reg)
+//!                      without it the game starts as the last run ended (Saves/Registry.ini)
 //!   --windowed         start in a window even if the last run ended in full screen
-//!   --no-widescreen    full screen shows 640×480 with black bars, as the original
-//!   --widescreen <w>   the screen's width in game pixels (640-960, widescreen.rs), in a
-//!                      window too (tests); without it full screen takes the display's shape
 //!   --widescreen-surfaces <w>  surfaces that wide but frames 640, as in a window (tests)
-//!   --original-mouse-bounds  widescreen: the game's fixed 640 edges for the mouse stay (edge
-//!                      scrolling at x > 620, no ground clicks right of 640)
-//!   --original-tooltip-edge  a tooltip past the right edge moves back to it, over the cursor
-//!                      (without it: left of the cursor)
-//!   --original-item-badges  weapon pictures without their damage and level (item_badges.rs)
-//!   --original-loading-spinner  widescreen: the squeeze's sprite (centred in the wide frame)
-//!                      stays under the loading screen, its right part beside the spinner
-//!   --original-sound-centre  widescreen: positional sounds keep the 640 screen's centre and
-//!                      half width (sounds right of x 640 play quieter and panned)
-//!   --original-menu    widescreen: the main and Escape menus stay a 640 frame with bars
-//!   --fps              the frame rate and timing overlay from the start (fps_overlay.rs; the
-//!                      console command fps turns it on and off)
-//!   --original-locks   Metal: the main menu's and the console's locks of the picture even when
-//!                      they write nothing (each shrinks the twin into memory: empty_locks.rs)
-//!   --original-border  the main menu's 1-pixel black frame around the 640×480 picture, as the
-//!                      game draws it (empty_locks.rs)
-//!   --original-camera-centre  widescreen: the camera puts the character at x 320 of a wide
-//!                      frame (left of the middle), also in moves the scripts start
-//!   --original-battle-summary  widescreen: the battle summary box at x 10 of a wide frame
-//!   --original-victory-text    widescreen: the victory text centred on x 320 of a wide frame
-//!   --original-tile-picking  widescreen: in a battle zoomed to fit, tiles picked under the
-//!                      unzoomed mouse point (the hovered and clicked tile off the cursor)
-//!                      (left of the middle), as on a 640 screen
-//!   --original-dialogue-box  widescreen: the dialogue box (portrait and lines) centred on the
-//!                      640 screen (left of the middle of a wide frame)
-//!   --original-level-up  widescreen: the level-up screen placed as on a 640 screen (seen at
-//!                      x 700 before it slides in, stopping left of the middle)
-//!   --original-picture-edges  Metal: Direct3D geometry ending inside the picture's first or last
-//!                      pixel drawn as given (with multisampling or above 2x a light line along
-//!                      the main menu's left and top edges; the fades leave the top row and
-//!                      the left column bright)
 //!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
 //!   --log-meshes       a study: every mesh part the game draws, whole, once per shape (testing/studies.rs)
-//!   --no-smooth-models  Metal: the characters' 3D models as the game made them (also
-//!                      --original-models). By default they are drawn as curved surfaces (PN
-//!                      triangles), sharp edges rounded off; --smooth-level N (pieces per edge, default 3),
-//!                      --smooth-crease DEGREES (sharper edges are rounded only near the edge,
-//!                      default 150), --smooth-round F (that rounding's width as a share of the
-//!                      faces, default 0.33; 0 keeps them sharp), --smooth-corner F (corners
-//!                      pushed in F times the edges' rule, default 2), --smooth-objects (every
-//!                      object, not only the characters), --smooth-band-step DEGREES (a
-//!                      rounded edge cut across into steps turning by at most this, default 30;
-//!                      0: always the level's count), --smooth-detail PIXELS (each edge cut into
-//!                      steps about this long on screen, at most the level; default 3; 0: always
-//!                      the level's count), --smooth-fill F (how close a band passes to its
-//!                      edge: 0 cuts in and thins the shape, 1 through the edge; default 1),
-//!                      --no-smooth-shading (the game's own vertex colours on each face, not
-//!                      averaged over smooth faces and blended across rounded edges),
-//!                      --smooth-method loop|pn (default loop: Loop subdivision, nothing
-//!                      swells; pn: PN triangles with the rounded bands above),
-//!                      --smooth-steps N (Loop's steps, 1-3, default 1), --smooth-keep F
-//!                      (rounds of making up Loop's shrinking, default 3),
-//!                      --log-smooth
+//!   --log-smooth       a study: what the smoothing of models does (render/models)
 //!   --wireframe-characters  Metal (a study): the characters drawn as lines, their triangles' edges
 //!                      (the smoothed triangles; with --no-smooth-models, the game's own)
 //!   --dump-textures <folder>  Metal (a study): every Direct3D texture as drawn, saved with
 //!                      nearest, bilinear and MetalFX 2x and 4x side by side (texture_study.rs)
-//!   --original-turn-text  widescreen: the "Enemy Turn" and "Player Turn" texts centred on x 320
-//!                      of a wide frame (left of the middle), as on a 640 screen
-//!   --original-video-skip  the game's own video keys: Escape, Space or key 0x80 skip any video,
-//!                      and one start-up video skipped skips all the rest (without it: any key
-//!                      or mouse button skips all the start-up videos; in-game cinematics Escape
-//!                      only)
-//!   --texture-scale <1|2|4>  Metal: the 3D textures upscaled by MetalFX that many times, with
-//!                      mipmaps, once they stay the same for 2 frames (default 4)
-//!   --original-textures  Metal: the 3D textures as the game made them (--texture-scale 1)
-//!   --original-arrows  Metal: the facing arrows (turning a hero) with the game's own texture,
-//!                      not our smooth, symmetrical one (render/textures/arrow.rs)
-//!   --original-text-edges  Metal: the 3D fonts' letters (turn texts, floating texts, menus)
-//!                      magnified as the game's texture is, not with sharp edges (text_edges.rs)
-//!   --soundtrack <folder>  where GOG's soundtrack release is looked for (default: Soundtrack
-//!                      next to the game folder); its tracks play instead of the game's music,
-//!                      at the game's loudness (soundtrack.rs)
-//!   --soundtrack-levels  the soundtrack at its own (mastered, louder) levels
-//!   --original-music   the game's own music even when a soundtrack is there
-//!   --original-texts   the game's own texts with their typos, not texts.txt's corrections
-//!                      (texts.rs)
-//!   --original-status-label  no "frozen" in the label over a frozen character (the original
-//!                      has no text for it; status_label.rs)
-//!   --original-unit-info  a unit's info beside the mouse, as the original, not cards beside the
-//!                      units, no attack preview while aiming and no targets' cards
-//!                      during an attack (unit_cards.rs, attack_preview.rs, attack_cards.rs)
-//!   --original-empty-attacks  a click while aiming attacks the tile even when the hit would
-//!                      reach no enemy or obstacle (empty ground, only heroes; empty_attack.rs)
-//!   --original-decoy   the Decoy as the original: a click on a tile it cannot be placed on
-//!                      (a unit there, no floor) uses it up for nothing (empty_attack.rs); it
-//!                      stands to the battle's end, an enemy with no free way to it loses the
-//!                      pull, a lured Garcia attacks, no turn to face it (enemy_ai.rs)
-//!   --original-shock-end  Metal: the electrified look stops at once when the state ends,
-//!                      not fading out (shock_fade.rs)
-//!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
-//!   --centred-hud      widescreen: the location's panel stays 640 wide in the middle, with
-//!                      strips of closed buttons beside it (else it is scaled to the width)
-//!   --keep-background-rate  do not slow the drawing to 10 frames a second while the
-//!                      window is visible but not the active one (the sound still fades)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
 //!                      the game runs as if active (repros and tests while the user works on)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
@@ -143,16 +72,12 @@
 //!   --level <name>     start in a location or battle (a folder of dat/, e.g. 03_museum or
 //!                      04__city_hotelentrance) instead of the main menu: a new game, then
 //!                      that place, as the developer console's `level` (console.rs)
-//!   --skip-intro-videos  skip the start-up videos (topware, logo, intro): they look missing
-//!                      to the game, which goes straight on to the main menu; for quicker runs
 //!   --skip-videos-after <seconds>  every video ends after that long, as if it ended there
 //!                      (its duration is reported shorter): the game plays every video and goes
 //!                      on as after its end; for quicker test runs (amstream.rs). (Escape would
 //!                      skip the rest of a chain: the start-up videos stop at the first.)
-//!   --software-cursor  the game draws its cursor into the picture, as on Windows (always so
-//!                      with --deterministic or --background); otherwise the Mac's own
-//!                      cursor shows the game's picture, without lag (cursor.rs)
-//!   --hardware-cursor  the Mac's cursor even with --deterministic or --background (tests)
+//!   --hardware-cursor  the Mac's cursor even with --deterministic or --background, which
+//!                      otherwise have the game draw it into the picture (tests; cursor.rs)
 //!   --trace-cursor     print each new way the game draws its cursor once (cursor.rs)
 //!   --check-cursor     with the software cursor: check cursor.rs' decoding of the cursor
 //!                      against the game's own drawing (a summary at --quit-after-frames)
@@ -172,6 +97,8 @@
 
 #![deny(unsafe_code)]
 
+use std::sync::atomic::Ordering::Relaxed;
+
 /// The game's fixes and improvements, by area.
 mod game;
 /// Which runtime code runs when a hooked game function starts.
@@ -180,6 +107,8 @@ mod hooks;
 mod platform;
 /// Rendering: the game's 3D drawn by Metal, and what improves it.
 mod render;
+/// The settings file's feature settings (Settings.ini), as switches.
+mod settings;
 /// Studies of the running game, and test tools.
 mod testing;
 
@@ -190,15 +119,15 @@ pub struct State {
     /// --test-picture: show display.rs's test picture when the window opens.
     pub test_picture: bool,
     /// The game draws through Direct3D, on Metal (render/renderer.rs): the default (`--metal`, accepted
-    /// for clarity). `--software`: the dialog picks the game's own Software Renderer instead.
+    /// for clarity). `--no-metal`: the dialog picks the game's own Software Renderer instead.
     pub direct3d: bool,
-    /// --affine-textures: Direct3D's textures interpolated straight, as the original asked
+    /// --no-perspective-textures: Direct3D's textures interpolated straight, as the original asked
     /// (render/renderer.rs); by default perspective-correct.
     pub affine_textures: bool,
-    /// --tick-mouse: the UI drawn at the mouse position of the last tick, as the original
+    /// --no-smooth-mouse: the UI drawn at the mouse position of the last tick, as the original
     /// (ui_mouse.rs; by default at the mouse as it is now).
     pub tick_mouse: bool,
-    /// --tick-camera: the location's camera drawn where the last tick left it, as the original
+    /// --no-smooth-camera: the location's camera drawn where the last tick left it, as the original
     /// (camera.rs; by default blended between the last two ticks).
     pub tick_camera: bool,
     /// --whole-pixel-camera: the blended camera rounded to whole pixels (camera.rs; by default
@@ -208,91 +137,91 @@ pub struct State {
     /// the original (by default at the time of the display's refresh the frame waited for,
     /// `frame_at`: game/motion/frame_time.rs).
     pub fraction_at_draw: bool,
-    /// --tick-characters: the characters drawn where the last tick left them, as the original
+    /// --no-smooth-characters: the characters drawn where the last tick left them, as the original
     /// (characters.rs; by default blended between the last two ticks).
     pub tick_characters: bool,
-    /// --tick-brackets: the brackets around the active hero drawn at the rectangle of the last
+    /// --no-smooth-brackets: the brackets around the active hero drawn at the rectangle of the last
     /// tick, as the original (selection_brackets.rs; by default where the hero is drawn).
     pub tick_brackets: bool,
-    /// --tick-effects: flying projectiles drawn where the last tick left them, as the original
+    /// --no-smooth-projectiles: flying projectiles drawn where the last tick left them, as the original
     /// (effects.rs; by default blended between the last two ticks).
     pub tick_effects: bool,
-    /// --original-popup-slide: the battle panel's side popups and the level-up screen slide as
+    /// --no-smooth-popups: the battle panel's side popups and the level-up screen slide as
     /// the original, a sixth of the way each tick and a snap at the end (popup_slide.rs; by
     /// default a timed curve with a gentle start and no snap, drawn between ticks).
     pub original_popup_slide: bool,
     /// `--enemy-pauses PERCENT`: the pauses in the enemies' turn (at its start, after an
     /// attacking enemy, before an attack, after a turn effect) cut to that share of their length
-    /// (default 33; enemy_turn.rs). `--original-enemy-pauses` keeps them whole (100).
+    /// (default 33; enemy_turn.rs). `--no-faster-battles` keeps them whole (100).
     pub enemy_pauses: u32,
     /// `--turn-speed PERCENT`: characters turn round at that share of their speed in a battle
-    /// (default 150; turn_speed.rs). 100 with `--original-enemy-pauses`.
+    /// (default 150; turn_speed.rs). 100 with `--no-faster-battles`.
     pub turn_speed: u32,
     /// `--enemy-gap PERCENT`: the pause after an attacking enemy, before the next one starts,
     /// cut to that share of its 80 ticks (default 0: none; enemy_turn.rs). 100 with
-    /// `--original-enemy-pauses`.
+    /// `--no-faster-battles`.
     pub enemy_gap: u32,
-    /// --original-enemy-ai: enemies plan as the original, often keeping out of the heroes' reach
+    /// --no-aggressive-enemies: enemies plan as the original, often keeping out of the heroes' reach
     /// when they cannot attack (enemy_ai.rs; by default they close in and attack when they can).
     pub aggressive_enemies: bool,
-    /// --original-enemy-moves: the enemies act one after the other, each waiting for the last
+    /// --no-simultaneous-enemies: the enemies act one after the other, each waiting for the last
     /// one's animations, as the original (enemy_moves.rs; by default their walks play together
     /// when their ways do not cross, and the next enemy is planned while the last one moves).
     pub simultaneous_enemies: bool,
-    /// --original-immunity-messages: an enemy kind's immunity is named ("Osłona przed …") only
+    /// --no-immunity-messages: an enemy kind's immunity is named ("Osłona przed …") only
     /// the first time it holds, as the original (immunity_messages.rs; by default every time).
     pub immunity_messages: bool,
-    /// --original-death-wait: the enemies' turn waits for a unit that died there to fade out
+    /// --no-skip-death-wait: the enemies' turn waits for a unit that died there to fade out
     /// completely, as the original (death_wait.rs; by default until its death animation ends).
     pub original_death_wait: bool,
-    /// --original-stun-turns: the player's freezing and tranquilizing weapons stun an enemy for
+    /// --no-short-stuns: the player's freezing and tranquilizing weapons stun an enemy for
     /// two turns, as the original (stun_turns.rs; by default one).
     pub short_stuns: bool,
-    /// --original-gas-antidote: the combat gas antidote does nothing, as the original
+    /// --no-working-gas-antidote: the combat gas antidote does nothing, as the original
     /// (gas_antidote.rs; by default it cures poison).
     pub gas_antidote: bool,
-    /// --original-stun-guns: the museum observatory's chest holds its Stun Gun whatever the
+    /// --no-stun-gun-darts: the museum observatory's chest holds its Stun Gun whatever the
     /// party has, as the original (stun_guns.rs; by default darts for a party with one).
     pub stun_guns: bool,
-    /// --original-double-hits: Garcia's Short Attack and the Squeaker's attack deal their damage
+    /// --no-split-double-hits: Garcia's Short Attack and the Squeaker's attack deal their damage
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
     pub double_hits: bool,
-    /// --original-fire-combo: enemies plan as the original, a flammable hero counting as any
+    /// --no-garcia-flammable-ai: enemies plan as the original, a flammable hero counting as any
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
     pub fire_combo: bool,
-    /// --original-weapon-levels: a hero's weapon levels stop at 10, as the original
+    /// --no-higher-weapon-levels: a hero's weapon levels stop at 10, as the original
     /// (weapon_levels.rs; by default they go on to 20, each past 10 adding 1 damage).
     pub weapon_levels: bool,
     /// `--enemy-health SCALE`: every enemy but a boss starts its battle with its health and
     /// maximum times SCALE (0.1-10, default 1.3; enemy_health.rs); `--boss-health SCALE` the
-    /// same for the bosses (default 1.0). `--original-enemy-health` keeps both at 1.0.
+    /// same for the bosses (default 1.0). `--no-tougher-enemies` keeps both at 1.0.
     pub enemy_health: f32,
     pub boss_health: f32,
     /// The museum terminal the party protects starts its battle with 150 health instead of 75
-    /// (enemy_health.rs); `--original-enemy-health` keeps its 75.
+    /// (enemy_health.rs); `--no-tougher-enemies` keeps its 75.
     pub terminal_health: bool,
     /// `--enemy-damage FILE`: enemy attacks deal the damage of that balance table instead of the
-    /// built-in one (enemy_damage.rs, `enemy_damage.txt`); `--original-enemy-damage` keeps every
+    /// built-in one (enemy_damage.rs, `enemy_damage.txt`); `--no-stronger-weak-enemies` keeps every
     /// attack template's own damage.
     pub enemy_damage: game::battle::enemy_damage::Table,
-    /// --software-zoom: the location's zoom stretched on the CPU at 640×480, as the original
+    /// --no-sharp-zoom: the location's zoom stretched on the CPU at 640×480, as the original
     /// does without stretching blits (zoom.rs; by default on the GPU, Direct3D path only).
     pub software_zoom: bool,
-    /// --paint-all: every pixel the game writes is painted into the twin again, even when the
+    /// --no-paint-changes-only: every pixel the game writes is painted into the twin again, even when the
     /// twin already shows its colour (render/renderer.rs, `Target::painted`).
     pub paint_all: bool,
-    /// --timer-flip: `Flip` waits for a 60 Hz timer instead of the
+    /// --no-vsync: `Flip` waits for a 60 Hz timer instead of the
     /// display's own refreshes (vsync.rs).
     pub timer_flip: bool,
-    /// --frame-arrows: the arrows around a hero being turned pulse once per drawn frame, as the
+    /// --no-steady-arrow-pulse: the arrows around a hero being turned pulse once per drawn frame, as the
     /// original (facing_arrows.rs; by default once per tick, blended between ticks).
     pub frame_arrows: bool,
-    /// --original-arrows: the facing arrows drawn with the game's own texture (facing_arrows.rs;
+    /// --no-smooth-arrows: the facing arrows drawn with the game's own texture (facing_arrows.rs;
     /// by default our smooth, symmetrical one, render/textures/arrow.rs).
     pub original_arrows: bool,
-    /// --frame-shake: the screen shake counts down and jitters once per drawn frame, as the
+    /// --no-steady-shakes: the screen shake counts down and jitters once per drawn frame, as the
     /// original (screen_shake.rs; by default once per tick, blended between ticks).
     pub frame_shake: bool,
     /// --log-camera: a study, a line per drawing with the camera and the tick (camera.rs).
@@ -307,13 +236,11 @@ pub struct State {
     /// --log-smooth: counts of the smooth models' parts and triangles (render/models/mod.rs).
     pub log_smooth: bool,
     /// The characters' 3D models drawn as curved surfaces, sharp edges rounded off (render/models/mod.rs;
-    /// the default; off with --no-smooth-models or --original-models).
+    /// the default; off with --no-smooth-models or --no-smooth-models).
     pub smooth_models: bool,
     /// The videos' sound at the game's effects volume (`mvolume`; amstream.rs); off with
-    /// --original-video-volume (the original played it at full level).
+    /// --no-videos-follow-volume (the original played it at full level).
     pub video_master_volume: bool,
-    /// --smooth-objects: every object smoothed, not only the characters.
-    pub smooth_objects: bool,
     /// --wireframe-characters: the characters drawn as lines (render/models/mod.rs `wireframe_draw`).
     pub wireframe_characters: bool,
     /// --smooth-level N: each smoothed edge cut into N pieces (1-8, default 3).
@@ -354,85 +281,102 @@ pub struct State {
     /// --dump-textures FOLDER: a study (texture_study.rs): the Direct3D textures as drawn, and
     /// upscaled by MetalFX next to nearest and bilinear.
     pub dump_textures: Option<std::path::PathBuf>,
-    /// --original-picture-edges: Direct3D geometry ending inside the picture's edge pixels is drawn
+    /// --no-clean-edges: Direct3D geometry ending inside the picture's edge pixels is drawn
     /// as given (render/renderer.rs, `snap_to_picture_edge`).
     pub original_picture_edges: bool,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (testing/studies.rs).
     pub log_objects: Option<(u64, u64)>,
-    /// --original-chests: ammo taken from a chest is lost when the hero has no stack of it, as in
+    /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
-    /// --original-span-patch: the Software Renderer's call (`software::SPAN_PATCH_SLIP`) applies
+    /// --no-items-to-leader: a hero who leaves the party, or is deleted in it, keeps the items, out
+    /// of reach, as in the original (party.rs).
+    pub original_party_items: bool,
+    /// A click on the battle panel while aiming cancels the aim (aim.rs; `--no-click-cancels-aim`:
+    /// the panel acts on it, as in the original).
+    pub click_cancels_aim: bool,
+    /// The loading spinner shows at least two full turns (loading.rs).
+    pub full_loading_spinner: bool,
+    /// Item tooltips show the damage, the armour's let-through and the healing (item_tooltip.rs;
+    /// `--no-item-stats`: the original's one line).
+    pub item_stats: bool,
+    /// The battle panel's portraits marked as the inventory marks them (portrait.rs).
+    pub turn_marks: bool,
+    /// The main menu's Continue entry (continue_game.rs).
+    pub continue_entry: bool,
+    /// Two fingers on the trackpad scroll lists (scroll_pan.rs).
+    pub trackpad_scrolling: bool,
+    /// --no-span-patch: the Software Renderer's call (`software::SPAN_PATCH_SLIP`) applies
     /// the wrong patcher to a copied span routine, as in the original; the copy check then stops
     /// the program (span_patch.rs).
     pub original_span_patch: bool,
-    /// --original-inventory: an item held on the mouse vanishes when the inventory screen is
+    /// --no-return-held-item: an item held on the mouse vanishes when the inventory screen is
     /// closed with Escape, as in the original (inventory_close.rs).
     pub original_inventory: bool,
-    /// --original-console: the developer console (F11 or ` ~) opens only with the developer
+    /// --no-easy-console: the developer console (F11 or ` ~) opens only with the developer
     /// switch, as in the original (console.rs).
     pub original_console: bool,
     /// --level NAME: the game starts in NAME (a folder of dat/) instead of the main menu, as the
     /// console's `level NAME` (console.rs, `start_level`).
     pub level: Option<String>,
-    /// --original-item-list-switch: the battle panel's item list closes when the active hero
+    /// --no-keep-item-list: the battle panel's item list closes when the active hero
     /// changes, as in the original (panel_hero.rs).
     pub original_item_list_switch: bool,
-    /// --original-item-list-entries: the item list shows ammo and armour also outside a give, as
+    /// --no-usable-items-only: the item list shows ammo and armour also outside a give, as
     /// in the original (item_list.rs).
     pub original_item_list_entries: bool,
-    /// --original-item-order: the item list and the inventory screen's bag keep the game's order
+    /// --no-sorted-items: the item list and the inventory screen's bag keep the game's order
     /// (item_order.rs).
     pub original_item_order: bool,
-    /// --original-hud: the panel hidden with Space stays hidden through battles, cutscenes and
+    /// --no-panel-returns: the panel hidden with Space stays hidden through battles, cutscenes and
     /// location changes, as in the original (hud_restore.rs).
     pub original_hud: bool,
-    /// --original-item-use: out of battle the use mode (a bandage on a hero) ends after one
+    /// --no-keep-item-picked: out of battle the use mode (a bandage on a hero) ends after one
     /// use, as in the original, instead of picking the next item of the same kind (item_reuse.rs).
     pub original_item_use: bool,
-    /// --original-push-button: out of battle the panel's push button stays shut, as in the
+    /// --no-push-button-heals: out of battle the panel's push button stays shut, as in the
     /// original, instead of healing the party (walk_heal.rs).
     pub original_push_button: bool,
-    /// --original-blood: a hit's blood as the original's few large drops, not blood.rs's spray.
+    /// --no-blood-mist: a hit's blood as the original's few large drops, not blood.rs's spray.
     pub original_blood: bool,
-    /// --original-depth-lock: a Z-buffer Lock after the GPU drew depths reads them back (a
+    /// --no-skip-depth-lock: a Z-buffer Lock after the GPU drew depths reads them back (a
     /// shrink, the CPU waits for the GPU), as does a colour Lock; not painting every depth at
     /// the Unlock instead (the game writes all of them, render/renderer.rs `lock`).
     pub original_depth_lock: bool,
-    /// --original-interface-lock: the location's interface pass after the 3D reads the GPU's
+    /// --no-skip-interface-lock: the location's interface pass after the 3D reads the GPU's
     /// picture back (a shrink, the CPU waits) before the game draws over it, instead of the game
     /// writing into the background it drew before and the written pixels going over the twin
     /// (render/renderer.rs `lock`, overlay).
     pub original_interface_lock: bool,
-    /// --original-text-edges: the 3D fonts' letters with the game's own alpha, magnified as it is,
+    /// --no-crisp-text: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
-    /// --original-status-label: no "frozen" in the label over a frozen character, as in the
+    /// --no-frozen-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
-    /// --original-unit-info: a unit's info beside the mouse as in the original, no cards beside
+    /// --no-unit-cards: a unit's info beside the mouse as in the original, no cards beside
     /// the units and no attack preview while aiming (unit_cards.rs, attack_preview.rs).
     pub original_unit_info: bool,
-    /// --original-empty-attacks: a click while aiming attacks the tile even when the hit would
+    /// --no-refuse-empty-attacks: a click while aiming attacks the tile even when the hit would
     /// reach no enemy or obstacle, as in the original (empty_attack.rs).
     pub original_empty_attacks: bool,
-    /// --original-decoy: the Decoy as the original: a click on a tile it cannot be placed on uses
+    /// --no-better-decoy: the Decoy as the original: a click on a tile it cannot be placed on uses
     /// it up for nothing (empty_attack.rs); it stands to the battle's end, luring each enemy until
     /// it walks beside it, an enemy with no free way to it counts every square alike (the pull is
     /// lost), a lured Garcia scores attacks, and a lured plan ends facing its last step, not the
     /// Decoy (enemy_ai.rs).
     pub original_decoy: bool,
-    /// --original-shock-end: the electrified look stops at once when the state ends, as in the
+    /// --no-fading-shock: the electrified look stops at once when the state ends, as in the
     /// original, instead of fading out (shock_fade.rs).
     pub original_shock_end: bool,
-    /// --shadow-texture <side>: the shadow texture's side, 256 (the game's, also
-    /// --original-shadows), 512 (the default; render/shadows/resolution.rs) or 1024.
+    /// The shadow texture's side: 256 (the game's, with --no-soft-shadows), else the setting
+    /// shadow-texture, 512 or 1024 (render/shadows/resolution.rs).
     pub shadow_texture: u32,
     /// The shadows' soft edge: the blur radius at a shadow's tip as a share of its length (render/shadows/penumbra.rs; 0 = off).
     pub shadow_penumbra: f32,
     /// Shadows from shadow maps instead of the game's (render/shadows/map.rs; the default, Direct3D path
-    /// only): `--no-shadow-maps` keeps the game's with their soft edge,
-    /// `--original-shadows` the game's as they were.
+    /// only): `--no-real-shadows` keeps the game's, with their soft edge unless
+    /// `--no-soft-shadows`.
     pub shadow_maps: bool,
     /// `--shadow-all-faces`: every caster face into the shadow map, not only those turned from
     /// the light (render/shadows/map.rs, `away_from_light_into`; for comparing).
@@ -473,7 +417,7 @@ pub struct State {
     /// `--dump-shadow-map DIR`: every 100th shadow map saved as a picture (render/shadows/map.rs).
     pub dump_shadow_map: Option<std::path::PathBuf>,
     /// --texture-scale <1|2|4>: the Direct3D textures upscaled by MetalFX that many times
-    /// (default 4; 1, also --original-textures: as the game's; render/textures/upscale.rs).
+    /// (default 4; 1, also --no-upscale-textures: as the game's; render/textures/upscale.rs).
     pub texture_scale: u32,
     /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
     /// (fractions allowed), instead of the window's (render/renderer.rs).
@@ -524,10 +468,10 @@ pub struct State {
     pub ole32: platform::ole32::Ole32,
     pub amstream: platform::amstream::AmStream,
     pub miles: platform::miles::Miles,
-    /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --original-music).
+    /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --no-soundtrack).
     pub soundtrack: game::menus::soundtrack::Soundtrack,
     /// The port's own texts in the release's language, and its corrections of the game's
-    /// (texts.rs; --original-texts: the game's texts as they are, typos included).
+    /// (texts.rs; --no-fixed-texts: the game's texts as they are, typos included).
     pub texts: game::texts::Texts,
 }
 
@@ -548,8 +492,8 @@ pub fn state() -> &'static mut State {
 }
 
 /// A health scale from the command line (`--enemy-health`, `--boss-health`): 0.1-10, else the default.
-fn health_scale(given: Option<String>, default: f32) -> f32 {
-    given.and_then(|v| v.parse().ok()).filter(|v: &f32| (0.1..=10.0).contains(v)).unwrap_or(default)
+fn health_scale(v: &str) -> Option<f32> {
+    v.parse().ok().filter(|v: &f32| (0.1..=10.0).contains(v))
 }
 
 /// Sets the runtime's state, once, before the game's first thread starts.
@@ -558,111 +502,159 @@ fn set_state(state: State) {
     unsafe { STATE = Some(state) };
 }
 
+/// The exe, the game folder (the exe's), the saves folder and the settings file, from the
+/// command line `args`. The settings file is `--settings FILE`; else, with `--saves`, the one in
+/// that folder if there is one (a run with saves of its own gets no player settings: tests,
+/// repros); else Settings.ini next to the game folder (the project's root, tracked).
+fn paths(args: &[String]) -> (String, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    let saves_arg = value("--saves");
+    // The exe is the first argument that is neither an option nor an option's value.
+    let option_values: Vec<usize> =
+        ["--saves", "--settings", "--level", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+    let exe = args
+        .iter()
+        .enumerate()
+        .find(|(i, a)| !a.starts_with("--") && !option_values.contains(i))
+        .map(|(_, a)| a)
+        .cloned()
+        .unwrap_or_else(|| "Game/gorky17.exe".to_string());
+    let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+    let settings = match (value("--settings"), &saves_arg) {
+        (Some(file), _) => std::path::PathBuf::from(file),
+        (None, Some(folder)) => std::path::Path::new(folder).join("Settings.ini"),
+        (None, None) => game.parent().unwrap_or(&game).join("Settings.ini"),
+    };
+    let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
+    (exe, game, saves, settings)
+}
+
+/// What main() works out before anything else (`args`, `paths`).
+struct Startup {
+    args: Vec<String>,
+    exe: String,
+    game: std::path::PathBuf,
+    saves: std::path::PathBuf,
+}
+
+static STARTUP: std::sync::OnceLock<Startup> = std::sync::OnceLock::new();
+
+/// The switches in force, without the program's name: the command line's, then the settings
+/// file's (settings.rs). Every switch is read from its first place, so the command line wins.
+fn args() -> impl Iterator<Item = String> {
+    STARTUP.get().expect("started in main").args.iter().cloned()
+}
+
+fn startup_args() -> &'static [String] {
+    &STARTUP.get().expect("started in main").args
+}
+
+/// Whether the switch `name` is given (a test or study switch; settings are read with `on`).
+fn flag(name: &str) -> bool {
+    startup_args().iter().any(|a| a == name)
+}
+
+/// The value after the switch `name`, if given (a test or study switch; settings: `setting`).
+fn value(name: &str) -> Option<String> {
+    let a = startup_args();
+    a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)).cloned()
+}
+
+/// The number after the switch `name`, if given and a number.
+fn number_after(name: &str) -> Option<u32> {
+    value(name).and_then(|v| v.parse().ok())
+}
+
+/// Whether the on-or-off setting `name` (`--name`) is on: the command line, then the settings
+/// file, then the default (settings.rs).
+fn on(name: &str) -> bool {
+    settings::on(startup_args(), name)
+}
+
+/// The value setting `name` (`--name VALUE`), read by `parse`, with its default (settings.rs).
+fn setting<T>(name: &str, parse: impl Fn(&str) -> Option<T>) -> T {
+    settings::value(startup_args(), name, parse)
+}
+
 fn main() {
+    // The settings file (settings.rs) before any switch is read: its settings are switches too.
+    // A video dump (a study without the game) reads only the command line.
+    let mut given: Vec<String> = std::env::args().skip(1).collect();
+    let (exe, game_folder, saves, settings) = paths(&given);
+    platform::registry::start(saves.join("Registry.ini"), platform::files::INSTALL_FOLDER);
+    if !given.iter().any(|a| a == "--dump-video") {
+        let (from_file, problems) = settings::read(&settings);
+        for problem in problems {
+            eprintln!("gorky17: warning: {}: {problem}", settings.display());
+        }
+        if !from_file.is_empty() {
+            eprintln!("gorky17: from {}: {}", settings.display(), from_file.join(" "));
+        }
+        given.extend(from_file);
+    }
+    STARTUP.set(Startup { args: given, exe, game: game_folder, saves }).ok();
     // The main thread belongs to the window system; the game gets its own (window.rs).
-    if std::env::args().any(|a| a == "--fullscreen") {
-        platform::mac::window::START_FULLSCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    if flag("--fullscreen") {
+        platform::mac::window::START_FULLSCREEN.store(true, Relaxed);
     }
-    if std::env::args().any(|a| a == "--windowed") {
-        platform::mac::window::START_WINDOWED.store(true, std::sync::atomic::Ordering::Relaxed);
+    if flag("--windowed") {
+        platform::mac::window::START_WINDOWED.store(true, Relaxed);
     }
-    if std::env::args().any(|a| a == "--background") {
-        platform::mac::window::BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
+    if flag("--background") {
+        platform::mac::window::BACKGROUND.store(true, Relaxed);
     }
-    // The surfaces' width (widescreen.rs), before the game makes them: --widescreen WIDTH forces
-    // one (in a window too); otherwise the widest display's shape, for full screen
-    // (--no-widescreen, and runs in the background: 640, the original).
-    let number_after = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1).and_then(|v| v.parse::<u32>().ok());
-    if let Some(w) = number_after("--widescreen") {
-        game::widescreen::set_width(w, true);
-    } else if let Some(w) = number_after("--widescreen-surfaces") {
-        // As in a window on a wide display: wide surfaces, 640 frames (tests).
-        game::widescreen::set_width(w, false);
-    } else if !platform::mac::window::background() && !std::env::args().any(|a| a == "--no-widescreen") {
-        game::widescreen::set_width(platform::mac::window::widest_display(), false);
-    }
-    if std::env::args().any(|a| a == "--original-mouse-bounds") {
-        game::widescreen::ORIGINAL_MOUSE_BOUNDS.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-tooltip-edge") {
-        game::items::item_tooltip::ORIGINAL_TOOLTIP_EDGE.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-item-badges") {
-        game::items::item_badges::ORIGINAL_ITEM_BADGES.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-loading-spinner") {
-        game::widescreen::ORIGINAL_LOADING_SPINNER.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-sound-centre") {
-        game::widescreen::ORIGINAL_SOUND_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-locks") {
-        render::empty_locks::ORIGINAL_LOCKS.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-border") {
-        render::empty_locks::ORIGINAL_BORDER.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-menu") {
-        game::widescreen::wide_menu::ORIGINAL_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-camera-centre") {
-        game::widescreen::ORIGINAL_CAMERA_CENTRE.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-battle-summary") {
-        game::widescreen::ORIGINAL_BATTLE_SUMMARY.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-tile-picking") {
-        game::widescreen::ORIGINAL_TILE_PICKING.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-victory-text") {
-        game::widescreen::ORIGINAL_VICTORY_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-dialogue-box") {
-        game::widescreen::ORIGINAL_DIALOGUE_BOX.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-level-up") {
-        game::widescreen::ORIGINAL_LEVEL_UP.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if let Some(name) = std::env::args().skip_while(|a| a != "--video-filter").nth(1) {
-        if !platform::mac::display::set_video_filter(&name) {
-            eprintln!("gorky17: --video-filter: metalfx, metalfx-direct or bilinear, not {name:?}");
-            std::process::exit(2);
+    // The surfaces' width (widescreen.rs), before the game makes them: a width forces one (in a
+    // window too); auto takes the widest display's shape, for full screen (runs in the
+    // background: 640, the original's, as with widescreen off).
+    if on("--widescreen") {
+        let width = setting("--widescreen-width", |v| if v == "auto" { Some(None) } else { v.parse::<u32>().ok().map(Some) });
+        if let Some(w) = width {
+            game::widescreen::set_width(w, true);
+        } else if let Some(w) = number_after("--widescreen-surfaces") {
+            // As in a window on a wide display: wide surfaces, 640 frames (tests).
+            game::widescreen::set_width(w, false);
+        } else if !platform::mac::window::background() {
+            game::widescreen::set_width(platform::mac::window::widest_display(), false);
         }
     }
+    game::widescreen::ORIGINAL_MOUSE_BOUNDS.store(!on("--wide-mouse"), Relaxed);
+    game::items::item_tooltip::ORIGINAL_TOOLTIP_EDGE.store(!on("--tooltip-left-at-edge"), Relaxed);
+    game::items::item_badges::ORIGINAL_ITEM_BADGES.store(!on("--item-badges"), Relaxed);
+    game::widescreen::ORIGINAL_LOADING_SPINNER.store(!on("--clean-loading-screen"), Relaxed);
+    game::widescreen::ORIGINAL_SOUND_CENTRE.store(!on("--wide-sound"), Relaxed);
+    render::empty_locks::ORIGINAL_LOCKS.store(flag("--no-skip-empty-locks"), Relaxed);
+    render::empty_locks::ORIGINAL_BORDER.store(flag("--no-skip-menu-border"), Relaxed);
+    game::widescreen::wide_menu::ORIGINAL_MENU.store(!on("--wide-menu"), Relaxed);
+    game::widescreen::ORIGINAL_CAMERA_CENTRE.store(!on("--centred-camera"), Relaxed);
+    game::widescreen::ORIGINAL_BATTLE_SUMMARY.store(!on("--centred-battle-summary"), Relaxed);
+    game::widescreen::ORIGINAL_TILE_PICKING.store(!on("--exact-tile-picking"), Relaxed);
+    game::widescreen::ORIGINAL_VICTORY_TEXT.store(!on("--centred-victory-text"), Relaxed);
+    game::widescreen::ORIGINAL_DIALOGUE_BOX.store(!on("--centred-dialogue-box"), Relaxed);
+    game::widescreen::ORIGINAL_LEVEL_UP.store(!on("--centred-level-up"), Relaxed);
+    let video_filter = setting("--video-filter", |v| ["metalfx", "metalfx-direct", "bilinear"].contains(&v).then(|| v.to_string()));
+    platform::mac::display::set_video_filter(&video_filter);
     if let Some(k) = number_after("--video-prescale") {
-        platform::mac::display::VIDEO_PRESCALE.store(k.clamp(1, 4), std::sync::atomic::Ordering::Relaxed);
+        platform::mac::display::VIDEO_PRESCALE.store(k.clamp(1, 4), Relaxed);
     }
-    if let Some(f) = std::env::args().skip_while(|a| a != "--video-nlmeans").nth(1) {
-        let Some(f) = f.parse::<f32>().ok().filter(|f| *f >= 0.0) else {
-            eprintln!("gorky17: --video-nlmeans: a strength (0 = off), not {f:?}");
-            std::process::exit(2);
-        };
-        platform::mac::display::VIDEO_NLMEANS.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--log-video-waits") {
-        crate::platform::mac::ffmpeg::LOG_WAITS.store(true, std::sync::atomic::Ordering::Relaxed);
+    let nlmeans = setting("--video-nlmeans", |v| v.parse::<f32>().ok().filter(|f| *f >= 0.0));
+    platform::mac::display::VIDEO_NLMEANS.store(nlmeans.to_bits(), Relaxed);
+    if flag("--log-video-waits") {
+        crate::platform::mac::ffmpeg::LOG_WAITS.store(true, Relaxed);
     }
     if let Some(r) = number_after("--video-lookahead") {
-        platform::mac::display::VIDEO_LOOKAHEAD.store(r.min(6), std::sync::atomic::Ordering::Relaxed);
+        platform::mac::display::VIDEO_LOOKAHEAD.store(r.min(6), Relaxed);
     }
-    if let Some(d) = number_after("--video-deblock") {
-        platform::mac::display::VIDEO_DEBLOCK.store(d.min(32), std::sync::atomic::Ordering::Relaxed);
-    }
-    if let Some(g) = number_after("--video-grain") {
-        platform::mac::display::VIDEO_GRAIN.store(g.min(32), std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-video-lines") {
-        platform::mac::display::ORIGINAL_VIDEO_LINES.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
+    platform::mac::display::VIDEO_DEBLOCK.store(setting("--video-deblock", |v| v.parse::<u32>().ok().filter(|v| *v <= 32)), Relaxed);
+    platform::mac::display::VIDEO_GRAIN.store(setting("--video-grain", |v| v.parse::<u32>().ok().filter(|v| *v <= 32)), Relaxed);
+    platform::mac::display::ORIGINAL_VIDEO_LINES.store(!on("--enhanced-videos"), Relaxed);
     // A study that needs no game: --dump-video FILE OUT [--processed | --chroma] (testing/studies.rs), after the
     // video layer's options above.
-    if let Some(i) = std::env::args().position(|a| a == "--dump-video") {
-        let a: Vec<String> = std::env::args().skip(i + 1).take(2).collect();
+    if let Some(i) = args().position(|a| a == "--dump-video") {
+        let a: Vec<String> = args().skip(i + 1).take(2).collect();
         let [file, out] = a.as_slice() else {
             eprintln!("gorky17: --dump-video FILE OUT");
             std::process::exit(2);
         };
-        let flag = |f: &str| std::env::args().any(|a| a == f);
         match testing::studies::dump_video(file, out, flag("--processed"), flag("--chroma")) {
             Ok(text) => eprintln!("gorky17: dump-video: {file}: {text}"),
             Err(e) => {
@@ -672,42 +664,29 @@ fn main() {
         }
         return;
     }
-    if std::env::args().any(|a| a == "--original-video-skip") {
-        game::menus::video_skip::ORIGINAL_VIDEO_SKIP.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--original-turn-text") {
-        game::widescreen::ORIGINAL_TURN_TEXT.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--centred-hud") {
-        game::widescreen::CENTRED_HUD.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--keep-background-rate") {
-        platform::mac::vsync::NO_BACKGROUND_SLOWDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--fps") {
+    game::menus::video_skip::ORIGINAL_VIDEO_SKIP.store(!on("--easy-video-skip"), Relaxed);
+    game::widescreen::ORIGINAL_TURN_TEXT.store(!on("--centred-turn-text"), Relaxed);
+    game::widescreen::CENTRED_HUD.store(!on("--wide-battle-panel"), Relaxed);
+    platform::mac::vsync::NO_BACKGROUND_SLOWDOWN.store(!on("--background-slowdown"), Relaxed);
+    if on("--fps") {
         testing::fps_overlay::set_enabled(true);
     }
-    if std::env::args().any(|a| a == "--log-pacing") {
+    if flag("--log-pacing") {
         testing::pacing::set_enabled(true);
     }
-    if std::env::args().any(|a| a == "--low-power") {
-        platform::mac::vsync::FORCE_LOW_POWER.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    if std::env::args().any(|a| a == "--free-cursor") {
-        platform::mac::trap::DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    let software_cursor = std::env::args().any(|a| ["--deterministic", "--background", "--software-cursor"].contains(&a.as_str()));
-    let hardware_cursor = std::env::args().any(|a| a == "--hardware-cursor") || !software_cursor;
-    platform::mac::cursor::HARDWARE.store(hardware_cursor, std::sync::atomic::Ordering::Relaxed);
+    platform::mac::vsync::FORCE_LOW_POWER.store(on("--low-power"), Relaxed);
+    platform::mac::trap::DISABLED.store(!on("--confine-cursor"), Relaxed);
+    platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
+    game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
+    // The game draws the cursor into the picture with --deterministic or --background, so their
+    // pictures hold it; --hardware-cursor forces the Mac's even then (tests).
+    let hardware_cursor = flag("--hardware-cursor") || (on("--mac-cursor") && !flag("--deterministic") && !flag("--background"));
+    platform::mac::cursor::HARDWARE.store(hardware_cursor, Relaxed);
     platform::mac::window::run(game)
 }
 
 /// The game thread: loads the exe and runs it, as Windows would start it.
 fn game() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let flag = |f: &str| args.iter().any(|a| a == f);
-    let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
-    let saves_arg = value("--saves");
     if let Some(seconds) = value("--quit-after").and_then(|v| v.parse::<u64>().ok()) {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(seconds));
@@ -715,21 +694,14 @@ fn game() {
             std::process::exit(4);
         });
     }
-    // The exe is the first argument that is neither an option nor an option's value.
-    let option_values: Vec<usize> =
-        ["--saves", "--level", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
-    let exe = args
-        .iter()
-        .enumerate()
-        .find(|(i, a)| !a.starts_with("--") && !option_values.contains(i))
-        .map(|(_, a)| a)
-        .cloned()
-        .unwrap_or_else(|| "Game/gorky17.exe".to_string());
-    let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
-    let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
-    let soundtrack = game::menus::soundtrack::Soundtrack::new(flag("--original-music"), value("--soundtrack"), flag("--soundtrack-levels"), &game);
-    let texts = game::texts::Texts::new(&game, flag("--original-texts"));
-    platform::registry::start(saves.join("Registry.reg"), platform::files::INSTALL_FOLDER);
+    let Startup { exe, game, saves, .. } = STARTUP.get().expect("started in main");
+    let (exe, game, saves) = (exe.clone(), game.clone(), saves.clone());
+    let soundtrack = game::menus::soundtrack::Soundtrack::new(
+        !on("--soundtrack"),
+        &game.join("..").join(setting("--soundtrack-folder", |v| Some(v.to_string()))),
+        !on("--match-soundtrack-volume"),
+    );
+    let texts = game::texts::Texts::new(&game, !on("--fixed-texts"));
     let script = match value("--input").map(|f| std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}")).and_then(|t| platform::input::parse_script(&t).map_err(|e| format!("{f}: {e}")))) {
         None => Vec::new(),
         Some(Ok(actions)) => actions,
@@ -741,22 +713,13 @@ fn game() {
 
     // --render-scale auto|off|RATIO|HEIGHTp, --upscale-filter bilinear|bicubic, --upscale-sharpness 0-1
     // (render/scale.rs): Direct3D's internal resolution and how the window upscales it.
-    let render_policy = match value("--render-scale") {
-        None => render::scale::Policy::Auto,
-        Some(v) => render::scale::Policy::parse(&v).unwrap_or_else(|| {
-            eprintln!("gorky17: --render-scale {v}: expected auto, off, a ratio below 1 or a height such as 1080p; using auto");
-            render::scale::Policy::Auto
-        }),
-    };
-    let bicubic = match value("--upscale-filter").as_deref() {
-        None | Some("bicubic") => true,
-        Some("bilinear") => false,
-        Some(other) => {
-            eprintln!("gorky17: --upscale-filter {other}: expected bilinear or bicubic; using bicubic");
-            true
-        }
-    };
-    let sharpness = value("--upscale-sharpness").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.5);
+    let render_policy = setting("--render-scale", render::scale::Policy::parse);
+    let bicubic = setting("--upscale-filter", |v| match v {
+        "bicubic" => Some(true),
+        "bilinear" => Some(false),
+        _ => None,
+    });
+    let sharpness = setting("--upscale-sharpness", |v| v.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v)));
     render::scale::set(render_policy, bicubic, sharpness);
 
     match platform::mac::ffmpeg::check() {
@@ -780,53 +743,54 @@ fn game() {
     platform::mac::cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
     let entry = image.entry;
-    if flag("--metal") && flag("--software") {
-        eprintln!("gorky17: warning: --metal and --software both given: the Software Renderer draws");
-    }
+    let faster = on("--faster-battles");
+    let tougher = on("--tougher-enemies");
     set_state(State {
         trace: flag("--trace"),
         test_picture: flag("--test-picture"),
-        direct3d: !flag("--software"),
-        affine_textures: flag("--affine-textures"),
-        tick_mouse: flag("--tick-mouse"),
-        tick_camera: flag("--tick-camera"),
+        direct3d: on("--metal"),
+        affine_textures: !on("--perspective-textures"),
+        tick_mouse: !on("--smooth-mouse"),
+        tick_camera: !on("--smooth-camera"),
         whole_pixel_camera: flag("--whole-pixel-camera"),
         fraction_at_draw: flag("--fraction-at-draw"),
-        tick_characters: flag("--tick-characters"),
-        tick_brackets: flag("--tick-brackets"),
-        tick_effects: flag("--tick-effects"),
-        original_popup_slide: flag("--original-popup-slide"),
-        enemy_pauses: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-pauses").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=100).contains(v)).unwrap_or(33) },
-        turn_speed: if flag("--original-enemy-pauses") { 100 } else { value("--turn-speed").and_then(|v| v.parse().ok()).filter(|v: &u32| (100..=400).contains(v)).unwrap_or(150) },
-        enemy_gap: if flag("--original-enemy-pauses") { 100 } else { value("--enemy-gap").and_then(|v| v.parse().ok()).filter(|v: &u32| *v <= 100).unwrap_or(0) },
-        aggressive_enemies: !flag("--original-enemy-ai"),
-        short_stuns: !flag("--original-stun-turns"),
-        gas_antidote: !flag("--original-gas-antidote"),
-        stun_guns: !flag("--original-stun-guns"),
-        double_hits: !flag("--original-double-hits"),
-        fire_combo: !flag("--original-fire-combo"),
-        weapon_levels: !flag("--original-weapon-levels"),
-        original_death_wait: flag("--original-death-wait"),
-        simultaneous_enemies: !flag("--original-enemy-moves"),
-        immunity_messages: !flag("--original-immunity-messages"),
-        enemy_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--enemy-health"), 1.3) },
-        boss_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--boss-health"), 1.0) },
-        terminal_health: !flag("--original-enemy-health"),
-        enemy_damage: game::battle::enemy_damage::Table::new(flag("--original-enemy-damage"), value("--enemy-damage")),
-        software_zoom: flag("--software-zoom"),
-        frame_arrows: flag("--frame-arrows"),
-        original_arrows: flag("--original-arrows"),
-        frame_shake: flag("--frame-shake"),
-        timer_flip: flag("--timer-flip"),
-        paint_all: flag("--paint-all"),
+        tick_characters: !on("--smooth-characters"),
+        tick_brackets: !on("--smooth-brackets"),
+        tick_effects: !on("--smooth-projectiles"),
+        original_popup_slide: !on("--smooth-popups"),
+        enemy_pauses: if faster { setting("--enemy-pauses", |v| v.parse().ok().filter(|v: &u32| (1..=100).contains(v))) } else { 100 },
+        turn_speed: if faster { setting("--turn-speed", |v| v.parse().ok().filter(|v: &u32| (100..=400).contains(v))) } else { 100 },
+        enemy_gap: if faster { setting("--enemy-gap", |v| v.parse().ok().filter(|v: &u32| *v <= 100)) } else { 100 },
+        aggressive_enemies: on("--aggressive-enemies"),
+        short_stuns: on("--short-stuns"),
+        gas_antidote: on("--working-gas-antidote"),
+        stun_guns: on("--stun-gun-darts"),
+        double_hits: on("--split-double-hits"),
+        fire_combo: on("--garcia-flammable-ai"),
+        weapon_levels: on("--higher-weapon-levels"),
+        original_death_wait: !on("--skip-death-wait"),
+        simultaneous_enemies: on("--simultaneous-enemies"),
+        immunity_messages: on("--immunity-messages"),
+        enemy_health: if tougher { setting("--enemy-health", health_scale) } else { 1.0 },
+        boss_health: if tougher { setting("--boss-health", health_scale) } else { 1.0 },
+        terminal_health: tougher,
+        enemy_damage: game::battle::enemy_damage::Table::new(
+            !on("--stronger-weak-enemies"),
+            setting("--enemy-damage", |v| Some((v != "built-in").then(|| v.to_string()))),
+        ),
+        software_zoom: !on("--sharp-zoom"),
+        frame_arrows: !on("--steady-arrow-pulse"),
+        original_arrows: !on("--smooth-arrows"),
+        frame_shake: !on("--steady-shakes"),
+        timer_flip: !on("--vsync"),
+        paint_all: flag("--no-paint-changes-only"),
         log_camera: flag("--log-camera"),
         trace_sprites: flag("--trace-sprites"),
         log_shadow: flag("--log-shadow"),
         log_meshes: flag("--log-meshes"),
         log_smooth: flag("--log-smooth"),
-        video_master_volume: !flag("--original-video-volume"),
-        smooth_models: !flag("--no-smooth-models") && !flag("--original-models"),
-        smooth_objects: flag("--smooth-objects"),
+        video_master_volume: on("--videos-follow-volume"),
+        smooth_models: on("--smooth-models"),
         wireframe_characters: flag("--wireframe-characters"),
         smooth_shading: !flag("--no-smooth-shading"),
         smooth_loop: value("--smooth-method").as_deref() != Some("pn"),
@@ -842,49 +806,57 @@ fn game() {
         log_bridge: flag("--log-bridge"),
         log_slivers: flag("--log-slivers"),
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
-        original_picture_edges: flag("--original-picture-edges"),
+        original_picture_edges: !on("--clean-edges"),
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
-        original_chests: flag("--original-chests"),
-        original_span_patch: flag("--original-span-patch"),
-        original_inventory: flag("--original-inventory"),
-        original_console: flag("--original-console"),
+        original_chests: !on("--keep-chest-ammo"),
+        original_party_items: !on("--items-to-leader"),
+        click_cancels_aim: on("--click-cancels-aim"),
+        full_loading_spinner: on("--full-loading-spinner"),
+        item_stats: on("--item-stats"),
+        turn_marks: on("--turn-marks"),
+        continue_entry: on("--continue-entry"),
+        trackpad_scrolling: on("--trackpad-scrolling"),
+        original_span_patch: flag("--no-span-patch"),
+        original_inventory: !on("--return-held-item"),
+        original_console: !on("--easy-console"),
         level: value("--level"),
-        original_item_list_switch: flag("--original-item-list-switch"),
-        original_item_list_entries: flag("--original-item-list-entries"),
-        original_item_order: flag("--original-item-order"),
-        original_hud: flag("--original-hud"),
-        original_item_use: flag("--original-item-use"),
-        original_push_button: flag("--original-push-button"),
-        original_blood: flag("--original-blood"),
-        original_text_edges: flag("--original-text-edges"),
-        original_status_label: flag("--original-status-label"),
-        original_unit_info: flag("--original-unit-info"),
-        original_empty_attacks: flag("--original-empty-attacks"),
-        original_decoy: flag("--original-decoy"),
-        original_shock_end: flag("--original-shock-end"),
-        original_depth_lock: flag("--original-depth-lock"),
-        original_interface_lock: flag("--original-interface-lock"),
-        shadow_texture: render::shadows::resolution::side(flag("--original-shadows"), value("--shadow-texture")),
-        shadow_penumbra: render::shadows::penumbra::factor(flag("--original-shadows"), value("--shadow-penumbra")),
+        original_item_list_switch: !on("--keep-item-list"),
+        original_item_list_entries: !on("--usable-items-only"),
+        original_item_order: !on("--sorted-items"),
+        original_hud: !on("--panel-returns"),
+        original_item_use: !on("--keep-item-picked"),
+        original_push_button: !on("--push-button-heals"),
+        original_blood: !on("--blood-mist"),
+        original_text_edges: !on("--crisp-text"),
+        original_status_label: !on("--frozen-label"),
+        original_unit_info: !on("--unit-cards"),
+        original_empty_attacks: !on("--refuse-empty-attacks"),
+        original_decoy: !on("--better-decoy"),
+        original_shock_end: !on("--fading-shock"),
+        original_depth_lock: flag("--no-skip-depth-lock"),
+        original_interface_lock: flag("--no-skip-interface-lock"),
+        shadow_texture: if on("--soft-shadows") { setting("--shadow-texture", render::shadows::resolution::parse) } else { render::shadows::resolution::ORIGINAL },
+        shadow_penumbra: if on("--soft-shadows") { setting("--shadow-penumbra", render::shadows::penumbra::parse) } else { 0.0 },
         dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
-        shadow_maps: !flag("--no-shadow-maps") && !flag("--original-shadows"),
+        shadow_maps: on("--real-shadows"),
         shadow_all_faces: flag("--shadow-all-faces"),
         game_shadow_fill: flag("--game-shadow-fill"),
         study_lock_fill: value("--study-lock-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
         study_lock_dump: value("--study-lock-dump").map(std::path::PathBuf::from),
         study_depth_fill: value("--study-depth-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
         profile_shadows: flag("--profile-shadows"),
-        shadow_strength: value("--shadow-strength").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=2.0).contains(v)).unwrap_or(1.0),
-        shadow_body: value("--shadow-body").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(0.75),
+        shadow_strength: setting("--shadow-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
+        shadow_body: setting("--shadow-body", |v| v.parse().ok().filter(|v: &f32| (0.0..=1.0).contains(v))),
         shadow_debug: value("--shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
-        texture_scale: render::textures::upscale::scale(flag("--original-textures"), value("--texture-scale")),
-        direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()),
-        msaa: value("--msaa").and_then(|v| v.parse().ok()).unwrap_or(4),
-        filter: match value("--filter").as_deref() {
-            Some("smooth") => render::renderer::Filter::Smooth,
-            Some("sharp") => render::renderer::Filter::Sharp,
-            _ => render::renderer::Filter::MetalFx,
-        },
+        texture_scale: if on("--upscale-textures") { setting("--texture-scale", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4].contains(v))) } else { 1 },
+        direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()).filter(|v: &f32| (1.0..=8.0).contains(v)),
+        msaa: setting("--msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),
+        filter: setting("--filter", |v| match v {
+            "metalfx" => Some(render::renderer::Filter::MetalFx),
+            "smooth" => Some(render::renderer::Filter::Smooth),
+            "sharp" => Some(render::renderer::Filter::Sharp),
+            _ => None,
+        }),
         find_pixels: value("--find-pixels").and_then(|v| testing::studies::parse(&v)),
         save_globals: value("--save-globals").and_then(|v| testing::studies::parse_globals(&v)),
         dump_items: value("--dump-items").map(|v| testing::studies::parse_frames(&v)).unwrap_or_default(),
@@ -902,8 +874,9 @@ fn game() {
         stop_at_winmain: flag("--stop-at-winmain"),
         k32: platform::kernel32::Kernel32::new(),
         files: {
+            platform::files::move_old_saves(&saves);
             let mut files = platform::files::Files::new(game, saves);
-            if flag("--skip-intro-videos") {
+            if on("--skip-intro-videos") {
                 files.hidden = platform::files::INTRO_VIDEOS.to_vec();
             }
             files

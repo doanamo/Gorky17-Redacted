@@ -33,7 +33,7 @@
 //!   exactly). Near the feet the radius is under half a texel and the texel is the game's.
 //!
 //! `--shadow-penumbra F` (the radius at a shadow's tip as a share of its length; 0 = off),
-//! `--original-shadows` turns it off.
+//! `--no-soft-shadows` turns it off.
 
 use bridge::models::{CASTER_LIGHT_MATRIX, CASTER_LIGHT_TRANSLATION, CASTER_TRANSFORM, Model, PERSPECTIVE, PERSPECTIVE_SCALE};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
@@ -44,29 +44,16 @@ use bridge::world::{Point, WorldObject};
 use bridge::Flow;
 use std::sync::Mutex;
 
-/// The blur radius at a shadow's tip, as a share of the shadow's length on screen, unless asked
-/// otherwise (`radius_at`).
-const DEFAULT: f32 = 0.075;
 /// Shadows shorter than this (screen pixels) count as this long, so a tiny one doesn't blur at once.
 const MIN_LENGTH: f32 = 20.0;
 /// The widest blur radius, in screen pixels (game pixels, 640 × 480 or wider).
 pub const MAX_RADIUS: f32 = 16.0;
 
 
-/// The radius factor from the options (main.rs): 0 with --original-shadows, else
-/// --shadow-penumbra's value (0 or more), else the default.
-pub fn factor(original: bool, asked: Option<String>) -> f32 {
-    if original {
-        return 0.0;
-    }
-    match asked.as_deref().map(str::parse::<f32>) {
-        None => DEFAULT,
-        Some(Ok(f)) if (0.0..=1.0).contains(&f) => f,
-        Some(_) => {
-            eprintln!("gorky17: warning: --shadow-penumbra takes a number from 0 to 1; using {DEFAULT}");
-            DEFAULT
-        }
-    }
+/// The blur radius at a shadow's tip, as a share of the shadow's length on screen, that the
+/// setting `shadow-penumbra` names (main.rs): 0 to 1 (`radius_at`).
+pub fn parse(text: &str) -> Option<f32> {
+    text.parse().ok().filter(|f| (0.0..=1.0).contains(f))
 }
 
 /// A caster's feet on screen and the length of its shadow there (feet to tip, screen pixels),

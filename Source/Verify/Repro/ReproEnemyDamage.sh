@@ -2,7 +2,7 @@
 # Repro for enemy_damage.rs (enemy attacks dealing the damage of the balance table). Starts the
 # port silos battle (--level 01__port_silos: Cutter Pill ×2, Hound ×3, RC28 ×2) and ends the
 # heroes' turns (BattleSqueaker.txt's End turn clicks) so the monsters come and attack. Once with
-# the table and once with --original-enemy-damage. Prints, for each: how many of the table's
+# the table and once with --no-stronger-weak-enemies. Prints, for each: how many of the table's
 # lines were applied ("gorky17: enemy damage: wp_rc28short.ss 10 -> 25", the two RC28), the
 # enemy weapons' damage from --dump-items at 900 (RC28 25 with the table, 10 without; the others
 # unchanged) and the heroes' health at 3500 and 5000: between them an RC28 hits Trantigne for 25
@@ -12,12 +12,12 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-mkdir -p Build/Repro/EnemyDamageSaves/SaveGame
+mkdir -p Build/Repro/EnemyDamageSaves
 for mode in table original; do
-    opt=(); [ $mode = original ] && opt=(--original-enemy-damage)
+    opt=(); [ $mode = original ] && opt=(--no-stronger-weak-enemies)
     log="Build/Repro/EnemyDamage-$mode.txt"
     set +e
-    Build/gorky17 --background --software --deterministic --skip-intro-videos --saves Build/Repro/EnemyDamageSaves \
+    Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/EnemyDamageSaves \
         --level 01__port_silos --input Source/Verify/Inputs/BattleSqueaker.txt --quit-after-frames 5100 \
         --dump-items 900,3500,5000 ${opt[@]+"${opt[@]}"} Game/gorky17.exe > "$log" 2>&1
     code=$?

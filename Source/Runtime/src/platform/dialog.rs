@@ -19,7 +19,7 @@
 use bridge::windows::user32::{IDOK, LB_ADDSTRING, LB_ERR, LB_GETCOUNT, LB_GETCURSEL, LB_SELECTSTRING, WM_COMMAND, WM_INITDIALOG};
 use bridge::windows::WinCall;
 
-/// The game's own rasterizer's list item: selected with --software; otherwise the first other
+/// The game's own rasterizer's list item: selected with --no-metal; otherwise the first other
 /// item, the Direct3D device (drawn on Metal).
 pub const CHOICE: &str = "Software Renderer";
 /// The open dialog's handle (one at a time: dialog boxes are modal).
@@ -133,7 +133,7 @@ pub fn call(c: &mut WinCall, function: &str) -> bool {
             *open = Some(Dialog::default());
             call_dialog_proc(c, dialog_proc, WM_INITDIALOG, 0, param);
             // The player's choice: CHOICE in the dialog's list box, if there is one.
-            // The first other item, the Direct3D device (drawn on Metal; with --software the
+            // The first other item, the Direct3D device (drawn on Metal; with --no-metal the
             // Software Renderer).
             let direct3d = crate::state().direct3d;
             let d = crate::state().user32.dialog.as_mut().expect("dialog state");

@@ -19,7 +19,7 @@
 //! two ticks' by the game's fraction. While the game draws, the counter reads 0 (so
 //! `location_frame` adds nothing and takes nothing), the camera has our offset and the flag
 //! is set as the original sets it; afterwards all three are put back.
-//! `--frame-shake` turns this off (the original).
+//! `--no-steady-shakes` turns this off (the original).
 
 use bridge::camera::{CAMERA, CAMERA_UNCLAMPED, SHAKE_COUNTER};
 use std::cell::Cell;

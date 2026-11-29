@@ -16,7 +16,7 @@
 //! - `draw_main_menu` then locks to draw the picture's 1-pixel black border (four
 //!   `canvas_draw_line`, `f_00435200`, colour 0, at the frame's edges). That lock is skipped
 //!   with either renderer, so the border is not drawn (TODO, original bugs, 4); with
-//!   `--original-border` and Metal the border is a Direct3D target clear of the same four
+//!   `--no-skip-menu-border` and Metal the border is a Direct3D target clear of the same four
 //!   rectangles (guest memory and twin), and the Software Renderer draws it as the game does.
 //! - `draw_screen` (`f_00405e10`) locks on every screen for `console_lines_draw`
 //!   (`f_00417f40`), which draws only while the console shows lines: skipped otherwise.
@@ -24,8 +24,8 @@
 //!
 //! A skipped lock returns 0 without touching the pointer, pitch or size it would set: the
 //! callers test the result and use none of them then. The Software Renderer keeps every lock
-//! but the border's. `--original-locks` keeps them all, the border's excepted (that one is
-//! `--original-border`).
+//! but the border's. `--no-skip-empty-locks` keeps them all, the border's excepted (that one is
+//! `--no-skip-menu-border`).
 
 use bridge::console::CONSOLE;
 use bridge::menu::CURRENT_MENU;
@@ -36,10 +36,10 @@ use bridge::renderer::{
 use bridge::{Flow, caller};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `--original-locks`: every lock as the game makes it.
+/// `--no-skip-empty-locks`: every lock as the game makes it.
 pub static ORIGINAL_LOCKS: AtomicBool = AtomicBool::new(false);
 
-/// `--original-border`: the main menu's 1-pixel black frame, drawn as the game does.
+/// `--no-skip-menu-border`: the main menu's 1-pixel black frame, drawn as the game does.
 pub static ORIGINAL_BORDER: AtomicBool = AtomicBool::new(false);
 
 /// Hook on `lock_render_target`: the lock skipped (false, as if it failed) at the calls above

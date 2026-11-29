@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks empty_locks.rs: the main menu (frame 200) and the load menu (frame 400) saved with and
-# without --original-locks, at --metal-scale 2, 3.5 and 3.95 (640 frame) and widescreen 854,
+# without --no-skip-empty-locks, at --metal-scale 2, 3.5 and 3.95 (640 frame) and widescreen 854,
 # Metal, deterministic, in the background (ReproMenuWidths.sh's input: the mouse on "options",
 # then "load" clicked). For each pair: where the full-size pictures differ by distance from the
 # edge (DiffByEdge.py), and the brightness of the outermost lines (EdgeProfile.py's RESULT line).
@@ -21,8 +21,8 @@ run() { # setting mode options...
         "$@" Game/gorky17.exe > "$d/Log.txt" 2>&1
 }
 for setting in 2 3.5 3.95 wide854; do
-    if [ "$setting" = wide854 ]; then opts=(--widescreen 854); else opts=(--metal-scale "$setting"); fi
-    run "$setting" original "${opts[@]}" --original-locks --original-border
+    if [ "$setting" = wide854 ]; then opts=(--widescreen-width 854); else opts=(--metal-scale "$setting"); fi
+    run "$setting" original "${opts[@]}" --no-skip-empty-locks --no-skip-menu-border
     run "$setting" new "${opts[@]}"
     for f in 200 400; do
         a="$S/$setting/original/frame_000${f}_full.bmp"; b="$S/$setting/new/frame_000${f}_full.bmp"

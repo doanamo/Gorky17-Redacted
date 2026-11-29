@@ -4,7 +4,7 @@
 # dialogue), the console's `weaken poison` (weaken.rs) leaves every enemy at 1 health point and
 # poisoned, and they end their turn again: the start of the enemies' turn shows the poison on
 # each enemy in turn (enemy_turn_update's effect phase), which kills it, until the battle is won.
-# Each death logs "death wait: NAME fallen"; with --original-death-wait the next enemy's effect
+# Each death logs "death wait: NAME fallen"; with --no-skip-death-wait the next enemy's effect
 # waits for the body's fade-out. --trace gives the frame numbers.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 1000 move 588 445   # End turn (the panel's right part; the first clicks also end the battle's opening dialogue)

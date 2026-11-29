@@ -8,7 +8,7 @@
 //! The start-up sequence, `game_init` (`f_0040fa10`), plays its videos through `play_video_file`
 //! (`f_0045d620`) and jumps past all the rest as soon as one returns "skipped".
 //!
-//! The port's rules (`--original-video-skip` keeps the game's):
+//! The port's rules (`--no-easy-video-skip` keeps the game's):
 //! - **Start-up videos** (before the main menu): any key or mouse button skips the one playing
 //!   and all the rest, straight to the main menu (as the game's own skip does, with more keys).
 //! - **In-game cinematics** (the new game's opening and the others): Escape only, so a stray
@@ -19,7 +19,7 @@ use bridge::video::{STARTUP_VIDEOS, VIDEO_KEY_CHECKS, play_video_file as game_pl
 use bridge::{Flow, GameStr, caller};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-/// --original-video-skip: the game's own rules.
+/// --no-easy-video-skip: the game's own rules.
 pub static ORIGINAL_VIDEO_SKIP: AtomicBool = AtomicBool::new(false);
 
 const NONE: u8 = 0;

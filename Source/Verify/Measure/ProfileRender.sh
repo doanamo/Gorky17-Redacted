@@ -44,7 +44,7 @@ run() { # name frames options... → seconds
 printf '%-10s %8s %8s %10s\n' setting "to $A" "to $B" "ms/frame"
 for s in "${settings[@]}"; do
     if [ "$s" = software ]; then
-        opts=(--software)
+        opts=(--no-metal)
     else
         IFS=: read -r scale msaa filter shadow <<< "$s"
         opts=(--metal-scale "$scale" --msaa "$msaa" --filter "${filter:-metalfx}")

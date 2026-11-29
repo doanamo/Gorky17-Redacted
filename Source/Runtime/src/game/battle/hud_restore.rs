@@ -12,7 +12,7 @@
 //! frame's; on any change the byte is set to 1.
 //! The end of the loading screen (`stop_loading_animation`, f_004110a0: every location change,
 //! battles and loaded saves included) does the same. Space still hides the panel as before
-//! between those moments. `--original-hud` turns this off.
+//! between those moments. `--no-panel-returns` turns this off.
 
 use bridge::battle::{BATTLE_RUNNING, PANEL_SHOWN};
 use bridge::location::PANORAMA_ON;
@@ -34,7 +34,7 @@ pub fn frame() {
     }
 }
 
-/// Shows the panel if Space had hidden it (unless `--original-hud`).
+/// Shows the panel if Space had hidden it (unless `--no-panel-returns`).
 pub fn restore(why: &str) {
     if crate::state().original_hud || PANEL_SHOWN.get() {
         return;

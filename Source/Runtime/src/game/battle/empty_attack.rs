@@ -19,7 +19,7 @@
 //! **Kept:** weapons whose use on an empty tile is the point: PLACED_CLASSES. The Decoy's click
 //! is refused the other way round: on a tile in its reach where it cannot be placed
 //! (`decoy_room`), which the original uses it up on for nothing.
-//! `--original-empty-attacks` turns off the empty and party-only checks, `--original-decoy` the
+//! `--no-refuse-empty-attacks` turns off the empty and party-only checks, `--no-better-decoy` the
 //! Decoy's; each works without the other.
 
 use super::attack_preview;

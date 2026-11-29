@@ -2,7 +2,7 @@
 # attack template (a wp_*.ss file in common's other.dat, DATAMINE.md "Monster attacks"), its
 # damage, then an optional note after #. Attacks not listed keep their template's damage.
 # `--enemy-damage FILE` reads a file in this format instead (playtesting without a build);
-# `--original-enemy-damage` keeps every template's damage.
+# `--no-stronger-weak-enemies` keeps every template's damage.
 #
 # How the values were chosen: an attack's damage is what a hero loses after the vest takes its
 # flat share off every hit (Vest 3, Bulletproof Vest 5, Kevlar Vest 7). The party's usual

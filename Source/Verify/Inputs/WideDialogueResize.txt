@@ -1,7 +1,7 @@
 # The dialogue before the first battle with a change of width in the middle of it, as leaving and
 # entering full screen does (input.rs `width`): the box must stay centred in each frame's width
 # (widescreen.rs, dialogue_draw). Run with INPUT=Source/Verify/Inputs/WideDialogueResize.txt
-# Source/Verify/Repro/ReproBattle.sh --widescreen 854 --original-menu ... (the menu clicks are at
+# Source/Verify/Repro/ReproBattle.sh --widescreen-width 854 --no-wide-menu ... (the menu clicks are at
 # 640 places); the dialogue shows from about frame 700
 # (Battle.txt's first lines).
 50 move 320 296     # main menu: onto "load"

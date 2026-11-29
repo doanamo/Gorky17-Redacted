@@ -1,5 +1,5 @@
 //! The 3D text's letters with sharp, smooth edges at any size (Direct3D on Metal;
-//! `--original-text-edges` for the game's own). The game draws its "3D" fonts (the battle's
+//! `--no-crisp-text` for the game's own). The game draws its "3D" fonts (the battle's
 //! floating texts and turn texts, `3d_msg`; the menus, `3d_menu`) one character at a time as a
 //! textured square (`draw_menu_char`, f_0047abe0, through `draw_sprite`). A font with alpha
 //! (ARGB 4444: letters about 25 texels tall, a white fill inside a grey outline about a texel wide,
@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// another texture since is skipped).
 static FONT_TEXTURES: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
 
-/// The sharp edges are on: Direct3D on Metal, not `--original-text-edges`.
+/// The sharp edges are on: Direct3D on Metal, not `--no-crisp-text`.
 fn enabled() -> bool {
     !crate::state().original_text_edges && crate::state().direct3d
 }

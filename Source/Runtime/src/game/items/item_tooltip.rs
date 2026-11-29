@@ -54,7 +54,7 @@ const SPRITE_FILE_KIND: u32 = 1;
 /// Our own reference to fighterinfo.spr (None until first needed).
 static ICONS: Mutex<Option<SpriteSet>> = Mutex::new(None);
 
-/// `--original-tooltip-edge`: a tooltip that would run past the right edge moves back to end at
+/// `--no-tooltip-left-at-edge`: a tooltip that would run past the right edge moves back to end at
 /// it, over the cursor, as in the original; without it the tooltip goes left of the cursor.
 pub static ORIGINAL_TOOLTIP_EDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -135,6 +135,10 @@ pub(crate) fn level_text(item: Item, hero: Hero) -> Option<Vec<u8>> {
 /// Hook on `item_tooltip_set`.
 pub fn show(item: Option<Item>, hero: Option<Hero>) -> Flow {
     *TIP.lock().unwrap() = None;
+    // `--no-item-stats`: the original's one line, which `draw` shows as it is.
+    if !crate::state().item_stats {
+        return Flow::RunOriginal;
+    }
     let (Some(item), Some(hero)) = (item, hero) else {
         return Flow::Done(());
     };
@@ -230,7 +234,7 @@ pub fn draw() -> Flow {
     let below = if armor_texts.is_empty() { 0 } else { ROW + (ICON_ROW - ROW).max(0) };
     y = y.min(MAX_Y - below);
     // The game keeps the tooltip left of x 638 (the 640 screen's edge); a wide frame moves that edge
-    // with it, as for `cursor_text_draw` (0 extra in a 640 frame or with `--original-mouse-bounds`).
+    // with it, as for `cursor_text_draw` (0 extra in a 640 frame or with `--no-wide-mouse`).
     let max_x = MAX_X + crate::game::widescreen::frame_extra() as i32;
     if x + total > max_x {
         // The game moves it back to the edge, over the cursor; we put it left of the cursor.

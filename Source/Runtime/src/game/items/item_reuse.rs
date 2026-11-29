@@ -27,7 +27,7 @@
 //! `battle_use_healing_item` `f_0047ba50`) uses the item as the hero's action for the turn: the
 //! portrait is crossed out and the panel's buttons are disabled. Keeping that mode let a hero use
 //! four bandages in one turn, so battles keep the original.
-//! `--original-item-use` turns it off.
+//! `--no-keep-item-picked` turns it off.
 
 use crate::state;
 use bridge::Flow;

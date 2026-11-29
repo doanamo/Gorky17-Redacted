@@ -1,6 +1,6 @@
 #!/bin/bash
 # The same battle frame with the 3D textures in several ways, at the full-size twin's resolution,
-# as PNG, to compare (render/textures/upscale.rs): as the game made them (--original-textures) and
+# as PNG, to compare (render/textures/upscale.rs): as the game made them (--no-upscale-textures) and
 # upscaled by MetalFX (2x, and 4x: the default). Deterministic battle repro (ReproBattle.sh),
 # frame FRAME (default 1200).
 # Usage: Source/Verify/Measure/CompareTextures.sh [scale, default 3.5]
@@ -12,7 +12,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 scale=${1:-3.5}
 frame=${FRAME:-1200}
-VARIANTS=${VARIANTS:-"original:--original-textures;scale2:--texture-scale 2;scale4:"}
+VARIANTS=${VARIANTS:-"original:--no-upscale-textures;scale2:--texture-scale 2;scale4:"}
 CROPS=("cole 220 255 80 80" "monster 10 190 150 95" "soldier 425 165 70 80")
 D=Build/Logs/CompareTextures
 rm -rf "$D"; mkdir -p "$D"

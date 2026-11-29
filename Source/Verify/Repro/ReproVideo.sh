@@ -6,14 +6,14 @@
 # Background, deterministic, fresh saves folder; log in Build/Repro/Video.txt (with --trace's
 # "video layer on/off" lines only), pictures in Build/Repro/VideoScreens (every 400th screen, or
 # every $SCREENS_EVERY).
-# Usage: Source/Verify/Repro/ReproVideo.sh [more game options, e.g. --original-video-lines]
+# Usage: Source/Verify/Repro/ReproVideo.sh [more game options, e.g. --no-enhanced-videos]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 rm -rf Build/Repro/VideoSaves Build/Repro/VideoScreens
 mkdir -p Build/Repro/VideoSaves Build/Repro/VideoScreens
 set +e
-Build/gorky17 --background --software --deterministic --skip-intro-videos --saves Build/Repro/VideoSaves \
+Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/VideoSaves \
     --input Source/Verify/Inputs/NewGame.txt --quit-after-frames 260 --trace \
     --save-screens Build/Repro/VideoScreens --screens-every "${SCREENS_EVERY:-400}" "$@" Game/gorky17.exe 2>&1 \
     | grep -E "^gorky17:|video layer" > Build/Repro/Video.txt

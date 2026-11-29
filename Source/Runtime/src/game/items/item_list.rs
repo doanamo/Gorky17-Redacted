@@ -39,7 +39,7 @@
 //! alone). The weapons the hero can't use stay, with the game's "can't use" mark, so the player
 //! sees they are there. Ammo and armour stay while a give picks its item (`ITEM_PICKING`: the
 //! panel's give button opens the list for that), so they can still be handed to another hero,
-//! and with `--original-item-list-entries`. The list is filled and sorted as before (item_order.rs);
+//! and with `--no-usable-items-only`. The list is filled and sorted as before (item_order.rs);
 //! only what is drawn and clicked skips them, so the order is kept.
 
 use crate::state;
@@ -184,7 +184,7 @@ fn entry(this: ItemList, index: i32) -> Option<ItemListEntry> {
 }
 
 /// The entries the list shows, as indices of the game's list: all but ammo and armour, or all of
-/// them while a give picks its item or with `--original-item-list-entries`.
+/// them while a give picks its item or with `--no-usable-items-only`.
 fn shown(this: ItemList) -> Vec<i32> {
     let all = ITEM_PICKING.get() || state().original_item_list_entries;
     let hidden = |i: i32| {

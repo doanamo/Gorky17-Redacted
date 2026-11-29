@@ -14,7 +14,7 @@
 //! window, `--background`), `wait` returns None and `Flip` uses the timer. That is
 //! decided at once if the last refresh is older than `QUIET`, and a wait that gets no refresh
 //! within `QUIET` gives up too, so the game never hangs on the display. Deterministic runs
-//! always use the timer's virtual clock (the tests' frames), and `--timer-flip` keeps the timer
+//! always use the timer's virtual clock (the tests' frames), and `--no-vsync` keeps the timer
 //! (60 frames a second).
 //!
 //! **Power** (`wanted_rate`): the display link's `preferredFrameRateRange` asks for 30 refreshes a
@@ -205,7 +205,7 @@ fn low_power() -> bool {
 static ASKED: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Frames a second while the window is visible but not the active one.
 const BACKGROUND_FPS: u32 = 10;
-/// `--keep-background-rate`: no slowing down in the background (the sound still fades).
+/// `--no-background-slowdown`: no slowing down in the background (the sound still fades).
 pub static NO_BACKGROUND_SLOWDOWN: AtomicBool = AtomicBool::new(false);
 
 fn slow_background() -> bool {

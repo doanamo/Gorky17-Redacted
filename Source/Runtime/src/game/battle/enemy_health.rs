@@ -1,6 +1,6 @@
 //! enemy_health.rs: enemies start a battle with more (or less) health. Every enemy's health and
 //! maximum are multiplied by `--enemy-health` (default 1.3), a boss's by `--boss-health`
-//! (default 1.0, the original's); `--original-enemy-health` keeps both at 1.0.
+//! (default 1.0, the original's); `--no-tougher-enemies` keeps both at 1.0.
 //!
 //! **The original:** a fighter's health and maximum are its script variables `hp` and `max_hp`
 //! (`Character::health`, `max_health`), set by its template (`ft_*.ss`, included in the init of
@@ -36,7 +36,7 @@
 //! `03__museum_monitor`, of a class of its own: `WorldObject::as_terminal`) is what the party
 //! protects there: the enemies go for it. It gets no scale; it starts with `TERMINAL_HEALTH`
 //! instead of its 75, to stand the enemies' extra health and harder hits (`enemy_damage.rs`),
-//! unless `--original-enemy-health`.
+//! unless `--no-tougher-enemies`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

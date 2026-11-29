@@ -1,6 +1,6 @@
 //! weapon_levels.rs: a hero's weapon levels go on past 10 to 20, and the damage goes on rising
 //! with them as it does to 10: 5% of the weapon's damage a level, 125% at level 15 and 150% at 20.
-//! Off: `--original-weapon-levels`.
+//! Off: `--no-higher-weapon-levels`.
 //!
 //! **The original** (`RUNTIME.md`, "Weapon levels"): each hit a hero lands with a weapon counts
 //! in its weapon list (`hero_weapon_hit`), and the level goes up when the count reaches the

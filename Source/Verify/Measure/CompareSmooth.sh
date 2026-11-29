@@ -4,7 +4,7 @@
 # and joined left to right in the order given:
 #   soldier: a NATO soldier in the laboratory's cutscene (frame 2000; the user's quick save,
 #            LabWalkUp.txt; SOLDIER_SAVES, default Build/Logs/Nato/Saves: a folder with
-#            SaveGame/31.*; skipped when missing),
+#            31.*; skipped when missing),
 #   hero:    Sullivan in the battle repro (frame 1499; ReproBattle.sh),
 #   feet:    Trantigne in the same frame, his feet and helmet.
 # Usage: Source/Verify/Measure/CompareSmooth.sh NAME=OPTIONS ...   e.g. off=--no-smooth-models "fill0=--smooth-fill 0"
@@ -23,7 +23,7 @@ for pair in "$@"; do
     name=${pair%%=*}
     # shellcheck disable=SC2206
     opts=(${pair#*=})
-    if [ -f "$SAVES/SaveGame/31.sav" ]; then
+    if [ -f "$SAVES/31.sav" ]; then
         mkdir -p "$OUT/$name-soldier"
         Build/gorky17 --background --deterministic --skip-intro-videos --skip-videos-after 3 --saves "$SAVES" \
             --input Source/Verify/Inputs/LabWalkUp.txt --quit-after-frames 2000 --metal-scale 6 \

@@ -15,12 +15,12 @@
 //! **At the game's loudness:** the OST is mastered 1.5–7.5 dB louder than the game's tracks (victory 0.8 dB
 //! quieter), which put the music too loud against the effects and speech, so each track is
 //! scaled to the same RMS as the game's track it replaces (never above full scale), measured
-//! once per track. `--soundtrack-levels` plays the OST as mastered.
+//! once per track. `--no-match-soundtrack-volume` plays the OST as mastered.
 //!
 //! **Which file:** in the folder, a file named like the game's track (`menu.mp3`: anyone's own
 //! replacement) or GOG's name for it (`01 Start Menu Theme.mp3`: the number and the separators
-//! before the title are ignored, as is case). `--soundtrack <folder>` reads another folder;
-//! `--original-music` plays the game's own music (the tests do, so a soundtrack present doesn't
+//! before the title are ignored, as is case). The folder is the setting `soundtrack-folder`;
+//! `--no-soundtrack` plays the game's own music (the tests do, so a soundtrack present doesn't
 //! change their sound).
 //!
 //! **Music marked as music:** whatever Miles loads while the original runs is a music track, so
@@ -63,13 +63,13 @@ const TITLES: [(&str, &str); 23] = [
 
 #[derive(Default)]
 pub struct Soundtrack {
-    /// The folder to look in; None with --original-music.
+    /// The folder to look in; None with the soundtrack off.
     folder: Option<PathBuf>,
     /// The track load_music is about to give to AIL_quick_load_mem.
     pending: Option<String>,
     /// load_music's original is running: what Miles loads now is music.
     loading: bool,
-    /// --soundtrack-levels: the OST as mastered, not at the game's loudness.
+    /// The OST as mastered, not at the game's loudness (match-soundtrack-volume off).
     own_levels: bool,
     /// Decoded OST tracks, levelled, by game name (None: none in the folder or not decodable),
     /// so a track the game loads again (a location visited again) is decoded once.
@@ -77,10 +77,9 @@ pub struct Soundtrack {
 }
 
 impl Soundtrack {
-    /// From the options (main.rs): `game` is the game folder.
-    pub fn new(original: bool, folder: Option<String>, own_levels: bool, game: &std::path::Path) -> Soundtrack {
-        let folder = if original { None } else { Some(folder.map(PathBuf::from).unwrap_or_else(|| game.join("../Soundtrack"))) };
-        let folder = folder.map(|f| std::fs::canonicalize(&f).unwrap_or(f));
+    /// From the settings (main.rs): the soundtrack in `folder`, or none with `original`.
+    pub fn new(original: bool, folder: &std::path::Path, own_levels: bool) -> Soundtrack {
+        let folder = (!original).then(|| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()));
         Soundtrack { folder, own_levels, ..Default::default() }
     }
 }

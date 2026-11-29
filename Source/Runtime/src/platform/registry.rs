@@ -1,5 +1,6 @@
 //! The Windows registry (ADVAPI32: RegCreateKeyExA, RegQueryValueExA, RegSetValueExA,
-//! RegCloseKey), kept in a text file in `Saves/`: `Saves/Registry.reg`.
+//! RegCloseKey), kept in a readable text file, `Saves/Registry.ini`, with the port's own
+//! remembered state (the window). The player's settings are elsewhere (settings.rs).
 //!
 //! The game keeps its settings in two keys (RUNTIME.md, "The registry"):
 //! - `HKEY_LOCAL_MACHINE\Software\Metropolis\G17`: what the installer wrote: `src` (the install
@@ -10,11 +11,18 @@
 //!
 //! How it's done here:
 //! - Until the game writes anything, the registry holds what GOG's installer writes
-//!   (Game/goggame-*.script): both keys, `src` and `dst` set to the install folder.
-//! - The file is in Windows' own `.reg` format (REGEDIT4), so it can be read and edited by hand:
-//!   `"name"="text"`, `"name"=dword:00000001`, `"name"=hex:01,02`.
-//! - It's written whenever the game closes a key it changed (the game opens a key, sets its
-//!   values, closes it), so settings survive a crash.
+//!   (Game/goggame-*.script): both keys, `src` and `dst` set to the install folder; they are
+//!   added to a file that lacks them. A `Registry.reg` (REGEDIT4) of older builds beside the
+//!   file is read when the file is missing: it is renamed `Registry.reg.imported` when the
+//!   file is first written.
+//! - Each key is an INI section: the game's two as `[Game]` and `[Install]`, ours as `[Window]`,
+//!   any other by its full name. Values are `name = 123` (a DWORD, signed), `name = "text"` (a
+//!   string of printable ASCII, the quotes' insides as they are) or `name = hex:01,02` (anything
+//!   else; `hex(7):` for other types). A name with spaces at its ends or `=` in it is quoted as
+//!   in .reg files, `@` is the key's default value.
+//! - The file is written whole, with comments, whenever the game closes a key it changed (the
+//!   game opens a key, sets its values, closes it), so settings survive a crash, and when the
+//!   window's settings change. Never at start: a run that changes nothing writes nothing.
 //! - Key and value names don't care about case, as on Windows.
 
 use bridge::windows::errors::{ERROR_FILE_NOT_FOUND, ERROR_INVALID_HANDLE, ERROR_MORE_DATA, ERROR_SUCCESS};
@@ -28,14 +36,33 @@ const ROOTS: [(u32, &str); 2] = [(HKEY_CURRENT_USER, "HKEY_CURRENT_USER"), (HKEY
 /// Handles of opened keys: KEY_HANDLES + 4 * index (apart from files.rs' handles).
 const KEY_HANDLES: u32 = 0x0004_0000;
 
-
 /// The game's key, as GOG's installer names it.
 const GAME_KEY: &str = "SOFTWARE\\Metropolis\\G17";
 
-/// Our own settings (not the game's): the window's size, kept in the same file under a key of
-/// its own in the game's, which the game never touches (it uses only the four functions above,
-/// by name).
+/// Our own settings (not the game's): the window's size, kept under a key of its own in the
+/// game's, which the game never touches (it uses only the four functions above, by name).
 const PORT_KEY: &str = "HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17\\Mac";
+
+/// The keys with a section name of their own, in the file's order: (section, key, comment).
+const SECTIONS: [(&str, &str, &str); 3] = [
+    ("Window", PORT_KEY, "The window as the last run left it: width and position in points, fullscreen 1 or 0 (kept by the port)"),
+    ("Game", "HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17", "The game's own options, from its Options menu (its registry key HKEY_CURRENT_USER\\Software\\Metropolis\\G17)"),
+    ("Install", "HKEY_LOCAL_MACHINE\\SOFTWARE\\Metropolis\\G17", "What GOG's installer writes (HKEY_LOCAL_MACHINE\\Software\\Metropolis\\G17): src is the game's folder as the game sees it"),
+];
+
+/// Comments for the game's values whose meaning is known.
+const VALUE_NOTES: [(&str, &str); 7] = [
+    ("gamma", "Brightness (gamma)"),
+    ("sound", "Sound effects on (1) or off (0); music and speech go on"),
+    ("mvolume", "Effects volume, 0-100"),
+    ("cvolume", "Music volume, 0-100"),
+    ("vvolume", "Speech volume, 0-100"),
+    ("rmode", "The driver dialog's last choice (preselected there)"),
+    ("src", "Without it the game says \"Game not installed!\"; videos are read from its avi folder"),
+];
+
+/// The file that older builds kept the registry in, read when the file is missing.
+const OLD_FILE: &str = "Registry.reg";
 
 /// The one registry, shared by the game thread (the ADVAPI32 calls) and the window's thread
 /// (our settings), so each writes the whole file with the other's values in it.
@@ -82,6 +109,8 @@ struct Key {
 
 pub struct Registry {
     file: PathBuf,
+    /// An older build's `Registry.reg`, imported when `file` is missing.
+    old_file: PathBuf,
     keys: Vec<Key>,
     /// Opened keys: the index into `keys`.
     open: Vec<Option<usize>>,
@@ -91,21 +120,26 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// The registry kept in `file`: read from it if it exists, else what the installer writes,
-    /// with `install_folder` (a Windows path) as `src` and `dst`.
+    /// The registry kept in `file`: read from it if it exists, else from an older build's
+    /// `Registry.reg` beside it, with what the installer writes added where they lack it
+    /// (`install_folder`, a Windows path, as `src` and `dst`).
     pub fn new(file: PathBuf, install_folder: &str) -> Registry {
-        let mut r = Registry { file, keys: Vec::new(), open: Vec::new(), changed: false, warnings: 0 };
-        match std::fs::read(&r.file) {
-            Ok(text) => r.parse(&text),
-            Err(_) => {
-                let folder = install_folder.trim_end_matches('\\').as_bytes();
-                let machine = r.key_index(&format!("HKEY_LOCAL_MACHINE\\{GAME_KEY}"), true).unwrap();
-                for name in ["dst", "src"] {
-                    r.keys[machine].values.push((name.to_string(), REG_SZ, [folder, b"\0"].concat()));
-                }
-                r.key_index(&format!("HKEY_CURRENT_USER\\{GAME_KEY}"), true);
+        let old_file = file.with_file_name(OLD_FILE);
+        let mut r = Registry { file, old_file, keys: Vec::new(), open: Vec::new(), changed: false, warnings: 0 };
+        if let Ok(text) = std::fs::read(&r.file) {
+            r.parse(&text);
+        } else if let Ok(text) = std::fs::read(&r.old_file) {
+            r.parse_reg(&text);
+        }
+        // What the installer writes, where the file lacks it (a new file, or one edited by hand).
+        let folder = install_folder.trim_end_matches('\\').as_bytes();
+        let machine = r.key_index(&format!("HKEY_LOCAL_MACHINE\\{GAME_KEY}"), true).unwrap();
+        for name in ["dst", "src"] {
+            if !r.keys[machine].values.iter().any(|v| v.0.eq_ignore_ascii_case(name)) {
+                r.keys[machine].values.push((name.to_string(), REG_SZ, [folder, b"\0"].concat()));
             }
         }
+        r.key_index(&format!("HKEY_CURRENT_USER\\{GAME_KEY}"), true);
         r
     }
 
@@ -175,39 +209,71 @@ impl Registry {
         Ok((v.1, &v.2))
     }
 
-    /// The registry as a REGEDIT4 file.
-    fn to_text(&self) -> Vec<u8> {
-        let mut out = b"REGEDIT4\r\n".to_vec();
-        for k in &self.keys {
-            out.extend_from_slice(format!("\r\n[{}]\r\n", k.name).as_bytes());
-            for (name, kind, data) in &k.values {
-                if name.is_empty() {
-                    out.push(b'@');
-                } else {
-                    out.extend_from_slice(&quote(name.as_bytes()));
+    /// The file: a header, then the keys, ours and the game's first.
+    fn to_text(&self) -> String {
+        let mut out = String::from(
+            "; Gorky 17 for macOS: what the game remembers (its registry) and the port's window\n\
+             ;\n\
+             ; The game writes this file whenever these change; edit it only while the game is\n\
+             ; closed (comments of your own are not kept). The port's settings are in Settings.ini.\n",
+        );
+        let mut order: Vec<usize> = SECTIONS.iter().filter_map(|s| self.keys.iter().position(|k| k.name.eq_ignore_ascii_case(s.1))).collect();
+        let rest: Vec<usize> = (0..self.keys.len()).filter(|i| !order.contains(i)).collect();
+        order.extend(rest);
+        for i in order {
+            let key = &self.keys[i];
+            match SECTIONS.iter().find(|s| key.name.eq_ignore_ascii_case(s.1)) {
+                Some((section, _, about)) => out.push_str(&format!("\n[{section}]\n; {about}\n")),
+                None => out.push_str(&format!("\n[{}]\n", key.name)),
+            }
+            for (name, kind, data) in &key.values {
+                if let Some((_, note)) = VALUE_NOTES.iter().find(|n| n.0.eq_ignore_ascii_case(name)) {
+                    out.push_str(&format!("; {note}\n"));
                 }
-                out.push(b'=');
-                let text = data.strip_suffix(b"\0").filter(|t| !t.contains(&0));
-                match (*kind, text) {
-                    (REG_SZ, Some(t)) => out.extend_from_slice(&quote(t)),
-                    (REG_DWORD, _) if data.len() == 4 => {
-                        let d = u32::from_le_bytes(data[..4].try_into().unwrap());
-                        out.extend_from_slice(format!("dword:{d:08x}").as_bytes());
-                    }
-                    _ => {
-                        let prefix = if *kind == REG_BINARY { "hex:".to_string() } else { format!("hex({kind:x}):") };
-                        let bytes: Vec<String> = data.iter().map(|b| format!("{b:02x}")).collect();
-                        out.extend_from_slice((prefix + &bytes.join(",")).as_bytes());
-                    }
-                }
-                out.extend_from_slice(b"\r\n");
+                out.push_str(&format!("{} = {}\n", write_name(name), write_value(*kind, data)));
             }
         }
         out
     }
 
-    /// Reads a REGEDIT4 file (the lines `to_text` writes; a line it can't read is a warning).
+    /// Reads the file (the lines `to_text` writes; a line it can't read is a warning). Comments
+    /// start with `;` or `#`.
     fn parse(&mut self, text: &[u8]) {
+        let mut section = None;
+        for line in String::from_utf8_lossy(text).lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+                continue;
+            }
+            let problem = if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                let name = name.trim();
+                let key = SECTIONS.iter().find(|s| s.0.eq_ignore_ascii_case(name)).map(|s| s.1).or(name.starts_with("HKEY_").then_some(name));
+                section = key.map(|key| self.key_index(key, true).unwrap());
+                section.is_none().then(|| format!("no section [{name}]"))
+            } else {
+                match (section, read_name(line)) {
+                    (_, None) => Some("expected name = value".to_string()),
+                    (None, _) => Some("in no known section".to_string()),
+                    (Some(k), Some((name, value))) => match read_value(value) {
+                        Some((kind, data)) => {
+                            let values = &mut self.keys[k].values;
+                            values.retain(|v| !v.0.eq_ignore_ascii_case(&name));
+                            values.push((name, kind, data));
+                            None
+                        }
+                        None => Some(format!("cannot read the value {value:?}")),
+                    },
+                }
+            };
+            if let Some(problem) = problem {
+                self.warnings += 1;
+                eprintln!("gorky17: warning: {}: {problem}: {line:?}", self.file.display());
+            }
+        }
+    }
+
+    /// Reads an older build's REGEDIT4 file.
+    fn parse_reg(&mut self, text: &[u8]) {
         let mut key = None;
         for line in text.split(|&b| b == b'\n') {
             let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -218,31 +284,101 @@ impl Registry {
                 key = self.key_index(&String::from_utf8_lossy(name), true);
                 continue;
             }
-            match (key, parse_value(line)) {
+            match (key, parse_reg_value(line)) {
                 (Some(k), Some(v)) => self.keys[k].values.push(v),
                 _ => {
                     self.warnings += 1;
-                    eprintln!("gorky17: warning: {}: cannot read the line {:?}", self.file.display(), String::from_utf8_lossy(line));
+                    eprintln!("gorky17: warning: {OLD_FILE}: cannot read the line {:?}", String::from_utf8_lossy(line));
                 }
             }
         }
     }
 
+    /// Writes the file whole.
     fn save(&mut self) {
         let result = (|| {
             if let Some(folder) = self.file.parent() {
                 std::fs::create_dir_all(folder)?;
             }
             // A new file, then renamed over the old one: a crash never leaves half a file.
-            let new = self.file.with_extension("reg.new");
+            let new = self.file.with_extension("ini.new");
             std::fs::write(&new, self.to_text())?;
             std::fs::rename(&new, &self.file)
         })();
         match result {
-            Ok(()) => self.changed = false,
+            Ok(()) => {
+                self.changed = false;
+                let old = &self.old_file;
+                if old.is_file() {
+                    if let Err(e) = std::fs::rename(old, old.with_extension("reg.imported")) {
+                        eprintln!("gorky17: warning: cannot rename {}: {e}", old.display());
+                    }
+                }
+            }
             Err(e) => eprintln!("gorky17: warning: cannot write {}: {e}", self.file.display()),
         }
     }
+}
+
+/// A value's name as the file writes it: as it is, unless it needs quotes (see the module's
+/// comment); `@` for the default value.
+fn write_name(name: &str) -> String {
+    let plain = name.trim() == name && !name.starts_with(['"', ';', '#', '[', '@']) && !name.contains('=') && name.bytes().all(|b| (0x20..0x7f).contains(&b));
+    match name {
+        "" => "@".to_string(),
+        _ if plain => name.to_string(),
+        _ => String::from_utf8_lossy(&quote(name.as_bytes())).into_owned(),
+    }
+}
+
+/// `name = value`: the name (unquoted, "" for `@`) and the value's text.
+fn read_name(line: &str) -> Option<(String, &str)> {
+    let (name, rest) = if line.starts_with('"') {
+        let (name, rest) = unquote(line.as_bytes())?;
+        (String::from_utf8_lossy(&name).into_owned(), std::str::from_utf8(rest).ok()?.trim_start().strip_prefix('=')?)
+    } else {
+        let (name, rest) = line.split_once('=')?;
+        let name = name.trim();
+        (if name == "@" { String::new() } else { name.to_string() }, rest)
+    };
+    (!name.is_empty() || line.starts_with('@')).then_some((name, rest.trim()))
+}
+
+/// A value's text in the file (see the module's comment).
+fn write_value(kind: u32, data: &[u8]) -> String {
+    let text = data.strip_suffix(b"\0").filter(|t| t.iter().all(|b| (0x20..0x7f).contains(b)));
+    match (kind, text) {
+        (REG_SZ, Some(t)) => format!("\"{}\"", String::from_utf8_lossy(t)),
+        (REG_DWORD, _) if data.len() == 4 => i32::from_le_bytes(data[..4].try_into().unwrap()).to_string(),
+        _ => {
+            let prefix = if kind == REG_BINARY { "hex:".to_string() } else { format!("hex({kind:x}):") };
+            prefix + &data.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(",")
+        }
+    }
+}
+
+/// A value's type and data from its text in the file.
+fn read_value(text: &str) -> Option<(u32, Vec<u8>)> {
+    if let Some(inside) = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+        return Some((REG_SZ, [inside.as_bytes(), b"\0"].concat()));
+    }
+    if let Ok(n) = text.parse::<i64>() {
+        let n = i32::try_from(n).ok().or_else(|| u32::try_from(n).ok().map(|n| n as i32))?;
+        return Some((REG_DWORD, n.to_le_bytes().to_vec()));
+    }
+    read_hex(text)
+}
+
+/// `hex:01,02` or `hex(7):41,00`: the type and the bytes.
+fn read_hex(text: &str) -> Option<(u32, Vec<u8>)> {
+    let (kind, bytes) = if let Some(b) = text.strip_prefix("hex:") {
+        (REG_BINARY, b)
+    } else {
+        let (kind, b) = text.strip_prefix("hex(")?.split_once("):")?;
+        (u32::from_str_radix(kind, 16).ok()?, b)
+    };
+    let data = if bytes.trim().is_empty() { Some(Vec::new()) } else { bytes.split(',').map(|b| u8::from_str_radix(b.trim(), 16).ok()).collect() };
+    Some((kind, data?))
 }
 
 /// `"text"`, with `\` and `"` escaped as in .reg files.
@@ -258,7 +394,7 @@ fn quote(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A quoted string at the start of `s`: its text and the rest of `s` after it.
+/// A quoted string at the start of `s` (escaped as `quote` does): its text and the rest of `s`.
 fn unquote(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     let mut text = Vec::new();
     let mut i = 1;
@@ -281,8 +417,8 @@ fn unquote(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     None
 }
 
-/// One `name=value` line.
-fn parse_value(line: &[u8]) -> Option<(String, u32, Vec<u8>)> {
+/// One `"name"=value` line of a REGEDIT4 file.
+fn parse_reg_value(line: &[u8]) -> Option<(String, u32, Vec<u8>)> {
     let (name, rest) = match line.strip_prefix(b"@") {
         Some(rest) => (Vec::new(), rest),
         None => unquote(line)?,
@@ -297,14 +433,8 @@ fn parse_value(line: &[u8]) -> Option<(String, u32, Vec<u8>)> {
     if let Some(d) = value.strip_prefix("dword:") {
         return Some((name, REG_DWORD, u32::from_str_radix(d, 16).ok()?.to_le_bytes().to_vec()));
     }
-    let (kind, bytes) = if let Some(b) = value.strip_prefix("hex:") {
-        (REG_BINARY, b)
-    } else {
-        let (kind, b) = value.strip_prefix("hex(")?.split_once("):")?;
-        (u32::from_str_radix(kind, 16).ok()?, b)
-    };
-    let data = if bytes.is_empty() { Some(Vec::new()) } else { bytes.split(',').map(|b| u8::from_str_radix(b.trim(), 16).ok()).collect() };
-    Some((name, kind, data?))
+    let (kind, data) = read_hex(value)?;
+    Some((name, kind, data))
 }
 
 /// Runs the registry function `name` ("ADVAPI32.DLL!RegCloseKey"). False if it isn't one.
@@ -385,13 +515,18 @@ mod tests {
     fn file(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gorky17_registry_test_{}_{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join("Registry.reg")
+        dir.join("Registry.ini")
+    }
+
+    fn read(f: &PathBuf) -> String {
+        String::from_utf8(std::fs::read(f).unwrap()).unwrap()
     }
 
     #[test]
     fn our_own_setting_shares_the_file_with_the_games() {
         let f = file("port");
         start(f.clone(), "C:\\GORKY17\\");
+        assert!(!f.exists()); // nothing written at start
         assert_eq!(port_setting("width"), None);
         set_port_settings(&[("width", 960), ("x", (-30i32) as u32)]);
         set_port_settings(&[("width", 1280)]); // replaced, not added
@@ -404,10 +539,14 @@ mod tests {
             r.set_value(k, "shadow", REG_DWORD, &1u32.to_le_bytes());
             r.close_key(k);
         }
-        let text = String::from_utf8(std::fs::read(&f).unwrap()).unwrap();
-        assert!(text.contains("[HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17\\Mac]\r\n\"width\"=dword:00000500\r\n"), "{text}");
-        assert!(text.contains("\"shadow\"=dword:00000001"), "{text}");
-        assert_eq!(text.matches("dword:00000500").count(), 1);
+        let text = read(&f);
+        assert!(text.contains("\n[Window]\n; The window"), "{text}");
+        assert!(text.contains("\nwidth = 1280\nx = -30\n"), "{text}");
+        assert!(text.contains("\n[Game]\n; The game's own options"), "{text}");
+        assert!(text.contains("\nshadow = 1\n"), "{text}");
+        assert!(text.contains("\n[Install]\n; What GOG's installer writes"), "{text}");
+        assert!(text.contains("\nsrc = \"C:\\GORKY17\"\n"), "{text}");
+        assert_eq!(text.matches("width = ").count(), 1);
     }
 
     #[test]
@@ -427,38 +566,77 @@ mod tests {
         let (k, created) = r.create_key(HKEY_CURRENT_USER, "Software\\Metropolis\\G17").unwrap();
         assert!(!created); // the installer made it
         r.set_value(k, "shadow", REG_DWORD, &1u32.to_le_bytes());
+        r.set_value(k, "big", REG_DWORD, &0xffff_fff0u32.to_le_bytes());
         r.set_value(k, "gamma", REG_SZ, b"1.0\0");
+        r.set_value(k, "mvolume", REG_SZ, b"100\0"); // a number as text stays text
         r.set_value(k, "rmode", REG_BINARY, &[0, 0x7f, 0xff]);
-        r.set_value(k, "odd \"name\"", REG_SZ, b"a\\b\0");
+        r.set_value(k, "odd = \"name\"", REG_SZ, b"a\\b \"c\"\0");
+        r.set_value(k, "", REG_SZ, b"default\0");
+        r.set_value(k, "polish", REG_SZ, b"\xb3\0"); // not ASCII: hex
         assert!(r.close_key(k));
         assert!(!r.close_key(k)); // not twice
-        let text = String::from_utf8(std::fs::read(&f).unwrap()).unwrap();
-        assert!(text.contains("\"shadow\"=dword:00000001\r\n"), "{text}");
-        assert!(text.contains("\"rmode\"=hex:00,7f,ff\r\n"), "{text}");
-        assert!(text.contains("\"src\"=\"C:\\\\GORKY17\"\r\n"), "{text}");
+        let text = read(&f);
+        assert!(text.contains("; Brightness (gamma)\ngamma = \"1.0\"\n"), "{text}");
+        assert!(text.contains("\nshadow = 1\nbig = -16\n"), "{text}");
+        assert!(text.contains("\nrmode = hex:00,7f,ff\n"), "{text}");
+        assert!(text.contains("\n\"odd = \\\"name\\\"\" = \"a\\b \"c\"\"\n"), "{text}");
+        assert!(text.contains("\n@ = \"default\"\n"), "{text}");
+        assert!(text.contains("\npolish = hex(1):b3,00\n"), "{text}");
+        assert!(text.contains("\nsrc = \"C:\\GORKY17\"\n"), "{text}");
 
         let mut again = Registry::new(f, "unused");
         let (k, _) = again.create_key(HKEY_CURRENT_USER, "SOFTWARE\\metropolis\\g17").unwrap();
         assert_eq!(again.query_value(k, "Shadow"), Ok((REG_DWORD, &1u32.to_le_bytes()[..])));
+        assert_eq!(again.query_value(k, "big"), Ok((REG_DWORD, &0xffff_fff0u32.to_le_bytes()[..])));
         assert_eq!(again.query_value(k, "gamma"), Ok((REG_SZ, &b"1.0\0"[..])));
+        assert_eq!(again.query_value(k, "mvolume"), Ok((REG_SZ, &b"100\0"[..])));
         assert_eq!(again.query_value(k, "rmode"), Ok((REG_BINARY, &[0, 0x7f, 0xff][..])));
-        assert_eq!(again.query_value(k, "odd \"name\""), Ok((REG_SZ, &b"a\\b\0"[..])));
+        assert_eq!(again.query_value(k, "odd = \"name\""), Ok((REG_SZ, &b"a\\b \"c\"\0"[..])));
+        assert_eq!(again.query_value(k, ""), Ok((REG_SZ, &b"default\0"[..])));
+        assert_eq!(again.query_value(k, "polish"), Ok((1, &b"\xb3\0"[..])));
         assert_eq!(again.warnings, 0);
+        assert_eq!(again.to_text(), text); // read back, written the same
     }
 
     #[test]
-    fn bad_handles_and_lines() {
-        let f = file("bad");
+    fn missing_installer_values_and_bad_lines() {
+        let f = file("edited");
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, "REGEDIT4\r\n\r\n[HKEY_CURRENT_USER\\X]\r\n\"a\"=dword:zz\r\n\"b\"=hex(7):41,00\r\n").unwrap();
+        std::fs::write(&f, "[Game]\nshadow = 1\nbroken\nx = \"unclosed\n[Nowhere]\ny = 1\n").unwrap();
         let mut r = Registry::new(f, "C:\\GORKY17\\");
+        assert_eq!(r.warnings, 4); // broken, x, [Nowhere] and its line
+        let (k, _) = r.create_key(HKEY_LOCAL_MACHINE, "Software\\Metropolis\\G17").unwrap();
+        assert_eq!(r.query_value(k, "src"), Ok((REG_SZ, &b"C:\\GORKY17\0"[..])));
+        let (k, _) = r.create_key(HKEY_CURRENT_USER, "Software\\Metropolis\\G17").unwrap();
+        assert_eq!(r.query_value(k, "shadow"), Ok((REG_DWORD, &1u32.to_le_bytes()[..])));
+    }
+
+    #[test]
+    fn an_older_registry_file_is_imported() {
+        let f = file("import");
+        let old = f.with_file_name(OLD_FILE);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&old, "REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Metropolis\\G17]\r\n\"src\"=\"D:\\\\G17\"\r\n\r\n[HKEY_CURRENT_USER\\SOFTWARE\\Metropolis\\G17\\Mac]\r\n\"fullscreen\"=dword:00000001\r\n\"a\"=dword:zz\r\n\"b\"=hex(7):41,00\r\n").unwrap();
+        let mut r = Registry::new(f.clone(), "C:\\GORKY17\\");
         assert_eq!(r.warnings, 1);
+        r.save();
+        let text = read(&f);
+        assert!(text.contains("\n[Window]\n; The window as the last run left it: width and position in points, fullscreen 1 or 0 (kept by the port)\nfullscreen = 1\nb = hex(7):41,00\n"), "{text}");
+        assert!(text.contains("\n[Install]\n"), "{text}");
+        assert!(text.contains("\nsrc = \"D:\\G17\"\n"), "{text}");
+        assert!(!old.exists() && old.with_extension("reg.imported").exists());
+    }
+
+    #[test]
+    fn bad_handles() {
+        let mut r = Registry::new(file("bad"), "C:\\GORKY17\\");
         let (k, _) = r.create_key(HKEY_CURRENT_USER, "X").unwrap();
-        assert_eq!(r.query_value(k, "b"), Ok((7, &b"A\0"[..])));
         assert_eq!(r.query_value(0x1234, "b"), Err(ERROR_INVALID_HANDLE));
         assert_eq!(r.create_key(0x1234, "Y"), None);
         let (sub, created) = r.create_key(k, "Sub").unwrap(); // under an opened key
         assert!(created);
         assert_eq!(r.keys[r.opened(sub).unwrap()].name, "HKEY_CURRENT_USER\\X\\Sub");
+        r.save();
+        assert!(read(&r.file).contains("\n[HKEY_CURRENT_USER\\X\\Sub]\n"));
     }
 }

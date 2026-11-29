@@ -1,5 +1,5 @@
 //! render/models/mod.rs: the characters' 3D models drawn as curved surfaces, sharp edges rounded off
-//! (the default; `--no-smooth-models` or `--original-models` for the game's own;
+//! (the default; `--no-smooth-models` or `--no-smooth-models` for the game's own;
 //! `RUNTIME.md`, "The models' shapes" and "Which parts are smoothed").
 //!
 //! **What the game gives:** each mesh part is drawn by `mesh_faces_a` (`f_00446f20`) or
@@ -40,8 +40,7 @@
 //! 5. **Shading**: the game's vertex colours are shaded smoothly (`Shade`).
 //!
 //! Only heroes and fighters are smoothed, by their class, and animated scenery named in
-//! `SMOOTH_ACTORS`, not the rest of the scenery (`smoothed_object`; `--smooth-objects` for every
-//! object).
+//! `SMOOTH_ACTORS`, not the rest of the scenery (`smoothed_object`).
 //!
 //! Not yet: the shadow map and the characters' own lighting still use the coarse faces
 //! (render/shadows/map.rs `mesh_faces`).
@@ -242,7 +241,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     let object = drawn_object();
     // A character's (or named actor's) own model only, not the weapon in its hands.
     let model_crease = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
-    let smoothed = crate::state().smooth_objects || (BODY.get() && (model_crease.is_some() || smoothed_object(object)));
+    let smoothed = BODY.get() && (model_crease.is_some() || smoothed_object(object));
     PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), ..p })) } else { None });
 }
 

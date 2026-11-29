@@ -17,7 +17,7 @@
  * Safety check: before running, every byte of the copy outside the known patch spots must still
  * equal the original. Otherwise something we don't know about changed the code (the study found
  * one such path, a game bug at 0x43d506, which the runtime's span_patch.rs fixes; with
- * --original-span-patch it is left as it was), and the program stops with a message instead of
+ * --no-span-patch it is left as it was), and the program stops with a message instead of
  * running the wrong thing.
  *
  * Calling convention: each routine says where its arguments are. Like the originals, the C
@@ -207,7 +207,7 @@ static const CopiedRoutine routines[] = {
     { "span_lit_ztest_stipple",     0x43bd00u, 0x63d220u, 314, span_lit_ztest_stipple,     6, { { 0x9a, 4 }, { 0xa8, 1 }, { 0xb0, 4 }, { 0xc9, 4 }, { 0xe2, 4 }, { 0xf0, 4 } } },
     /* Only the spots of its own patcher f_0043d8d0 (the study also lists the four that the game
      * bug at 0x43d506 writes with f_0043d880: changed bytes there stop the program; span_patch.rs
-     * runs f_0043d8d0 there instead unless --original-span-patch). */
+     * runs f_0043d8d0 there instead unless --no-span-patch). */
     { "span_lit_stipple",           0x43be40u, 0x63d020u, 246, span_lit_stipple,           4, { { 0x90, 1 }, { 0xa0, 4 }, { 0xbc, 4 }, { 0xc7, 4 } } },
     { "span_keyed_ztest_stipple",   0x43bf40u, 0x63ce20u, 260, span_keyed_ztest_stipple,   6, { { 0x74, 4 }, { 0x8d, 1 }, { 0x9f, 4 }, { 0xad, 1 }, { 0xb3, 4 }, { 0xbb, 4 } } },
     { "span_shaded_zwrite",         0x43c050u, 0x63cd20u, 202, span_shaded_zwrite,         4, { { 0x6c, 4 }, { 0x75, 4 }, { 0x8f, 4 }, { 0x9b, 4 } } },

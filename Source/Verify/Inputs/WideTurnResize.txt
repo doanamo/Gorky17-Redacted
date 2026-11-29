@@ -1,7 +1,7 @@
 # Widescreen: the turn texts with a change of width while they show, as leaving and entering
 # full screen does (input.rs `width`): each text must stay centred in each frame's width
 # (widescreen.rs, message_draw). Run with INPUT=Source/Verify/Inputs/WideTurnResize.txt
-# Source/Verify/Repro/ReproBattle.sh --widescreen 854 --original-menu ... (the menu clicks are at 640
+# Source/Verify/Repro/ReproBattle.sh --widescreen-width 854 --no-wide-menu ... (the menu clicks are at 640
 # places). As WideTurn.txt: "Enemy Turn" from about frame 1120, "Player Turn" at about 1390.
 50 move 320 296     # main menu: onto "load"
 60 click left

@@ -29,7 +29,7 @@
 //! - utility: everything else (vests, the key, ...);
 //! - healing: kind `KIND_PLAIN` (the antidotes too), by the health points they give.
 //!
-//! `--original-item-order` keeps the game's order.
+//! `--no-sorted-items` keeps the game's order.
 
 use crate::game::items::item_tooltip::weapon_damage;
 use crate::state;
@@ -155,7 +155,7 @@ fn trace(list: &str, entries: &[Entry], places: &[usize]) {
     }
 }
 
-/// The new order of entries described by `infos` (the game's own with `--original-item-order`),
+/// The new order of entries described by `infos` (the game's own with `--no-sorted-items`),
 /// printed with --trace; None when nothing is to change.
 fn places(list: &str, infos: &[Entry], hero: Option<Hero>) -> Option<Vec<usize>> {
     let original = state().original_item_order;

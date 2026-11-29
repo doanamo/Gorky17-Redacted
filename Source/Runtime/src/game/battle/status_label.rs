@@ -14,7 +14,7 @@
 //! game draws its line: in the status font at half scale, centred on the character's screen
 //! rectangle at the label's height and colour, additive without depth writes, and not while the
 //! character is away. The text is `texts::FROZEN` in the release's language (texts.txt).
-//! `--original-status-label` turns this off.
+//! `--no-frozen-label` turns this off.
 
 use crate::game::texts;
 use bridge::characters::{Character, STATUS_FONT, STATUS_LABEL_COLOUR, STATUS_LABEL_RAISE, STATUS_LABEL_SEPARATOR, character_status_draw};

@@ -1,7 +1,7 @@
 //! enemy_damage.rs: enemy attacks deal the damage of a balance table (`enemy_damage.txt`)
 //! instead of their template's, so the enemies that hit too little for their stage of the game
 //! keep up with the rest. `--enemy-damage FILE` reads another table (playtesting without a
-//! build); `--original-enemy-damage` keeps every template's damage.
+//! build); `--no-stronger-weak-enemies` keeps every template's damage.
 //!
 //! **The original** (`RUNTIME.md`, "Enemy attack damage"): an enemy's attack is a weapon whose
 //! `.wpn` file includes its attack template (`wp_*.ss`) in its `init`; the template's

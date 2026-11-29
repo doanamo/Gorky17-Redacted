@@ -11,12 +11,12 @@
 //! moves smoothly on every frame and as fast at 60 frames as the original did at 30. The
 //! game's own step still runs, so we set it one step back. The phase is kept within one
 //! turn of the circle (the size only depends on its sine).
-//! `--frame-arrows` turns this off (the original).
+//! `--no-steady-arrow-pulse` turns this off (the original).
 //!
 //! **A new texture:** the game's arrow texture is lopsided (a drop shadow on one side only) and
 //! shows its 32×32 texels at the window's size. A `replace` hook runs `facing_arrows_draw` as it
 //! is, marking its draws (`drawing`), and render/renderer.rs draws them with our smooth, symmetrical
-//! arrow in the same style instead (render/textures/arrow.rs). `--original-arrows`: the game's texture.
+//! arrow in the same style instead (render/textures/arrow.rs). `--no-smooth-arrows`: the game's texture.
 
 use std::cell::Cell;
 

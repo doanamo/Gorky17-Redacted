@@ -1,8 +1,11 @@
 //! The game's files: its Windows paths mapped to the Mac's files.
 //!
 //! Two folders, looked at in this order:
-//!   1. `Saves/` (project root): everything the game writes (saves, settings, profiles), so
-//!      what it wrote wins over the original;
+//!   1. `Saves/` (project root): everything the game writes, so what it wrote wins over the
+//!      original. The game's saves folder, `SaveGame\`, is `Saves/` itself, so the saves lie
+//!      directly in it (`SaveGame\1.sav` is `Saves/1.sav`); its other files keep their paths
+//!      (`game.log`, `dat\...`). A `Saves/SaveGame/` of older builds is emptied into `Saves/`
+//!      at start (`move_old_saves`);
 //!   2. `Game/`: the original game, opened for reading only, never written.
 //! The game's current folder is its install folder, so `dat\Common\lang.dat` and
 //! `C:\GORKY17\dat\Common\lang.dat` both mean `dat/Common/lang.dat` in those folders. Like on
@@ -33,6 +36,26 @@ use std::path::{Path, PathBuf};
 
 /// The game's install folder as Windows paths name it (what GetModuleFileNameA reports).
 pub const INSTALL_FOLDER: &str = "C:\\GORKY17\\";
+
+/// The game's saves folder (`SaveGame\%d.sav`), which is `Saves/` itself.
+const SAVES_FOLDER: &str = "SaveGame";
+
+/// Moves the saves an older build kept in `saves/SaveGame/` up into `saves/`, before the game
+/// runs. A name that is taken in `saves/` stays where it is, with a warning.
+pub fn move_old_saves(saves: &Path) {
+    let Some(old) = std::fs::read_dir(saves).ok().and_then(|d| d.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(SAVES_FOLDER))) else { return };
+    let old = old.path();
+    for e in std::fs::read_dir(&old).into_iter().flatten().flatten() {
+        let target = saves.join(e.file_name());
+        let result = if target.exists() { Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "the name is taken")) } else { std::fs::rename(e.path(), &target) };
+        if let Err(err) = result {
+            eprintln!("gorky17: warning: cannot move {} to {}: {err}", e.path().display(), saves.display());
+        }
+    }
+    if std::fs::remove_dir(&old).is_ok() {
+        eprintln!("gorky17: the saves in {} moved to {}", old.display(), saves.display());
+    }
+}
 
 /// Handles: open files from FILE_HANDLES, folder searches from FIND_HANDLES, file mappings
 /// from MAPPING_HANDLES (index * 4).
@@ -106,10 +129,24 @@ impl Files {
         Some(path)
     }
 
+    /// `parts` as the folder at index `i` of `folders` holds them: in Saves/ (0) without the
+    /// saves folder's name, which is Saves/ itself.
+    fn in_folder(i: usize, parts: &[String]) -> &[String] {
+        match parts.first() {
+            Some(first) if i == 0 && first.eq_ignore_ascii_case(SAVES_FOLDER) => &parts[1..],
+            _ => parts,
+        }
+    }
+
+    /// `parts` in the folder at index `i` of `folders` (see `in_folder`, `find_in`).
+    fn find(&self, i: usize, parts: &[String]) -> Option<PathBuf> {
+        Self::find_in(&self.folders[i], Self::in_folder(i, parts))
+    }
+
     /// A file or folder, looked up in Saves/ first, then Game/.
     fn locate(&self, windows_path: &str) -> Option<PathBuf> {
         let parts = Self::parts(windows_path)?;
-        self.folders.iter().find_map(|f| Self::find_in(f, &parts))
+        (0..self.folders.len()).find_map(|i| self.find(i, &parts))
     }
 
     /// The Mac path of an existing game file (Saves/ first, then Game/), for code that opens
@@ -122,7 +159,7 @@ impl Files {
     /// case, the rest spelled as the game spells it.
     fn saves_path(&self, parts: &[String]) -> PathBuf {
         let mut path = self.folders[0].clone();
-        for part in parts {
+        for part in Self::in_folder(0, parts) {
             let existing = std::fs::read_dir(&path).ok().and_then(|d| {
                 d.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part)).map(|e| e.path())
             });
@@ -172,7 +209,7 @@ impl Files {
     /// DeleteFileA: only files in Saves/; an original in Game/ can't be deleted.
     pub fn delete(&mut self, windows_path: &str) -> Result<(), u32> {
         let parts = Self::parts(windows_path).ok_or(ERROR_PATH_NOT_FOUND)?;
-        if let Some(p) = Self::find_in(&self.folders[0], &parts).filter(|p| p.is_file()) {
+        if let Some(p) = self.find(0, &parts).filter(|p| p.is_file()) {
             return std::fs::remove_file(p).map_err(|_| ERROR_ACCESS_DENIED);
         }
         if self.locate(windows_path).is_some_and(|p| p.is_file()) {
@@ -186,11 +223,11 @@ impl Files {
     /// or its parent doesn't.
     pub fn create_folder(&mut self, windows_path: &str) -> Result<(), u32> {
         let parts = Self::parts(windows_path).filter(|p| !p.is_empty()).ok_or(ERROR_PATH_NOT_FOUND)?;
-        if self.folders.iter().any(|f| Self::find_in(f, &parts).is_some()) {
+        if (0..self.folders.len()).any(|i| self.find(i, &parts).is_some()) {
             return Err(ERROR_ALREADY_EXISTS);
         }
         let parent = &parts[..parts.len() - 1];
-        if !self.folders.iter().any(|f| Self::find_in(f, parent).is_some_and(|p| p.is_dir())) {
+        if !(0..self.folders.len()).any(|i| self.find(i, parent).is_some_and(|p| p.is_dir())) {
             return Err(ERROR_PATH_NOT_FOUND);
         }
         std::fs::create_dir_all(self.saves_path(&parts)).map_err(|_| ERROR_ACCESS_DENIED)
@@ -445,8 +482,8 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
             let parts = Files::parts(folder);
             let mut entries: Vec<Entry> = Vec::new();
             let mut found_folder = false;
-            for root in &f.folders {
-                let Some(dir) = parts.as_ref().and_then(|p| Files::find_in(root, p)).filter(|d| d.is_dir()) else { continue };
+            for i in 0..f.folders.len() {
+                let Some(dir) = parts.as_ref().and_then(|p| f.find(i, p)).filter(|d| d.is_dir()) else { continue };
                 found_folder = true;
                 for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                     let name = e.file_name().to_string_lossy().into_owned();
@@ -578,7 +615,7 @@ mod tests {
         let (mut f, game, saves) = folders("new");
         let h = f.open("SaveGame\\1.sav", true, CREATE_ALWAYS).unwrap();
         f.file(h).unwrap().write_all(b"saved").unwrap();
-        assert_eq!(std::fs::read(saves.join("SaveGame/1.sav")).unwrap(), b"saved");
+        assert_eq!(std::fs::read(saves.join("1.sav")).unwrap(), b"saved"); // the saves folder is Saves/
         assert!(!game.join("SaveGame").exists());
         // Found again, in any case, with the full Windows path too.
         let again = f.open("C:\\GORKY17\\savegame\\1.SAV", false, OPEN_EXISTING).unwrap();
@@ -586,6 +623,25 @@ mod tests {
         assert_eq!(f.open("SaveGame\\1.sav", true, CREATE_NEW), Err(ERROR_FILE_EXISTS));
         assert_eq!(f.open("SaveGame\\2.sav", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
         assert_eq!(f.open("D:\\elsewhere.txt", true, CREATE_ALWAYS), Err(ERROR_PATH_NOT_FOUND));
+        assert_eq!(f.create_folder("SaveGame"), Err(ERROR_ALREADY_EXISTS)); // it is Saves/
+    }
+
+    #[test]
+    fn old_saves_move_up() {
+        let (_, _, saves) = folders("old");
+        std::fs::create_dir_all(saves.join("savegame")).unwrap();
+        for name in ["1.sav", "1.bmp", "2.sav"] {
+            std::fs::write(saves.join("savegame").join(name), name).unwrap();
+        }
+        std::fs::write(saves.join("2.sav"), "newer").unwrap(); // taken: stays behind
+        move_old_saves(&saves);
+        assert_eq!(std::fs::read_to_string(saves.join("1.sav")).unwrap(), "1.sav");
+        assert!(saves.join("1.bmp").is_file());
+        assert_eq!(std::fs::read_to_string(saves.join("2.sav")).unwrap(), "newer");
+        assert!(saves.join("savegame/2.sav").is_file());
+        std::fs::remove_file(saves.join("2.sav")).unwrap();
+        move_old_saves(&saves);
+        assert!(saves.join("2.sav").is_file() && !saves.join("savegame").exists());
     }
 
     #[test]

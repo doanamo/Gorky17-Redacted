@@ -83,6 +83,9 @@ thread_local! {
 /// Entry hook on `screen_update`: the scrolling since the last tick becomes this tick's.
 pub fn tick() {
     let scroll = std::mem::take(&mut crate::state().user32.input.scroll);
+    if !crate::state().trackpad_scrolling {
+        return;
+    }
     let mut pan = PAN.get();
     pan.idle = if scroll == Scroll::default() { pan.idle.saturating_add(1) } else { 0 };
     if pan.idle > PAUSE_TICKS {

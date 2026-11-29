@@ -3,7 +3,7 @@
 # Starts in 01_port_store (--level: a new game, Sullivan alone), deletes Sullivan's rifle and Uzi
 # ammo stacks (--repair-items `delete`, as a stack lost to a bug), then opens the store's chest
 # and takes all (StoreChest.txt): four rifle ammo items of 6 and one Uzi ammo of 6. Once with the
-# fix and once with --original-chests; the items are listed before (2900) and after (3250). The
+# fix and once with --no-keep-chest-ammo; the items are listed before (2900) and after (3250). The
 # fix gives Sullivan a rifle stack of 24 and an Uzi stack of 6 ("gorky17: chest: 2 ammo item(s)
 # ..."); the original loses them. Background, deterministic; logs in Build/Repro/Chest-fixed.txt
 # and Build/Repro/Chest-original.txt.
@@ -11,12 +11,12 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-mkdir -p Build/Repro/ChestSaves/SaveGame
+mkdir -p Build/Repro/ChestSaves
 for mode in fixed original; do
-    opt=(); [ $mode = original ] && opt=(--original-chests)
+    opt=(); [ $mode = original ] && opt=(--no-keep-chest-ammo)
     log="Build/Repro/Chest-$mode.txt"
     set +e
-    Build/gorky17 --background --software --deterministic --skip-intro-videos --saves Build/Repro/ChestSaves \
+    Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ChestSaves \
         --level 01_port_store --input Source/Verify/Inputs/StoreChest.txt --quit-after-frames 3300 \
         --repair-items "1900;delete su_am_rifle;delete su_am_chaingun" --dump-items 2900,3250 ${opt[@]+"${opt[@]}"} \
         Game/gorky17.exe > "$log" 2>&1

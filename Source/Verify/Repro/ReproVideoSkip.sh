@@ -4,7 +4,7 @@
 #             it and all the rest, straight to the main menu: one skip line, only topware opened
 #             (VideoSkipStartup.txt)
 #   click     the same with one left click (VideoSkipClick.txt)
-#   original  --original-video-skip, the game's rules, with a letter, a click and Space, one per
+#   original  --no-easy-video-skip, the game's rules, with a letter, a click and Space, one per
 #             video (VideoSkipOriginal.txt): no skip lines (our wrapper is off); the letter and the
 #             click skip nothing, Space skips the intro (the last one)
 #   space     a new game: Space during its cutscene does not skip it (VideoSkipInGame.txt)
@@ -21,7 +21,7 @@ run() {
     shift 3
     mkdir -p "$out/$name.saves"
     set +e
-    Build/gorky17 --background --software --deterministic --saves "$out/$name.saves" \
+    Build/gorky17 --background --no-metal --deterministic --saves "$out/$name.saves" \
         --input "Source/Verify/Inputs/$input" --quit-after-frames "$frames" "$@" Game/gorky17.exe \
         > "$out/$name.txt" 2>&1
     local status=$?
@@ -31,6 +31,6 @@ run() {
 }
 run startup VideoSkipStartup.txt 40
 run click VideoSkipClick.txt 40
-run original VideoSkipOriginal.txt 40 --original-video-skip
+run original VideoSkipOriginal.txt 40 --no-easy-video-skip
 run space VideoSkipInGame.txt 260 --skip-intro-videos --skip-videos-after 3
 run escape VideoSkipEscape.txt 260 --skip-intro-videos --skip-videos-after 3

@@ -28,7 +28,7 @@
 //!
 //! **Pixel centres:** Direct3D 6 puts a pixel's centre at whole coordinates, Metal at .5: every
 //! vertex moves half a pixel. **Perspective:** textures and colours are interpolated
-//! perspective-correctly (the original turns that off); `--affine-textures` gives the original's
+//! perspective-correctly (the original turns that off); `--no-perspective-textures` gives the original's
 //! straight interpolation.
 //!
 //! All Metal work goes to the queue the window also uses (display.rs, `metal`), so it runs in
@@ -397,7 +397,7 @@ pub struct Renderer {
     fixed_scale: Option<f32>,
     /// Samples per pixel (multisampling, `--msaa`); 1 = off.
     samples: usize,
-    /// What `new` was asked for (`--affine-textures`, `--msaa`, `--filter`), and whether the
+    /// What `new` was asked for (`--no-perspective-textures`, `--msaa`, `--filter`), and whether the
     /// renderer was made for Low Power Mode (no multisampling, sharp filter: `low_power`).
     asked: (bool, u32, Filter),
     low_power: bool,
@@ -498,7 +498,7 @@ pub struct Renderer {
     white: Texture,
     /// `--log-bridge`: a study, a line per Lock, Unlock, draw and Flip of the twins.
     log: bool,
-    /// `--paint-all`: no skipping of pixels the twin already shows (`Target::painted`).
+    /// `--no-paint-changes-only`: no skipping of pixels the twin already shows (`Target::painted`).
     paint_all: bool,
     /// The game pixels a full pass may touch (x1, y1, x2, y2; the right and bottom excluded):
     /// the paint's painted pixels, so the GPU runs the shader only there (`full_pass_with`).
@@ -994,7 +994,7 @@ impl Renderer {
         // a wider frame later paints them as before) nor read by the filter beside the frame's
         // last column, which gets black there instead. The menu's flare writes up to column 643
         // (clipped to the surface, not the screen), and the location stays in those columns:
-        // both showed as a thin light line at the menu's right edge. `--original-picture-edges`
+        // both showed as a thin light line at the menu's right edge. `--no-clean-edges`
         // keeps them.
         let active = if crate::state().original_picture_edges { cols() } else { (crate::game::widescreen::active() as usize).min(cols()) };
         // One 0xAARRGGBB value per game pixel: alpha 0xff where painted. An overlay's shader
@@ -3039,7 +3039,7 @@ mod tests {
 /// (`draw_rect_quad`, `f_0040c8e0`: a black quad from 0, 0 over the whole frame) left the top row
 /// and the left column far brighter than the rest as it faded (saved 640 frame, 2x twin: row 0
 /// at 51 against 5 in the middle of the fade-in): faint lines along the top and left edges.
-/// `--original-picture-edges` leaves them.
+/// `--no-clean-edges` leaves them.
 const EDGE_MARGIN: f32 = 1.0 / 16.0;
 
 fn snap_to_picture_edge(mut v: Vertex, w: f32, h: f32) -> Vertex {

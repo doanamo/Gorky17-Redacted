@@ -31,7 +31,7 @@
 //! **The interface** stays as in 4:3, in the middle (`panel_draw`, `with_panel_mouse`): the battle panel's functions
 //! run with the drawing target and the mouse shifted by half the extra width. Other screens
 //! (inventory, map, menus) are 640 frames, which the window shows centred.
-//! `--widescreen WIDTH` (for tests): that width in a window too (even, 640 to 960);
+//! `--widescreen-width WIDTH` (for tests): that width in a window too (even, 640 to 960);
 //! `--widescreen-surfaces WIDTH`: surfaces that wide, frames 640 (a window on a wide display).
 
 pub mod wide_menu;
@@ -73,7 +73,7 @@ static WIDTH: AtomicU32 = AtomicU32::new(NARROW);
 /// The width the window wants now (`set_wanted`): 640 in a window, the display's shape in full
 /// screen; at most WIDTH.
 static WANTED: AtomicU32 = AtomicU32::new(NARROW);
-/// `--widescreen WIDTH`: that width in a window too (tests and repros).
+/// `--widescreen-width WIDTH`: that width in a window too (tests and repros).
 static FORCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The width of the frame being drawn (the active width), at most WIDTH.
 static ACTIVE: AtomicU32 = AtomicU32::new(NARROW);
@@ -225,7 +225,7 @@ pub fn zoom_to(target: f32, step: f32) -> Flow {
 // only for critical hits, when nothing is picked; a map zoomed to fit a wide frame stays
 // zoomed, so every hover and click on the battle grid was off.
 
-/// `--original-tile-picking`: the battle's tiles picked as if the picture were not zoomed.
+/// `--no-exact-tile-picking`: the battle's tiles picked as if the picture were not zoomed.
 pub static ORIGINAL_TILE_PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A point of the zoomed picture `size` wide (or high) back in the unzoomed one, as
@@ -370,7 +370,7 @@ pub fn location_frame_outside() -> Flow {
     Flow::RunOriginal
 }
 
-/// `--original-loading-spinner`: the squeeze's sprite stays on the screen under the loading
+/// `--no-clean-loading-screen`: the squeeze's sprite stays on the screen under the loading
 /// screen (its right part shows beside the loading spinner in a wide frame).
 pub static ORIGINAL_LOADING_SPINNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The sprite's box centred in a frame `frame` wide: (x, y, width, height), inside the screen.
@@ -431,9 +431,9 @@ pub fn after_draw() {
     }
 }
 
-/// `--original-camera-centre`: the camera puts the character at x 320 of a wide frame.
+/// `--no-centred-camera`: the camera puts the character at x 320 of a wide frame.
 pub static ORIGINAL_CAMERA_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Inside our call of an original with an `--original-…` switch (a camera ease, the battle
+/// Inside our call of an original with an `--no-…` switch (a camera ease, the battle
 /// summary's start): `frame_extra` is 0, so its width patches keep the 640 values.
 static IN_ORIGINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -454,7 +454,7 @@ fn camera_centre_sync() {
 }
 
 /// Replacement hooks for `camera_ease_to_point` and `camera_ease_between` (`original`: the
-/// function's own code): with `--original-camera-centre`, the original runs with `frame_extra` 0
+/// function's own code): with `--no-centred-camera`, the original runs with `frame_extra` 0
 /// (its patched 140h is 320, as the float). As is otherwise.
 pub fn camera_ease(original: impl FnOnce() -> u32) -> Flow<u32> {
     if !ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) || IN_ORIGINAL.load(Ordering::Relaxed) {
@@ -489,7 +489,7 @@ fn script_move_x(x: i32, y: i32, what: &str) -> i32 {
 
 /// Replacement hook for `camera_glide_init`: in a wide frame the x argument moves left by half the
 /// extra width; the original then runs, its distance check included. Not with
-/// `--original-camera-centre`.
+/// `--no-centred-camera`.
 pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
     let moved = script_move_x(x, y, "move");
     if moved == x {
@@ -516,13 +516,13 @@ pub fn camera_jump(this: Camera, x: i32, y: i32) -> Flow {
 /// 50, places the scroll bar from them, and the first time (`SUMMARY_CLOSE_RECT_UNMOVED` set)
 /// moves the Close button's rectangle by the box's x and y.
 ///
-/// `--original-battle-summary`: the summary box at x 10 of a wide frame (left of the middle).
+/// `--no-centred-battle-summary`: the summary box at x 10 of a wide frame (left of the middle).
 pub static ORIGINAL_BATTLE_SUMMARY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Replacement hook for `battle_summary_start`: the box's x now depends on the frame's width, so
 /// a rectangle moved by an earlier summary (its x and y still in the object) is moved back and
 /// the flag set again: the start then moves it by this summary's place. Then the original runs
-/// as is, or with `--original-battle-summary` with `frame_extra` 0 (x 10).
+/// as is, or with `--no-centred-battle-summary` with `frame_extra` 0 (x 10).
 pub fn battle_summary_start(this: BattleSummary) -> Flow {
     if SUMMARY_CLOSE_RECT_UNMOVED.get() == 0 {
         let (x, y) = (this.x().get(), this.y().get());
@@ -557,7 +557,7 @@ fn battle_summary_x(extra: u32) -> u32 {
 /// Called by the hooks of `battle_summary_update` and `battle_summary_draw`: if the frame's width
 /// changed since the box was placed, moves the box, its scroll bar and the Close rectangle (once
 /// the start has moved it) to the new width's place; the original then runs as is.
-/// `--original-battle-summary` keeps x 10.
+/// `--no-centred-battle-summary` keeps x 10.
 pub fn battle_summary_place(this: BattleSummary) {
     let extra = if ORIGINAL_BATTLE_SUMMARY.load(Ordering::Relaxed) { 0 } else { frame_extra() };
     let x = this.x().get();
@@ -586,7 +586,7 @@ pub fn battle_summary_place(this: BattleSummary) {
 // width of that moment: a text that started in a wide frame stays centred when full screen is
 // left (moving the constructor's x argument once would keep the old width's place).
 
-/// `--original-turn-text`: the turn texts centred on x 320 of a wide frame (left of the middle).
+/// `--no-centred-turn-text`: the turn texts centred on x 320 of a wide frame (left of the middle).
 pub static ORIGINAL_TURN_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The x the last moved message was drawn at (for the camera log: once per change).
@@ -643,12 +643,12 @@ fn pinned_message_draw(this: ScreenMessage) -> Flow {
 // so the box stays centred when the width changes mid-dialogue (full screen entered or left).
 // (A width patch at load would keep the old width's place.)
 
-/// `--original-dialogue-box`: the dialogue box centred on the 640 screen (left of the middle).
+/// `--no-centred-dialogue-box`: the dialogue box centred on the 640 screen (left of the middle).
 pub static ORIGINAL_DIALOGUE_BOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Replacement hook for `dialogue_draw` and `dialogue_box_draw` (`original`: its own code): the
 /// original with the box's x moved by `interface_offset` for the call, then put back; as is
-/// without a wide frame or with `--original-dialogue-box`.
+/// without a wide frame or with `--no-centred-dialogue-box`.
 pub fn dialogue_draw(this: DialogueMode, original: impl FnOnce()) -> Flow {
     let shift = interface_offset();
     if shift == 0 || ORIGINAL_DIALOGUE_BOX.load(Ordering::Relaxed) {
@@ -661,7 +661,7 @@ pub fn dialogue_draw(this: DialogueMode, original: impl FnOnce()) -> Flow {
     Flow::Done(())
 }
 
-/// `--original-mouse-bounds`: the game's fixed 640s for the mouse stay (frame_extra is 0).
+/// `--no-wide-mouse`: the game's fixed 640s for the mouse stay (frame_extra is 0).
 pub static ORIGINAL_MOUSE_BOUNDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The width of the frame the mouse is in, beyond 640: the projection's width (the last frame's:
@@ -675,7 +675,7 @@ pub fn frame_extra() -> u32 {
     (PROJECTION_WIDTH.get() as u32).clamp(NARROW, width()) - NARROW
 }
 
-/// `--centred-hud`: the location's panel stays 640 wide in the middle of a wide frame, with
+/// `--no-wide-battle-panel`: the location's panel stays 640 wide in the middle of a wide frame, with
 /// strips of closed buttons beside it (`panel_sides`), as before the panel was scaled.
 pub static CENTRED_HUD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -995,7 +995,7 @@ fn level_up_shift(x: f32, start: f32, target: f32, w: f32) -> f32 {
     drawn - x
 }
 
-/// `--original-level-up`: the level-up screen as on a 640 screen (it shows at x 700 before it
+/// `--no-centred-level-up`: the level-up screen as on a 640 screen (it shows at x 700 before it
 /// slides in and stops left of the middle).
 pub static ORIGINAL_LEVEL_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1270,7 +1270,7 @@ fn over_layer<R>(place: PanelPlace, draw: impl FnOnce() -> R) -> R {
 // the frame can widen during the wait, full screen), and the texts move right by half the extra
 // width. The choices are picked by y alone.
 
-/// `--original-victory-text`: the victory text centred on x 320 of a wide frame.
+/// `--no-centred-victory-text`: the victory text centred on x 320 of a wide frame.
 pub static ORIGINAL_VICTORY_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Replacement hook for `game_over_start`: the original, then, with wide surfaces, its picture
@@ -1341,7 +1341,7 @@ pub fn game_over_picture(this: TextCanvas, x: i32, y: i32, picture: ScreenPictur
     Flow::Done(())
 }
 
-/// `--original-sound-centre`: sounds keep the 640 screen's centre and half width.
+/// `--no-wide-sound`: sounds keep the 640 screen's centre and half width.
 pub static ORIGINAL_SOUND_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The sound centre's x and the near distance and dead zone for a frame `extra` pixels wider than

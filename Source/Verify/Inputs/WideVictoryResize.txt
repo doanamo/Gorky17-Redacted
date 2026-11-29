@@ -2,7 +2,7 @@
 # full screen does (input.rs `width`): the box, its scroll bar and the Close button must stay
 # centred in each frame's width (widescreen.rs, battle_summary_place). Run with
 # INPUT=Source/Verify/Inputs/WideVictoryResize.txt Source/Verify/Repro/ReproBattle.sh --victory 1100
-# --widescreen 854 --original-menu ... As WideVictory.txt: the summary is up by frame 1600.
+# --widescreen-width 854 --no-wide-menu ... As WideVictory.txt: the summary is up by frame 1600.
 50 move 320 296     # main menu: onto "load"
 60 click left
 100 move 320 299    # onto slot 1 ("battle")

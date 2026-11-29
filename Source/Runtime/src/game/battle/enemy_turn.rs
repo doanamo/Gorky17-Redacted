@@ -18,7 +18,7 @@
 //! one's while several enemies' plans play, enemy_moves.rs) is cut only while its current action
 //! is one of the two waits. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
 //! share of the pause after an attacking enemy (before the next one starts);
-//! `--original-enemy-pauses` keeps the original lengths.
+//! `--no-faster-battles` keeps the original lengths.
 
 use bridge::battle::{self, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET};
 use bridge::{Flow, Var};

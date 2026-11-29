@@ -32,6 +32,9 @@ pub fn start() -> Flow {
 
 /// `stop_loading_animation` has been called: waits for two full turns, then lets the original run.
 pub fn stop() -> Flow {
+    if !crate::state().full_loading_spinner {
+        return Flow::RunOriginal;
+    }
     let frames = LOADING_FRAMES.get();
     if !LOADING_THREAD_ALIVE.get() || LOADING_ANIMATION.get() == 0 || frames == 0 || frames > 10_000 {
         return Flow::RunOriginal;

@@ -32,19 +32,19 @@ if [ $new_save = yes ] || [ $missing = yes ]; then
     rm -rf Build/Repro/MakeSave
     mkdir -p Build/Repro
     set +e
-    "$P" --background --software --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleSave.txt --quit-after-frames 2560 \
+    "$P" --background --no-metal --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleSave.txt --quit-after-frames 2560 \
         --saves Build/Repro/MakeSave Game/gorky17.exe > Build/Repro/MakeSave.txt 2>&1
     code=$?
     set -e
     for f in $FILES; do
-        test -f "Build/Repro/MakeSave/SaveGame/$f" || { echo "ReproBattle: no $f made (exit code $code; log: Build/Repro/MakeSave.txt)" >&2; exit 1; }
+        test -f "Build/Repro/MakeSave/$f" || { echo "ReproBattle: no $f made (exit code $code; log: Build/Repro/MakeSave.txt)" >&2; exit 1; }
     done
     mkdir -p "$KEPT"
-    for f in $FILES; do cp "Build/Repro/MakeSave/SaveGame/$f" "$KEPT/$f"; done
+    for f in $FILES; do cp "Build/Repro/MakeSave/$f" "$KEPT/$f"; done
     echo "ReproBattle: saved in $KEPT"
 fi
 
 rm -rf Build/Repro/Saves
-mkdir -p Build/Repro/Saves/SaveGame
-for f in $FILES; do cp "$KEPT/$f" Build/Repro/Saves/SaveGame/; done
+mkdir -p Build/Repro/Saves
+for f in $FILES; do cp "$KEPT/$f" Build/Repro/Saves/; done
 exec "$P" --skip-intro-videos --saves Build/Repro/Saves --input "${INPUT:-Source/Verify/Inputs/Battle.txt}" "$@" Game/gorky17.exe

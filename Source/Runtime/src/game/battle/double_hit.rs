@@ -1,6 +1,6 @@
 //! double_hit.rs: the attacks whose animation strikes twice deal their damage in two blows, one
 //! at each strike: Garcia's Short Attack (two slashes) and the Squeaker's attack. Off:
-//! `--original-double-hits`.
+//! `--no-split-double-hits`.
 //!
 //! **The original** (`RUNTIME.md`, "Double attacks"): an attack deals its damage in one impact
 //! (`weapon_hit`) when its effect starts, `attackEffectDelay` ticks into the animation. Garcia's

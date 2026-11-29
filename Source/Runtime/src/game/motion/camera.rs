@@ -27,14 +27,14 @@
 //! and the world is moved by the rest, times the zoom (render/renderer.rs, `set_world_shift`:
 //! background, depths, the zoom's stretch and the 3D, not the interface pass after them; turn
 //! texts, pinned to the screen, stay: widescreen.rs, `message_draw`). The Software Renderer,
-//! `--original-locks` (whose interface pass the renderer can't tell apart) and
+//! `--no-skip-empty-locks` (whose interface pass the renderer can't tell apart) and
 //! `--whole-pixel-camera` round the blend to whole pixels.
 //!
 //! **Not blended:** a move of more than JUMP pixels in one tick (a new location, a loaded
 //! save, a cut to another place), a change of the map's size (another location), a camera or
 //! zoom changed outside a tick, and every screen but the location. Several ticks between two
 //! drawings (a slow frame) show the last tick as it is, the tracker carrying on at its speed.
-//! The screen shake (screen_shake.rs, or with `--frame-shake` the original's, which
+//! The screen shake (screen_shake.rs, or with `--no-steady-shakes` the original's, which
 //! `location_frame` adds while it draws and puts back) works on top of the position shown.
 //! **The zoom** (zoom.rs, moved once per tick by `zoom_step`) is blended the same way, in
 //! fractions: `location_frame` gives it to the camera's scale every frame and the projection
@@ -42,7 +42,7 @@
 //! afterwards the tick's is put back, into the camera's scale too. A change of more than
 //! ZOOM_JUMP in one tick is a cut; a cut of the position or the map is a cut of the zoom too,
 //! and the other way round.
-//! `--tick-camera` turns this off (the original). `--log-camera` (a study) prints a line per
+//! `--no-smooth-camera` turns this off (the original). `--log-camera` (a study) prints a line per
 //! drawing (its fields: `before_draw`).
 
 use bridge::camera::{CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_DOLLY, CAMERA_DOLLY_ON, CAMERA_UNCLAMPED, CameraGlide, ZOOM, camera_build_projection, camera_set_scale};

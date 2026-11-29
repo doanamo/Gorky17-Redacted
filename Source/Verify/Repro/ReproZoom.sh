@@ -4,14 +4,14 @@
 # zoom shows. Prints how many drawings were zoomed, the range of the zoom shown, the first and
 # last zoomed drawing, and the picture hash at frame 1200. Background, deterministic; output in
 # Build/Repro/Zoom-<name>.txt, the picture at frame 1200 in Build/Repro/Zoom-<name>/.
-# Usage: Source/Verify/Repro/ReproZoom.sh <name> [more game options, e.g. --software-zoom or --tick-camera]
+# Usage: Source/Verify/Repro/ReproZoom.sh <name> [more game options, e.g. --no-sharp-zoom or --no-smooth-camera]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 name="$1"; shift
 rm -rf "Build/Repro/ZoomSaves-$name" "Build/Repro/Zoom-$name"
 mkdir -p "Build/Repro/ZoomSaves-$name" "Build/Repro/Zoom-$name"
-cp -R Build/Repro/Battle/SaveGame "Build/Repro/ZoomSaves-$name/"
+mkdir -p "Build/Repro/ZoomSaves-$name"; cp Build/Repro/Battle/SaveGame/* "Build/Repro/ZoomSaves-$name/"
 set +e
 Build/gorky17 --background --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --log-camera \
     --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --save-screens "Build/Repro/Zoom-$name" --screens-every 1200 \

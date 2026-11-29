@@ -11,7 +11,7 @@
 //! anyway); afterwards the tick's position is put back, so the game's decisions see exactly
 //! what they saw before. Only drawing that reads the position follows the mouse every frame;
 //! what the tick decides (which item is under the mouse, a click) still waits for the tick.
-//! `--tick-mouse` turns this off (the original).
+//! `--no-smooth-mouse` turns this off (the original).
 
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::program::draw_screen as game_draw_screen;

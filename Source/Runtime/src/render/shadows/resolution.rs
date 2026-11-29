@@ -19,34 +19,21 @@
 //! when the display mode changes (`f_00406e10`), which is then already our side.
 //!
 //! **The hook** (`replace` on `shadow_texture_create`, the original always runs): the argument
-//! 0x100 becomes the side chosen (`--shadow-texture 256|512|1024`, default 512);
-//! `--original-shadows` keeps 0x100.
+//! 0x100 becomes the side the setting `shadow-texture` chooses (256, 512 or 1024);
+//! `--no-soft-shadows` keeps 0x100.
 
 use bridge::Flow;
 use bridge::shadows::shadow_texture_create;
 
 /// The game's texture side.
-const ORIGINAL: u32 = 0x100;
-/// Ours, unless asked otherwise: twice as many texels each way. Not 1024: with the soft edge,
-/// 1024 costs about 1.5 ms a frame and 512 about 0.2 ms, and the blur hides the difference
-/// except right at the feet; `RUNTIME.md`, "The game's shadows sharper and soft-edged
-/// (`--no-shadow-maps`)".
-const DEFAULT: u32 = 0x200;
+pub const ORIGINAL: u32 = 0x100;
 
-/// The side from the options (main.rs): 256 with --original-shadows, else --shadow-texture's
-/// value if it is 256, 512 or 1024, else the default.
-pub fn side(original: bool, asked: Option<String>) -> u32 {
-    if original {
-        return ORIGINAL;
-    }
-    match asked.as_deref().map(str::parse::<u32>) {
-        None => DEFAULT,
-        Some(Ok(n @ (256 | 512 | 1024))) => n,
-        Some(_) => {
-            eprintln!("gorky17: warning: --shadow-texture takes 256, 512 or 1024; using {DEFAULT}");
-            DEFAULT
-        }
-    }
+/// The side the setting `shadow-texture` names (main.rs): 256, 512 or 1024. The default, 512,
+/// has twice as many texels each way as the game's; not 1024: with the soft edge, 1024 costs
+/// about 1.5 ms a frame and 512 about 0.2 ms, and the blur hides the difference except right at
+/// the feet (`RUNTIME.md`, "The game's shadows sharper and soft-edged").
+pub fn parse(text: &str) -> Option<u32> {
+    text.parse().ok().filter(|n| [256, 512, 1024].contains(n))
 }
 
 /// Hook on `shadow_texture_create`: the original, with our side for the game's.

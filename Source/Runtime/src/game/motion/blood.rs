@@ -29,7 +29,7 @@
 //!
 //! Every drop has its own size, speed, angle and start point, so no two hits look the same. The
 //! game's tick and draw are the original's, so this changes only the seeding, nothing per frame.
-//! `--original-blood` keeps the original particles. Hooks: `particle_hit_init`, `particles_update`
+//! `--no-blood-mist` keeps the original particles. Hooks: `particle_hit_init`, `particles_update`
 //! and `particles_draw`.
 
 use crate::state;

@@ -1,7 +1,7 @@
 //! stun_guns.rs: the museum observatory's chest holds its Stun Gun only for a party that has
 //! none; a party that already has one finds a stack of darts there instead. Two stun guns let
 //! two heroes stun the same enemies every turn, which with Medusa's tranquilizing attack keeps
-//! a battle's enemies stunned throughout. `--original-stun-guns` keeps the chest's Stun Gun.
+//! a battle's enemies stunned throughout. `--no-stun-gun-darts` keeps the chest's Stun Gun.
 //!
 //! **The original** (`DATAMINE.md`, "Weapons"): the game has two Stun Guns, one in the port
 //! chief's safe (`01_port_chief`, `sejf_are.are`) and one in a chest of the museum observatory

@@ -2,7 +2,7 @@
 # parse_script): loads the battle repro save (where the player first gets control, out of
 # battle), clicks the rest of its dialogue away, opens the item list, picks the bandages (4) and
 # clicks the second and the third hero's portrait. With the fix the second click uses a second
-# bandage (2 left); with --original-item-use the first use ends the mode and the second click
+# bandage (2 left); with --no-keep-item-picked the first use ends the mode and the second click
 # selects the third hero instead (3 left). The list is opened again at the end, for the first hero,
 # to show the count.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"

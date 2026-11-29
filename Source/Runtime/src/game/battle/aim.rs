@@ -83,6 +83,9 @@ pub fn update(this: BattleMode, mode: &TargetMode) -> Flow<u32> {
     if state().trace && SEEN.lock().unwrap().insert(function.name()) {
         eprintln!("gorky17: aim: mode {function:#x} is running");
     }
+    if !state().click_cancels_aim {
+        return Flow::RunOriginal;
+    }
     if !battle::PANEL_SHOWN.get() || MOUSE_PRESSED.get() & LEFT_BUTTON == 0 {
         return Flow::RunOriginal;
     }

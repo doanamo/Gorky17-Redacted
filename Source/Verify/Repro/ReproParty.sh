@@ -10,9 +10,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 frames="${1:-1500}"; shift || true
-mkdir -p Build/Repro/PartySaves/SaveGame
+mkdir -p Build/Repro/PartySaves
 set +e
-Build/gorky17 --background --software --deterministic --skip-intro-videos --saves Build/Repro/PartySaves \
+Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/PartySaves \
     --level 01_port --quit-after-frames "$frames" --repair-items "1200;leave Ovitz" --dump-items 1100,1300 \
     Game/gorky17.exe "$@" > Build/Repro/Party.txt 2>&1
 echo "exit code $?"

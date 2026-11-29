@@ -1,6 +1,6 @@
 # Widescreen: the game over screen with a change of width, as leaving and entering full screen
 # does (input.rs `width`). Run with INPUT=Source/Verify/Inputs/WideGameOverResize.txt
-# Source/Verify/Repro/ReproBattle.sh --game-over 1100 --widescreen 854 --original-menu ...: the game
+# Source/Verify/Repro/ReproBattle.sh --game-over 1100 --widescreen-width 854 --no-wide-menu ...: the game
 # over starts at frame 1100 in the first battle and its picture is taken about 180 frames later.
 # Here the frame is 640 when the picture is taken (a window), then 854 (full screen), then 640.
 50 move 320 296     # main menu: onto "load"

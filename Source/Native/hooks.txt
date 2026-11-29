@@ -86,7 +86,7 @@
 0x0045c313 width 0x140 x1/2 camera_ease_between_centre
 # The battle summary (after a won battle) puts its box at x 10 (mov eax,0Ah), from which it places
 # its scroll bar and Close button: + half the extra width centres it. Its start's hook undoes an
-# earlier summary's move of the button and keeps --original-battle-summary; its update and draw
+# earlier summary's move of the button and keeps --no-centred-battle-summary; its update and draw
 # move the box, scroll bar and button again when the frame's width changes (widescreen.rs).
 0x00451d8a width 0xa x1/2 battle_summary_x
 # The cross-fade between locations (change_location: screen_copy_for_fade's mode 2, fade_draw's mode 1)

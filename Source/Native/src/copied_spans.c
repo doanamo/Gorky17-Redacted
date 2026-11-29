@@ -208,7 +208,7 @@ void span_lit_ztest_stipple(Cpu *c, uint32_t copy) {
 
 /* 0x43be40: no z, stippled (pattern written back). ret 8. Its patcher is f_0043d8d0; at
  * 0x43d506 the game applies f_0043d880 (0x43bd00's) to it instead, which would corrupt the
- * copy: the runtime's span_patch.rs runs f_0043d8d0 there instead (with --original-span-patch
+ * copy: the runtime's span_patch.rs runs f_0043d8d0 there instead (with --no-span-patch
  * the safety check stops the program). */
 void span_lit_stipple(Cpu *c, uint32_t copy) {
     uint32_t texture = M32(copy + 0xa0), light = M32(copy + 0xbc), frame = M32(copy + 0xc7);

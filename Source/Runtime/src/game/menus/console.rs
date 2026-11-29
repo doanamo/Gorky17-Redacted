@@ -10,7 +10,7 @@
 //! file), which would fire by accident in normal play, so the flag itself stays off.
 //!
 //! **The hook** (on `console_keys_update`): sets the flag only while the original
-//! runs, then puts it back. `--original-console` turns it off (no console, as in the original).
+//! runs, then puts it back. `--no-easy-console` turns it off (no console, as in the original).
 //!
 //! **`--level NAME`** (`start_level`, from the hook on `main_menu_update`): on the main menu's
 //! first tick, instead of the menu, `console_level` (`f_00405c30`, the name) runs as the

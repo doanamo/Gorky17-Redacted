@@ -8,7 +8,7 @@
 //! **The hook** (`replace` on `hero_apply_healing_item`): for the antidote with a value of 0, the
 //! value is set to 1 for the original's call and back to 0 after it, so the original's own case
 //! runs: the poison is cleared and the hero is not healed. The script's value stays 0. Off:
-//! `--original-gas-antidote`.
+//! `--no-working-gas-antidote`.
 
 use bridge::heroes::{Hero, hero_apply_healing_item};
 use bridge::items::{GAS_ANTIDOTE, Item};

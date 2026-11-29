@@ -32,7 +32,7 @@
 //! that fails), the widescreen zoom undone and put back around it. Cards stay within the screen and above the battle panel;
 //! one that would overlap a card placed before it (they are placed top to bottom) is moved the
 //! least it takes to clear it. While an attack plays, its targets' cards join the others
-//! (attack_cards.rs). `--original-unit-info` turns the cards off (with the attack preview).
+//! (attack_cards.rs). `--no-unit-cards` turns the cards off (with the attack preview).
 
 use crate::game::items::item_tooltip::color;
 use bridge::battle::{
@@ -489,7 +489,7 @@ pub fn capture_hover_info(f: impl FnOnce()) -> Option<Unit> {
     CAPTURED.with(|c| c.take()).flatten()
 }
 
-/// True when units' info is shown as cards (in a battle, not `--original-unit-info`).
+/// True when units' info is shown as cards (in a battle, not `--no-unit-cards`).
 pub fn enabled() -> bool {
     !crate::state().original_unit_info && BATTLE_RUNNING.get() != 0
 }

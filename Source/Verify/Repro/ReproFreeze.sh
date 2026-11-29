@@ -3,7 +3,7 @@
 # (ReproBattle.sh, Battle.txt) with the spider (01b_sfinks) frozen at frame FRAME by
 # --repair-items "state" (save_repair.rs: the game's own fighter_start_state, as a liquid nitrogen
 # hit does). The label reads "frozen" (in the release's language) above it from then on; with
-# STATES="2 4" it is flammable too ("flammable + frozen"); --original-status-label shows the
+# STATES="2 4" it is flammable too ("flammable + frozen"); --no-frozen-label shows the
 # original's (none for frozen alone).
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproFreeze.sh [game options]

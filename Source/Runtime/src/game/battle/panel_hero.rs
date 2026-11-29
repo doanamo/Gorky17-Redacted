@@ -13,7 +13,7 @@
 //! **The hook** (`replace` on `panel_hero_changed`): when the list is open and no item from it is
 //! waiting for a target, it does that work but keeps the list open, refilled for the new hero the
 //! way the backpack button opens it (`item_list_open` `f_004b0ed0`: the active hero's items and
-//! scroll position). Otherwise the original runs. `--original-item-list-switch` turns it off.
+//! scroll position). Otherwise the original runs. `--no-keep-item-list` turns it off.
 
 use bridge::Flow;
 use bridge::heroes::Hero;

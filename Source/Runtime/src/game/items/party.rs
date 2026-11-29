@@ -1,5 +1,5 @@
 //! party.rs: a hero who leaves the party hands the items he or she carries to the party's leader
-//! (Sullivan) instead of taking them away for good.
+//! (Sullivan) instead of taking them away for good (`--no-items-to-leader`: as the original).
 //!
 //! **The original:** every object of the level is in one linked list. An item belongs to a hero
 //! by name: the item points to its owner's name, and the backpack lists the items whose owner
@@ -129,6 +129,9 @@ pub fn hero_named(name: &str) -> Option<Hero> {
 
 /// Hook on `party_refresh` (f_00481ce0): always lets the original run.
 pub fn refresh() -> Flow {
+    if crate::state().original_party_items {
+        return Flow::RunOriginal;
+    }
     let now = heroes();
     let left: Vec<Hero> = {
         let mut seen = SEEN.lock().unwrap();
@@ -155,6 +158,9 @@ pub fn refresh() -> Flow {
 /// mark): a hero still in the party hands her items to the leader before she is removed. Always
 /// lets the original run.
 pub fn removed(object: WorldObject) -> Flow {
+    if crate::state().original_party_items {
+        return Flow::RunOriginal;
+    }
     let Some(hero) = object.as_hero() else { return Flow::RunOriginal };
     if hero.deleted().get() == 0 || hero.party_flag().get_checked().is_none() || flag(hero) != 0 {
         return Flow::RunOriginal;

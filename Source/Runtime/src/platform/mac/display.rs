@@ -33,7 +33,7 @@
 //! The shader is compiled from source when the window opens (Metal's own compiler, part of
 //! macOS), so building needs no Xcode tools.
 //!
-//! **The Direct3D path (unless `--software`)** draws its frames on the GPU itself
+//! **The Direct3D path (unless `--no-metal`)** draws its frames on the GPU itself
 //! (render/renderer.rs) and hands over a finished texture instead (`submit_texture`), larger than
 //! 640×480: it is drawn smoothly scaled into the same 4:3 rectangle.
 //!
@@ -252,7 +252,7 @@ pub fn picture_width(pitch: u32) -> usize {
     (crate::game::widescreen::active() as usize).min(pitch as usize / 2).clamp(1, crate::game::widescreen::WIDEST as usize)
 }
 
-/// `--original-video-lines`: videos as the game draws them in the 4:3 screen (the cinematics
+/// `--no-enhanced-videos`: videos as the game draws them in the 4:3 screen (the cinematics
 /// on every other line); no video layer.
 pub static ORIGINAL_VIDEO_LINES: AtomicBool = AtomicBool::new(false);
 
@@ -324,9 +324,8 @@ pub fn noise_level(pixels: &[u32], width: usize, height: usize) -> f32 {
 }
 
 /// `--video-nlmeans F`: the video layer's spatial denoise (`nlmeans`), its strength F × the
-/// noise level (f32 bits; 0 = off). 0.7 by default (`NLMEANS_DEFAULT`).
-pub static VIDEO_NLMEANS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(NLMEANS_DEFAULT);
-const NLMEANS_DEFAULT: u32 = 0x3f33_3333; // 0.7f32.to_bits()
+/// noise level (f32 bits; 0 = off), from the settings (main.rs).
+pub static VIDEO_NLMEANS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub fn video_nlmeans() -> f32 {
     f32::from_bits(VIDEO_NLMEANS.load(Ordering::Relaxed))
@@ -535,8 +534,8 @@ pub fn denoise_window_with(pictures: &[&[u32]], means: &[&[[f32; 3]]], center: u
 }
 
 /// `--video-deblock N`: the video layer's deblocking (`deblock`), smoothing steps of up to N
-/// levels at the compression's 8×8 block edges; 0 = off. 8 by default.
-pub static VIDEO_DEBLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(8);
+/// levels at the compression's 8×8 block edges; 0 = off. From the settings (main.rs).
+pub static VIDEO_DEBLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// How far a side of a block edge may vary (levels, per channel, over its 4 pixels) and still
 /// count as flat for `deblock`: VideoBlocks.py's limit.
@@ -608,8 +607,8 @@ const WINDOW_MOTION_FACTOR: f32 = 1.0;
 const WINDOW_MOTION_LIMITS: (f32, f32) = (1.5, 4.0);
 
 /// `--video-grain N`: film grain over the upscaled video, N levels at most, in the dark
-/// (`fragment_video`); 0 = none. 6 by default.
-pub static VIDEO_GRAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(6);
+/// (`fragment_video`); 0 = none. From the settings (main.rs).
+pub static VIDEO_GRAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// `--video-prescale N`: FFmpeg's bicubic scaler makes the video layer's picture N times larger
 /// still (both ways) before MetalFX, so MetalFX scales less and sees leftover grain as soft
@@ -1150,7 +1149,7 @@ impl Gpu {
     /// (`upload_layer`, that wide) goes over it. `interface`: the interface layer
     /// (`upload_interface`) goes over the picture, under the panel layer.
     /// `video`: a video picture the frame shows line-doubled, drawn as the video layer instead
-    /// (`draw_video`; not with `--original-video-lines`).
+    /// (`draw_video`; not with `--no-enhanced-videos`).
     fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, interface: bool, video: Option<&VideoPicture>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         if let (Some(video), None) = (video.filter(|_| !ORIGINAL_VIDEO_LINES.load(Ordering::Relaxed)), finished) {
             return self.draw_video(target, columns, video);

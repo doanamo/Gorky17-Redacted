@@ -106,9 +106,16 @@ const LOAD: u8 = 2;
 /// The request the keys made, waiting for the game thread.
 static REQUEST: AtomicU8 = AtomicU8::new(NONE);
 
+/// The quick slot and its keys are on (the setting `quick-save`, main.rs); off, the load and save
+/// menus have the original's 30 slots and the keys go to the game.
+pub static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// A key event of the window or of a script: true when it is one of ours (F5, F9, Cmd+S,
 /// Cmd+L) and so not for the game. The release of F5 and F9 is swallowed as well.
 pub fn key(code: KeyCode, pressed: bool, repeat: bool, cmd: bool) -> bool {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return false;
+    }
     let request = match code {
         KeyCode::F5 => SAVE,
         KeyCode::F9 => LOAD,
@@ -125,6 +132,9 @@ pub fn key(code: KeyCode, pressed: bool, repeat: bool, cmd: bool) -> bool {
 /// Called at the end of the menu builder: adds the quick slot to the load and save menus, as
 /// their first item (always in view in the scrolling list).
 pub fn add_slots() {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     for (menu, load) in [(LOAD_MENU, true), (SAVE_MENU, false)] {
         let (Some(menu), Some(item)) = (menu.get(), with_game_str(crate::state().texts.get(texts::QUICK_SAVE), |text| MenuItem::new_slot(text, SLOT, load))) else { continue };
         menu.insert_first(item);
@@ -138,7 +148,7 @@ pub fn add_slots() {
 /// array for the call, with the "back" item after the slots), and the selection it made is
 /// shifted by one when the slot is put back.
 pub fn refresh_menu(menu: Menu) -> Flow {
-    if Some(menu) != LOAD_MENU.get() && Some(menu) != SAVE_MENU.get() {
+    if !ENABLED.load(Ordering::Relaxed) || (Some(menu) != LOAD_MENU.get() && Some(menu) != SAVE_MENU.get()) {
         return Flow::RunOriginal;
     }
     let (Some(items), count) = (menu.items().get(), menu.count().get()) else { return Flow::RunOriginal };

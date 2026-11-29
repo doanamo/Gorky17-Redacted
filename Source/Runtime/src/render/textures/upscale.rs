@@ -1,5 +1,5 @@
 //! The Direct3D path's textures upscaled by MetalFX (`--texture-scale 1|2|4`, default 4;
-//! `--original-textures` = 1): once a texture has stayed the same for `STABLE_FLIPS` flips, it
+//! `--no-upscale-textures` = 1): once a texture has stayed the same for `STABLE_FLIPS` flips, it
 //! is upscaled once by MetalFX's spatial scaler into a texture `scale` times as large, with
 //! mipmaps, which draws sample from then on (render/renderer.rs, `Renderer::texture`). The game's
 //! textures are 8×8 to 256×256 RGB565, all opaque (`RUNTIME.md`, "Textures through
@@ -24,22 +24,6 @@ type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
 /// Flips a texture's content must stay the same before it is upscaled.
 pub const STABLE_FLIPS: u64 = 2;
-
-/// `--texture-scale` / `--original-textures`: 1 (as the game), 2 or 4 (the default).
-pub fn scale(original: bool, asked: Option<String>) -> u32 {
-    const DEFAULT: u32 = 4;
-    if original {
-        return 1;
-    }
-    match asked.as_deref().map(str::parse::<u32>) {
-        None => DEFAULT,
-        Some(Ok(n @ (1 | 2 | 4))) => n,
-        Some(_) => {
-            eprintln!("gorky17: warning: --texture-scale takes 1, 2 or 4; using {DEFAULT}");
-            DEFAULT
-        }
-    }
-}
 
 pub struct TextureUpscaler {
     pub scale: u32,

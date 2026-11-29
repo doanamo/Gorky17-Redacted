@@ -40,7 +40,7 @@
 //! lightning (new random bolts each tick), effects that grow by an integer counter (and the
 //! enemies' growing beam: a new jittered point each tick), and anything whose value jumps (more
 //! than JUMP units in a tick: spawned, reused).
-//! `--tick-effects` turns all of this off (the original). With `--log-camera`, a line per drawing:
+//! `--no-smooth-projectiles` turns all of this off (the original). With `--log-camera`, a line per drawing:
 //! the objects and places blended.
 
 use bridge::effects::{Effect, HAND_SPRAY_MOST, HAND_STREAM_MOST, SPARK_COUNT};
@@ -314,12 +314,12 @@ fn blend_field(field: Field, tick: u32, fraction: f32, name: &str) {
 }
 
 /// Before the location's drawing (camera.rs): the effects' fields set to the blend, and the
-/// hooks armed for the drawing. Without `blend_now` (--tick-effects) the tick's values are shown.
+/// hooks armed for the drawing. Without `blend_now` (--no-smooth-projectiles) the tick's values are shown.
 pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     WRITTEN.with(|w| w.borrow_mut().clear());
     SHOWN.with(|s| s.borrow_mut().clear());
     COUNTS.with(|c| c.set((0, 0, 0)));
-    // --tick-effects: the same tracking with the tick's values shown (nothing written), so that
+    // --no-smooth-projectiles: the same tracking with the tick's values shown (nothing written), so that
     // --log-camera can compare the two.
     let fraction = if blend_now { fraction } else { 1.0 };
     let mut count = 0;

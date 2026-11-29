@@ -8,7 +8,7 @@
 //! string.tab, items.inf and dialogues, and the scripts); its hook replaces WRONG by RIGHT in each
 //! line read, before the game parses it, and prints `gorky17: texts: corrected "WRONG"`. WRONG is
 //! long enough to be found only where it is meant (`CheckCorrections.py`). Off:
-//! `--original-texts`.
+//! `--no-fixed-texts`.
 //!
 //! **Which language:** GOG sells the game in English, German, Spanish, French, Polish and Russian,
 //! one release (installer) per language, all with the same `gorky17.exe`. Each install names its

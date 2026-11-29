@@ -10,7 +10,7 @@
 //! speed is scaled to the share for the one call of the original, then put back, so the step
 //! (and its snap to the target once within a step) works as it does, only with a larger step.
 //! The model's turning animation is the game's. `--turn-speed
-//! PERCENT` sets the share (default 150), `--original-enemy-pauses` (the switch of the battle's
+//! PERCENT` sets the share (default 150), `--no-faster-battles` (the switch of the battle's
 //! shorter waits) keeps the original speed. Each turn on the spot logs `turn speed: …`.
 
 use bridge::Flow;

@@ -13,7 +13,7 @@
 //! The game never runs inside a winit callback and winit never waits for the game.
 //!
 //! The window can be resized, locked to 4:3 (`set_aspect`), so the picture fills it without bars;
-//! the windowed width and position are remembered in `Saves/Registry.reg` (`remember_geometry`); in full screen the lock is lifted and the picture keeps its 640×480 pixels and 4:3 shape inside it
+//! the windowed width and position are remembered in `Saves/Registry.ini` (`remember_geometry`); in full screen the lock is lifted and the picture keeps its 640×480 pixels and 4:3 shape inside it
 //! (display.rs, `fit`). **Full screen:** the window's green button, Ctrl+Cmd+F (the Mac's usual
 //! keys, handled here and not passed to the game), or `--fullscreen` at start. Whether the window
 //! was in full screen is remembered too (`remember_fullscreen`, our `fullscreen` setting), so the
@@ -25,7 +25,7 @@
 //!
 //! **Holding the cursor** (trap.rs): while the window is active and the game is not in a menu
 //! the Mac's cursor cannot leave the window, so the camera scrolls at the picture's edges; this
-//! file tells it where the window's content area is (`publish_bounds`). `--free-cursor` turns it off.
+//! file tells it where the window's content area is (`publish_bounds`). `--no-confine-cursor` turns it off.
 //!
 //! **`--background`** (for repros and tests): the program never takes focus or shows its
 //! window (no Dock icon either); the game runs as if its window were active, without the Mac's
@@ -356,7 +356,7 @@ impl App {
         }
     }
 
-    /// Writes the windowed width and position to `Saves/Registry.reg` (key `...\\G17\\Mac`) when
+    /// Writes the windowed width and position to `Saves/Registry.ini` (section `[Window]`) when
     /// they changed, so the next start opens the same way. Not in full screen (that is the
     /// screen's own size and place) and not in background runs.
     fn remember_geometry(&mut self) {
@@ -414,7 +414,7 @@ impl ApplicationHandler<Request> for App {
         match request {
             Request::Create { title, width, height, reply } => {
                 // Hidden until the game shows it (ShowWindow). Resizable, at least half size. The
-                // size the user last chose (Registry.reg) wins over the game's 640×480; the lock
+                // size the user last chose (Registry.ini) wins over the game's 640×480; the lock
                 // keeps it 4:3. Not in background runs (they never show it, and tests stay the same).
                 let remembered = if background() { None } else { saved_width() };
                 self.saved_width = remembered;
@@ -580,7 +580,12 @@ impl ApplicationHandler<Request> for App {
                     }
                     // Cmd+M is ours too (music off and on, audio.rs): the window has no Minimize
                     // menu item to take it (winit's menu has none).
-                    if code == KeyCode::KeyM && self.modifiers.super_key() && !self.modifiers.control_key() && !self.modifiers.alt_key() {
+                    if code == KeyCode::KeyM
+                        && crate::platform::mac::audio::MUSIC_TOGGLE.load(std::sync::atomic::Ordering::Relaxed)
+                        && self.modifiers.super_key()
+                        && !self.modifiers.control_key()
+                        && !self.modifiers.alt_key()
+                    {
                         if event.state == ElementState::Pressed && !event.repeat {
                             let off = crate::platform::mac::audio::toggle_music();
                             eprintln!("gorky17: music {}", if off { "off" } else { "on" });

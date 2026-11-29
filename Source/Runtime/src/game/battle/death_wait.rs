@@ -12,7 +12,7 @@
 //! run after it): when ACTING_ENEMY is dead and its death animation is over (its action is the
 //! wait before `ACTION_START_FADE`, the fade has started, or nothing is left in its queue), it is
 //! cleared, as the original clears it at the fade's end. The body goes on waiting and fading
-//! while the turn moves on. `--original-death-wait` keeps the original.
+//! while the turn moves on. `--no-skip-death-wait` keeps the original.
 
 use bridge::battle;
 use bridge::characters::{Character, ACTION_START_FADE, ACTION_WAIT};

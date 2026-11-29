@@ -14,7 +14,7 @@
 //! **The hook** (on f_0043d880): called from the slip, it runs `patch_span_lit_stipple` with the
 //! same six arguments instead (both take the buffer, frame, z buffer, texture, light table and
 //! texture size bits, in that order) and returns as the original. Every other call is the
-//! original's. `--original-span-patch` turns the hook off.
+//! original's. `--no-span-patch` turns the hook off.
 
 use bridge::software::{SPAN_PATCH_SLIP, patch_span_lit_stipple};
 use bridge::{Caller, Flow, caller};

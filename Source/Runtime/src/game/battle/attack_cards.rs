@@ -31,7 +31,7 @@
 //! the player always sees it end. A second hit while it shows starts it again from what it shows.
 //! **Drawn** with the cards the modes draw (the aiming mode's preview, the hovered unit), so they
 //! never overlap; in a frame where no mode draws cards, after the current mode's draw
-//! (`location_mode_draw`). `--original-unit-info` turns them off with the cards.
+//! (`location_mode_draw`). `--no-unit-cards` turns them off with the cards.
 
 use super::unit_cards;
 use bridge::Flow;

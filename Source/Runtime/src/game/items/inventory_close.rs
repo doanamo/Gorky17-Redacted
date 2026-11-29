@@ -10,7 +10,7 @@
 //! change.
 //!
 //! **The hook** (`replace` on `inventory_close`, always letting the original run): first does
-//! what the right click does with a held item. `--original-inventory` turns it off.
+//! what the right click does with a held item. `--no-return-held-item` turns it off.
 
 use bridge::Flow;
 use bridge::inventory::HELD_ITEM;

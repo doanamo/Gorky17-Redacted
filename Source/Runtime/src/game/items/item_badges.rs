@@ -39,7 +39,7 @@ use bridge::sprites::{Rect, SpriteSet};
 use bridge::with_game_str;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `--original-item-badges`: item pictures without the damage and level.
+/// `--no-item-badges`: item pictures without the damage and level.
 pub static ORIGINAL_ITEM_BADGES: AtomicBool = AtomicBool::new(false);
 
 /// The badges' font (the small one of the ammo and charges numbers).

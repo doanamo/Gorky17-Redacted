@@ -14,7 +14,7 @@ step=${STEP:-50}
 frames=${FRAMES:-1200}
 D=Build/Logs/CompareTextureFrames
 rm -rf "$D"; mkdir -p "$D/original" "$D/upscaled"
-Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 2 --original-textures \
+Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 2 --no-upscale-textures \
     --quit-after-frames "$frames" --save-screens "$D/original" --screens-every "$step" > "$D/original.txt" 2>&1 || true
 Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 2 "$@" \
     --quit-after-frames "$frames" --save-screens "$D/upscaled" --screens-every "$step" > "$D/upscaled.txt" 2>&1 || true

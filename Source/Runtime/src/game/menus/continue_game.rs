@@ -52,7 +52,7 @@ pub fn newest_slot() -> Option<u32> {
 pub fn build_menu() -> Flow {
     build_main_menu::original();
     crate::game::menus::quick_save::add_slots();
-    if CURRENT_LEVEL.get().is_none() {
+    if crate::state().continue_entry && CURRENT_LEVEL.get().is_none() {
         if let Some(slot) = newest_slot() {
             add_button();
             eprintln!("gorky17: main menu: continue button added (newest save: slot {slot})");

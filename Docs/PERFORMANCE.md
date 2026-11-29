@@ -45,10 +45,10 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 ## How a frame's Locks work
 
 The bridge between the game's CPU drawing and the GPU, and the usual place a frame's time goes. In a Trabant frame (`location_frame` `f_004205b0`):
-1. **Z-buffer Lock:** the game writes all 307,200 depths. No read-back; the Unlock repaints every depth, reusing last frame's values buffer when they are equal (`--original-depth-lock` reads them back).
+1. **Z-buffer Lock:** the game writes all 307,200 depths. No read-back; the Unlock repaints every depth, reusing last frame's values buffer when they are equal (`--no-skip-depth-lock` reads them back).
 2. **Background colour Lock** (return address 0x420837): nothing drawn on the GPU yet, so no read-back. The game blits the whole background on the CPU, and the Unlock paints it onto the twin, moved by the camera's fraction while it is between pixels (`camera.rs`; bilinear when upscaled, every pixel repainted): during the opening cutscene's pan no cost shows against whole-pixel steps (`--log-bridge` with `--log-camera`, median GPU time of the frames where the camera moves, which varies by about 1 ms from run to run). MetalFX's upscale is reused while the picture stays the same.
 3. **About 76 GPU draws:** characters and shadows. Vertices and indices come from a 1 MB arena per pass, except the shadow pass's own buffers.
-4. **Interface Lock** (0x420a3a): no read-back. Memory keeps the background, flipped with `MARK`, and only the pixels the game writes (about 39,000, the bottom rows) are blended over the twin (`--original-interface-lock` reads it back). The twin is then "lagging": any other Lock of it (save thumbnail, screen copy), `sync` (zoom, screenshots, hashes) or a resize reads it back first.
+4. **Interface Lock** (0x420a3a): no read-back. Memory keeps the background, flipped with `MARK`, and only the pixels the game writes (about 39,000, the bottom rows) are blended over the twin (`--no-skip-interface-lock` reads it back). The twin is then "lagging": any other Lock of it (save thumbnail, screen copy), `sync` (zoom, screenshots, hashes) or a resize reads it back first.
 
 - **A read-back costs about 3.4 ms**, mostly as a synchronisation point: its command buffer waits behind the 3D pass and the MSAA resolve. The shrink shader's own work is about 0.2 ms, so a cheaper shader doesn't help; only skipping the read-back does.
 - **The one known reader of the picture under the interface** is the carried item's soft shadow (`sprite_shadow_draw` `f_0041bdb0`). No read-back for it: the Unlock recognises its darkened pixels and darkens the twin by the same factor on the GPU (`render/renderer.rs`, `shadow_alpha`). A read-back on every frame with a carried item drops a 120 Hz frame rate to 60 (user report).
@@ -72,7 +72,7 @@ The opening (`introkon`, 640×180, 15 pictures a second) with the defaults (`Pro
 
 ## Cost of the options
 
-At a 4.5× twin (4K-high, 2880×2160) the GPU is busy about 8.5 ms. There, the shadow pass is about 6 ms of it (`--no-shadow-maps`: 2.4–2.7 ms busy) and 4× MSAA about 2 ms (`--msaa 1` or `2`: 6.5 ms). At 3× MSAA costs little. Smooth models make no measurable difference to the Trabant frame.
+At a 4.5× twin (4K-high, 2880×2160) the GPU is busy about 8.5 ms. There, the shadow pass is about 6 ms of it (`--no-real-shadows`: 2.4–2.7 ms busy) and 4× MSAA about 2 ms (`--msaa 1` or `2`: 6.5 ms). At 3× MSAA costs little. Smooth models make no measurable difference to the Trabant frame.
 
 Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and two thread-locals per hooked call; `draw_sprite_frame`, `draw_menu_char` and the mesh hooks run thousands of times a frame) stays under the 0.5% self-time cut of the Trabant sample (`ProfileTrabant.sh sample`).
 
