@@ -72,7 +72,7 @@ The opening (`introkon`, 640×180, 15 pictures a second) with the defaults (`Pro
 
 ## Cost of the options
 
-At a 4.5× twin (4K-high, 2880×2160) the GPU is busy about 8.5 ms. There, the shadow pass is about 6 ms of it (`--no-real-shadows`: 2.4–2.7 ms busy) and 4× MSAA about 2 ms (`--msaa 1` or `2`: 6.5 ms). At 3× MSAA costs little. Smooth models make no measurable difference to the Trabant frame.
+At a 4.5× twin (4K-high, 2880×2160) the GPU is busy about 8.5 ms. There, the shadow pass is about 6 ms of it (`--no-real-shadows`: 2.4–2.7 ms busy) and 4× MSAA about 2 ms (`--msaa 1` or `2`: 6.5 ms). At 3× MSAA costs little. Smooth models make no measurable difference to the Trabant frame. The smooth status (`screen_rects.rs`) projects each character showing a state once more a frame: about 0.15 ms of a 6.3 ms frame with one burning hero (`ProfileTrabant.sh bridge NAME --repair-items "1200;state Sullivan 1"`, against `--no-smooth-status`).
 
 Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and two thread-locals per hooked call; `draw_sprite_frame`, `draw_menu_char` and the mesh hooks run thousands of times a frame) stays under the 0.5% self-time cut of the Trabant sample (`ProfileTrabant.sh sample`).
 

@@ -141,8 +141,11 @@ pub struct State {
     /// (characters.rs; by default blended between the last two ticks).
     pub tick_characters: bool,
     /// --no-smooth-brackets: the brackets around the active hero drawn at the rectangle of the last
-    /// tick, as the original (selection_brackets.rs; by default where the hero is drawn).
+    /// tick, as the original (screen_rects.rs; by default where the hero is drawn).
     pub tick_brackets: bool,
+    /// --no-smooth-status: the flame over a burning character and its state label drawn at the
+    /// rectangle of the last tick, as the original (screen_rects.rs; by default where it is drawn).
+    pub tick_status: bool,
     /// --no-smooth-projectiles: flying projectiles drawn where the last tick left them, as the original
     /// (effects.rs; by default blended between the last two ticks).
     pub tick_effects: bool,
@@ -756,6 +759,7 @@ fn game() {
         fraction_at_draw: flag("--fraction-at-draw"),
         tick_characters: !on("--smooth-characters"),
         tick_brackets: !on("--smooth-brackets"),
+        tick_status: !on("--smooth-status"),
         tick_effects: !on("--smooth-projectiles"),
         original_popup_slide: !on("--smooth-popups"),
         enemy_pauses: if faster { setting("--enemy-pauses", |v| v.parse().ok().filter(|v: &u32| (1..=100).contains(v))) } else { 100 },

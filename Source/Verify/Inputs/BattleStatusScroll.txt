@@ -1,0 +1,12 @@
+# The status over a character while the camera scrolls (screen_rects.rs): the Trabant battle
+# (its map is larger than the screen; the first battle's is not), the mouse held at the left edge
+# and then the right edge (edge scrolling) with the battle grid up. Frames are deterministic-run
+# frames. With --log-camera each drawing logs a "status:" line per character showing a status,
+# the tick's rectangle and the one drawn, which moves on every drawing while the camera pans.
+# Usage: Build/gorky17 --background --deterministic --skip-intro-videos --saves DIR
+#   --level 01__port_trabant --repair-items "1200;state Sullivan 1" (burning: the "Flame" sprite;
+#   2 frozen or 6 tranquilized: the label) --input Source/Verify/Inputs/BattleStatusScroll.txt
+#   --log-camera --quit-after-frames 1700 Game/gorky17.exe
+1300 move 2 240     # the left edge: the camera scrolls left
+1450 move 637 240   # the right edge: back right
+1600 move 320 240

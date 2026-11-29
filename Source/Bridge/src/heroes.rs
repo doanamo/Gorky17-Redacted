@@ -17,18 +17,6 @@ pub struct Hero {
     /// Non-zero once it is marked deleted (DELETEOBJECT); the location's tick removes it.
     #[at(0x60)]
     deleted: u32,
-    /// Its screen rectangle's left edge (`character_screen_rect` works it out on each tick).
-    #[at(0x64)]
-    screen_left: i32,
-    /// Its screen rectangle's top edge.
-    #[at(0x68)]
-    screen_top: i32,
-    /// Its screen rectangle's right edge.
-    #[at(0x6c)]
-    screen_right: i32,
-    /// Its screen rectangle's bottom edge.
-    #[at(0x70)]
-    screen_bottom: i32,
     /// Non-zero while a cutscene hides it ("away").
     #[at(0x3114)]
     away: u32,
@@ -38,9 +26,6 @@ pub struct Hero {
     /// Its armour.
     #[at(0x3258)]
     armour: Option<Item>,
-    /// The nearest depth of its model on screen (`character_screen_rect` sets it with the rectangle).
-    #[at(0x325c)]
-    screen_depth: f32,
     /// The item list's scroll position it had (kept per hero).
     #[at(0x32c4)]
     item_list_scroll: i32,
@@ -126,13 +111,9 @@ impl Hero {
     pub fn object(self) -> WorldObject {
         WorldObject(self.0)
     }
-    /// True when its screen rectangle comes from `character_screen_rect` (its vtable +0x5c),
-    /// which may then be called on it.
-    pub fn has_character_screen_rect(self) -> bool {
-        use crate::machine::rd32;
-        let plausible = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
-        let vtable = rd32(self.0.get());
-        plausible(self.0.get()) && plausible(vtable) && rd32(vtable + 0x5c) == crate::characters::character_screen_rect::FUNCTION.address()
+    /// The hero as a character (its screen rectangle, place and states).
+    pub fn character(self) -> Character {
+        Character(self.0)
     }
 }
 

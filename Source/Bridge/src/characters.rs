@@ -4,7 +4,6 @@ use bridge_macros::{game_function, game_struct};
 use crate::canvas::MenuFont;
 use crate::value::fixed;
 use crate::{GameStr, Var};
-use crate::heroes::Hero;
 use crate::world::WorldObject;
 
 /// A character (hero, enemy, obstacle, animated scenery): a world object drawn by `character_draw`.
@@ -51,6 +50,10 @@ pub struct Character {
     /// its script's rotSpeed, set with turn_target; `character_turn_step` reads it.
     #[at(0x31d8)]
     turn_speed: f32,
+    /// The nearest depth of its model on screen (`character_screen_rect` sets it with the
+    /// rectangle; the status draw puts the "Flame" sprite at it).
+    #[at(0x325c)]
+    screen_depth: f32,
     /// The queued step it is doing, if any: `character_update` (f_004262d0) asks each tick
     /// whether it is done (f_00424df0), then starts the next.
     #[at(0x2_4568)]
@@ -99,9 +102,15 @@ pub struct Character {
     /// reads it as poisoned.
     #[at(0x2_48e8)]
     poisoned_too: i32,
+    /// Turns left flammable (as `Unit::flammable`); the status label reads it.
+    #[at(0x2_48ec)]
+    flammable: i32,
     /// Turns left tranquilized (fighter_start_state; 0 when not): it can neither move nor attack.
     #[at(0x2_48f4)]
     tranquilized: i32,
+    /// Above 0 when enraged (as `Unit::enraged`); the status label reads it.
+    #[at(0x2_48fc)]
+    enraged: i32,
 }
 
 impl Character {
@@ -112,6 +121,14 @@ impl Character {
     /// The character as a world object.
     pub fn object(self) -> WorldObject {
         WorldObject(self.0)
+    }
+    /// True when its screen rectangle comes from `character_screen_rect` (its vtable +0x5c),
+    /// which may then be called on it.
+    pub fn has_character_screen_rect(self) -> bool {
+        use crate::machine::rd32;
+        let plausible = |p: u32| (0x40_0000..0x7ff0_0000).contains(&p);
+        let vtable = rd32(self.0.get());
+        plausible(self.0.get()) && plausible(vtable) && rd32(vtable + 0x5c) == character_screen_rect::FUNCTION.address()
     }
     /// The places of x, y, z and the angle, when all four pointers are set.
     pub fn placement(self) -> Option<[Var<f32>; 4]> {
@@ -256,9 +273,9 @@ pub const ACTION_END_STATE: u32 = 0x2e;
 #[game_function(0x0042_a620, untyped, guess)]
 pub fn character_draw_fading();
 
-/// A character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into the screen rectangle and the nearest depth (Hero's screen_ fields); selection_brackets.rs calls it again when drawing.
+/// A character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into the screen rectangle and the nearest depth (the screen_ fields); screen_rects.rs calls it again when drawing the selection brackets and the status.
 #[game_function(0x0042_a930, thiscall, sure)]
-pub fn character_screen_rect(this: Hero);
+pub fn character_screen_rect(this: Character);
 
 /// Makes a hero or fighter (.hro, .ftr; object_load) by its script's classType (0-0x12): classes 0x50d290-0x50de58 (14, 0xe8 apart) and 0x50e028.
 #[game_function(0x004b_c6c0, untyped, guess)]
@@ -272,7 +289,7 @@ pub fn obstacle_create();
 #[game_function(0x004b_d830, untyped, guess)]
 pub fn obstacle_i_create();
 
-/// A character's status over it (vtable +0x54 of the character classes): character_draw_fading first (location_frame's late pass, which leaves 0x592868 unset), then the "Flame" sprite when +0x248dc and +0x3130 are set, then the label: the texts of string.tab 526-530 (+0x248f4 tranquilized, +0x248e4 and +0x248e8 poisoned, +0x248ec flammable, +0x248fc enraged) joined by STATUS_LABEL_SEPARATOR, none for frozen (+0x248e0); drawn unless empty or the character is away, with draw_menu_text in STATUS_FONT at half scale, centred on the screen rectangle, STATUS_LABEL_RAISE below its top, in STATUS_LABEL_COLOUR, additive (blend mode 1) without depth writes; hooked (status_label.rs).
+/// A character's status over it (vtable +0x54 of the character classes): character_draw_fading first (location_frame's late pass, which leaves 0x592868 unset), then the "Flame" sprite when +0x248dc and +0x3130 are set (a screen quad the size of the screen rectangle raised by an eighth of its height, at its nearest depth, its frame by the tick count and the object's address), then the label: the texts of string.tab 526-530 (+0x248f4 tranquilized, +0x248e4 and +0x248e8 poisoned, +0x248ec flammable, +0x248fc enraged) joined by STATUS_LABEL_SEPARATOR, none for frozen (+0x248e0); drawn unless empty or the character is away, with draw_menu_text in STATUS_FONT at half scale, centred on the screen rectangle, STATUS_LABEL_RAISE below its top, in STATUS_LABEL_COLOUR, additive (blend mode 1) without depth writes; hooked (status_label.rs).
 #[game_function(0x004d_c700, thiscall, sure, hook = replace)]
 pub fn character_status_draw(this: Character);
 

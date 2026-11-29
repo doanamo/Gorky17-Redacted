@@ -1,7 +1,7 @@
 //! Smooth motion at any frame rate: what the game moves once per tick (the camera, characters,
-//! effects and blood, popups, the screen shake, the facing arrows' pulse, the selection brackets,
-//! the UI at the mouse) drawn where it is at the frame's moment, and the electrified look's
-//! fade-out.
+//! effects and blood, popups, the screen shake, the facing arrows' pulse, the brackets and status
+//! placed by a character's screen rectangle, the UI at the mouse) drawn where it is at the frame's
+//! moment, and the electrified look's fade-out.
 
 pub mod camera;
 pub mod frame_time;
@@ -12,5 +12,5 @@ pub mod ui_mouse;
 pub mod screen_shake;
 pub mod facing_arrows;
 pub mod popup_slide;
-pub mod selection_brackets;
+pub mod screen_rects;
 pub mod shock_fade;

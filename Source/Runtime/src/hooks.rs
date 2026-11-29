@@ -13,7 +13,7 @@ use crate::render::{self, depth_calibration, empty_locks, text_edges};
 use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
-use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
+use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
 use crate::game::{span_patch, texts};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
@@ -201,7 +201,7 @@ pub fn install() {
             }
             Flow::Done(())
         }),
-        characters::character_status_draw::replace(status_label::status_draw),
+        characters::character_status_draw::replace(|this| screen_rects::status(this, status_label::status_draw)),
         characters::character_draw::replace(shock_fade::draw),
         characters::character_turn_step::replace(turn_speed::step),
         menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),
@@ -247,7 +247,7 @@ pub fn install() {
         bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),
         battle::facing_arrows_draw::replace(facing_arrows::draw),
-        battle::selection_brackets_draw::replace(selection_brackets::draw),
+        battle::selection_brackets_draw::replace(screen_rects::brackets),
         sprites::sprite_draw_world::replace(effects::sprite),
         models::model_transform_matrix::replace(effects::model),
         models::set_model_transform::replace(effects::transform),
