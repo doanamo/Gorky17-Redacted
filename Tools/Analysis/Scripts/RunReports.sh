@@ -13,9 +13,10 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 given="${1:-Tools/Analysis/Output}"
-proj="$given/GhidraProject"             # as given (relative paths are safest for Ghidra)
-out="$(cd "$given" && pwd)"             # scripts need absolute output paths
-logs="$given/Logs"                      # relative too: checks use it unquoted
+source Tools/Analysis/Scripts/Expect.sh
+output_dir "$given"                     # $out: absolute, no "." element or space (see Expect.sh)
+proj="$out/GhidraProject"
+logs="$out/Logs"                        # the checks use it unquoted
 mkdir -p "$logs"
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
@@ -23,12 +24,11 @@ S=Tools/Analysis/Ghidra/Scripts
 P="python3 -I Tools/Analysis/Scripts"
 EXE=Game/gorky17.exe
 AN=Tools/Analysis/Analyzer/target/release/analyzer
-source Tools/Analysis/Scripts/Expect.sh
 num() { grep -E "$2" "$1" | head -1 | grep -oE "$3" | head -1; }
 readonly_run() {
     local log="$logs/$1.out"; shift
     "$H" "$proj" Gorky17 -process gorky17.exe -noanalysis -readOnly -scriptPath "$S" "$@" > "$log" 2>&1 \
-        || { echo "FAILED, see $log" >&2; exit 1; }
+        || { echo "FAILED, see $given/Logs/${log##*/}" >&2; exit 1; }
     grep -E "^INFO  [A-Za-z]+\.java> " "$log" | sed -E 's/^INFO  [A-Za-z]+\.java> //; s/ \(GhidraScript\) *$//' > "$log.txt" || true
 }
 

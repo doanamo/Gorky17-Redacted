@@ -2,6 +2,21 @@
 # expect <label> <actual> <expected>: prints "ok" or "DIFF" and counts differences.
 # skip <label> <count> <reason>: checks that can't run here (e.g. a missing tool); counted apart.
 # expect_summary <name>: prints the total and exits 1 if anything differed.
+# output_dir <dir>: sets $out to the existing <dir> as an absolute path the report scripts can give
+#   Ghidra and use unquoted. Ghidra's headless analyzer refuses a project path with an element
+#   starting with "." (as in .worktrees/), and a space splits an unquoted path: if the path has
+#   either, $out is a link to <dir> in a new temporary folder (both removed on exit).
+output_dir() {
+    out="$(cd "$1" && pwd)"
+    case "$out" in
+        */.*|*[[:space:]]*)
+            local tmp
+            tmp="$(mktemp -d)"
+            ln -s "$out" "$tmp/out"
+            out="$tmp/out"
+            trap "rm -f '$tmp/out'; rmdir '$tmp'" EXIT ;;
+    esac
+}
 expect_fails=0
 expect_count=0
 expect_skipped=0

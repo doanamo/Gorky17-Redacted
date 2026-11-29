@@ -15,13 +15,14 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 given="${1:-Tools/Analysis/Output}"
-proj="$given/GhidraProject"             # as given (relative paths are safest for Ghidra)
+source Tools/Analysis/Scripts/Expect.sh
 mkdir -p "$given"
-out="$(cd "$given" && pwd)"             # scripts need absolute output paths
-logs="$given/Logs"                      # relative too: checks use it unquoted
+output_dir "$given"                     # $out: absolute, no "." element or space (see Expect.sh)
+proj="$out/GhidraProject"
+logs="$out/Logs"                        # the checks use it unquoted
 mkdir -p "$proj" "$logs"
 if [ -e "$proj/Gorky17.gpr" ]; then
-    echo "A Gorky17 project already exists in $proj. Move or delete it first." >&2
+    echo "A Gorky17 project already exists in $given/GhidraProject. Move or delete it first." >&2
     exit 1
 fi
 
@@ -30,12 +31,11 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 S=Tools/Analysis/Ghidra/Scripts
 P="python3 -I Tools/Analysis/Scripts"
 EXE=Game/gorky17.exe
-source Tools/Analysis/Scripts/Expect.sh
 
 # ghidra <log name> <analyzeHeadless arguments...>: run, keep the log, print our script output
 ghidra() {
     local log="$logs/$1.out"; shift
-    "$H" "$proj" Gorky17 "$@" > "$log" 2>&1 || { echo "FAILED, see $log" >&2; exit 1; }
+    "$H" "$proj" Gorky17 "$@" > "$log" 2>&1 || { echo "FAILED, see $given/Logs/${log##*/}" >&2; exit 1; }
     grep -E "^INFO  [A-Za-z]+\.java> " "$log" | sed -E 's/^INFO  [A-Za-z]+\.java> //; s/ \(GhidraScript\) *$//' > "$log.txt" || true
 }
 readonly_run() { local log=$1; shift; ghidra "$log" -process gorky17.exe -noanalysis -readOnly -scriptPath "$S" "$@"; }
