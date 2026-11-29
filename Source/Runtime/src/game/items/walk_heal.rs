@@ -15,22 +15,23 @@
 //!   ceil(value × 0.15) to the heals she gives, `hero_apply_healing_item`; using an item from
 //!   another hero's bag is what giving it to her first and using it would do), else the item's
 //!   owner. No heal ever goes past a hero's maximum. Of all the ways to share the items out
-//!   among the hurt heroes, the plan is the best by, in this order: the most health healed (the
-//!   party as ready for a battle as its items allow: a medical kit that fills 80 missing beats
-//!   a tape that would leave 50 the kit cannot fill); then the healths after it from the lowest
-//!   up as high as possible (even: items running short never leave one hero low while the
-//!   others are full); then the smallest sum of squared values (the weakest items, the strong
-//!   ones kept for battles: two tapes and a food rather than a medical kit for 80); then the
-//!   healths as shares of the maximum.
+//!   among the hurt heroes, the plan is the best by, in this order: the fewest points left
+//!   unhealed beyond `SHORT_OK` (20) per hero (a medical kit fills 80 missing when the smaller
+//!   items would leave more than 20); then the health healed weighed against the items used,
+//!   each point worth `POINT_WORTH` (100) and each item costing its value squared (weak items
+//!   are always used where they fit, a strong one only when it heals clearly more: two tapes
+//!   for 80 missing, 20 short, keep the medical kit for battles); then the healths after it
+//!   from the lowest up as high as possible (even: items running short never leave one hero
+//!   low while the others are full); then the healths as shares of the maximum.
 //! - **Finding it:** quick plans first (the items handed out one at a time to the least
 //!   healthy hero they fit, and the heroes filled in turn in three orders, each with its own
 //!   best set), each bettered by moving or swapping single items while that helps. Then an
 //!   exact search over the sets each hurt hero can take (the least healthy first), cutting every
-//!   branch that cannot beat the best plan found: the items' health poured as water into the
-//!   lowest heroes bounds the healing and the healths, the cheapest healing per point (or each
-//!   hero's cheapest exact fill) bounds the cost. A big bag with many badly hurt heroes can need
-//!   more work than `SEARCH_BUDGET` allows; the best plan found by then is used (the tests check
-//!   such a case still ends at the best). The plan is kept until a health or an item changes.
+//!   branch that cannot beat the best plan found, by a bound on each field (each hero healed as
+//!   far as the items left allow on its own, the items' health poured as water into the lowest
+//!   heroes, the cheapest items per point). A big bag with many badly hurt heroes can need more
+//!   work than `SEARCH_BUDGET` allows; the best plan found by then is used (the tests pin such a
+//!   case). The plan is kept until a health or an item changes.
 //! - **The tooltip** is "Heal the party +N HP" (`texts.txt`), N the plan's total (while a
 //!   click's heals play, what they still give).
 //! - **A click** (the panel calls `push_mode_enter`) makes the plan and applies it through the
@@ -182,23 +183,37 @@ fn any_heal() -> bool {
 /// found so far.
 const SEARCH_BUDGET: u64 = 300_000;
 
-/// A plan's worth, the larger the better, compared field by field: the health healed; the
-/// healths after it from the lowest up; the cost (sum of squared values) negated; the healths as
+/// The health a hero may be left short of its maximum at no loss, when that keeps stronger items.
+const SHORT_OK: i32 = 20;
+/// A point healed weighed against the items used: each item costs its value squared, so a
+/// food (400) or a tape (900) is always worth the health it heals, while a medical kit (6400) is
+/// not worth it for 20 points more than two tapes give.
+const POINT_WORTH: i64 = 100;
+
+/// The points of `unhealed` beyond `SHORT_OK`.
+fn short_beyond(unhealed: i32) -> i32 {
+    (unhealed - SHORT_OK).max(0)
+}
+
+/// A plan's worth, the larger the better, compared field by field: the points left unhealed
+/// beyond `SHORT_OK` (each hero's own), negated; the health healed times `POINT_WORTH` less the
+/// items' cost (their values squared); the healths after it from the lowest up; the healths as
 /// millionths of the maximum from the lowest up.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Worth {
-    healed: i32,
+    short: i32,
+    score: i64,
     healths: Vec<i32>,
-    thrift: i64,
     shares: Vec<i64>,
 }
 
 fn worth(heroes: &[(i32, i32)], health: &[i32], healed: i32, cost: i64) -> Worth {
+    let short: i32 = health.iter().zip(heroes).map(|(&h, &(_, max))| short_beyond(max - h)).sum();
     let mut healths = health.to_vec();
     healths.sort_unstable();
     let mut shares: Vec<i64> = health.iter().zip(heroes).map(|(&h, &(_, max))| h as i64 * 1_000_000 / max.max(1) as i64).collect();
     shares.sort_unstable();
-    Worth { healed, healths, thrift: -cost, shares }
+    Worth { short: -short, score: POINT_WORTH * healed as i64 - cost, healths, shares }
 }
 
 /// The items of one amount and value (their indices).
@@ -215,7 +230,8 @@ struct Choice {
     cost: i64,
 }
 
-/// Every set of the items that fits `room`, the most healing first, then the cheapest.
+/// Every set of the items that fits `room`, the best for the hero alone first (as `Worth`: the
+/// least short beyond the margin, the best score, the most healing).
 fn choices(kinds: &[Kind], counts: &[u16], room: i32) -> Vec<Choice> {
     fn walk(k: usize, kinds: &[Kind], counts: &[u16], room: i32, (sum, cost): (i32, i64), take: &mut Vec<u16>, out: &mut Vec<Choice>) {
         if k == kinds.len() {
@@ -232,7 +248,7 @@ fn choices(kinds: &[Kind], counts: &[u16], room: i32) -> Vec<Choice> {
     }
     let mut out = Vec::new();
     walk(0, kinds, counts, room, (0, 0), &mut vec![0; kinds.len()], &mut out);
-    out.sort_by_key(|c| (std::cmp::Reverse(c.sum), c.cost));
+    out.sort_by_key(|c| (short_beyond(room - c.sum), std::cmp::Reverse(POINT_WORTH * c.sum as i64 - c.cost), std::cmp::Reverse(c.sum)));
     out
 }
 
@@ -285,9 +301,9 @@ struct Search<'a> {
     kinds: &'a [Kind],
     order: &'a [usize],
     choices: &'a [Vec<Choice>],
-    /// For each hero in `order`: the least cost of the items, all of them still there, that heal
-    /// it by exactly 0, 1, … up to its room (None when no set does).
-    exact: &'a [Vec<Option<i64>>],
+    /// For each hero in `order`: the best score a set of the items, all of them still there,
+    /// could give it.
+    gains: &'a [i64],
     left: Vec<u16>,
     health: Vec<i32>,
     picked: Vec<usize>,
@@ -326,34 +342,54 @@ impl Search<'_> {
             self.dfs(p + 1, healed + c.sum, cost + c.cost);
             self.health[h] -= c.sum;
             self.left.iter_mut().zip(&c.take).for_each(|(l, t)| *l += t);
-            // The last hero's first set that fits is its best.
+            // The last hero's first set that fits is its best (the sets' order is `Worth`'s).
             if last {
                 return;
             }
         }
     }
 
-    /// Whether the heroes from `p` on can still make a plan better than the best. The bound: the
-    /// health the items left hold, poured into those heroes as water (the lowest raised first),
-    /// each up to the most the items left can heal it on its own. No real plan heals more, and
-    /// none leaves the healths higher from the lowest up.
+    /// Whether the heroes from `p` on can still make a plan better than the best, by bounds on
+    /// each field of `Worth` for the heroes left: each healed as far as the items left allow on
+    /// its own, and the items' health no more than what they hold in all.
     fn may_beat(&self, p: usize, healed: i32, cost: i64) -> bool {
         let rest = &self.order[p..];
-        let caps: Vec<(f64, f64)> = rest
-            .iter()
-            .map(|&h| {
-                let now = self.health[h] as f64;
-                (now, now + fill(self.kinds, &self.left, self.heroes[h].1 - self.health[h]) as f64)
-            })
-            .collect();
+        let room_of = |h: usize| self.heroes[h].1 - self.health[h];
+        let fills: Vec<i32> = rest.iter().map(|&h| fill(self.kinds, &self.left, room_of(h))).collect();
         let stock: i32 = self.kinds.iter().zip(&self.left).map(|(k, &n)| k.amount * n as i32).sum();
-        let room: f64 = caps.iter().map(|&(now, cap)| cap - now).sum();
-        let water = (stock as f64).min(room);
-        let top = healed + water as i32;
-        if top != self.best.healed {
-            return top > self.best.healed;
+        // Short beyond the margin: at least each hero's own, and each point healed takes off at
+        // most one.
+        let fixed: i32 = self.order[..p].iter().map(|&h| short_beyond(room_of(h))).sum();
+        let each: i32 = rest.iter().zip(&fills).map(|(&h, f)| short_beyond(room_of(h) - f)).sum();
+        let pooled: i32 = rest.iter().map(|&h| short_beyond(room_of(h))).sum::<i32>() - stock;
+        let short = -(fixed + each.max(pooled));
+        if short != self.best.short {
+            return short > self.best.short;
         }
-        // The water level: the lowest level that holds all the water.
+        // The score: the items best for it (the cheapest per point) filling the heroes' room,
+        // parts of items allowed, and no more than each hero's best with every item there.
+        let room: i32 = fills.iter().sum();
+        let mut cheapest: Vec<(f64, f64)> =
+            self.kinds.iter().zip(&self.left).filter(|&(_, &n)| n > 0).map(|(k, &n)| ((k.value as f64).powi(2) / k.amount as f64, (k.amount * n as i32) as f64)).collect();
+        cheapest.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut need, mut gain) = (room as f64, 0.0);
+        for (per_point, held) in cheapest {
+            if per_point >= POINT_WORTH as f64 {
+                break;
+            }
+            let used = need.min(held);
+            gain += used * (POINT_WORTH as f64 - per_point);
+            need -= used;
+        }
+        let gain = ((gain + 1e-6).ceil() as i64).min(self.gains[p..].iter().sum());
+        let score = POINT_WORTH * healed as i64 - cost + gain;
+        if score != self.best.score {
+            return score > self.best.score;
+        }
+        // The healths: the items' health poured as water into those heroes (the lowest raised
+        // first), each up to the most the items left can heal it on its own.
+        let caps: Vec<(f64, f64)> = rest.iter().zip(&fills).map(|(&h, &f)| (self.health[h] as f64, (self.health[h] + f) as f64)).collect();
+        let water = stock.min(room) as f64;
         let poured = |level: f64| caps.iter().map(|&(now, cap)| (level.min(cap) - now).max(0.0)).sum::<f64>();
         let (mut low, mut high) = (0.0, caps.iter().map(|c| c.1).fold(0.0, f64::max));
         for _ in 0..60 {
@@ -366,34 +402,7 @@ impl Search<'_> {
             healths[h] = high.clamp(now, cap).ceil() as i32;
         }
         healths.sort_unstable();
-        if healths != self.best.healths {
-            return healths > self.best.healths;
-        }
-        // A tie so far: the cost decides. When the water fills every hero, each must be healed
-        // exactly to its bound, which costs at least what it would with every item there.
-        if water >= room {
-            let mut least = 0;
-            for (q, &(now, cap)) in caps.iter().enumerate() {
-                match self.exact[p + q].get((cap - now) as usize).copied().flatten() {
-                    Some(c) => least += c,
-                    None => return false,
-                }
-            }
-            return -(cost + least) >= self.best.thrift;
-        }
-        // Otherwise the water still to heal costs at least what the items cheapest for their
-        // healing would (parts of items allowed).
-        let mut cheapest: Vec<(f64, f64)> =
-            self.kinds.iter().zip(&self.left).filter(|&(_, &n)| n > 0).map(|(k, &n)| ((k.value as f64).powi(2) / k.amount as f64, (k.amount * n as i32) as f64)).collect();
-        cheapest.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (mut need, mut least) = (water, 0.0);
-        for (per_hp, held) in cheapest {
-            let used = need.min(held);
-            least += used * per_hp;
-            need -= used;
-        }
-        // Rounded down, as the costs are whole numbers.
-        -(cost + (least - 1e-6).floor().max(0.0) as i64) >= self.best.thrift
+        healths >= self.best.healths
     }
 }
 
@@ -466,14 +475,17 @@ fn share_out(heroes: &[(i32, i32)], items: &[(i32, i32)]) -> Vec<(usize, usize)>
     let mut order: Vec<usize> = (0..heroes.len()).filter(|&h| heroes[h].0 < heroes[h].1).collect();
     order.sort_by_key(|&h| (heroes[h].0, h));
     let all_choices: Vec<Vec<Choice>> = order.iter().map(|&h| choices(&kinds, &counts, heroes[h].1 - heroes[h].0)).collect();
-    let exact: Vec<Vec<Option<i64>>> = order.iter().map(|&h| exact_costs(&kinds, &counts, heroes[h].1 - heroes[h].0)).collect();
+    let gains: Vec<i64> = order
+        .iter()
+        .map(|&h| exact_costs(&kinds, &counts, heroes[h].1 - heroes[h].0).iter().enumerate().filter_map(|(x, c)| c.map(|c| POINT_WORTH * x as i64 - c)).max().unwrap_or(0))
+        .collect();
     let start: Vec<i32> = heroes.iter().map(|h| h.0).collect();
     let mut search = Search {
         heroes,
         kinds: &kinds,
         order: &order,
         choices: &all_choices,
-        exact: &exact,
+        gains: &gains,
         left: counts.clone(),
         health: start.clone(),
         picked: vec![0; order.len()],
@@ -1000,7 +1012,19 @@ mod tests {
         let values = [20, 30, 35, 10, 40, 50, 80];
         let items: Vec<(i32, i32)> = (0..20).map(|i| (values[i % 7], values[i % 7])).collect();
         let found = plan_worth(&heroes, &items, &share_out(&heroes, &items));
-        assert_eq!((found.healed, found.healths), (715, vec![130, 150, 155, 160, 160, 160]));
+        assert_eq!((found.short, found.score, found.healths), (0, 38525, vec![130, 145, 150, 150, 160, 180]));
+    }
+
+    #[test]
+    fn a_little_short_to_keep_strong_items() {
+        // 80 missing, two tapes and a medical kit: the tapes, 20 short, the kit kept.
+        assert_eq!(after(&[(40, 120)], &[(30, 30), (30, 30), (80, 80)]), vec![100]);
+        // Weak items are never held back: two foods for 40, a food for 20.
+        assert_eq!(after(&[(60, 100)], &[(20, 20), (20, 20)]), vec![100]);
+        assert_eq!(after(&[(80, 100)], &[(20, 20)]), vec![100]);
+        // 60 is filled (two foods and two painkillers), not left 20 short with four painkillers.
+        let items = [(20, 20), (20, 20), (20, 20), (10, 10), (10, 10), (10, 10), (10, 10)];
+        assert_eq!(after(&[(40, 100)], &items), vec![100]);
     }
 
     #[test]
