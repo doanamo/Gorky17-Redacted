@@ -258,6 +258,10 @@ pub struct State {
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
     pub double_hits: bool,
+    /// --original-fire-combo: enemies plan as the original, a flammable hero counting as any
+    /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
+    /// the flammable heroes first).
+    pub fire_combo: bool,
     /// --original-weapon-levels: a hero's weapon levels stop at 10, as the original
     /// (weapon_levels.rs; by default they go on to 20, each past 10 adding 1 damage).
     pub weapon_levels: bool,
@@ -800,6 +804,7 @@ fn game() {
         gas_antidote: !flag("--original-gas-antidote"),
         stun_guns: !flag("--original-stun-guns"),
         double_hits: !flag("--original-double-hits"),
+        fire_combo: !flag("--original-fire-combo"),
         weapon_levels: !flag("--original-weapon-levels"),
         original_death_wait: flag("--original-death-wait"),
         simultaneous_enemies: !flag("--original-enemy-moves"),

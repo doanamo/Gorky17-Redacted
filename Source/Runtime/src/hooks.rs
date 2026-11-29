@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
 use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -108,6 +108,9 @@ pub fn install() {
             Flow::RunOriginal => enemy_damage::preprocess(file, found),
             done => done,
         }),
+        // Igniting attacks go for the flammable heroes (fire_combo.rs).
+        battle::enemy_plan::replace(fire_combo::plan),
+        battle::weapon_reach::replace(fire_combo::reach),
         battle::threat_at::replace(enemy_ai::threat),
         battle::path_distance::replace(enemy_ai::distance),
         battle::grid_cell_free::replace(enemy_ai::cell_free),

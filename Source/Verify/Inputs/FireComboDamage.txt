@@ -1,0 +1,5 @@
+# The park battle's enemy attacks at 1 damage (enemy_damage.rs format), for the fire combo's
+# check (BattleFireCombo.txt): the party lives through the turns, so the burning shows.
+wp_garciashort.ss      1
+wp_garcialong.ss       1
+wp_hornet.ss           1

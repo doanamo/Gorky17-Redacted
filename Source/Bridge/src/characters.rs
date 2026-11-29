@@ -81,10 +81,12 @@ pub struct Character {
     /// the kill (f_0048fd40).
     #[at(0x2_48d8)]
     state_attacker: Option<Character>,
-    /// A second poison count by level, as `poisoned` (5, 10 or 15 health at the start of its
-    /// side's turn, f_004903d0); what sets it was not read.
+    /// Turns left burning (fighter_start_state's fire: 3, one more in the enemies' turn; 0 when
+    /// not; freezing puts it out): the start of its side's turn (f_004903d0) takes 15, 10 and 5
+    /// health as it counts down from 3 (none at 4), shown as an effect on it; the status draws
+    /// the "Flame" sprite while it is set.
     #[at(0x2_48dc)]
-    poisoned_too: i32,
+    burning: i32,
     #[at(0x2_48e0)]
     frozen: i32,
     /// Poisoned, by level (fighter_start_state sets 3; 0 when not): the start of its side's turn
@@ -92,10 +94,11 @@ pub struct Character {
     /// (fighter_hit), shown as an effect on it.
     #[at(0x2_48e4)]
     poisoned: i32,
-    /// Burning (non-zero while it burns): the start of its side's turn (f_004903d0) takes 20
-    /// health, shown as an effect on it.
+    /// A second poison (fighter_start_state's state 8 sets 1; never counted down): the start of
+    /// its side's turn (f_004903d0) takes 20 health, shown as an effect on it; the status label
+    /// reads it as poisoned.
     #[at(0x2_48e8)]
-    burning: i32,
+    poisoned_too: i32,
     /// Turns left tranquilized (fighter_start_state; 0 when not): it can neither move nor attack.
     #[at(0x2_48f4)]
     tranquilized: i32,

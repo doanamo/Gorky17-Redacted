@@ -73,6 +73,13 @@ pub struct ReachTile {
     efficiency: u8,
 }
 
+/// The tiles a weapon reaches, as `weapon_reach` writes them.
+#[game_struct]
+pub struct ReachList {
+    #[at(0x0, stride = 4)]
+    tile: [ReachTile],
+}
+
 /// A tile a hit covers.
 #[game_struct]
 pub struct AreaTile {
@@ -164,9 +171,18 @@ pub struct Unit {
     /// Points at its own armour (an int): used instead of its armour item's value when higher.
     #[at(0x2_48d4)]
     armour_bonus: Option<Var<i32>>,
+    /// Turns left burning (as `Character::burning`).
+    #[at(0x2_48dc)]
+    burning: i32,
     /// Turns left frozen (as `Character::frozen`): hits on it do 1.5 times the damage.
     #[at(0x2_48e0)]
     frozen: i32,
+    /// Turns left flammable (fighter_start_state: 3, one more in the enemies' turn; not started
+    /// while burning, which it refreshes instead): a hit of an attack in
+    /// `items::IGNITING_ATTACK_KINDS` sets it burning (unless its armour is immune to fire) and
+    /// clears it.
+    #[at(0x2_48ec)]
+    flammable: i32,
     /// Non-zero while it defends: hits on it do half the damage.
     #[at(0x2_48f0)]
     defending: u32,
@@ -932,9 +948,9 @@ pub fn enemy_turn_end();
 #[game_function(0x0049_8650, cdecl, sure, hook = replace)]
 pub fn enemy_turn_update() -> u32;
 
-/// Fastcall (enemy): plans the enemy's move and attack (`RUNTIME.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2.
-#[game_function(0x0049_8d30, untyped, sure)]
-pub fn enemy_plan();
+/// Fastcall (enemy): plans the enemy's move and attack (`RUNTIME.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2; hooked (fire_combo.rs: notes the flammable heroes while it runs).
+#[game_function(0x0049_8d30, fastcall, sure, hook = replace)]
+pub fn enemy_plan(unit: Unit);
 
 /// Thiscall on an enemy, (depth, x, y, action points left, then five path values starting 0): the planner's search (vtable 0xdc of every fighter class): with action points left, moves the enemy to (x, y), scores the square (vtable 0xe0: enemy_plan_score or a class's copy of it) and, unless moveLock, goes on to the 8 neighbours it can walk to (1.0 straight, 1.5 diagonal).
 #[game_function(0x0049_8ed0, thiscall, sure)]
@@ -992,9 +1008,9 @@ pub fn bestiary_reveal(this: Bestiary, unit: Unit, slot: u32) -> u32;
 #[game_function(0x004c_acf0, thiscall, sure)]
 pub fn bestiary_known(this: Bestiary, unit: Unit, slot: u32) -> i32;
 
-/// Thiscall on a weapon (vtable 0x100), (x, y, tiles, count, ...): the tiles it reaches from x, y with their hit shape and range efficiency (ReachTile), each line stopping at a unit; AimMode's reach.
-#[game_function(0x004c_e3f0, untyped, sure)]
-pub fn weapon_reach();
+/// Thiscall on a weapon (vtable 0x100), (x, y, tiles, count, two flags not studied): the tiles it reaches from x, y with their hit shape and range efficiency, each line stopping at a unit, written to `tiles` and their count to `count`; returns 1. AimMode's reach; enemy_plan_score weighs each tile's hit by its efficiency and keeps only its x, y; hooked (fire_combo.rs: while an enemy plans, the tiles where its attack would set a flammable hero on fire count more).
+#[game_function(0x004c_e3f0, thiscall, sure, hook = replace)]
+pub fn weapon_reach(this: Item, x: i32, y: i32, tiles: Option<ReachList>, count: Option<Var<i32>>, a: i32, b: i32) -> u32;
 
 /// Thiscall on a weapon (vtable 0x104), (from x, y, to x, y, efficiency out): the hit shape at the target tile and its range efficiency, -1 when out of reach.
 #[game_function(0x004c_e710, untyped, guess)]
@@ -1016,6 +1032,6 @@ pub fn weapon_attack_roll(this: Item, attacker: Option<Unit>, x: i32, y: i32, to
 #[game_function(0x004c_f210, thiscall, sure, hook = replace)]
 pub fn weapon_hit(this: Item, attacker: u32, x: i32, y: i32, to_x: i32, to_y: i32, apply: u32) -> u32;
 
-/// The Garcia class's copy of enemy_plan_score (vtable 0xe0 of class 0x50de58, classType 1): picks the short or long attack by the Garcia's health and never reads heading_to_points or GOAL_POINT_COUNT, so it ignores a Decoy (enemy_ai.rs scores a lured Garcia by enemy_plan_score instead).
+/// The Garcia class's copy of enemy_plan_score (vtable 0xe0 of class 0x50de58, classType 1): weighs a secondary attack (`Item::secondary`, its Long Attack) only below SECONDARY_ATTACK_HEALTH of its maximum health, and the others (its Short Attack) only from there up; never reads heading_to_points or GOAL_POINT_COUNT, so it ignores a Decoy (enemy_ai.rs scores a lured Garcia by enemy_plan_score instead).
 #[game_function(0x004d_fe40, untyped, sure)]
 pub fn garcia_plan_score();

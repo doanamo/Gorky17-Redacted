@@ -48,6 +48,11 @@ pub struct Item {
     /// roll around the attacker's skill (`weapon_attack_roll`).
     #[at(0x1a68)]
     attack_kind: Option<Var<i32>>,
+    /// Points at a monster attack's `secondaryWeapon` (an int; Garcia Long, two Guard attacks,
+    /// Stinger Short): read only by two planner score copies, Garcia's (`SECONDARY_ATTACK_HEALTH`)
+    /// and one other fighter class's.
+    #[at(0x1a6c)]
+    secondary: Option<Var<i32>>,
     /// Points at its damage (a weapon; the inventory's item box shows it).
     #[at(0x1a70)]
     damage: Option<Var<i32>>,
@@ -157,6 +162,16 @@ const AREA_SCRATCH: usize = 0x7e0;
 /// The damage types an armour or a kind of enemy can be immune to, in the order of
 /// `Item::immune` and the bestiary's slots 1-8 (`fighter_take_hit`).
 pub const DAMAGE_TYPES: [u32; 8] = [1, 3, 0xc, 0xb, 2, 9, 5, 0xe];
+
+/// The enemy attack kinds (`attack_kind`, the template's classType) whose hit sets a flammable
+/// target burning and clears its flammable count: Garcia Long Attack (`wp_garcialong.ss`, 102)
+/// and the Headnail's attack (`wp_headnail.ss`, 115). The heroes' pistols and rifles do it too.
+pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
+
+/// The share of its maximum health below which Garcia's planner score (its class's copy,
+/// f_004dfe40) weighs its secondary attacks (`Item::secondary`: the Long Attack) and from which
+/// up only its other ones (the Short Attack): 0.5.
+pub const SECONDARY_ATTACK_HEALTH: Var<f64> = Var::at(0x0050_8cc8);
 
 /// The place number of a hero's bag.
 pub const PLACE_BAG: u32 = 1;
