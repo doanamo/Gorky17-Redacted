@@ -211,12 +211,8 @@ impl Plan {
     }
     /// The squares it still crosses or stands on: its whole way before its walk starts, then
     /// from the square it is leaving to the last.
-    fn way_left(&self) -> HashSet<Square> {
-        covered(self.path_left(), self.side)
-    }
-    /// The diagonal steps it still takes (`diagonals`).
-    fn diagonals_left(&self) -> HashSet<Diagonal> {
-        diagonals(self.path_left(), self.side)
+    fn way_left(&self) -> Way {
+        Way::new(self.path_left(), self.side)
     }
     /// The part of its path still to walk, the square it is leaving first.
     fn path_left(&self) -> &[Square] {
@@ -229,55 +225,92 @@ impl Plan {
         };
         &self.path[steps - left..]
     }
-    fn way(&self) -> HashSet<Square> {
-        covered(&self.path, self.side)
+    fn way(&self) -> Way {
+        Way::new(&self.path, self.side)
     }
     fn last(&self) -> HashSet<Square> {
-        covered(&self.path[self.path.len() - 1..], self.side)
+        body(self.path[self.path.len() - 1], self.side)
     }
     fn name(&self) -> String {
         self.unit.object().name_text()
     }
 }
 
-/// The squares a unit of `side` covers along `path`; for a unit bigger than a square, also the
-/// two corner squares of each diagonal step (its body sweeps them). A one-square unit's diagonal
-/// step passes a unit standing on a corner, as the game's paths do (`diagonals`).
-fn covered(path: &[Square], side: i32) -> HashSet<Square> {
-    let mut squares = HashSet::new();
-    let mut add = |(x, y): Square| {
-        for dx in 0..side {
-            for dy in 0..side {
-                squares.insert((x + dx, y + dy));
-            }
-        }
-    };
-    for (i, &square) in path.iter().enumerate() {
-        add(square);
-        if let Some(&(px, py)) = i.checked_sub(1).map(|p| &path[p]) {
-            if side > 1 && px != square.0 && py != square.1 {
-                add((px, square.1));
-                add((square.0, py));
-            }
-        }
-    }
-    squares
+/// The squares a unit of `side` squares a side covers standing on `square` (its lowest corner).
+fn body((x, y): Square, side: i32) -> HashSet<Square> {
+    (0..side).flat_map(|dx| (0..side).map(move |dy| (x + dx, y + dy))).collect()
 }
 
 /// A one-square unit's diagonal step: the 2x2 block it crosses (its lowest corner) and whether
 /// it goes along x = y.
 type Diagonal = (Square, bool);
 
-/// The diagonal steps of a one-square unit along `path` (none for a bigger one: `covered` keeps
-/// its corners). Two units crossing a block on its two diagonals meet in the middle.
-fn diagonals(path: &[Square], side: i32) -> HashSet<Diagonal> {
-    if side != 1 {
-        return HashSet::new();
+/// The half of a square that a bigger unit's body sweeps with a corner on a diagonal step: the
+/// square, whether the line cutting it in two runs along x = y (as the step does), and whether
+/// it is the half on the side of lower x.
+type Half = (Square, bool, bool);
+
+/// What a unit's body takes along a path.
+struct Way {
+    /// The squares it stands on at each square of the path.
+    squares: HashSet<Square>,
+    /// A bigger unit's diagonal steps: the halves of the two corner squares of the block it
+    /// crosses that its body sweeps (the half towards the block's middle). A unit standing on
+    /// such a square is in the way; another body sweeping the other half of it is not.
+    halves: HashSet<Half>,
+    /// A one-square unit's diagonal steps. It passes a unit standing on a corner, as the game's
+    /// paths do; only two such steps crossing one block on its two diagonals meet, in the middle.
+    diagonals: HashSet<Diagonal>,
+}
+
+impl Way {
+    /// The way of a unit of `side` squares a side along `path`.
+    fn new(path: &[Square], side: i32) -> Way {
+        let mut way = Way { squares: HashSet::new(), halves: HashSet::new(), diagonals: HashSet::new() };
+        for &square in path {
+            way.squares.extend(body(square, side));
+        }
+        for step in path.windows(2) {
+            let ((px, py), (x, y)) = (step[0], step[1]);
+            if px == x || py == y {
+                continue;
+            }
+            let (bx, by) = (px.min(x), py.min(y));
+            let along = x - px == y - py;
+            if side == 1 {
+                way.diagonals.insert(((bx, by), along));
+            } else if along {
+                way.halves.insert(((bx + side, by), true, true));
+                way.halves.insert(((bx, by + side), true, false));
+            } else {
+                way.halves.insert(((bx, by), false, false));
+                way.halves.insert(((bx + side, by + side), false, true));
+            }
+        }
+        way
     }
-    path.windows(2)
-        .filter(|step| step[0].0 != step[1].0 && step[0].1 != step[1].1)
-        .map(|step| ((step[0].0.min(step[1].0), step[0].1.min(step[1].1)), (step[1].0 - step[0].0) == (step[1].1 - step[0].1)))
-        .collect()
+
+    /// Where two ways meet, if they do (" at" the squares, or where they cross diagonally).
+    fn meets(&self, other: &Way) -> Option<String> {
+        let mut shared: Vec<Square> = self.squares.intersection(&other.squares).copied().collect();
+        let half_in = |halves: &HashSet<Half>, squares: &HashSet<Square>| halves.iter().map(|h| h.0).filter(|s| squares.contains(s)).collect::<Vec<_>>();
+        shared.extend(half_in(&self.halves, &other.squares));
+        shared.extend(half_in(&other.halves, &self.squares));
+        // Two halves of one square overlap unless they are its two halves on the same line.
+        shared.extend(self.halves.iter().filter(|a| other.halves.iter().any(|b| a.0 == b.0 && (a.1 != b.1 || a.2 == b.2))).map(|a| a.0));
+        if !shared.is_empty() {
+            shared.sort();
+            shared.dedup();
+            return Some(format!(" at {}", shared.iter().map(|(x, y)| format!("({x}, {y})")).collect::<Vec<_>>().join(" ")));
+        }
+        let crossing = self.diagonals.iter().find(|&&(block, along)| other.diagonals.contains(&(block, !along)));
+        crossing.map(|((x, y), _)| format!(", crossing diagonally at ({x}, {y})"))
+    }
+
+    /// Every square it touches, the swept corner squares whole (for the attacks' squares).
+    fn touched(&self) -> HashSet<Square> {
+        self.squares.iter().copied().chain(self.halves.iter().map(|h| h.0)).collect()
+    }
 }
 
 /// The squares on the straight line between the middles of two squares (every square it
@@ -336,7 +369,7 @@ pub fn committed(unit: Unit, first: u32) {
             let target = (battle::PLAN_TARGET_X.get(), battle::PLAN_TARGET_Y.get());
             let from = path[step as usize];
             let area: Vec<Square> = (0..battle::PLAN_AREA_COUNT.get().clamp(0, 1024)).map(battle::plan_area_square).collect();
-            let mut squares = covered(&[from], side);
+            let mut squares = body(from, side);
             squares.extend(area.iter().copied());
             squares.extend(line((from.0 + side / 2, from.1 + side / 2), target));
             let (rolls, reason) = hit_outcome(unit, weapon, &area);
@@ -362,7 +395,7 @@ pub fn committed(unit: Unit, first: u32) {
     // before it has walked in (the hit takes whoever stands on the grid then): it stays on its
     // first square until its queued steps move it, its walk waits for that attack (`walk_wait`),
     // and the turn waits for it.
-    let ends = covered(&[last], side);
+    let ends = body(last, side);
     let ends_in_attack = plans
         .list
         .iter()
@@ -806,26 +839,20 @@ fn stagger(order: u32) -> u32 {
 /// What a plan's walk waits for, if anything.
 fn walk_wait<'a>(plan: &Plan, others: impl Iterator<Item = &'a Plan>) -> Option<String> {
     let way = plan.way();
-    let crossing: HashSet<Diagonal> = diagonals(&plan.path, plan.side).into_iter().map(|(block, along)| (block, !along)).collect();
+    let touched = way.touched();
     let last = plan.last();
     for other in others {
         let earlier = other.order < plan.order;
         if earlier || other.walk_started {
-            let mut shared: Vec<Square> = other.way_left().intersection(&way).copied().collect();
-            if !shared.is_empty() {
-                shared.sort();
-                let at = shared.iter().map(|(x, y)| format!("({x}, {y})")).collect::<Vec<_>>().join(" ");
-                return Some(format!("the way of plan {} {} at {at}", other.order, other.name()));
-            }
-            if let Some(((x, y), _)) = other.diagonals_left().intersection(&crossing).next() {
-                return Some(format!("the way of plan {} {}, crossing diagonally at ({x}, {y})", other.order, other.name()));
+            if let Some(at) = other.way_left().meets(&way) {
+                return Some(format!("the way of plan {} {}{at}", other.order, other.name()));
             }
         }
         let Some(attack) = other.attack.as_ref().filter(|_| !other.attack_over()) else { continue };
         if attack.started && other.barrier.is_some() {
             return Some(format!("the attack of plan {} {}", other.order, other.name()));
         }
-        if attack.started && !attack.squares.is_disjoint(&way) {
+        if attack.started && !attack.squares.is_disjoint(&touched) {
             return Some(format!("the squares of the attack of plan {} {}", other.order, other.name()));
         }
         if earlier && !attack.squares.is_disjoint(&last) {
@@ -845,7 +872,7 @@ fn attack_wait<'a>(plan: &Plan, attack: &Attack, others: impl Iterator<Item = &'
             return Some(format!("the attack of plan {} {}", other.order, other.name()));
         }
         // An enemy stopped at its own attack does not count: it waits for this one.
-        if other.moving() && !other.way_left().is_disjoint(&attack.squares) {
+        if other.moving() && !other.way_left().touched().is_disjoint(&attack.squares) {
             return Some(format!("plan {} {} to walk past", other.order, other.name()));
         }
     }
@@ -972,10 +999,12 @@ pub fn overlays_draw(height: f32) -> Flow<()> {
 mod tests {
     use super::*;
 
-    /// The ways that meet: a shared square, or two diagonals crossing one block.
+    /// Whether the ways of two units of `side` meet, both ways round.
     fn meet(a: &[Square], b: &[Square], side: i32) -> bool {
-        let crossing: HashSet<Diagonal> = diagonals(b, side).into_iter().map(|(block, along)| (block, !along)).collect();
-        !covered(a, side).is_disjoint(&covered(b, side)) || diagonals(a, side).intersection(&crossing).next().is_some()
+        let (a, b) = (Way::new(a, side), Way::new(b, side));
+        let met = a.meets(&b).is_some();
+        assert_eq!(met, b.meets(&a).is_some());
+        met
     }
 
     #[test]
@@ -994,7 +1023,24 @@ mod tests {
 
     #[test]
     fn a_big_unit_sweeps_its_diagonal_corners() {
-        assert!(covered(&[(0, 0), (1, 1)], 2).contains(&(2, 0)));
+        assert!(Way::new(&[(0, 0), (1, 1)], 2).touched().contains(&(2, 0)));
+        // A unit standing on the corner square is in the way.
         assert!(meet(&[(0, 0), (1, 1)], &[(3, 0), (2, 0)], 2));
+    }
+
+    #[test]
+    fn big_units_sweeping_two_halves_of_a_corner_pass() {
+        // The hotel entrance's two Squeakers (2x2): both sweep a half of (2, 28), on either side
+        // of the line through its corners (2, 28) and (3, 29).
+        assert!(!meet(&[(4, 28), (3, 27), (2, 26)], &[(1, 29), (0, 28), (0, 27)], 2));
+        // The same half, or halves cut on the two diagonals, overlap.
+        assert!(Way::new(&[(0, 0), (1, 1)], 2).halves.contains(&((2, 0), true, true)));
+        let same = Way { squares: HashSet::new(), halves: [((2, 0), true, true)].into(), diagonals: HashSet::new() };
+        let crossing = Way { squares: HashSet::new(), halves: [((2, 0), false, false)].into(), diagonals: HashSet::new() };
+        let other = Way { squares: HashSet::new(), halves: [((2, 0), true, false)].into(), diagonals: HashSet::new() };
+        let way = Way::new(&[(0, 0), (1, 1)], 2);
+        assert!(way.meets(&same).is_some());
+        assert!(way.meets(&crossing).is_some());
+        assert!(way.meets(&other).is_none());
     }
 }
