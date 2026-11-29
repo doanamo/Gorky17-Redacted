@@ -23,9 +23,11 @@
 //! list (item_list.rs) is our own code and calls `draw` itself. The numbers are the tooltip's
 //! (item_tooltip.rs): the damage of a weapon the item box shows stats for, the level text the
 //! game's tooltip shows (string 0x241, "Lv." in English, "Poz." in Polish). A damage of 0 is not
-//! shown.
+//! shown, nor the Decoy's: its template sets `max_damage = 20`, but its hit only places the decoy
+//! and deals no damage (`RUNTIME.md`, the Decoy).
 
 use crate::game::items::item_list::number_colour;
+use crate::game::items::item_order::DECOY_CLASS;
 use crate::game::items::item_tooltip::{damage_colour, level_text, weapon_damage};
 use bridge::canvas::{draw_text, text_width};
 use bridge::heroes::{ACTIVE_HERO, Hero};
@@ -68,7 +70,8 @@ pub fn draw(item: Item, hero: Option<Hero>, left: i32, top: i32, right: i32, bot
     if ORIGINAL_ITEM_BADGES.load(Ordering::Relaxed) {
         return;
     }
-    if let Some(damage) = weapon_damage(item).filter(|&d| d > 0) {
+    let decoy = item.attack_kind().get_checked().is_some_and(|k| k.get() == DECOY_CLASS);
+    if let Some(damage) = weapon_damage(item).filter(|&d| d > 0 && !decoy) {
         with_game_str(damage.to_string().as_bytes(), |text| draw_text(FONT, left + DAMAGE_X, top + DAMAGE_Y, text, damage_colour(), true));
     }
     if let Some(level) = hero.and_then(|hero| level_text(item, hero)) {

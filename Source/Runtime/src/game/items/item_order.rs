@@ -67,7 +67,7 @@ const THROWN_CLASSES: [i32; 6] = [11, 12, 15, 20, 22, 23];
 const STRIKE_CLASSES: [i32; 2] = [8, 9];
 
 /// The Decoy's class (placed on a tile, it draws the enemies).
-const DECOY_CLASS: i32 = 18;
+pub(crate) const DECOY_CLASS: i32 = 18;
 
 /// The Matches' class (no damage: they set a target alight).
 const MATCHES_CLASS: i32 = 21;
