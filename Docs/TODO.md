@@ -62,7 +62,6 @@ Bugs in `gorky17.exe` itself (how fixes are made: `PROJECT.md`, Conventions). Nu
 Things the original game does on purpose or by oversight that the port could do better. Each change keeps a switch for the original (`--no-…`).
 
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
-- In the park battle (`01__port_park`, the battle that pairs Garcias with the Hornets for the fire combo) the second Garcia walks to (10, 17), diagonally beside Trantigne at (9, 16), and then neither moves nor attacks for the rest of the battle (`BattleFireCombo.txt`, the heroes only ending turns; the same with `--no-garcia-flammable-ai`; why is not known) [Gameplay · Medium]
 
 ### In the port
 
