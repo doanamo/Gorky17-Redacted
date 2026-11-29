@@ -179,8 +179,8 @@ pub struct Unit {
     frozen: i32,
     /// Turns left flammable (fighter_start_state: 3, one more in the enemies' turn; not started
     /// while burning, which it refreshes instead): a hit of an attack in
-    /// `items::IGNITING_ATTACK_KINDS` sets it burning (unless its armour is immune to fire) and
-    /// clears it.
+    /// `items::IGNITING_ATTACK_KINDS` or of most of the heroes' guns and explosives sets it
+    /// burning (unless its armour is immune to fire) and clears it.
     #[at(0x2_48ec)]
     flammable: i32,
     /// Non-zero while it defends: hits on it do half the damage.
