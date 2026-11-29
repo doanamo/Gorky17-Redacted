@@ -121,7 +121,8 @@ impl User32 {
                 Event::Focus(_) if deterministic => {}
                 Event::Focus(active) => self.post_activation(hwnd, active),
                 // Deterministic runs take their input from a script, never from the user.
-                Event::MouseMove(..) | Event::MouseButton(..) | Event::Key { .. } if deterministic => {}
+                Event::MouseMove(..) | Event::MouseButton(..) | Event::Key { .. } | Event::Scroll(_) if deterministic => {}
+                Event::Scroll(scroll) => self.input.scroll.add(scroll),
                 Event::MouseMove(x, y) => {
                     let m = self.input.mouse_move(x, y);
                     self.post_input(hwnd, m);
@@ -177,6 +178,11 @@ impl User32 {
                 }
                 Action::Fullscreen => {
                     crate::platform::mac::window::request(crate::platform::mac::window::Request::ToggleFullscreen);
+                    None
+                }
+                // Natural scrolling: fingers moving down move the list down, toward its start.
+                Action::Scroll(dx, dy) => {
+                    self.input.scroll.add(crate::platform::input::Scroll { pixels: (dx as f32, dy as f32), lines: (0.0, 0.0) });
                     None
                 }
             };

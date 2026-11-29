@@ -10,7 +10,7 @@
 //! number of entries and the entries (each: number owned, the item, a "can't use" flag); the list
 //! is filled and sorted when it opens (`item_list_fill_and_sort` `f_004b1510`: the bag's healing
 //! items, armour, ammo above 0 and weapons; reordered by item_order.rs). The scroll bar is a
-//! widget in the panel (`scroll_widget_update` `f_004aea50` handles the mouse, wheel and keys,
+//! widget in the panel (`scroll_widget_update` `f_004aea50` handles the mouse and keys,
 //! `scroll_widget_position` `f_004ae970` returns its position: the first item shown; range 0 to
 //! count - 4, kept per hero). The update shows
 //! the tooltip of the item under the mouse, lets a click use the item (or, in a target mode,
@@ -66,7 +66,7 @@ static LAST: AtomicI32 = AtomicI32::new(0);
 const BASE_ROWS: i32 = 4;
 const MAX_ROWS: i32 = 5;
 /// The distance between rows of cells (the table's rows are 53 apart).
-const ROW_PITCH: i32 = 53;
+pub const ROW_PITCH: i32 = 53;
 /// The most columns (the panel then ends at x 560 of the 640 pixels).
 const MAX_COLS: i32 = 6;
 /// The distance between columns: the dark area of frame 0 (x 6-80) is 75 wide.
@@ -161,6 +161,15 @@ fn layout(this: ItemList, count: i32) -> Layout {
         scroll_widget_set(scroll, scroll.position().get()); // clamps the position and moves the handle
     }
     l
+}
+
+/// Where the panel is now (left, top, right, bottom), from its scroll bar, which `layout` puts at
+/// its right end and grows with its rows (scroll_pan.rs).
+pub fn area(this: ItemList) -> (i32, i32, i32, i32) {
+    let scroll = this.scroll();
+    let top = scroll.y().get() - SCROLL_DY;
+    let right = scroll.x().get() + (101 - AREA_RIGHT);
+    (this.x().get() as i32, top, right, top + FRAME_H + scroll.track().get() - SCROLL_TRACK)
 }
 
 /// The first item shown: the scroll position down to a whole column.

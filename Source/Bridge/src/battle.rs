@@ -668,6 +668,16 @@ pub struct BattleSummary {
     #[at(0x270)]
     scroll_x: i32,
 }
+
+impl BattleSummary {
+    /// Its scroll bar (a widget inside the mode; one hero's row per step, 102 pixels apart).
+    pub fn scroll(self) -> crate::panel::ScrollWidget {
+        crate::panel::ScrollWidget(self.0.saturating_add(0x268))
+    }
+}
+
+/// The battle summary mode (vtable 0x508c40).
+pub const BATTLE_SUMMARY: BattleSummary = BattleSummary(crate::value::fixed(0x0065_0460));
 /// The summary's Close button rectangle, and whether it is still unmoved (battle_summary_start
 /// moves it by the box's place the first time).
 pub const SUMMARY_CLOSE_RECT: crate::sprites::Rect = crate::sprites::Rect(crate::value::fixed(0x0052_4788));

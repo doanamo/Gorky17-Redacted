@@ -66,6 +66,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Item grid** in the battle panel: up to 30 items; weapons show their ammo or charges as the weapon slot does; ammo and armour are listed only when picking what to give. `item_list.rs`. Off: `--original-item-list-entries` (all listed; the grid stays).
 - **Item order** in the battle panel's item list and the inventory's bag: weapons, ammo, one-use strikes and bombs, throwables, Decoy, melee weapons, Matches, utility, healing; strongest first in each, ammo in its weapons' order. `item_order.rs`. Off: `--original-item-order`.
 - **Item list stays open** when the active hero changes. `panel_hero.rs`. Off: `--original-item-list-switch`.
+- **Trackpad scrolling**: two fingers on the trackpad (or a mouse wheel) scroll the list under the pointer, following the fingers a row at a time: the load and save menus, the inventory's bag, the item grid, the weapon skills popup and the battle summary. `scroll_pan.rs`. Off: none.
 - **Item tooltips** show damage, level, shields or HP. `item_tooltip.rs`. Off: none.
 - **Weapon badges** on item pictures (inventory, battle panel's weapon slot, item grid): damage in red at the upper left (none for the Decoy, which deals none), the hero's level in yellow at the lower right; the hand slots also show how many the hero has, as the bag does. `item_badges.rs`. Off: `--original-item-badges`.
 - **Tooltip at the right edge** goes left of the cursor, not over it. `item_tooltip.rs`. Off: `--original-tooltip-edge`.

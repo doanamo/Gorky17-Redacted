@@ -35,7 +35,11 @@ pub struct MenuItems {
 
 /// An item of a menu (a button, a load or save slot).
 #[game_struct]
-pub struct MenuItem {}
+pub struct MenuItem {
+    /// Set when it can be selected (the up and down keys skip the others).
+    #[at(0x4)]
+    selectable: bool,
+}
 
 /// The class of a menu item with text only (the base of the others).
 const ITEM_CLASS: u32 = 0x0050_84f4;
@@ -101,6 +105,8 @@ impl MenuItem {
     }
 }
 
+/// How far apart the menus' rows are, in pixels.
+pub const MENU_ROW_PITCH: Var<i32> = Var::at(0x0056_e074);
 /// The current menu (menu_draw_software's `this`).
 pub const CURRENT_MENU: Var<Option<Menu>> = Var::at(0x0056_dde0);
 /// The menu screen's root menu (build_main_menu makes it and the others).

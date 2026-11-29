@@ -1,0 +1,34 @@
+# Two fingers on the trackpad (scroll_pan.rs, --trace; TestRuntime.sh, items): the load menu's list,
+# the inventory's bag and the battle panel's item list, each with more rows than it shows
+# (--repair-items gives Sullivan 32 weapons at frame 190). Scroll amounts are the game's pixels;
+# negative: fingers up or left, toward the list's end.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu: onto "load"
+60 click left
+90 move 320 340     # over the load list (rows 45 apart)
+95 scroll 0 -30     # two thirds of a row: one row, the rest carried
+100 scroll 0 -70    # with the rest, one more
+105 scroll 0 -1000  # stops at the last rows
+110 scroll 0 2000   # and back at the first
+140 move 320 299    # onto slot 1 ("battle")
+150 click left      # loads it
+260 move 20 450     # the backpack button
+270 click left      # the inventory opens (screen 2): Sullivan's bag
+320 move 80 200     # over the bag (cells 46 high)
+330 scroll 0 -100   # two cells
+340 scroll 0 30     # less than half a cell back: nothing yet
+350 scroll 0 -2000  # stops at the end
+360 move 400 200    # off the bag
+370 scroll 0 2000   # nothing
+380 key escape      # closes it
+400 move 120 340    # south-west of the party
+410 click left
+470 click left      # the battle starts; its grid is up by frame 1200
+1250 move 165 445   # the item list button
+1260 click left     # the item list opens: 6 columns and one more to scroll to
+1300 move 200 250   # over the list (rows 53 high)
+1310 scroll 0 -60   # a column
+1320 move 600 50    # off the list
+1325 scroll 0 200   # nothing
+1330 move 200 250
+1340 scroll 2000 0  # sideways, back to the first column

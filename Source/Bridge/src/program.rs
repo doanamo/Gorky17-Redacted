@@ -54,8 +54,8 @@ pub fn main_loop();
 #[game_function(0x0040_5e10, cdecl, sure, hook = replace)]
 pub fn draw_screen();
 
-/// One tick of the current screen (0x53d0c8: 1 location, 2 inventory, 3 main menu, 5, 6); debug keys 8/7 set the tick rate to 0/30.
-#[game_function(0x0040_6040, untyped, sure)]
+/// One tick of the current screen (0x53d0c8: 1 location, 2 inventory, 3 main menu, 5, 6); debug keys 8/7 set the tick rate to 0/30; entry hooked (scroll_pan.rs).
+#[game_function(0x0040_6040, untyped, sure, hook = entry)]
 pub fn screen_update();
 
 /// Stores its argument in 0x51c7b8, the screen to switch to (menu_to_game asks for 1, the game).

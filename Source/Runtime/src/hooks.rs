@@ -12,7 +12,7 @@
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
 use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
-use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
+use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
 use crate::game::span_patch;
 use crate::game::widescreen::{self, wide_menu};
@@ -57,6 +57,8 @@ fn panel_update() -> bool {
 pub fn install() {
     bridge::install(vec![
         program::win_main::entry(win_main_started),
+        program::screen_update::entry(scroll_pan::tick),
+        panel::scroll_widget_update::replace(scroll_pan::widget_update),
         inventory::inventory_close::replace(inventory_close::close),
         // The item list and the inventory screen's bag ordered by group and damage (item_order.rs).
         inventory::inventory_bag_fill::replace(item_order::fill_bag),
@@ -193,7 +195,10 @@ pub fn install() {
         menu::menu_draw_title::replace(|| wide_menu::draw_wrapper(menu::menu_draw_title::original, false)),
         menu::menu_draw_software::replace(|| wide_menu::draw_wrapper(menu::menu_draw_software::original, true)),
         menu::main_menu_update::replace(|| match console::start_level() {
-            Flow::RunOriginal => wide_menu::update(),
+            Flow::RunOriginal => {
+                scroll_pan::menu_update();
+                wide_menu::update()
+            }
             done => done,
         }),
         menu::menu_shadow_offset::replace(wide_menu::shadow_offset),

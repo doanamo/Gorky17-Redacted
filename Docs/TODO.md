@@ -73,7 +73,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Interface
 
-- Allow panning all scroll panels with two-finger trackpad motion [Medium]
 - On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - Check on screen the item list (`item_list.rs`) out of battle (the backpack button and the give button there: ammo and armour hidden, then listed), for a weapon whose hero has no stack of its ammo (the cell shows 0), and with Hutchens owning a weapon he can't use (listed with the "can't use" mark) [Low]
 - Check the heal button (`walk_heal.rs`) with medical kits in the bag (a hero 80 down with two tapes keeps the kit), with MacFadden in the party (each heal is hers: a bandage should give 41), with a full late-game bag and many badly hurt heroes (no stutter when the tooltip first shows; the log says when the plan's search was cut short) and in another GOG release (its face is taken from fixed places in game_box.spr) [Low]

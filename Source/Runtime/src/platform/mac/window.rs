@@ -35,7 +35,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use crate::platform::input::Scroll;
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -79,6 +80,8 @@ pub enum Event {
     MouseButton(u8, bool),
     /// A key went down (or repeats while held) or up; `text` is the character it types, if any.
     Key { code: winit::keyboard::KeyCode, pressed: bool, repeat: bool, text: Option<char> },
+    /// Two fingers moved on the trackpad, or the mouse wheel turned (scroll_pan.rs).
+    Scroll(Scroll),
 }
 
 /// A point in the window (in pixels, `width` x `height`) as a point of the game's picture,
@@ -529,6 +532,20 @@ impl ApplicationHandler<Request> for App {
                     self.post(Event::MouseMove(x, y));
                 }
                 crate::testing::pacing::mouse_move(started.elapsed());
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let scroll = match delta {
+                    // The trackpad, in the window's pixels: in the game's, the picture's scale.
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let Some(w) = &self.window else { return };
+                        let size = w.inner_size();
+                        let (.., h) = crate::platform::mac::display::fit(size.width, size.height);
+                        let per_pixel = crate::platform::mac::display::HEIGHT as f64 / h.max(1) as f64;
+                        Scroll { pixels: ((p.x * per_pixel) as f32, (p.y * per_pixel) as f32), lines: (0.0, 0.0) }
+                    }
+                    MouseScrollDelta::LineDelta(x, y) => Scroll { pixels: (0.0, 0.0), lines: (x, y) },
+                };
+                self.post(Event::Scroll(scroll));
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let b = match button {

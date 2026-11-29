@@ -24,6 +24,35 @@ const DOUBLE_CLICK_BOX: u32 = 2;
 /// A message for the game's window: message, wParam, lParam.
 pub type Message = [u32; 3];
 
+/// Two-finger trackpad or mouse wheel scrolling. Positive moves a list toward its start (up,
+/// left), as content follows the fingers; macOS has already applied its scroll direction.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Scroll {
+    /// The trackpad's movement in the game's pixels (x, y).
+    pub pixels: (f32, f32),
+    /// A mouse wheel's lines, a row each (x, y).
+    pub lines: (f32, f32),
+}
+
+impl Scroll {
+    pub fn add(&mut self, other: Scroll) {
+        self.pixels.0 += other.pixels.0;
+        self.pixels.1 += other.pixels.1;
+        self.lines.0 += other.lines.0;
+        self.lines.1 += other.lines.1;
+    }
+
+    /// The vertical movement in pixels for a list whose rows are `pitch` apart.
+    pub fn vertical(&self, pitch: f32) -> f32 {
+        self.pixels.1 + self.lines.1 * pitch
+    }
+
+    /// The movement on both axes added, for a list that runs on in columns as well as rows.
+    pub fn both(&self, pitch: f32) -> f32 {
+        self.vertical(pitch) + self.pixels.0 + self.lines.0 * pitch
+    }
+}
+
 pub struct Input {
     /// Where the mouse is, in the game's 640x480 screen. It starts at the centre.
     pub mouse: (u32, u32),
@@ -38,11 +67,14 @@ pub struct Input {
     /// Characters typed with key presses not yet translated (TranslateMessage): the key
     /// message's wParam and lParam, and the character.
     chars: VecDeque<(u32, u32, u32)>,
+    /// Scrolling not yet taken by a tick (scroll_pan.rs). Windows' WM_MOUSEWHEEL would reach no
+    /// one: the game copies only the messages up to 0x209 into its queue.
+    pub scroll: Scroll,
 }
 
 impl Default for Input {
     fn default() -> Self {
-        Input { mouse: (320, 240), buttons: 0, down: [false; 0x200], vk_held: [0; 256], last_click: None, chars: VecDeque::new() }
+        Input { mouse: (320, 240), buttons: 0, down: [false; 0x200], vk_held: [0; 256], last_click: None, chars: VecDeque::new(), scroll: Scroll::default() }
     }
 }
 
@@ -167,6 +199,8 @@ pub enum Action {
     /// Ctrl+Cmd+F: the window enters or leaves full screen (window.rs). Only in a shown window
     /// (`--background` keeps it hidden).
     Fullscreen,
+    /// Two fingers moved on the trackpad by this many of the game's pixels (x, y).
+    Scroll(i32, i32),
 }
 
 /// One scripted action and when it applies.
@@ -192,6 +226,8 @@ pub struct Step {
 ///   `close`                         the window's close button (WM_CLOSE)
 ///   `width W`                       frames W wide from now (640 to the surfaces' width), as
 ///                                   entering (or leaving: 640) full screen does
+///   `scroll DX DY`                  two fingers moved on the trackpad by DX, DY of the game's
+///                                   pixels (positive: right, down; the list moves with them)
 /// With `video` the action waits, after its frame, until a video is playing (amstream.rs):
 /// `200 video key escape` skips the video that starts after frame 200.
 /// `#` starts a comment. Frames must not go backwards.
@@ -211,6 +247,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
         let in_video = words.get(1) == Some(&"video");
         let words: Vec<&str> = if in_video { [&words[..1], &words[2..]].concat() } else { words };
         let number = |i: usize| words.get(i).and_then(|w| w.parse::<u32>().ok()).ok_or_else(|| bad("missing number"));
+        let signed = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok()).ok_or_else(|| bad("missing number"));
         let button = || match words.get(2) {
             Some(&"left") => Ok(0u8),
             Some(&"right") => Ok(1),
@@ -238,6 +275,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
             Some("close") => push(Action::Close),
             Some("width") => push(Action::Width(number(2)?)),
             Some("fullscreen") => push(Action::Fullscreen),
+            Some("scroll") => push(Action::Scroll(signed(2)?, signed(3)?)),
             Some("keydown") => push(Action::Key(key()?, true)),
             Some("keyup") => push(Action::Key(key()?, false)),
             Some("key") => {
@@ -313,6 +351,15 @@ mod tests {
     }
 
     #[test]
+    fn wheel_lines_are_rows() {
+        // A wheel's lines count a row each; the trackpad's pixels add to them.
+        let mut s = Scroll { pixels: (0.0, 0.0), lines: (0.0, -2.0) };
+        assert_eq!(s.vertical(46.0), -92.0);
+        s.add(Scroll { pixels: (-10.0, 5.0), lines: (1.0, 0.0) });
+        assert_eq!((s.vertical(46.0), s.both(46.0)), (-87.0, -51.0));
+    }
+
+    #[test]
     fn scripts() {
         let s = parse_script("# the menu\n100 move 320 300\n120 click left # options\n130 key escape\n").unwrap();
         let step = |frame, line, action| Step { frame, in_video: false, line, action };
@@ -332,6 +379,8 @@ mod tests {
         assert!(parse_script("5 move 960 0").is_err());
         assert!(parse_script("9 key a\n8 key b").is_err());
         assert!(parse_script("1 jump").is_err());
+        assert_eq!(parse_script("7 scroll -3 40").unwrap()[0].action, Action::Scroll(-3, 40));
+        assert!(parse_script("7 scroll 3").is_err());
         assert_eq!((script_char(KeyCode::KeyN), script_char(KeyCode::Enter), script_char(KeyCode::F1)), (Some('n'), Some('\r'), None));
     }
 

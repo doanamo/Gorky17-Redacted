@@ -57,7 +57,7 @@ pub struct ItemListEntry {
     unusable: bool,
 }
 
-/// A scroll bar widget.
+/// A scroll bar widget (all the game's are vertical: its +0x18 is 1).
 #[game_struct]
 pub struct ScrollWidget {
     /// Its x on screen.
@@ -66,9 +66,17 @@ pub struct ScrollWidget {
     /// Its y on screen.
     #[at(0xc)]
     y: i32,
-    /// Its track's length in pixels.
+    /// Its track's width in pixels.
+    #[at(0x10)]
+    width: i32,
+    /// Its track's length in pixels (less the handle's height).
     #[at(0x14)]
     track: i32,
+    /// Its handle's width and height in pixels.
+    #[at(0x1c)]
+    handle_width: i32,
+    #[at(0x20)]
+    handle_height: i32,
     /// How far one step moves.
     #[at(0x24)]
     step: i32,
@@ -212,6 +220,25 @@ pub struct WeaponSkillsPopup {
     list_y: i32,
 }
 
+impl WeaponSkillsPopup {
+    /// Its scroll bar (a widget inside the popup).
+    pub fn scroll(self) -> ScrollWidget {
+        ScrollWidget(self.0.saturating_add(0x24))
+    }
+}
+
+/// The weapon skills popup's rows: the rectangles of the three weapons it shows, relative to its
+/// place (99 x 68 pixels, 69 apart).
+#[game_struct]
+pub struct WeaponSkillRows {
+    /// The rectangle of shown row `index`.
+    #[at(0x0, stride = 16)]
+    rect: [Rect],
+}
+pub const WEAPON_SKILL_ROWS: WeaponSkillRows = WeaponSkillRows(fixed(0x0052_aac8));
+/// How many rows the weapon skills popup shows.
+pub const WEAPON_SKILL_ROW_COUNT: u32 = 3;
+
 /// The battle panel's weapon skills popup.
 pub const WEAPON_SKILLS: WeaponSkillsPopup = WeaponSkillsPopup(fixed(0x006c_5b58));
 /// The weapon skills popup's target places.
@@ -279,9 +306,9 @@ pub fn scroll_widget_set(this: ScrollWidget, position: i32);
 #[game_function(0x004a_e970, untyped, guess)]
 pub fn scroll_widget_position();
 
-/// A scroll bar widget's per-frame update (mouse on the track, handle drag, wheel and keys); used by the item list (this+0x28).
-#[game_function(0x004a_ea50, thiscall, guess)]
-pub fn scroll_widget_update(this: ScrollWidget);
+/// A scroll bar widget's per-frame update: a click on the track moves it a step toward the click, the handle drags, the arrow keys move the handle 10 pixels; no mouse wheel (the game never reads WM_MOUSEWHEEL); true when it acted. Users: the inventory's bag, the battle summary, the weapon skills popup, the item list; hooked (scroll_pan.rs).
+#[game_function(0x004a_ea50, thiscall, sure, hook = replace)]
+pub fn scroll_widget_update(this: ScrollWidget) -> bool;
 
 /// Opens the battle panel's weapon skills popup (thiscall on 0x6c5b58; x 5, y 0x28): it slides in from the left edge; battle_panel_update calls it for the pistol button, flag 0x6c6249.
 #[game_function(0x004a_f020, untyped, sure)]

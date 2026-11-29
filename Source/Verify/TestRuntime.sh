@@ -15,7 +15,7 @@
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
 #   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
 #   items    the item list panel in columns, a click on an item of the second column, ammo
-#            and armour left out of the plain list (~40 s)
+#            and armour left out of the plain list, scrolling lists with the trackpad (~50 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   all      every group (smoke too), side by side (~45 s)
@@ -126,7 +126,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "189 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "193 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -604,6 +604,21 @@ group_items() {
     use_battle_save "$d/VestOrigLoad"
     run "$d/vest_orig.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/VestOrigLoad" --repair-items "$vests" --original-item-list-entries
     expect "items: original list with armour"  "$(grep -E '^gorky17: item list: ' "$d/vest_orig.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "10 entries, 5 rows, 2 columns"
+    # Two fingers on the trackpad (scroll_pan.rs; ScrollPanels.txt, its comments say what each
+    # step should do): the load menu, the inventory's bag and the item list, with 32 weapons more
+    # for Sullivan so the bag and the list have more than they show. Each line: a list that took
+    # the scrolling, the rows it moved, where it got to.
+    local weapons="190" w
+    for w in actracting_device axe baseball bayonet blaster bomb_stun chaingun crowbar dartgun distractor energy_beam explosives \
+             flame_thrower flaregun gas_grenade gasoline grenade hammer ion_rifle kduster knife_throwing lighting_strike matches \
+             missile molotov napalm_launcher nitrogen_thrower pistol revolver riffle rock rocket_launcher; do
+        weapons="$weapons;weapon cw_$w.s Sullivan"
+    done
+    use_battle_save "$d/ScrollLoad"
+    run "$d/scroll.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/ScrollPanels.txt --quit-after-frames 1360 --saves "$d/ScrollLoad" --repair-items "$weapons"
+    expect "items: scrolling ends at frame 1360" "$code" 4
+    expect "items: scrolled lists"             "$(grep -E '^gorky17: scroll pan: ' "$d/scroll.txt" | sed 's/^gorky17: scroll pan: //' | paste -sd'|' -)" \
+        "menu -1 rows, first row shown 1 (of 0-27), selected 2|menu -1 rows, first row shown 2 (of 0-27), selected 3|menu -21 rows, first row shown 23 (of 0-27), selected 24|menu +42 rows, first row shown 0 (of 0-27), selected 3|bag -2 rows, position 0 -> 2 (of 0-17)|bag -43 rows, position 2 -> 17 (of 0-17)|item list -1 rows, position 0 -> 5 (of 0-5)|item list +38 rows, position 5 -> 0 (of 0-5)"
 }
 
 group_direct3d() {
