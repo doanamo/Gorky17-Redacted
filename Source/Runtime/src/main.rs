@@ -234,6 +234,9 @@ pub struct State {
     /// --original-gas-antidote: the combat gas antidote does nothing, as the original
     /// (gas_antidote.rs; by default it cures poison).
     pub gas_antidote: bool,
+    /// --original-stun-guns: the museum observatory's chest holds its Stun Gun whatever the
+    /// party has, as the original (stun_guns.rs; by default darts for a party with one).
+    pub stun_guns: bool,
     /// --original-double-hits: Garcia's Short Attack and the Squeaker's attack deal their damage
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
@@ -765,6 +768,7 @@ fn game() {
         aggressive_enemies: !flag("--original-enemy-ai"),
         short_stuns: !flag("--original-stun-turns"),
         gas_antidote: !flag("--original-gas-antidote"),
+        stun_guns: !flag("--original-stun-guns"),
         double_hits: !flag("--original-double-hits"),
         weapon_levels: !flag("--original-weapon-levels"),
         original_death_wait: flag("--original-death-wait"),

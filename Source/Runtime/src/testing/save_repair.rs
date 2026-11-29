@@ -16,6 +16,12 @@
 //!   a weapon the party does not have yet (a rocket launcher for the effects study);
 //! - `ammo SCRIPT OWNER COUNT`: the same as `weapon`, with the item's count set (`ca_rockets.s`
 //!   for the rocket launcher), by `script_item_new` (`f_004c1f20`);
+//! - `replace ITEM ID COUNT`: the item object ITEM is taken away (marked deleted, as `delete`)
+//!   and COUNT added to its owner's stack of the item id ID instead (the first undeleted one
+//!   in the level's list; owner names compared in any case, as items record `trantigne` and
+//!   stacks `Trantigne`). Nothing is done when ITEM is in a hand or its owner has no such
+//!   stack. For saves with the observatory's second Stun Gun (`RepairSaveStunGun.sh`:
+//!   `replace 03mob_shocker01 78 5`, darts are id 78; stun_guns.rs);
 //! - `scriptlet NAME`: starts the game's scriptlet NAME (e.g. `city-macfadden_death_B`), as the
 //!   script command `StartScriptlet` does (its handler `f_004bf560` calls `start_scriptlet`
 //!   `f_00478e20`): a repro shortcut to a cutscene;
@@ -57,6 +63,7 @@ pub enum Action {
     Weapon(String, String),
     Equip(String, String),
     Ammo(String, String, u32),
+    Replace(String, u32, u32),
     Scriptlet(String),
     Delete(String),
     Leave(String),
@@ -77,6 +84,7 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
             ["weapon", script, owner] => Some(Action::Weapon(script.to_string(), owner.to_string())),
             ["equip", script, owner] => Some(Action::Equip(script.to_string(), owner.to_string())),
             ["ammo", script, owner, count] => Some(Action::Ammo(script.to_string(), owner.to_string(), count.parse().ok()?)),
+            ["replace", item, id, count] => Some(Action::Replace(item.to_string(), id.parse().ok()?, count.parse().ok()?)),
             ["scriptlet", name] => Some(Action::Scriptlet(name.to_string())),
             ["delete", name] => Some(Action::Delete(name.to_string())),
             ["leave", hero] => Some(Action::Leave(hero.to_string())),
@@ -139,6 +147,7 @@ pub fn run(actions: &[Action]) {
                     equip(&strings[0], owner);
                 }
             }
+            Action::Replace(name, id, count) => replace(name, *id, *count),
             Action::Scriptlet(name) => {
                 let Some(text) = GameStr::lasting(name.as_bytes()) else { return };
                 start_scriptlet(text);
@@ -225,6 +234,36 @@ fn in_proportion(health: i32, max: i32, new_max: i32) -> i32 {
     (scaled as i32).clamp(1, new_max)
 }
 
+/// `replace ITEM ID COUNT` (see the top of the file).
+fn replace(name: &str, id: u32, count: u32) {
+    let Some(item) = objects(100_000).find(|o| o.is_named(name.as_bytes())).and_then(|o| o.as_item()) else {
+        eprintln!("gorky17: repair: replace {name}: no such item");
+        return;
+    };
+    if item.place().get_checked().is_some_and(|place| place.get() == PLACE_HAND) {
+        eprintln!("gorky17: repair: replace {name}: in a hero's hand, kept (put it in the bag and save first)");
+        return;
+    }
+    let Some(owner) = item.owner().get_checked().map(|owner| owner.to_bytes()) else {
+        eprintln!("gorky17: repair: replace {name}: no owner, kept");
+        return;
+    };
+    let owner_text = String::from_utf8_lossy(&owner).into_owned();
+    let stack = objects(100_000).filter_map(|o| o.as_item()).find(|stack| {
+        stack.id().get() == id
+            && stack.deleted().get() == 0
+            && stack.owner().get_checked().is_some_and(|o| o.to_bytes().eq_ignore_ascii_case(&owner))
+    });
+    let Some(stack_count) = stack.and_then(|stack| stack.count().get_checked()) else {
+        eprintln!("gorky17: repair: replace {name}: {owner_text} has no stack of item {id}, kept");
+        return;
+    };
+    let old = stack_count.get();
+    stack_count.set(old + count);
+    item.deleted().set(1);
+    eprintln!("gorky17: repair: {name} of {owner_text} deleted, their stack of item {id}: {old} -> {}", old + count);
+}
+
 /// Puts the item object named `name` into the hand of the hero `owner` (as party.rs).
 fn equip(name: &str, owner: &str) {
     let Some(hero) = crate::game::items::party::hero_named(owner) else {
@@ -260,6 +299,8 @@ mod tests {
             parse("380; give bt; weapon cw_matches.s Sullivan"),
             Some((380, vec![Action::Give("bt".into()), Action::Weapon("cw_matches.s".into(), "Sullivan".into())]))
         );
+        assert_eq!(parse("600;replace 03mob_shocker01 78 5"), Some((600, vec![Action::Replace("03mob_shocker01".into(), 78, 5)])));
+        assert_eq!(parse("600;replace 03mob_shocker01 darts 5"), None);
         assert_eq!(parse("400; scriptlet city-macfadden_death_B"), Some((400, vec![Action::Scriptlet("city-macfadden_death_B".into())])));
         assert_eq!(
             parse("1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"),

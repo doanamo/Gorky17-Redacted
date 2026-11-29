@@ -60,6 +60,7 @@ Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped wit
 Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
 Source/Verify/CheckBoundary.sh                # no raw game addresses, offsets or registers in the runtime, unsafe only in platform modules (part of smoke; its host list may only shrink)
 Tools/RepairSaveHealth.sh SAVES              # one-off: puts back character health raised by older enemy-health builds, quick-saves slot 31
+Tools/RepairSaveStunGun.sh SAVES             # one-off: the observatory's Stun Gun out of the newest save, 5 darts to its owner, quick-saves slot 31
 ```
 All checking scripts print `ok`/`DIFF` (or `skip`) for each documented number (helper `Expect.sh`) and exit 1 on any difference.
 **Building while playing:** `Source/BuildGame.sh` may run while a game is open. It writes `Build/gorky17.new` and renames it over `Build/gorky17`. Never overwrite the program in place: macOS kills the running game.

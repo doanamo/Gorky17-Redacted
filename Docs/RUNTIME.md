@@ -656,6 +656,15 @@ Entry point `video_skip.rs`.
 ### An item held on the mouse when the inventory closes
 - **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts it back in the bag (`inventory_close.rs`). Repro: `INPUT=Source/Verify/Inputs/InventoryEscape.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 420 --dump-items 415 [--original-inventory]` (from the battle save: Cole's pistol picked up, then Escape); fixed: the log line and the pistol at place 1; original: no line, place 0.
 
+### The observatory's Stun Gun
+- **The game has two Stun Guns:** the port chief's safe (`01_port_chief`, `sejf_are.are`) and chest `box01_observatory_itm.itm` in `03_museum_observator` (`DATAMINE.md`, "Weapons"). A chest's `init` names its rows (`itm_1`…, a row's instance names joined by commas, `cnt_itm` rows) and `post_init_box` makes the items (`Weapon_New`, `Item_New`).
+- **How the hook sees script files:** `script_preprocess_file` gets a location's own file as `name?location` (`box01_observatory_itm.itm?03_museum_observator`, also a template made by `Weapon_New`, `cw_shocker.s?03_museum_observator`), an `#include`d one as its bare name (`ci_box.s`).
+- **When the chest is made,** the carried heroes and their items are already objects of the level, the heroes with their party flags, but the party list (`PARTY`) is still empty: it is rebuilt after the level's objects. So the party is judged by the heroes' flags.
+- **Port** (`stun_guns.rs`, chained in front of enemy_damage.rs on the same hook): when a hero with party flag 0 owns an undeleted Stun Gun (item id 52), the chest's row and its `Weapon_New` line are rewritten after the original appends the file: one stack of darts (`03mob_darts1`, 5). Logs `gorky17: stun guns: …` either way. `--original-stun-guns` keeps the Stun Gun.
+- **Saves from before:** `Tools/RepairSaveStunGun.sh SAVES` takes `03mob_shocker01` out of the newest save and adds 5 to its owner's darts (`save_repair.rs`, `replace`), then quick-saves to slot 31; the Stun Gun must be in the bag, not in a hand. Checked on a copy of a museum save (Trantigne's, darts 3 to 8; a second run finds nothing to replace).
+- **Checked:** `--level 03_museum_observator` (a new game's party, no Stun Gun) logs "the party has none" and the chest makes `03mob_shocker01` (`--dump-items`); with the condition forced in a temporary build, it makes `03mob_darts1` (count 5) and no Stun Gun. Unit test: the rewrite.
+- **Not run end to end:** reaching the observatory with a Stun Gun needs a save or a playthrough. `--level` starts a new game; the Stinger's battle reached by `--level` stays on its grid after the summary (no level to return to); in `03_museum_oldship` the one exit marker on screen leads to `03_museum`.
+
 ### Using items one after another
 - **The original ends use mode after each item** (each bandage is its own object); out of battle the port picks up the next of the same id (`item_reuse.rs`). Repro: `ReproItemReuse.sh`.
 - **Battles keep the original:** a use is the hero's turn action; chaining would allow every item in one turn.

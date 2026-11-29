@@ -109,6 +109,7 @@ Things the original game does on purpose or by oversight that the port could do 
 ## Gameplay
 
 - Add two active weapon slots that can be switched between quickly [Medium]
+- Check in a playthrough that the museum observatory's chest holds darts for a party carrying the port chief's Stun Gun, and the Stun Gun for one without (`stun_guns.rs`; `RUNTIME.md`, "The observatory's Stun Gun") [Low]
 - Check on screen, in several battles, that enemies close in and attack with the new planning (`enemy_ai.rs`): no enemy backs away or waits out of reach while it could come closer, the ones in a passage queue up behind each other, and the safety they still keep looks sensible; tune its margins [Medium]
 - Check on screen, in a few battles, that the enemies' extra health (`enemy_health.rs`) shows in their unit cards and health bars, that the allies keep theirs (Hutchens joins with 100, the Singing Mutant and the wounded Lamare are not scaled), and tune the default 1.3 against how long fights take (the rounding up to tens adds most to the weakest: 25 becomes 40); in `03__museum_monitor`, that the terminal's 150 stands the battle with some margin [Medium]
 - Check on screen that the shorter enemy-turn pauses (`enemy_turn.rs`) still let the player follow each enemy (the "Enemy Turn" text, the target shown before an attack, the damage after it) and tune the default share (33%); see whether the heroes' own attacks have pauses worth the same [Medium]
