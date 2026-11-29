@@ -324,13 +324,17 @@ fn blend(before: (f64, f64), previous: (f64, f64), current: (f64, f64), f: f64) 
 /// 17, 16 | 14, 13 | 11, 10 pixels a frame). The start speed is limited to the same direction
 /// and three times the step (Fritsch and Carlson's bound), so the curve never overshoots or
 /// turns back: a steady move stays a straight line, one starting from rest eases in, a stop
-/// stops.
+/// stops. Worked out as `p1` plus the way from it, so an axis that stands is exactly `p1`: the
+/// curve's weights of `p1` and `p2` add up to 1 only nearly, and a whole pixel such as -62
+/// came out as -62.00000000000001, drawn at -63 moved by almost a pixel; at the edge of the
+/// camera's range the game then clamps it back to -62 while the world keeps the shift, so the
+/// still background jumped by a pixel on some frames.
 fn ease(p0: f64, p1: f64, p2: f64, f: f64) -> f64 {
     let step = p2 - p1;
     let speed = p1 - p0;
     let m = if speed * step <= 0.0 { 0.0 } else if speed.abs() > 3.0 * step.abs() { 3.0 * step } else { speed };
     let (f2, f3) = (f * f, f * f * f);
-    (2.0 * f3 - 3.0 * f2 + 1.0) * p1 + (f3 - 2.0 * f2 + f) * m + (3.0 * f2 - 2.0 * f3) * p2 + (f3 - f2) * step
+    p1 + (f3 - 2.0 * f2 + f) * m + (3.0 * f2 - 2.0 * f3) * step + (f3 - f2) * step
 }
 
 /// The position a mover meant, if it lies on the camera's pixel `n` (as `_ftol` truncates it,
@@ -497,6 +501,20 @@ mod tests {
         assert_eq!(blend((995.0, 54.0), (1000.0, 50.0), (1005.0, 46.0), 0.5), (1002.5, 48.0));
         assert_eq!(blend((995.0, 50.0), (1000.0, 50.0), (1005.0, 50.0), 1.0), (1005.0, 50.0));
         assert_eq!((clamped(7.0), clamped(-1.0), clamped(f32::NAN)), (1.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn a_standing_axis_is_exactly_its_pixel() {
+        // At every fraction (the curve's weights put -62 at -62.00000000000001 at 3.6% of them).
+        for q in 0..=1000 {
+            let f = q as f64 / 1000.0;
+            for p in [-62.0, -38.0, -107.0, 0.0, 549.0, 7.984] {
+                assert_eq!(ease(p, p, p, f), p, "{p} at {f}");
+                // A move that has just stopped there, too.
+                assert_eq!(ease(p - 3.0, p, p, f), p, "{p} stopped, at {f}");
+            }
+        }
+        assert_eq!(ease(-62.0, -62.0, -62.0, 0.00004f32 as f64), -62.0);
     }
 
     #[test]
