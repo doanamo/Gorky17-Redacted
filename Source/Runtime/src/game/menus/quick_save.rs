@@ -37,6 +37,7 @@ use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
 use bridge::{Flow, GameStr, with_game_str};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
 use winit::keyboard::KeyCode;
 
 /// The quick slot's number: after the original's 30.
@@ -53,11 +54,12 @@ const TOAST_Y: f32 = 24.0;
 const TOAST_SCALE: f32 = 0.5;
 const TOAST_HOLD: u32 = 1500;
 const TOAST_FADE: u32 = 1000;
-/// The text and the tick it started.
-static TOAST: Mutex<Option<(String, u32)>> = Mutex::new(None);
+/// The text and when it started (`Clock::now`, which, unlike `GetTickCount`'s reading, leaves the
+/// deterministic clock where it is).
+static TOAST: Mutex<Option<(String, Duration)>> = Mutex::new(None);
 
 fn toast(text: &str) {
-    *TOAST.lock().unwrap() = Some((text.to_string(), crate::state().clock.ticks()));
+    *TOAST.lock().unwrap() = Some((text.to_string(), crate::state().clock.now()));
 }
 
 /// Our own copy of the menu's font (the menu's is only there while the menu is), made the way
@@ -76,7 +78,7 @@ fn font() -> Option<MenuFont> {
 /// Draws the toast, if one is showing (hook on `tooltip_draw`, before the tooltip).
 pub fn draw_toast() {
     let Some((text, start)) = TOAST.lock().unwrap().clone() else { return };
-    let age = crate::state().clock.ticks().wrapping_sub(start);
+    let age = u32::try_from(crate::state().clock.now().saturating_sub(start).as_millis()).unwrap_or(u32::MAX);
     if age >= TOAST_HOLD + TOAST_FADE {
         *TOAST.lock().unwrap() = None;
         return;

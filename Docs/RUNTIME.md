@@ -38,6 +38,7 @@ Hard facts about running the recompiled game on macOS that the code doesn't show
 ### The deterministic clock
 - **All time the game sees comes through Windows calls** (no `rdtsc`): mainly the performance counter (read as seconds); `GetSystemTimeAsFileTime` only for the C runtime's `clock()`, `GetLocalTime` only for debug-log stamps.
 - **Deterministic mode:** virtual time from 2000-01-01 that advances a fixed step at each read and by `n` at `Sleep(n)`, so time depends only on what the game did. Consequence: animation speed is not real; the mode is for comparing runs. Check: two deterministic traced runs give identical logs (`TestRuntime.sh`).
+- **The port's own timing reads the clock without moving it** (`Clock::now`), never through the game's readings (`ticks`, `counter`): each of those is a read that moves virtual time on, so a feature timing itself that way (one read per drawn frame) shifts everything the game does after it and changes deterministic runs' pictures. Only the Windows stand-ins (`platform/`) make such reads; check: `git grep -n 'clock\.\(ticks\|counter\)' Source/Runtime/src/game` prints nothing.
 
 ### The window (winit)
 - **The game creates one borderless, screen-sized window** whose class has `CS_DBLCLKS`. It ignores messages until DirectDraw is set up, never waits for messages except in `WaitMessage` while inactive, and closes on unhandled `WM_CLOSE`.
