@@ -26,7 +26,13 @@
 //!   its plan may go on by itself, so the turn plans the next enemy at once. A plan whose result
 //!   could change the plans after it holds the turn until it is over (a barrier): an attack that
 //!   may kill, that hits anything but heroes (other enemies, barrels), or that brings a
-//!   counter-attack, and an enemy that acts twice;
+//!   counter-attack, an enemy that would end in the hit area of an earlier attack still to play,
+//!   and an enemy that acts twice. A plan that would be a barrier only for what its attack or an
+//!   earlier one may do is undone while other enemies are still to
+//!   plan (its queued steps dropped, the enemy back on its square and not yet acted), and the
+//!   enemy is planned again after them (`enemy_turn_update` sees it as done meanwhile), once a
+//!   turn: the others walk at once instead of waiting for that attack, and its outcome changes
+//!   no plan made before it;
 //! - `unit_action_start` holds a queued step back: the first walk step until the way is clear
 //!   (no earlier plan's or walking enemy's way crosses it, no attack under way covers it, and it
 //!   does not end on an earlier attack's squares), then, while others walk, for a stagger of a
@@ -115,9 +121,12 @@ struct Plans {
     list: Vec<Plan>,
     next_order: u32,
     grid: Option<battle::BattleGrid>,
+    /// The enemies whose first plan this turn would have held the turn: put back to be planned
+    /// again after the others (once a turn each).
+    put_back: Vec<Unit>,
 }
 
-static PLANS: Mutex<Plans> = Mutex::new(Plans { list: Vec::new(), next_order: 0, grid: None });
+static PLANS: Mutex<Plans> = Mutex::new(Plans { list: Vec::new(), next_order: 0, grid: None, put_back: Vec::new() });
 
 /// True while `enemy_turn_update` runs (its own `unit_busy` questions).
 static IN_TURN_UPDATE: AtomicBool = AtomicBool::new(false);
@@ -147,6 +156,7 @@ fn plans() -> std::sync::MutexGuard<'static, Plans> {
     let grid = battle::GRID.get();
     if battle::ENEMY_TURN_RUNNING.get() == 0 || plans.grid != grid {
         plans.list.clear();
+        plans.put_back.clear();
         plans.grid = grid;
     }
     plans
@@ -308,7 +318,11 @@ pub fn committed(unit: Unit, first: u32) {
     let length = battle::PLAN_LENGTH.get().clamp(1, 32);
     let path: Vec<Square> = (0..length).map(battle::plan_square).collect();
     let side = side(unit);
+    // Why the turn must wait for the plan: `barrier` for what planning it later would not
+    // change, `outcome` for what its attack's hit may change (planned after the others, it
+    // changes no plan).
     let mut barrier = None;
+    let mut outcome = None;
     if unit.acted().get() == 2 {
         barrier = Some("it acts again".to_string());
     }
@@ -326,9 +340,7 @@ pub fn committed(unit: Unit, first: u32) {
             squares.extend(area.iter().copied());
             squares.extend(line((from.0 + side / 2, from.1 + side / 2), target));
             let (rolls, reason) = hit_outcome(unit, weapon, &area);
-            if barrier.is_none() {
-                barrier = reason;
-            }
+            outcome = reason;
             // An attack before the walk's end: its step that puts the enemy on the attack square.
             if step != length - 1 {
                 let index = (start + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH;
@@ -356,7 +368,18 @@ pub fn committed(unit: Unit, first: u32) {
         .iter()
         .find(|other| other.unit != unit && !other.attack_over() && other.attack.as_ref().is_some_and(|attack| attack.area.iter().any(|square| ends.contains(square))));
     if let Some(other) = ends_in_attack {
-        barrier = Some(format!("it ends in the attack of plan {} {}", other.order, other.name()));
+        outcome = Some(format!("it ends in the attack of plan {} {}", other.order, other.name()));
+    }
+    // A plan that would hold the turn only for its outcome is undone while other enemies are
+    // still to plan: the enemy is planned again after them, so they need not wait for it.
+    if let Some(why) = outcome.as_ref().filter(|_| barrier.is_none() && !plans.put_back.contains(&unit) && enemies_to_plan(&[unit]).0) {
+        eprintln!("gorky17: enemy moves: {} would hold the turn ({why}), planned again after the others", unit.object().name_text());
+        undo_commit(unit, first, path[0]);
+        plans.put_back.push(unit);
+        return;
+    }
+    let barrier = barrier.or(outcome);
+    if ends_in_attack.is_some() {
         let first = path[0];
         if (unit.grid_x().get(), unit.grid_y().get()) != first {
             battle::unit_grid_move(unit, first.0, first.1, 0);
@@ -392,6 +415,25 @@ pub fn committed(unit: Unit, first: u32) {
     );
     plans.list.retain(|plan| plan.unit != unit || !plan.over());
     plans.list.push(plan);
+}
+
+/// The fighting kinds that act twice a turn (`enemy_turn_update` sets their `acted` to 2 after
+/// the first action, 1 after the second).
+const ACTS_TWICE_KINDS: [i32; 2] = [0xb, 0xc];
+
+/// Undoes a commit before any of it has played, as if the turn had not picked the enemy yet: its
+/// queued steps dropped (the roll `attack_start` made is made again by the next commit), the
+/// enemy back on the square it started from (the commit put it on its attack square), its
+/// `acted` as before the pick, and no pause after it (`enemy_plan` sets one for a plan that
+/// attacks).
+fn undo_commit(unit: Unit, first: u32, start: Square) {
+    unit.character().queue_write().set(first);
+    if (unit.grid_x().get(), unit.grid_y().get()) != start {
+        battle::unit_grid_move(unit, start.0, start.1, 0);
+    }
+    let twice = unit.kind().get_checked().is_some_and(|kind| ACTS_TWICE_KINDS.contains(&kind.get()));
+    unit.acted().set(if twice && unit.acted().get() == 1 { 2 } else { 0 });
+    battle::ENEMY_TURN_AFTER_ATTACK_WAIT.set(0);
 }
 
 /// What the attack's hit could change for the plans after it: the counter-attack rolls made
@@ -515,7 +557,7 @@ fn turn_update_simultaneous() -> u32 {
     };
     let counters_due = battle::COUNTERS_DUE.get() != 0 && battle::COUNTER_REQUESTS.get() > 0;
     if playing && !counters_due && battle::ACTING_ENEMY.get().is_none() && main_phase_open() {
-        let (any, own) = enemies_to_plan();
+        let (any, own) = enemies_to_plan(&[]);
         if !any || own {
             if own && !HELD_FOR_OWN_COMMIT.swap(true, Ordering::Relaxed) {
                 eprintln!("gorky17: enemy moves: an enemy with a commit of its own is to plan, the turn waits for the plans to be over");
@@ -532,9 +574,15 @@ fn turn_update_simultaneous() -> u32 {
     };
     MORE_TO_APPEAR.store(!appearing.is_empty(), Ordering::Relaxed);
     let effect_wait = battle::ENEMY_TURN_EFFECT_WAIT.get();
+    let hidden = hide_put_back();
     IN_TURN_UPDATE.store(true, Ordering::Relaxed);
     let result = battle::enemy_turn_update::original();
     IN_TURN_UPDATE.store(false, Ordering::Relaxed);
+    for (unit, acted) in hidden {
+        if unit.acted().get() == 1 {
+            unit.acted().set(acted);
+        }
+    }
     MORE_TO_APPEAR.store(false, Ordering::Relaxed);
     join_effects(effect_wait);
     for (unit, first) in appearing {
@@ -543,6 +591,27 @@ fn turn_update_simultaneous() -> u32 {
         }
     }
     result
+}
+
+/// Before `enemy_turn_update` in its main phase: while an enemy that was not put back is still to
+/// plan, the put-back ones read as done (`acted` 1), so the turn picks the others first. Gives
+/// each hidden enemy's `acted` to set back after the update.
+fn hide_put_back() -> Vec<(Unit, i32)> {
+    if !main_phase_open() {
+        return Vec::new();
+    }
+    let put_back: Vec<Unit> = plans().put_back.iter().copied().filter(|unit| unit.away().get() == 0 && unit.acted().get() != 1).collect();
+    if put_back.is_empty() || !enemies_to_plan(&put_back).0 {
+        return Vec::new();
+    }
+    put_back
+        .into_iter()
+        .map(|unit| {
+            let acted = unit.acted().get();
+            unit.acted().set(1);
+            (unit, acted)
+        })
+        .collect()
 }
 
 /// After `enemy_turn_update`: when it has just shown a unit's start- or end-of-turn effect
@@ -643,17 +712,18 @@ fn main_phase_open() -> bool {
     battle::ENEMY_EFFECT_PHASE.get() == 0 && battle::ENEMIES_APPEARING.get() == 0 && battle::ENEMY_TURN_START_WAIT.get() <= 0
 }
 
-/// Whether an enemy is left to plan this turn (one `enemy_turn_update` would list: in play,
-/// showing info, on the enemies' side, alive, its turn's action not done), and whether one of
-/// them queues its plan with a commit of its own: the plans are not noted for those, so they are
-/// planned only once the other plans are over, and the turn waits for them as the original does.
-fn enemies_to_plan() -> (bool, bool) {
+/// Whether an enemy other than `skip` is left to plan this turn (one `enemy_turn_update` would
+/// list: in play, showing info, on the enemies' side, alive, its turn's action not done), and
+/// whether one of them queues its plan with a commit of its own: the plans are not noted for
+/// those, so they are planned only once the other plans are over, and the turn waits for them as
+/// the original does.
+fn enemies_to_plan(skip: &[Unit]) -> (bool, bool) {
     let (mut any, mut own) = (false, false);
     for object in bridge::world::objects(4096) {
         if object.enabled().get() == 0 || !object.shows_info() || !object.is_enemy() {
             continue;
         }
-        let Some(unit) = battle::Unit::of(object).filter(|unit| unit.away().get() == 0 && unit.acted().get() != 1) else { continue };
+        let Some(unit) = battle::Unit::of(object).filter(|unit| unit.away().get() == 0 && unit.acted().get() != 1 && !skip.contains(unit)) else { continue };
         any = true;
         own |= unit.commits_own_way();
     }
