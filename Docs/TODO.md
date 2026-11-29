@@ -67,70 +67,24 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
 
-## Interface
-
 ## Gameplay
 
-- Add two active weapon slots that can be switched between quickly [Medium]
-- Check in a playthrough that the museum observatory's chest holds darts for a party carrying the port chief's Stun Gun, and the Stun Gun for one without (`stun_guns.rs`; `RUNTIME.md`, "The observatory's Stun Gun") [Low]
-- Check on screen, in several battles, that enemies close in and attack with the new planning (`enemy_ai.rs`): no enemy backs away or waits out of reach while it could come closer, the ones in a passage queue up behind each other, and the safety they still keep looks sensible; tune its margins [Medium]
-- Check on screen, in a few battles, that the enemies' extra health (`enemy_health.rs`) shows in their unit cards and health bars, that the allies keep theirs (Hutchens joins with 100, the Singing Mutant and the wounded Lamare are not scaled), and tune the default 1.3 against how long fights take (the rounding up to tens adds most to the weakest: 25 becomes 40); in `03__museum_monitor`, that the terminal's 150 stands the battle with some margin [Medium]
-- Check on screen that the shorter enemy-turn pauses (`enemy_turn.rs`) still let the player follow each enemy (the "Enemy Turn" text, the target shown before an attack, the damage after it) and tune the default share (33%); see whether the heroes' own attacks have pauses worth the same [Medium]
-- Check on screen that the faster turning in battles (`turn_speed.rs`) looks natural with the models' turning animations, and tune the default 150% [Low]
-- Check on screen, in several battles, the enemies' simultaneous moves (`enemy_moves.rs`): walks that play together never meet (and side-by-side or corner-cutting walks do not wait for each other), no enemy is hit where it has not walked to yet, attacks come one at a time with their target shown, a counter-attack starts with everyone standing still, reinforcements walk in together; then make the camera show the group of moving enemies (zoom out to enclose them) [Medium]
-- Narrow the kill estimate that makes an enemy's attack hold the turn (`enemy_moves.rs`: armour and defending left out), so turns against weakened heroes stay simultaneous; it is now the most common hold [Low]
-- Add a counter-attack to a test run: an armed hero and a successful roll (`enemy_moves.rs` gives back the roll made at the commit; `RUNTIME.md`, "Simultaneous enemy moves") [Low]
-- Lured enemies should close in on the Decoy even when no way reaches it (`RUNTIME.md`, "The Decoy stops attacks"): the score's pull is the walking distance to the nearest Distractor, and with no way every square counts 100, so the pull vanishes and they wander. Measure it as `enemy_ai.rs` measures a hero with no way (through the units, else straight plus a margin) [Medium]
-- Lured enemies should show a "Distracted" status from the moment the Decoy is placed until they stop following it (resistant ones never; Polish could be "Zwabiony", after the Decoy's "Wabik"), in the unit cards with the other state icons and in `texts.txt` [Medium]
-- The Decoy should vanish once it stops working, when no enemy in play still follows it (all reached it or resist it) [Medium]
-- Tranquilized human enemies should play the kneel animation, as when they defend [Low]
 - Invisible enemies should be introduced earlier in the game [Low]
 
 ## Balance
 
-- Playtest the enemy damage table (`enemy_damage.txt`, `--enemy-damage FILE` to try values) and tune it: mainly the museum chopper battle (9 Pain Gods at 20), Garcia's two slashes at 25 against the port's light armour, the city crossing (7 Specnaz at 25), the Lamare battle that leads into the last one without healing (Nato at 28) and the boss raises [Medium]
-- Playtest weapon levels past 10 (`weapon_levels.rs`): whether a main weapon reaches 11-15 by the game's end at 5-7 hits a level and whether 5% of the weapon's damage a level is felt [Low]
 - Rebalance weapon armor penetration: many weapons have similar values. Low-caliber weapons should still do good damage to lightly armored enemies, and large calibers should be saved for armored ones [Medium]
 - Redesign stat distribution: players dump every point into Luck, because it is unclear what each stat does and why there is a choice. Make each stat's effect clear and give the choice a real trade-off [Medium]
 - The flammable status effect should last longer than one player turn [Medium]
 - Items that make enemies flammable (e.g. vodka) do almost nothing: the status should clearly raise fire damage, also on enemies already weak to fire, and on flame-resistant enemies (where it now has no effect) it could remove or reduce the resistance instead of being cancelled by it [Medium]
-- Soften the Puppet's front (`04__city_passing`): its own hit function passes on a tenth of the damage (at least 4) unless the attacker is behind it (`RUNTIME.md`, "Attacks: hit chance and damage"), so most hits feel like none, and fighting from behind hides the hero behind its body. Let the front and sides take e.g. half and keep the back as the weak spot (a hook on `f_004e1bb0`, off with an `--original-…` switch) [Medium]
+- Soften the Puppet's front (`04__city_passing`): its own hit function passes on a tenth of the damage (at least 4) unless the attacker is behind it (`RUNTIME.md`, "Attacks: hit chance and damage"), so most hits feel like none, and fighting from behind hides the hero behind its body. Let the front and sides take e.g. half and keep the back as the weak spot (a hook on `f_004e1bb0`, off with an `--original-…` switch) - Needs total rebalance. Worst boss fight by far, before after Messiaha. [Medium]
 
 ## Settings
 
-- Check that every option the game offers is kept between runs (`Saves/Registry.reg`) (from the Phase 4 roadmap) [Low]
 - Change `Saves/Registry.reg` into a readable config file (INI, JSON or similar) [Medium]
-- Offer the enemies' planning (aggressive by default, `enemy_ai.rs`; the original with `--original-enemy-ai`) in a settings screen; it is a start-up switch now [Low]
-- Offer the enemies' and bosses' health scales (`enemy_health.rs`, `--enemy-health`, `--boss-health`) in a settings screen [Low]
-- Remember the music's Cmd+M off/on state between runs (`audio.rs`), and show a toast when it changes [Low]
 
 ## Optimisation
 
-
-### Rendering and GPU
-
-- Other frames over 40 ms in the first-battle repro before the first attack (frames 4, 22, 117, 119, 345, 347: 46 to 516 ms; `START=1 SurveyHitch.sh WEAPON` lists them): find what each one is (location load, the walk into the battle, a first draw) and whether the player sees it [Medium]
-- `paint_pixels` repaints about 305,000 of 307,200 pixels a frame in the Trabant battle (the shadow pass ends with `drawn_over` of the whole twin): make it skip unchanged rows. Bounding the painted area alone does not pay (`PERFORMANCE.md`, "Tried, not worth it") [Low]
-- `full_pass` copies the values (1.2 MB) into a Metal buffer (`memmove` is 4–6% of the game thread): write them straight into the buffer [Low]
-- Shadow pass (`PERFORMANCE.md`): move `shadow_texture_upload` (`f_0040d150`) off the CPU [Medium]
-- Shadow pass: move `mesh_faces` off the CPU [Medium]
-- Look at the widescreen write-only interface Lock with enemy attack effects and a fade between locations (`PERFORMANCE.md`, "How a frame's Locks work") [Low]
-- Widescreen battle panel: `scale_onto` costs about 0.15 ms each time the panel is drawn (its 68 rows at the frame's width, area sampling in floats); skip it when the panel's pixels are unchanged since the last draw, or make it integer (`PERFORMANCE.md`, "The Trabant battle") [Low]
-- MSAA traffic: the background, shadow and 3D passes each load, store and resolve all 4 samples at twin size (the shadow pass's fixed cost is 1.7–1.9 ms at 3.5×, `--shadow-debug 3`); use memoryless MSAA and merge the passes (estimated 3–4 ms saved, no picture change); do it after render scale and measure what is left [Medium]
-- Cinematics (`PERFORMANCE.md`, "Cinematics"): move the look-ahead denoise (`denoise_window_with`, `window_means`) to the GPU next to non-local means, or at least onto threads that last (it spawns fresh ones every picture) [Low]
-- Cinematics: non-local means computes each 5×5 patch distance in full (about 6 ms of GPU a picture); running sums in threadgroup memory would cut it [Low]
-
-#### Render scale (`PERFORMANCE.md`, "Render scale"; `RUNTIME.md`)
-
-- Look for interface pixels outside the panel (the carried item, dialogues) with a render scale: the interface is the panel's copy under the native panel layer [High]
-- Confirm on screen that the carried item leaves no trail and no bright pixels under it in full screen with widescreen, and that its shadow still darkens the 3D picture now that only `sprite_shadow_draw`'s rectangles are tested (`LayerTextures`, `shadow_alpha`; `RUNTIME.md`, "Render scale and the interface layer", "Locks that skip the read-back"); no automated run shows the window's own drawing [High]
-- `--render-scale 0.5` busy time stays at 5.8 ms against 3.8–4.2 in the `--metal-scale 2.25` sweep: find what does not shrink with the twin [High]
-- Render scale also applies on the menu and other D3D screens: twins are remade at each screen change (a hitch); fix or limit it [High]
-- Measure the present pass's and the layer's cost in a visible window; the layer allocates and uploads 1.2 MB a frame: reuse the buffer, upload only written rows [High]
-- Look at a fade between locations, dialogues, the inventory and enemy attack effects with a render scale [High]
-- Add a test that runs `--render-scale` (all tests use a fixed `--metal-scale`, which auto leaves alone) and a GPU unit test of `fragment_upscale` [High]
-- Write a comparison script with zoomed crops for render-scale pictures [High]
-- Try MetalFX as an A/B final filter [High]
 
 ### Profiling and background mode
 
