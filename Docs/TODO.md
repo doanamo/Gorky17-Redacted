@@ -64,11 +64,13 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
+- Hooks that keep values to drop across a game call that can throw (`Design.md`, section 15, rule 2): `enemy_moves::overlays_draw` (the saved overlays and the squares, across `battle_overlays_draw`), `item_reuse::update` (the owner's name, across `use_item_mode_update`) and `attack_preview::aim_draw` (the previews, across `aim_mode_draw`, which reaches no throw through direct calls). Through direct calls only catches that end the game are above them. Found by a sweep of the `let`s before each `::original(`; calls of other game functions are not swept yet [Runtime · Low]
+- `ReproEnemyDamage.sh`'s header says an RC28 hits Trantigne for 25 between frames 3500 and 5000 with the table and 11 without, but both runs lose 24 there (48 to 24, 60 to 36), also with an unchanged build: find what hits her then and correct the header [Verify · Low]
 
 
 ## Runtime
 
-- Hooks an exception can cross: list the hooked functions (`hook = replace` or `entry`) that sit between a game `throw` and its `catch` (`ExceptionUsage.py` against the bridge's declared hooks), check their hooks keep no `Drop` values or locks across game calls (`Design.md`, section 15, rule 2), and make that list a check so a new hook on one is noticed [Low]
+- Hooks an exception can cross, as a check: every hook that calls game code can be jumped over (WinMain's and `game_init`'s catches, which end the game, are above all of them, and `operator_new`, `operator_delete` and `texture_load` can throw), so the list worth keeping is the hooks under a catch that resumes. Through direct calls those are `level_init` (calls no game code) and `script_preprocess_file`, under `object_load`, 0x431600 and 0x4ab100 (a call site is in a try block when the last store to the state word `[ebp-4]` before it is in the FuncInfo's try range). But most resuming try blocks (the resource caches, `load_sprite_set`, the mesh loader) call through a vtable or a function pointer, which the call graph doesn't follow: taking every vtable's slot for them gives 48 hooks, mostly from libjpeg's and COM's pointers. Choose: a saved analysis step with that list and its limits, or the bridge logging every hook a continuation jumps over (`rt_continue` knows the catching frame), or both [Low]
 - Check whether any cutscene sets a unit's +0x3114 (the bridge's `away`): `character_die` sets it for good at a death, and the enemy turn, the hit code and the victory check read it as "dead"; if only deaths set it, rename it `dead` [Low]
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
 - Tests: the `newgame` group skips the start-up videos, so its opening never has the Direct3D bridge's marked black under the video (`RUNTIME.md`, "Video layer"); add a run that plays them briefly (`--skip-videos-after 3`) and checks the opening's video layer [Low]

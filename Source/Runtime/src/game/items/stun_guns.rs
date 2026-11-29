@@ -62,8 +62,9 @@ pub fn preprocess(file: GameStr, found: u32) -> Flow {
     if !crate::state().stun_guns {
         return Flow::RunOriginal;
     }
-    let path = file.to_bytes();
-    if !path.trim_ascii().eq_ignore_ascii_case(CHEST) {
+    // The path is dropped here: a game exception in the call below can jump over this frame
+    // (Tools/Recompiler/Design.md, section 15), so nothing that needs dropping lives across it.
+    if !file.to_bytes().trim_ascii().eq_ignore_ascii_case(CHEST) {
         return Flow::RunOriginal;
     }
     if !party_has_stun_gun() {

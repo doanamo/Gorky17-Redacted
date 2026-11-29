@@ -54,9 +54,10 @@ impl Table {
         Table { entries }
     }
 
-    /// The damage the table gives the template named `name` (any case), if it names it.
-    fn damage(&self, name: &[u8]) -> Option<i32> {
-        self.entries.iter().find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, d)| d)
+    /// The table's entry for the template named `name` (any case), if it names it: the name as
+    /// the table writes it and the damage.
+    fn entry(&self, name: &[u8]) -> Option<(&str, i32)> {
+        self.entries.iter().find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(name)).map(|(n, d)| (n.as_str(), *d))
     }
 }
 
@@ -114,12 +115,13 @@ pub fn preprocess(file: GameStr, found: u32) -> Flow {
     if table.entries.is_empty() {
         return Flow::RunOriginal;
     }
-    let path = file.to_bytes();
-    let name = base_name(&path);
-    let (Some(damage), Some(text)) = (table.damage(name), script_text()) else {
+    // A game exception in the call below can jump over this frame (Tools/Recompiler/Design.md,
+    // section 15), so nothing that needs dropping lives across it: the path is gone by then, and
+    // the log names the template as the table does.
+    let entry = table.entry(base_name(&file.to_bytes()));
+    let (Some((name, damage)), Some(text)) = (entry, script_text()) else {
         return Flow::RunOriginal;
     };
-    let name = String::from_utf8_lossy(name).into_owned();
     let start = text.len();
     script_preprocess_file::original(file, found);
     let old = text.to_bytes().get(start..).and_then(template_damage).map_or("?".into(), |d| d.to_string());
