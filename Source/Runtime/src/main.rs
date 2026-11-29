@@ -152,6 +152,9 @@
 //!   --trace-cursor     print each new way the game draws its cursor once (cursor.rs)
 //!   --check-cursor     with the software cursor: check cursor.rs' decoding of the cursor
 //!                      against the game's own drawing (a summary at --quit-after-frames)
+//!   --log-exceptions   when a game exception continues after its catch, print the hooks and
+//!                      game calls of ours it jumps over (Recompiler Design section 15); off by
+//!                      default, as keeping track costs a little on every hook and game call
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -750,6 +753,7 @@ fn game() {
     bridge::windows::memory::reserve();
     let image = bridge::windows::memory::load(&exe);
     hooks::install();
+    bridge::log_continuations(flag("--log-exceptions"));
     platform::mac::cursor::TRACE.store(flag("--trace-cursor"), std::sync::atomic::Ordering::Relaxed);
     platform::mac::cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());

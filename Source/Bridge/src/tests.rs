@@ -167,6 +167,7 @@ fn calling_conventions() {
     assert_eq!(esp(c), STACK);
 
     // A continuation above a call drops its wait; the call's own end then finds nothing to drop.
+    machine::log_continuations(true);
     assert_eq!(continue_above(), 1);
     assert!(machine::continuing(u32::MAX).is_empty());
 
@@ -184,6 +185,7 @@ fn calling_conventions() {
 /// the ones above it, which end as usual.
 #[test]
 fn continuations_drop_the_waits_they_jump_over() {
+    machine::log_continuations(true);
     let hook = Waiting::Hook { function: HOOKED, outer_caller: CALLER };
     let call = Waiting::Call { address: SUM3, name: Some("sum3") };
     let left = machine::waiting(0x8000, hook, || machine::waiting(0x7f00, call, || machine::waiting(0x7e00, call, || machine::continuing(0x7f80))));

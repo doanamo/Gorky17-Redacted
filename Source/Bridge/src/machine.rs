@@ -6,6 +6,7 @@
 //! (native.o's rt_cpu_layout) at startup, so the two can't drift apart silently.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::ffi::c_void;
 
 /// The six arithmetic flags (guest.h `Flags`).
@@ -180,6 +181,15 @@ pub(crate) enum Waiting {
     Call { address: u32, name: Option<&'static str> },
 }
 
+/// Whether the waits are kept (`log_continuations`); without them `waiting` only runs `f`.
+static KEEP_WAITS: AtomicBool = AtomicBool::new(false);
+
+/// Keeps the waits, so a continuation logs the hooks and calls it jumps over
+/// (`rt_continuing`); off by default, as it costs a little on every hook and game call.
+pub fn log_continuations(on: bool) {
+    KEEP_WAITS.store(on, Ordering::Relaxed);
+}
+
 thread_local! {
     /// The waits of this thread, innermost last, each with the guest stack pointer at its entry.
     /// A game exception's continuation jumps over the ones below the catching frame and drops
@@ -191,6 +201,9 @@ thread_local! {
 /// nothing to drop while `f` runs (Recompiler Design section 15): a jump over it leaves the note,
 /// which `continuing` drops.
 pub(crate) fn waiting<R>(esp: u32, what: Waiting, f: impl FnOnce() -> R) -> R {
+    if !KEEP_WAITS.load(Ordering::Relaxed) {
+        return f();
+    }
     let depth = WAITING.with(|w| {
         let mut w = w.borrow_mut();
         w.push((esp, what));

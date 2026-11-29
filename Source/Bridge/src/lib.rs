@@ -88,6 +88,7 @@ pub mod windows;
 pub mod world;
 
 pub use function::{Caller, Convention, Flow, Function, Hook, caller, install};
+pub use machine::log_continuations;
 pub use value::{GameStr, GuestValue, Handle, Place, Register, TextBuffer, Token, Var, place, with_game_str};
 
 #[cfg(test)]

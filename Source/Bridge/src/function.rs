@@ -329,14 +329,13 @@ pub extern "C-unwind" fn rt_replaced(c: *mut Cpu, function: u32) -> i32 {
 
 /// The game continues after a catch in `function` at `target`, with the catching frame's esp and
 /// ebp set (`rt_continue`, just before it jumps): the hooks and calls the runtime was waiting for
-/// below that frame are left without returning. Logs the continuation and them, as each such
-/// Rust frame must hold nothing to drop (Recompiler Design section 15), and forgets them;
-/// `caller()` is put back to the outermost hook's outer caller.
+/// below that frame are left without returning. Logs them, as each such Rust frame must hold
+/// nothing to drop (Recompiler Design section 15), and forgets them; `caller()` is put back to
+/// the outermost hook's outer caller. Only while the waits are kept (`log_continuations`).
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_continuing(c: *mut Cpu, function: u32, target: u32) {
     let left = machine::continuing(unsafe { (*c).esp });
     if left.is_empty() {
-        eprintln!("gorky17: exception: continuing in f_{function:08x} at {target:#010x}");
         return;
     }
     if let Some(outer) = left.iter().find_map(|&(_, w)| match w {
