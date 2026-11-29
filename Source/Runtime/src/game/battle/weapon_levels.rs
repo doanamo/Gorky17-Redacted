@@ -1,5 +1,5 @@
 //! weapon_levels.rs: a hero's weapon levels go on past 10 to 20, and each level past 10 adds 1
-//! to the weapon's damage. Off: `--original-weapon-levels`.
+//! to the weapon's maximum damage in the roll. Off: `--original-weapon-levels`.
 //!
 //! **The original** (`RUNTIME.md`, "Weapon levels"): each hit a hero lands with a weapon counts
 //! in its weapon list (`hero_weapon_hit`), and the level goes up when the count reaches the
@@ -12,11 +12,13 @@
 //!   original runs. The count is the original's, never reset, so a weapon that reached 10 with
 //!   more hits than level 11 needs goes up one level a hit until it has caught up. Returning 1
 //!   gives the original's level-up message.
-//! - `weapon_attack_roll`: after the original roll, a hero's hit with a weapon past level 10
-//!   does 1 more damage a level ([`damage_bonus`]), after critical hits and rage, not on a miss,
-//!   a hit of no damage (the weapons that only cause a state) or the attack kinds the roll leaves
-//!   alone. Further impacts of the attack vary from it as from any rolled damage.
-//! - The attack preview's cards add the same bonus (`attack_preview.rs`).
+//! - `weapon_attack_roll`: for a hero's attack with a weapon past level 10, the weapon's damage
+//!   is 1 higher a level ([`damage_bonus`]) while the original rolls, and put back after it. The
+//!   roll then works from the higher maximum as from any: range efficiency, the roll's spread
+//!   (bad rolls included), critical hits and rage all apply to it. A weapon of no damage (the
+//!   ones that only cause a state) and the attack kinds the roll leaves alone get none. The
+//!   inventory, which shows the weapon's damage, never sees the change.
+//! - The attack preview's cards work from the same higher damage (`attack_preview.rs`).
 
 use bridge::Flow;
 use bridge::battle::{Unit, weapon_attack_roll};
@@ -51,14 +53,16 @@ fn bonus_for_level(level: i32) -> i32 {
     (level.min(CAP) - ORIGINAL_CAP).max(0)
 }
 
-/// The extra damage the attacker's hit with the weapon does: 1 for each of a hero's levels with
-/// it past 10; 0 for an enemy, the attack kinds the roll leaves alone or with the switch off.
+/// What the attacker's levels with the weapon add to its maximum damage in the roll: 1 for each
+/// of a hero's levels past 10; 0 for an enemy, a weapon of no damage, the attack kinds the roll
+/// leaves alone or with the switch off.
 pub fn damage_bonus(attacker: Unit, weapon: Item) -> i32 {
     if !crate::state().weapon_levels {
         return 0;
     }
     let kind = weapon.attack_kind().get_checked().map_or(0, |k| k.get());
-    if UNROLLED_KINDS.contains(&kind) {
+    let damage = weapon.damage().get_checked().map_or(0, |d| d.get());
+    if UNROLLED_KINDS.contains(&kind) || damage <= 0 {
         return 0;
     }
     match attacker.object().as_hero() {
@@ -95,31 +99,24 @@ pub fn hit(hero: Hero, item_id: u32, _unused: u32) -> Flow<u32> {
     Flow::Done(1)
 }
 
-/// Hook on `weapon_attack_roll`: adds a hero's damage bonus past level 10 to the rolled damage.
+/// Hook on `weapon_attack_roll`: the original rolls with the weapon's damage raised by a hero's
+/// levels past 10, put back after.
 pub fn roll(weapon: Item, attacker: Option<Unit>, x: i32, y: i32, to_x: i32, to_y: i32) -> Flow<u32> {
-    if !crate::state().weapon_levels {
-        return Flow::RunOriginal;
-    }
-    let result = weapon_attack_roll::original(weapon, attacker, x, y, to_x, to_y);
     let bonus = attacker.map_or(0, |a| damage_bonus(a, weapon));
-    let rolled = weapon.rolled_damage().get();
-    if bonus > 0 && rolled > 0 {
-        weapon.rolled_damage().set(with_bonus(rolled, bonus));
-        if crate::state().trace {
-            eprintln!("gorky17: weapon level: rolled {rolled} + {bonus}");
-        }
+    let Some(damage) = weapon.damage().get_checked().filter(|_| bonus > 0) else { return Flow::RunOriginal };
+    let own = damage.get();
+    damage.set(own + bonus);
+    let result = weapon_attack_roll::original(weapon, attacker, x, y, to_x, to_y);
+    damage.set(own);
+    if crate::state().trace {
+        eprintln!("gorky17: weapon level: damage {own} + {bonus}, rolled {}", weapon.rolled_damage().get());
     }
     Flow::Done(result)
 }
 
-/// The rolled damage with the bonus, as the hook leaves it (a miss or no damage stays).
-pub fn with_bonus(damage: i32, bonus: i32) -> i32 {
-    if damage > 0 { damage + bonus } else { damage }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{CAP, after_hit, bonus_for_level, with_bonus};
+    use super::{CAP, after_hit, bonus_for_level};
 
     #[test]
     fn levels_past_ten_follow_the_table() {
@@ -138,8 +135,5 @@ mod tests {
         assert_eq!(bonus_for_level(11), 1);
         assert_eq!(bonus_for_level(20), 10);
         assert_eq!(bonus_for_level(25), 10);
-        assert_eq!(with_bonus(-1, 3), -1);
-        assert_eq!(with_bonus(0, 3), 0);
-        assert_eq!(with_bonus(12, 3), 15);
     }
 }

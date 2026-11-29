@@ -107,8 +107,6 @@ struct Attack {
     /// The attacker's weapon skill in percent; None when the damage is not rolled.
     skill: Option<i32>,
     enraged: bool,
-    /// The damage a hero's weapon level past 10 adds (weapon_levels.rs).
-    bonus: i32,
 }
 
 /// The damage of a roll that puts y off the skill by `off` (`weapon_attack_roll`).
@@ -126,7 +124,7 @@ fn attack_range(attack: Attack) -> (i32, i32) {
         }
         None => (attack.base, attack.base),
     };
-    let rage = |d: i32| weapon_levels::with_bonus(if attack.enraged { d + d } else { d }, attack.bonus);
+    let rage = |d: i32| if attack.enraged { d + d } else { d };
     (rage(low), rage(high))
 }
 
@@ -255,8 +253,9 @@ fn previews(mode: AimMode) -> Vec<(Unit, Preview)> {
     let Some(&first) = units.first() else { return Vec::new() };
     let enraged = attacker.enraged().get() > 0;
     let skill = (!UNROLLED_KINDS.contains(&value(weapon.attack_kind()))).then(|| fighter_weapon_skill(attacker, weapon.id().get()));
-    let bonus = weapon_levels::damage_bonus(attacker, weapon);
-    let (low, high) = attack_range(Attack { base: efficiency * value(weapon.damage()) / 100, skill, enraged, bonus });
+    // A hero's levels past 10 raise the damage the roll works from (weapon_levels.rs).
+    let damage = value(weapon.damage()) + weapon_levels::damage_bonus(attacker, weapon);
+    let (low, high) = attack_range(Attack { base: efficiency * damage / 100, skill, enraged });
     // One roll decides a miss for every unit hit, with the first one's exposure.
     let unhittable = units.iter().any(|&u| value(u.kind()) == UNHITTABLE_KIND);
     let limit = if unhittable && (attacker.grid_x().get(), attacker.grid_y().get()) != UNHITTABLE_FROM {
@@ -348,13 +347,10 @@ mod tests {
     #[test]
     fn damage_clusters_at_the_skill() {
         // A 20-damage weapon at full range: Lv.1, Lv.5 and Lv.10.
-        assert_eq!(attack_range(Attack { base: 20, skill: Some(10), enraged: false, bonus: 0 }), (10, 12));
-        assert_eq!(attack_range(Attack { base: 20, skill: Some(50), enraged: false, bonus: 0 }), (13, 16));
-        assert_eq!(attack_range(Attack { base: 20, skill: Some(100), enraged: false, bonus: 0 }), (18, 20));
-        assert_eq!(attack_range(Attack { base: 20, skill: None, enraged: true, bonus: 0 }), (40, 40));
-        // Lv.13: 3 more after rage, the same at both ends.
-        assert_eq!(attack_range(Attack { base: 20, skill: Some(130), enraged: true, bonus: 3 }), (39, 43));
-        assert_eq!(attack_range(Attack { base: 0, skill: Some(130), enraged: false, bonus: 3 }), (0, 0));
+        assert_eq!(attack_range(Attack { base: 20, skill: Some(10), enraged: false }), (10, 12));
+        assert_eq!(attack_range(Attack { base: 20, skill: Some(50), enraged: false }), (13, 16));
+        assert_eq!(attack_range(Attack { base: 20, skill: Some(100), enraged: false }), (18, 20));
+        assert_eq!(attack_range(Attack { base: 20, skill: None, enraged: true }), (40, 40));
     }
 
     #[test]
