@@ -55,28 +55,19 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 Bugs in `gorky17.exe` itself (how fixes are made: `PROJECT.md`, Conventions). Numbers stay as they were, since code and `RUNTIME.md` refer to them; a fixed bug is removed and its number not reused. Add every new find here.
 
-- **1. Possible freeze during loading** (`f_0041cc00`, the jump at 0x41cc09): the main thread reads the loading thread's "busy drawing" byte (0x54c78c) once; if set, it jumps to itself forever (`while (busy) {}` on a plain variable). Hangs if a loading-screen frame is half drawn: rare (`ThreadStudy.py`, `RUNTIME.md`). Kept: threads take turns, so it stays possible [Runtime · Low]
 
 ### Improvements to the original game
 
 Things the original game does on purpose or by oversight that the port could do better. Each change keeps a switch for the original (`--original-…`).
 
-- Mutated Dobrovsky's "Schizo Attack 2 Gas" starts no state: unlike the gas grenades, it poisons nobody (`RUNTIME.md`, "Enemy attack damage") [Gameplay · Low]
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
-- An animation change (`animation_blend` `f_0044fdc0`, mode 2) holds the new animation's first keyframe for a tick at its end, and most changes (p7 from -1/9) start with a small step back; blending it over the whole change needs each change's start (17 of 77 start at p7 = 0), so a stretch that assumes -1/9 is wrong; no visible stop measured with Garcia [Frame rate · Low]
 
 ### In the port
 
-- The attack preview (`attack_preview.rs`) shows the base damage for hits on the Puppet (`04__city_passing`), whose own hit function deals a tenth of it (at least 4) unless the attacker is behind it (`RUNTIME.md`, "Attacks: hit chance and damage"): it should show the cut damage, and the unit card could mark the Puppet's back as its weak side [Interface · Medium]
-- The attack preview (`attack_preview.rs`) shows damage for the Decoy (class 18) on a unit's tile ("22 damage, 100% hit" on Ovitz in `BattleDecoy.txt`), though its hit deals none (it calls no base hit; Ovitz keeps 150 with `--original-decoy`) and such a click is now refused, and the item tooltip (`item_tooltip.rs`) shows it "20 DMG" (its template's `max_damage`): show no damage for weapons whose hit does none, as the weapon badges (`item_badges.rs`) do [Interface · Low]
-- The item tooltip (`item_tooltip.rs`) shows every plain item's healing value as "+N HP": +10 HP for the tranquilizer antidote and +0 HP for the gas antidote, which heal nothing and cure a state instead (`RUNTIME.md`, "Healing items"); show what they cure [Interface · Low]
-- The shadow map's per-object code (`render/shadows/map.rs`: caster test, feet depth samples) takes the drawn object from the location's current object (0x592868), which the late drawing pass leaves at the main pass's last object, so a dying enemy's fade-out could be taken for that object (a hero, say, whose shadow then gains the fading body). Check with `ReproDeath.sh` and `--log-shadow`, and take the character as `render/models/mod.rs` does if so [Graphics · Low]
-- The presenter thread sometimes falls into waiting about one refresh for every drawable (`nextDrawable`: 8 ms median at 120 Hz, up to 24 ms) and stays there until a later full-screen toggle; about 1 game frame in 100 is then skipped (the game keeps 120). In three runs of `Inputs/Fullscreen.txt` (render scale on) it began at one full-screen entry each (the first from a window in two, the third in the run that started in full screen) and twice on its own in a window; the other stretches wait under 1 ms and no slow frame came outside such a stretch. Other game runs were going on meanwhile, so load may be what tips it: run it on a quiet machine, then find what puts the presenter there (`PERFORMANCE.md`, "Frame pacing") [Frame rate · Low]
 
 
 ## Runtime
 
-- Split `render/renderer.rs` (the Direct3D path on Metal, one `Renderer` with an impl of about 1,800 lines) into modules by job: set-up and pipelines, textures and their copies, the draw path, locks and the picture's paint, the frame's end; the helpers and tests follow what they serve [Medium]
 - Hooks an exception can cross: list the hooked functions (`hook = replace` or `entry`) that sit between a game `throw` and its `catch` (`ExceptionUsage.py` against the bridge's declared hooks), check their hooks keep no `Drop` values or locks across game calls (`Design.md`, section 15, rule 2), and make that list a check so a new hook on one is noticed [Low]
 - Check whether any cutscene sets a unit's +0x3114 (the bridge's `away`): `character_die` sets it for good at a death, and the enemy turn, the hit code and the victory check read it as "dead"; if only deaths set it, rename it `dead` [Low]
 - Mod support: a way for others to add hooks and data without rebuilding the port (from the Phase 5b roadmap) [Low]
