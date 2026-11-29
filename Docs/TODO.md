@@ -75,13 +75,9 @@ Things the original game does on purpose or by oversight that the port could do 
 ## Frame rate
 
 - Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
-- Check on screen that the weapon skills, stats and level-up popups slide smoothly at 60 and 120 frames a second, opened, closed and switched between heroes, and tune the slide's length and curve (`popup_slide.rs`, 22 updates, `cubic-bezier(0.2, 0, 0, 1)`) [Medium]
-- Check on screen that the selection brackets stay on the walking hero at 60 and 120 frames a second, in locations and battles, and with widescreen (`selection_brackets.rs`; against `--tick-brackets`) [Medium]
-- Check on screen in a wide window that walking into a battle keeps the spinner up from the squeeze into the loading screen, with no black frame between them (`widescreen.rs`, `before_loading`; seen so far only in `--save-screens` pictures of background runs) [Medium]
 
 ## Interface
 
-- Add camera panning with two fingers on the trackpad [Medium]
 - Allow panning all scroll panels with two-finger trackpad motion [Medium]
 - On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
 - Check on screen the item list (`item_list.rs`) out of battle (the backpack button and the give button there: ammo and armour hidden, then listed), for a weapon whose hero has no stack of its ammo (the cell shows 0), and with Hutchens owning a weapon he can't use (listed with the "can't use" mark) [Low]
@@ -162,9 +158,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### Profiling and background mode
 
-- Profile an enemy attack turn (beams, lightning, tile effects) in the Trabant battle; the idle profile does not cover it, and a better real-time CPU/GPU utilisation method (the `ioreg` readings did not separate settings) [Low]
 - Hidden window: the paused game's `WaitMessage` (`user32.rs`) polls every 10 ms (100 wakeups a second); make it block until a window event arrives [Low]
-- Check the background mode on screen (focus lost: 10 frames a second and the sound fades out in 0.6 s; covered or minimised: paused and fading; back in front: at once) and the display link's 10 Hz request on a ProMotion display [Low]
 
 ## Release
 
