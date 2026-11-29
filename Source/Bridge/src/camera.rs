@@ -128,13 +128,17 @@ pub fn camera_move_to(this: Camera, x: i32, y: i32);
 #[game_function(0x0043_02b0, thiscall, guess)]
 pub fn camera_set_scale(this: Camera, scale: f32, clamp: u32);
 
+/// Eases the camera to follow a unit (cdecl, the unit; enemy_turn_camera's usual case).
+#[game_function(0x0045_bfc0, cdecl, sure)]
+pub fn camera_follow(unit: Option<crate::battle::Unit>);
+
 /// Eases the camera to a point (cdecl, 2 arguments), putting it at x 320 of the screen (the float the camera's follow code subtracts, and a centre of camera + 140h); hooked (widescreen.rs).
 #[game_function(0x0045_c160, cdecl, guess, hook = replace)]
 pub fn camera_ease_to_point(first: u32, second: u32) -> u32;
 
-/// Eases the camera between two points (cdecl, 3 arguments, a character first; the others not studied), putting their middle at x 320 of the screen as camera_ease_to_point does; hooked (widescreen.rs).
-#[game_function(0x0045_c270, cdecl, guess, hook = replace)]
-pub fn camera_ease_between(character: u32, second: u32, third: u32) -> u32;
+/// Eases the camera between a unit and a battle square (cdecl: unit, square x, y; enemy_turn_camera's attack framing), putting their middle at x 320 of the screen as camera_ease_to_point does; hooked (widescreen.rs).
+#[game_function(0x0045_c270, cdecl, sure, hook = replace)]
+pub fn camera_ease_between(unit: Option<crate::battle::Unit>, x: i32, y: i32) -> u32;
 
 /// Moves the camera 25 pixels when the mouse (0x5358b4/b8) is within 15-20 pixels of a screen edge; the right edge is a fixed x > 620 (widescreen: fires in the middle of a wide frame), the smooth one uses 0x51cbc0.
 #[game_function(0x0045_c540, untyped, guess)]

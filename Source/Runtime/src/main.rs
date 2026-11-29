@@ -218,6 +218,10 @@ pub struct State {
     /// --original-enemy-ai: enemies plan as the original, often keeping out of the heroes' reach
     /// when they cannot attack (enemy_ai.rs; by default they close in and attack when they can).
     pub aggressive_enemies: bool,
+    /// --original-enemy-moves: the enemies act one after the other, each waiting for the last
+    /// one's animations, as the original (enemy_moves.rs; by default their walks play together
+    /// when their ways do not cross, and the next enemy is planned while the last one moves).
+    pub simultaneous_enemies: bool,
     /// --original-death-wait: the enemies' turn waits for a unit that died there to fade out
     /// completely, as the original (death_wait.rs; by default until its death animation ends).
     pub original_death_wait: bool,
@@ -760,6 +764,7 @@ fn game() {
         double_hits: !flag("--original-double-hits"),
         weapon_levels: !flag("--original-weapon-levels"),
         original_death_wait: flag("--original-death-wait"),
+        simultaneous_enemies: !flag("--original-enemy-moves"),
         enemy_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--enemy-health"), 1.3) },
         boss_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--boss-health"), 1.0) },
         terminal_health: !flag("--original-enemy-health"),

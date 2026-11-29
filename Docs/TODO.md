@@ -112,6 +112,10 @@ Things the original game does on purpose or by oversight that the port could do 
 - Check on screen, in several battles, that enemies close in and attack with the new planning (`enemy_ai.rs`): no enemy backs away or waits out of reach while it could come closer, the ones in a passage queue up behind each other, and the safety they still keep looks sensible; tune its margins [Medium]
 - Check on screen, in a few battles, that the enemies' extra health (`enemy_health.rs`) shows in their unit cards and health bars, and tune the default 1.3 against how long fights take (the rounding up to tens adds most to the weakest: 25 becomes 40); in `03__museum_monitor`, that the terminal's 150 stands the battle with some margin [Medium]
 - Check on screen that the shorter enemy-turn pauses (`enemy_turn.rs`) still let the player follow each enemy (the "Enemy Turn" text, the target shown before an attack, the damage after it) and tune the default share (33%); see whether the heroes' own attacks have pauses worth the same [Medium]
+- Check on screen, in several battles, the enemies' simultaneous moves (`enemy_moves.rs`): walks that play together never meet, attacks come one at a time with their target shown, a counter-attack starts with everyone standing still, reinforcements walk in together; then make the camera show the group of moving enemies (zoom out to enclose them) [Medium]
+- Find which enemies use the three fighter classes with their own commit (`RUNTIME.md`, "Simultaneous enemy moves"), and let them move at the same time too if they are common [Low]
+- Narrow the kill estimate that makes an enemy's attack hold the turn (`enemy_moves.rs`: armour and defending left out), so turns against weakened heroes stay simultaneous [Low]
+- Add a counter-attack to a test run: an armed hero and a successful roll (`enemy_moves.rs` gives back the roll made at the commit; `RUNTIME.md`, "Simultaneous enemy moves") [Low]
 - Tranquilized human enemies should play the kneel animation, as when they defend [Low]
 - Invisible enemies should be introduced earlier in the game [Low]
 

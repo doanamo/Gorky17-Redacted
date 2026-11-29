@@ -1,0 +1,817 @@
+//! enemy_moves.rs: the enemies move at the same time. The turn plans the next enemy as soon as
+//! the last one's plan is settled, not when its animations end; the walks of several enemies
+//! play together when their ways do not cross, and the attacks one after the other, in the order
+//! they were planned. The enemies a battle's script adds walk in together too, and the poison
+//! and fire effects at the turn's start and end show together.
+//!
+//! **The original** (`RUNTIME.md`, "Simultaneous enemy moves"): `enemy_turn_update` plans one
+//! enemy (`enemy_plan`, `enemy_plan_commit`) and waits until its busy countdown (`unit_busy`)
+//! ends before it plans the next. The commit settles the whole plan before any of it plays: the
+//! path, the attack square and target, and the attack's roll (`attack_start`). The walk itself
+//! is only drawn: the grid changes by queued steps (`ACTION_PLACE`: the attack square, then the
+//! last square). Only a counter-attack is decided later, by a roll when the hit lands.
+//!
+//! **The hooks:**
+//! - after `enemy_plan_commit`, the plan is noted (its path, its steps' places in the queue, the
+//!   squares its attack needs: the attacker's, the hit area and the line between them) and the
+//!   enemy is put on its last square at once (an attack before the walk's end has its queued
+//!   step onto the attack square moved to the last square), so the next plan sees where it will
+//!   stand. The counter-attack roll of each hero the attack hits is made now (`rand` in
+//!   `fighter_take_hit` gets it back when the hit lands), so whether one comes is known;
+//! - `unit_busy`, asked by `enemy_turn_update` about the acting enemy, answers "not busy" when
+//!   its plan may go on by itself, so the turn plans the next enemy at once. A plan whose result
+//!   could change the plans after it holds the turn until it is over (a barrier): an attack that
+//!   may kill, that hits anything but heroes (other enemies, barrels), or that brings a
+//!   counter-attack, and an enemy that acts twice;
+//! - `unit_action_start` holds a queued step back: the first walk step until the way is clear
+//!   (no earlier plan's or walking enemy's way crosses it, no attack under way covers it, and it
+//!   does not end on an earlier attack's squares), then, while others walk, for a stagger of a
+//!   few ticks (from the plan's order, so a run plays the same again); the attack's first wait
+//!   until the earlier attacks are over and no walking enemy crosses its squares (one stopped at
+//!   its own attack does not count). A barrier attack waits until every other plan is over, so
+//!   a counter-attack starts with everyone standing still;
+//! - `enemy_turn_update`: the main phase stays open while plans play (its hand-over of
+//!   counter-attacks runs only there); an enemy whose class commits its own way
+//!   (`commits_own_way`) is planned only once the other plans are over, and played as the
+//!   original does; while more enemies are to appear, the ones walking in are
+//!   not waited for (their ways are kept apart as the plans' are); after a unit's start- or
+//!   end-of-turn effect, the pause is cut to a tick while another unit has one due;
+//! - `enemy_turn_camera` shows the attack under way (attacker and target), else the first
+//!   walking enemy;
+//! - `battle_overlays_draw` draws the move ranges of all walking enemies together (each up to
+//!   its attack) and the reach and area of the attack under way, which go first where they meet, from the lists each commit made (the game keeps one of
+//!   each, which the next plan overwrites).
+//!
+//! Each enemies' turn logs its length (`the enemies' turn took N ticks`), with the switch off
+//! too. Off: `--original-enemy-moves`.
+
+use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, ACTION_WALK, Overlay, Unit};
+use bridge::characters::{ACTION_PLACE, ACTION_QUEUE_LENGTH, Character};
+use bridge::items::Item;
+use bridge::{Flow, crt};
+use std::collections::HashSet;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A square of the battle grid.
+type Square = (i32, i32);
+
+/// An attack a plan makes.
+struct Attack {
+    /// Where its first wait (`ACTION_WAIT_BEFORE_ATTACK`) is in the attacker's queue.
+    start: u32,
+    /// Where its last step (`ACTION_AWAIT_COUNTERS`) is: the attack is over once that is done.
+    end: u32,
+    /// The square it targets.
+    target: Square,
+    /// The squares it needs while it plays: the attacker's, the hit area and the line between.
+    squares: HashSet<Square>,
+    /// Its first wait has been let through.
+    started: bool,
+    /// The counter-attack rolls made at the commit, per hero in the hit area.
+    rolls: Vec<(Unit, i32)>,
+    /// What it shows while it plays (the commit's lists): its reach, the attacker's squares and
+    /// the hit area.
+    reach: Vec<Square>,
+    attacker: Vec<Square>,
+    area: Vec<Square>,
+}
+
+/// An enemy's committed plan.
+struct Plan {
+    unit: Unit,
+    /// The order of the commits.
+    order: u32,
+    /// The path's squares, the start first.
+    path: Vec<Square>,
+    /// The unit's size in squares per side.
+    side: i32,
+    /// Where the plan's steps start and end (one past the last) in the unit's queue.
+    first: u32,
+    end: u32,
+    /// Its first walk step has been let through.
+    walk_started: bool,
+    /// Its walk is one step along the whole path (an enemy appearing), not one step a square.
+    one_walk: bool,
+    /// The squares it can walk to from where it started (the commit's move range), shown while
+    /// it walks.
+    range: Vec<Square>,
+    /// The tick since which its way has been clear (its walk then starts after its stagger).
+    clear_since: Option<u32>,
+    attack: Option<Attack>,
+    /// Why the turn waits for the plan to be over before planning the next enemy; none when it
+    /// need not.
+    barrier: Option<String>,
+    /// What the plan waits for now (logged when it changes).
+    waiting: Option<String>,
+}
+
+/// The plans of this enemies' turn that are not over, and the battle grid they belong to.
+struct Plans {
+    list: Vec<Plan>,
+    next_order: u32,
+    grid: Option<battle::BattleGrid>,
+}
+
+static PLANS: Mutex<Plans> = Mutex::new(Plans { list: Vec::new(), next_order: 0, grid: None });
+
+/// True while `enemy_turn_update` runs (its own `unit_busy` questions).
+static IN_TURN_UPDATE: AtomicBool = AtomicBool::new(false);
+
+/// True while the turn holds its planning for an enemy with a commit of its own (logged once).
+static HELD_FOR_OWN_COMMIT: AtomicBool = AtomicBool::new(false);
+
+/// True while `enemy_turn_update` runs with more enemies to appear: the ones walking in need not
+/// be waited for.
+static MORE_TO_APPEAR: AtomicBool = AtomicBool::new(false);
+
+/// The unit `fighter_take_hit` is hitting now, for the counter-attack roll.
+static HIT_UNIT: Mutex<Option<Unit>> = Mutex::new(None);
+
+fn enabled() -> bool {
+    crate::state().simultaneous_enemies
+}
+
+/// The plans, emptied when the enemies' turn is not running or the battle has changed.
+fn plans() -> std::sync::MutexGuard<'static, Plans> {
+    let mut plans = PLANS.lock().unwrap();
+    let grid = battle::GRID.get();
+    if battle::ENEMY_TURN_RUNNING.get() == 0 || plans.grid != grid {
+        plans.list.clear();
+        plans.grid = grid;
+    }
+    plans
+}
+
+/// The queue places from `first` up to (not including) `end`, around the ring.
+fn steps(first: u32, end: u32) -> impl Iterator<Item = u32> {
+    let count = (end + ACTION_QUEUE_LENGTH - first) % ACTION_QUEUE_LENGTH;
+    (0..count).map(move |k| (first + k) % ACTION_QUEUE_LENGTH)
+}
+
+/// Whether the queue step at `index` is still to come or is the current one.
+fn pending(character: Character, index: u32) -> bool {
+    let index = index % ACTION_QUEUE_LENGTH;
+    if character.action().get().is_some_and(|current| current == character.queued(index)) {
+        return true;
+    }
+    let (read, write) = (character.queue_read().get(), character.queue_write().get());
+    let ahead = (index + ACTION_QUEUE_LENGTH - read) % ACTION_QUEUE_LENGTH;
+    ahead < (write + ACTION_QUEUE_LENGTH - read) % ACTION_QUEUE_LENGTH
+}
+
+impl Plan {
+    fn character(&self) -> Character {
+        self.unit.character()
+    }
+    /// All its steps are done (a death clears the queue, so a dead enemy's plan is over too).
+    fn over(&self) -> bool {
+        self.first == self.end || !pending(self.character(), self.end + ACTION_QUEUE_LENGTH - 1)
+    }
+    fn attack_over(&self) -> bool {
+        self.attack.as_ref().is_none_or(|attack| !pending(self.character(), attack.end))
+    }
+    /// Its walk has come to its attack (the steps before the attack's first wait are done).
+    fn at_attack(&self) -> bool {
+        self.attack.as_ref().is_some_and(|attack| !pending(self.character(), attack.start + ACTION_QUEUE_LENGTH - 1))
+    }
+    /// Walking now: its walk under way and not stopped at its attack (after an attack in the
+    /// middle of its walk, it walks on).
+    fn moving(&self) -> bool {
+        self.walk_started && self.walk_left() > 0 && !(self.at_attack() && !self.attack_over())
+    }
+    /// Its move range shows: while it walks up to its attack (the attack switches it off, as the
+    /// game's own step 0x32 does).
+    fn shows_range(&self) -> bool {
+        self.moving() && !self.attack.as_ref().is_some_and(|attack| attack.started)
+    }
+    /// Its walk steps still to come, the current one included.
+    fn walk_left(&self) -> usize {
+        let character = self.character();
+        steps(self.first, self.end).filter(|&index| pending(character, index) && character.queued(index).kind().get() == ACTION_WALK).count()
+    }
+    /// The squares it still crosses or stands on: its whole way before its walk starts, then
+    /// from the square it is leaving to the last.
+    fn way_left(&self) -> HashSet<Square> {
+        let steps = self.path.len() - 1;
+        let left = match (self.walk_started, self.walk_left()) {
+            (false, _) => steps,
+            (true, 0) => 0,
+            (true, _) if self.one_walk => steps,
+            (true, left) => left.min(steps),
+        };
+        covered(&self.path[steps - left..], self.side)
+    }
+    fn way(&self) -> HashSet<Square> {
+        covered(&self.path, self.side)
+    }
+    fn last(&self) -> HashSet<Square> {
+        covered(&self.path[self.path.len() - 1..], self.side)
+    }
+    fn name(&self) -> String {
+        self.unit.object().name_text()
+    }
+}
+
+/// The squares a unit of `side` covers along `path`, and the two corner squares of each
+/// diagonal step (a unit crossing the other diagonal would meet it there).
+fn covered(path: &[Square], side: i32) -> HashSet<Square> {
+    let mut squares = HashSet::new();
+    let mut add = |(x, y): Square| {
+        for dx in 0..side {
+            for dy in 0..side {
+                squares.insert((x + dx, y + dy));
+            }
+        }
+    };
+    for (i, &square) in path.iter().enumerate() {
+        add(square);
+        if let Some(&(px, py)) = i.checked_sub(1).map(|p| &path[p]) {
+            if px != square.0 && py != square.1 {
+                add((px, square.1));
+                add((square.0, py));
+            }
+        }
+    }
+    squares
+}
+
+/// The squares on the straight line between the middles of two squares (every square it
+/// touches).
+fn line(from: Square, to: Square) -> Vec<Square> {
+    let (dx, dy) = ((to.0 - from.0) as f32, (to.1 - from.1) as f32);
+    let steps = (dx.abs().max(dy.abs()) * 4.0).ceil().max(1.0) as i32;
+    (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            ((from.0 as f32 + 0.5 + dx * t).floor() as i32, (from.1 as f32 + 0.5 + dy * t).floor() as i32)
+        })
+        .collect()
+}
+
+/// The unit's size per side (its exposure is its square count: 1, 4 or 9).
+fn side(unit: Unit) -> i32 {
+    match unit.exposed().get_checked().map_or(1, |size| size.get()) {
+        4 => 2,
+        9 => 3,
+        _ => 1,
+    }
+}
+
+/// Before `enemy_plan_commit`: where the plan's steps will start in the enemy's queue.
+pub fn before_commit(unit: Unit) -> u32 {
+    unit.character().queue_write().get()
+}
+
+/// After `enemy_plan_commit`: notes the plan, decides whether the turn must wait for it, and
+/// puts the enemy on its last square.
+pub fn committed(unit: Unit, first: u32) {
+    if !enabled() {
+        return;
+    }
+    let character = unit.character();
+    let end = character.queue_write().get();
+    let length = battle::PLAN_LENGTH.get().clamp(1, 32);
+    let path: Vec<Square> = (0..length).map(battle::plan_square).collect();
+    let side = side(unit);
+    let mut barrier = None;
+    if unit.acted().get() == 2 {
+        barrier = Some("it acts again".to_string());
+    }
+    let weapon = battle::PLAN_ATTACK.get();
+    let mut attack = None;
+    if let Some(weapon) = weapon {
+        let step = battle::PLAN_ATTACK_STEP.get().clamp(0, length - 1);
+        let find = |kind: u32| steps(first, end).find(|&index| character.queued(index).kind().get() == kind);
+        if let (Some(start), Some(last)) = (find(ACTION_WAIT_BEFORE_ATTACK), find(ACTION_AWAIT_COUNTERS)) {
+            let target = (battle::PLAN_TARGET_X.get(), battle::PLAN_TARGET_Y.get());
+            let from = path[step as usize];
+            let area: Vec<Square> = (0..battle::PLAN_AREA_COUNT.get().clamp(0, 1024)).map(battle::plan_area_square).collect();
+            let mut squares = covered(&[from], side);
+            squares.extend(area.iter().copied());
+            squares.extend(line((from.0 + side / 2, from.1 + side / 2), target));
+            let (rolls, reason) = hit_outcome(unit, weapon, &area);
+            if barrier.is_none() {
+                barrier = reason;
+            }
+            // An attack before the walk's end: its step that puts the enemy on the attack square
+            // puts it on the last square instead, where the next plans see it.
+            if step != length - 1 {
+                let place = character.queued((start + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH);
+                if place.kind().get() == ACTION_PLACE {
+                    let (x, y) = path[path.len() - 1];
+                    place.square_x().set(x);
+                    place.square_y().set(y);
+                } else {
+                    barrier = Some("it walks on after attacking".to_string());
+                }
+            }
+            let (reach, attacker) = (Overlay::Reach.squares(), Overlay::Attacker.squares());
+            attack = Some(Attack { start, end: last, target, squares, started: false, rolls, reach, attacker, area });
+        } else {
+            barrier = Some("its attack steps are not where expected".to_string());
+        }
+    }
+    // Put it on its last square now (an attack at the path's end already did).
+    let last = path[path.len() - 1];
+    if barrier.is_none() && (unit.grid_x().get(), unit.grid_y().get()) != last {
+        battle::unit_grid_move(unit, last.0, last.1, 0);
+    }
+    let mut plans = plans();
+    let order = plans.next_order;
+    plans.next_order += 1;
+    let range = Overlay::MoveRange.squares();
+    let plan = Plan { unit, order, path, side, first, end, walk_started: false, one_walk: false, range, clear_since: None, attack, barrier, waiting: None };
+    eprintln!(
+        "gorky17: enemy moves: plan {order} {}: {} steps to ({}, {}){}{}",
+        plan.name(),
+        plan.path.len() - 1,
+        last.0,
+        last.1,
+        plan.attack.as_ref().map_or(String::new(), |a| format!(", attack at ({}, {}) over {} squares", a.target.0, a.target.1, a.squares.len())),
+        plan.barrier.as_ref().map_or(String::new(), |why| format!("; the turn waits for it: {why}")),
+    );
+    plans.list.retain(|plan| plan.unit != unit || !plan.over());
+    plans.list.push(plan);
+}
+
+/// What the attack's hit could change for the plans after it: the counter-attack rolls made
+/// now for the heroes it hits, and why the turn must wait for it, if it must.
+fn hit_outcome(attacker: Unit, weapon: Item, area: &[Square]) -> (Vec<(Unit, i32)>, Option<String>) {
+    let mut rolls = Vec::new();
+    let mut reason = None;
+    let rolled = weapon.rolled_damage().get();
+    let Some(grid) = battle::GRID.get() else { return (rolls, Some("no grid".into())) };
+    let mut seen = HashSet::new();
+    for &(x, y) in area {
+        let Some(object) = grid.cell(x, y).and_then(|cell| cell.unit) else { continue };
+        if !seen.insert(object) {
+            continue;
+        }
+        let name = object.name_text();
+        let Some(unit) = grid.cell(x, y).and_then(|cell| cell.battle_unit()) else { continue };
+        if unit == attacker {
+            reason.get_or_insert("it hits itself".to_string());
+            continue;
+        }
+        if !object.is_hero() {
+            reason.get_or_insert(format!("it hits {name}, not a hero"));
+            continue;
+        }
+        if unit.away().get() != 0 || rolled < 0 {
+            continue;
+        }
+        // The most one attack could take: the roll varied by up to 20% (a further impact's
+        // variation), from behind (+4 for each of the double blows' two halves), on a frozen
+        // target (×1.5); armour and defending left out.
+        let frozen = if unit.frozen().get() > 0 { 1.5 } else { 1.0 };
+        let most = ((rolled as f32 * 1.2 + 8.0) * frozen).ceil() as i32;
+        let health = unit.character().health().get_checked().map_or(0, |h| h.get());
+        if health <= most {
+            reason.get_or_insert(format!("it may kill {name} ({health} health, up to {most})"));
+        }
+        let chance = unit.counter_attack().get_checked().map_or(0.0, |c| c.get());
+        if chance > 0.0 {
+            let roll = crt::rand::original() % 1000;
+            if roll <= (chance * 10.0) as i32 {
+                reason.get_or_insert(format!("{name} may counter-attack (roll {roll})"));
+            }
+            rolls.push((unit, roll));
+        }
+    }
+    (rolls, reason)
+}
+
+/// Hook on `unit_busy`: in `enemy_turn_update`'s main phase, the acting enemy whose plan goes on
+/// by itself is not busy, so the turn plans the next enemy.
+pub fn busy(unit: Unit) -> Flow<bool> {
+    if enabled() && IN_TURN_UPDATE.load(Ordering::Relaxed) && MORE_TO_APPEAR.load(Ordering::Relaxed) {
+        let plans = plans();
+        if let Some(plan) = plans.list.iter().find(|plan| plan.unit == unit && plan.one_walk && !plan.over()) {
+            if plan.walk_started {
+                eprintln!("gorky17: enemy moves: plan {} {} walks in by itself, the next enemy appears", plan.order, plan.name());
+            }
+            return Flow::Done(!plan.walk_started);
+        }
+        return Flow::RunOriginal;
+    }
+    if !enabled()
+        || !IN_TURN_UPDATE.load(Ordering::Relaxed)
+        || battle::ENEMY_MAIN_PHASE.get() == 0
+        || battle::ACTING_ENEMY.get() != Some(unit)
+        || battle::COUNTERS_DUE.get() != 0
+    {
+        return Flow::RunOriginal;
+    }
+    let plans = plans();
+    let Some(plan) = plans.list.iter().find(|plan| plan.unit == unit && !plan.over()) else { return Flow::RunOriginal };
+    let blocked = plans.list.iter().any(|other| other.barrier.is_some() && !other.over());
+    if blocked {
+        return Flow::RunOriginal;
+    }
+    eprintln!("gorky17: enemy moves: plan {} {} goes on by itself, the turn plans the next enemy", plan.order, plan.name());
+    Flow::Done(false)
+}
+
+/// Hook on `enemy_turn_update`: marks its run (for `busy`) and forgets the plans that are over.
+/// While plans still play and no enemy is left to plan, the main phase is kept open (the turn
+/// would go on to its end, where a hit no longer rolls a counter-attack and a due one is never
+/// handed over): only the hand-over of due counter-attacks runs.
+pub fn turn_update() -> Flow<u32> {
+    let result = if enabled() { turn_update_simultaneous() } else { battle::enemy_turn_update::original() };
+    // Each turn's length, from its first update to its end (both ways, to compare them).
+    let mut started = TURN_STARTED.lock().unwrap();
+    let now = bridge::program::TICKS.get();
+    let running = battle::ENEMY_TURN_RUNNING.get() != 0;
+    match (*started, running) {
+        (None, true) => *started = Some(now),
+        (Some(start), false) => {
+            eprintln!("gorky17: enemy moves: the enemies' turn took {} ticks", now.wrapping_sub(start));
+            *started = None;
+        }
+        _ => {}
+    }
+    Flow::Done(result)
+}
+
+/// The tick at which the running enemies' turn started (its first update).
+static TURN_STARTED: Mutex<Option<u32>> = Mutex::new(None);
+
+fn turn_update_simultaneous() -> u32 {
+    let playing = {
+        let mut plans = plans();
+        plans.list.retain(|plan| !plan.over());
+        !plans.list.is_empty()
+    };
+    let counters_due = battle::COUNTERS_DUE.get() != 0 && battle::COUNTER_REQUESTS.get() > 0;
+    if playing && !counters_due && battle::ACTING_ENEMY.get().is_none() && main_phase_open() {
+        let (any, own) = enemies_to_plan();
+        if !any || own {
+            if own && !HELD_FOR_OWN_COMMIT.swap(true, Ordering::Relaxed) {
+                eprintln!("gorky17: enemy moves: an enemy with a commit of its own is to plan, the turn waits for the plans to be over");
+            }
+            battle::ENEMY_MAIN_PHASE.set(1);
+            return 0;
+        }
+    }
+    HELD_FOR_OWN_COMMIT.store(false, Ordering::Relaxed);
+    let appearing: Vec<(Unit, u32)> = if battle::ENEMIES_APPEARING.get() != 0 && battle::ENEMY_EFFECT_PHASE.get() == 0 {
+        to_appear().map(|unit| (unit, unit.character().queue_write().get())).collect()
+    } else {
+        Vec::new()
+    };
+    MORE_TO_APPEAR.store(!appearing.is_empty(), Ordering::Relaxed);
+    let effect_wait = battle::ENEMY_TURN_EFFECT_WAIT.get();
+    IN_TURN_UPDATE.store(true, Ordering::Relaxed);
+    let result = battle::enemy_turn_update::original();
+    IN_TURN_UPDATE.store(false, Ordering::Relaxed);
+    MORE_TO_APPEAR.store(false, Ordering::Relaxed);
+    join_effects(effect_wait);
+    for (unit, first) in appearing {
+        if unit.appear_pending().get() == 0 {
+            appeared(unit, first);
+        }
+    }
+    result
+}
+
+/// After `enemy_turn_update`: when it has just shown a unit's start- or end-of-turn effect
+/// (poison, fire) and another unit of the same phase has one due, the pause after it is cut to
+/// a tick (and a unit it killed falls on its own), so the phase's effects show together and only
+/// the last one's pause is kept.
+fn join_effects(wait_before: i32) {
+    let phase = battle::ENEMY_EFFECT_PHASE.get();
+    let wait = battle::ENEMY_TURN_EFFECT_WAIT.get();
+    if !(phase == 1 || phase == 2) || wait <= wait_before.max(1) || !effects_due(phase) {
+        return;
+    }
+    battle::ENEMY_TURN_EFFECT_WAIT.set(1);
+    let shown = battle::ACTING_ENEMY.get();
+    let name = shown.map_or_else(String::new, |unit| unit.object().name_text());
+    if shown.is_some_and(|unit| unit.away().get() != 0) {
+        battle::ACTING_ENEMY.set(None);
+    }
+    eprintln!("gorky17: enemy moves: effect on {name} shown, the next one follows at once");
+}
+
+/// Whether a unit of the effect phase (1: the enemies, 2: the heroes) still has an effect due
+/// (poisoned or burning), as `enemy_turn_update` would pick it.
+fn effects_due(phase: u32) -> bool {
+    bridge::world::objects(4096).any(|object| {
+        let Some(unit) = battle::Unit::of(object) else { return false };
+        let character = unit.character();
+        let side = if phase == 1 { object.shows_info() && object.is_enemy() } else { object.shows_info() && object.is_hero() };
+        object.enabled().get() != 0
+            && side
+            && unit.effects_done().get() == 0
+            && unit.away().get() == 0
+            && (character.poisoned().get() > 0 || character.poisoned_too().get() > 0 || character.burning().get() > 0)
+    })
+}
+
+/// The enemies (and heroes) still to appear this turn, as `enemy_turn_update` picks them.
+fn to_appear() -> impl Iterator<Item = Unit> {
+    bridge::world::objects(4096).filter_map(|object| {
+        let unit = battle::Unit::of(object)?;
+        let ready = object.enabled().get() != 0
+            && object.shows_info()
+            && (object.is_enemy() || object.is_hero())
+            && unit.away().get() == 0
+            && unit.appear_pending().get() != 0;
+        ready.then_some(unit)
+    })
+}
+
+/// After `enemy_turn_update` queued an enemy's walk in (it is on the grid at its target
+/// already): notes it as a plan whose way is the straight line from where it stands.
+fn appeared(unit: Unit, first: u32) {
+    let side = side(unit);
+    let target = (unit.grid_x().get(), unit.grid_y().get());
+    let from = square_of(unit.character(), side).unwrap_or(target);
+    let mut path: Vec<Square> = line(from, target);
+    path.dedup();
+    let end = unit.character().queue_write().get();
+    let mut plans = plans();
+    let order = plans.next_order;
+    plans.next_order += 1;
+    eprintln!("gorky17: enemy moves: plan {order} {}: appears from ({}, {}) to ({}, {})", unit.object().name_text(), from.0, from.1, target.0, target.1);
+    let plan = Plan {
+        unit,
+        order,
+        path,
+        side,
+        first,
+        end,
+        walk_started: false,
+        one_walk: true,
+        range: Vec::new(),
+        clear_since: None,
+        attack: None,
+        barrier: None,
+        waiting: None,
+    };
+    plans.list.push(plan);
+}
+
+/// The grid square a character of `side` squares stands on, from its place in the world (the
+/// middle of the squares it covers; off the grid too).
+fn square_of(character: Character, side: i32) -> Option<Square> {
+    let world = [character.x().get_checked()?.get(), character.y().get_checked()?.get(), character.z().get_checked()?.get()].map(f64::from);
+    let origin = battle::GRID_ORIGIN.coordinates().map(|v| v.get() as f64);
+    let along = |axis: bridge::world::Point| {
+        let a = axis.coordinates().map(|v| v.get() as f64);
+        let length: f64 = a.iter().map(|v| v * v).sum();
+        if length == 0.0 { 0.0 } else { (0..3).map(|k| (world[k] - origin[k]) * a[k]).sum::<f64>() / length }
+    };
+    let corner = |middle: f64| (middle - side as f64 / 2.0 + 0.5).floor() as i32;
+    Some((corner(along(battle::GRID_X_AXIS)), corner(along(battle::GRID_Y_AXIS))))
+}
+
+/// Whether `enemy_turn_update` is in its main phase (no effect phase, no enemies appearing, no
+/// pause at the turn's start).
+fn main_phase_open() -> bool {
+    battle::ENEMY_EFFECT_PHASE.get() == 0 && battle::ENEMIES_APPEARING.get() == 0 && battle::ENEMY_TURN_START_WAIT.get() <= 0
+}
+
+/// Whether an enemy is left to plan this turn (one `enemy_turn_update` would list: in play,
+/// showing info, on the enemies' side, alive, its turn's action not done), and whether one of
+/// them queues its plan with a commit of its own: the plans are not noted for those, so they are
+/// planned only once the other plans are over, and the turn waits for them as the original does.
+fn enemies_to_plan() -> (bool, bool) {
+    let (mut any, mut own) = (false, false);
+    for object in bridge::world::objects(4096) {
+        if object.enabled().get() == 0 || !object.shows_info() || !object.is_enemy() {
+            continue;
+        }
+        let Some(unit) = battle::Unit::of(object).filter(|unit| unit.away().get() == 0 && unit.acted().get() != 1) else { continue };
+        any = true;
+        own |= unit.commits_own_way();
+    }
+    (any, own)
+}
+
+/// Hook on `unit_action_start`: holds back a plan's first walk step until its way is clear, and
+/// its attack's first wait until it is the attack's turn.
+pub fn action_start(unit: Unit) -> Flow<()> {
+    if !enabled() {
+        return Flow::RunOriginal;
+    }
+    let character = unit.character();
+    let next = character.queue_read().get();
+    if next == character.queue_write().get() {
+        return Flow::RunOriginal;
+    }
+    let kind = character.queued(next).kind().get();
+    if kind != ACTION_WALK && kind != ACTION_WAIT_BEFORE_ATTACK {
+        return Flow::RunOriginal;
+    }
+    let mut plans = plans();
+    let Some(at) = plans.list.iter().position(|plan| plan.unit == unit && !plan.over()) else { return Flow::RunOriginal };
+    let wait = {
+        let plan = &plans.list[at];
+        let others = plans.list.iter().filter(|other| other.unit != unit && !other.over());
+        if kind == ACTION_WALK && !plan.walk_started {
+            Some(walk_wait(plan, others))
+        } else if let Some(attack) = plan.attack.as_ref().filter(|a| kind == ACTION_WAIT_BEFORE_ATTACK && a.start == next && !a.started) {
+            Some(attack_wait(plan, attack, others))
+        } else {
+            None
+        }
+    };
+    let Some(mut wait) = wait else { return Flow::RunOriginal };
+    let others_walking = plans.list.iter().any(|other| other.unit != unit && !other.over() && other.moving());
+    let plan = &mut plans.list[at];
+    if kind == ACTION_WALK && !plan.walk_started {
+        // A walk starting while others walk waits a few ticks more, so they do not move in step.
+        let now = bridge::program::TICKS.get();
+        match wait {
+            Some(_) => plan.clear_since = None,
+            None if others_walking => {
+                let since = *plan.clear_since.get_or_insert(now);
+                if now.wrapping_sub(since) < stagger(plan.order) {
+                    wait = Some(format!("a stagger of {} ticks", stagger(plan.order)));
+                }
+            }
+            None => {}
+        }
+    }
+    if let Some(why) = wait {
+        if plan.waiting.as_ref() != Some(&why) {
+            eprintln!("gorky17: enemy moves: plan {} {} waits: {why}", plan.order, plan.name());
+            plan.waiting = Some(why);
+        }
+        character.action().set(None);
+        return Flow::Done(());
+    }
+    plan.waiting = None;
+    if kind == ACTION_WALK {
+        plan.walk_started = true;
+        eprintln!("gorky17: enemy moves: plan {} {} walks", plan.order, plan.name());
+    } else if let Some(attack) = plan.attack.as_mut() {
+        attack.started = true;
+        eprintln!("gorky17: enemy moves: plan {} {} attacks", plan.order, plan.name());
+    }
+    Flow::RunOriginal
+}
+
+/// The most ticks a walk starting while others walk waits for its stagger.
+const STAGGER_TICKS: u32 = 8;
+
+/// A walk's stagger: 0 to `STAGGER_TICKS` ticks, the same for a plan every run (from its order,
+/// not the game's random numbers, so a run plays the same again).
+fn stagger(order: u32) -> u32 {
+    (order.wrapping_mul(0x9e37_79b9) >> 16) % (STAGGER_TICKS + 1)
+}
+
+/// What a plan's walk waits for, if anything.
+fn walk_wait<'a>(plan: &Plan, others: impl Iterator<Item = &'a Plan>) -> Option<String> {
+    let way = plan.way();
+    let last = plan.last();
+    for other in others {
+        let earlier = other.order < plan.order;
+        if (earlier || other.walk_started) && !other.way_left().is_disjoint(&way) {
+            return Some(format!("the way of plan {} {}", other.order, other.name()));
+        }
+        let Some(attack) = other.attack.as_ref().filter(|_| !other.attack_over()) else { continue };
+        if attack.started && other.barrier.is_some() {
+            return Some(format!("the attack of plan {} {}", other.order, other.name()));
+        }
+        if attack.started && !attack.squares.is_disjoint(&way) {
+            return Some(format!("the squares of the attack of plan {} {}", other.order, other.name()));
+        }
+        if earlier && !attack.squares.is_disjoint(&last) {
+            return Some(format!("its last square is in the attack of plan {} {}", other.order, other.name()));
+        }
+    }
+    None
+}
+
+/// What a plan's attack waits for, if anything.
+fn attack_wait<'a>(plan: &Plan, attack: &Attack, others: impl Iterator<Item = &'a Plan>) -> Option<String> {
+    for other in others {
+        if plan.barrier.is_some() {
+            return Some(format!("plan {} {} to be over (no one moves during this attack)", other.order, other.name()));
+        }
+        if other.order < plan.order && other.attack.is_some() && !other.attack_over() {
+            return Some(format!("the attack of plan {} {}", other.order, other.name()));
+        }
+        // An enemy stopped at its own attack does not count: it waits for this one.
+        if other.moving() && !other.way_left().is_disjoint(&attack.squares) {
+            return Some(format!("plan {} {} to walk past", other.order, other.name()));
+        }
+    }
+    None
+}
+
+/// Hook on `fighter_take_hit`: notes the unit hit while the game's code runs (for `rand`).
+pub fn take_hit(this: Unit, damage: i32, weapon: Option<Item>, attacker: Option<Unit>) -> Flow<u32> {
+    if !enabled() {
+        return Flow::RunOriginal;
+    }
+    let outer = HIT_UNIT.lock().unwrap().replace(this);
+    let result = battle::fighter_take_hit::original(this, damage, weapon, attacker);
+    *HIT_UNIT.lock().unwrap() = outer;
+    Flow::Done(result)
+}
+
+/// Hook on `rand`: at the counter-attack roll, the roll made when the attack was committed.
+pub fn rand() -> Flow<i32> {
+    if bridge::caller() != battle::COUNTER_ROLL || !enabled() {
+        return Flow::RunOriginal;
+    }
+    let Some(hit) = *HIT_UNIT.lock().unwrap() else { return Flow::RunOriginal };
+    let plans = plans();
+    let roll = plans
+        .list
+        .iter()
+        .filter_map(|plan| plan.attack.as_ref().filter(|attack| attack.started))
+        .find_map(|attack| attack.rolls.iter().find(|(unit, _)| *unit == hit).map(|&(_, roll)| roll));
+    match roll {
+        Some(roll) => {
+            eprintln!("gorky17: enemy moves: counter-attack roll of {} decided ahead: {roll}", hit.object().name_text());
+            Flow::Done(roll)
+        }
+        None => Flow::RunOriginal,
+    }
+}
+
+/// The enemy whose attack plays now, if any.
+pub fn attacking() -> Option<Unit> {
+    if !enabled() {
+        return None;
+    }
+    let plans = plans();
+    plans.list.iter().find(|plan| plan.attack.as_ref().is_some_and(|a| a.started) && !plan.attack_over()).map(|plan| plan.unit)
+}
+
+/// Hook on `enemy_turn_camera`: while plans play, the attack under way (attacker and target),
+/// else the first walking enemy; otherwise the game's own camera.
+pub fn camera() -> Flow<()> {
+    if !enabled() {
+        return Flow::RunOriginal;
+    }
+    let focus = {
+        let plans = plans();
+        let attacking = plans.list.iter().find_map(|plan| {
+            let attack = plan.attack.as_ref().filter(|a| a.started && !plan.attack_over())?;
+            Some((plan.unit, Some(attack.target)))
+        });
+        attacking.or_else(|| {
+            plans.list.iter().filter(|plan| !plan.over() && plan.moving()).min_by_key(|plan| plan.order).map(|plan| (plan.unit, None))
+        })
+    };
+    match focus {
+        Some((unit, Some((x, y)))) => {
+            bridge::camera::camera_ease_between(Some(unit), x, y);
+            Flow::Done(())
+        }
+        Some((unit, None)) => {
+            bridge::camera::camera_follow(Some(unit));
+            Flow::Done(())
+        }
+        None => Flow::RunOriginal,
+    }
+}
+
+/// Hook on `battle_overlays_draw`: while plans play, the move ranges of all the walking enemies
+/// together, and the reach and area of the attack under way, from the lists each commit made
+/// (the game has one list each, which the next plan overwrites, and an attack switches the move
+/// range off). The game's lists and switch are put back after the draw.
+pub fn overlays_draw(height: f32) -> Flow<()> {
+    if !enabled() {
+        return Flow::RunOriginal;
+    }
+    let (range, attack) = {
+        let plans = plans();
+        if plans.list.is_empty() {
+            return Flow::RunOriginal;
+        }
+        // Only during its waits that show it: a hero's counter-attack after it has its own.
+        let attack = plans.list.iter().find_map(|plan| {
+            let attack = plan.attack.as_ref().filter(|a| a.started && !plan.attack_over())?;
+            let kind = plan.character().action().get()?.kind().get();
+            (kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET).then(|| (attack.reach.clone(), attack.attacker.clone(), attack.area.clone()))
+        });
+        // The attack's squares go before the move ranges (the game draws the move range last,
+        // over the others), so both show.
+        let mut seen: HashSet<Square> = attack.iter().flat_map(|(reach, attacker, area)| reach.iter().chain(attacker).chain(area).copied()).collect();
+        let range: Vec<Square> =
+            plans.list.iter().filter(|plan| !plan.over() && plan.shows_range()).flat_map(|plan| plan.range.iter().copied()).filter(|&square| seen.insert(square)).collect();
+        (range, attack)
+    };
+    let saved = [Overlay::MoveRange, Overlay::Reach, Overlay::Attacker, Overlay::Area].map(Overlay::save);
+    let shown = battle::SHOW_MOVE_RANGE.get();
+    Overlay::MoveRange.set_squares(&range);
+    battle::SHOW_MOVE_RANGE.set(u32::from(!range.is_empty()));
+    if let Some((reach, attacker, area)) = &attack {
+        Overlay::Reach.set_squares(reach);
+        Overlay::Attacker.set_squares(attacker);
+        Overlay::Area.set_squares(area);
+    }
+    battle::battle_overlays_draw::original(height);
+    for list in &saved {
+        list.restore();
+    }
+    battle::SHOW_MOVE_RANGE.set(shown);
+    Flow::Done(())
+}

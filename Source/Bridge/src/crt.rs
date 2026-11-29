@@ -23,6 +23,10 @@ pub fn fopen(path: GameStr, mode: GameStr) -> u32;
 #[game_function(0x004f_6896, cdecl, guess)]
 pub fn fclose(file: u32) -> i32;
 
+/// The C library's rand (0-0x7fff, the MSVC formula); hooked (enemy_moves.rs: a counter-attack roll decided ahead).
+#[game_function(0x004f_8119, cdecl, sure, hook = replace)]
+pub fn rand() -> i32;
+
 /// A block of `bytes` from the game's heap (operator_new), all zero; None if the heap has none.
 pub(crate) fn allocate(bytes: u32) -> Option<std::num::NonZeroU32> {
     let at = operator_new(bytes)?.0;

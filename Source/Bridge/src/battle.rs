@@ -101,9 +101,16 @@ pub struct Unit {
     /// Non-zero while a cutscene hides it ("away").
     #[at(0x3114)]
     away: u32,
+    /// Non-zero from its action queue's first step (kind 1) to its last (kind 2): its busy
+    /// countdown stays at 3 meanwhile.
+    #[at(0x3194)]
+    queue_running: u32,
     /// Its busy countdown (`unit_busy`): above 0 while it moves (3), then counting down.
     #[at(0x319c)]
     busy: i32,
+    /// The item in its hand (a hero's weapon; a counter-attack needs one).
+    #[at(0x3250)]
+    hand: Option<Item>,
     /// Its armour, an item: a hero's worn armour, an enemy's from its template (the armour's
     /// value and immunities, `Item::armour_value`, `Item::immune`).
     #[at(0x3258)]
@@ -114,11 +121,24 @@ pub struct Unit {
     /// Its current action, or none.
     #[at(0x2_4568)]
     action: Option<Action>,
+    /// Set by the script command AIEnemyAppear (from, to): the enemy is to walk in to its
+    /// target square (appear_x, appear_y) while the enemies appear (`ENEMIES_APPEARING`);
+    /// enemy_turn_update clears it as it queues the walk.
+    #[at(0x2_45e8)]
+    appear_pending: u32,
+    #[at(0x2_45ec)]
+    appear_x: i32,
+    #[at(0x2_45f0)]
+    appear_y: i32,
     /// Its square on the battle grid (the planner moves it to each square it tries, then back).
     #[at(0x2_4600)]
     grid_x: i32,
     #[at(0x2_4604)]
     grid_y: i32,
+    /// Set once `enemy_turn_update`'s effect phases have handled it this turn (its start- or
+    /// end-of-turn effects, f_004903d0).
+    #[at(0x2_48a0)]
+    effects_done: u32,
     /// Points at its fighting kind (an int): hits on kind 5 get no side or back bonus, every
     /// attack at a unit of kind 0x12 misses unless the attacker stands on tile 10, 18
     /// (`weapon_attack_roll`, `fighter_take_hit`).
@@ -136,6 +156,11 @@ pub struct Unit {
     /// critical (1.2 times) when two rolls of 0-100 both come out below it.
     #[at(0x2_48b8)]
     critical: Option<Var<f32>>,
+    /// Points at its counter-attack chance (`counterAttack` in its script, a float, percent):
+    /// a hero hit in the enemies' turn counters when `rand() % 1000` is at most 10 times it
+    /// (`fighter_take_hit`; the heroes' scripts set 5 or 10).
+    #[at(0x2_48bc)]
+    counter_attack: Option<Var<f32>>,
     /// Points at its own armour (an int): used instead of its armour item's value when higher.
     #[at(0x2_48d4)]
     armour_bonus: Option<Var<i32>>,
@@ -149,12 +174,22 @@ pub struct Unit {
     /// twice the damage.
     #[at(0x2_48fc)]
     enraged: i32,
+    /// Set by `fighter_take_hit` when its counter-attack roll succeeds (with a count at
+    /// COUNTER_REQUESTS); `enemy_turn_update` then hands the hero to the player
+    /// (`counter_attack_start`) and clears it.
+    #[at(0x2_4900)]
+    counter_pending: u32,
     /// Non-zero (as for most enemies) while there are points to go to (`GOAL_POINT_COUNT`): the
     /// planner then pulls it to the nearest 10000 times as hard; cleared when it gets there.
     #[at(0x2_4904)]
     heading_to_points: u32,
+    /// Its action in this enemies' turn: 0 not yet, 1 done; 2 after the first of two (classes
+    /// whose kind is 0xb or 0xc act twice a turn). `enemy_turn_update` lists the enemies not at 1.
+    #[at(0x2_4908)]
+    acted: i32,
     /// Points at how exposed it is (an int): each point closes a tenth of the gap between an
-    /// attacker's accuracy and 100.
+    /// attacker's accuracy and 100. It is the unit's size too: 1, 4 or 9 grid squares (1×1, 2×2
+    /// or 3×3 from grid_x, grid_y up; `unit_grid_move`).
     #[at(0x2_4a14)]
     exposed: Option<Var<i32>>,
     /// Points at the script variables that steer the enemy planner (`RUNTIME.md`, "Enemy AI"):
@@ -236,10 +271,113 @@ const PLAN_START: u32 = 0x006c_4bc8;
 const PLAN_PATH: u32 = 0x006c_4bcc;
 /// The number of squares in the best plan's path (the start included).
 pub const PLAN_LENGTH: Var<i32> = Var::at(0x006c_4ccc);
+/// The square the best plan attacks (its target).
+pub const PLAN_TARGET_X: Var<i32> = Var::at(0x006c_4cd0);
+pub const PLAN_TARGET_Y: Var<i32> = Var::at(0x006c_4cd4);
 /// The path step the best plan attacks from.
 pub const PLAN_ATTACK_STEP: Var<i32> = Var::at(0x006c_4cd8);
-/// The attack the best plan makes (an object with the attack's vtable); 0 for none.
-pub const PLAN_ATTACK: Var<u32> = Var::at(0x006c_4cdc);
+/// The attack the best plan makes (the enemy's weapon); none without an attack.
+pub const PLAN_ATTACK: Var<Option<Item>> = Var::at(0x006c_4cdc);
+/// How many squares the committed plan's attack covers (`enemy_plan_commit` fills them from
+/// the weapon's area method, vtable 0x108, before `attack_start`).
+pub const PLAN_AREA_COUNT: Var<i32> = Var::at(0x006c_4ec8);
+/// Where the committed plan's attack squares are: x, y as two signed bytes each.
+const PLAN_AREA: u32 = 0x006c_3310;
+
+/// The square `index` of the committed plan's attack (`PLAN_AREA_COUNT` of them).
+pub fn plan_area_square(index: i32) -> (i32, i32) {
+    let at = PLAN_AREA + index.clamp(0, 1023) as u32 * 2;
+    (crate::machine::rd8(at) as i8 as i32, crate::machine::rd8(at + 1) as i8 as i32)
+}
+/// The battle's square overlays (`battle_overlays_draw`) switched on: the enemy's reach and
+/// its own squares (set by the queued step 0x32), the hit area (0x33; both off when that wait
+/// ends) and the move range (0x31, off at 0x32). The lists are filled by the enemy commit, and
+/// the area, by the planner too.
+pub const SHOW_REACH: Var<u32> = Var::at(0x006c_4ed0);
+pub const SHOW_AREA: Var<u32> = Var::at(0x006c_4ed4);
+pub const SHOW_MOVE_RANGE: Var<u32> = Var::at(0x006c_4ed8);
+
+/// One of the square lists `battle_overlays_draw` draws.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Overlay {
+    /// The squares the enemy can walk to, from where it stands (x, y as two words each).
+    MoveRange,
+    /// The squares its attack reaches from the attack square (x, y as signed bytes, 4 bytes
+    /// each).
+    Reach,
+    /// The squares it covers on the attack square (x, y as two words each).
+    Attacker,
+    /// The squares the attack hits (`plan_area_square`).
+    Area,
+}
+
+/// A list's contents, kept to be put back (`Overlay::save`).
+pub struct SavedOverlay {
+    list: Overlay,
+    count: i32,
+    bytes: Vec<u8>,
+}
+
+impl Overlay {
+    /// Where the list and its count are, its entry size, how many entries fit (up to the next
+    /// list), and whether its coordinates are bytes.
+    const fn place(self) -> (u32, u32, u32, u32, bool) {
+        match self {
+            Overlay::MoveRange => (0x006c_13d0, 0x006c_4ecc, 8, 1000, false),
+            Overlay::Reach => (0x006c_3ae0, 0x006c_4ec4, 4, 1000, true),
+            Overlay::Attacker => (0x006c_12d0, 0x006c_12cc, 8, 32, false),
+            Overlay::Area => (PLAN_AREA, 0x006c_4ec8, 2, 1000, true),
+        }
+    }
+    fn count(self) -> u32 {
+        let (_, count, _, capacity, _) = self.place();
+        (crate::machine::rd32(count) as i32).clamp(0, capacity as i32) as u32
+    }
+    /// Its squares now.
+    pub fn squares(self) -> Vec<(i32, i32)> {
+        use crate::machine::{rd32, rd8};
+        let (list, _, size, _, bytes) = self.place();
+        (0..self.count())
+            .map(|i| {
+                let at = list + i * size;
+                if bytes { (rd8(at) as i8 as i32, rd8(at + 1) as i8 as i32) } else { (rd32(at) as i32, rd32(at + 4) as i32) }
+            })
+            .collect()
+    }
+    /// Puts `squares` in the list (as many as fit).
+    pub fn set_squares(self, squares: &[(i32, i32)]) {
+        use crate::machine::{wr32, wr8};
+        let (list, count, size, capacity, bytes) = self.place();
+        let squares = &squares[..squares.len().min(capacity as usize)];
+        for (i, &(x, y)) in squares.iter().enumerate() {
+            let at = list + i as u32 * size;
+            if bytes {
+                wr8(at, x as i8 as u8);
+                wr8(at + 1, y as i8 as u8);
+            } else {
+                wr32(at, x as u32);
+                wr32(at + 4, y as u32);
+            }
+        }
+        wr32(count, squares.len() as u32);
+    }
+    /// Its contents, to be put back with `restore`.
+    pub fn save(self) -> SavedOverlay {
+        let (list, count, size, _, _) = self.place();
+        let bytes = (0..self.count() * size).map(|i| crate::machine::rd8(list + i)).collect();
+        SavedOverlay { list: self, count: crate::machine::rd32(count) as i32, bytes }
+    }
+}
+
+impl SavedOverlay {
+    /// Puts the saved contents back.
+    pub fn restore(&self) {
+        let (list, count, _, _, _) = self.list.place();
+        crate::machine::write_bytes(list, &self.bytes);
+        crate::machine::wr32(count, self.count as u32);
+    }
+}
+
 /// The planner's best plan as a whole: score, path, length, target square, attack step and
 /// attack (0x6c4bc8 to 0x6c4ce0).
 const PLAN_WORDS: usize = 70;
@@ -275,6 +413,16 @@ impl Hero {
 }
 
 impl Unit {
+    /// A fighter (a world object that `is_fighter`) as a battle unit; none for anything else.
+    pub fn of(object: crate::world::WorldObject) -> Option<Unit> {
+        object.is_fighter().then(|| Unit(object.0))
+    }
+    /// True when its class queues its plan with a commit of its own (vtable 0xe4; three fighter
+    /// classes, 0x50d290, 0x50d378 and 0x50d718: one queues up to two attacks, one is put on its
+    /// last square at the commit), not `enemy_plan_commit`.
+    pub fn commits_own_way(self) -> bool {
+        !self.object().has_entry(0xe4, enemy_plan_commit::FUNCTION)
+    }
     /// The unit as a world object.
     pub fn object(self) -> crate::world::WorldObject {
         crate::world::WorldObject(self.0)
@@ -324,6 +472,11 @@ pub const ACTION_ANIMATION: u32 = 0x16;
 pub const ACTION_WAIT_BEFORE_ATTACK: u32 = 0x32;
 /// An action kind: the wait showing the attacker and the target (45 ticks, the camera on them).
 pub const ACTION_WAIT_SHOWING_TARGET: u32 = 0x33;
+/// An action kind: an enemy attack's last step: done once the attack's effects are over and any
+/// counter-attack it brought has been played (COUNTERS_DUE, COUNTER_HERO).
+pub const ACTION_AWAIT_COUNTERS: u32 = 0x34;
+/// An action kind: a walk to the next path square (a world point).
+pub const ACTION_WALK: u32 = 0x11;
 
 /// Non-zero during the enemies' turn (enemy_turn_start sets it, enemy_turn_end clears it).
 pub const ENEMY_TURN_RUNNING: Var<u32> = Var::at(0x006c_4e88);
@@ -339,14 +492,28 @@ pub const ENEMY_TURN_EFFECT_WAIT: Var<i32> = Var::at(0x006c_4ebc);
 /// shows (a hero too); while that unit is dead the effect phases wait until fighter_tick clears
 /// it at the end of its fade-out (death_wait.rs).
 pub const ACTING_ENEMY: Var<Option<Unit>> = Var::at(0x006c_4e8c);
+/// The enemies' turn's effect phase: 1 the start-of-turn effects on the enemies (before their moves), 2 the end-of-turn effects on the heroes (after them, then the turn ends), 0 between (the main phase and the enemies appearing).
+pub const ENEMY_EFFECT_PHASE: Var<u32> = Var::at(0x006c_4eb8);
+/// Set while the enemies the battle's script adds this turn appear (CombatEnemiesAppear, after the main phase): each walks in, one after the other.
+pub const ENEMIES_APPEARING: Var<u32> = Var::at(0x006c_4e9c);
+/// 1 from enemy_turn_update's main phase (the enemies' own moves) to its next tick; 0 in its other phases. fighter_take_hit rolls a hero's counter-attack only while it is set.
+pub const ENEMY_MAIN_PHASE: Var<u32> = Var::at(0x006c_4ee8);
+/// How many heroes have a counter-attack due (fighter_take_hit counts each successful roll; enemy_turn_update counts them again as it hands them over).
+pub const COUNTER_REQUESTS: Var<i32> = Var::at(0x006c_1294);
+/// Set while counter-attacks are due: an attack's last step (kind `ACTION_AWAIT_COUNTERS`) sets it and waits, and enemy_turn_update hands the heroes over instead of planning.
+pub const COUNTERS_DUE: Var<u32> = Var::at(0x0059_2a6c);
+/// The hero counter-attacking now (none when none).
+pub const COUNTER_HERO: Var<Option<Unit>> = Var::at(0x006c_4ee4);
+/// Where `fighter_take_hit` rolls a hit hero's counter-attack (its call of `rand` returns here).
+pub const COUNTER_ROLL: crate::Caller = crate::Caller(0x0049_14a4);
 
-/// A unit's busy countdown (+0x319c) above 0: 3 while it moves, then counts down; enemy_turn_update waits on the acting enemy until it is 0.
-#[game_function(0x0042_2590, untyped, sure)]
-pub fn unit_busy();
+/// A unit's busy countdown (+0x319c) above 0: 3 while it moves, then counts down; enemy_turn_update waits on the acting enemy until it is 0; hooked (enemy_moves.rs: an enemy whose plan goes on by itself lets the turn move on).
+#[game_function(0x0042_2590, fastcall, sure, hook = replace)]
+pub fn unit_busy(unit: Unit) -> bool;
 
-/// Starts a unit's current action (+0x24568) by its kind; the wait actions 0x32 and 0x33 set the countdown +0x32bc to 15 and 45 and the camera mode 0x6c4eac to 90 (enemy_turn.rs).
-#[game_function(0x0042_3680, untyped, guess)]
-pub fn unit_action_start();
+/// Takes the next step from a unit's action queue (queue_read) as its current action (+0x24568; none when the queue is empty) and starts it by its kind; the wait actions 0x32 and 0x33 set the countdown +0x32bc to 15 and 45 and the camera mode 0x6c4eac to 90 (enemy_turn.rs); character_update calls it when there is no current action or the current one is done; hooked (enemy_moves.rs: holds a step back).
+#[game_function(0x0042_3680, fastcall, sure, hook = replace)]
+pub fn unit_action_start(unit: Unit);
 
 /// One tick of a unit's current action, true when it is done: kind 0x16 counts down its own ticks (an animation's length), 0x32 and 0x33 the countdown +0x32bc.
 #[game_function(0x0042_4df0, untyped, guess)]
@@ -535,6 +702,10 @@ pub fn enemy_turn_text();
 #[game_function(0x0045_4c80, thiscall, sure, hook = replace)]
 pub fn enemy_turn_mode_update(mode: BattleMode) -> u32;
 
+/// The camera in the enemies' turn (cdecl, no arguments; each tick): on a spawning unit's square while it spawns, else eases between ACTING_ENEMY and its target square (0x6c4eb0, 0x6c4eb4) while the attack framing countdown 0x6c4eac runs, else follows ACTING_ENEMY (camera_follow); hooked (enemy_moves.rs: the attacking or walking enemy while several act).
+#[game_function(0x0045_4cb0, cdecl, sure, hook = replace)]
+pub fn enemy_turn_camera();
+
 /// Fastcall on the interface object 0x650710: the unit on the tile under the mouse into HOVERED_UNIT (none for an empty tile, a deleted or away unit); the target modes call it each update.
 #[game_function(0x0045_4eb0, untyped, sure)]
 pub fn unit_under_mouse();
@@ -574,6 +745,9 @@ pub fn enter_aim_mode(item: Item);
 /// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle (character_screen_rect); called by mode draws; hooked (selection_brackets.rs).
 #[game_function(0x0045_b920, cdecl, sure, hook = replace)]
 pub fn selection_brackets_draw();
+/// Cdecl (hero): the hero's counter-attack in the enemies' turn (enemy_turn_update, for a hero with counter_pending): the camera on it, its "defend_end" animation, then the aim mode with its weapon (or its fists), so the player picks the target.
+#[game_function(0x0045_bd70, untyped, sure)]
+pub fn counter_attack_start();
 
 /// Thiscall on the battle grid, (user x, y, target x, y, item): as use_healing_item when the target is near enough, then the user's action is spent; 1 when in reach.
 #[game_function(0x0047_ba50, untyped, sure)]
@@ -592,6 +766,9 @@ pub fn fighter_tick();
 #[game_function(0x0048_eed0, thiscall, sure)]
 pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
 
+/// Fastcall on a fighter: it can attack now (not attackLock, not frozen, not tranquilized); the enemy planner's scores and the counter-attack roll in fighter_take_hit ask it.
+#[game_function(0x0048_f990, fastcall, sure)]
+pub fn unit_can_attack(unit: Unit) -> bool;
 /// A fighter's skill with a weapon (by id), in percent: 10 x its level with it (item_level_for_hero; 100 below level 1); weapon_attack_roll's damage clusters at this share.
 #[game_function(0x0048_fe10, thiscall, sure)]
 pub fn fighter_weapon_skill(this: Unit, weapon_id: u32) -> i32;
@@ -606,9 +783,9 @@ pub fn fighter_death();
 #[game_function(0x0049_0e80, untyped, guess)]
 pub fn fighter_hit();
 
-/// Thiscall on a fighter, (damage, weapon, attacker): what a hit does to it: +2 from the side and +4 from behind (unless its kind is 5), 0 when immune to the weapon's damage type (the bestiary or its armour item; bestiary_reveal), a hero's armour subtracted, an enemy's armour class taking the weapon's light, medium or heavy share, half while defending, 1.5 times while frozen; then the health, rage and the summary's counts.
-#[game_function(0x0049_0f10, untyped, sure)]
-pub fn fighter_take_hit();
+/// Thiscall on a fighter, (damage, weapon, attacker): what a hit does to it: +2 from the side and +4 from behind (unless its kind is 5), 0 when immune to the weapon's damage type (the bestiary or its armour item; bestiary_reveal), a hero's armour subtracted, an enemy's armour class taking the weapon's light, medium or heavy share, half while defending, 1.5 times while frozen; then the health, rage and the summary's counts. A hero hit in the main phase may roll a counter-attack (COUNTER_ROLL); hooked (enemy_moves.rs: that roll decided ahead).
+#[game_function(0x0049_0f10, thiscall, sure, hook = replace)]
+pub fn fighter_take_hit(this: Unit, damage: i32, weapon: Option<Item>, attacker: Option<Unit>) -> u32;
 
 /// The heroes' threat on a grid square: the sum of its threat bytes, one per hero (hero_threat_map); only the enemy planner's scores call it; hooked (enemy_ai.rs: capped in the second search).
 #[game_function(0x0049_4f90, thiscall, sure, hook = replace)]
@@ -642,6 +819,12 @@ pub fn screen_to_world(x: Var<f32>, y: Var<f32>, z: Var<f32>, ground: f32);
 #[game_function(0x0049_7b90, cdecl, guess, hook = replace)]
 pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> u32;
 
+/// Draws the battle's square overlays switched on (SHOW_REACH, SHOW_AREA, SHOW_MOVE_RANGE) from
+/// their lists (`Overlay`), each in its own colour, raised by `height`; called by the battle's
+/// draw. Hooked (enemy_moves.rs: the lists of the enemies moving at the same time).
+#[game_function(0x0049_7f60, cdecl, sure, hook = replace)]
+pub fn battle_overlays_draw(height: f32);
+
 /// (opening) starts the enemies' turn: the EnemyStartTurn script, the turn's flags, the start countdown 0x6c4ea0 (80 ticks; 0 when opening is set: the battle's first turn, the enemies appearing).
 #[game_function(0x0049_8310, untyped, sure)]
 pub fn enemy_turn_start();
@@ -650,9 +833,9 @@ pub fn enemy_turn_start();
 #[game_function(0x0049_8550, untyped, guess)]
 pub fn enemy_turn_end();
 
-/// The enemies' turn, one tick: waits on the countdowns ENEMY_TURN_*_WAIT and the acting enemy (ACTING_ENEMY, unit_busy; in the effect phases, on a dead one until it is cleared); picks the next enemy.
-#[game_function(0x0049_8650, untyped, sure)]
-pub fn enemy_turn_update();
+/// The enemies' turn, one tick: waits on the countdowns ENEMY_TURN_*_WAIT and the acting enemy (ACTING_ENEMY, unit_busy; in the effect phases, on a dead one until it is cleared); picks the next enemy; hooked (enemy_moves.rs).
+#[game_function(0x0049_8650, cdecl, sure, hook = replace)]
+pub fn enemy_turn_update() -> u32;
 
 /// Fastcall (enemy): plans the enemy's move and attack (`RUNTIME.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2.
 #[game_function(0x0049_8d30, untyped, sure)]

@@ -14,8 +14,9 @@
 //!
 //! **The hook** (`replace` on `enemy_turn_mode_update`, the original always runs after it):
 //! each tick, a countdown that has gone up since the last tick was just set, and is cut to the
-//! share (at least 1 tick unless the share is 0). The acting enemy's counter is cut only while its current action is
-//! one of the two waits. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
+//! share (at least 1 tick unless the share is 0). The acting enemy's counter (the attacking
+//! one's while several enemies' plans play, enemy_moves.rs) is cut only while its current action
+//! is one of the two waits. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
 //! share of the pause after an attacking enemy (before the next one starts);
 //! `--original-enemy-pauses` keeps the original lengths.
 
@@ -40,7 +41,9 @@ pub fn update() -> Flow<u32> {
     shorten(&mut seen[0], battle::ENEMY_TURN_START_WAIT, share, true, "turn start");
     shorten(&mut seen[1], battle::ENEMY_TURN_AFTER_ATTACK_WAIT, gap, true, "before the next enemy");
     shorten(&mut seen[2], battle::ENEMY_TURN_EFFECT_WAIT, share, true, "effect");
-    if let Some(enemy) = battle::ACTING_ENEMY.get() {
+    // The enemy whose attack plays (several enemies' plans may play at once, enemy_moves.rs),
+    // else the acting one.
+    if let Some(enemy) = super::enemy_moves::attacking().or_else(|| battle::ACTING_ENEMY.get()) {
         let kind = enemy.action().get().map_or(0, |action| action.kind().get());
         let waiting = kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET;
         let what = if kind == ACTION_WAIT_SHOWING_TARGET { "showing the target" } else { "before an attack" };

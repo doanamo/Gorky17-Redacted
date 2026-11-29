@@ -73,6 +73,10 @@ pub struct Character {
     /// the kill (f_0048fd40).
     #[at(0x2_48d8)]
     state_attacker: Option<Character>,
+    /// A second poison count by level, as `poisoned` (5, 10 or 15 health at the start of its
+    /// side's turn, f_004903d0); what sets it was not read.
+    #[at(0x2_48dc)]
+    poisoned_too: i32,
     #[at(0x2_48e0)]
     frozen: i32,
     /// Poisoned, by level (fighter_start_state sets 3; 0 when not): the start of its side's turn
@@ -80,6 +84,10 @@ pub struct Character {
     /// (fighter_hit), shown as an effect on it.
     #[at(0x2_48e4)]
     poisoned: i32,
+    /// Burning (non-zero while it burns): the start of its side's turn (f_004903d0) takes 20
+    /// health, shown as an effect on it.
+    #[at(0x2_48e8)]
+    burning: i32,
     /// Turns left tranquilized (fighter_start_state; 0 when not): it can neither move nor attack.
     #[at(0x2_48f4)]
     tranquilized: i32,
@@ -188,12 +196,20 @@ pub struct QueuedAction {
     /// `ACTION_WAIT`: the ticks left; each tick takes one, and the step is done at 0.
     #[at(0x4)]
     count: i32,
+    /// `ACTION_PLACE`: the grid square it puts the character on.
+    #[at(0x8)]
+    square_x: i32,
+    #[at(0xc)]
+    square_y: i32,
 }
 
 /// The steps in a character's action queue.
 pub const ACTION_QUEUE_LENGTH: u32 = 512;
 /// A queued step that waits its `count` of ticks.
 pub const ACTION_WAIT: u32 = 0x16;
+/// A queued step that puts the character on a grid square (`unit_grid_move`; heroes and
+/// fighters only): an enemy's plan queues one at its attack square and one at its last square.
+pub const ACTION_PLACE: u32 = 10;
 /// A queued step that starts the death's fade-out (`fading`); done at once.
 pub const ACTION_START_FADE: u32 = 0x2c;
 /// A queued step that ends the draw state (back to 0).

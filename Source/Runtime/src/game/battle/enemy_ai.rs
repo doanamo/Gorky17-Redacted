@@ -54,7 +54,7 @@ const AFTER_ATTACK_WAIT: i32 = 80;
 /// Hook on `enemy_plan_commit`: a second search when the plan has no attack. Always lets the
 /// original queue the plan.
 pub fn commit(unit: Unit) -> Flow<()> {
-    if !crate::state().aggressive_enemies || battle::PLAN_ATTACK.get() != 0 || heading_to_points(unit) {
+    if !crate::state().aggressive_enemies || battle::PLAN_ATTACK.get().is_some() || heading_to_points(unit) {
         return Flow::RunOriginal;
     }
     let (Some(mode), Some(attack), Some(defense), Some(distance), Some(move_lock), Some(walk)) = (
@@ -90,7 +90,7 @@ pub fn commit(unit: Unit) -> Flow<()> {
         return Flow::RunOriginal;
     }
     let length = battle::PLAN_LENGTH.get();
-    let attacks = battle::PLAN_ATTACK.get() != 0;
+    let attacks = battle::PLAN_ATTACK.get().is_some();
     if attacks && battle::PLAN_ATTACK_STEP.get() == length - 1 {
         battle::ENEMY_TURN_AFTER_ATTACK_WAIT.set(AFTER_ATTACK_WAIT);
     }

@@ -43,6 +43,11 @@ impl WorldObject {
     /// +0x74: name, health and the known immunities, `cursor_text_draw`; not the heroes).
     #[slot(0x74)]
     pub fn shows_info(self) -> bool;
+    /// True when the character fights on the enemies' side (vtable +0xd8; ask only objects
+    /// that show info: an item's slot +0xd8 is its charges). `enemy_turn_update` lists these
+    /// for the turn and for the start-of-turn effects.
+    #[slot(0xd8)]
+    pub fn is_enemy(self) -> bool;
 }
 
 impl WorldObject {

@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards, weapon_levels};
+use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -53,7 +53,22 @@ pub fn install() {
             death_wait::release();
             enemy_turn::update()
         }),
-        battle::enemy_plan_commit::replace(enemy_ai::commit),
+        // The second search first (enemy_ai.rs), then the game queues the plan, then the plan is
+        // noted for the enemies' moves at the same time (enemy_moves.rs).
+        battle::enemy_plan_commit::replace(|unit| {
+            let _ = enemy_ai::commit(unit);
+            let first = enemy_moves::before_commit(unit);
+            battle::enemy_plan_commit::original(unit);
+            enemy_moves::committed(unit, first);
+            Flow::Done(())
+        }),
+        battle::enemy_turn_update::replace(enemy_moves::turn_update),
+        battle::enemy_turn_camera::replace(enemy_moves::camera),
+        battle::battle_overlays_draw::replace(enemy_moves::overlays_draw),
+        battle::unit_busy::replace(enemy_moves::busy),
+        battle::unit_action_start::replace(enemy_moves::action_start),
+        battle::fighter_take_hit::replace(enemy_moves::take_hit),
+        bridge::crt::rand::replace(enemy_moves::rand),
         location::level_init::entry(|| {
             enemy_health::level_made();
             double_hit::level_made();
