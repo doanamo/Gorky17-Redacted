@@ -63,28 +63,13 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
 
-### In the port
-
-- `ReproEnemyDamage.sh`'s header says an RC28 hits Trantigne for 25 between frames 3500 and 5000 with the table and 11 without, but both runs lose 24 there (48 to 24, 60 to 36), also with an unchanged build: find what hits her then and correct the header [Verify · Low]
-
 ## Frame rate
 
 - Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
 
 ## Interface
 
-- On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
-- Check on screen the item list (`item_list.rs`) out of battle (the backpack button and the give button there: ammo and armour hidden, then listed), for a weapon whose hero has no stack of its ammo (the cell shows 0), and with Hutchens owning a weapon he can't use (listed with the "can't use" mark) [Low]
-- Check the heal button (`walk_heal.rs`) with medical kits in the bag (a hero 80 down with two tapes keeps the kit), with MacFadden in the party (each heal is hers: a bandage should give 41), with a full late-game bag and many badly hurt heroes (no stutter when the tooltip first shows; the log says when the plan's search was cut short) and in another GOG release (its face is taken from fixed places in game_box.spr) [Low]
-- Check on screen the item order (`item_order.rs`) in the battle panel's item list and the inventory's three tabs with a full late-game bag (strikes, throwables, melee weapons, vests, healing items), and after a drop and a give [Low]
-- Show the weapon badges (damage and level, `item_badges.rs`) in the chest screen's item rows too (`f_00456c60` draws each picture with `fit_sprite_in_rect` in a rectangle on its stack; the hook needs that screen's rectangles) [Low]
-- Check on screen that a click while aiming that would hit no enemy (empty ground or only the party) does nothing but the refusal sound (`empty_attack.rs`), that a blast reaching an enemy and a hero still goes off, and that the Time Bomb, Decoy (refused on a taken tile) and Napalm Launcher, a barrel and an air strike still work [Medium]
-- Check on screen the unit cards, attack preview and attack cards (`unit_cards.rs`, `attack_preview.rs`, `attack_cards.rs`) with several enemies in one blast (their layout, and that every one keeps its card while the attack plays), a missed attack (the cards should still stay until it ends), the lost health's shrink with several targets and with two strikes (Garcia, the Squeaker), an enemy that moves after its attack (its target's card should go a second after the attack, not at the move's end), in widescreen, the health bar's pulsing part in Metal and the Software Renderer, with an air strike (compare its 100% efficiency range with real hits), with a weapon that can miss, an enemy whose armour class is known, an immune enemy and a hit from behind, and compare the shown range with the damage numbers of a few hits [Medium]
-- Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
-- Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses; `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
 - Fix the game's typo in `string.tab` 807, "Odłona przed środkami trującymi" ("Osłona"), in `texts.txt` [Low]
-- Check our German, Spanish, French and Russian lines of `texts.txt` against those releases (only English and Polish have been compared with their release's own texts): their style next to the game's own status labels (string.tab 526-530) and menu texts (300-311), that the Russian release's fonts draw Windows-1251 Cyrillic, and that the menu font has the accented letters (quick save toast and slot) [Low]
-- Show a hero hidden behind an enemy's body (e.g. behind the Puppet, whose back is its only weak side) as a see-through outline drawn over the enemy, in every battle; off with an `--original-…` switch [Medium]
 
 ## Gameplay
 

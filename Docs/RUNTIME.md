@@ -774,7 +774,7 @@ Entry point `video_skip.rs`.
 
 ### The port's own texts
 - **`texts.txt`** (`texts.rs`) holds texts the game lacks, keyed, in the six languages GOG sells (English, German, Spanish, French, Polish, Russian; one release each, same exe). The language is the first `languages` entry of `Game/goggame-1207658744.info` (`pl-PL`); with none, or a language without a line, English is shown.
-- **Code pages:** the game draws its texts' bytes as they are: Polish string.tab is Windows-1250 and its fonts draw it, so a text is encoded to Windows-1250 (Polish), 1251 (Russian) or 1252 (the others). Texts drawn with the main menu's font (status label, quick save) are lower case: that font has no capital letters (a test checks it). Only the English and Polish texts have been seen in their release (`TODO.md`).
+- **Code pages:** the game draws its texts' bytes as they are: Polish string.tab is Windows-1250 and its fonts draw it, so a text is encoded to Windows-1250 (Polish), 1251 (Russian) or 1252 (the others). Texts drawn with the main menu's font (status label, quick save) are lower case: that font has no capital letters (a test checks it). Only the English and Polish texts have been seen in their release.
 
 ### The developer console
 - **The game's debug flag comes only from a secret command-line switch** and also arms developer keys and a log file; the port sets it only while the console runs (`console.rs`). See `DATAMINE.md`. Developer keys read from the decompiled code, not each tried.
