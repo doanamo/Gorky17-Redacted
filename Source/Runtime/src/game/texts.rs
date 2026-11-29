@@ -22,6 +22,21 @@ pub const ATTACK_DAMAGE: &str = "attack_damage";
 pub const ATTACK_HIT: &str = "attack_hit";
 /// The panel's heal button out of battle, in its tooltip (walk_heal.rs).
 pub const HEAL_PARTY: &str = "heal_party";
+/// The quick slot's name in the load and save menus, also the name its saves get, and the toasts
+/// of the quick save and load keys (quick_save.rs).
+pub const QUICK_SAVE: &str = "quick_save";
+pub const QUICK_SAVED: &str = "quick_saved";
+pub const QUICK_LOADED: &str = "quick_loaded";
+pub const QUICK_CANNOT_SAVE: &str = "quick_cannot_save";
+pub const QUICK_CANNOT_LOAD: &str = "quick_cannot_load";
+pub const QUICK_NONE: &str = "quick_none";
+
+/// Every key the code uses.
+#[cfg(test)]
+const KEYS: [&str; 10] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE];
+/// The keys drawn with the main menu's font, which has no capital letters.
+#[cfg(test)]
+const MENU_FONT_KEYS: [&str; 7] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE];
 
 /// The texts, built in.
 const FILE: &str = include_str!("texts.txt");
@@ -133,7 +148,12 @@ mod tests {
             assert!(text.chars().all(|c| code_page_byte(language, c).is_some()), "{key} {language}: {text} has a letter its code page lacks");
             assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: no English line");
         }
-        assert!(lines.iter().any(|l| l.0 == FROZEN));
+        for key in KEYS {
+            assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: not in texts.txt");
+        }
+        for &(key, language, text) in lines.iter().filter(|l| MENU_FONT_KEYS.contains(&l.0)) {
+            assert_eq!(text, text.to_lowercase(), "{key} {language}: the menu font has no capital letters");
+        }
     }
 
     #[test]

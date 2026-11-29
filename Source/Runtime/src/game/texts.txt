@@ -38,3 +38,44 @@ heal_party  es  Curar al grupo
 heal_party  fr  Soigner l'équipe
 heal_party  pl  Ulecz drużynę
 heal_party  ru  Вылечить отряд
+
+# Quick save and load (quick_save.rs), all drawn with the main menu's font, which has no capital
+# letters (the game's own menu texts are lower case too: string.tab 300-311, Polish "zapisz grę",
+# "odczytaj grę", "wolna pozycja"). quick_save is the quick slot's name in the load and save menus,
+# beside the game's 30 slots, and the name its saves get. The others are the toast after the keys.
+quick_save  en  quick save
+quick_save  de  schnellspeicherung
+quick_save  es  guardado rápido
+quick_save  fr  sauvegarde rapide
+quick_save  pl  szybki zapis
+quick_save  ru  быстрое сохранение
+quick_saved  en  quick saved
+quick_saved  de  spiel gespeichert
+quick_saved  es  partida guardada
+quick_saved  fr  partie sauvegardée
+quick_saved  pl  gra zapisana
+quick_saved  ru  игра сохранена
+quick_loaded  en  quick loaded
+quick_loaded  de  spiel geladen
+quick_loaded  es  partida cargada
+quick_loaded  fr  partie chargée
+quick_loaded  pl  gra odczytana
+quick_loaded  ru  игра загружена
+quick_cannot_save  en  cannot save here
+quick_cannot_save  de  speichern hier nicht möglich
+quick_cannot_save  es  aquí no se puede guardar
+quick_cannot_save  fr  impossible de sauvegarder ici
+quick_cannot_save  pl  nie można tu zapisać gry
+quick_cannot_save  ru  здесь нельзя сохраниться
+quick_cannot_load  en  cannot load here
+quick_cannot_load  de  laden hier nicht möglich
+quick_cannot_load  es  aquí no se puede cargar
+quick_cannot_load  fr  impossible de charger ici
+quick_cannot_load  pl  nie można tu odczytać gry
+quick_cannot_load  ru  здесь нельзя загрузиться
+quick_none  en  no quick save yet
+quick_none  de  noch keine schnellspeicherung
+quick_none  es  aún no hay guardado rápido
+quick_none  fr  pas encore de sauvegarde rapide
+quick_none  pl  brak szybkiego zapisu
+quick_none  ru  быстрого сохранения еще нет

@@ -14,7 +14,8 @@
 //!   running, no battle and `game_state_blocks_save()` false (`build_main_menu`).
 //! * **Load** is the load slot's click (`continue_game::load_slot`).
 //!
-//! **The toast** (top left, "quick saved" and so on) is drawn with the main menu's own text routine
+//! **The toast** (top left, "quick saved" and so on, in the release's language from `texts.txt`
+//! like the slot's name) is drawn with the main menu's own text routine
 //! (`draw_menu_text`, `f_0047b160`, on a font object: the menu's exists only while the menu is up,
 //! so we make our own the same way; x, y with the text centred on x, text, scale, colour
 //! 0x00GGGGGG, a flag). The menu blends its text additively, so the fade is the grey going down to
@@ -35,6 +36,7 @@ use bridge::program::{CURRENT_SCREEN, CURRENT_LEVEL, SCREEN_LOCATION, game_file_
 use bridge::renderer::{BLEND_ADD, pop_blend_mode, push_blend_mode, set_blend_mode};
 use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
 use bridge::{Flow, GameStr, with_game_str};
+use crate::game::texts;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
@@ -42,7 +44,6 @@ use winit::keyboard::KeyCode;
 
 /// The quick slot's number: after the original's 30.
 pub const SLOT: u32 = 31;
-const TEXT: &[u8] = b"quick save";
 /// `game_file_path`'s kind for a save's picture (`SaveGame\<name>.bmp`).
 const PICTURE_PATH: u32 = 10;
 /// `game_file_open`'s mode that creates the file.
@@ -54,12 +55,14 @@ const TOAST_Y: f32 = 24.0;
 const TOAST_SCALE: f32 = 0.5;
 const TOAST_HOLD: u32 = 1500;
 const TOAST_FADE: u32 = 1000;
-/// The text and when it started (`Clock::now`, which, unlike `GetTickCount`'s reading, leaves the
-/// deterministic clock where it is).
-static TOAST: Mutex<Option<(String, Duration)>> = Mutex::new(None);
+/// The text (in the game's code page) and when it started (`Clock::now`, which, unlike
+/// `GetTickCount`'s reading, leaves the deterministic clock where it is).
+static TOAST: Mutex<Option<(Vec<u8>, Duration)>> = Mutex::new(None);
 
-fn toast(text: &str) {
-    *TOAST.lock().unwrap() = Some((text.to_string(), crate::state().clock.now()));
+/// Shows the text of `key` (texts.txt).
+fn toast(key: &str) {
+    let state = crate::state();
+    *TOAST.lock().unwrap() = Some((state.texts.get(key).to_vec(), state.clock.now()));
 }
 
 /// Our own copy of the menu's font (the menu's is only there while the menu is), made the way
@@ -87,7 +90,7 @@ pub fn draw_toast() {
     let level = if age < TOAST_HOLD { 1.0 } else { 1.0 - (age - TOAST_HOLD) as f32 / TOAST_FADE as f32 };
     let grey = (level * 255.0) as u32;
     let colour = grey << 16 | grey << 8 | grey;
-    with_game_str(text.as_bytes(), |text| {
+    with_game_str(&text, |text| {
         let width = menu_text_width(font, text) as f32;
         let x: f32 = TOAST_X + width * TOAST_SCALE / 2.0;
         push_blend_mode();
@@ -123,7 +126,7 @@ pub fn key(code: KeyCode, pressed: bool, repeat: bool, cmd: bool) -> bool {
 /// their first item (always in view in the scrolling list).
 pub fn add_slots() {
     for (menu, load) in [(LOAD_MENU, true), (SAVE_MENU, false)] {
-        let (Some(menu), Some(item)) = (menu.get(), with_game_str(TEXT, |text| MenuItem::new_slot(text, SLOT, load))) else { continue };
+        let (Some(menu), Some(item)) = (menu.get(), with_game_str(crate::state().texts.get(texts::QUICK_SAVE), |text| MenuItem::new_slot(text, SLOT, load))) else { continue };
         menu.insert_first(item);
     }
 }
@@ -203,21 +206,21 @@ pub fn frame() -> Flow {
     let in_game = CURRENT_LEVEL.get().is_some() && CURRENT_SCREEN.get() == SCREEN_LOCATION;
     if request == SAVE {
         if in_game && can_save() {
-            with_game_str(TEXT, save);
+            with_game_str(crate::state().texts.get(texts::QUICK_SAVE), save);
             sound_slot_play(KEY_ACCEPT_SOUND, INTERFACE_SOUND_PLACE, 1.0);
             eprintln!("gorky17: quick save: slot {SLOT}");
-            toast("quick saved");
+            toast(texts::QUICK_SAVED);
         } else {
             eprintln!("gorky17: quick save: not possible here");
-            toast("cannot save here");
+            toast(texts::QUICK_CANNOT_SAVE);
         }
     } else if in_game && crate::game::menus::continue_game::slot_exists(SLOT) {
         eprintln!("gorky17: quick load: slot {SLOT}");
         crate::game::menus::continue_game::load_slot(SLOT, false);
-        toast("quick loaded");
+        toast(texts::QUICK_LOADED);
     } else {
         eprintln!("gorky17: quick load: nothing to load here");
-        toast(if in_game { "no quick save yet" } else { "cannot load here" });
+        toast(if in_game { texts::QUICK_NONE } else { texts::QUICK_CANNOT_LOAD });
     }
     Flow::RunOriginal
 }
