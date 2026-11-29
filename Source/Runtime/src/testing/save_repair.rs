@@ -34,7 +34,13 @@
 //! - `level HERO LEVEL [HITS]`: sets HERO's level with the weapon in its hand by the game's own
 //!   `hero_set_weapon_level` (`f_0048fe30`), as the heroes' set-up does for their starting
 //!   weapons, and the hits it has landed with it (`WeaponSkill::hits`, unchanged without HITS):
-//!   a test of weapon levels past 10 (`TestRuntime.sh aim`, weapon_levels.rs).
+//!   a test of weapon levels past 10 (`TestRuntime.sh aim`, weapon_levels.rs);
+//! - `health NAME MAX`: if the maximum health of the level's character NAME lies on the chain
+//!   MAX makes when the enemies' extra health scales it (×1.3, rounded up to tens:
+//!   `enemy_health::scaled`; 100, 130, 170, …), it is set back to MAX and the health in
+//!   proportion; any other maximum is left as it is. For saves from builds that scaled characters
+//!   who were not enemies in every battle (`RepairSaveHealth.sh` runs it for every `.hro`
+//!   character with its file's `max_hp`).
 //!
 //! Prints `gorky17: repair: ...` lines.
 
@@ -58,6 +64,7 @@ pub enum Action {
     Enable(String),
     State(String, u32),
     Level(String, i32, Option<i32>),
+    Health(String, i32),
 }
 
 /// The parsed option: the frame and its actions (None if it does not parse).
@@ -77,6 +84,7 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
             ["enable", name] => Some(Action::Enable(name.to_string())),
             ["state", name, kind] => Some(Action::State(name.to_string(), kind.parse().ok()?)),
             ["level", hero, level] => Some(Action::Level(hero.to_string(), level.parse().ok()?, None)),
+            ["health", name, max] => Some(Action::Health(name.to_string(), max.parse().ok()?)),
             ["level", hero, level, hits] => Some(Action::Level(hero.to_string(), level.parse().ok()?, Some(hits.parse().ok()?))),
             _ => None,
         })
@@ -178,8 +186,43 @@ pub fn run(actions: &[Action]) {
                 }
                 None => eprintln!("gorky17: repair: level {name}: no such hero, or nothing in its hand"),
             },
+            Action::Health(name, file_max) => {
+                let fighter = objects(100_000).find(|o| o.is_named(name.as_bytes())).and_then(|o| o.as_character());
+                match fighter.and_then(|f| Some((f.health().get_checked()?, f.max_health().get_checked()?))) {
+                    Some((health, max)) if raised_from(max.get(), *file_max) => {
+                        let (old_health, old_max) = (health.get(), max.get());
+                        let new_health = in_proportion(old_health, old_max, *file_max);
+                        health.set(new_health);
+                        max.set(*file_max);
+                        eprintln!("gorky17: repair: health {name} {old_health}/{old_max} -> {new_health}/{file_max}");
+                    }
+                    Some((_, max)) => eprintln!("gorky17: repair: health {name}: {} kept", max.get()),
+                    None => eprintln!("gorky17: repair: health {name}: no such character"),
+                }
+            }
         }
     }
+}
+
+/// Whether `max` is `file_max` scaled one or more times by the enemies' extra health's default.
+fn raised_from(max: i32, file_max: i32) -> bool {
+    let mut value = file_max;
+    while value > 0 && value < max {
+        value = crate::game::battle::enemy_health::scaled(value, 1.3);
+        if value == max {
+            return true;
+        }
+    }
+    false
+}
+
+/// Health `health` of `max` as health of `new_max`, rounded up, from 0 to `new_max`.
+fn in_proportion(health: i32, max: i32, new_max: i32) -> i32 {
+    if health <= 0 || max <= 0 {
+        return 0;
+    }
+    let scaled = (health as i64 * new_max as i64 + max as i64 - 1) / max as i64;
+    (scaled as i32).clamp(1, new_max)
 }
 
 /// Puts the item object named `name` into the hand of the hero `owner` (as party.rs).
@@ -225,7 +268,17 @@ mod tests {
         assert_eq!(parse("1000;state 01b_sfinks 2"), Some((1000, vec![Action::State("01b_sfinks".into(), 2)])));
         assert_eq!(parse("1000;level Sullivan 13"), Some((1000, vec![Action::Level("Sullivan".into(), 13, None)])));
         assert_eq!(parse("1000;level Sullivan 12 44"), Some((1000, vec![Action::Level("Sullivan".into(), 12, Some(44))])));
+        assert_eq!(parse("1000;health bt 100"), Some((1000, vec![Action::Health("bt".into(), 100)])));
         assert_eq!(parse("380;fly bt"), None);
         assert_eq!(parse("x;give bt"), None);
+    }
+
+    #[test]
+    fn only_a_scaled_maximum_goes_back() {
+        assert!(raised_from(670, 100) && raised_from(390, 95) && raised_from(260, 150) && raised_from(130, 100));
+        assert!(!raised_from(100, 100) && !raised_from(140, 100) && !raised_from(90, 100));
+        assert_eq!(in_proportion(490, 670, 100), 74);
+        assert_eq!(in_proportion(1, 670, 100), 1);
+        assert_eq!(in_proportion(0, 670, 100), 0);
     }
 }

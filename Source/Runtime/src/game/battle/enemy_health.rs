@@ -23,8 +23,8 @@
 //! join or whom the enemies go for (Hutchens at the factory entrance, Medusa in the corner
 //! battle, the Singing Mutant on the barge, the wounded Lamare of the last battle). An enemy is
 //! there to be killed, so its extra health ends with the battle. Medusa keeps her own health in
-//! her crazed fight as well (`03md_medusa1`, an enemy there). `health_repair.rs` puts back the
-//! health of characters raised in saves from builds that scaled them.
+//! her crazed fight as well (`03md_medusa1`, an enemy there). Saves from builds that scaled
+//! the others are repaired by `Tools/RepairSaveHealth.sh`.
 //!
 //! **The hooks:** `entry` on `level_init` notes that a level is being made; its objects follow,
 //! and the location's next tick (`debug_keys_update`) comes once they all are and the scripts'
