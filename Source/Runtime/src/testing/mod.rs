@@ -1,6 +1,6 @@
 //! Testing and looking into the game: studies that print or save what the running game does
 //! (`studies`, `texture_study`, `pacing`), the frame rate overlay, item repairs for repros
-//! (`save_repair`) and the `weaken` console command.
+//! (`save_repair`) and the `weaken` and `hurt` console commands.
 
 pub mod studies;
 // Unsafe: Metal (objc2 bindings).
@@ -12,3 +12,4 @@ pub mod pacing;
 pub mod fps_overlay;
 pub mod save_repair;
 pub mod weaken;
+pub mod hurt;

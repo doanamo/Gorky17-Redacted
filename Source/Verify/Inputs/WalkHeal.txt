@@ -1,0 +1,34 @@
+# The panel's heal button out of battle (walk_heal.rs; ReproWalkHeal.sh; format: input.rs,
+# parse_script): loads the battle repro save (where the player first gets control, out of
+# battle), clicks the rest of its dialogue away, hurts the party with our console command
+# (`hurt 60`: Sullivan 130 -> 70, Ovitz 150 -> 90, Trantigne 120 -> 60), hovers the push button
+# (its shutter opens: the heal button and its tooltip), holds the button down (pressed face), lets
+# go (the heals, one every 8 ticks), then moves away.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 ("battle")
+110 click left      # loads it
+300 move 490 445    # the empty party slot: each click shows the next dialogue line, if any
+320 click left
+360 click left
+400 click left
+440 click left
+480 click left
+520 click left
+560 click left
+600 click left
+640 click left
+680 click left
+720 click left
+760 click left
+800 click left
+840 click left
+880 click left
+900 key backquote   # opens the console
+920 type hurt 60
+960 key enter
+980 key backquote   # closes it
+1000 move 203 450   # onto the push button (x 188-218, y 433-473): the heal button
+1100 down left      # pressed
+1110 up left        # heals
+1300 move 100 300   # away from the panel

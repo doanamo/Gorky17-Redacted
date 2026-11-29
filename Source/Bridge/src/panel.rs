@@ -113,6 +113,68 @@ pub const PANEL_SPRITES: Var<Option<SpriteSet>> = Var::at(0x006c_61dc);
 pub const PANEL_X: Var<i32> = Var::at(0x006c_6030);
 pub const PANEL_Y: Var<i32> = Var::at(0x006c_6034);
 
+/// The battle panel's buttons' rectangles on screen (the panel's init moves them from the
+/// panel's corner to its place), by index: 0 inventory, 1 give, 2 the weapon slot, 3 the item
+/// list, 4 push (`PUSH_BUTTON`), 5 defend, 6-11 the party's places, 12 end of turn, 13 weapon
+/// skills, 14 character stats.
+#[game_struct]
+pub struct PanelButtons {
+    /// The rectangle of button `index`.
+    #[at(0x0, stride = 16)]
+    rect: [Rect],
+}
+
+/// The battle panel's button rectangles.
+pub const PANEL_BUTTONS: PanelButtons = PanelButtons(fixed(0x0052_b388));
+/// The inventory button: out of battle the panel offers it whenever a hero is active, no mode
+/// holds the panel and no item waits for its target (`panel_button_available`).
+pub const INVENTORY_BUTTON: u32 = 0;
+/// The push button (the hand pushing to the left): in a battle it enters the push mode
+/// (`push_mode_enter`); out of battle the panel keeps it shut.
+pub const PUSH_BUTTON: u32 = 4;
+/// The button under the mouse (-1 for none, or one the panel does not offer now).
+pub const HOVERED_BUTTON: Var<i32> = Var::at(0x0052_b380);
+/// The button the left mouse button went down on (-1 for none); it acts when released over it.
+pub const PRESSED_BUTTON: Var<i32> = Var::at(0x0052_b384);
+
+/// A button's shutter: it slides shut over a button the panel does not offer
+/// (`panel_button_available`), one frame of `sprites` a tick between `open_frame` and
+/// `closed_frame` (4 and 9 of game_box.spr for the small buttons), drawn last by
+/// `battle_panel_draw`.
+#[game_struct]
+pub struct ButtonShutter {
+    /// The sprite set its frames are in (none: the button has no shutter).
+    #[at(0x0)]
+    sprites: Option<SpriteSet>,
+    /// Set while the button is not offered: the shutter closes.
+    #[at(0x4)]
+    closed: bool,
+    /// The frame when open and when closed.
+    #[at(0x8)]
+    open_frame: i32,
+    #[at(0xc)]
+    closed_frame: i32,
+    /// Where it is drawn (the button's corner).
+    #[at(0x10)]
+    x: i32,
+    #[at(0x14)]
+    y: i32,
+    /// The frame it shows now (moves 1 a tick toward the open or closed one).
+    #[at(0x18)]
+    frame: f32,
+}
+
+/// The shutters of the panel's buttons, by button index.
+#[game_struct]
+pub struct ButtonShutters {
+    /// The shutter of button `index`.
+    #[at(0x0, stride = 28)]
+    shutter: [ButtonShutter],
+}
+
+/// The battle panel's button shutters.
+pub const BUTTON_SHUTTERS: ButtonShutters = ButtonShutters(fixed(0x006c_6038));
+
 /// A popup state's target place (whole pixels).
 #[game_struct]
 pub struct PopupPlace {
@@ -264,6 +326,17 @@ pub fn item_list_draw(this: ItemList);
 /// Fills the item list with the active hero's bag items (weapons, ammo with a count, kinds 0x14 (healing) and 0x1e (armour); one entry per id, counted, the "can't use" flag from hero_weapon_listed), then orders them: each weapon followed by its ammo, the other ammo, the rest, each in the location's object order; hooked (item_order.rs).
 #[game_function(0x004b_1510, thiscall, sure, hook = replace)]
 pub fn item_list_fill_and_sort(this: ItemList);
+
+/// Whether the battle panel offers button `index` now (`PANEL_BUTTONS`): none without an active
+/// hero; only end of turn (12) while the current mode is the one at 0x64feb8; none of 0-5 while an
+/// item waits for its target (ITEM_PICKING). Out of battle (BATTLE_RUNNING 0) 4, 5 and 12 never,
+/// the others always; in a battle 0-5 not while the hero has a turn record or f_00422590 says so,
+/// 4 and 5 not for the hero with id 0x77 or one whose +0x24580 value is 1. 6-11 a party place that
+/// has a hero, 13 and 14 always. Each tick `battle_panel_update` slides each button's shutter
+/// toward closed or open by it, and lets only an offered button be hovered or pressed; hooked
+/// (walk_heal.rs: the push button out of battle).
+#[game_function(0x004b_18a0, cdecl, sure, hook = replace)]
+pub fn panel_button_available(index: u32) -> bool;
 
 /// Clears the battle panel's popup flags: item list 0x6c6248, weapon skills 0x6c6249, stats 0x6c624a; called at the panel's init (0x4b1ac5).
 #[game_function(0x004b_1a90, untyped, sure)]

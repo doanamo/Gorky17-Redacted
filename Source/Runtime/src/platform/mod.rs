@@ -42,6 +42,7 @@ pub fn call(call: &mut bridge::windows::WinCall) -> bool {
     let done = clock::call(c, name)
         || crate::testing::fps_overlay::call(c, name)
         || crate::testing::weaken::call(c, name)
+        || crate::testing::hurt::call(c, name)
         || threads::call(c)
         || kernel32::call(c, name)
         || registry::call(c, name)

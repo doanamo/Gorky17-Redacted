@@ -441,7 +441,7 @@ echo "== Our names for the game's functions (the bridge's #[game_function] decla
 $P/CheckFunctionNames.py Source/Bridge/src "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=463 sure=281 guess=182"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=465 sure=283 guess=182"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
@@ -569,5 +569,11 @@ expect "content: dialogues partly shown"    "$(res partly-unused-dialogues)" 1
 expect "content: dialogue pages never shown" "$(res unused-pages)" 21
 expect "content: dialogues named but missing" "$(res missing-dialogues)" 0
 expect "content: scriptlets never started"  "$(res dead-scriptlets)" 9
+
+echo "== The healing items and the heroes' ids (HealingItems.py; walk_heal.rs, RUNTIME.md \"Healing items\")"
+$P/HealingItems.py > "$logs/HealingItems.txt"
+L=$logs/HealingItems.txt
+expect "healing items: id=value" "$(grep '^item' $L | sed -E 's/item id=([0-9]+) hp=([0-9]+).*/\1=\2/' | paste -sd, -)" "72=30,71=35,1042=40,1043=100,69=20,1044=0,1045=50,83=10,1047=10,1048=80,1049=120"
+expect "heroes: MacFadden's id (0x18)" "$(grep -o 'hero id=[0-9]* .*macfadden.hro' $L | grep -oE 'id=[0-9]+')" "id=24"
 
 expect_summary "RunReports"

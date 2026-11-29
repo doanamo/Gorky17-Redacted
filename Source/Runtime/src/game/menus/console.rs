@@ -19,7 +19,7 @@
 //! game" does.
 //! For repros and checks that need a place straight away (with `--skip-intro-videos`).
 //! The hook on `console_keys_update`, on its first call, also registers our own commands (`fps`:
-//! fps_overlay.rs; `weaken`: weaken.rs) with `add_command`, through the game's own
+//! fps_overlay.rs; `weaken`: weaken.rs; `hurt`: hurt.rs) with `add_command`, through the game's own
 //! `console_command_register` (the node and its name from the game's heap: the list keeps both).
 
 use bridge::console::{Console, ConsoleCommand, DEBUG_FLAG, console_command_register, console_keys_update, console_level};
@@ -37,6 +37,7 @@ pub fn keys_update(this: Console) -> Flow {
     if !REGISTERED.swap(true, Ordering::Relaxed) {
         crate::testing::fps_overlay::register_command();
         crate::testing::weaken::register_command();
+        crate::testing::hurt::register_command();
     }
     let saved = DEBUG_FLAG.get();
     DEBUG_FLAG.set(true);

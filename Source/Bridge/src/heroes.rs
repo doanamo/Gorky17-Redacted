@@ -196,7 +196,7 @@ pub fn hero_set_weapon_level(this: Hero, item_id: u32, level: i32);
 #[game_function(0x0048_fea0, thiscall, sure, hook = replace)]
 pub fn hero_weapon_hit(this: Hero, item_id: u32, unused: u32) -> u32;
 
-/// Thiscall on the target hero, (item, user): heals by the item's value (capped at the maximum) or clears a state for the special items (0x413-0x419; GAS_ANTIDOTE poisoned, without healing); does nothing when the item's value is 0, which the gas antidote's script sets; always 1; hooked (gas_antidote.rs).
+/// Thiscall on the target hero, (item, user): heals by the item's value, plus ceil(value × 0.15) when the user's id is 0x18 (MacFadden), capped at the maximum, or clears a state for the special items (0x413-0x419; GAS_ANTIDOTE poisoned, without healing); does nothing when the item's value is 0, which the gas antidote's script sets; always 1; hooked (gas_antidote.rs).
 #[game_function(0x0048_ff50, thiscall, sure, hook = replace)]
 pub fn hero_apply_healing_item(this: Hero, item: Item, user: u32) -> u32;
 

@@ -744,6 +744,12 @@ pub fn enter_battle_use_item_mode(item: Item);
 #[game_function(0x0045_b3e0, cdecl, sure)]
 pub fn enter_aim_mode(item: Item);
 
+/// The push button's action (`PUSH_BUTTON`, and game key 0x70 in the battle's normal mode): enters
+/// the push mode (the ground-click mode, `target_ground_mode_update`; f_00452aa0 makes it current
+/// with the current one as its previous); hooked (walk_heal.rs: out of battle it heals the party).
+#[game_function(0x0045_b3f0, cdecl, sure, hook = replace)]
+pub fn push_mode_enter();
+
 /// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle (character_screen_rect); called by mode draws; hooked (selection_brackets.rs).
 #[game_function(0x0045_b920, cdecl, sure, hook = replace)]
 pub fn selection_brackets_draw();

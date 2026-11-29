@@ -369,6 +369,9 @@ pub struct State {
     /// --original-item-use: out of battle the use mode (a bandage on a hero) ends after one
     /// use, as in the original, instead of picking the next item of the same kind (item_reuse.rs).
     pub original_item_use: bool,
+    /// --original-push-button: out of battle the panel's push button stays shut, as in the
+    /// original, instead of healing the party (walk_heal.rs).
+    pub original_push_button: bool,
     /// --original-blood: a hit's blood as the original's few large drops, not blood.rs's spray.
     pub original_blood: bool,
     /// --original-depth-lock: a Z-buffer Lock after the GPU drew depths reads them back (a
@@ -818,6 +821,7 @@ fn game() {
         original_item_order: flag("--original-item-order"),
         original_hud: flag("--original-hud"),
         original_item_use: flag("--original-item-use"),
+        original_push_button: flag("--original-push-button"),
         original_blood: flag("--original-blood"),
         original_text_edges: flag("--original-text-edges"),
         original_status_label: flag("--original-status-label"),

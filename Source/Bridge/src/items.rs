@@ -195,9 +195,9 @@ impl Item {
     }
 }
 
-/// (user, target hero, item): a healing item (kind 0x14) applied by hero_apply_healing_item, then out of the user's hand and marked deleted (+0x60); 1 if used.
-#[game_function(0x0047_b900, untyped, sure)]
-pub fn use_healing_item();
+/// (user, target hero, item): a healing item (kind 0x14) applied by hero_apply_healing_item on the target (with the user, whose id decides the bonus), then out of the user's hand (hero_unequip_item on the user: an item in someone else's bag stays where it is) and marked deleted (+0x60); 1 if used, 0 for a missing hero or another kind.
+#[game_function(0x0047_b900, cdecl, sure)]
+pub fn use_healing_item(user: crate::heroes::Hero, target: crate::heroes::Hero, item: Item) -> u32;
 
 /// (hero, item): true for ammo (kind 10) or when another item with the same id and owner exists; the give modes open the count dialog then.
 #[game_function(0x0047_d810, untyped, sure)]

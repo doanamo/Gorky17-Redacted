@@ -20,6 +20,8 @@ pub const FROZEN: &str = "frozen";
 /// The damage and hit chance on the cards while aiming (attack_preview.rs).
 pub const ATTACK_DAMAGE: &str = "attack_damage";
 pub const ATTACK_HIT: &str = "attack_hit";
+/// The panel's heal button out of battle, in its tooltip (walk_heal.rs).
+pub const HEAL_PARTY: &str = "heal_party";
 
 /// The texts, built in.
 const FILE: &str = include_str!("texts.txt");

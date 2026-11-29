@@ -28,3 +28,13 @@ attack_hit  es  ACIERTO
 attack_hit  fr  TOUCHE
 attack_hit  pl  TRAF
 attack_hit  ru  ПОПАД
+
+# The tooltip of the panel's heal button out of battle (walk_heal.rs), before "+95 HP": it heals
+# every hurt hero of the party with the party's healing items. Short, as the game's own button
+# tooltips (string.tab 502-511, which battle_panel_update shows).
+heal_party  en  Heal the party
+heal_party  de  Gruppe heilen
+heal_party  es  Curar al grupo
+heal_party  fr  Soigner l'équipe
+heal_party  pl  Ulecz drużynę
+heal_party  ru  Вылечить отряд

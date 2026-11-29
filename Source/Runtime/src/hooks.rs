@@ -11,7 +11,7 @@
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
 use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
-use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns};
+use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
 use crate::game::span_patch;
@@ -38,6 +38,19 @@ fn tooltip() {
     if let Flow::RunOriginal = item_tooltip::draw() {
         interface::tooltip_draw::original();
     }
+}
+
+/// The panel's drawing: the game's, then the heal button's face out of battle (walk_heal.rs).
+fn panel_draw() {
+    panel::battle_panel_draw::original();
+    walk_heal::draw();
+}
+
+/// The panel's update: the game's, then the heal button's tooltip out of battle (walk_heal.rs).
+fn panel_update() -> bool {
+    let on_panel = battle::battle_panel_update::original();
+    walk_heal::after_panel_update();
+    on_panel
 }
 
 /// Puts every hook in place (once, at startup).
@@ -141,8 +154,21 @@ pub fn install() {
                 _ => panel::item_list_update::original(this),
             }))
         }),
-        panel::battle_panel_draw::replace(|| widescreen::panel_draw(panel::battle_panel_draw::original)),
-        battle::battle_panel_update::replace(|| widescreen::panel_update(battle::battle_panel_update::original)),
+        // The panel centred or scaled in a wide frame (widescreen.rs), with the heal button.
+        panel::battle_panel_draw::replace(|| match widescreen::panel_draw(panel_draw) {
+            Flow::RunOriginal => {
+                panel_draw();
+                Flow::Done(())
+            }
+            done => done,
+        }),
+        battle::battle_panel_update::replace(|| match widescreen::panel_update(panel_update) {
+            Flow::RunOriginal => Flow::Done(panel_update()),
+            done => done,
+        }),
+        // Out of battle the push button heals the party (walk_heal.rs).
+        panel::panel_button_available::replace(walk_heal::available),
+        battle::push_mode_enter::replace(walk_heal::enter),
         battle::panel_portrait_at_mouse::replace(|| widescreen::portrait_at_mouse(battle::panel_portrait_at_mouse::original)),
         panel::stats_popup_update::replace(popup_slide::update_stats),
         panel::weapon_skills_update::replace(popup_slide::update_weapon_skills),
@@ -243,6 +269,7 @@ pub fn install() {
             widescreen::sync_zoom();
             enemy_health::tick();
             double_hit::tick();
+            walk_heal::tick();
             quick_save::frame()
         }),
         // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs).
