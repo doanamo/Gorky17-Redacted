@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards};
+use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -59,6 +59,9 @@ pub fn install() {
             double_hit::level_made();
         }),
         battle::weapon_hit::replace(double_hit::hit),
+        // Weapon levels past 10, each adding 1 damage (weapon_levels.rs).
+        heroes::hero_weapon_hit::replace(weapon_levels::hit),
+        battle::weapon_attack_roll::replace(weapon_levels::roll),
         heroes::fighter_start_state::replace(stun_turns::start),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         script::script_preprocess_file::replace(enemy_damage::preprocess),

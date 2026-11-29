@@ -54,6 +54,13 @@ pub struct Hero {
     /// the inventory screen marks such a hero's portrait.
     #[at(0x24610)]
     turn_record: u32,
+    /// Its weapon list: its level and landed hits with each weapon it has hit with, `weapon_skill_count`
+    /// of them (room for 50).
+    #[at(0x24644, stride = 12)]
+    weapon_skill: [WeaponSkill],
+    /// How many entries its weapon list has.
+    #[at(0x2489c)]
+    weapon_skill_count: i32,
     /// Points at its action points left in the battle.
     #[at(0x248b0)]
     action_points: Option<Var<i32>>,
@@ -67,6 +74,21 @@ pub struct Hero {
     /// (`HERO_EnableEnumerate`, `SETHERO`), then `party_refresh` rebuilds the party.
     #[at(0x24a40)]
     party_flag: Option<Var<u32>>,
+}
+
+/// One entry of a hero's weapon list (`Hero::weapon_skill`).
+#[game_struct]
+pub struct WeaponSkill {
+    /// The weapon's item id.
+    #[at(0x0)]
+    item_id: u32,
+    /// The hero's level with it (1 when the entry is made).
+    #[at(0x4)]
+    level: i32,
+    /// The hits it has landed with it, counted from the entry's start and never reset
+    /// (`hero_weapon_hit`).
+    #[at(0x8)]
+    hits: i32,
 }
 
 /// The party: the heroes the player has now, in order (`party_refresh` rebuilds it).
@@ -165,6 +187,14 @@ pub fn hero_add_experience(this: Hero);
 /// The hero's level with an item (by its item id) from its weapon list; 1 if not in it, 10 for a fighter that is not a hero.
 #[game_function(0x0048_fdb0, thiscall, sure)]
 pub fn item_level_for_hero(this: Hero, id: u32) -> i32;
+
+/// Thiscall on a hero, (item id, level): sets its level with the weapon, its weapon list entry made (level 1, no hits) when missing; the heroes' set-up calls it for their starting weapons, and so does a script command's handler (0x4be9db).
+#[game_function(0x0048_fe30, thiscall, sure)]
+pub fn hero_set_weapon_level(this: Hero, item_id: u32, level: i32);
+
+/// Thiscall on a hero, (item id, unused: weapon_hit passes 7): a hit landed with the weapon: its weapon list entry (made at level 1 when missing) counts one more hit, and level n goes up when the hits reach entry n of the int table at 0x528c8c (0, 2, 4, 6, 9, 12, 15, 19, 23, 28, then 1,000,000: level 10 is the cap); 1 when it went up (weapon_hit then shows a message), 0 otherwise and for a fighter that is not a hero; hooked (weapon_levels.rs: levels past 10).
+#[game_function(0x0048_fea0, thiscall, sure, hook = replace)]
+pub fn hero_weapon_hit(this: Hero, item_id: u32, unused: u32) -> u32;
 
 /// Thiscall on the target hero, (item, user): heals by the item's value (capped at the maximum) or clears a state for the special items (0x413-0x419; GAS_ANTIDOTE poisoned, without healing); does nothing when the item's value is 0, which the gas antidote's script sets; always 1; hooked (gas_antidote.rs).
 #[game_function(0x0048_ff50, thiscall, sure, hook = replace)]

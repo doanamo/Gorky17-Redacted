@@ -14,6 +14,7 @@ pub mod enemy_turn;
 pub mod panel_hero;
 pub mod portrait;
 pub mod unit_cards;
+pub mod weapon_levels;
 pub mod hud_restore;
 pub mod status_label;
 pub mod stun_turns;

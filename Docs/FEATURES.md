@@ -95,6 +95,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Tougher enemies**: every enemy, the minions of boss fights too, starts a battle with 30% more health, rounded up to tens; the bosses and Medusa keep theirs. The museum terminal the party protects has 150 instead of 75. `enemy_health.rs`. Off: `--original-enemy-health` (`--enemy-health SCALE`, `--boss-health SCALE`).
 - **Balanced enemy damage**: 23 enemy attacks deal the damage of a built-in table, `enemy_damage.txt`: those weak for their stage of the game hit harder (RC28 and Garcia's slashes 25, Needle 20), bosses only a little more, the Fang's blast less. `enemy_damage.rs`. Off: `--original-enemy-damage` (`--enemy-damage FILE`).
 - **Damage at both strikes**: Garcia's two-slash attack and the Squeaker's double strike deal half their damage at each strike, with a number for each, instead of all of it at the first. `double_hit.rs`. Off: `--original-double-hits`.
+- **Weapon levels to 20**: a hero's weapon levels go on past 10 (33 hits for 11, 103 for 20), each adding 1 damage to the weapon's hits, shown in the aiming cards; the inventory keeps the weapon's own damage. `weapon_levels.rs`. Off: `--original-weapon-levels`.
 - **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--original-span-patch`.
 
 ## Less work for the same picture

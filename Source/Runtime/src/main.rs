@@ -231,6 +231,9 @@ pub struct State {
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
     pub double_hits: bool,
+    /// --original-weapon-levels: a hero's weapon levels stop at 10, as the original
+    /// (weapon_levels.rs; by default they go on to 20, each past 10 adding 1 damage).
+    pub weapon_levels: bool,
     /// `--enemy-health SCALE`: every enemy but a boss starts its battle with its health and
     /// maximum times SCALE (0.1-10, default 1.3; enemy_health.rs); `--boss-health SCALE` the
     /// same for the bosses (default 1.0). `--original-enemy-health` keeps both at 1.0.
@@ -755,6 +758,7 @@ fn game() {
         short_stuns: !flag("--original-stun-turns"),
         gas_antidote: !flag("--original-gas-antidote"),
         double_hits: !flag("--original-double-hits"),
+        weapon_levels: !flag("--original-weapon-levels"),
         original_death_wait: flag("--original-death-wait"),
         enemy_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--enemy-health"), 1.3) },
         boss_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--boss-health"), 1.0) },

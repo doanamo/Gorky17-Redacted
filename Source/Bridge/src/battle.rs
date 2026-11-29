@@ -730,9 +730,9 @@ pub fn weapon_area();
 #[game_function(0x004c_ebe0, untyped, sure)]
 pub fn weapon_targets();
 
-/// Thiscall on a weapon (vtable 0xec), (attacker, x, y, target x, y): rolls the attack: a miss (only weapons that can miss: accuracy, exposure, rage), then the damage (+0x1a9c): range efficiency x damage, rolled around the attacker's weapon skill (not attack kinds 9 and 0x12), critical hits, rage.
-#[game_function(0x004c_ed30, untyped, sure)]
-pub fn weapon_attack_roll();
+/// Thiscall on a weapon (vtable 0xec), (attacker, its x, y, target x, y): rolls the attack: a miss (only weapons that can miss: accuracy, exposure, rage), then the damage (+0x1a9c, `Item::rolled_damage`, below 0 for a miss): range efficiency x damage, rolled around the attacker's weapon skill capped at 100 (not attack kinds 9 and 0x12), critical hits, rage last; 0 when out of reach; hooked (weapon_levels.rs: the damage bonus past level 10).
+#[game_function(0x004c_ed30, thiscall, sure, hook = replace)]
+pub fn weapon_attack_roll(this: Item, attacker: Option<Unit>, x: i32, y: i32, to_x: i32, to_y: i32) -> u32;
 
 /// Thiscall on a weapon (vtable 0xf0), (attacker, its x, y, target x, y, apply): one impact: unless the roll missed (rolled damage below 0), each unit weapon_targets lists takes the rolled damage (+0x1a9c, `Item::rolled_damage`) through the weapon's hit method (vtable 0xdc, mostly fighter_hit with `apply`) or shows a miss (+0x1a94 set); then the damage for the next impact varies by -17, -10, +10 or +17 percent. attack_effect_start calls it at the attack's effect (melee kinds at once, projectiles on arrival); 0 when it missed; hooked (double_hit.rs).
 #[game_function(0x004c_f210, thiscall, sure, hook = replace)]

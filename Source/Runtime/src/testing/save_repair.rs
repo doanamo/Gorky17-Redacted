@@ -30,11 +30,15 @@
 //!   `SETHERO(HERO, 1)` (ReproMacFadden.sh: MacFadden in the party before she dies);
 //! - `state NAME KIND`: starts the state KIND on the level's fighter NAME by the game's own
 //!   `fighter_start_state` (`f_004900f0`), as a hit with a weapon that has it does (2 frozen,
-//!   4 flammable, 6 tranquilized; the fighter's resistance can refuse it): ReproFreeze.sh.
+//!   4 flammable, 6 tranquilized; the fighter's resistance can refuse it): ReproFreeze.sh;
+//! - `level HERO LEVEL [HITS]`: sets HERO's level with the weapon in its hand by the game's own
+//!   `hero_set_weapon_level` (`f_0048fe30`), as the heroes' set-up does for their starting
+//!   weapons, and the hits it has landed with it (`WeaponSkill::hits`, unchanged without HITS):
+//!   a test of weapon levels past 10 (`TestRuntime.sh aim`, weapon_levels.rs).
 //!
 //! Prints `gorky17: repair: ...` lines.
 
-use bridge::heroes::{fighter_start_state, hero_update_held};
+use bridge::heroes::{fighter_start_state, hero_set_weapon_level, hero_update_held};
 use bridge::items::{PLACE_BAG, PLACE_HAND};
 use bridge::script::{ScriptArgs, script_item_new, script_weapon_new, start_scriptlet};
 use bridge::world::objects;
@@ -53,6 +57,7 @@ pub enum Action {
     Join(String),
     Enable(String),
     State(String, u32),
+    Level(String, i32, Option<i32>),
 }
 
 /// The parsed option: the frame and its actions (None if it does not parse).
@@ -71,6 +76,8 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
             ["join", hero] => Some(Action::Join(hero.to_string())),
             ["enable", name] => Some(Action::Enable(name.to_string())),
             ["state", name, kind] => Some(Action::State(name.to_string(), kind.parse().ok()?)),
+            ["level", hero, level] => Some(Action::Level(hero.to_string(), level.parse().ok()?, None)),
+            ["level", hero, level, hits] => Some(Action::Level(hero.to_string(), level.parse().ok()?, Some(hits.parse().ok()?))),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -161,6 +168,16 @@ pub fn run(actions: &[Action]) {
                     _ => eprintln!("gorky17: repair: {name}: no such hero, or {done} the party already"),
                 }
             }
+            Action::Level(name, level, hits) => match crate::game::items::party::hero_named(name).and_then(|h| h.hand().get().map(|w| (h, w))) {
+                Some((hero, weapon)) => {
+                    hero_set_weapon_level(hero, weapon.id().get(), *level);
+                    if let (Some(hits), Some(entry)) = (hits, crate::game::battle::weapon_levels::entry(hero, weapon.id().get())) {
+                        entry.hits().set(*hits);
+                    }
+                    eprintln!("gorky17: repair: {name}: level {level} with {}", weapon.object().name_text());
+                }
+                None => eprintln!("gorky17: repair: level {name}: no such hero, or nothing in its hand"),
+            },
         }
     }
 }
@@ -206,6 +223,8 @@ mod tests {
             Some((1000, vec![Action::Equip("cw_rocket_launcher.s".into(), "Sullivan".into()), Action::Ammo("ca_rockets.s".into(), "Sullivan".into(), 5)]))
         );
         assert_eq!(parse("1000;state 01b_sfinks 2"), Some((1000, vec![Action::State("01b_sfinks".into(), 2)])));
+        assert_eq!(parse("1000;level Sullivan 13"), Some((1000, vec![Action::Level("Sullivan".into(), 13, None)])));
+        assert_eq!(parse("1000;level Sullivan 12 44"), Some((1000, vec![Action::Level("Sullivan".into(), 12, Some(44))])));
         assert_eq!(parse("380;fly bt"), None);
         assert_eq!(parse("x;give bt"), None);
     }
