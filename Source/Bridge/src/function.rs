@@ -14,7 +14,7 @@ use crate::machine::{self, Cpu, Waiting, rd32};
 use crate::value::Register;
 use std::cell::Cell;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// What a replace hook did.
 #[must_use]
@@ -299,12 +299,25 @@ fn find(function: u32) -> Option<&'static Hook> {
     hooks.binary_search_by_key(&function, |h| h.function.address).ok().map(|i| &hooks[i])
 }
 
+/// The entry-hooked functions that have started at least once (their entry is logged only then:
+/// some run every tick).
+static ENTERED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
 /// A function declared with `hook = entry` has started.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn rt_entered(c: *mut Cpu, function: u32) {
     machine::enter(c);
-    let name = hook_lines().into_iter().find(|l| l.address == function).map_or("?", |l| l.name);
-    eprintln!("gorky17: entered {name} ({function:#010x})");
+    let first = {
+        let mut entered = ENTERED.lock().unwrap_or_else(|e| e.into_inner());
+        !entered.contains(&function) && {
+            entered.push(function);
+            true
+        }
+    };
+    if first {
+        let name = hook_lines().into_iter().find(|l| l.address == function).map_or("?", |l| l.name);
+        eprintln!("gorky17: entered {name} ({function:#010x})");
+    }
     if let Some(Hook { kind: Kind::Entry(handler), .. }) = find(function) {
         handler();
     }
