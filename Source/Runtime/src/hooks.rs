@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -91,6 +91,7 @@ pub fn install() {
         heroes::hero_weapon_hit::replace(weapon_levels::hit),
         battle::weapon_attack_roll::replace(weapon_levels::roll),
         heroes::fighter_start_state::replace(stun_turns::start),
+        battle::bestiary_reveal::replace(immunity_messages::reveal),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         script::script_preprocess_file::replace(|file, found| match stun_guns::preprocess(file, found) {
             Flow::RunOriginal => enemy_damage::preprocess(file, found),

@@ -451,8 +451,26 @@ pub const HOVERED_UNIT: Var<Option<Unit>> = Var::at(0x0065_19e8);
 /// each of 8 damage types and its armour class, each hidden until a hit shows it (the icons
 /// under its name, `cursor_text_draw`).
 #[game_struct]
-pub struct Bestiary {}
+pub struct Bestiary {
+    /// One entry per kind met, in the order met (`kind_count` of them, room for 50).
+    #[at(0x0, stride = 0x30)]
+    kind: [BestiaryKind],
+    #[at(0x960)]
+    kind_count: i32,
+}
 pub const BESTIARY: Bestiary = Bestiary(crate::value::fixed(0x006d_2070));
+
+/// What the bestiary keeps for one kind.
+#[game_struct]
+pub struct BestiaryKind {
+    /// The kind's id (`Unit::id`).
+    #[at(0x0)]
+    id: u32,
+    /// Slots 1-8 (index 0-7, the `pr*` order of the scripts): 0 not immune, 1 immune, 2 immune
+    /// and shown; then the armour class + 1 (`BESTIARY_ARMOUR`, negative until shown).
+    #[at(0x4)]
+    slot: [i32],
+}
 /// `bestiary_known`'s slot for the armour class (slots 1-8 are the immunities, in the order of
 /// `Item::immune`).
 pub const BESTIARY_ARMOUR: u32 = 9;
@@ -897,9 +915,9 @@ pub fn message_update();
 #[game_function(0x004c_8d50, thiscall, sure, hook = replace)]
 pub fn message_draw(this: ScreenMessage);
 
-/// Thiscall on the bestiary, (unit, slot): looks up the unit's kind and reveals what a hit shows (slot 1-8 an immunity, true when immune; 9 the armour class, made known), with a message; fighter_take_hit calls it.
-#[game_function(0x004c_aa80, untyped, sure)]
-pub fn bestiary_reveal();
+/// Thiscall on the bestiary, (unit, slot): looks up the unit's kind; slot 1-8 is an immunity, true when immune, the first time also floating `string.tab` 800 + slot ("Osłona przed …") over the unit and marking it shown (2); 9 the armour class, made known. Called by fighter_take_hit (the damage type), fighter_start_state (the states), enemy_plan (3, a Decoy) and two energy weapons' hits (4); hooked (immunity_messages.rs: the message every time).
+#[game_function(0x004c_aa80, thiscall, sure, hook = replace)]
+pub fn bestiary_reveal(this: Bestiary, unit: Unit, slot: u32) -> u32;
 
 /// What the player knows of the unit's kind (BESTIARY): slots 1-8 1 when known to be immune to that damage type, else 0; slot 9 (BESTIARY_ARMOUR) its armour class once known, else -1. Reads only (cursor_text_draw's icons).
 #[game_function(0x004c_acf0, thiscall, sure)]

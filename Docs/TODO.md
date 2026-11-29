@@ -106,6 +106,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Add tooltips to UI elements, many of which don't explain what they do (to evaluate further) [Medium]
 - Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses; `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
 - Move the quick save toast's texts ("quick save" and the others, `quick_save.rs`, English only) into `texts.txt` with all six languages [Low]
+- Fix the game's typo in `string.tab` 807, "Odłona przed środkami trującymi" ("Osłona"), in `texts.txt` [Low]
 - Check our German, Spanish, French and Russian lines of `texts.txt` against those releases (only English and Polish have been compared with their release's own texts): their style next to the game's own status labels (string.tab 526-530), and that the Russian release's fonts draw Windows-1251 Cyrillic [Low]
 - Show a hero hidden behind an enemy's body (e.g. behind the Puppet, whose back is its only weak side) as a see-through outline drawn over the enemy, in every battle; off with an `--original-…` switch [Medium]
 
@@ -123,7 +124,6 @@ Things the original game does on purpose or by oversight that the port could do 
 - Lured enemies should close in on the Decoy even when no way reaches it (`RUNTIME.md`, "The Decoy stops attacks"): the score's pull is the walking distance to the nearest Distractor, and with no way every square counts 100, so the pull vanishes and they wander. Measure it as `enemy_ai.rs` measures a hero with no way (through the units, else straight plus a margin) [Medium]
 - Lured enemies should show a "Distracted" status from the moment the Decoy is placed until they stop following it (resistant ones never; Polish could be "Zwabiony", after the Decoy's "Wabik"), in the unit cards with the other state icons and in `texts.txt` [Medium]
 - The Decoy should vanish once it stops working, when no enemy in play still follows it (all reached it or resist it) [Medium]
-- Check on screen that a Decoy floats "Osłona przed wabikami" (`string.tab` 803) over the first resistant enemy of a kind at its turn, as the resisted states do, and the card then shows its icon (`RUNTIME.md`, "The Decoy stops attacks"); the game shows each immunity once, when it is first found, and the Polish lines say "Osłona przed …", not "Odporność na …". Fix the game's typo in 807 ("Odłona przed środkami trującymi") in `texts.txt` [Low]
 - Tranquilized human enemies should play the kneel animation, as when they defend [Low]
 - Invisible enemies should be introduced earlier in the game [Low]
 

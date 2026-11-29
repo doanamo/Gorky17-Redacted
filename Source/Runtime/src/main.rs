@@ -225,6 +225,9 @@ pub struct State {
     /// one's animations, as the original (enemy_moves.rs; by default their walks play together
     /// when their ways do not cross, and the next enemy is planned while the last one moves).
     pub simultaneous_enemies: bool,
+    /// --original-immunity-messages: an enemy kind's immunity is named ("Osłona przed …") only
+    /// the first time it holds, as the original (immunity_messages.rs; by default every time).
+    pub immunity_messages: bool,
     /// --original-death-wait: the enemies' turn waits for a unit that died there to fade out
     /// completely, as the original (death_wait.rs; by default until its death animation ends).
     pub original_death_wait: bool,
@@ -776,6 +779,7 @@ fn game() {
         weapon_levels: !flag("--original-weapon-levels"),
         original_death_wait: flag("--original-death-wait"),
         simultaneous_enemies: !flag("--original-enemy-moves"),
+        immunity_messages: !flag("--original-immunity-messages"),
         enemy_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--enemy-health"), 1.3) },
         boss_health: if flag("--original-enemy-health") { 1.0 } else { health_scale(value("--boss-health"), 1.0) },
         terminal_health: !flag("--original-enemy-health"),
