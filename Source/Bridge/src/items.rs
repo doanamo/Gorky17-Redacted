@@ -167,6 +167,8 @@ pub const KIND_AMMO: u32 = 10;
 /// A kind number of plain items, which are given with `set_item_owner` and keep their object;
 /// the healing items have it.
 pub const KIND_PLAIN: u32 = 0x14;
+/// The item id of the Explosives (`cw_explosives.s`, string.tab 1010; no script makes them).
+pub const EXPLOSIVES: u32 = 1010;
 /// The item id of the combat gas antidote (`ci_gas_antidotes.s`, string.tab 1044).
 pub const GAS_ANTIDOTE: u32 = 0x414;
 

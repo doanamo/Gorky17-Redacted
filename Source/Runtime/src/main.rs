@@ -347,6 +347,9 @@ pub struct State {
     /// --original-item-list-ammo: the item list shows ammo as entries of their own also outside
     /// a give, as in the original (item_list.rs).
     pub original_item_list_ammo: bool,
+    /// --original-item-order: the item list and the inventory screen's bag keep the game's order
+    /// (item_order.rs).
+    pub original_item_order: bool,
     /// --original-hud: the panel hidden with Space stays hidden through battles, cutscenes and
     /// location changes, as in the original (hud_restore.rs).
     pub original_hud: bool,
@@ -795,6 +798,7 @@ fn game() {
         level: value("--level"),
         original_item_list_switch: flag("--original-item-list-switch"),
         original_item_list_ammo: flag("--original-item-list-ammo"),
+        original_item_order: flag("--original-item-order"),
         original_hud: flag("--original-hud"),
         original_item_use: flag("--original-item-use"),
         original_blood: flag("--original-blood"),

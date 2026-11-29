@@ -8,7 +8,7 @@
 110 click left      # loads it
 200 move 20 450     # the backpack button
 210 click left      # the inventory opens (screen 2)
-250 move 50 230     # onto the pistol
+250 move 50 135     # onto the pistol (the second cell)
 260 click left      # picks it up
 262 move 120 240
 264 move 200 260
@@ -19,11 +19,11 @@
 350 move 120 340    # south-west of the party
 360 click left
 420 click left      # the battle starts; its grid is up by frame 1150
-1150 move 57 452    # the item list button
+1150 move 165 445   # the item list button (the arrow right of the hand; 57 is the give button)
 1160 click left     # the item list opens
 1200 move 400 100   # off the panel
-1250 move 120 325   # onto the rifle (the pistol is in the hand)
+1250 move 120 163   # onto the rifle, the first cell (the pistol is in the hand)
 1260 click left     # takes it in the hand (the list closes)
-1300 move 57 452    # the item list button
+1300 move 165 445   # the item list button
 1310 click left     # the item list opens again
 1350 move 400 100   # off the panel

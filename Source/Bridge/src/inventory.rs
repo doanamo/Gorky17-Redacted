@@ -24,6 +24,15 @@ pub const INVENTORY_HERO: Var<Option<Hero>> = Var::at(0x005a_5c08);
 pub const INVENTORY_BAG: Var<Option<BagItems>> = Var::at(0x005a_5bac);
 /// How many entries `INVENTORY_BAG` has.
 pub const INVENTORY_BAG_COUNT: Var<i32> = Var::at(0x005a_5bb8);
+/// How many of each `INVENTORY_BAG` entry the hero has (ammo: the rounds), in the same order.
+pub const INVENTORY_BAG_COUNTS: Var<Option<BagCounts>> = Var::at(0x005a_5b94);
+
+/// The bag entries' counts.
+#[game_struct]
+pub struct BagCounts {
+    #[at(0x0)]
+    count: [i32],
+}
 
 /// The bag's items.
 #[game_struct]
@@ -63,6 +72,10 @@ pub fn inventory_update();
 /// The inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item.
 #[game_function(0x0042_e790, untyped, sure)]
 pub fn item_description_draw();
+
+/// Fills `INVENTORY_BAG` and `INVENTORY_BAG_COUNTS` with the shown hero's bag items of one tab (0: weapons and ammo with a count, 1: kinds 0x14 and 0x1e, 2: the rest; one entry per id, counted); tab 0 is then ordered each weapon followed by its ammo, then the rest, each in the location's object order; hooked (item_order.rs).
+#[game_function(0x0042_f370, cdecl, sure, hook = replace)]
+pub fn inventory_bag_fill(tab: i32);
 
 /// The count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner.
 #[game_function(0x004b_3630, untyped, guess)]

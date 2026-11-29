@@ -126,7 +126,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "172 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "174 passed"
     # The bridge's own tests (its calling conventions, on a stand-in for guest memory and dispatch).
     set +e
     cargo test --offline --quiet --manifest-path Source/Bridge/Cargo.toml > "$d/bridge_tests.txt" 2>&1
@@ -562,7 +562,9 @@ group_items() {
     # first hero of the battle save has 9 entries with its two ammo stacks: 5 rows, 2 columns.
     # BattleItemList.txt opens the list with the give button (frame 1010; ammo is listed only for a
     # give), moves onto the first item of the second column (1110) and clicks it (1150): "Give
-    # Bayonet" (a target mode, the list closed). Pictures at 1100 (list open) and 1200.
+    # Matches" (a target mode, the list closed). Pictures at 1100 (list open) and 1200. The
+    # entries are in item_order.rs's order (item ids): Rifle, Pistol, their ammo, Bayonet,
+    # Matches, Bandage, Adhesive Tape, Food.
     # BattleItemListPlain.txt opens it with its own button: 7 entries, ammo left out (the pistol
     # and the rifle show theirs in their cells). Picture at 1100.
     use_battle_save "$d/ItemsLoad"
@@ -571,6 +573,7 @@ group_items() {
     local R="$d/items.txt"
     expect "items: ends at frame 1250"         "$code" 4
     expect "items: 9 entries in 2 columns"     "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
+    expect "items: entries by group and damage" "$(grep -E '^gorky17: item order: item list: ' "$R" | sed 's/^gorky17: item order: item list: //' | paste -sd'|' -)" "98 49 99 79 43 80 71 72 69"
     same "items: picture with the list open" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
     same "items: picture after the pick" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
     run "$d/plain.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/PlainLoad"

@@ -14,7 +14,7 @@
 270 click left      # the battle starts; its grid is up by frame 1000
 1050 move 165 445   # the item list button (the arrow right of the hand; 57 is the give button)
 1060 click left     # the item list opens
-1150 move 125 375   # onto the antidote (the fifth row of the first column)
+1150 move 200 163   # onto the antidote (the first row of the second column: last of the healing items)
 1200 click left     # picks it: the use mode
 1250 move 295 445   # onto Sullivan's portrait
 1300 click left     # uses it on him

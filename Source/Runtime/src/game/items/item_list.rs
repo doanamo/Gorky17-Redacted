@@ -8,7 +8,7 @@
 //! panel's position (83, 185). Four item cells, a table of four rectangles in the data (left,
 //! top, right, bottom, relative to the panel: 74x52 pixels, 53 apart). The list object holds the
 //! number of entries and the entries (each: number owned, the item, a "used" flag); the list is
-//! sorted when it opens (`f_004b1510`: weapons the hero can use first, ...). The scroll bar is a
+//! sorted when it opens (`item_list_fill_and_sort` `f_004b1510`; reordered by item_order.rs). The scroll bar is a
 //! widget in the panel (`scroll_widget_update` `f_004aea50` handles the mouse, wheel and keys,
 //! `scroll_widget_position` `f_004ae970` returns its position: the first item shown; range 0 to
 //! count - 4, kept per hero). The update shows
@@ -36,8 +36,8 @@
 //! **Ammo entries** are left out (`shown`), since each weapon shows its ammo: the list keeps the
 //! things a hero uses. They stay while a give picks its item (`ITEM_PICKING`: the panel's give
 //! button opens the list for that), so ammo can still be handed to another hero, and with
-//! `--original-item-list-ammo`. The game's list is filled and sorted as before; only what is drawn
-//! and clicked skips them, so the order is the game's.
+//! `--original-item-list-ammo`. The list is filled and sorted as before; only what is drawn and
+//! clicked skips them, so the order is the list's.
 
 use crate::state;
 use bridge::battle::{BATTLE_RUNNING, enter_aim_mode, enter_battle_give_item_mode, enter_battle_use_item_mode, enter_give_item_mode, enter_use_item_mode};

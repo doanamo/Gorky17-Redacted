@@ -11,7 +11,7 @@
 110 click left      # loads it
 200 move 20 450     # the backpack button
 210 click left      # the inventory opens
-300 move 50 230     # onto the pistol
+300 move 50 135     # onto the pistol (the second cell: item_order.rs lists the rifle first)
 310 click left      # picked up: on the mouse
 350 move 300 300
 360 key escape      # closes the inventory with the pistol held

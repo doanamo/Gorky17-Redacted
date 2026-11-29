@@ -260,9 +260,9 @@ pub fn item_list_close(this: ItemList);
 #[game_function(0x004b_12f0, thiscall, sure, hook = replace)]
 pub fn item_list_draw(this: ItemList);
 
-/// Fills the item list with the items the active hero owns (stacks counted), then orders them (usable weapons first, ...).
-#[game_function(0x004b_1510, untyped, guess)]
-pub fn item_list_fill_and_sort();
+/// Fills the item list with the active hero's bag items (weapons, ammo with a count, kinds 0x14 and 0x1e; one entry per id, counted), then orders them: each weapon followed by its ammo, the other ammo, the rest, each in the location's object order; hooked (item_order.rs).
+#[game_function(0x004b_1510, thiscall, sure, hook = replace)]
+pub fn item_list_fill_and_sort(this: ItemList);
 
 /// Clears the battle panel's popup flags: item list 0x6c6248, weapon skills 0x6c6249, stats 0x6c624a; called at the panel's init (0x4b1ac5).
 #[game_function(0x004b_1a90, untyped, sure)]
