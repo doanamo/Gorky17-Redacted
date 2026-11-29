@@ -67,6 +67,7 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
+- Saves from builds whose enemy health (`enemy_health.rs`) also scaled the characters met earlier carry their raised health, compounded by 30% a battle: a museum playthrough's BT at 670 (100 in `bt.hro`), Kozov at 390 (95), Slavsky at 260 (150). Bring such a character back to its file's values when it joins, or once when such a save is loaded, if its maximum is above them and it has never been in the party (`RUNTIME.md`, "Enemy health") [Gameplay · Medium]
 - The attack preview (`attack_preview.rs`) shows damage for the Decoy (class 18) on a unit's tile ("22 damage, 100% hit" on Ovitz in `BattleDecoy.txt`), though its hit deals none (it calls no base hit; Ovitz keeps 150 with `--original-decoy`) and such a click is now refused: show no damage for weapons whose hit does none [Interface · Low]
 - The item tooltip (`item_tooltip.rs`) shows every plain item's healing value as "+N HP": +10 HP for the tranquilizer antidote and +0 HP for the gas antidote, which heal nothing and cure a state instead (`RUNTIME.md`, "Healing items"); show what they cure [Interface · Low]
 - The quick save toast times itself with `Clock::ticks` (`quick_save.rs`, at the save and on each frame it is drawn), which is `GetTickCount`'s reading and moves the deterministic clock on by 1 ms each time: a deterministic run with a toast shifts the game's timing from there. Read `Clock::now` instead, which leaves the clock where it is; the `QuickSave` checks' values may move [Runtime · Low]

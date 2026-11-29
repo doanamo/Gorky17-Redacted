@@ -14,11 +14,19 @@
 //! (`05__lab_thelastbattle`) is not marked, so its monster, the fighter `schizo` (Mutated
 //! Dobrovsky), is a boss by name.
 //!
-//! **The hooks:** `entry` on `level_init` notes that a level is being made; its objects follow,
-//! and the location's next tick (`debug_keys_update`) comes once they all are and the scripts'
-//! inits have run. That tick, in a battle, scales every fighter of the level that is not in the
-//! party, in play or not yet (one enabled later in the battle counts too), once. Prints
-//! `gorky17: enemy health: NAME A/MAX -> B/MAX'` for each, `(boss)` after a boss's name.
+//! **Only the battle's own fighters:** the characters met earlier (the party, and those met but
+//! not in it, such as Kozov, BT or Slavsky in the museum) are carried from location to location
+//! with their health, and stay in every battle's object list, disabled when not in the party.
+//! They are not the battle's enemies: scaling them would raise their health again in every battle
+//! and could make one of them the battle's strongest, taking a boss's place. When `level_init`
+//! starts, the list holds only what is carried (those characters and the items in the bags; the
+//! last location's own objects are gone), so the fighters in it then are the ones left out.
+//!
+//! **The hooks:** `entry` on `level_init` notes that a level is being made and which fighters are
+//! carried; the level's objects follow, and the location's next tick (`debug_keys_update`) comes
+//! once they all are and the scripts' inits have run. That tick, in a battle, scales every
+//! fighter the level made, in play or not yet (one enabled later in the battle counts too), once.
+//! Prints `gorky17: enemy health: NAME A/MAX -> B/MAX'` for each, `(boss)` after a boss's name.
 //!
 //! **Medusa keeps her health** in both her battles: beside the party in the corner battle (her
 //! `medusa.hro`, the object that later joins in the observatory, with the health she ends the
@@ -30,14 +38,14 @@
 //! instead of its 75, to stand the enemies' extra health and harder hits (`enemy_damage.rs`),
 //! unless `--original-enemy-health`.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bridge::battle::BATTLE_RUNNING;
 use bridge::characters::Character;
-use bridge::heroes::PARTY;
 use bridge::program::CURRENT_LEVEL;
 use bridge::world::WorldObject;
-use bridge::{Var, place};
+use bridge::{Place, Var, place};
 
 /// A level was made since the last tick: its battle (if it is one) is not scaled yet.
 static NEW_LEVEL: AtomicBool = AtomicBool::new(false);
@@ -49,15 +57,27 @@ const MOST: usize = 32;
 /// An enemy: the fighter, its health and maximum.
 type Enemy = (Character, Var<i32>, Var<i32>);
 
+/// The most carried fighters noted (every hero and character met in a playthrough is fewer).
+const CARRIED_MOST: usize = 32;
+
+/// The fighters already in the object list when the level being made started: carried from the
+/// last location, so not the battle's own.
+static CARRIED: Mutex<[Option<Place>; CARRIED_MOST]> = Mutex::new([None; CARRIED_MOST]);
+
 /// Medusa's objects: the corner battle's `.hro` and the crazed fight's `.ftr`.
 const MEDUSA: [&[u8]; 2] = [b"medusa", b"03md_medusa1"];
 
 /// The health and maximum the museum terminal starts its battle with.
 const TERMINAL_HEALTH: i32 = 150;
 
-/// Entry hook on `level_init`: a level is being made.
+/// Entry hook on `level_init`: a level is being made; the fighters in the list now are carried.
 pub fn level_made() {
     NEW_LEVEL.store(true, Ordering::Relaxed);
+    let mut carried = [None; CARRIED_MOST];
+    for (slot, object) in carried.iter_mut().zip(bridge::world::objects(10_000).filter(|o| o.is_fighter())) {
+        *slot = Some(place(object));
+    }
+    *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = carried;
 }
 
 /// In the location's tick: the first tick of a new battle scales its enemies.
@@ -83,7 +103,7 @@ fn scale(enemy_scale: f32, boss_scale: f32, terminal_health: bool) {
             }
             continue;
         }
-        if count == MOST || !object.is_fighter() || in_party(object) || MEDUSA.iter().any(|name| object.is_named(name)) {
+        if count == MOST || !object.is_fighter() || is_carried(object) || MEDUSA.iter().any(|name| object.is_named(name)) {
             continue;
         }
         let Some(fighter) = object.as_character() else { continue };
@@ -123,11 +143,10 @@ fn strengthen_terminal(terminal: Character) {
     eprintln!("gorky17: enemy health: {} (protected) {old_health}/{old_max} -> {new_health}/{TERMINAL_HEALTH}", terminal.object().name_text());
 }
 
-/// Whether the object is one of the party's heroes (`PARTY`): the player's side. A character
-/// from a `.hro` file is of the heroes' class before it joins too (Medusa, the Singing Mutant,
-/// Lamare), so neither the class nor `is_hero` tells the sides apart.
-fn in_party(object: WorldObject) -> bool {
-    (0..PARTY.count().get().min(8)).any(|i| PARTY.hero(i).get().is_some_and(|hero| place(hero) == place(object)))
+/// Whether the object was carried into this level (`CARRIED`): a character met earlier, not one
+/// of the battle's own fighters.
+fn is_carried(object: WorldObject) -> bool {
+    CARRIED.lock().unwrap_or_else(|e| e.into_inner()).contains(&Some(place(object)))
 }
 
 /// A health value times the factor, rounded to a whole number, then up to the next multiple
