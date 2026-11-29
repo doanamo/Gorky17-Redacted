@@ -13,7 +13,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
-#   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
+#   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the Decoy lures for one enemies' turn, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
 #   items    the item list panel in columns, a click on an item of the second column, ammo
 #            and armour left out of the plain list, scrolling lists with the trackpad (~50 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
@@ -545,6 +545,34 @@ group_aim() {
         --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyOriginalLoad" --original-decoy
     expect "aim: the Decoy wasted as the original" "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/decoy_original.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "attack cards: 1 target(s) from 7,4 at 7,3"
+    # enemy_ai.rs: the Decoy lures for one enemies' turn. BattleDecoyPull.txt places one at 8,16 in
+    # 01__port_park, another at 10,15 and a third at 9,17 in the next two heroes' turns, each
+    # followed by an enemies' turn, then a fourth. In each of the three every enemy is lured
+    # (turns 18): hornet04 walks straight toward it, hornet02 stops behind the units in its short
+    # way and later stands beside the second (which in the game lets it go for the rest of the
+    # battle, so it would attack in the third's turn), garcia1 (whose class scores with its own
+    # copy, which ignores the Decoy) comes near without attacking, and each plan ends turning to
+    # the Decoy; at each turn's end the Decoy fades out and its rings die out, and in the fourth
+    # they fight (hornet02 and garcia1 attack). With --original-decoy the first stands on:
+    # hornet04 walks away (a square with no way to it counts 100, which with the Hornet's
+    # aicPlayerDist 3000 overflows into the best score), garcia1 attacks from the second turn
+    # and hornet02 from the third.
+    for v in pull pull_original; do
+        rm -rf "$d/${v}_saves"; mkdir -p "$d/${v}_saves"
+        run "$d/$v.txt" --trace --deterministic --skip-intro-videos --level 01__port_park --input Source/Verify/Inputs/BattleDecoyPull.txt \
+            --quit-after-frames 8000 --saves "$d/${v}_saves" \
+            --repair-items "1000;equip cw_actracting_device.s Sullivan;equip cw_actracting_device.s Trantigne;equip cw_actracting_device.s Ovitz" \
+            $([ "$v" = pull_original ] && echo --original-decoy)
+    done
+    decoy_plans() {
+        grep -E '^gorky17: (attack cards: [0-9]|enemy moves: plan [0-9]+ 01pr_(hornet04|hornet02|garcia1): [0-9]|enemy ai: the Decoy)' "$1" \
+            | sed -E 's/^gorky17: //; s/enemy moves: plan [0-9]+ 01pr_//; s/ steps to / /; s/ by 2x2.*attack at / attack /; s/ by 2x2.*//; s/ over .*//; s/the Decoy [0-9a-f]+ /the Decoy /; s/rings [0-9a-f]+ /rings /' | paste -sd'|' -
+        echo "turns $(grep -c 'turns to the Decoy' "$1" | tr -d ' ')"
+    }
+    expect "aim: the Decoy lures for one turn"    "$(decoy_plans "$d/pull.txt" | paste -sd'|' -)" \
+        "attack cards: 0 target(s) from 7,16 at 8,16|hornet04: 2 (7, 24)|hornet02: 3 (11, 14)|garcia1: 3 (6, 19)|enemy ai: the Decoy has had its turn and fades out|enemy ai: the Decoy's rings have died out|attack cards: 0 target(s) from 10,14 at 10,15|hornet04: 3 (7, 21)|hornet02: 0 (11, 14)|garcia1: 2 (6, 17)|enemy ai: the Decoy has had its turn and fades out|enemy ai: the Decoy's rings have died out|attack cards: 0 target(s) from 9,16 at 9,17|hornet04: 2 (9, 20)|hornet02: 0 (11, 14)|garcia1: 0 (6, 17)|enemy ai: the Decoy has had its turn and fades out|enemy ai: the Decoy's rings have died out|attack cards: 1 target(s) from 5,15 at 7,16|hornet04: 2 (11, 19)|attack cards: 1 target(s) from 10,12 at 10,14|attack cards: 1 target(s) from 11,14 at 10,14|hornet02: 3 (14, 14) attack (10, 14)|attack cards: 1 target(s) from 6,17 at 7,16|garcia1: 3 (6, 20) attack (7, 16)|turns 18"
+    expect "aim: the Decoy as the original"       "$(decoy_plans "$d/pull_original.txt" | paste -sd'|' -)" \
+        "attack cards: 0 target(s) from 7,16 at 8,16|hornet04: 2 (9, 24)|hornet02: 3 (11, 14)|garcia1: 3 (6, 19)|attack cards: 0 target(s) from 10,14 at 10,15|hornet04: 2 (11, 25)|hornet02: 0 (11, 14)|attack cards: 1 target(s) from 6,17 at 7,16|garcia1: 3 (6, 18) attack (7, 16)|attack cards: 0 target(s) from 9,16 at 9,17|hornet04: 2 (13, 23)|attack cards: 1 target(s) from 11,14 at 10,14|hornet02: 3 (14, 14) attack (10, 14)|garcia1: 2 (7, 20)|attack cards: 1 target(s) from 11,14 at 10,14|hornet02: 3 (11, 14) attack (10, 14)|hornet04: 2 (11, 24)|garcia1: 2 (5, 19)|turns 0"
     # attack_cards.rs (attack_start's hook): BattleAttackCards.txt fires the rocket at the spider
     # with the mouse moved off it, then ends the turn and the spider attacks Sullivan: each
     # target's card shows from the attack's animation on (the spider's plan, made 2 s before,

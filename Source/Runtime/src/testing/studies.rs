@@ -99,7 +99,7 @@ fn text(s: Option<GameStr>) -> String {
 /// `inventory_update`), the deleted flag, for weapons the id of the ammo they use (-1 = none:
 /// the weapon is thrown itself) and its damage, the name (`get_string` of the item id, as the tooltip shows it), the
 /// position `item_draw` (`f_004adb20`) draws it at and, for weapons with charges, the charges.
-/// Then the party: each hero's name, position and health, and every hero object with its party flag and
+/// Each item also shows its `enabled` flag. Then the party: each hero's name, position and health, and every hero object with its party flag and
 /// deleted mark. Prints `gorky17: items frame N:` lines and goes on.
 pub fn dump_items(frame: u32) {
     let number = |v: Option<Var<u32>>| v.map_or(0xffff_ffff, |v| v.get());
@@ -110,7 +110,7 @@ pub fn dump_items(frame: u32) {
         let Some(item) = object.as_item() else { continue };
         let charges = if item.weapon() != 0 && item.has_charges() != 0 { format!(" charges={}", item.charges()) } else { String::new() };
         eprintln!(
-            "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} deleted={:#x} ammo={:#x} damage={} name={:?} pos={}{charges}",
+            "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} enabled={} deleted={:#x} ammo={:#x} damage={} name={:?} pos={}{charges}",
             place(item),
             text(object.name()),
             item.id().get(),
@@ -118,6 +118,7 @@ pub fn dump_items(frame: u32) {
             number(item.kind().get_checked()),
             number(item.count().get_checked()),
             number(item.place().get_checked()),
+            object.enabled().get(),
             item.deleted().get(),
             if item.weapon() != 0 { item.ammo_id().unwrap_or(0xffff_ffff) } else { 0xffff_ffff },
             if item.weapon() != 0 { item.damage().get_checked().map_or("-".into(), |d| d.get().to_string()) } else { "-".into() },

@@ -165,6 +165,47 @@ pub struct SpinningTile {
     angle: f32,
 }
 
+/// The Decoy's rings (class 0x50b464, sprite "disturb"; disturb_create makes it on the Decoy's
+/// tile): each tick whose count is a multiple of 32 starts a ring in a free slot, which grows and
+/// fades until it ends; the effect itself never ends (nothing but leaving the location removes
+/// it, and the game's Decoy stands to the battle's end).
+#[game_struct]
+pub struct Disturb {
+    /// The deleted mark of every object (`WorldObject::deleted`): the location tick removes it.
+    #[at(0x60)]
+    deleted: u32,
+    /// The tile's centre.
+    #[at(0x2d0, inline)]
+    point: Point,
+    #[at(0x2dc, stride = 0xc)]
+    ring: [DisturbRing],
+    /// Ticks since it started.
+    #[at(0x318)]
+    ticks: u32,
+}
+
+/// The rings a Disturb has room for.
+pub const DISTURB_RINGS: u32 = 5;
+
+/// One of a Disturb's rings.
+#[game_struct]
+pub struct DisturbRing {
+    /// It is growing (cleared when its size passes the end).
+    #[at(0x0)]
+    active: bool,
+    #[at(0x4)]
+    size: f32,
+    #[at(0x8)]
+    alpha: f32,
+}
+
+impl WorldObject {
+    /// The object as the Decoy's rings, by its vtable's tick update (+0x24).
+    pub fn as_disturb(self) -> Option<Disturb> {
+        self.has_entry(0x24, disturb_update::FUNCTION).then(|| Disturb(self.0))
+    }
+}
+
 /// The effects whose draw works out where to draw from fields of their own (so the draw
 /// functions' hooks cannot see them move), by class.
 #[derive(Clone, Copy)]
@@ -297,6 +338,14 @@ pub fn spinning_tile_update();
 /// Late draw of it: a shape turned by +0x2fc on the tile at +0x2e0, +0x2e4.
 #[game_function(0x004a_9b90, untyped, guess)]
 pub fn spinning_tile_draw();
+
+/// Fastcall (rings): tick of the Decoy's rings (`Disturb`): a new ring when the tick count is a multiple of 32 and a slot is free, each ring's size grows and its alpha falls until the size passes the end; hooked (enemy_ai.rs: the rings of a Decoy that has had its turn die out).
+#[game_function(0x004a_a730, fastcall, sure, hook = replace)]
+pub fn disturb_update(rings: Disturb);
+
+/// (x, y) a tile -> the Decoy's rings (`Disturb`) at its centre, added to the location; the Decoy's throw calls it through f_0048d820 (the tile packed in a word), a callback of the attack code.
+#[game_function(0x004a_a970, untyped, guess)]
+pub fn disturb_create();
 
 /// Tick of a sprite particle (smoke and other sprites: BitmapEffect 0x508f4c, P2PBitmapEffect 0x5090d4): x, y, z +0x2d0 += velocity +0x2dc, frame from +0x2f8, alpha +0x304 fades, size +0x2f0 grows.
 #[game_function(0x004c_b800, untyped, guess)]

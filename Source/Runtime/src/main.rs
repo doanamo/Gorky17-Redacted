@@ -112,8 +112,10 @@
 //!                      during an attack (unit_cards.rs, attack_preview.rs, attack_cards.rs)
 //!   --original-empty-attacks  a click while aiming attacks the tile even when the hit would
 //!                      reach no enemy or obstacle (empty ground, only heroes; empty_attack.rs)
-//!   --original-decoy   a Decoy click on a tile it cannot be placed on (a unit there, no floor)
-//!                      uses the Decoy up for nothing (empty_attack.rs)
+//!   --original-decoy   the Decoy as the original: a click on a tile it cannot be placed on
+//!                      (a unit there, no floor) uses it up for nothing (empty_attack.rs); it
+//!                      stands to the battle's end, an enemy with no free way to it loses the
+//!                      pull, a lured Garcia attacks, no turn to face it (enemy_ai.rs)
 //!   --original-shock-end  Metal: the electrified look stops at once when the state ends,
 //!                      not fading out (shock_fade.rs)
 //!   --original-video-volume  the videos' sound at full level, not at the effects volume (`mvolume`)
@@ -403,8 +405,11 @@ pub struct State {
     /// --original-empty-attacks: a click while aiming attacks the tile even when the hit would
     /// reach no enemy or obstacle, as in the original (empty_attack.rs).
     pub original_empty_attacks: bool,
-    /// --original-decoy: a Decoy click on a tile it cannot be placed on uses it up for nothing,
-    /// as in the original (empty_attack.rs).
+    /// --original-decoy: the Decoy as the original: a click on a tile it cannot be placed on uses
+    /// it up for nothing (empty_attack.rs); it stands to the battle's end, luring each enemy until
+    /// it walks beside it, an enemy with no free way to it counts every square alike (the pull is
+    /// lost), a lured Garcia scores attacks, and a lured plan ends facing its last step, not the
+    /// Decoy (enemy_ai.rs).
     pub original_decoy: bool,
     /// --original-shock-end: the electrified look stops at once when the state ends, as in the
     /// original, instead of fading out (shock_fade.rs).

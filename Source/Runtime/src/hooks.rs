@@ -68,16 +68,24 @@ pub fn install() {
             death_wait::release();
             enemy_turn::update()
         }),
-        // The second search first (enemy_ai.rs), then the game queues the plan, then the plan is
-        // noted for the enemies' moves at the same time (enemy_moves.rs).
+        // The second search first (enemy_ai.rs), then the game queues the plan (a lured enemy's
+        // ends facing the Decoy, enemy_ai.rs), then the plan is noted for the enemies' moves at
+        // the same time (enemy_moves.rs).
         battle::enemy_plan_commit::replace(|unit| {
+            let lured = enemy_ai::lured(unit);
             let _ = enemy_ai::commit(unit);
             let first = enemy_moves::before_commit(unit);
             battle::enemy_plan_commit::original(unit);
+            if lured {
+                enemy_ai::lured_committed(unit);
+            }
             enemy_moves::committed(unit, first);
             Flow::Done(())
         }),
         battle::enemy_turn_update::replace(enemy_moves::turn_update),
+        // The Decoy lures for one enemies' turn (enemy_ai.rs).
+        battle::enemy_turn_end::entry(enemy_ai::decoy_expires),
+        bridge::effects::disturb_update::replace(enemy_ai::rings_update),
         battle::enemy_turn_camera::replace(enemy_moves::camera),
         battle::battle_overlays_draw::replace(enemy_moves::overlays_draw),
         battle::unit_busy::replace(enemy_moves::busy),

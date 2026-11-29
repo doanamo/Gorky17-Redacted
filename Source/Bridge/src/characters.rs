@@ -217,8 +217,28 @@ pub struct QueuedAction {
     square_y: i32,
 }
 
+impl QueuedAction {
+    /// `ACTION_WALK`: the world point (x, y, z) it walks to (floats at +4, +8, +0xc).
+    pub fn walk_point(self) -> [f32; 3] {
+        let at = self.0.get();
+        [4, 8, 0xc].map(|offset| f32::from_bits(crate::machine::rd32(at + offset)))
+    }
+    /// Makes it a turn on the spot (`ACTION_TURN`) to `angle` (radians, the float at +4): a walk
+    /// step faces atan2(y, x) of the world difference to its point, so a turn to a point is
+    /// that angle.
+    pub fn set_turn(self, angle: f32) {
+        self.kind().set(crate::battle::ACTION_TURN);
+        crate::machine::wr32(self.0.get() + 4, angle.to_bits());
+    }
+}
+
 /// The steps in a character's action queue.
 pub const ACTION_QUEUE_LENGTH: u32 = 512;
+/// A queued step that starts a run of steps (+0x3194 set; an enemy's plan begins with it).
+pub const ACTION_RUN_START: u32 = 1;
+/// A queued step that ends a run of steps (+0x3194 cleared, the standing animation); an enemy's
+/// plan ends with it.
+pub const ACTION_RUN_END: u32 = 2;
 /// A queued step that waits its `count` of ticks.
 pub const ACTION_WAIT: u32 = 0x16;
 /// A queued step that puts the character on a grid square (`unit_grid_move`; heroes and

@@ -1,0 +1,49 @@
+# Lured enemies close in on the Decoy (enemy_ai.rs, --trace; TestRuntime.sh aim): started with
+# --level 01__port_park (two Garcias, four Hornets; none resists the Decoy) and the Decoy in
+# every hero's hand from --repair-items at frame 1000. The active hero aims it and the clicks try
+# the tiles around him until it is placed at 8,16 (a click off the reach or on a taken tile only
+# shows the game's message); then an enemies' turn. In the heroes' second turn the second hero
+# places another at 10,15 (hornet02 stands beside it, at 11,14), in the third the third hero one at
+# 9,17; each is followed by an enemies' turn, and a fourth enemies' turn follows the last.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+1100 move 125 445   # the attack box (now the Decoy)
+1110 click left     # attack mode
+1160 move 164 269
+1170 click left
+1220 move 252 242
+1230 click left
+1280 move 280 315
+1290 click left
+1340 move 150 275
+1350 click left
+1400 move 225 240
+1410 click left
+1460 move 600 60    # away from every unit
+2100 move 588 445   # End turn (the panel's right part)
+2110 click left
+2130 move 600 60
+3400 move 345 445   # the second hero's portrait
+3410 click left
+3440 move 600 60
+3450 move 125 445   # the attack box (their Decoy)
+3460 click left
+3500 move 350 290   # 10,15, beside the hero (10,14)
+3510 click left
+3540 move 600 60
+3800 move 588 445   # after the throw (a click during it is ignored)
+3810 click left
+3830 move 600 60
+4300 move 395 445   # the third hero's portrait
+4310 click left
+4340 move 600 60
+4350 move 125 445
+4360 click left
+4400 move 350 290   # 9,17, beside the hero (9,16)
+4410 click left
+4440 move 600 60
+4700 move 588 445
+4710 click left
+4730 move 600 60
+6400 move 588 445
+6410 click left
+6430 move 600 60

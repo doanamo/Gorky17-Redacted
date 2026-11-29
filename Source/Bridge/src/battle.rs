@@ -215,6 +215,26 @@ pub struct Unit {
 /// in most battles.
 pub const GOAL_POINT_COUNT: Var<i32> = Var::at(0x006c_1290);
 
+/// The units the enemies with heading_to_points set go to (GOAL_POINT_COUNT of them, at most 8):
+/// the Decoys' Distractors, listed at each enemies' turn start (`enemy_turn_start`).
+const GOAL_POINTS: u32 = 0x006c_1270;
+
+/// The `index`th unit the enemies with heading_to_points set go to (a Decoy's Distractor); none
+/// past GOAL_POINT_COUNT.
+pub fn goal_point(index: i32) -> Option<Unit> {
+    if !(0..GOAL_POINT_COUNT.get().min(8)).contains(&index) {
+        return None;
+    }
+    std::num::NonZeroU32::new(crate::machine::rd32(GOAL_POINTS + index as u32 * 4)).map(Unit)
+}
+
+/// The shared fighter class's vtable (the fighter constructor's, `f_0048e0a0`): its score
+/// (vtable 0xe0) is `enemy_plan_score`.
+const SHARED_FIGHTER_VTABLE: u32 = 0x0050_a128;
+
+/// How many entries a fighter class's vtable has (58, up to the commit at 0xe4).
+const FIGHTER_VTABLE_ENTRIES: u32 = 58;
+
 /// The battle grid: cells of 0x30 bytes, each with one threat byte per hero
 /// (`hero_threat_map`, `threat_at`).
 #[game_struct]
@@ -422,6 +442,33 @@ impl Unit {
     /// last square at the commit), not `enemy_plan_commit`.
     pub fn commits_own_way(self) -> bool {
         !self.object().has_entry(0xe4, enemy_plan_commit::FUNCTION)
+    }
+    /// Runs `search` with the planner scoring this unit's squares by `enemy_plan_score`, which
+    /// follows a Decoy, when its class differs from the shared fighter class only in its own
+    /// copy of the score (vtable 0xe0, which ignores Decoys) and its destructor (0x1c): the
+    /// Garcia's class (classType 1; the other classes with a copy resist Decoys). The unit's
+    /// vtable is the shared class's while `search` runs. Returns false, without running it,
+    /// for any other class that has its own score.
+    pub fn with_shared_score(self, search: impl FnOnce()) -> bool {
+        use crate::machine::{rd32, wr32};
+        let at = self.0.get();
+        let own = rd32(at);
+        if own == SHARED_FIGHTER_VTABLE {
+            search();
+            return true;
+        }
+        let differs_only_in_score = own != 0
+            && (0..FIGHTER_VTABLE_ENTRIES)
+                .map(|i| i * 4)
+                .filter(|&slot| slot != 0xe0 && slot != 0x1c)
+                .all(|slot| rd32(own + slot) == rd32(SHARED_FIGHTER_VTABLE + slot));
+        if !differs_only_in_score {
+            return false;
+        }
+        wr32(at, SHARED_FIGHTER_VTABLE);
+        search();
+        wr32(at, own);
+        true
     }
     /// The unit as a world object.
     pub fn object(self) -> crate::world::WorldObject {
@@ -793,14 +840,26 @@ pub fn battle_use_healing_item();
 #[game_function(0x0047_c120, thiscall, sure, hook = replace)]
 pub fn attack_start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> u32;
 
+/// A fighter's start when it is put in the object list (vtable +0x20 of every fighter class): the base object's start, a few fields cleared, then heading_to_points set (`RUNTIME.md`, "The Decoy stops attacks").
+#[game_function(0x0048_e840, untyped, sure)]
+pub fn fighter_start();
+
 /// A fighter's tick (its class's vtable): character_update, then, once its fade-out has ended
 /// (+0x60 set, `Character::fading`), clears ACTING_ENEMY when it is this one.
 #[game_function(0x0048_e970, untyped, sure)]
 pub fn fighter_tick();
 
+/// Fastcall on a unit: takes it off the grid squares it covers (its size from `exposed`: 1, 4 or 9) and sets its grid_x and grid_y to -1.
+#[game_function(0x0048_ed20, fastcall, sure)]
+pub fn unit_grid_remove(unit: Unit);
+
 /// Thiscall on a unit, (x, y, unused): takes it off its grid square and puts it on (x, y) (grid_x, grid_y); the enemy planner moves the enemy to each square it tries, then back.
 #[game_function(0x0048_eed0, thiscall, sure)]
 pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
+
+/// A hero's reset at the heroes' turn start (called for each member of the party, also from the "Player Turn" display): ends its defending ("defend_end"), sets heading_to_points again and resets its turn's counters.
+#[game_function(0x0048_f6f0, untyped, sure)]
+pub fn hero_turn_reset();
 
 /// Fastcall on a fighter: it can attack now (not attackLock, not frozen, not tranquilized); the enemy planner's scores and the counter-attack roll in fighter_take_hit ask it.
 #[game_function(0x0048_f990, fastcall, sure)]
@@ -865,8 +924,8 @@ pub fn battle_overlays_draw(height: f32);
 #[game_function(0x0049_8310, untyped, sure)]
 pub fn enemy_turn_start();
 
-/// Ends the enemies' turn: counters cleared, player_turn_start unless it was the opening turn (returns 1 then).
-#[game_function(0x0049_8550, untyped, guess)]
+/// Ends the enemies' turn: counters cleared, player_turn_start unless it was the opening turn (returns 1 then); hooked (enemy_ai.rs: the Decoy expires).
+#[game_function(0x0049_8550, untyped, guess, hook = entry)]
 pub fn enemy_turn_end();
 
 /// The enemies' turn, one tick: waits on the countdowns ENEMY_TURN_*_WAIT and the acting enemy (ACTING_ENEMY, unit_busy; in the effect phases, on a dead one until it is cleared); picks the next enemy; hooked (enemy_moves.rs).
@@ -881,7 +940,7 @@ pub fn enemy_plan();
 #[game_function(0x0049_8ed0, thiscall, sure)]
 pub fn enemy_plan_step(unit: Unit, depth: i32, x: i32, y: i32, action_points: f32, a: u32, b: u32, c: u32, d: u32, e: u32);
 
-/// The planner's score of the square a path ends on (vtable 0xe0; 13 classes have copies of it): the best attack along the path × aicAttack, minus threat_at × aicDefense, minus (no attack) or plus (attack) the walking distance to the nearest hero × aicPlayerDist; keeps the best in PLAN_SCORE and the plan after it.
+/// The planner's score of the square a path ends on (vtable 0xe0; 13 classes have copies of it, which ignore Decoys): the best attack along the path × aicAttack, minus threat_at × aicDefense, minus (no attack) or plus (attack) the walking distance to the nearest hero × aicPlayerDist; keeps the best in PLAN_SCORE and the plan after it.
 #[game_function(0x0049_9170, untyped, sure)]
 pub fn enemy_plan_score();
 
@@ -956,3 +1015,7 @@ pub fn weapon_attack_roll(this: Item, attacker: Option<Unit>, x: i32, y: i32, to
 /// Thiscall on a weapon (vtable 0xf0), (attacker, its x, y, target x, y, apply): one impact: unless the roll missed (rolled damage below 0), each unit weapon_targets lists takes the rolled damage (+0x1a9c, `Item::rolled_damage`) through the weapon's hit method (vtable 0xdc, mostly fighter_hit with `apply`) or shows a miss (+0x1a94 set); then the damage for the next impact varies by -17, -10, +10 or +17 percent. attack_effect_start calls it at the attack's effect (melee kinds at once, projectiles on arrival); 0 when it missed; hooked (double_hit.rs).
 #[game_function(0x004c_f210, thiscall, sure, hook = replace)]
 pub fn weapon_hit(this: Item, attacker: u32, x: i32, y: i32, to_x: i32, to_y: i32, apply: u32) -> u32;
+
+/// The Garcia class's copy of enemy_plan_score (vtable 0xe0 of class 0x50de58, classType 1): picks the short or long attack by the Garcia's health and never reads heading_to_points or GOAL_POINT_COUNT, so it ignores a Decoy (enemy_ai.rs scores a lured Garcia by enemy_plan_score instead).
+#[game_function(0x004d_fe40, untyped, sure)]
+pub fn garcia_plan_score();
