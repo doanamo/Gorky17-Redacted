@@ -14,17 +14,25 @@
 //!   party's heroes. Each heal's user is MacFadden while she is in the party (the game adds
 //!   ceil(value × 0.15) to the heals she gives, `hero_apply_healing_item`; using an item from
 //!   another hero's bag is what giving it to her first and using it would do), else the item's
-//!   owner. No heal goes past a hero's maximum. The heroes are healed evenly, so that items
-//!   running short never leave one hero low while the others are full: of a few candidate plans
-//!   the one whose lowest health after it is the highest wins (then the next lowest, and so on;
-//!   then the most health healed; then the weakest items). The candidates: the items handed out
-//!   one at a time, each to the hero with the least health (then the smallest share of its
-//!   maximum) that an item left still fits, as the strongest item of that hero's best set; and
-//!   the heroes filled in turn, each with its best set (least hurt first, least health first,
-//!   most hurt first). A hero's best set from the items left is the set that heals it the most
-//!   without going past its maximum, and of those the one with the smallest sum of squared
-//!   values: the weakest items, the medical kits kept for battles.
-//! - **The tooltip** is "Heal the party +N HP" (`texts.txt`), N the plan's total.
+//!   owner. No heal ever goes past a hero's maximum. Of all the ways to share the items out
+//!   among the hurt heroes, the plan is the best by, in this order: the most health healed (the
+//!   party as ready for a battle as its items allow: a medical kit that fills 80 missing beats
+//!   a tape that would leave 50 the kit cannot fill); then the healths after it from the lowest
+//!   up as high as possible (even: items running short never leave one hero low while the
+//!   others are full); then the smallest sum of squared values (the weakest items, the strong
+//!   ones kept for battles: two tapes and a food rather than a medical kit for 80); then the
+//!   healths as shares of the maximum.
+//! - **Finding it:** quick plans first (the items handed out one at a time to the least
+//!   healthy hero they fit, and the heroes filled in turn in three orders, each with its own
+//!   best set), each bettered by moving or swapping single items while that helps. Then an
+//!   exact search over the sets each hurt hero can take (the least healthy first), cutting every
+//!   branch that cannot beat the best plan found: the items' health poured as water into the
+//!   lowest heroes bounds the healing and the healths, the cheapest healing per point (or each
+//!   hero's cheapest exact fill) bounds the cost. A big bag with many badly hurt heroes can need
+//!   more work than `SEARCH_BUDGET` allows; the best plan found by then is used (the tests check
+//!   such a case still ends at the best). The plan is kept until a health or an item changes.
+//! - **The tooltip** is "Heal the party +N HP" (`texts.txt`), N the plan's total (while a
+//!   click's heals play, what they still give).
 //! - **A click** (the panel calls `push_mode_enter`) makes the plan and applies it through the
 //!   game's own `use_healing_item`, one heal every `STEP_TICKS` ticks, so each hero's "+N" and
 //!   the healing sound come one after another. A step whose item, heroes or room has changed
@@ -80,6 +88,10 @@ struct Queue {
     wait: u32,
 }
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
+/// The heroes (health, maximum), the items (amount, value) and the plan made for them.
+type CachedPlan = (Vec<(i32, i32)>, Vec<(i32, i32)>, Vec<(usize, usize)>);
+/// The last plan: the tooltip asks every tick, the search runs only when something changed.
+static PLAN_CACHE: Mutex<Option<CachedPlan>> = Mutex::new(None);
 
 /// A hero's health and maximum.
 fn health(hero: Hero) -> Option<(i32, i32)> {
@@ -128,7 +140,18 @@ fn plan() -> Vec<Heal> {
     let hurt: Vec<(Hero, (i32, i32))> = party.iter().filter_map(|&h| health(h).filter(|&(hp, max)| hp > 0 && hp < max).map(|v| (h, v))).collect();
     let healths: Vec<(i32, i32)> = hurt.iter().map(|&(_, v)| v).collect();
     let items: Vec<(i32, i32)> = stock.iter().map(|&(_, v, user)| (amount(user, v), v)).collect();
-    share_out(&healths, &items)
+    let shared = {
+        let mut cache = PLAN_CACHE.lock().unwrap();
+        match cache.as_ref() {
+            Some((h, i, plan)) if *h == healths && *i == items => plan.clone(),
+            _ => {
+                let plan = share_out(&healths, &items);
+                *cache = Some((healths.clone(), items.clone(), plan.clone()));
+                plan
+            }
+        }
+    };
+    shared
         .into_iter()
         .map(|(hero, i)| {
             let (item, _, user) = stock[i];
@@ -155,34 +178,350 @@ fn any_heal() -> bool {
         .any(|v| healer.map_or(v, |h| amount(h, v)) <= most)
 }
 
-/// Shares the items (amount healed, value) out among the heroes (health, maximum), evenly: the
-/// most even of the candidate plans (see the top of the file), as (hero, item) indices in the
-/// order the heals are given.
+/// Work allowed to the exact search (item sets it looks at) before it settles for the best plan
+/// found so far.
+const SEARCH_BUDGET: u64 = 300_000;
+
+/// A plan's worth, the larger the better, compared field by field: the health healed; the
+/// healths after it from the lowest up; the cost (sum of squared values) negated; the healths as
+/// millionths of the maximum from the lowest up.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Worth {
+    healed: i32,
+    healths: Vec<i32>,
+    thrift: i64,
+    shares: Vec<i64>,
+}
+
+fn worth(heroes: &[(i32, i32)], health: &[i32], healed: i32, cost: i64) -> Worth {
+    let mut healths = health.to_vec();
+    healths.sort_unstable();
+    let mut shares: Vec<i64> = health.iter().zip(heroes).map(|(&h, &(_, max))| h as i64 * 1_000_000 / max.max(1) as i64).collect();
+    shares.sort_unstable();
+    Worth { healed, healths, thrift: -cost, shares }
+}
+
+/// The items of one amount and value (their indices).
+struct Kind {
+    amount: i32,
+    value: i32,
+    items: Vec<usize>,
+}
+
+/// A set of items for one hero: how many of each kind, the amount they heal and their cost.
+struct Choice {
+    take: Vec<u16>,
+    sum: i32,
+    cost: i64,
+}
+
+/// Every set of the items that fits `room`, the most healing first, then the cheapest.
+fn choices(kinds: &[Kind], counts: &[u16], room: i32) -> Vec<Choice> {
+    fn walk(k: usize, kinds: &[Kind], counts: &[u16], room: i32, (sum, cost): (i32, i64), take: &mut Vec<u16>, out: &mut Vec<Choice>) {
+        if k == kinds.len() {
+            out.push(Choice { take: take.clone(), sum, cost });
+            return;
+        }
+        let kind = &kinds[k];
+        let most = counts[k].min(((room - sum) / kind.amount) as u16);
+        for n in 0..=most {
+            take[k] = n;
+            walk(k + 1, kinds, counts, room, (sum + n as i32 * kind.amount, cost + n as i64 * (kind.value as i64).pow(2)), take, out);
+        }
+        take[k] = 0;
+    }
+    let mut out = Vec::new();
+    walk(0, kinds, counts, room, (0, 0), &mut vec![0; kinds.len()], &mut out);
+    out.sort_by_key(|c| (std::cmp::Reverse(c.sum), c.cost));
+    out
+}
+
+/// The least cost of a set of the items healing exactly 0, 1, … `room` (None when no set does).
+fn exact_costs(kinds: &[Kind], counts: &[u16], room: i32) -> Vec<Option<i64>> {
+    let room = room.max(0) as usize;
+    let mut cost = vec![None; room + 1];
+    cost[0] = Some(0);
+    for (kind, &n) in kinds.iter().zip(counts) {
+        let (a, c) = (kind.amount as usize, (kind.value as i64).pow(2));
+        for _ in 0..(n as usize).min(room / a) {
+            for h in (a..=room).rev() {
+                if let Some(x) = cost[h - a] {
+                    cost[h] = Some(cost[h].map_or(x + c, |y: i64| y.min(x + c)));
+                }
+            }
+        }
+    }
+    cost
+}
+
+/// The most the items left can heal `room` without going past it (a subset sum on a bitset).
+fn fill(kinds: &[Kind], left: &[u16], room: i32) -> i32 {
+    if room <= 0 {
+        return 0;
+    }
+    let room = room as usize;
+    let mut bits = vec![0u64; room / 64 + 1];
+    bits[0] = 1;
+    for (kind, &n) in kinds.iter().zip(left) {
+        let a = kind.amount as usize;
+        let (whole, part) = (a / 64, a % 64);
+        for _ in 0..(n as usize).min(room / a) {
+            for w in (whole..bits.len()).rev() {
+                let mut v = bits[w - whole] << part;
+                if part > 0 && w > whole {
+                    v |= bits[w - whole - 1] >> (64 - part);
+                }
+                bits[w] |= v;
+            }
+        }
+    }
+    (0..=room).rev().find(|&h| bits[h / 64] >> (h % 64) & 1 == 1).unwrap_or(0) as i32
+}
+
+/// The exact search: each hurt hero in turn (the least healthy first) tries every set of the
+/// items left; the branches that cannot beat the best plan found are cut.
+struct Search<'a> {
+    heroes: &'a [(i32, i32)],
+    kinds: &'a [Kind],
+    order: &'a [usize],
+    choices: &'a [Vec<Choice>],
+    /// For each hero in `order`: the least cost of the items, all of them still there, that heal
+    /// it by exactly 0, 1, … up to its room (None when no set does).
+    exact: &'a [Vec<Option<i64>>],
+    left: Vec<u16>,
+    health: Vec<i32>,
+    picked: Vec<usize>,
+    best: Worth,
+    best_takes: Vec<Vec<u16>>,
+    work: u64,
+}
+
+impl Search<'_> {
+    fn dfs(&mut self, p: usize, healed: i32, cost: i64) {
+        if p == self.order.len() {
+            let found = worth(self.heroes, &self.health, healed, cost);
+            if found > self.best {
+                self.best = found;
+                for (q, &h) in self.order.iter().enumerate() {
+                    self.best_takes[h] = self.choices[q][self.picked[q]].take.clone();
+                }
+            }
+            return;
+        }
+        if self.work >= SEARCH_BUDGET || !self.may_beat(p, healed, cost) {
+            return;
+        }
+        let (choices, h, last) = (self.choices, self.order[p], p + 1 == self.order.len());
+        for (i, c) in choices[p].iter().enumerate() {
+            self.work += 1;
+            if self.work >= SEARCH_BUDGET {
+                return;
+            }
+            if c.take.iter().zip(&self.left).any(|(t, l)| t > l) {
+                continue;
+            }
+            self.left.iter_mut().zip(&c.take).for_each(|(l, t)| *l -= t);
+            self.health[h] += c.sum;
+            self.picked[p] = i;
+            self.dfs(p + 1, healed + c.sum, cost + c.cost);
+            self.health[h] -= c.sum;
+            self.left.iter_mut().zip(&c.take).for_each(|(l, t)| *l += t);
+            // The last hero's first set that fits is its best.
+            if last {
+                return;
+            }
+        }
+    }
+
+    /// Whether the heroes from `p` on can still make a plan better than the best. The bound: the
+    /// health the items left hold, poured into those heroes as water (the lowest raised first),
+    /// each up to the most the items left can heal it on its own. No real plan heals more, and
+    /// none leaves the healths higher from the lowest up.
+    fn may_beat(&self, p: usize, healed: i32, cost: i64) -> bool {
+        let rest = &self.order[p..];
+        let caps: Vec<(f64, f64)> = rest
+            .iter()
+            .map(|&h| {
+                let now = self.health[h] as f64;
+                (now, now + fill(self.kinds, &self.left, self.heroes[h].1 - self.health[h]) as f64)
+            })
+            .collect();
+        let stock: i32 = self.kinds.iter().zip(&self.left).map(|(k, &n)| k.amount * n as i32).sum();
+        let room: f64 = caps.iter().map(|&(now, cap)| cap - now).sum();
+        let water = (stock as f64).min(room);
+        let top = healed + water as i32;
+        if top != self.best.healed {
+            return top > self.best.healed;
+        }
+        // The water level: the lowest level that holds all the water.
+        let poured = |level: f64| caps.iter().map(|&(now, cap)| (level.min(cap) - now).max(0.0)).sum::<f64>();
+        let (mut low, mut high) = (0.0, caps.iter().map(|c| c.1).fold(0.0, f64::max));
+        for _ in 0..60 {
+            let mid = (low + high) / 2.0;
+            if poured(mid) < water { low = mid } else { high = mid }
+        }
+        let mut healths = self.health.clone();
+        for (&h, &(now, cap)) in rest.iter().zip(&caps) {
+            // Rounded up, so the bound stays above every whole-number plan.
+            healths[h] = high.clamp(now, cap).ceil() as i32;
+        }
+        healths.sort_unstable();
+        if healths != self.best.healths {
+            return healths > self.best.healths;
+        }
+        // A tie so far: the cost decides. When the water fills every hero, each must be healed
+        // exactly to its bound, which costs at least what it would with every item there.
+        if water >= room {
+            let mut least = 0;
+            for (q, &(now, cap)) in caps.iter().enumerate() {
+                match self.exact[p + q].get((cap - now) as usize).copied().flatten() {
+                    Some(c) => least += c,
+                    None => return false,
+                }
+            }
+            return -(cost + least) >= self.best.thrift;
+        }
+        // Otherwise the water still to heal costs at least what the items cheapest for their
+        // healing would (parts of items allowed).
+        let mut cheapest: Vec<(f64, f64)> =
+            self.kinds.iter().zip(&self.left).filter(|&(_, &n)| n > 0).map(|(k, &n)| ((k.value as f64).powi(2) / k.amount as f64, (k.amount * n as i32) as f64)).collect();
+        cheapest.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut need, mut least) = (water, 0.0);
+        for (per_hp, held) in cheapest {
+            let used = need.min(held);
+            least += used * per_hp;
+            need -= used;
+        }
+        // Rounded down, as the costs are whole numbers.
+        -(cost + (least - 1e-6).floor().max(0.0) as i64) >= self.best.thrift
+    }
+}
+
+/// A plan as how many items of each kind each hero gets (one row a hero, the last row the items
+/// left over): its worth, or None when it heals a hero past its maximum.
+fn takes_worth(heroes: &[(i32, i32)], kinds: &[Kind], takes: &[Vec<u16>]) -> Option<Worth> {
+    let (mut health, mut healed, mut cost) = (Vec::with_capacity(heroes.len()), 0, 0);
+    for (&(hp, max), row) in heroes.iter().zip(takes) {
+        let sum: i32 = row.iter().zip(kinds).map(|(&n, k)| n as i32 * k.amount).sum();
+        if hp + sum > max {
+            return None;
+        }
+        health.push(hp + sum);
+        healed += sum;
+        cost += row.iter().zip(kinds).map(|(&n, k)| n as i64 * (k.value as i64).pow(2)).sum::<i64>();
+    }
+    Some(worth(heroes, &health, healed, cost))
+}
+
+/// Betters a plan (rows as in `takes_worth`) by single steps while one helps: an item moved from
+/// one row to another, or two items of different kinds swapped between two rows.
+fn polish(heroes: &[(i32, i32)], kinds: &[Kind], takes: &mut [Vec<u16>]) {
+    let Some(mut now) = takes_worth(heroes, kinds, takes) else { return };
+    let rows = takes.len();
+    let mut better = true;
+    while better {
+        better = false;
+        for (a, b, ka, kb) in (0..rows).flat_map(|a| (0..rows).filter(move |&b| b != a).flat_map(move |b| (0..kinds.len()).flat_map(move |ka| (0..=kinds.len()).map(move |kb| (a, b, ka, kb))))) {
+            // Item ka from row a to row b, and item kb (when not kinds.len()) back from b to a.
+            let back = kb < kinds.len();
+            if takes[a][ka] == 0 || (back && (kb == ka || takes[b][kb] == 0)) {
+                continue;
+            }
+            takes[a][ka] -= 1;
+            takes[b][ka] += 1;
+            if back {
+                takes[b][kb] -= 1;
+                takes[a][kb] += 1;
+            }
+            match takes_worth(heroes, kinds, takes) {
+                Some(w) if w > now => {
+                    now = w;
+                    better = true;
+                }
+                _ => {
+                    if back {
+                        takes[a][kb] -= 1;
+                        takes[b][kb] += 1;
+                    }
+                    takes[b][ka] -= 1;
+                    takes[a][ka] += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Shares the items (amount healed, value) out among the heroes (health, maximum): the best plan
+/// (see the top of the file), as (hero, item) indices, the least healthy hero's heals first.
 fn share_out(heroes: &[(i32, i32)], items: &[(i32, i32)]) -> Vec<(usize, usize)> {
+    let mut kinds: Vec<Kind> = Vec::new();
+    for (i, &(amount, value)) in items.iter().enumerate().filter(|(_, it)| it.0 > 0) {
+        match kinds.iter_mut().find(|k| k.amount == amount && k.value == value) {
+            Some(kind) => kind.items.push(i),
+            None => kinds.push(Kind { amount, value, items: vec![i] }),
+        }
+    }
+    kinds.sort_by_key(|k| (std::cmp::Reverse(k.amount), k.value));
+    let counts: Vec<u16> = kinds.iter().map(|k| k.items.len().min(u16::MAX as usize) as u16).collect();
+    let mut order: Vec<usize> = (0..heroes.len()).filter(|&h| heroes[h].0 < heroes[h].1).collect();
+    order.sort_by_key(|&h| (heroes[h].0, h));
+    let all_choices: Vec<Vec<Choice>> = order.iter().map(|&h| choices(&kinds, &counts, heroes[h].1 - heroes[h].0)).collect();
+    let exact: Vec<Vec<Option<i64>>> = order.iter().map(|&h| exact_costs(&kinds, &counts, heroes[h].1 - heroes[h].0)).collect();
+    let start: Vec<i32> = heroes.iter().map(|h| h.0).collect();
+    let mut search = Search {
+        heroes,
+        kinds: &kinds,
+        order: &order,
+        choices: &all_choices,
+        exact: &exact,
+        left: counts.clone(),
+        health: start.clone(),
+        picked: vec![0; order.len()],
+        best: worth(heroes, &start, 0, 0),
+        best_takes: vec![vec![0; kinds.len()]; heroes.len()],
+        work: 0,
+    };
+    // The quick plans first, so that a search cut short still ends with the best of them.
+    let kind_of = |i: usize| kinds.iter().position(|k| k.items.contains(&i));
     let by = |key: &dyn Fn(usize) -> i32| {
         let mut order: Vec<usize> = (0..heroes.len()).collect();
         order.sort_by_key(|&h| (key(h), h));
         in_turn(heroes, items, &order)
     };
-    let candidates = [
-        one_at_a_time(heroes, items),
-        by(&|h| heroes[h].1 - heroes[h].0),
-        by(&|h| heroes[h].0),
-        by(&|h| heroes[h].0 - heroes[h].1),
-    ];
-    // The score: the healths after it from the lowest up, the health healed, minus the cost.
-    let score = |plan: &Vec<(usize, usize)>| {
-        let mut health: Vec<i32> = heroes.iter().map(|h| h.0).collect();
-        for &(h, i) in plan {
-            health[h] += items[i].0;
+    for seed in [one_at_a_time(heroes, items), by(&|h| heroes[h].1 - heroes[h].0), by(&|h| heroes[h].0), by(&|h| heroes[h].0 - heroes[h].1)] {
+        // One row a hero, and a last row for the items left over.
+        let mut takes = vec![vec![0u16; kinds.len()]; heroes.len() + 1];
+        takes[heroes.len()] = counts.clone();
+        for &(h, i) in &seed {
+            let Some(k) = kind_of(i) else { continue };
+            takes[h][k] += 1;
+            takes[heroes.len()][k] -= 1;
         }
-        health.sort_unstable();
-        let healed: i32 = plan.iter().map(|&(_, i)| items[i].0).sum();
-        let cost: i64 = plan.iter().map(|&(_, i)| (items[i].1 as i64).pow(2)).sum();
-        (health, healed, -cost)
-    };
-    // The first of the best: `max_by_key` keeps the last of equals, so the list goes in reverse.
-    candidates.into_iter().rev().max_by_key(score).unwrap_or_default()
+        polish(heroes, &kinds, &mut takes);
+        if let Some(found) = takes_worth(heroes, &kinds, &takes[..heroes.len()]).filter(|w| *w > search.best) {
+            search.best = found;
+            takes.truncate(heroes.len());
+            search.best_takes = takes;
+        }
+    }
+    search.dfs(0, 0, 0);
+    if search.work >= SEARCH_BUDGET {
+        eprintln!("gorky17: walk heal: search cut short, the best plan found is used");
+    }
+    // The heals: the least healthy hero first, each hero's strongest item first.
+    let mut heroes_by_health: Vec<usize> = (0..heroes.len()).collect();
+    heroes_by_health.sort_by_key(|&h| (heroes[h].0, h));
+    let mut next = vec![0; kinds.len()];
+    let mut heals = Vec::new();
+    for h in heroes_by_health {
+        for (k, &n) in search.best_takes[h].iter().enumerate() {
+            for _ in 0..n {
+                heals.push((h, kinds[k].items[next[k]]));
+                next[k] += 1;
+            }
+        }
+    }
+    heals
 }
 
 /// The items handed out one at a time, each to the hero with the least health (then the
@@ -282,7 +621,9 @@ pub fn after_panel_update() {
     if state().original_push_button || BATTLE_RUNNING.get() != 0 || HOVERED_BUTTON.get() != PUSH_BUTTON as i32 {
         return;
     }
-    let total: i32 = plan().iter().map(|h| h.amount).sum();
+    // While a click's heals play, what they still give; otherwise the plan's.
+    let queued = QUEUE.lock().unwrap().as_ref().map(|q| q.heals.iter().map(|h| h.amount).sum::<i32>());
+    let total = queued.unwrap_or_else(|| plan().iter().map(|h| h.amount).sum());
     let mut text = state().texts.get(crate::game::texts::HEAL_PARTY).to_vec();
     text.extend(format!("<cyan> +{total} HP").bytes());
     TOOLTIP_TEXT.set(&text);
@@ -533,7 +874,7 @@ pub fn draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{best_set, share_out};
+    use super::{best_set, share_out, worth};
 
     fn total(items: &[(i32, i32)], set: &[usize]) -> i32 {
         set.iter().map(|&i| items[i].0).sum()
@@ -578,6 +919,88 @@ mod tests {
         let health = after(&heroes, &items);
         assert!(health.iter().zip(&heroes).all(|(h, &(_, max))| *h <= max));
         assert_eq!(health, vec![130, 150, 120]);
+    }
+
+    /// The plan's worth.
+    fn plan_worth(heroes: &[(i32, i32)], items: &[(i32, i32)], plan: &[(usize, usize)]) -> super::Worth {
+        let mut health: Vec<i32> = heroes.iter().map(|h| h.0).collect();
+        for &(h, i) in plan {
+            health[h] += items[i].0;
+        }
+        assert!(health.iter().zip(heroes).all(|(h, &(_, max))| *h <= max), "a heal past the maximum");
+        let healed = plan.iter().map(|&(_, i)| items[i].0).sum();
+        worth(heroes, &health, healed, plan.iter().map(|&(_, i)| (items[i].1 as i64).pow(2)).sum())
+    }
+
+    #[test]
+    fn big_heal_when_small_ones_fall_short() {
+        // 80 missing, a tape and a medical kit: the kit (the tape would leave 50 the kit cannot fill).
+        assert_eq!(after(&[(40, 120)], &[(30, 30), (80, 80)]), vec![120]);
+        // Small ones that make up the 80 go first, the kit is kept.
+        let items = [(30, 30), (30, 30), (20, 20), (80, 80)];
+        let plan = share_out(&[(40, 120)], &items);
+        assert!(plan.iter().all(|&(_, i)| i != 3));
+        assert_eq!(after(&[(40, 120)], &items), vec![120]);
+        // Across the party: the kit to the one missing 80, the tape to the one missing 30.
+        assert_eq!(after(&[(60, 90), (40, 120)], &[(30, 30), (80, 80)]), vec![90, 120]);
+    }
+
+    #[test]
+    fn the_best_split_of_all() {
+        // Small random parties and bags, against every way of giving each item to a hero or not.
+        let mut seed = 12345u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let values = [10, 20, 30, 35, 40, 50, 80];
+        for _ in 0..400 {
+            let heroes: Vec<(i32, i32)> = (0..1 + next(3))
+                .map(|_| {
+                    let max = 40 + 10 * next(10) as i32;
+                    (1 + next(max as u64) as i32, max)
+                })
+                .collect();
+            let bonus = next(2) == 0;
+            let items: Vec<(i32, i32)> = (0..next(7))
+                .map(|_| {
+                    let v = values[next(7) as usize];
+                    (if bonus { v + (v * 15 + 99) / 100 } else { v }, v)
+                })
+                .collect();
+            let mut best = None;
+            for code in 0..(heroes.len() as u64 + 1).pow(items.len() as u32) {
+                let (mut c, mut plan) = (code, Vec::new());
+                for i in 0..items.len() {
+                    let h = (c % (heroes.len() as u64 + 1)) as usize;
+                    c /= heroes.len() as u64 + 1;
+                    if h > 0 {
+                        plan.push((h - 1, i));
+                    }
+                }
+                let mut health: Vec<i32> = heroes.iter().map(|h| h.0).collect();
+                plan.iter().for_each(|&(h, i)| health[h] += items[i].0);
+                if health.iter().zip(&heroes).all(|(h, &(_, max))| *h <= max) {
+                    let w = plan_worth(&heroes, &items, &plan);
+                    if best.as_ref().is_none_or(|b| w > *b) {
+                        best = Some(w);
+                    }
+                }
+            }
+            let found = plan_worth(&heroes, &items, &share_out(&heroes, &items));
+            assert!(Some(found) == best, "not the best plan for {heroes:?} {items:?}");
+        }
+    }
+
+    #[test]
+    fn big_bag_within_the_budget() {
+        // Six heroes 610 down and 530 to give (20 items): the best plan, which the full search
+        // takes far longer to prove, is found within the work allowed.
+        let heroes = [(20, 200), (35, 180), (50, 150), (10, 130), (60, 170), (25, 160)];
+        let values = [20, 30, 35, 10, 40, 50, 80];
+        let items: Vec<(i32, i32)> = (0..20).map(|i| (values[i % 7], values[i % 7])).collect();
+        let found = plan_worth(&heroes, &items, &share_out(&heroes, &items));
+        assert_eq!((found.healed, found.healths), (715, vec![130, 150, 155, 160, 160, 160]));
     }
 
     #[test]
