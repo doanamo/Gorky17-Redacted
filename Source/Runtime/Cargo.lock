@@ -1040,6 +1040,7 @@ dependencies = [
 name = "runtime"
 version = "0.1.0"
 dependencies = [
+ "block2 0.5.1",
  "bridge",
  "cpal",
  "objc2 0.5.3",

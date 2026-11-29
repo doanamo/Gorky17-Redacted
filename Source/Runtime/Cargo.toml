@@ -26,7 +26,10 @@ objc2-metal = { version = "0.2", features = [
     "MTLEvent",
     # The shadow maps' smoothing of the scenery's depths (render/shadows/map.rs, `Gpu::smooth`).
     "MTLComputeCommandEncoder", "MTLComputePipeline",
+    # `--log-pacing`'s count of frames shown and replaced (display.rs, the drawable's presented handler).
+    "block2",
 ] }
+block2 = "0.5"
 objc2-quartz-core = { version = "0.2", features = ["CALayer", "CAMetalLayer", "objc2-metal", "CAFrameRateRange"] }
 raw-window-handle = "0.6"
 # The hardware cursor (window.rs, mac_cursor): an NSCursor sized in points; the version and

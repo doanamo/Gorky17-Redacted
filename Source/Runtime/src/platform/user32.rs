@@ -175,6 +175,10 @@ impl User32 {
                     crate::game::widescreen::set_wanted_width(w);
                     None
                 }
+                Action::Fullscreen => {
+                    crate::platform::mac::window::request(crate::platform::mac::window::Request::ToggleFullscreen);
+                    None
+                }
             };
             if let Some(m) = m {
                 self.post_input(hwnd, m);

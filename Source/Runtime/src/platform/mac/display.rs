@@ -52,7 +52,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::msg_send;
 use objc2_foundation::{CGSize, NSString};
 use objc2_metal::{
-    MTLSharedEvent, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice,
+    MTLSharedEvent, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
     MTLBlendFactor, MTLCommandBufferStatus, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
     MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLViewport, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSize,
     MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
@@ -1611,8 +1611,20 @@ impl Presenter {
             PICTURE_HEIGHT.store(h, Ordering::Relaxed);
         }
         let number = finished.as_ref().map(|(_, n)| *n);
+        let asked = std::time::Instant::now();
         // SAFETY: nextDrawable may return None (window hidden or busy): skip the frame then.
-        let commands = unsafe { self.layer.nextDrawable() }.and_then(|drawable| {
+        let drawable = unsafe { self.layer.nextDrawable() };
+        crate::testing::pacing::drawable(asked.elapsed());
+        let commands = drawable.and_then(|drawable| {
+            // `--log-pacing`: whether the window server showed it or replaced it unseen.
+            if crate::testing::pacing::enabled() {
+                let handler = block2::RcBlock::new(|d: std::ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                    // SAFETY: Metal hands the handler the live drawable it presented (or not).
+                    crate::testing::pacing::presented(unsafe { d.as_ref().presentedTime() } > 0.0);
+                });
+                // SAFETY: the block is copied by Metal and runs once, after presentation.
+                unsafe { drawable.addPresentedHandler(&*handler as *const _ as *mut _) };
+            }
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
             let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, interface, video.as_ref())?;

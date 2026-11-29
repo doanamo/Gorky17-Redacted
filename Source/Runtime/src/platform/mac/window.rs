@@ -61,6 +61,8 @@ pub enum Request {
     Cursor(Option<crate::platform::mac::cursor::Picture>),
     /// The shown frame's width changed (display.rs's presenter): the cursor's scale follows.
     FrameWidthChanged,
+    /// Enter or leave full screen, as Ctrl+Cmd+F (an input script's `fullscreen`).
+    ToggleFullscreen,
     Destroy,
 }
 
@@ -472,6 +474,7 @@ impl ApplicationHandler<Request> for App {
                 self.make_cursor();
             }
             Request::FrameWidthChanged => self.make_cursor(),
+            Request::ToggleFullscreen => self.toggle_fullscreen(),
             Request::Destroy => {
                 self.display = None;
                 self.window = None;

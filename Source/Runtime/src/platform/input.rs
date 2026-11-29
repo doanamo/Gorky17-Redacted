@@ -164,6 +164,9 @@ pub enum Action {
     /// The width frames on the location get from now (widescreen.rs, `set_wanted_width`), as
     /// entering or leaving full screen does.
     Width(u32),
+    /// Ctrl+Cmd+F: the window enters or leaves full screen (window.rs). Only in a shown window
+    /// (`--background` keeps it hidden).
+    Fullscreen,
 }
 
 /// One scripted action and when it applies.
@@ -234,6 +237,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
             }
             Some("close") => push(Action::Close),
             Some("width") => push(Action::Width(number(2)?)),
+            Some("fullscreen") => push(Action::Fullscreen),
             Some("keydown") => push(Action::Key(key()?, true)),
             Some("keyup") => push(Action::Key(key()?, false)),
             Some("key") => {

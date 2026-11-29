@@ -10,10 +10,13 @@
 //! - `late`: the most any of those refresh calls ran after its refresh (the display link's
 //!   `timestamp`), on the main thread.
 //! - `present`: the presenter thread's time drawing the window's picture (`display.rs`,
-//!   `present`, waiting for a drawable included), and how many; `moves`: mouse moves the main
-//!   thread handled, and their time.
+//!   `present`, waiting for a drawable included), and how many; `drawable`: the longest of those
+//!   waits for a drawable (`nextDrawable`); `shown`/`dropped`: frames the window server reported
+//!   as on screen or replaced before showing (the drawable's presented handler, `presentedTime`
+//!   0), counted when the report came; `moves`: mouse moves the main thread handled, and their
+//!   time.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -34,11 +37,12 @@ struct Main {
     late: Duration,
     presents: u32,
     present: Duration,
+    drawable: Duration,
     moves: u32,
     move_time: Duration,
 }
 
-static MAIN: Mutex<Main> = Mutex::new(Main { refreshes: 0, late: Duration::ZERO, presents: 0, present: Duration::ZERO, moves: 0, move_time: Duration::ZERO });
+static MAIN: Mutex<Main> = Mutex::new(Main { refreshes: 0, late: Duration::ZERO, presents: 0, present: Duration::ZERO, drawable: Duration::ZERO, moves: 0, move_time: Duration::ZERO });
 /// The end of the last `Flip`'s wait (game thread).
 static LAST_WAKE: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -58,6 +62,24 @@ pub fn present(took: Duration) {
         m.presents += 1;
         m.present += took;
     }
+}
+
+/// The presenter waited `took` for a drawable (display.rs, presenter thread).
+pub fn drawable(took: Duration) {
+    if enabled() {
+        let mut m = MAIN.lock().unwrap();
+        m.drawable = m.drawable.max(took);
+    }
+}
+
+/// Frames the window server showed and replaced unseen since the last frame's line.
+static SHOWN: AtomicU32 = AtomicU32::new(0);
+static DROPPED: AtomicU32 = AtomicU32::new(0);
+
+/// A drawable's presented handler ran (any thread): `shown` false when it never reached the
+/// screen.
+pub fn presented(shown: bool) {
+    (if shown { &SHOWN } else { &DROPPED }).fetch_add(1, Ordering::Relaxed);
 }
 
 /// A mouse move handled (window.rs, main thread), in `took`.
@@ -80,7 +102,8 @@ pub fn frame(frame: u32, waiting: Instant, waited: Duration) {
     let m = std::mem::take(&mut *MAIN.lock().unwrap());
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     eprintln!(
-        "pacing: frame {frame} work {:.2} ms, wait {:.2} ms, refreshes {}, late {:.2} ms, present {:.2} ms in {}, moves {} in {:.2} ms",
-        ms(work), ms(waited), m.refreshes, ms(m.late), ms(m.present), m.presents, m.moves, ms(m.move_time)
+        "pacing: frame {frame} work {:.2} ms, wait {:.2} ms, refreshes {}, late {:.2} ms, present {:.2} ms in {}, drawable {:.2} ms, shown {} dropped {}, moves {} in {:.2} ms",
+        ms(work), ms(waited), m.refreshes, ms(m.late), ms(m.present), m.presents, ms(m.drawable),
+        SHOWN.swap(0, Ordering::Relaxed), DROPPED.swap(0, Ordering::Relaxed), m.moves, ms(m.move_time)
     );
 }
