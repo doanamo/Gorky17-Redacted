@@ -1,7 +1,7 @@
 //! The location screen (screen 1): changing location, the loading screen, drawing a frame, the caption.
 
 use bridge_macros::{game_function, game_struct};
-use crate::{Caller, Var};
+use crate::{Caller, GameStr, Var};
 use crate::sprites::SpriteSet;
 use crate::value::fixed;
 use crate::world::WorldObject;
@@ -60,9 +60,9 @@ pub fn loading_animation_thread();
 #[game_function(0x0041_10a0, cdecl, sure, hook = replace)]
 pub fn stop_loading_animation();
 
-/// Leaves the location (autosave, a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in.
-#[game_function(0x0041_f090, untyped, guess)]
-pub fn change_location();
+/// (name, 0, 0): leaves the location for the folder `name` of dat/ (none: the start of a new game, new_game_start) (a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in. Entering a battle (a name of more than 5 characters with "__" at its third, `NN__name`) from a loaded location outside battle first saves the game as `SaveGame\battle.sav`, titled with the battle's name; hooked (battle_replay).
+#[game_function(0x0041_f090, cdecl, sure, hook = replace)]
+pub fn change_location(name: Option<GameStr>, a: u32, b: u32);
 
 /// Every tick (from camera_keys): with the debug flag 0x54c466 (command-line switch anch760722), key 0x73 (S) and key 0x6c (L) with key 0x84 held save and load game1.sav, keys 0x68/0x6a zoom to 1x/2x; then the location's tick (zoom_step, camera_build_projection, actors); hooked (quick_save.rs) to carry out F5/F9 requests first.
 #[game_function(0x0042_01d0, cdecl, sure, hook = replace)]

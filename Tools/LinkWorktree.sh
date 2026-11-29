@@ -7,6 +7,9 @@
 #                                 to copy; note: analysis scripts run here would write into the main one)
 #   Saves                         a link: the user's own saves, shared, so a playthrough can go on
 #                                 with a worktree's build (automated runs only read it: --saves elsewhere)
+#   Replays                       a link: the battle replays the user's games record (made empty in the
+#                                 main checkout if missing), so a battle fought with a worktree's build is
+#                                 where ReplayBattle.sh's `latest` looks (automated runs record elsewhere)
 # Everything else is the worktree's own, and its tests write only there. To save the first build's
 # time, the main checkout's build results are cloned in (APFS clones: copies that take no time or
 # space until one side changes; the worktree's copy is its own, never shared). Only what the build
@@ -53,6 +56,8 @@ link_entries Game
 link_entries Soundtrack
 link_one Tools/Analysis/Output
 link_one Saves
+mkdir -p "$main/Replays"
+link_one Replays
 for old in Build/FFmpeg Build/Downloads; do  # linked by older versions of this script
     if [ -L "$old" ]; then rm "$old"; echo "$old: link removed (cloned or built here now)"; fi
 done

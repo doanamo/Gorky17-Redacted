@@ -189,6 +189,14 @@ pub fn set_model_transform(point: Option<Point>, angle: f32, scale: f32);
 #[game_function(0x0044_f400, cdecl, guess, hook = replace)]
 pub fn model_transform_matrix(point: Option<Point>, matrix: u32, scale: f32);
 
+/// Thiscall on a model's animation player, (one argument): one tick of the animation, a transition to another chosen with rand at its end (`ANIMATION_TRANSITION_RAND`); characters' ticks and two others call it.
+#[game_function(0x0044_fae0, untyped, guess)]
+pub fn animation_player_tick();
+
+/// rand's call in animation_player_tick: cosmetic, made as often as animations end (as
+/// `ANIMATION_PICK_RAND`).
+pub const ANIMATION_TRANSITION_RAND: crate::Caller = crate::Caller(0x0044_fbc3);
+
 /// Sets a model's pose between two keyframes by the fraction since the tick (mode 1), or from the pose at an animation change to the new first keyframe (mode 2, +0x1c start and +0x20 step): 3D animation is smooth at any frame rate.
 #[game_function(0x0044_fdc0, untyped, sure)]
 pub fn animation_blend();

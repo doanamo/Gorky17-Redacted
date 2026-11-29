@@ -260,7 +260,7 @@ fn drawn_object() -> Option<WorldObject> {
 /// actor's answer is kept per object (and what names it), so its name is looked up once.
 fn smoothed_object(object: Option<WorldObject>) -> bool {
     thread_local! {
-        static ACTORS: RefCell<QuickMap<(WorldObject, u32), bool>> = RefCell::new(QuickMap::default());
+        static ACTORS: RefCell<QuickMap<(WorldObject, Option<bridge::script::ScriptInstance>), bool>> = RefCell::new(QuickMap::default());
     }
     let Some(object) = object else { return false };
     if object.is_fighter() {
@@ -269,7 +269,7 @@ fn smoothed_object(object: Option<WorldObject>) -> bool {
     if !object.is_actor() {
         return false;
     }
-    let key = (object, object.definition().get());
+    let key = (object, object.script().get());
     if let Some(answer) = ACTORS.with_borrow(|a| a.get(&key).copied()) {
         return answer;
     }

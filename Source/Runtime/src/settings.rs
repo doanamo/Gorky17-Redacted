@@ -98,6 +98,18 @@ pub fn value<T>(args: &[String], switch: &str, parse: impl Fn(&str) -> Option<T>
     parse(default).unwrap_or_else(|| panic!("Settings.ini: {name} = {default} is not a valid value"))
 }
 
+/// Every setting with its value in force in `args` (the command line and the settings file's
+/// switches, else the default), as a settings file.
+pub fn effective(args: &[String]) -> String {
+    let mut out = String::from("; The settings in force when this battle was recorded: every setting, as the game read it.\n");
+    for (name, default) in parse(DEFAULTS).0 {
+        let switch = format!("--{name}");
+        let current = if matches!(default, "true" | "false") { on(args, &switch).to_string() } else { value(args, &switch, |v| Some(v.to_string())) };
+        out.push_str(&format!("{name} = {current}\n"));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@
 //!
 //! In a battle the game is in one *mode* at a time (`DAT_00651cbc` points at the mode's object;
 //! each mode has an update and a draw function in its vtable). The normal mode's update
-//! (`battle_mode_update`, `f_00451240`) first gives the mouse to the battle panel
+//! (`battle_mode_update`, `f_00454fb0`) first gives the mouse to the battle panel
 //! (`battle_panel_update`, `f_004b2440`: hover, button presses, the hero portraits; it returns
 //! true when the mouse is over the panel) and only when the panel took nothing does it look at
 //! the battle ground.
@@ -15,8 +15,8 @@
 //! that puts the previous mode back). Seven modes, in two kinds (the names are guesses but the
 //! code is the same pattern):
 //! - **ground** modes act on the tile under the mouse: `aim_mode_update` (`f_00452520`, the
-//!   attack aim), `f_00452ac0` (cursor frame 5) and `f_00452ec0` (a step next to the active hero;
-//!   it calls the panel but then goes on to the ground even when the panel used the click);
+//!   attack aim), `f_00452ac0` (cursor frame 5) and `f_00452ec0` (the facing mode: turns the active
+//!   hero toward a tile next to it; it calls the panel but then goes on to the ground even when the panel used the click);
 //! - **unit** modes act on the unit under the mouse, found first among the hero portraits on the
 //!   panel (`panel_portrait_at_mouse`, `f_004b1a20`), then on the ground: giving or using an item,
 //!   out of battle and in a battle (`give_item_mode_update` `f_00450770`, `use_item_mode_update`
@@ -60,7 +60,7 @@ pub struct TargetMode {
 pub const AIM: TargetMode = TargetMode { update: battle::aim_mode_update::FUNCTION, cancel: battle::aim_mode_cancel, portraits: false };
 pub const TARGET_GROUND: TargetMode =
     TargetMode { update: battle::target_ground_mode_update::FUNCTION, cancel: battle::target_ground_mode_cancel, portraits: false };
-pub const STEP: TargetMode = TargetMode { update: battle::step_mode_update::FUNCTION, cancel: battle::step_mode_cancel, portraits: false };
+pub const FACING: TargetMode = TargetMode { update: battle::facing_mode_update::FUNCTION, cancel: battle::facing_mode_cancel, portraits: false };
 pub const GIVE_ITEM: TargetMode =
     TargetMode { update: battle::give_item_mode_update::FUNCTION, cancel: battle::give_item_mode_cancel, portraits: true };
 pub const USE_ITEM: TargetMode =

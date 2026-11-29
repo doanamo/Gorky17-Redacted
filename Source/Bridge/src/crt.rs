@@ -27,6 +27,11 @@ pub fn fclose(file: u32) -> i32;
 #[game_function(0x004f_8119, cdecl, sure, hook = replace)]
 pub fn rand() -> i32;
 
+/// rand's seed (the C runtime's single-threaded holdrand): each call sets it to
+/// seed × 214013 + 2531011 and returns its bits 16-30. The whole state of the game's random
+/// numbers.
+pub const RAND_SEED: crate::Var<u32> = crate::Var::at(0x0053_0050);
+
 /// The C++ runtime's CallCatchBlock: runs a catch block inside an SEH __try/__except whose filter (0x4f9f96) takes a rethrow (`throw;`) from the block, and whose __except block (0x4f9f30) then returns continuation 0 so the exception goes on outward; the port cannot enter that block yet (RECOMPILER.md, "Exceptions").
 #[game_function(0x004f_9e8a, untyped, guess)]
 pub fn call_catch_block();

@@ -187,6 +187,14 @@ pub fn body_owner() -> Option<Character> {
 #[game_function(0x0042_1cf0, untyped, guess)]
 pub fn actor_create();
 
+/// Thiscall on a character: when its animation has ended, picks the next from its current animation set's weighted list (the idle and stand variants) with rand (`ANIMATION_PICK_RAND`).
+#[game_function(0x0042_2f90, untyped, guess)]
+pub fn character_pick_animation();
+
+/// rand's call in character_pick_animation: cosmetic, made as often as animations end, so how
+/// long units stand idle decides how many there are (battle_replay gives it numbers of its own).
+pub const ANIMATION_PICK_RAND: crate::Caller = crate::Caller(0x0042_301e);
+
 /// Thiscall: one tick of a character's turn, for the turn (action 0x12), the walk (0x11) and
 /// one more action's update: adds turn_speed to its angle (wrapped to 0-2π), or sets the angle
 /// to turn_target and returns 1 once that is at most |turn_speed| away; hooked (turn_speed.rs).

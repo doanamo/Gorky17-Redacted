@@ -84,6 +84,17 @@
 //!   --log-exceptions   when a game exception continues after its catch, print the hooks and
 //!                      game calls of ours it jumps over (Recompiler Design section 15); off by
 //!                      default, as keeping track costs a little on every hook and game call
+//!   --replay <folder>  play a battle replay back (testing/battle_replay; Source/Verify/Repro/
+//!                      ReplayBattle.sh): its start save loaded, the battle entered, its actions
+//!                      carried out by the game's own functions, each turn compared with its snapshot
+//!   --replay-from <point>  start at that point's snapshot instead: `N heroes`, `N enemies`,
+//!                      `last heroes`, `last enemies` or `last`
+//!   --replay-to <point>  stop there (by default after the last action)
+//!   --replay-then play|quit  when playback stops, hand the battle over or quit (default quit;
+//!                      code 0, 3 when an action failed)
+//!   --replay-resync    restore each recorded snapshot as its point is reached
+//!   --replays <folder>  where battle replays are written (default Replays next to the game
+//!                      folder, or in the --saves folder when given)
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
 //! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
@@ -514,7 +525,7 @@ fn paths(args: &[String]) -> (String, std::path::PathBuf, std::path::PathBuf, st
     let saves_arg = value("--saves");
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--level", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--level", "--replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -550,6 +561,12 @@ fn args() -> impl Iterator<Item = String> {
 
 fn startup_args() -> &'static [String] {
     &STARTUP.get().expect("started in main").args
+}
+
+/// Every setting with the value in force (the command line, the settings file, the defaults),
+/// as a settings file: a battle replay's `Settings.ini` (testing/battle_replay).
+pub fn effective_settings() -> String {
+    settings::effective(startup_args())
 }
 
 /// Whether the switch `name` is given (a test or study switch; settings are read with `on`).
@@ -748,6 +765,19 @@ fn game() {
     let entry = image.entry;
     let faster = on("--faster-battles");
     let tougher = on("--tougher-enemies");
+    // Battle replays (testing/battle_replay): where they go, and a replay to play back.
+    testing::battle_replay::configure(testing::battle_replay::Config {
+        record: on("--record-battles"),
+        folder: value("--replays").map(std::path::PathBuf::from).unwrap_or_else(|| match value("--saves") {
+            Some(folder) => std::path::Path::new(&folder).join("Replays"),
+            None => game.join("../Replays"),
+        }),
+        replay: value("--replay").map(std::path::PathBuf::from),
+        from: value("--replay-from"),
+        to: value("--replay-to"),
+        then_play: value("--replay-then").is_some_and(|v| v == "play"),
+        resync: flag("--replay-resync"),
+    });
     set_state(State {
         trace: flag("--trace"),
         test_picture: flag("--test-picture"),

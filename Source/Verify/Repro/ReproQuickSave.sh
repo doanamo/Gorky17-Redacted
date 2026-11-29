@@ -15,5 +15,5 @@ Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --save
     --input "Source/Verify/Inputs/$script.txt" --quit-after-frames "$frames" \
     --save-screens Build/Repro/QuickSaveScreens --screens-every "${QUICK_EVERY:-100}" Game/gorky17.exe "$@" > Build/Repro/QuickSave.txt 2>&1
 echo "exit code $?"
-grep -E "fatal|quick|loading slot|continue|game says" Build/Repro/QuickSave.txt | cut -c1-220 | head -20
+grep -E "fatal|quick|loading save|continue|game says" Build/Repro/QuickSave.txt | cut -c1-220 | head -20
 ls Build/Repro/QuickSaves

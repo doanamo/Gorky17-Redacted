@@ -175,6 +175,13 @@ fn utc_offset(t: i64) -> i64 {
     if unsafe { localtime_r(&t, &mut tm) }.is_null() { 0 } else { tm.gmtoff }
 }
 
+/// The Mac's local date and time now, read without any clock of the game's: names of the port's
+/// own files (battle replays), which must not move the virtual clock.
+pub fn mac_local_time() -> Date {
+    let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    date(wall.as_secs() as i64 + utc_offset(wall.as_secs() as i64), wall.subsec_millis() as u16)
+}
+
 /// The calendar date of `t` seconds since 1970 (proleptic Gregorian calendar).
 fn date(t: i64, milliseconds: u16) -> Date {
     let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));

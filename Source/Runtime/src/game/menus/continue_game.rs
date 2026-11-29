@@ -76,7 +76,12 @@ pub fn slot_exists(slot: u32) -> bool {
 /// Does what a click on the slot in the load menu does (`f_00415470`): sound, fade, load, and
 /// (`leave_menu`, from a menu) leave the menu.
 pub fn load_slot(slot: u32, leave_menu: bool) {
-    with_game_str(slot.to_string().as_bytes(), |name| {
+    load_save(&slot.to_string(), leave_menu);
+}
+
+/// The same for the save `SaveGame\<name>.sav` (a battle replay's start, battle_replay).
+pub fn load_save(save: &str, leave_menu: bool) {
+    with_game_str(save.as_bytes(), |name| {
         let file = with_game_str(b"rb", |mode| fopen(game_file_path(SAVE_PATH, name), mode));
         if file == 0 {
             return;
@@ -85,7 +90,7 @@ pub fn load_slot(slot: u32, leave_menu: bool) {
         fclose(file);
         FADE_LEVEL.set(1.0);
         fade_to(0.0, FADE_STEP);
-        eprintln!("gorky17: loading slot {slot}");
+        eprintln!("gorky17: loading save {save}");
         load_game(game_file_path(SAVE_PATH, name));
         if leave_menu {
             menu_to_game();

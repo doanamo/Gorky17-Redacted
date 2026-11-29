@@ -17,6 +17,9 @@
 #   items    the item list panel in columns, a click on an item of the second column, ammo
 #            and armour left out of the plain list, scrolling lists with the trackpad (~50 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
+#   replay   battle replays: the first battle and the hotel entrance recorded, played back from
+#            their start (also in real time) and from each turn's snapshot, an item handed over
+#            mid-turn (~3 min)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   all      every group (smoke too), side by side (~45 s)
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
@@ -32,7 +35,7 @@
 # Logs/StartupPath.txt) and the game in Game/.
 #
 # Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
-# once per call). `battle`, `cursor`, `aim`, `items`, `direct3d`, `rocket` and `smoke` start from the battle save kept for repros
+# once per call). `battle`, `cursor`, `aim`, `items`, `direct3d`, `rocket`, `replay` and `smoke` start from the battle save kept for repros
 # (Build/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
 # `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
 # the game (about 8.5 ms per frame, mostly the Software Renderer): fewer frames is the only way
@@ -54,7 +57,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
-ALL_GROUPS="build start golden newgame save battle cursor aim items direct3d rocket native"
+ALL_GROUPS="build start golden newgame save battle cursor aim items direct3d rocket replay native"
 for g in "${groups[@]}"; do
     case " smoke all $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
@@ -126,7 +129,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "212 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "217 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -497,6 +500,82 @@ group_rocket() {
     expect "rocket: sprite: still, moving (between ticks | --no-smooth-projectiles)" "$(counts sprite)" "places=9 still=0 moving=486 | places=9 still=234 moving=477"
 }
 
+group_replay() {
+    local d="$out/replay"; rm -rf "$d"; mkdir -p "$d"
+    # Battle replays (testing/battle_replay): a battle recorded, played back from its start and
+    # from each turn's snapshot, each turn compared with the recording.
+    # The first battle: the battle save, Sullivan given a rocket launcher before the battle (its
+    # start save, battle.sav, then holds it), BattleReplay.txt: a walk, a rocket at the spider,
+    # the end; in turn 2 he defends, the end.
+    use_battle_save "$d/saves"
+    run "$d/record.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleReplay.txt --quit-after-frames 3000 \
+        --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/saves"
+    local rec; rec="$(find "$d/saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    expect "first battle recorded: entered from its save, start save copied" "$(grep '^entered ' "$rec/replay.txt") $(ls "$rec" | grep -c '^start\.')" "entered save 2"
+    expect "first battle recorded: turns" "$(grep '^turn ' "$rec/replay.txt" | cut -d' ' -f2-3 | paste -sd, -)" "start seed,1 heroes,1 enemies,2 heroes,2 enemies,3 heroes"
+    expect "first battle recorded: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded) ' | cut -d' ' -f1-2 | paste -sd, -)" \
+        "walk sullivan,attack sullivan,end seed,defend sullivan,end seed"
+    expect "first battle recorded: a snapshot a turn" "$(ls "$rec/turns" | paste -sd, -)" \
+        "000-start.txt,001-enemies.txt,001-heroes.txt,002-enemies.txt,002-heroes.txt,003-heroes.txt"
+    expect "first battle recorded: the spider's plans and hits" "$(grep -cE '^  (plan|hit) ' "$rec/replay.txt")" 5
+    # play <log> <from or -> [options...]: plays $rec back with saves of its own; prints the
+    # comparison's summary.
+    play() {
+        local log="$1" from="$2"; shift 2
+        rm -rf "$d/play_saves"; mkdir -p "$d/play_saves"
+        local start=(); [ "$from" = - ] || start=(--replay-from "$from")
+        run "$log" --skip-intro-videos --replay "$rec" --settings "$rec/Settings.ini" --saves "$d/play_saves" ${start[@]+"${start[@]}"} "$@"
+        echo "code $code: $(grep -oE '(restored turn .*: ok|[0-9]+ turn boundaries compared, [0-9]+ differed)' "$log" | paste -sd'|' -)"
+    }
+    # The same lines in two replay.txt files but the time they were recorded.
+    same_replay() { diff <(grep -v '^recorded ' "$1/replay.txt") <(grep -v '^recorded ' "$2/replay.txt") > /dev/null && echo yes || echo no; }
+    expect "first battle played from its start" "$(play "$d/play.txt" - --deterministic)" "code 0: 6 turn boundaries compared, 0 differed"
+    expect "first battle played: its own replay the same" "$(same_replay "$rec" "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)")" yes
+    expect "first battle played in real time (no --deterministic)" "$(play "$d/play_real.txt" -)" "code 0: 6 turn boundaries compared, 0 differed"
+    # From a turn's snapshot: read back as recorded, then every later turn as recorded (an
+    # enemies' point is compared once more, when its turn starts after the restore).
+    local p n
+    for p in "1 heroes:4" "1 enemies:4" "2 heroes:2" "2 enemies:2"; do
+        n=${p#*:}; p=${p%:*}
+        expect "first battle from $p" "$(play "$d/from_${p/ /_}.txt" "$p" --deterministic)" "code 0: restored turn $p: ok|$n turn boundaries compared, 0 differed"
+    done
+    expect "first battle to 1 enemies" "$(play "$d/to.txt" - --deterministic --replay-to "1 enemies") $(grep -c 'replay: reached 1 enemies' "$d/to.txt")" "code 0: 3 turn boundaries compared, 0 differed 1"
+    # An edited replay: in turn 2, instead of defending, Sullivan uses his bandage, walks next to
+    # Ovitz, pushes him (Ovitz made movable in the turn's snapshot: no unit of this battle is)
+    # and turns; played from turn 2 to the enemies' turn, the playback notes the same actions.
+    local first="$rec"
+    rec="$d/edited"; rm -rf "$rec"; cp -R "$first" "$rec"
+    awk '/^defend sullivan /{print "use sullivan su_bandage1 6 6"; print "walk sullivan 7 4"; print "push sullivan 7 3"; print "face sullivan 6 4"; next} {print}' "$first/replay.txt" > "$rec/replay.txt"
+    awk '/^(unit|object|item) /{u=$2} u=="ovitz" && /^  var movable /{$0="  var movable 1"} {print}' "$first/turns/002-heroes.txt" > "$rec/turns/002-heroes.txt"
+    expect "edited replay played from 2 heroes" "$(play "$d/edited.txt" "2 heroes" --deterministic --replay-to "2 enemies")" "code 0: restored turn 2 heroes: ok|1 turn boundaries compared, 1 differed"
+    expect "edited replay: the playback's actions" \
+        "$(grep -E '^(use|walk|push|face|item|end) ' "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)/replay.txt" | sed 's/ seed .*//; s/^end seed.*/end/' | paste -sd'|' -)" \
+        'use sullivan su_bandage1 6 6|item su_bandage1 owner "" place 0 deleted|walk sullivan 7 4|push sullivan 7 3|face sullivan 6 4|end'
+    expect "edited replay: healed, Ovitz pushed, Sullivan in his square, turned" \
+        "$(grep -oE 'replay:   (sullivan: var hp [0-9]+|ovitz: grid [0-9]+ [0-9]+|sullivan: grid [0-9]+ [0-9]+|sullivan: var angle f[0-9.-]{4})' "$d/edited.txt" | sed 's/replay:   //' | paste -sd'|' -)" \
+        "ovitz: grid 7 2|sullivan: grid 7 3|sullivan: var angle f1.61|sullivan: var hp 130"
+    rec="$first"
+    # An item given in the battle (the party's items to the leader, as the game's give does):
+    # noted as item lines, applied in playback.
+    use_battle_save "$d/give_saves"
+    run "$d/give.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleReplay.txt --quit-after-frames 2200 \
+        --repair-items "1150;give Trantigne" --saves "$d/give_saves"
+    rec="$(find "$d/give_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    expect "items given: item lines" "$(grep -cE '^item tr_.* owner sullivan ' "$rec/replay.txt")" 9
+    expect "items given: played" "$(play "$d/give_play.txt" - --deterministic)" "code 0: 2 turn boundaries compared, 0 differed"
+    # The hotel entrance (--level, a new game; BattleSqueaker.txt ends the heroes' turns): six
+    # enemies' plans play at once (enemy_moves.rs), with attacks from turn 2 on.
+    run "$d/hotel.txt" --deterministic --skip-intro-videos --level 04__city_hotelentrance --input Source/Verify/Inputs/BattleSqueaker.txt \
+        --quit-after-frames 6900 --saves "$d/hotel_saves"
+    rec="$(find "$d/hotel_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    expect "hotel recorded: entered as a new game, turns, plans, hits" \
+        "$(grep '^entered ' "$rec/replay.txt"), $(grep -c '^turn ' "$rec/replay.txt"), $(grep -c '^  plan ' "$rec/replay.txt"), $(grep -c '^  hit ' "$rec/replay.txt")" \
+        "entered new-game, 8, 18, 10"
+    expect "hotel played from its start" "$(play "$d/hotel_play.txt" - --deterministic --level 04__city_hotelentrance)" "code 0: 8 turn boundaries compared, 0 differed"
+    expect "hotel from its last enemies' turn" "$(play "$d/hotel_from.txt" "last enemies" --deterministic --level 04__city_hotelentrance)" \
+        "code 0: restored turn 3 enemies: ok|2 turn boundaries compared, 0 differed"
+}
+
 group_aim() {
     local d="$out/aim"; rm -rf "$d"; mkdir -p "$d"
     # aim_mode_update (f_00452520) is a replacement hook (aim.rs). In the attack aiming mode the
@@ -589,7 +668,7 @@ group_aim() {
     run "$d/levels.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 1500 \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;level Sullivan 12 44" --saves "$d/LevelsLoad"
     expect "aim: level 12 does 110%, then 13"          "$(grep -E '^gorky17: (attack preview|weapon level): ' "$d/levels.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
-        "attack preview: 70-77? damage, 100% hit|weapon level: rolled 69 x 22/20 = 76|weapon level: sullivan up to 13 (45 hits)"
+        "attack preview: 70-77? damage, 100% hit|weapon level: rolled 70 x 22/20 = 77|weapon level: sullivan up to 13 (45 hits)"
     use_battle_save "$d/LevelsOriginalLoad"
     run "$d/levels_original.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 1500 \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;level Sullivan 12 44" --saves "$d/LevelsOriginalLoad" --no-higher-weapon-levels
@@ -750,7 +829,7 @@ if [ "${groups[*]}" = all ]; then
     done
     wait $save_pid || true
     export BATTLE_SAVE="$root/$out/save/BattleSaves"
-    for g in battle cursor aim items direct3d rocket; do
+    for g in battle cursor aim items direct3d rocket replay; do
         "$self" "$g" --no-build --out "$out" ${baseline:+--baseline "$baseline"} > "$out/$g.log" 2>&1 & pids+=($!)
     done
     for p in "${pids[@]}"; do wait $p || true; done

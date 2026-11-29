@@ -120,6 +120,9 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Typos fixed** in the game's own texts, certain ones only (Polish: the immunity and armour lines' "Osłona", "Środki medyczne…", "Shoggoth", eight dialogue lines, a Missile description). `texts.rs`, `texts.txt`. Off: `--no-fixed-texts`.
 - **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--no-span-patch`.
 
+## Replays
+- **Battle replays**: every battle is recorded in `Replays/` (its start, every action, the whole combat state at each turn; the newest 30 kept), so a battle can be played back from any turn. `battle_replay`. Off: `--no-record-battles` (`--replay`, `--replays`).
+
 ## Less work for the same picture
 - **Empty locks skipped and the menu border not drawn**. `empty_locks.rs`. Off: `--no-skip-empty-locks`, `--no-skip-menu-border`.
 - **Unlock paints only changed pixels**. `render/renderer.rs`. Off: `--no-paint-changes-only`.

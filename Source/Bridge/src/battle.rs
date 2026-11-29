@@ -589,6 +589,9 @@ pub const COUNTERS_DUE: Var<u32> = Var::at(0x0059_2a6c);
 pub const COUNTER_HERO: Var<Option<Unit>> = Var::at(0x006c_4ee4);
 /// Where `fighter_take_hit` rolls a hit hero's counter-attack (its call of `rand` returns here).
 pub const COUNTER_ROLL: crate::Caller = crate::Caller(0x0049_14a4);
+/// The facing mode's call of `fighter_face` (the player turning a hero; the game also turns
+/// heroes by itself).
+pub const FACING_MODE_FACE: crate::Caller = crate::Caller(0x0045_2fd0);
 
 /// A unit's busy countdown (+0x319c) above 0: 3 while it moves, then counts down; enemy_turn_update waits on the acting enemy until it is 0; hooked (enemy_moves.rs: an enemy whose plan goes on by itself lets the turn move on).
 #[game_function(0x0042_2590, fastcall, sure, hook = replace)]
@@ -622,9 +625,9 @@ pub fn use_item_mode_update(mode: BattleMode) -> u32;
 #[game_function(0x0045_0e80, thiscall, sure)]
 pub fn use_item_mode_cancel(mode: BattleMode);
 
-/// The normal battle mode's per-frame update: gives the mouse to battle_panel_update first, then the ground.
-#[game_function(0x0045_1240, untyped, guess)]
-pub fn battle_mode_update();
+/// The walk mode's per-frame update (out of battle, the mode object 0x651c90): gives the mouse to battle_panel_update first, then the ground (its keys f_00451510).
+#[game_function(0x0045_1240, untyped, sure)]
+pub fn walk_mode_update();
 
 /// Stdcall (x, y): the screen point (only x < 640, y < 480) to a 3D pick (f_00496640) and a map point, then acts on it (f_00427780) with a sound for yes or no; its 640 is fixed (widescreen: clicks right of 640 ignored).
 #[game_function(0x0045_1630, untyped, guess)]
@@ -646,6 +649,10 @@ pub fn battle_summary_draw(this: BattleSummary);
 #[game_function(0x0045_2520, thiscall, sure, hook = replace)]
 pub fn aim_mode_update(mode: BattleMode) -> u32;
 
+/// The aim mode's click on a tile (thiscall on the mode, (hero, x, y)): attack_start from the hero's square at (x, y) with the mode's weapon (+0x6c), flag 1; when the attack starts (0) the mode is cancelled (aim_mode_cancel); hooked (battle_replay).
+#[game_function(0x0045_2660, thiscall, sure, hook = replace)]
+pub fn aim_mode_act(mode: BattleMode, hero: Unit, x: i32, y: i32);
+
 /// Draws the aiming mode's panel, the hovered unit's info (cursor_text_draw) and the crosshair at the mouse (frame 6 + the tile's range efficiency / 10); hooked (attack_preview.rs).
 #[game_function(0x0045_26a0, thiscall, sure, hook = replace)]
 pub fn aim_mode_draw(mode: BattleMode);
@@ -664,7 +671,7 @@ pub fn target_ground_mode_cancel(mode: BattleMode);
 
 /// Per-frame update of the mode entered by clicking the active hero: a click on a tile next to it acts; calls the panel but does not stop for it; hooked (aim.rs).
 #[game_function(0x0045_2ec0, thiscall, guess, hook = replace)]
-pub fn step_mode_update(mode: BattleMode) -> u32;
+pub fn facing_mode_update(mode: BattleMode) -> u32;
 
 /// Draws one pulsing arrow (a quad) on the field next to the hero being turned (side 0-3), sized by sin of FACING_ARROW_PHASE.
 #[game_function(0x0045_3040, untyped, guess)]
@@ -679,9 +686,9 @@ pub const FACING_ARROW_PHASE: Var<f32> = Var::at(0x0065_1c9c);
 /// What each `facing_arrows_draw` adds to FACING_ARROW_PHASE (a constant, 1.0).
 pub const FACING_ARROW_STEP: Var<f32> = Var::at(0x0052_47a0);
 
-/// Leaves the step mode: back to the previous mode.
+/// Leaves the facing mode: back to the previous mode.
 #[game_function(0x0045_3680, thiscall, guess)]
-pub fn step_mode_cancel(mode: BattleMode);
+pub fn facing_mode_cancel(mode: BattleMode);
 
 /// give_item_mode_update in a battle (this+0x6c the item, +0x68 the previous mode), with a distance check; hooked (aim.rs).
 #[game_function(0x0045_36e0, thiscall, sure, hook = replace)]
@@ -703,6 +710,12 @@ pub fn battle_use_item_mode_cancel(mode: BattleMode);
 #[game_function(0x0045_4350, thiscall, sure, hook = replace)]
 pub fn game_over_start(this: BattleMode);
 
+/// The battle's normal mode (vtable 0x508c20, its update battle_mode_update): the heroes' turn while no target is being picked.
+pub const NORMAL_MODE: BattleMode = BattleMode(crate::value::fixed(0x0065_0710));
+/// The aim mode (vtable 0x508c64, its update aim_mode_update): enter_aim_mode and counter_attack_start make it current with a weapon.
+pub const AIM_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_ff30));
+/// The end-of-turn mode (vtable 0x508d74): end_turn_mode_enter, end_turn_mode_update.
+pub const END_TURN_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fd24));
 /// The game over mode.
 pub const GAME_OVER_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fdc0));
 /// The victory mode (the heroes' victory animation, then the battle summary).
@@ -799,9 +812,21 @@ pub fn enemy_turn_mode_update(mode: BattleMode) -> u32;
 #[game_function(0x0045_4cb0, cdecl, sure, hook = replace)]
 pub fn enemy_turn_camera();
 
+/// The end-of-turn mode's start (thiscall on END_TURN_MODE, its vtable's first entry): makes it the current mode; every way of ending the heroes' turn comes here (the panel's button, a key, a script command); hooked (battle_replay).
+#[game_function(0x0045_4d50, thiscall, sure, hook = replace)]
+pub fn end_turn_mode_enter(mode: BattleMode);
+
+/// The end-of-turn mode's update: waits until no hero of the party is busy, then each hero's end of turn (f_0048f790) and the enemies' turn (enemy_turn_text on its mode object); 1 once it has moved on; hooked (battle_replay).
+#[game_function(0x0045_4d60, thiscall, sure, hook = replace)]
+pub fn end_turn_mode_update(mode: BattleMode) -> u32;
+
 /// Fastcall on the interface object 0x650710: the unit on the tile under the mouse into HOVERED_UNIT (none for an empty tile, a deleted or away unit); the target modes call it each update.
 #[game_function(0x0045_4eb0, untyped, sure)]
 pub fn unit_under_mouse();
+
+/// The battle's normal mode's per-frame update (NORMAL_MODE): the battle keys (f_00455340), battle_panel_update, then the ground: a left click on the active hero enters the facing mode, on another hero selects it (set_active_hero), on the ground walks (hero_walk_to).
+#[game_function(0x0045_4fb0, untyped, sure)]
+pub fn battle_mode_update();
 
 /// Makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action.
 #[game_function(0x0045_5490, untyped, guess)]
@@ -841,6 +866,10 @@ pub fn enter_aim_mode(item: Item);
 #[game_function(0x0045_b3f0, cdecl, sure, hook = replace)]
 pub fn push_mode_enter();
 
+/// The end-of-turn button's action (`END_TURN_BUTTON`; also a script command's): END_TURN_MODE becomes the current mode (end_turn_mode_enter).
+#[game_function(0x0045_b490, cdecl, sure)]
+pub fn end_turn_button();
+
 /// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle (character_screen_rect); called by mode draws; hooked (selection_brackets.rs).
 #[game_function(0x0045_b920, cdecl, sure, hook = replace)]
 pub fn selection_brackets_draw();
@@ -848,9 +877,13 @@ pub fn selection_brackets_draw();
 #[game_function(0x0045_bd70, untyped, sure)]
 pub fn counter_attack_start();
 
-/// Thiscall on the battle grid, (user x, y, target x, y, item): as use_healing_item when the target is near enough, then the user's action is spent; 1 when in reach.
-#[game_function(0x0047_ba50, untyped, sure)]
-pub fn battle_use_healing_item();
+/// Thiscall on the battle grid, (user x, y, target x, y, item): as use_healing_item when the target is near enough, then the user's action is spent; 1 when in reach; the battle's use mode calls it; hooked (battle_replay).
+#[game_function(0x0047_ba50, thiscall, sure, hook = replace)]
+pub fn battle_use_healing_item(grid: Var<Option<BattleGrid>>, user_x: i32, user_y: i32, x: i32, y: i32, item: Item) -> u32;
+
+/// Thiscall on the battle grid, (hero x, y, target x, y): the push of the unit on the target square away from the hero; 1 when it happens; the push mode (target_ground_mode_update) calls it; hooked (battle_replay).
+#[game_function(0x0047_bb60, thiscall, sure, hook = replace)]
+pub fn battle_push(grid: Var<Option<BattleGrid>>, from_x: i32, from_y: i32, x: i32, y: i32) -> u32;
 
 /// An attack (this: the battle, whose first field is GRID's grid; the last argument is 1 from the aiming mode): the weapon's reach and ammo (vtable 0x104, 0xcc), its targets (0xe8), weapon_attack_roll (0xec), the attack's animation; 0 when it starts, 1-3 when refused (messages 0x201, 0x202, 0x20d); heroes' and enemies' attacks alike; hooked (attack_cards.rs).
 #[game_function(0x0047_c120, thiscall, sure, hook = replace)]
@@ -873,9 +906,21 @@ pub fn unit_grid_remove(unit: Unit);
 #[game_function(0x0048_eed0, thiscall, sure)]
 pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
 
+/// Thiscall on a fighter (vtable 0xd4 of the fighter classes), (x, y, at_once): turns it to face the square, its angle toward the square's centre snapped to a quarter turn (its own square: the angle it has); at_once sets the angle, 0 turns it with the turning animation (f_00425150). The facing mode (facing_mode_update) calls it for the active hero with 0; hooked (battle_replay).
+#[game_function(0x0048_f110, thiscall, sure, hook = replace)]
+pub fn fighter_face(this: Unit, x: i32, y: i32, at_once: u32);
+
+/// Thiscall on a hero, (x, y): walks it to the square along its path when its action points reach (the walk queued, the points spent); true when it walks; the normal mode's click on the ground; hooked (battle_replay).
+#[game_function(0x0048_f610, thiscall, sure, hook = replace)]
+pub fn hero_walk_to(this: Unit, x: i32, y: i32) -> bool;
+
 /// A hero's reset at the heroes' turn start (called for each member of the party, also from the "Player Turn" display): ends its defending ("defend_end"), sets heading_to_points again and resets its turn's counters.
 #[game_function(0x0048_f6f0, untyped, sure)]
 pub fn hero_turn_reset();
+
+/// Thiscall on a hero: it defends (defending set, its "defend" animation, the action cost set to its action points, then f_0048f790); defend_button calls it for the active hero.
+#[game_function(0x0048_f7e0, thiscall, sure)]
+pub fn hero_defend(this: Unit);
 
 /// Fastcall on a fighter: it can attack now (not attackLock, not frozen, not tranquilized); the enemy planner's scores and the counter-attack roll in fighter_take_hit ask it.
 #[game_function(0x0048_f990, fastcall, sure)]

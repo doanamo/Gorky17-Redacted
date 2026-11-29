@@ -32,6 +32,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Installer/` | The user's GOG installer; `ExtractGame.sh` and the placeholder are tracked | Never (except those two) |
 | `Game/` | The extracted game, read-only; `Game/Game.sha256` is our checksum list (git-ignored) | Never |
 | `Saves/` | Everything the running game writes, read before `Game/`: the saves directly in it (the game's `SaveGame\` is `Saves/` itself), `Registry.ini` (the game's registry and the window) | Never |
+| `Replays/` | The battle replays the running game records (one folder per battle; `RUNTIME.md`, "Battle replays") | Never |
 | `Settings.ini` | The player's settings: every feature switch with a comment for players and its default; the game only reads it, the launcher edits it (`settings.rs`) | Yes |
 | `Tools/Analysis/` | `Scripts/` (Python, shell), `Ghidra/Scripts/` (Java), `Ghidra/SKILL.md`, `Analyzer/` (Rust; its PE reader is shared) | Yes |
 | `Tools/Analysis/Output/`, `Tools/Analysis/Backup/` | Everything the analysis generates (Ghidra project, logs, exports) | Never |
@@ -60,6 +61,7 @@ Source/BuildGame.sh                           # the game, incremental (cargo --o
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
 Source/Verify/CheckBoundary.sh                # no raw game addresses, offsets or registers in the runtime, unsafe only in platform modules (part of smoke; its host list may only shrink)
+Source/Verify/Repro/ReplayBattle.sh REPLAY|latest [--from POINT] [--to POINT] [--then quit|play]   # plays a battle replay back (POINT: "N heroes", "last enemies", ...)
 Tools/RepairSaveHealth.sh SAVES              # one-off: puts back character health raised by older enemy-health builds, quick-saves slot 31
 Tools/RepairSaveStunGun.sh SAVES             # one-off: the observatory's Stun Gun out of the newest save, 5 darts to its owner, quick-saves slot 31
 ```
@@ -84,6 +86,7 @@ In a worktree, analysis scripts write into the main checkout's `Tools/Analysis/O
 - **Pictures:** picture hashes are never committed (they change with the game's language and release). To see what a change does to the pictures, run the same groups first without it (in a worktree, the main checkout's `Build/Tests/Runtime`, or `--out Build/Tests/Baseline` before editing), then with it and `--baseline <that folder>`. Delete baseline runs afterwards.
 - **Rendering changes** (anything that changes what or how the port draws: `render/`, the bridge, shaders, the window and its presenter, the video layer) are checked for a performance regression before the commit. Measure the same way without the change (before editing, or with the main checkout's build) and with it, using the matching tool in `PERFORMANCE.md`, "How to measure" (`ProfileTrabant.sh bridge` for the Direct3D path on Metal, `ProfileVideo.sh` for video, `--log-pacing` for the presenter), and give both numbers in the commit message. A regression is fixed, or brought to the user, before committing. When a number in `PERFORMANCE.md` moves, replace it there.
 - **Game runs you start** use `--background` (never focused or shown, no sound) and skip videos (`--skip-intro-videos`; for later videos such as the new game's cutscene, an input-script line `<frame> video key escape`). Automated runs only read `Saves/`: the game gets `--saves` under `Build/`, which also leaves out the player's `Settings.ini` (a `Settings.ini` in that folder is read, or `--settings FILE`). Test saves, such as the kept battle save, live in `Build/Repro/`.
+- **A problem the user had in a battle** ("in the last enemy turn") is reproduced from its replay, recorded by default: `Source/Verify/Repro/ReplayBattle.sh latest --from "last enemies"` (in the background, the user's `Replays/` only read; `RUNTIME.md`, "Battle replays").
 - **The developer console** helps tests and repros. Open it with an input-script line `<frame> key backquote` (or `f11`), then `<frame> type COMMAND` and `<frame> key enter`; it stays open until `key backquote` again. Example: `Source/Verify/Inputs/ConsoleOpen.txt`. `level NAME` jumps to any location or battle, starting a new game first; `--level NAME` does the same from the command line. `heal` refills the active hero. Tuning variables can be read and set. A repro may add our own command when the game lacks one (register it as the game does, `console_command_register` `f_00418ca0`). Commands and caveats: `DATAMINE.md`, "The developer console".
 
 ## How to run Ghidra here
@@ -120,6 +123,10 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - No re-implementation: the game stays recompiled C, and changes come by progressive hooking. A hooked function is declared with `hook = entry` or `hook = replace` in its bridge declaration (the recompiler writes the call from that), and has exactly one hook in `Source/Runtime/src/hooks.rs` (the bridge checks it at startup); `Source/Native/hooks.txt` has the `width` patches.
 - The recompiler is touched only when the game shows a mistake. No Unicorn; Rosetta stays removed.
 - Builds are incremental, by contents: an object is recompiled only when its key (MD5 of compiler options, headers and C file) changes, and links rerun only when their inputs changed.
+
+**Battle replays**
+- Every battle is recorded to `Replays/` by default (`record-battles`), to gather reports from players. A replay holds actions as the game carried them out (the functions they end in), never mouse or key input, and a snapshot of the whole combat state at each turn boundary.
+- In a battle, the game's rand calls that only decide looks (animations, smoke trails) take numbers of their own while recording is on, so that a turn plays the same from the same state and seed; a new such call found (the replay's `rand` lines) joins them.
 
 **Gameplay**
 - Weapon levels scale damage linearly with the weapon's own damage, 5% a level to 150% at level 20 (`weapon_levels.rs`), not by flat amounts: a well-used weak weapon must not outclass a newer stronger one. A weapon type new to a hero starts at level 1; no inherited levels.

@@ -74,6 +74,8 @@ The opening (`introkon`, 640×180, 15 pictures a second) with the defaults (`Pro
 
 At a 4.5× twin (4K-high, 2880×2160) the GPU is busy about 8.5 ms. There, the shadow pass is about 6 ms of it (`--no-real-shadows`: 2.4–2.7 ms busy) and 4× MSAA about 2 ms (`--msaa 1` or `2`: 6.5 ms). At 3× MSAA costs little. Smooth models make no measurable difference to the Trabant frame. The smooth status (`screen_rects.rs`) projects each character showing a state once more a frame: about 0.15 ms of a 6.3 ms frame with one burning hero (`ProfileTrabant.sh bridge NAME --repair-items "1200;state Sullivan 1"`, against `--no-smooth-status`).
 
+**Battle recording** (`record-battles`, on by default) costs a snapshot at each turn boundary: in the hotel entrance (9 units, 64 items, 56 KB of text) building and writing it takes 0.6 ms on the game thread, well inside one refresh, so it stays there. Between boundaries the `rand` hook and the per-tick turn check cost nothing measurable: the hotel entrance with `BattleSqueaker.txt` (11000 deterministic frames) ran 39.5–39.7 s recording and 40.0–40.8 s with `--no-record-battles`. Measure: each `replay: turn` line gives its snapshot's size and time; time the same deterministic run with and without `--no-record-battles`.
+
 Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and two thread-locals per hooked call; `draw_sprite_frame`, `draw_menu_char` and the mesh hooks run thousands of times a frame) stays under the 0.5% self-time cut of the Trabant sample (`ProfileTrabant.sh sample`).
 
 ## Render scale

@@ -140,6 +140,10 @@ pub const INVENTORY_BUTTON: u32 = 0;
 /// The push button (the hand pushing to the left): in a battle it enters the push mode
 /// (`push_mode_enter`); out of battle the panel keeps it shut.
 pub const PUSH_BUTTON: u32 = 4;
+/// The defend button.
+pub const DEFEND_BUTTON: u32 = 5;
+/// The end-of-turn button (`end_turn_button`).
+pub const END_TURN_BUTTON: u32 = 12;
 /// The button under the mouse (-1 for none, or one the panel does not offer now).
 pub const HOVERED_BUTTON: Var<i32> = Var::at(0x0052_b380);
 /// The button the left mouse button went down on (-1 for none); it acts when released over it.
@@ -372,6 +376,10 @@ pub fn panel_close_popups();
 /// Draws the battle panel: open popups (item list), portraits with HP bars, the pressed button, the weapon in hand with its ammo (frame 0x2c) and charges (item vtable 0xd0 has charges, 0xd8 how many; frames 0x2d/0x2e).
 #[game_function(0x004b_1d50, cdecl, sure, hook = replace)]
 pub fn battle_panel_draw();
+
+/// The defend button's action (`DEFEND_BUTTON`, and game key 0x64 in the battle's normal mode): the active hero defends (`hero_defend`: defending set, its "defend" animation, its action points spent), then it is selected again; hooked (battle_replay).
+#[game_function(0x004b_2400, cdecl, sure, hook = replace)]
+pub fn defend_button();
 
 /// The battle panel after a hero change: closes the item list (0x4b2c3a), reopens an open stats or weapon skills popup for a new hero, panel_ammo_refresh(true), LAST_HERO; replaced (panel_hero.rs: the list stays open).
 #[game_function(0x004b_2c30, cdecl, sure, hook = replace)]

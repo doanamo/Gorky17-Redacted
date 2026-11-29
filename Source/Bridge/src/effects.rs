@@ -397,9 +397,13 @@ pub fn particle_hit_init(
 #[game_function(0x004c_ce20, thiscall, guess, hook = replace)]
 pub fn particles_draw(this: Particles) -> u32;
 
-/// Tick of a smoke trail (class 0x5094b0, behind rockets and missiles): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps.
+/// Tick of a smoke trail (class 0x5094b0, behind rockets and missiles): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps (three rand calls a puff, `SMOKE_TRAIL_RAND`).
 #[game_function(0x004c_d2b0, untyped, guess)]
 pub fn smoke_trail_update();
+
+/// smoke_trail_update's rand calls (x, y, z of a puff's step): cosmetic, and the trail outlives
+/// its rocket, into whatever comes next.
+pub const SMOKE_TRAIL_RAND: [crate::Caller; 3] = [crate::Caller(0x004c_d333), crate::Caller(0x004c_d352), crate::Caller(0x004c_d371)];
 
 /// Adds a puff at a point to a smoke trail's ring (called by the rocket's tick with its exhaust point).
 #[game_function(0x004c_d3d0, untyped, guess)]

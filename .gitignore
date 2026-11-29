@@ -17,6 +17,8 @@
 
 # What the running game writes (saves, settings): the player's, never tracked
 /Saves
+# Battle replays the running game records (testing/battle_replay): the player's, never tracked
+/Replays
 
 # Generated C and binaries
 /Build/

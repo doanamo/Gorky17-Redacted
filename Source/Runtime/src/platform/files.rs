@@ -149,6 +149,11 @@ impl Files {
         (0..self.folders.len()).find_map(|i| self.find(i, &parts))
     }
 
+    /// The saves folder (Saves/, or --saves): where the game's saves lie.
+    pub fn saves_folder(&self) -> &Path {
+        &self.folders[0]
+    }
+
     /// The Mac path of an existing game file (Saves/ first, then Game/), for code that opens
     /// files itself (FFmpeg for the videos, amstream.rs). Read only.
     pub fn host_path(&self, windows_path: &str) -> Option<PathBuf> {

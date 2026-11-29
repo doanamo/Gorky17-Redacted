@@ -3,6 +3,11 @@
 use bridge_macros::{game_function, game_struct};
 use crate::{GameStr, TextBuffer, Var};
 
+/// Thiscall on a script instance, (name id from `script_name_id`): its variable of that name
+/// with `kind` 1, a pointer to its value (entry + 0x18), or 0.
+#[game_function(0x0044_b1f0, thiscall, sure)]
+pub fn script_variable(this: ScriptInstance, name_id: u32) -> u32;
+
 /// (file, found): appends a script file's lines to the script text (`script_text`), each
 /// `#include` or `#inherit` line replaced by that file's own lines, in place (recursively, so a
 /// `.wpn` file's `#include wp_x.ss` puts the template inside its `init` function); `found` is a
@@ -28,6 +33,11 @@ const SCRIPT_TEXT_SIZE: u32 = 0x1_0000;
 pub fn script_text() -> Option<TextBuffer> {
     SCRIPT_TEXT.get_checked().map(|text| TextBuffer::of(text, SCRIPT_TEXT_SIZE))
 }
+
+/// (name) -> its offset in the game's pool of names (0x659120, 0x19000 bytes; its used length at
+/// 0x68b128), the name added when new: script variables are named by this offset.
+#[game_function(0x0047_1160, cdecl, sure)]
+pub fn script_name_id(name: GameStr) -> u32;
 
 /// Runs one scriptlet command by name (WALKAREA, SETHERO, SOUND, DOLLY, ZOOM, FADE_OUT...; "Unknown scriptlet command: %s").
 #[game_function(0x0047_63f0, untyped, guess)]
@@ -100,6 +110,70 @@ impl ScriptArg {
     pub fn set_string(self, text: GameStr) {
         self.kind().set(4);
         self.value().set(text.0.get());
+    }
+}
+
+/// An object's script instance (`WorldObject::script`): the variables and functions its script
+/// declared, as a list (`script_variable` finds one by name).
+#[game_struct]
+pub struct ScriptInstance {
+    /// The first entry of its list.
+    #[at(0x90)]
+    first: Option<ScriptEntry>,
+}
+
+/// One entry of a script instance's list: one of its variables.
+#[game_struct]
+pub struct ScriptEntry {
+    /// The next entry, or none.
+    #[at(0x8)]
+    next: Option<ScriptEntry>,
+    /// The same number as `value_type` in every entry seen; `script_variable` finds only
+    /// entries where it is 1.
+    #[at(0xc)]
+    kind: u32,
+    /// Its name: an offset in the game's pool of names (`script_name_id`, `name_text`).
+    #[at(0x10)]
+    name_id: u32,
+    /// The variable's type: `SCRIPT_INT`, `SCRIPT_FLOAT`, `SCRIPT_STRING`, or 3 (seen only
+    /// holding 0, not studied).
+    #[at(0x14)]
+    value_type: u32,
+    /// The variable's value: an int, a float's bits, or a string's address. The fields the game
+    /// binds to a variable (`Character::health`, `Unit::accuracy`, ...) point here.
+    #[at(0x18)]
+    value: u32,
+}
+
+/// `ScriptEntry::value_type` of an int.
+pub const SCRIPT_INT: u32 = 1;
+/// `ScriptEntry::value_type` of a float.
+pub const SCRIPT_FLOAT: u32 = 2;
+/// `ScriptEntry::value_type` of a string (the value is its address).
+pub const SCRIPT_STRING: u32 = 4;
+
+/// The game's pool of names (`script_name_id`): zero-terminated names one after another.
+const NAME_POOL: u32 = 0x0065_9120;
+/// The pool's size.
+const NAME_POOL_SIZE: u32 = 0x1_9000;
+
+impl ScriptEntry {
+    /// Its name, from the pool (None for an offset outside it).
+    pub fn name_text(self) -> Option<String> {
+        let id = self.name_id().get();
+        (id < NAME_POOL_SIZE).then(|| String::from_utf8_lossy(&crate::machine::read_cstr(NAME_POOL + id)).into_owned())
+    }
+}
+
+/// A string variable's text, from its value (an address; empty for 0).
+pub fn script_string(value: u32) -> String {
+    if value < 0x1_0000 { String::new() } else { String::from_utf8_lossy(&crate::machine::read_cstr(value)).into_owned() }
+}
+
+impl ScriptInstance {
+    /// Its entries, in list order, at most `limit` of them (a guard against a broken list).
+    pub fn entries(self, limit: usize) -> impl Iterator<Item = ScriptEntry> {
+        std::iter::successors(self.first().get(), |e| e.next().get()).take(limit)
     }
 }
 

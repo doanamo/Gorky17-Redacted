@@ -1,0 +1,28 @@
+# A few turns of the first battle with the heroes' actions, for battle replays (battle_replay;
+# TestRuntime.sh replay): loads the battle repro save, walks into the battle as Battle.txt does,
+# then Cole Sullivan walks and fires a rocket at the spider, and the turn ends; in the next turn
+# he defends (the battle's key for the panel's defend button) and the turn ends again. The
+# rocket launcher must be his before the battle (the battle's start save holds it):
+# Usage: INPUT=Source/Verify/Inputs/BattleReplay.txt Source/Verify/Repro/ReproBattle.sh
+#   --background --deterministic --quit-after-frames 3600
+#   --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
+# The turns start at frames 961 (heroes 1), 1715 (enemies 1), 2053 (heroes 2).
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 300 330   # a tile next to Cole Sullivan
+1060 click left     # he walks there
+1250 move 125 445   # the attack box (the rocket launcher)
+1260 click left     # attack mode
+1300 move 90 250    # on the spider
+1340 click left     # fires
+1700 move 588 445   # end of turn
+1710 click left
+2200 key d          # defends
+2400 move 588 445   # end of turn
+2410 click left

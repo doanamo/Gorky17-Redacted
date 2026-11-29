@@ -9,9 +9,10 @@ use crate::items::Item;
 /// (`as_item`).
 #[game_struct]
 pub struct WorldObject {
-    /// What names it: its class's name method looks the name up through it.
+    /// Its script instance, its variables (its class's name method looks the name up through
+    /// it).
     #[at(0x8)]
-    definition: u32,
+    script: Option<crate::script::ScriptInstance>,
     /// Its number (kind and instance; heroes and items have their own meaning for it).
     #[at(0x58)]
     id: u32,
@@ -51,6 +52,11 @@ impl WorldObject {
 }
 
 impl WorldObject {
+    /// True when its vtable pointer points into the exe's image: a whole object, whose methods
+    /// may be called (one being built or torn down can have none).
+    pub fn has_class(self) -> bool {
+        (0x0040_1000..0x0060_0000).contains(&crate::machine::rd32(self.0.get()))
+    }
     /// Whether its name is `name` (any case); false for an object without one.
     pub fn is_named(self, name: &[u8]) -> bool {
         self.name().is_some_and(|n| n.eq_ignore_ascii_case(name))

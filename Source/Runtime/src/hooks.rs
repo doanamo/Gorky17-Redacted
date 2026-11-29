@@ -18,7 +18,7 @@ use crate::game::{span_patch, texts};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
-use crate::testing::studies;
+use crate::testing::{battle_replay, studies};
 use bridge::{
     Flow, battle, canvas, characters, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
     renderer, script, shadows, software, sound, sprites, video, with_game_str, world,
@@ -81,6 +81,7 @@ pub fn install() {
             if lured {
                 enemy_ai::lured_committed(unit);
             }
+            battle_replay::enemy_committed(unit);
             enemy_moves::committed(unit, first);
             Flow::Done(())
         }),
@@ -92,8 +93,33 @@ pub fn install() {
         battle::battle_overlays_draw::replace(enemy_moves::overlays_draw),
         battle::unit_busy::replace(enemy_moves::busy),
         battle::unit_action_start::replace(enemy_moves::action_start),
-        battle::fighter_take_hit::replace(enemy_moves::take_hit),
-        bridge::crt::rand::replace(enemy_moves::rand),
+        // A hit is noted in the battle's replay with the health it left (battle_replay).
+        battle::fighter_take_hit::replace(|this, damage, weapon, attacker| {
+            let before = battle_replay::health(this);
+            let result = match enemy_moves::take_hit(this, damage, weapon, attacker) {
+                Flow::Done(result) => result,
+                Flow::RunOriginal => battle::fighter_take_hit::original(this, damage, weapon, attacker),
+            };
+            battle_replay::hit(this, damage, attacker, before);
+            Flow::Done(result)
+        }),
+        // The heroes' actions, noted for the battle's replay where the game carries them out
+        // (battle_replay).
+        battle::hero_walk_to::replace(battle_replay::walk),
+        battle::aim_mode_act::replace(battle_replay::aim_act),
+        battle::battle_use_healing_item::replace(battle_replay::use_item),
+        battle::battle_push::replace(battle_replay::push),
+        battle::fighter_face::replace(battle_replay::face),
+        panel::defend_button::replace(battle_replay::defend),
+        battle::end_turn_mode_enter::replace(battle_replay::end_turn),
+        battle::end_turn_mode_update::replace(battle_replay::end_turn_update),
+        location::change_location::replace(battle_replay::location_changing),
+        // The animations' calls apart in a battle (battle_replay), then the counter-attack roll
+        // made ahead (enemy_moves.rs).
+        bridge::crt::rand::replace(|| match battle_replay::rand() {
+            Flow::RunOriginal => enemy_moves::rand(),
+            done => done,
+        }),
         location::level_init::entry(|| {
             enemy_health::level_made();
             double_hit::level_made();
@@ -126,7 +152,7 @@ pub fn install() {
         battle::attack_start::replace(attack_cards::start),
         location::location_mode_draw::replace(attack_cards::mode_draw),
         battle::target_ground_mode_update::replace(|mode| aim::update(mode, &aim::TARGET_GROUND)),
-        battle::step_mode_update::replace(|mode| aim::update(mode, &aim::STEP)),
+        battle::facing_mode_update::replace(|mode| aim::update(mode, &aim::FACING)),
         battle::give_item_mode_update::replace(|mode| aim::update(mode, &aim::GIVE_ITEM)),
         battle::battle_give_item_mode_update::replace(|mode| aim::update(mode, &aim::BATTLE_GIVE_ITEM)),
         battle::battle_use_item_mode_update::replace(|mode| aim::update(mode, &aim::BATTLE_USE_ITEM)),
@@ -208,7 +234,7 @@ pub fn install() {
         menu::menu_draw_shadows::replace(|| wide_menu::draw_wrapper(menu::menu_draw_shadows::original, false)),
         menu::menu_draw_title::replace(|| wide_menu::draw_wrapper(menu::menu_draw_title::original, false)),
         menu::menu_draw_software::replace(|| wide_menu::draw_wrapper(menu::menu_draw_software::original, true)),
-        menu::main_menu_update::replace(|| match console::start_level() {
+        menu::main_menu_update::replace(|| match match console::start_level() { Flow::RunOriginal => battle_replay::menu(), done => done } {
             Flow::RunOriginal => {
                 scroll_pan::menu_update();
                 wide_menu::update()
@@ -288,6 +314,7 @@ pub fn install() {
         // The location's tick (zoom_step, the projection, actors): the base zoom first.
         location::debug_keys_update::replace(|| {
             widescreen::sync_zoom();
+            battle_replay::tick();
             enemy_health::tick();
             double_hit::tick();
             walk_heal::tick();
