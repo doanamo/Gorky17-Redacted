@@ -16,7 +16,9 @@
 //!   squares its attack needs: the attacker's, the hit area and the line between them) and the
 //!   enemy is put on its last square at once (an attack before the walk's end has its queued
 //!   step onto the attack square moved to the last square), so the next plan sees where it will
-//!   stand. The counter-attack roll of each hero the attack hits is made now (`rand` in
+//!   stand (not when it would stand in the hit area of an earlier attack still to play: that
+//!   hit would take it before it has walked in). The counter-attack roll of each hero the attack
+//!   hits is made now (`rand` in
 //!   `fighter_take_hit` gets it back when the hit lands), so whether one comes is known;
 //! - `unit_busy`, asked by `enemy_turn_update` about the acting enemy, answers "not busy" when
 //!   its plan may go on by itself, so the turn plans the next enemy at once. A plan whose result
@@ -312,12 +314,28 @@ pub fn committed(unit: Unit, first: u32) {
             barrier = Some("its attack steps are not where expected".to_string());
         }
     }
-    // Put it on its last square now (an attack at the path's end already did).
     let last = path[path.len() - 1];
+    let mut plans = plans();
+    // An enemy that ends in the hit area of an earlier attack still to play would be hit there
+    // before it has walked in (the hit takes whoever stands on the grid then): it stays on its
+    // first square until its queued steps move it, its walk waits for that attack (`walk_wait`),
+    // and the turn waits for it.
+    let ends = covered(&[last], side);
+    let ends_in_attack = plans
+        .list
+        .iter()
+        .find(|other| other.unit != unit && !other.attack_over() && other.attack.as_ref().is_some_and(|attack| attack.area.iter().any(|square| ends.contains(square))));
+    if let Some(other) = ends_in_attack {
+        barrier = Some(format!("it ends in the attack of plan {} {}", other.order, other.name()));
+        let first = path[0];
+        if (unit.grid_x().get(), unit.grid_y().get()) != first {
+            battle::unit_grid_move(unit, first.0, first.1, 0);
+        }
+    }
+    // Put it on its last square now (an attack at the path's end already did).
     if barrier.is_none() && (unit.grid_x().get(), unit.grid_y().get()) != last {
         battle::unit_grid_move(unit, last.0, last.1, 0);
     }
-    let mut plans = plans();
     let order = plans.next_order;
     plans.next_order += 1;
     let range = Overlay::MoveRange.squares();
