@@ -1,54 +1,175 @@
 //! camera.rs: the location's camera drawn between ticks, so scrolling moves on every frame.
 //!
 //! The game moves its camera only on a tick, 30 a second (`main_loop`, f_00405ca0, counts them
-//! in TICKS), but draws on every display refresh in between (`draw_screen`, f_00405e10). So the
-//! scenery stood still on every other frame at 60 Hz and then jumped, by whole pixels of
-//! uneven size: the jitter while scrolling (RUNTIME.md, "The camera").
+//! in TICKS), but draws on every display refresh in between (`draw_screen`, f_00405e10). Drawn
+//! as the tick left it, the scenery stands still on every other frame at 60 Hz and then jumps,
+//! by whole pixels of uneven size (RUNTIME.md, "The camera").
 //!
 //! **How:** the camera's position is two integers (the view's top-left in the map, whole
-//! pixels). The location's drawing (`location_frame`,
-//! f_004205b0, `draw_screen`'s screen 1) reads them and rebuilds the 3D projection from them
-//! (`camera_build_projection`, f_0042cf60) on every frame, so the scenery and the characters
-//! follow whatever they hold while it draws. Before each drawing we remember where the camera
-//! was after the last two ticks and set it to the point between them that the time since the
-//! last tick gives (the game's own fraction, which it sets before drawing:
-//! `previous + (current - previous) × fraction`, rounded to whole pixels); afterwards the
-//! tick's position is put back and the projection rebuilt from it, so the game's decisions see
-//! exactly what they saw before. The picture is up to one tick behind the game, as the
-//! characters' own animation already is (`animation_blend`, f_0044fdc0, reads the same
-//! fraction).
+//! pixels). The location's drawing (`location_frame`, f_004205b0, `draw_screen`'s screen 1)
+//! reads them and rebuilds the 3D projection from them (`camera_build_projection`, f_0042cf60)
+//! on every frame, so the scenery and the characters follow whatever they hold while it draws.
+//! Before each drawing we set it to the point between the last two ticks that the game's
+//! fraction gives (at the time of the display's refresh: frame_time.rs); afterwards the tick's
+//! position is put back and the projection rebuilt from it, so the game's decisions see exactly
+//! what they saw before. The picture is up to one tick behind the game, as the characters' own
+//! animation is (`animation_blend`, f_0044fdc0, reads the same fraction). Between the two ticks
+//! it follows a curve whose speed carries on from the tick before (`ease`).
+//!
+//! **Between whole pixels:** every mover truncates to whole pixels (a DOLLY's line, a glide's
+//! curve, the follow of the party or a unit, edge scrolling), so a slow move goes 1, 1, 0, 1, …
+//! pixels a tick. Each tick's position is therefore taken between whole pixels: the exact one
+//! where the mover's own formula is known (a DOLLY from CAMERA_DOLLY, a glide from its tick,
+//! `glide_update`), checked against the truncated camera; otherwise a tracker (`Axis`) with a
+//! position and a speed that follows the middle of the tick's pixel and never leaves the pixel
+//! (where the mover meant it), so it is never a pixel off; at the map's edge, and once stopped,
+//! the whole pixel. On the Direct3D path the game then draws at the whole pixel below the blend
+//! and the world is moved by the rest, times the zoom (render/renderer.rs, `set_world_shift`:
+//! background, depths, the zoom's stretch and the 3D, not the interface pass after them; turn
+//! texts, pinned to the screen, stay: widescreen.rs, `message_draw`). The Software Renderer,
+//! `--original-locks` (whose interface pass the renderer can't tell apart) and
+//! `--whole-pixel-camera` round the blend to whole pixels.
 //!
 //! **Not blended:** a move of more than JUMP pixels in one tick (a new location, a loaded
-//! save, a cut to another place), a change of the map's size (another location), more than one tick between two drawings, a camera changed
-//! outside a tick, and every screen but the location. The screen shake (screen_shake.rs, or
-//! with `--frame-shake` the original's, which `location_frame` adds while it draws and puts
-//! back) works on top of the blended position.
-//! **The zoom** (zoom.rs, moved once per tick by `zoom_step`) is blended the same way,
-//! in fractions: `location_frame` gives it to the camera's scale every frame and the projection
+//! save, a cut to another place), a change of the map's size (another location), a camera or
+//! zoom changed outside a tick, and every screen but the location. Several ticks between two
+//! drawings (a slow frame) show the last tick as it is, the tracker carrying on at its speed.
+//! The screen shake (screen_shake.rs, or with `--frame-shake` the original's, which
+//! `location_frame` adds while it draws and puts back) works on top of the position shown.
+//! **The zoom** (zoom.rs, moved once per tick by `zoom_step`) is blended the same way, in
+//! fractions: `location_frame` gives it to the camera's scale every frame and the projection
 //! divides by it, so while the game draws, the zoom is the value between the last two ticks;
 //! afterwards the tick's is put back, into the camera's scale too. A change of more than
 //! ZOOM_JUMP in one tick is a cut; a cut of the position or the map is a cut of the zoom too,
 //! and the other way round.
 //! `--tick-camera` turns this off (the original). `--log-camera` (a study) prints a line per
-//! drawing: tick count, fraction, the camera and the position shown.
+//! drawing (its fields: `before_draw`).
 
-use bridge::camera::{CAMERA, ZOOM, camera_build_projection, camera_set_scale};
+use bridge::camera::{CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_DOLLY, CAMERA_DOLLY_ON, CAMERA_UNCLAMPED, CameraGlide, ZOOM, camera_build_projection, camera_set_scale};
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, TICKS, TICK_FRACTION};
+use bridge::Flow;
 use std::cell::Cell;
+use std::sync::atomic::Ordering;
 
-/// A larger move in one tick is a cut, not scrolling (the fastest edge scroll moves about 15).
+/// A larger move in one tick is a cut, not scrolling (the fastest edge scroll moves about 23).
 const JUMP: i32 = 64;
 /// A larger zoom change in one tick is a cut too (the whole range is 1.0 to 2.0).
 const ZOOM_JUMP: f32 = 0.5;
+/// More ticks than this between two drawings is a cut (a pause, another game).
+const GAP: u32 = 30;
+/// The tracker (`Axis`; `slow_moves_go_at_an_even_speed` holds it to the speed): the share of
+/// the gap to the middle of the tick's pixel that the position takes each tick,
+const ALPHA: f64 = 0.15;
+/// the share of it that the speed takes,
+const BETA: f64 = 0.01;
+/// the share of a step outside the pixel that the speed gives back,
+const PULL: f64 = 0.5;
+/// how far into the pixel the position may go,
+const BAND: f64 = 1.0 - 1.0 / 64.0;
+/// the share of the way back onto the whole pixel a stopped camera goes each tick,
+const SETTLE: f64 = 0.25;
+/// and how near it then counts as on the pixel (any shift at all repaints the whole picture).
+const SETTLED: f64 = 1.0 / 64.0;
+/// A move has ended when the whole pixel stays longer than the tracker's speed explains:
+/// STOP_TICKS more than STOP_PIXELS take at that speed (at least MIN_SPEED pixels a tick, so a
+/// crawl stops too).
+const STOP_TICKS: f64 = 2.0;
+const STOP_PIXELS: f64 = 1.5;
+const MIN_SPEED: f64 = 0.05;
+/// How far a mover's position, worked out here in f64, may lie outside the camera's pixel: the
+/// game's x87 arithmetic can truncate a value this close to a whole pixel the other way.
+const EXACT_SLACK: f64 = 1e-3;
+
+/// What an axis's position follows.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+enum Mode {
+    /// The game's whole pixels (the tracker).
+    #[default]
+    Tracking,
+    /// The position the mover meant (a DOLLY, a glide).
+    Exact,
+    /// Nothing: the move has ended, and the position settles onto the whole pixel.
+    Stopped,
+}
+
+/// One axis of the camera between whole pixels, from tick to tick.
+#[derive(Clone, Copy, Default, Debug)]
+struct Axis {
+    /// Where it is (map pixels) and how far it went in the last tick.
+    pos: f64,
+    vel: f64,
+    /// Ticks since the game's whole pixel last changed.
+    still: u32,
+    mode: Mode,
+}
+
+impl Axis {
+    fn at(n: i32) -> Axis {
+        Axis { pos: n as f64, ..Default::default() }
+    }
+
+    /// A tick left the game's camera at the whole pixel `n` (`moved`: another one than the
+    /// tick before). The movers truncate, so the position they meant lies in [n, n + 1): the
+    /// tracker follows the middle of that pixel with a position and a speed and stays inside it.
+    /// `exact`: the position the mover meant, when known (a DOLLY, a glide). `pinned`: at the
+    /// map's edge (or at 0), where the picture can't move further: the whole pixel.
+    fn tick(&mut self, n: i32, moved: bool, pinned: bool, exact: Option<f64>) {
+        let whole = n as f64;
+        self.still = if moved { 0 } else { self.still + 1 };
+        if let Some(x) = exact {
+            *self = Axis { pos: x, vel: x - self.pos, still: self.still, mode: Mode::Exact };
+            return;
+        }
+        if pinned {
+            *self = Axis { still: self.still, ..Axis::at(n) };
+            return;
+        }
+        // An exact move ends where it was meant to; a tracked one when the pixel stays.
+        if moved {
+            self.mode = Mode::Tracking;
+        } else if self.mode == Mode::Exact || self.still as f64 > STOP_TICKS + STOP_PIXELS / self.vel.abs().max(MIN_SPEED) {
+            self.mode = Mode::Stopped;
+        }
+        if self.mode == Mode::Stopped {
+            self.vel = 0.0;
+            self.pos += (whole - self.pos) * SETTLE;
+            if (whole - self.pos).abs() < SETTLED {
+                self.pos = whole;
+            }
+            return;
+        }
+        let predicted = self.pos + self.vel;
+        let gap = whole + 0.5 - predicted;
+        let mut pos = predicted + ALPHA * gap;
+        self.vel += BETA * gap;
+        if pos < whole {
+            self.vel += PULL * (whole - pos);
+            pos = whole;
+        } else if pos > whole + BAND {
+            self.vel -= PULL * (pos - whole - BAND);
+            pos = whole + BAND;
+        }
+        self.pos = pos;
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Track {
     /// The tick count at the last drawing; None before the first.
     tick: Option<u32>,
-    /// The camera after the tick before the last one, and after the last one.
-    previous: (i32, i32),
-    current: (i32, i32),
-    /// The position shown by the drawing in progress (to put the tick's back afterwards).
+    /// The camera between whole pixels after the last three ticks (`Axis`), oldest first, and
+    /// the game's whole-pixel camera after the last one.
+    before: (f64, f64),
+    previous: (f64, f64),
+    current: (f64, f64),
+    game: (i32, i32),
+    axes: [Axis; 2],
+    /// A DOLLY's move ran at the last tick (`CAMERA_DOLLY_ON`).
+    dolly: bool,
+    /// Where the last tick's position between pixels came from (`--log-camera`).
+    source: &'static str,
+    /// The whole-pixel position given to the game for the drawing in progress (to put the
+    /// tick's back afterwards).
     shown: Option<(i32, i32)>,
     /// The zoom (zoom.rs) the same way: after the last two ticks, and as shown.
     zoom_previous: f32,
@@ -59,8 +180,110 @@ struct Track {
     draws: u64,
 }
 
+impl Track {
+    /// A cut: the camera at the whole pixel `now`, not blended from before.
+    fn cut(&mut self, now: (i32, i32)) {
+        self.axes = [Axis::at(now.0), Axis::at(now.1)];
+        self.hold();
+    }
+
+    /// No blending from earlier ticks: the axes' position as it is.
+    fn hold(&mut self) {
+        self.current = (self.axes[0].pos, self.axes[1].pos);
+        self.previous = self.current;
+        self.before = self.current;
+    }
+
+    /// A new tick left the camera at `now`: its position between pixels (`glide`: where a
+    /// glide's tick meant it; `dolly_on`: a DOLLY's move is on).
+    fn step(&mut self, now: (i32, i32), glide: Option<(f64, f64)>, dolly_on: bool) {
+        // A DOLLY's move ran in this tick if it was on before it (it turns itself off on its
+        // last tick).
+        let dolly = dolly_exact(self.dolly || dolly_on, now);
+        let glide = glide.and_then(|g| exact_if(g, now));
+        self.source = if dolly.is_some() { "dolly" } else if glide.is_some() { "glide" } else { "tracked" };
+        let exact = dolly.or(glide);
+        let moved = (now.0 != self.game.0, now.1 != self.game.1);
+        let pinned = pinned(now);
+        self.axes[0].tick(now.0, moved.0, pinned.0, exact.map(|e| e.0));
+        self.axes[1].tick(now.1, moved.1, pinned.1, exact.map(|e| e.1));
+        self.before = self.previous;
+        self.previous = self.current;
+        self.current = (self.axes[0].pos, self.axes[1].pos);
+    }
+
+    /// Before a drawing at tick `tick`, with the game's camera at `now` and its zoom `zoom`:
+    /// the ticks since the last drawing taken in, or a cut.
+    fn advance(&mut self, tick: u32, now: (i32, i32), zoom: f32, glide: Option<(f64, f64)>, dolly_on: bool) {
+        match self.tick.map(|last| tick.wrapping_sub(last)) {
+            Some(0) if now == self.game && zoom == self.zoom_current => {}
+            Some(1) => {
+                self.zoom_previous = self.zoom_current;
+                self.zoom_current = zoom;
+                self.step(now, glide, dolly_on);
+            }
+            // Several ticks at once (a slow frame): the axes carry on at their speed through the
+            // ticks missed, and the last one is shown as it is.
+            Some(ticks) if ticks <= GAP && ticks > 1 => {
+                (self.zoom_previous, self.zoom_current) = (zoom, zoom);
+                for axis in &mut self.axes {
+                    axis.pos += axis.vel * (ticks - 1) as f64;
+                }
+                self.step(now, glide, dolly_on);
+                self.hold();
+            }
+            // The first drawing, a long gap, or the camera or the zoom changed without a tick.
+            _ => {
+                (self.zoom_previous, self.zoom_current) = (zoom, zoom);
+                self.cut(now);
+            }
+        }
+        // A cut in either the position or the zoom, or another map, is a cut in both: the battle's
+        // end showed the location's first frame at the battle's zoom (1.36 for a 640 map zoomed to
+        // fit at 854, widescreen.rs) blending to 1.0, as the camera jumped.
+        let map = (CAMERA.map_width().get(), CAMERA.map_height().get());
+        let jump = (now.0 - self.game.0).abs() > JUMP || (now.1 - self.game.1).abs() > JUMP;
+        if self.tick.is_some() && (jump || (self.zoom_current - self.zoom_previous).abs() > ZOOM_JUMP || map != self.map) {
+            self.cut(now);
+            self.zoom_previous = self.zoom_current;
+        }
+        self.tick = Some(tick);
+        self.game = now;
+        self.dolly = dolly_on;
+        self.map = map;
+    }
+
+    /// The location's drawing at fraction `f` between the last two ticks: the zoom and the
+    /// camera set to the blend (on the whole pixel below it if `smooth`, else the nearest).
+    /// Returns the position between pixels, and the world's shift by the rest (`smooth`).
+    fn show(&mut self, now: (i32, i32), zoom: f32, f: f32, smooth: bool) -> ((f64, f64), Option<[f32; 2]>) {
+        // The zoom: `location_frame` gives it to the camera's scale and the projection divides
+        // by it, so the background and the characters follow.
+        let zoom_shown = self.zoom_previous + (self.zoom_current - self.zoom_previous) * f;
+        if zoom_shown != zoom {
+            ZOOM.set(zoom_shown);
+            self.zoom_shown = Some(zoom_shown);
+        }
+        let exact = blend(self.before, self.previous, self.current, f as f64);
+        let (shown, shift) = if smooth {
+            let shown = (exact.0.floor() as i32, exact.1.floor() as i32);
+            let rest = ((exact.0 - shown.0 as f64) as f32, (exact.1 - shown.1 as f64) as f32);
+            (shown, Some([-rest.0 * zoom_shown, -rest.1 * zoom_shown]))
+        } else {
+            ((exact.0.round() as i32, exact.1.round() as i32), None)
+        };
+        if shown != now {
+            set_camera(shown);
+            self.shown = Some(shown);
+        }
+        (exact, shift)
+    }
+}
+
 thread_local! {
     static TRACK: Cell<Track> = Cell::new(Track::default());
+    /// Where the glide's tick (`glide_update`) meant to put the camera, until the next drawing.
+    static GLIDE: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
     static START: std::time::Instant = std::time::Instant::now();
 }
 
@@ -73,74 +296,109 @@ fn set_camera((x, y): (i32, i32)) {
     CAMERA.y().set(y);
 }
 
-fn blend(previous: (i32, i32), current: (i32, i32), fraction: f32) -> (i32, i32) {
-    let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 1.0 };
-    let one = |a: i32, b: i32| (a as f32 + (b - a) as f32 * f).round() as i32;
-    (one(previous.0, current.0), one(previous.1, current.1))
+/// The game's fraction of a tick, in [0, 1] (1 if not a number).
+fn clamped(fraction: f32) -> f32 {
+    if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 1.0 }
 }
 
-/// Before `draw_screen`'s original runs: sets the camera to the blended position.
+/// The camera at `f` of the way from the tick before the last (`previous`) to the last
+/// (`current`), with `before` the tick before those: see `ease`.
+fn blend(before: (f64, f64), previous: (f64, f64), current: (f64, f64), f: f64) -> (f64, f64) {
+    (ease(before.0, previous.0, current.0, f), ease(before.1, previous.1, current.1, f))
+}
+
+/// One axis from `p1` to `p2` (the last two ticks) at `f`, with the speed carried on from the
+/// tick before (`p0`): a cubic Hermite curve with the last step as the speed at each tick, so
+/// the speed changes smoothly (along straight lines it changes once a tick: a slowing move goes
+/// 17, 16 | 14, 13 | 11, 10 pixels a frame). The start speed is limited to the same direction
+/// and three times the step (Fritsch and Carlson's bound), so the curve never overshoots or
+/// turns back: a steady move stays a straight line, one starting from rest eases in, a stop
+/// stops.
+fn ease(p0: f64, p1: f64, p2: f64, f: f64) -> f64 {
+    let step = p2 - p1;
+    let speed = p1 - p0;
+    let m = if speed * step <= 0.0 { 0.0 } else if speed.abs() > 3.0 * step.abs() { 3.0 * step } else { speed };
+    let (f2, f3) = (f * f, f * f * f);
+    (2.0 * f3 - 3.0 * f2 + 1.0) * p1 + (f3 - 2.0 * f2 + f) * m + (3.0 * f2 - 2.0 * f3) * p2 + (f3 - f2) * step
+}
+
+/// The position a mover meant, if it lies on the camera's pixel `n` (as `_ftol` truncates it,
+/// give or take EXACT_SLACK, then kept on that pixel). At 0 and below, where truncation goes
+/// the other way, none (the camera is pinned there).
+fn exact_if((x, y): (f64, f64), n: (i32, i32)) -> Option<(f64, f64)> {
+    let on = |v: f64, n: i32| {
+        let n = n as f64;
+        (v > n - EXACT_SLACK && v < n + 1.0 + EXACT_SLACK).then(|| v.clamp(n, n + 1.0 - EXACT_SLACK))
+    };
+    Some((on(x, n.0)?, on(y, n.1)?))
+}
+
+/// Where a DOLLY's move meant the camera at this tick (as `zoom_step` works it out), if one ran.
+fn dolly_exact(ran: bool, n: (i32, i32)) -> Option<(f64, f64)> {
+    if !ran {
+        return None;
+    }
+    let p = CAMERA_DOLLY.progress().get() as f64;
+    let at = |start: i32, goal: i32| start as f64 * (1.0 - p) + goal as f64 * p;
+    exact_if((at(CAMERA_DOLLY.start_x().get(), CAMERA_DOLLY.goal_x().get()), at(CAMERA_DOLLY.start_y().get(), CAMERA_DOLLY.goal_y().get())), n)
+}
+
+/// Replacement hook for `camera_glide_update`: notes where this tick puts the camera (the
+/// game's formula, before its truncation), then runs the original.
+pub fn glide_update(this: CameraGlide) -> Flow {
+    let p = this.progress().get();
+    let (gx, gy) = (this.goal_x().get() as f64, this.goal_y().get() as f64);
+    let at = if p + this.step().get() > 1.0 {
+        (gx, gy)
+    } else {
+        let s = (p as f64 * std::f64::consts::FRAC_PI_2).sin();
+        let (sx, sy) = (this.start_x().get() as f64, this.start_y().get() as f64);
+        (sx + (gx - sx) * s, sy + (gy - sy) * s)
+    };
+    GLIDE.with(|g| g.set(Some(at)));
+    Flow::RunOriginal
+}
+
+/// Whether the camera at `n` is at the edge of the range `camera_update_view` clamps it to
+/// (or at 0 and below, where truncation goes the other way), per axis. The range is worked out
+/// as that function's clamp appears to (not checked against the game: an edge one pixel off
+/// would only show the edge pixel half a pixel moved).
+fn pinned(n: (i32, i32)) -> (bool, bool) {
+    if CAMERA_UNCLAMPED.get() != 0 {
+        return (n.0 <= 0, n.1 <= 0);
+    }
+    let (left, top) = (CAMERA.clip_left().get(), CAMERA.clip_top().get());
+    let below = if CAMERA_BELOW_MAP_ON.get() { (CAMERA_BELOW_MAP.get() as f32 / CAMERA.scale().get()) as i32 } else { 0 };
+    let right = CAMERA.map_width().get() - CAMERA.view_width().get() + left;
+    let bottom = below + CAMERA.map_height().get() - CAMERA.view_height().get() + top;
+    (n.0 <= 0 || n.0 >= right, n.1 <= 0 || n.1 >= bottom)
+}
+
+/// Before `draw_screen`'s original runs: sets the camera to the blended position, and the
+/// other features between ticks.
 pub fn before_draw() {
     let s = crate::state();
     let mut t = TRACK.with(Cell::get);
     t.draws += 1;
     t.shown = None;
+    t.zoom_shown = None;
     let tick = TICKS.get();
     let now = camera();
     let zoom = ZOOM.get();
-    t.zoom_shown = None;
-    match t.tick {
-        Some(last) if tick == last.wrapping_add(1) => {
-            t.zoom_previous = t.zoom_current;
-            t.zoom_current = zoom;
-        }
-        Some(last) if tick == last && zoom == t.zoom_current => {}
-        _ => {
-            t.zoom_previous = zoom;
-            t.zoom_current = zoom;
-        }
-    }
-    match t.tick {
-        Some(last) if tick == last.wrapping_add(1) => {
-            t.previous = t.current;
-            t.current = now;
-        }
-        Some(last) if tick == last && now == t.current => {}
-        // The first drawing, several ticks at once, or the camera moved without a tick.
-        _ => {
-            t.previous = now;
-            t.current = now;
-        }
-    }
-    t.tick = Some(tick);
-    // A cut in either the position or the zoom, or another map, is a cut in both: the battle's
-    // end showed the location's first frame at the battle's zoom (1.36 for a 640 map zoomed to
-    // fit at 854, widescreen.rs) blending to 1.0, as the camera jumped.
-    let map = (CAMERA.map_width().get(), CAMERA.map_height().get());
-    let jump = (t.current.0 - t.previous.0).abs() > JUMP || (t.current.1 - t.previous.1).abs() > JUMP;
-    if jump || (t.zoom_current - t.zoom_previous).abs() > ZOOM_JUMP || map != t.map {
-        t.previous = t.current;
-        t.zoom_previous = t.zoom_current;
-    }
-    t.map = map;
+    t.advance(tick, now, zoom, GLIDE.with(Cell::take), CAMERA_DOLLY_ON.get() != 0);
     let fraction = TICK_FRACTION.get();
     let screen = CURRENT_SCREEN.get();
     let location = screen == SCREEN_LOCATION;
-    let mut shown = now;
-    if !s.tick_camera && location {
-        shown = blend(t.previous, t.current, fraction);
-        if shown != now {
-            set_camera(shown);
-            t.shown = Some(shown);
-        }
-        // The zoom: `location_frame` gives it to the camera's scale and the projection divides
-        // by it, so the background and the characters follow.
-        let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 1.0 };
-        let zoom_shown = t.zoom_previous + (t.zoom_current - t.zoom_previous) * f;
-        if zoom_shown != zoom {
-            ZOOM.set(zoom_shown);
-            t.zoom_shown = Some(zoom_shown);
-        }
+    let (exact, shift) = if !s.tick_camera && location {
+        // On the Direct3D path the game draws at its whole pixel and the world is moved by the
+        // rest (render/renderer.rs, `set_world_shift`); else rounded.
+        let smooth = s.ddraw.metal.is_some() && !s.whole_pixel_camera && !crate::render::empty_locks::ORIGINAL_LOCKS.load(Ordering::Relaxed);
+        t.show(now, zoom, clamped(fraction), smooth)
+    } else {
+        ((now.0 as f64, now.1 as f64), None)
+    };
+    if let Some(r) = s.ddraw.metal.as_mut() {
+        r.set_world_shift(shift);
     }
     if let Some((first, last)) = s.log_objects.filter(|_| location) {
         if (first..=last).contains(&t.draws) {
@@ -149,13 +407,14 @@ pub fn before_draw() {
     }
     if s.log_camera {
         let ms = START.with(|s| s.elapsed().as_secs_f64() * 1000.0);
+        let shown = t.shown.unwrap_or(now);
         // The camera's visible size and the map's size, which camera_move_to clamps the
-        // position to (widescreen study).
+        // position to (widescreen study), and the refresh's time (frame_time.rs).
         let (view_w, view_h) = (CAMERA.view_width().get(), CAMERA.view_height().get());
         let (map_w, map_h) = (CAMERA.map_width().get(), CAMERA.map_height().get());
         eprintln!(
-            "gorky17: camera: draw {} ms {ms:.1} screen {screen} tick {tick} fraction {fraction:.3} camera {},{} shown {},{} zoom {zoom:.4} shown {:.4} view {view_w}x{view_h} map {map_w}x{map_h}",
-            t.draws, now.0, now.1, shown.0, shown.1, t.zoom_shown.unwrap_or(zoom)
+            "gorky17: camera: draw {} ms {ms:.1} screen {screen} tick {tick} fraction {fraction:.3} camera {},{} shown {},{} zoom {zoom:.4} shown {:.4} view {view_w}x{view_h} map {map_w}x{map_h} exact {:.3},{:.3} {} refresh {:.1}",
+            t.draws, now.0, now.1, shown.0, shown.1, t.zoom_shown.unwrap_or(zoom), exact.0, exact.1, t.source, s.frame_at.map_or(-1.0, |a| a.as_secs_f64() * 1000.0)
         );
     }
     if location {
@@ -199,13 +458,16 @@ pub fn after_draw() {
     }
     if let Some(shown) = t.shown.take() {
         if camera() == shown {
-            set_camera(t.current);
+            set_camera(t.game);
             rebuild = true;
         } else {
             // The drawing moved the camera itself: keep that, and start again from it.
-            t.previous = camera();
-            t.current = t.previous;
+            t.game = camera();
+            t.cut(t.game);
         }
+    }
+    if let Some(r) = crate::state().ddraw.metal.as_mut() {
+        r.set_world_shift(None);
     }
     if rebuild {
         camera_build_projection();
@@ -215,15 +477,110 @@ pub fn after_draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::blend;
+    use super::{Axis, EXACT_SLACK, blend, clamped, ease, exact_if};
 
     #[test]
-    fn blends_and_rounds() {
-        assert_eq!(blend((1000, 50), (1005, 50), 0.0), (1000, 50));
-        assert_eq!(blend((1000, 50), (1005, 50), 0.5), (1003, 50));
-        assert_eq!(blend((1000, 50), (1005, 46), 1.0), (1005, 46));
-        assert_eq!(blend((1000, 50), (995, 50), 0.5), (998, 50));
-        assert_eq!(blend((1000, 50), (1005, 50), 7.0), (1005, 50));
-        assert_eq!(blend((1000, 50), (1005, 50), f32::NAN), (1005, 50));
+    fn blends_between_pixels() {
+        // A steady move: a straight line.
+        assert_eq!(blend((995.0, 54.0), (1000.0, 50.0), (1005.0, 50.0), 0.0), (1000.0, 50.0));
+        assert_eq!(blend((995.0, 54.0), (1000.0, 50.0), (1005.0, 46.0), 0.5), (1002.5, 48.0));
+        assert_eq!(blend((995.0, 50.0), (1000.0, 50.0), (1005.0, 50.0), 1.0), (1005.0, 50.0));
+        assert_eq!((clamped(7.0), clamped(-1.0), clamped(f32::NAN)), (1.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn an_exact_position_lies_on_the_camera_s_pixel() {
+        assert_eq!(exact_if((500.25, 10.75), (500, 10)), Some((500.25, 10.75)));
+        // Truncated the other way by the game's arithmetic: kept on the camera's pixel.
+        assert_eq!(exact_if((499.9999, 11.0), (500, 10)), Some((500.0, 11.0 - EXACT_SLACK)));
+        // Elsewhere, or at 0 and below: none.
+        assert_eq!(exact_if((501.5, 10.5), (500, 10)), None);
+        assert_eq!(exact_if((-0.5, 10.5), (0, 10)), None);
+    }
+
+    #[test]
+    fn the_speed_changes_smoothly_and_never_turns_back() {
+        // A move slowing down by a fifth a tick, drawn at two frames a tick: every frame's step
+        // is forward, and the steps change by at most half as much as along straight lines
+        // (which keep the step for a tick, then drop it by a fifth).
+        let ticks: Vec<f64> = (0..14).map(|k| 100.0 * (1.0 - 0.8f64.powi(k))).collect();
+        let change = |eased: bool| {
+            let xs: Vec<f64> = (2..ticks.len())
+                .flat_map(|k| (1..=2).map(move |q| (k, q as f64 / 2.0)))
+                .map(|(k, f)| if eased { ease(ticks[k - 2], ticks[k - 1], ticks[k], f) } else { ticks[k - 1] + (ticks[k] - ticks[k - 1]) * f })
+                .collect();
+            let steps: Vec<f64> = xs.windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(steps.iter().all(|&s| s > 0.0), "forward: {steps:?}");
+            steps.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f64::max)
+        };
+        assert!(change(true) <= 0.5 * change(false) + 1e-9, "{} against {}", change(true), change(false));
+        // A stop, a sudden slow-down and a turn stay within the last step.
+        assert_eq!(ease(0.0, 10.0, 10.0, 0.5), 10.0);
+        for q in 0..=8 {
+            let f = q as f64 / 8.0;
+            assert!((10.0..=11.0).contains(&ease(0.0, 10.0, 11.0, f)), "slow-down at {f}");
+            assert!((8.0..=10.0).contains(&ease(0.0, 10.0, 8.0, f)), "turn at {f}");
+        }
+    }
+
+    /// A move of `speed` pixels a tick from 500 for 150 ticks, truncated as the movers do, with
+    /// 20 still ticks before and 60 after: the meant positions and the tracker's.
+    fn track(speed: f64) -> (Vec<f64>, Vec<f64>) {
+        let meant: Vec<f64> = (0..230).map(|k| 500.0 + speed * (k as f64 - 20.0).clamp(0.0, 150.0)).collect();
+        let mut axis = Axis::at(500);
+        let mut last = 500;
+        let tracked = meant
+            .iter()
+            .map(|&m| {
+                let n = m as i32;
+                axis.tick(n, n != last, false, None);
+                last = n;
+                assert!(axis.pos >= n as f64 && axis.pos < n as f64 + 1.0, "{} outside pixel {n}", axis.pos);
+                axis.pos
+            })
+            .collect();
+        (meant, tracked)
+    }
+
+    #[test]
+    fn slow_moves_go_at_an_even_speed() {
+        // Whole pixels go 0 or 1 a tick (0.7 off the speed); the tracker stays within 0.15 of it
+        // once it has caught up (a second in).
+        for speed in [0.2, 0.3, 0.5, 0.89, 1.67] {
+            let (_, tracked) = track(speed);
+            for k in 60..165 {
+                let step = tracked[k + 1] - tracked[k];
+                assert!((step - speed).abs() < 0.15, "speed {speed}: step {step} at tick {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stopped_camera_comes_back_onto_its_pixel() {
+        let (meant, tracked) = track(0.89);
+        // Exactly on it, so the world isn't drawn moved by a remainder too small to see.
+        assert_eq!(tracked[229], (meant[229] as i32) as f64);
+    }
+
+    #[test]
+    fn an_exact_move_ends_where_it_was_meant() {
+        let mut axis = Axis::at(500);
+        for k in 1..=100 {
+            let x = 500.0 + 0.3 * k as f64;
+            axis.tick(x as i32, true, false, Some(x));
+            assert_eq!(axis.pos, x);
+        }
+        for _ in 0..20 {
+            axis.tick(530, false, false, None);
+            assert_eq!(axis.pos, 530.0);
+        }
+    }
+
+    #[test]
+    fn at_the_map_edge_the_whole_pixel() {
+        let mut axis = Axis::at(500);
+        axis.tick(501, true, false, None);
+        axis.tick(502, true, true, None);
+        assert_eq!(axis.pos, 502.0);
     }
 }

@@ -597,12 +597,32 @@ fn screen_message_x(x: u32, extra: u32) -> u32 {
     x.wrapping_add(extra / 2)
 }
 
-/// Replacement hook for `message_draw`: a pinned message (a turn text) is drawn with its x moved
-/// right by half the frame's extra width, then put back; other messages (at a map point, minus
-/// the camera), 640 frames and `--original-turn-text` run the original as is.
+/// Replacement hook for `message_draw`: a pinned message (a turn text, fixed on the screen) is
+/// drawn without the world's shift between whole pixels of the camera (camera.rs), and in a
+/// wide frame with its x moved right by half the extra width (`pinned_message_draw`). Other
+/// messages (at a map point, minus the camera) run the original as is.
 pub fn message_draw(this: ScreenMessage) -> Flow {
+    if this.pinned().get() == 0 {
+        return Flow::RunOriginal;
+    }
+    let pause = |paused| {
+        if let Some(r) = crate::state().ddraw.metal.as_mut() {
+            r.pause_world_shift(paused);
+        }
+    };
+    pause(true);
+    let flow = pinned_message_draw(this);
+    if let Flow::RunOriginal = flow {
+        bridge::battle::message_draw::original(this);
+    }
+    pause(false);
+    Flow::Done(())
+}
+
+/// `message_draw` of a pinned message, moved into a wide frame (Done) or as is (RunOriginal).
+fn pinned_message_draw(this: ScreenMessage) -> Flow {
     let extra = frame_extra();
-    if extra == 0 || ORIGINAL_TURN_TEXT.load(Ordering::Relaxed) || this.pinned().get() == 0 {
+    if extra == 0 || ORIGINAL_TURN_TEXT.load(Ordering::Relaxed) {
         return Flow::RunOriginal;
     }
     let x = this.x().get();

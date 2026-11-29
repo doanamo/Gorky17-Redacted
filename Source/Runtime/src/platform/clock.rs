@@ -103,8 +103,8 @@ impl Clock {
     }
 
     /// Waits for the screen's next refresh (Flip with DDFLIP_WAIT, ddraw.rs): really, or by moving
-    /// the virtual clock to it. Returns the refresh's number since the start.
-    pub fn wait_for_refresh(&mut self) -> u64 {
+    /// the virtual clock to it. Returns the refresh's number and its time since the start.
+    pub fn wait_for_refresh(&mut self) -> (u64, Duration) {
         let now = if self.deterministic { self.now } else { self.started.elapsed() };
         let (number, at) = next_refresh(now);
         if self.deterministic {
@@ -112,7 +112,7 @@ impl Clock {
         } else if let Some(left) = at.checked_sub(self.started.elapsed()) {
             std::thread::sleep(left);
         }
-        number
+        (number, at)
     }
 
     /// Sleep(ms) of a single thread: waits (real) or moves the clock on (deterministic).
@@ -121,6 +121,11 @@ impl Clock {
     pub fn sleep(&mut self, ms: u32) {
         let t = self.now() + Duration::from_millis(ms as u64);
         self.wait_until(t);
+    }
+
+    /// A moment of the Mac's clock as time since the start (real runs: the display's refreshes).
+    pub fn since_start(&self, t: Instant) -> Duration {
+        t.saturating_duration_since(self.started)
     }
 
     /// Time since the start, without moving the virtual clock (threads.rs).
@@ -259,11 +264,11 @@ mod tests {
         // Deterministic: Flip moves the virtual clock to the refresh.
         let mut c = Clock::new(true);
         c.sleep(5);
-        assert_eq!(c.wait_for_refresh(), 1);
+        assert_eq!(c.wait_for_refresh().0, 1);
         assert_eq!(c.counter(), 16_666); // microseconds
-        assert_eq!(c.wait_for_refresh(), 2);
+        assert_eq!(c.wait_for_refresh().0, 2);
         // With no time passing between flips, each still gets its own refresh.
-        assert_eq!(c.wait_for_refresh(), 3);
+        assert_eq!(c.wait_for_refresh().0, 3);
     }
 
     #[test]

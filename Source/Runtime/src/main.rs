@@ -201,6 +201,13 @@ pub struct State {
     /// --tick-camera: the location's camera drawn where the last tick left it, as the original
     /// (camera.rs; by default blended between the last two ticks).
     pub tick_camera: bool,
+    /// --whole-pixel-camera: the blended camera rounded to whole pixels (camera.rs; by default
+    /// smooth between them on the Direct3D path, the world drawn moved by the fraction).
+    pub whole_pixel_camera: bool,
+    /// --fraction-at-draw: everything blended between ticks at the time the drawing starts, as
+    /// the original (by default at the time of the display's refresh the frame waited for,
+    /// `frame_at`: game/motion/frame_time.rs).
+    pub fraction_at_draw: bool,
     /// --tick-characters: the characters drawn where the last tick left them, as the original
     /// (characters.rs; by default blended between the last two ticks).
     pub tick_characters: bool,
@@ -505,6 +512,9 @@ pub struct State {
     pub k32: platform::kernel32::Kernel32,
     pub files: platform::files::Files,
     pub clock: platform::clock::Clock,
+    /// The display's refresh the last `Flip` waited for, as time since the start (the clock's
+    /// zero); None in deterministic runs (ddraw.rs; game/motion/frame_time.rs).
+    pub frame_at: Option<std::time::Duration>,
     pub user32: platform::user32::User32,
     pub ddraw: platform::ddraw::DirectDraw,
     pub ole32: platform::ole32::Ole32,
@@ -776,6 +786,8 @@ fn game() {
         affine_textures: flag("--affine-textures"),
         tick_mouse: flag("--tick-mouse"),
         tick_camera: flag("--tick-camera"),
+        whole_pixel_camera: flag("--whole-pixel-camera"),
+        fraction_at_draw: flag("--fraction-at-draw"),
         tick_characters: flag("--tick-characters"),
         tick_brackets: flag("--tick-brackets"),
         tick_effects: flag("--tick-effects"),
@@ -892,6 +904,7 @@ fn game() {
             files
         },
         clock: platform::clock::Clock::new(flag("--deterministic")),
+        frame_at: None,
         user32: platform::user32::User32::with_script(script),
         ddraw: platform::ddraw::DirectDraw::default(),
         ole32: platform::ole32::Ole32::default(),

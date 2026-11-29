@@ -4,6 +4,7 @@
 //! fade-out.
 
 pub mod camera;
+pub mod frame_time;
 pub mod characters;
 pub mod effects;
 pub mod blood;

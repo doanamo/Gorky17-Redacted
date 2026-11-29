@@ -97,15 +97,17 @@ vertex Plain vertex_full(uint id [[vertex_id]]) {
 }
 
 // Where a twin pixel lies in the game's 640x480 picture: the twin's size, and the whole
-// number each game pixel is first blown up by in sharp bilinear scaling (display.rs).
-struct Fit { float2 size; float prescale; float smooth; };
+// number each game pixel is first blown up by in sharp bilinear scaling (display.rs); `shift`:
+// how far the game's picture is moved on the twin, in game pixels (the location's world between
+// whole pixels of the camera, camera.rs; 0 for everything else).
+struct Fit { float2 size; float prescale; float smooth; float2 shift; };
 
 float2 game_position(float2 twin_position, constant Fit &f) {
-    return twin_position * float2(GAME_W, 480.0) / f.size;
+    return twin_position * float2(GAME_W, 480.0) / f.size - f.shift;
 }
 
 uint2 game_pixel(float2 p) {
-    return min(uint2(p), uint2(GAME_LAST, 479));
+    return min(uint2(max(p, 0.0)), uint2(GAME_LAST, 479));
 }
 
 float4 game_color(const device uint *pixels, int2 p) {
@@ -158,7 +160,12 @@ fragment float4 fragment_paint_upscaled(Plain in [[stage_in]], const device uint
                                         constant Fit &f [[buffer(1)]], texture2d<float> upscaled [[texture(0)]]) {
     uint2 n = game_pixel(game_position(in.position.xy, f));
     if ((pixels[n.y * GAME_COLS + n.x] >> 24) == 0) discard_fragment();
-    return float4(upscaled.read(uint2(in.position.xy)).rgb, 1.0);
+    if (all(f.shift == 0.0)) return float4(upscaled.read(uint2(in.position.xy)).rgb, 1.0);
+    // Shifted (the world between whole pixels of the camera): bilinear, its edge repeated where
+    // the shift uncovers the twin's border.
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
+    float2 size = float2(upscaled.get_width(), upscaled.get_height());
+    return float4(upscaled.sample(linear, (in.position.xy - f.shift * f.size / float2(GAME_W, 480.0)) / size).rgb, 1.0);
 }
 
 // The hardware zoom (ddraw.rs, Blt): the rectangle `rect` (x1, y1, x2, y2 in game pixels,

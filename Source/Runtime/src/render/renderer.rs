@@ -243,6 +243,8 @@ struct Target {
     /// The GPU's picture was shrunk into guest memory since this twin became the back buffer:
     /// what the game paints now is its interface over the 3D scene (`paint_filter`).
     interface: bool,
+    /// The world shift `painted` was painted with: another one paints every pixel again.
+    painted_shift: [f32; 2],
 }
 
 /// The work buffers of `Renderer::paint_pixels`, kept between calls: per game pixel the masks
@@ -471,6 +473,13 @@ pub struct Renderer {
     shadows: Vec<[usize; 4]>,
     /// The next colour Lock is the location's background pass before the 3D (empty_locks.rs).
     background_next: bool,
+    /// The location's world drawn moved by a fraction of a pixel (game pixels; camera.rs, the
+    /// camera between whole pixels): set before the location's drawing, off from its interface
+    /// pass. `world_paused` while a draw pinned to the screen runs inside it.
+    world_shift: Option<[f32; 2]>,
+    world_paused: bool,
+    /// The shift the depth twin was last painted with (another one paints every depth).
+    depth_shift: [f32; 2],
     /// `paint_pixels`' work buffers, and the opaque copy of its values that MetalFX reads
     /// (`upscaled`).
     paint_scratch: PaintScratch,
@@ -653,6 +662,9 @@ impl Renderer {
             interface_next: false,
             shadows: Vec::new(),
             background_next: false,
+            world_shift: None,
+            world_paused: false,
+            depth_shift: [0.0; 2],
             paint_scratch: PaintScratch::default(),
             opaque_scratch: Vec::new(),
             studied: std::collections::HashSet::new(),
@@ -675,10 +687,36 @@ impl Renderer {
         })
     }
 
-    /// Where twin pixels lie in the game's picture, and the filter (the shaders' `Fit`).
-    fn fit(&self) -> [f32; 4] {
+    /// Where twin pixels lie in the game's picture, and the filter (the shaders' `Fit`): the
+    /// twin's size, the sharp filter's whole-number prescale, the smooth filter, and a shift of
+    /// the game's picture in game pixels (none here: `shifted_fit`).
+    fn fit(&self) -> [f32; 6] {
+        self.shifted_fit([0.0; 2])
+    }
+
+    fn shifted_fit(&self, [dx, dy]: [f32; 2]) -> [f32; 6] {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        [w, h, (w / cols() as f32).min(h / H as f32).floor().max(1.0), (self.filter == Filter::Smooth) as u32 as f32]
+        [w, h, (w / cols() as f32).min(h / H as f32).floor().max(1.0), (self.filter == Filter::Smooth) as u32 as f32, dx, dy]
+    }
+
+    /// camera.rs: the location's world in the drawing about to start is moved by `shift` game
+    /// pixels (the camera's fraction of a pixel, times the zoom; None: not moved). It applies
+    /// to the paints into the render target and its depths, the zoom's stretch and every 3D
+    /// draw, until the location's interface pass (`lock`) or the end of the drawing (camera.rs,
+    /// `after_draw`), whichever comes first.
+    pub fn set_world_shift(&mut self, shift: Option<[f32; 2]>) {
+        self.world_shift = shift.filter(|s| s[0] != 0.0 || s[1] != 0.0);
+    }
+
+    /// A draw pinned to the screen inside the world's drawing (a turn text) starts (true) or
+    /// ends: it is not moved with the world.
+    pub fn pause_world_shift(&mut self, paused: bool) {
+        self.world_paused = paused;
+    }
+
+    /// The world shift for what is drawn now.
+    fn world(&self) -> Option<[f32; 2]> {
+        self.world_shift.filter(|_| !self.world_paused)
     }
 
     fn target_index(&self, surface: u32) -> Option<usize> {
@@ -702,7 +740,7 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], interface: false });
+            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], interface: false, painted_shift: [0.0; 2] });
         }
         let index = self.target_index(target.surface).expect("target");
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -739,12 +777,12 @@ impl Renderer {
         self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone() });
         if new {
             let all = read_surface(target.pixels, target.pitch);
-            self.paint_pixels(&encoder, index, &all, None, false);
+            self.paint_pixels(&encoder, index, &all, None, false, [0.0; 2]);
         }
         if !self.depth_ready {
             if let Some(d) = depth {
                 let all = read_surface(d.pixels, d.pitch);
-                self.paint_depths(&encoder, &all, None, false);
+                self.paint_depths(&encoder, &all, None, false, [0.0; 2]);
             }
             self.depth_ready = true;
         }
@@ -864,7 +902,7 @@ impl Renderer {
     /// tooltip or a dragged item drawn over the background, then the background back), the
     /// fringe must go too, or a ghost of the old picture stays (the inventory's smear). A
     /// neighbour that still holds a shrunk colour is painted with the mark taken off.
-    fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool) -> usize {
+    fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, shift: [f32; 2]) -> usize {
         // Only the rows between the first and the last changed one are compared and grown.
         let (y0, y1) = match before {
             Some(b) => match changed_rows(pixels, b) {
@@ -876,13 +914,13 @@ impl Renderer {
         // The work buffers are the renderer's, kept from one call to the next (a fresh 300 KB
         // to 1.2 MB each time was page faults and zeroing: 5% of the game thread).
         let mut s = std::mem::take(&mut self.paint_scratch);
-        let n = self.paint_pixels_with(&mut s, encoder, index, pixels, before, overlay, (y0, y1));
+        let n = self.paint_pixels_with(&mut s, encoder, index, pixels, before, overlay, (y0, y1), shift);
         self.paint_scratch = s;
         n
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_pixels_with(&mut self, s: &mut PaintScratch, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, (y0, y1): (usize, usize)) -> usize {
+    fn paint_pixels_with(&mut self, s: &mut PaintScratch, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, (y0, y1): (usize, usize), shift: [f32; 2]) -> usize {
         let total = cols() * H;
         // `changed`: the game wrote the pixel; `needed`: and the twin doesn't show that colour
         // already (painted with it and not drawn over since).
@@ -891,6 +929,11 @@ impl Renderer {
         s.needed.clear();
         s.needed.resize(total, 0);
         let mut n = 0;
+        // A twin painted with another world shift shows each colour somewhere else: every pixel
+        // the game wrote is painted again. For the location's background that is all of them:
+        // the game draws it whole over memory still holding the last read's MARKed colours.
+        let moved = self.targets[index].painted_shift != shift;
+        self.targets[index].painted_shift = shift;
         let t = &self.targets[index];
         match before {
             Some(b) => {
@@ -902,7 +945,7 @@ impl Renderer {
                     let (px, bf) = (&pixels[row.clone()], &b[row.clone()]);
                     let (pc, dr) = (&t.painted[row.clone()], &t.drawn[row.clone()]);
                     let (ch, nd) = (&mut s.changed[row.clone()], &mut s.needed[row.clone()]);
-                    let all = self.paint_all;
+                    let all = self.paint_all || moved;
                     let mut count = 0usize;
                     for i in 0..px.len() {
                         let written = px[i] != bf[i];
@@ -1016,7 +1059,12 @@ impl Renderer {
                 bounds = [bounds[0].min(lo), bounds[1].min(y), bounds[2].max(hi), bounds[3].max(y + 1)];
             }
         }
+        // A shifted picture reaches the twin's pixels beside its painted rectangle too.
+        if shift != [0.0; 2] {
+            bounds = [bounds[0].saturating_sub(1), bounds[1].saturating_sub(1), (bounds[2] + 1).min(cols()), (bounds[3] + 1).min(H)];
+        }
         self.scissor.set(Some(bounds));
+        let fit = self.shifted_fit(shift);
         if overlay {
             self.full_pass(encoder, &self.paint_overlay, &s.values, self.depth_state(8, false));
         } else {
@@ -1024,9 +1072,9 @@ impl Renderer {
                 Some(upscaled) => {
                     // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
                     unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
-                    self.full_pass(encoder, &self.paint_upscaled, &s.values, self.depth_state(8, false));
+                    self.full_pass_with(encoder, &self.paint_upscaled, &s.values, &fit, self.depth_state(8, false));
                 }
-                None => self.full_pass(encoder, &self.paint, &s.values, self.depth_state(8, false)),
+                None => self.full_pass_with(encoder, &self.paint, &s.values, &fit, self.depth_state(8, false)),
             }
         }
         self.scissor.set(None);
@@ -1107,7 +1155,13 @@ impl Renderer {
     /// game may have written exactly that, and the block's other depths (left from an earlier
     /// frame, a step nearer or farther) would make the next triangles on the ground fail the
     /// depth test in streaks.
-    fn paint_depths(&mut self, encoder: &Encoder, depths: &[u16], before: Option<&[u16]>, repaint: bool) -> usize {
+    fn paint_depths(&mut self, encoder: &Encoder, depths: &[u16], before: Option<&[u16]>, repaint: bool, shift: [f32; 2]) -> usize {
+        // Depths painted with another world shift lie elsewhere in the twin: all painted again.
+        if self.depth_shift != shift {
+            self.depth_shift = shift;
+            self.depth_mixed.fill(true);
+        }
+        let fit = self.shifted_fit(shift);
         if repaint {
             // Every depth is painted (the Z-buffer's Lock skipped its shrink): the game writes
             // the same depths every frame while the camera stands still, so the last frame's
@@ -1122,7 +1176,7 @@ impl Renderer {
                     b
                 }
             };
-            self.encode_full(encoder, &self.paint_depth, &buffer, &self.fit(), self.depth_state(8, true));
+            self.encode_full(encoder, &self.paint_depth, &buffer, &fit, self.depth_state(8, true));
             return depths.len();
         }
         let mut n = 0;
@@ -1141,7 +1195,7 @@ impl Renderer {
             })
             .collect();
         if n > 0 {
-            self.full_pass(encoder, &self.paint_depth, &values, self.depth_state(8, true));
+            self.full_pass_with(encoder, &self.paint_depth, &values, &fit, self.depth_state(8, true));
         }
         n
     }
@@ -1206,6 +1260,15 @@ impl Renderer {
     /// columns past it are not shown).
     pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>, width: u32) {
         self.drop_interface_layer();
+        // The world's shift (screen game pixels) moves the source rectangle the other way, in
+        // its own pixels.
+        let rect = match self.world() {
+            Some([dx, dy]) => {
+                let (kx, ky) = ((rect[2] - rect[0]) / width.max(1) as f32, (rect[3] - rect[1]) / H as f32);
+                [rect[0] - dx * kx, rect[1] - dy * ky, rect[2] - dx * kx, rect[3] - dy * ky]
+            }
+            None => rect,
+        };
         let picture = read_surface(source.pixels, source.pitch);
         let [x1, y1, x2, y2] = bounds.map(|v| v as usize);
         let cols = cols();
@@ -1319,7 +1382,9 @@ impl Renderer {
         let feet = if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet };
         let feet_bytes = std::mem::size_of_val(feet);
         let feet_buffer = (feet_bytes > 4096).then(|| buffer(&self.device, feet));
-        let fit = self.fit();
+        // The twin's pixels back to the game's screen: without the world's shift (this pass
+        // follows the 3D scene, before the interface pass ends the shift).
+        let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         // SAFETY: textures and buffers as the shader declares them.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
@@ -1333,7 +1398,7 @@ impl Renderer {
                 Some(b) => encoder.setFragmentBuffer_offset_atIndex(Some(b), 0, 2),
                 None => encoder.setFragmentBytes_length_atIndex(NonNull::new(feet.as_ptr() as *mut std::ffi::c_void).unwrap(), feet_bytes, 2),
             }
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 3);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 3);
             encoder.setFragmentBuffer_offset_atIndex(Some(smooth), 0, 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
@@ -1404,6 +1469,18 @@ impl Renderer {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
         self.drop_interface_layer();
+        // The world's shift (camera.rs): every vertex moved by it, the coverage too, in copies
+        // (moving the viewport instead would clip the right and bottom edges).
+        let (moved, moved_coverage): (Vec<Vertex>, Vec<Vertex>);
+        let (vertices, coverage) = match self.world() {
+            Some([dx, dy]) => {
+                let shift = |v: &[Vertex]| v.iter().map(|&v| Vertex { x: v.x + dx, y: v.y + dy, ..v }).collect::<Vec<_>>();
+                moved = shift(vertices);
+                moved_coverage = coverage.map(|c| shift(c.0)).unwrap_or_default();
+                (&moved[..], coverage.map(|c| (&moved_coverage[..], c.1)))
+            }
+            None => (vertices, coverage),
+        };
         if crate::state().log_slivers {
             log_sliver(kind, vertices, indices, states, texture.is_some());
         }
@@ -1898,6 +1975,10 @@ impl Renderer {
     pub fn lock(&mut self, surface: Mem, depth: Option<Mem>) {
         let interface = std::mem::take(&mut self.interface_next);
         let background = std::mem::take(&mut self.background_next);
+        if interface {
+            // The interface over the world stays where the game puts it.
+            self.world_shift = None;
+        }
         self.overlay_locked.remove(&surface.surface);
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
         let index = self.target_index(surface.surface);
@@ -2028,13 +2109,17 @@ impl Renderer {
         if after == before && !repaint {
             return;
         }
+        // The world's shift applies to the render target's picture and depths; another surface
+        // (the zoom's) is moved by its stretch.
+        let shift = self.world().unwrap_or([0.0; 2]);
         if depth.is_some_and(|d| d.surface == surface.surface) {
             let encoder = self.encoder(target, depth);
-            self.paint_depths(&encoder, &after, Some(&before), repaint);
+            self.paint_depths(&encoder, &after, Some(&before), repaint, shift);
         } else if self.target_index(surface.surface).is_some() {
             let encoder = self.encoder(surface, depth);
             let index = self.target_index(surface.surface).expect("target");
-            let needed = self.paint_pixels(&encoder, index, &after, Some(&before), overlay);
+            let shift = if surface.surface == target.surface && !overlay { shift } else { [0.0; 2] };
+            let needed = self.paint_pixels(&encoder, index, &after, Some(&before), overlay, shift);
             if self.log {
                 eprintln!("bridge: painted {needed} pixels the twin did not show yet");
             }
@@ -2100,7 +2185,7 @@ impl Renderer {
                 encoder.setFragmentTexture_atIndex(Some(&self.depth), 1);
             }
             let fit = self.fit();
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), 16, 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         encoder.endEncoding();

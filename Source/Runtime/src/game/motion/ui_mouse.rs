@@ -30,7 +30,7 @@ pub fn drawing() -> bool {
 /// features between ticks around it.
 pub fn draw_screen() -> Flow {
     let s = crate::state();
-    if s.tick_mouse && s.tick_camera && s.tick_characters && s.tick_effects && s.original_popup_slide && s.frame_arrows && s.frame_shake && !s.log_camera && s.log_objects.is_none() && !crate::game::widescreen::enabled() {
+    if s.tick_mouse && s.tick_camera && s.tick_characters && s.tick_effects && s.original_popup_slide && s.frame_arrows && s.frame_shake && !s.log_camera && s.log_objects.is_none() && s.fraction_at_draw && !crate::game::widescreen::enabled() {
         return Flow::RunOriginal;
     }
     let tick = (MOUSE_X.get(), MOUSE_Y.get());
@@ -39,7 +39,9 @@ pub fn draw_screen() -> Flow {
         MOUSE_X.set(x as i32);
         MOUSE_Y.set(y as i32);
     }
-    // The camera between ticks (camera.rs) shares this hook.
+    // Everything between ticks at the time of the refresh (frame_time.rs), then the camera
+    // (camera.rs), which shares this hook.
+    crate::game::motion::frame_time::before_draw();
     crate::game::motion::camera::before_draw();
     // The frame's width (widescreen.rs).
     crate::game::widescreen::before_draw();
@@ -48,6 +50,7 @@ pub fn draw_screen() -> Flow {
     DRAWING.store(false, Ordering::Relaxed);
     crate::game::widescreen::after_draw();
     crate::game::motion::camera::after_draw();
+    crate::game::motion::frame_time::after_draw();
     MOUSE_X.set(tick.0);
     MOUSE_Y.set(tick.1);
     Flow::Done(())

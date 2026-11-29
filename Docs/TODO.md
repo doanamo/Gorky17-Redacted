@@ -63,9 +63,9 @@ Things the original game does on purpose or by oversight that the port could do 
 
 - The fight with the "mine" boss can be triggered earlier by walking into the teleporter [Gameplay · Low]
 
-## Frame rate
+### In the port
 
-- Smooth the scripted camera pan (cutscene and scriptlet moves, e.g. `DOLLY`): it moves in whole-pixel steps (`camera_move_to`, `f_00430200`, position in whole pixels, 30 ticks a second), which the user can feel as jumps. Move it by fractions between ticks, or draw it interpolated [Medium]
+- The arrival cutscene's zoomed DOLLY (new game, zoom 150 %, about frame 1750 of a real-time run clicking through the dialogue) shows black specks in the scenery and ragged black streaks along the picture's top and bottom, also with `--whole-pixel-camera` and with the build before the camera's sub-pixel drawing: find whether the zoom path (`zoom.rs`, the stretched depths) or the original game draws them, against `--software-zoom` [Graphics · Medium]
 
 ## Gameplay
 

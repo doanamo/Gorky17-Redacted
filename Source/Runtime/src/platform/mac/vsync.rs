@@ -43,7 +43,8 @@ const QUIET: Duration = Duration::from_millis(50);
 struct Refreshes {
     /// Refreshes counted since the start.
     count: u64,
-    /// When the last one was counted.
+    /// When the last one was, as the display link says (its `timestamp`): evenly spaced, unlike
+    /// when the game thread wakes up.
     last: Option<Instant>,
     /// The display's time between refreshes, as the display link reported it last.
     interval: Duration,
@@ -52,23 +53,24 @@ struct Refreshes {
 static REFRESHES: Mutex<Refreshes> = Mutex::new(Refreshes { count: 0, last: None, interval: Duration::ZERO });
 static WAKE: Condvar = Condvar::new();
 
-/// A refresh (main thread, from the display link): counted, and the game thread woken.
-fn refresh(interval: Duration) {
+/// A refresh (main thread, from the display link) at `at`: counted, and the game thread woken.
+fn refresh(interval: Duration, at: Instant) {
     let mut r = REFRESHES.lock().unwrap();
     if r.count == 0 {
         eprintln!("gorky17: display link: first refresh ({:.0} Hz)", if interval.is_zero() { 0.0 } else { 1.0 / interval.as_secs_f64() });
     }
     r.count += 1;
-    r.last = Some(Instant::now());
+    r.last = Some(at);
     if !interval.is_zero() {
         r.interval = interval;
     }
     WAKE.notify_all();
 }
 
-/// Flip (the game thread): waits for the display's next refresh and returns its number, or
-/// None if the display isn't pacing us (the caller uses the timer then). Says when that changes.
-pub fn wait() -> Option<u64> {
+/// Flip (the game thread): waits for the display's next refresh and returns its number and
+/// when it was, or None if the display isn't pacing us (the caller uses the timer then). Says
+/// when that changes.
+pub fn wait() -> Option<(u64, Instant)> {
     let got = wait_quietly();
     if PACED.swap(got.is_some(), Ordering::Relaxed) != got.is_some() {
         match got {
@@ -82,14 +84,17 @@ pub fn wait() -> Option<u64> {
 /// Whether the last `wait` was paced by the display.
 static PACED: AtomicBool = AtomicBool::new(false);
 
-fn wait_quietly() -> Option<u64> {
+fn wait_quietly() -> Option<(u64, Instant)> {
     let r = REFRESHES.lock().unwrap();
     if r.last.is_none_or(|t| t.elapsed() > QUIET) {
         return None;
     }
     let start = r.count;
     let (r, timeout) = WAKE.wait_timeout_while(r, QUIET, |r| r.count == start).unwrap();
-    if timeout.timed_out() { None } else { Some(r.count) }
+    match r.last {
+        Some(at) if !timeout.timed_out() => Some((r.count, at)),
+        _ => None,
+    }
 }
 
 /// The display's refresh rate in hertz as last seen (0 if not known), for messages.
@@ -275,12 +280,15 @@ declare_class!(
         fn refresh(&self, link: &AnyObject) {
             // SAFETY: CADisplayLink's documented properties (seconds, host time).
             let (now, next): (f64, f64) = unsafe { (msg_send![link, timestamp], msg_send![link, targetTimestamp]) };
+            // How long ago the refresh was, and so when on Rust's clock (both count the Mac's
+            // host time).
+            // SAFETY: QuartzCore's clock, the display link's time base.
+            let late = Duration::try_from_secs_f64(unsafe { CACurrentMediaTime() } - now).unwrap_or_default();
+            let at = Instant::now().checked_sub(late).unwrap_or_else(Instant::now);
             if crate::testing::pacing::enabled() {
-                // SAFETY: QuartzCore's clock, the display link's time base.
-                let late = unsafe { CACurrentMediaTime() } - now;
-                crate::testing::pacing::refresh(Duration::try_from_secs_f64(late).unwrap_or_default());
+                crate::testing::pacing::refresh(late);
             }
-            refresh(Duration::try_from_secs_f64(next - now).unwrap_or_default());
+            refresh(Duration::try_from_secs_f64(next - now).unwrap_or_default(), at);
             let n = SINCE_LOOK.fetch_add(1, Ordering::Relaxed) + 1;
             SINCE_LOOK.store(if n >= LOOK_EVERY { 0 } else { n }, Ordering::Relaxed);
             look_at_power(link, false);
@@ -368,16 +376,17 @@ mod tests {
         assert_eq!(wait(), None);
         assert!(start.elapsed() < QUIET);
         // Refreshes every 8 ms on another thread: the wait ends at the next one.
-        refresh(Duration::from_micros(8333));
+        refresh(Duration::from_micros(8333), Instant::now());
         let ticker = std::thread::spawn(|| {
             for _ in 0..5 {
                 std::thread::sleep(Duration::from_millis(8));
-                refresh(Duration::from_micros(8333));
+                refresh(Duration::from_micros(8333), Instant::now());
             }
         });
         let before = REFRESHES.lock().unwrap().count;
-        let got = wait().expect("a refresh");
+        let (got, at) = wait().expect("a refresh");
         assert!(got > before);
+        assert!(at.elapsed() < Duration::from_millis(20), "the refresh's time");
         assert!((rate() - 120.0).abs() < 0.1);
         ticker.join().unwrap();
         // The refreshes stopped: after QUIET, the timer again.

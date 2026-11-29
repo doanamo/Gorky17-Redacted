@@ -100,6 +100,18 @@ pub fn signature_draw();
 #[game_function(0x0045_ac10, cdecl, sure, hook = replace)]
 pub fn location_mode_draw();
 
+/// location_frame, as its 3D scene starts: the current mode's (CURRENT_MODE) vtable +0xc.
+#[game_function(0x0045_ac70, cdecl, guess)]
+pub fn location_mode_scene_start();
+
+/// location_frame's 3D scene, after the objects: the current mode's vtable +0x10.
+#[game_function(0x0045_ac80, cdecl, guess)]
+pub fn location_mode_scene_draw();
+
+/// location_frame's end, in a scene of its own while 0x651cb4 is set: f_0045aad0, then the current mode's vtable +0x14.
+#[game_function(0x0045_ac90, cdecl, guess)]
+pub fn location_mode_overlay_draw();
+
 /// Thiscall: the constructor of a level (class 0x50b888, for every .lev: object_load, f_00473cd0): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).
 #[game_function(0x004b_4620, untyped, sure, hook = entry)]
 pub fn level_init();

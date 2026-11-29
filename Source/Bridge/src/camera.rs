@@ -17,9 +17,49 @@ pub const CAMERA_BELOW_MAP_ON: Var<bool> = Var::at(0x0063_bc6c);
 /// The scriptlet runner's camera jump (camera_move_to to an object's middle - 320).
 pub const SCRIPTLET_CAMERA_JUMP: Caller = Caller(0x0047_8cfb);
 
-/// A camera glide (a script's camera move).
+/// A camera glide (a script's camera move), moved by `camera_glide_update` once per tick.
 #[game_struct]
-pub struct CameraGlide {}
+pub struct CameraGlide {
+    /// Where the camera goes, and where it was when the glide started.
+    #[at(0x2d0)]
+    goal_x: i32,
+    #[at(0x2d4)]
+    goal_y: i32,
+    #[at(0x2d8)]
+    start_x: f32,
+    #[at(0x2dc)]
+    start_y: f32,
+    /// The glide's time (1/15 at the start) and what each tick adds (1/15).
+    #[at(0x2e0)]
+    progress: f32,
+    #[at(0x2e4)]
+    step: f32,
+}
+
+/// A DOLLY's camera move (`dolly_start`), moved by `zoom_step` once per tick while
+/// CAMERA_DOLLY_ON is set: `progress` goes up by `step` and the camera goes to
+/// start × (1 − progress) + goal × progress, each axis truncated (camera_move_to); past 1 it
+/// stops at 1, on the goal. The fields stay after the move.
+#[game_struct]
+pub struct CameraDolly {
+    /// The progress added per tick: 1 / (0.3 × the script's time in hundredths of a second).
+    #[at(0x0)]
+    step: f32,
+    #[at(0x4)]
+    progress: f32,
+    /// Where the camera was when the move started, and where it goes (the point minus half the screen).
+    #[at(0x8)]
+    start_x: i32,
+    #[at(0xc)]
+    start_y: i32,
+    #[at(0x10)]
+    goal_x: i32,
+    #[at(0x14)]
+    goal_y: i32,
+}
+pub const CAMERA_DOLLY: CameraDolly = CameraDolly(fixed(0x0059_2768));
+/// Set while a DOLLY's move runs (`dolly_start` sets it, `zoom_step` clears it at the goal).
+pub const CAMERA_DOLLY_ON: Var<i32> = Var::at(0x0059_284c);
 
 /// The camera (one object): the view's scale and place in the map, and the map's size.
 #[game_struct]
@@ -96,9 +136,13 @@ pub const SHAKE_COUNTER: Var<u32> = Var::at(0x0059_286c);
 /// Non-zero while the camera may go past the map's edges (`location_frame` sets it while it shakes).
 pub const CAMERA_UNCLAMPED: Var<u8> = Var::at(0x0059_283d);
 
-/// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also a blended camera move between two points (0x59276c, whole pixels).
+/// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also moves a DOLLY's camera (CAMERA_DOLLY, whole pixels) while 0x651cac is set.
 #[game_function(0x0041_fe80, untyped, sure)]
 pub fn zoom_step();
+
+/// Starts a DOLLY's camera move (CAMERA_DOLLY) to a map point (x, y; the camera goes to it minus half the screen) with a progress step per tick (at least 0.001; 1 is a jump on the next tick); the scriptlet command DOLLY(point, time, zoom) calls it.
+#[game_function(0x0041_ffb0, cdecl, sure)]
+pub fn dolly_start(x: i32, y: i32, step: f32);
 
 /// Starts a zoom: target clamped to 1.0-2.0 (0x51dff0) and step per tick (0x592848); the scriptlet command ZOOM (percent 100-200) and debug keys call it.
 #[game_function(0x0042_0030, cdecl, sure, hook = replace)]
@@ -128,6 +172,14 @@ pub fn camera_move_to(this: Camera, x: i32, y: i32);
 #[game_function(0x0043_02b0, thiscall, guess)]
 pub fn camera_set_scale(this: Camera, scale: f32, clamp: u32);
 
+/// Per tick: the camera on a unit (its point on the map minus CAMERA_CENTRE_X and 240, truncated), then the unit's vtable +0x5c.
+#[game_function(0x0045_ba90, untyped, guess)]
+pub fn camera_centre_unit();
+
+/// Per tick: the camera on the middle of the party's points on the map (minus the screen's centre), truncated; also follows the party in cutscenes (the pontoon's arrival at the port).
+#[game_function(0x0045_bb50, untyped, guess)]
+pub fn camera_centre_party();
+
 /// Eases the camera to follow a unit (cdecl, the unit; enemy_turn_camera's usual case).
 #[game_function(0x0045_bfc0, cdecl, sure)]
 pub fn camera_follow(unit: Option<crate::battle::Unit>);
@@ -151,6 +203,10 @@ pub fn edge_scroll_smooth();
 /// Constructor of a camera glide (this, x, y: a map point): goal x - 320 (as -140h), y - 240, done at once if near; widescreen.rs moves x by half the extra width.
 #[game_function(0x004c_8f40, thiscall, guess, hook = replace)]
 pub fn camera_glide_init(this: CameraGlide, x: i32, y: i32) -> u32;
+
+/// A camera glide's tick (vtable +0x28): the camera to start + (goal - start) × sin(progress × π/2), truncated; then progress += step; past 1, the goal and done (+0x60); hooked (camera.rs).
+#[game_function(0x004c_9050, thiscall, guess, hook = replace)]
+pub fn camera_glide_update(this: CameraGlide);
 
 /// Allocates a camera glide (0x2e8 bytes) and constructs it (camera_glide_init) for a map point (x, y).
 #[game_function(0x004c_9100, untyped, guess)]

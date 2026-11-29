@@ -1071,7 +1071,12 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             }
             // In the background the display link runs at 10 Hz, slower than `wait` gives up (vsync.rs QUIET): the 100 ms pause above paces the frames and the timer lines them up.
             let display = if s.clock.is_deterministic() || s.timer_flip || crate::platform::mac::window::in_background() { None } else { crate::platform::mac::vsync::wait() };
-            let refresh = display.unwrap_or_else(|| s.clock.wait_for_refresh());
+            let (refresh, at) = match display {
+                Some((number, at)) => (number, s.clock.since_start(at)),
+                None => s.clock.wait_for_refresh(),
+            };
+            // The refresh's time, for blending between ticks (frame_time.rs).
+            s.frame_at = (!s.clock.is_deterministic()).then_some(at);
             let waited = waiting.elapsed();
             crate::testing::pacing::frame(dd.frames, waiting, waited);
             crate::platform::mac::cursor::frame_finished();

@@ -12,6 +12,14 @@ pub const SCREEN_MENU: u32 = 3;
 pub const TICKS: Var<u32> = Var::at(0x0054_c46c);
 /// The time since the last tick, in ticks (main_loop sets it before drawing; the characters' animation blends by it).
 pub const TICK_FRACTION: Var<f32> = Var::at(0x0053_5958);
+/// The clock (seconds) main_loop's fraction counts from: the fraction is ((clock - TICK_ZERO) × TICK_RATE) mod 1.
+pub const TICK_ZERO: Var<f64> = Var::at(0x0053_5960);
+/// Ticks a second (30).
+pub const TICK_RATE: Var<f32> = Var::at(0x0051_c7c0);
+/// The tick timer: when it started (clock seconds) and how many ticks it has given; tick n is
+/// due at TIMER_START + n / TICK_RATE, and runs at main_loop's first look after that.
+pub const TIMER_START: Var<f64> = Var::at(0x0053_5770);
+pub const TIMER_TICKS: Var<u32> = Var::at(0x0053_5764);
 /// The quit state: 0 running, 1 close asked (the window procedure sets it for WM_CLOSE), 2 ending; the message pump ends the game when it is set.
 pub const QUIT: Var<u32> = Var::at(0x0053_5888);
 /// The current location's or battle's level (the object its .lev file makes); none while no

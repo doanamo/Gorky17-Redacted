@@ -16,7 +16,8 @@ What the port adds to or changes in the original game, and the switch that bring
 ## Drawn between ticks
 The game ticks 30 times a second; these are drawn at the display's rate, blended between the last two ticks.
 - **Interface at the mouse**: drawn where the mouse is now. `ui_mouse.rs`. Off: `--tick-mouse`.
-- **Camera**: in whole pixels; cuts are not blended. `camera.rs`. Off: `--tick-camera`.
+- **Frames timed by the display**: everything between ticks is blended at the time of the refresh each frame waits for, not when its drawing starts, so steady moves step evenly. `frame_time.rs`. Off: `--fraction-at-draw`.
+- **Camera**: smooth between whole pixels on Direct3D, scripted pans (DOLLY, glides) and the follow included, its speed changing smoothly across ticks; cuts are not blended. `camera.rs`. Off: `--tick-camera` (`--whole-pixel-camera`).
 - **Characters**: position and angle. `characters.rs`. Off: `--tick-characters`.
 - **Selection brackets** around the active hero follow the hero as drawn. `selection_brackets.rs`. Off: `--tick-brackets`.
 - **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--tick-effects`.
