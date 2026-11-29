@@ -21,9 +21,10 @@
 //!   the plain hits. An attack only let in by the first step has its other tiles set to 0, so it
 //!   counts only for setting a hero on fire.
 //!
-//! The plan keeps only the tile's x, y, nothing but the score reads `secondary`, and the attack's
-//! damage is worked out again when it strikes, so only the choice changes. Off:
-//! `--original-fire-combo`.
+//! The plan keeps only the tile's x, y and nothing but the score reads `secondary`. The commit
+//! rolls the attack's damage (`attack_start`) inside `enemy_plan`, and its efficiency comes
+//! through `weapon_reach` as well, so the changes end with the search (`end_search`, before the
+//! commit) and only the choice changes. Off: `--original-fire-combo`.
 //!
 //! Prints `gorky17: fire combo: NAME …` for each enemy planned while a flammable hero stands
 //! (also with `--original-fire-combo`).
@@ -78,6 +79,16 @@ pub fn plan(unit: Unit) -> Flow<()> {
         let_in(unit);
     }
     battle::enemy_plan::original(unit);
+    end_search();
+    log_plan(unit, &targets);
+    Flow::Done(())
+}
+
+/// Ends the changes once the search is over, before `enemy_plan_commit` rolls the attack
+/// (`attack_start`, whose efficiency comes through `weapon_reach` too): the let-in attacks put
+/// back, the targets and the worked-out changes dropped. Called from the commit's hook after the
+/// second search (enemy_ai.rs), and after `enemy_plan` for classes with a commit of their own.
+pub fn end_search() {
     for (attack, secondary) in LET_IN.lock().unwrap().drain(..) {
         if let Some(at) = attack.secondary().get_checked() {
             at.set(secondary);
@@ -85,8 +96,6 @@ pub fn plan(unit: Unit) -> Flow<()> {
     }
     TARGETS.lock().unwrap().clear();
     DECIDED.lock().unwrap().clear();
-    log_plan(unit, &targets);
-    Flow::Done(())
 }
 
 /// Hook on `weapon_reach`: while an enemy plans with flammable heroes around, an igniting
@@ -197,8 +206,8 @@ fn fire_proof(unit: Unit) -> bool {
     unit.armour().get().and_then(|armour| armour.immune(0).get_checked()).is_some_and(|immune| immune.get() != 0)
 }
 
-/// Logs what the enemy planned while flammable heroes stand: its attack's kind and whether the
-/// hit covers one of them.
+/// Logs what the enemy planned while flammable heroes stand: its attack's kind, the damage the
+/// commit rolled (`attack_start`) and whether the hit covers one of them.
 fn log_plan(unit: Unit, targets: &[(i32, i32)]) {
     let name = unit.object().name_text();
     let Some(attack) = battle::PLAN_ATTACK.get() else {
@@ -208,9 +217,10 @@ fn log_plan(unit: Unit, targets: &[(i32, i32)]) {
     let kind = attack.attack_kind().get_checked().map_or(-1, |kind| kind.get());
     let covers = (0..battle::PLAN_AREA_COUNT.get()).any(|i| targets.contains(&battle::plan_area_square(i)));
     eprintln!(
-        "gorky17: fire combo: {name} attacks ({}, {}) with attack kind {kind}{}",
+        "gorky17: fire combo: {name} attacks ({}, {}) with attack kind {kind}, rolled {}{}",
         battle::PLAN_TARGET_X.get(),
         battle::PLAN_TARGET_Y.get(),
+        attack.rolled_damage().get(),
         match (igniting(attack), covers) {
             (true, true) => ", setting a flammable hero on fire",
             (false, true) => ", hitting a flammable hero without fire",

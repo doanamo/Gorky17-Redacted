@@ -56,6 +56,8 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 Bugs in `gorky17.exe` itself (how fixes are made: `PROJECT.md`, Conventions). Numbers stay as they were, since code and `RUNTIME.md` refer to them; a fixed bug is removed and its number not reused. Add every new find here.
 
+- **2. Only pistols and rifles set a flammable target on fire**: of the heroes' weapons, only the pistols' and rifles' hit methods turn the flammable state into burning (`RUNTIME.md`, "What the classes do"; read from the hit methods, not seen in a run). The other guns (Uzi, shotgun) and the explosives (grenade, rocket launcher, Molotov) don't, so an enemy made flammable with a petrol or vodka bottle burns only when a pistol or rifle hits it. Not checked: whether the flame thrower and the Molotov set a fighter burning on their own. Fix: let the other guns and explosives set a flammable target burning too, behind an `--original-…` switch [Gameplay · Medium]
+
 
 ### Improvements to the original game
 

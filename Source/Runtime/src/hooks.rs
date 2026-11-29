@@ -68,12 +68,14 @@ pub fn install() {
             death_wait::release();
             enemy_turn::update()
         }),
-        // The second search first (enemy_ai.rs), then the game queues the plan (a lured enemy's
-        // ends facing the Decoy, enemy_ai.rs), then the plan is noted for the enemies' moves at
-        // the same time (enemy_moves.rs).
+        // The second search first (enemy_ai.rs), then the fire combo's changes end before the
+        // attack is rolled (fire_combo.rs), then the game queues the plan (a lured enemy's ends
+        // facing the Decoy, enemy_ai.rs), then the plan is noted for the enemies' moves at the
+        // same time (enemy_moves.rs).
         battle::enemy_plan_commit::replace(|unit| {
             let lured = enemy_ai::lured(unit);
             let _ = enemy_ai::commit(unit);
+            fire_combo::end_search();
             let first = enemy_moves::before_commit(unit);
             battle::enemy_plan_commit::original(unit);
             if lured {
