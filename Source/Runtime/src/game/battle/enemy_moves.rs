@@ -18,7 +18,7 @@
 //!   step onto the attack square moved to the last square), so the next plan sees where it will
 //!   stand (not when it would stand in the hit area of an earlier attack still to play: that
 //!   hit would take it before it has walked in). The counter-attack roll of each hero the attack
-//!   hits is made now (`rand` in
+//!   hits that would roll (a weapon in hand, able to attack) is made now (`rand` in
 //!   `fighter_take_hit` gets it back when the hit lands), so whether one comes is known;
 //! - `unit_busy`, asked by `enemy_turn_update` about the acting enemy, answers "not busy" when
 //!   its plan may go on by itself, so the turn plans the next enemy at once. A plan whose result
@@ -389,7 +389,7 @@ fn hit_outcome(attacker: Unit, weapon: Item, area: &[Square]) -> (Vec<(Unit, i32
             reason.get_or_insert(format!("it may kill {name} ({health} health, up to {most})"));
         }
         let chance = unit.counter_attack().get_checked().map_or(0.0, |c| c.get());
-        if chance > 0.0 {
+        if chance > 0.0 && can_counter(unit) {
             let roll = crt::rand::original() % 1000;
             if roll <= (chance * 10.0) as i32 {
                 reason.get_or_insert(format!("{name} may counter-attack (roll {roll})"));
@@ -398,6 +398,17 @@ fn hit_outcome(attacker: Unit, weapon: Item, area: &[Square]) -> (Vec<(Unit, i32
         }
     }
     (rolls, reason)
+}
+
+/// Item ids that never counter-attack, though held as weapons (`fighter_take_hit` leaves them
+/// out before its roll).
+const NO_COUNTER_ITEMS: [u32; 7] = [0x21, 0x22, 0x2d, 0x34, 0x37, 0x401, 0x407];
+
+/// Whether `fighter_take_hit` would roll a counter-attack for the hero (its weapon in hand, not
+/// one of `NO_COUNTER_ITEMS`, and able to attack: not frozen, tranquilized or attack-locked).
+fn can_counter(unit: Unit) -> bool {
+    let Some(weapon) = unit.hand().get() else { return false };
+    weapon.weapon() != 0 && !NO_COUNTER_ITEMS.contains(&weapon.object().id().get()) && battle::unit_can_attack(unit)
 }
 
 /// Hook on `unit_busy`: in `enemy_turn_update`'s main phase, the acting enemy whose plan goes on

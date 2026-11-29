@@ -115,7 +115,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Check on screen that the faster turning in battles (`turn_speed.rs`) looks natural with the models' turning animations, and tune the default 150% [Low]
 - Check on screen, in several battles, the enemies' simultaneous moves (`enemy_moves.rs`): walks that play together never meet, no enemy is hit where it has not walked to yet, attacks come one at a time with their target shown, a counter-attack starts with everyone standing still, reinforcements walk in together; then make the camera show the group of moving enemies (zoom out to enclose them) [Medium]
 - Find which enemies use the three fighter classes with their own commit (`RUNTIME.md`, "Simultaneous enemy moves"), and let them move at the same time too if they are common [Low]
-- Narrow the kill estimate that makes an enemy's attack hold the turn (`enemy_moves.rs`: armour and defending left out), so turns against weakened heroes stay simultaneous [Low]
+- Narrow the kill estimate that makes an enemy's attack hold the turn (`enemy_moves.rs`: armour and defending left out), so turns against weakened heroes stay simultaneous; it is now the most common hold [Low]
 - Add a counter-attack to a test run: an armed hero and a successful roll (`enemy_moves.rs` gives back the roll made at the commit; `RUNTIME.md`, "Simultaneous enemy moves") [Low]
 - Tranquilized human enemies should play the kneel animation, as when they defend [Low]
 - Invisible enemies should be introduced earlier in the game [Low]
