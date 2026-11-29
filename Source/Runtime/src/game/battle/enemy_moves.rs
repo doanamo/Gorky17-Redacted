@@ -16,8 +16,10 @@
 //!   squares its attack needs: the attacker's, the hit area and the line between them) and the
 //!   enemy is put on its last square at once (an attack before the walk's end has its queued
 //!   step onto the attack square moved to the last square), so the next plan sees where it will
-//!   stand (not when it would stand in the hit area of an earlier attack still to play: that
-//!   hit would take it before it has walked in). The counter-attack roll of each hero the attack
+//!   stand. A barrier (below) keeps the original's places, so what the turn waits for finds it
+//!   on the grid where it is drawn: a counter-attack aims at it there, and an enemy that would
+//!   stand in the hit area of an earlier attack still to play is not hit there before it has
+//!   walked in. The counter-attack roll of each hero the attack
 //!   hits that would roll (a weapon in hand, able to attack) is made now (`rand` in
 //!   `fighter_take_hit` gets it back when the hit lands), so whether one comes is known;
 //! - `unit_busy`, asked by `enemy_turn_update` about the acting enemy, answers "not busy" when
@@ -312,6 +314,7 @@ pub fn committed(unit: Unit, first: u32) {
     }
     let weapon = battle::PLAN_ATTACK.get();
     let mut attack = None;
+    let mut attack_place = None;
     if let Some(weapon) = weapon {
         let step = battle::PLAN_ATTACK_STEP.get().clamp(0, length - 1);
         let find = |kind: u32| steps(first, end).find(|&index| character.queued(index).kind().get() == kind);
@@ -326,14 +329,11 @@ pub fn committed(unit: Unit, first: u32) {
             if barrier.is_none() {
                 barrier = reason;
             }
-            // An attack before the walk's end: its step that puts the enemy on the attack square
-            // puts it on the last square instead, where the next plans see it.
+            // An attack before the walk's end: its step that puts the enemy on the attack square.
             if step != length - 1 {
-                let place = character.queued((start + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH);
-                if place.kind().get() == ACTION_PLACE {
-                    let (x, y) = path[path.len() - 1];
-                    place.square_x().set(x);
-                    place.square_y().set(y);
+                let index = (start + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH;
+                if character.queued(index).kind().get() == ACTION_PLACE {
+                    attack_place = Some(index);
                 } else {
                     barrier = Some("it walks on after attacking".to_string());
                 }
@@ -362,9 +362,19 @@ pub fn committed(unit: Unit, first: u32) {
             battle::unit_grid_move(unit, first.0, first.1, 0);
         }
     }
-    // Put it on its last square now (an attack at the path's end already did).
-    if barrier.is_none() && (unit.grid_x().get(), unit.grid_y().get()) != last {
-        battle::unit_grid_move(unit, last.0, last.1, 0);
+    // Put it on its last square now (an attack at the path's end already did), and an attack
+    // before the walk's end puts it there too instead of on the attack square, where the next
+    // plans see it. A barrier keeps the original's steps: what the turn waits for (a
+    // counter-attack aimed at the enemy, say) finds it on the grid where it is drawn.
+    if barrier.is_none() {
+        if let Some(index) = attack_place {
+            let place = character.queued(index);
+            place.square_x().set(last.0);
+            place.square_y().set(last.1);
+        }
+        if (unit.grid_x().get(), unit.grid_y().get()) != last {
+            battle::unit_grid_move(unit, last.0, last.1, 0);
+        }
     }
     let order = plans.next_order;
     plans.next_order += 1;
