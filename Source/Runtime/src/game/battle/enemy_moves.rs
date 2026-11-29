@@ -195,6 +195,14 @@ impl Plan {
     /// The squares it still crosses or stands on: its whole way before its walk starts, then
     /// from the square it is leaving to the last.
     fn way_left(&self) -> HashSet<Square> {
+        covered(self.path_left(), self.side)
+    }
+    /// The diagonal steps it still takes (`diagonals`).
+    fn diagonals_left(&self) -> HashSet<Diagonal> {
+        diagonals(self.path_left(), self.side)
+    }
+    /// The part of its path still to walk, the square it is leaving first.
+    fn path_left(&self) -> &[Square] {
         let steps = self.path.len() - 1;
         let left = match (self.walk_started, self.walk_left()) {
             (false, _) => steps,
@@ -202,7 +210,7 @@ impl Plan {
             (true, _) if self.one_walk => steps,
             (true, left) => left.min(steps),
         };
-        covered(&self.path[steps - left..], self.side)
+        &self.path[steps - left..]
     }
     fn way(&self) -> HashSet<Square> {
         covered(&self.path, self.side)
@@ -215,8 +223,9 @@ impl Plan {
     }
 }
 
-/// The squares a unit of `side` covers along `path`, and the two corner squares of each
-/// diagonal step (a unit crossing the other diagonal would meet it there).
+/// The squares a unit of `side` covers along `path`; for a unit bigger than a square, also the
+/// two corner squares of each diagonal step (its body sweeps them). A one-square unit's diagonal
+/// step passes a unit standing on a corner, as the game's paths do (`diagonals`).
 fn covered(path: &[Square], side: i32) -> HashSet<Square> {
     let mut squares = HashSet::new();
     let mut add = |(x, y): Square| {
@@ -229,13 +238,29 @@ fn covered(path: &[Square], side: i32) -> HashSet<Square> {
     for (i, &square) in path.iter().enumerate() {
         add(square);
         if let Some(&(px, py)) = i.checked_sub(1).map(|p| &path[p]) {
-            if px != square.0 && py != square.1 {
+            if side > 1 && px != square.0 && py != square.1 {
                 add((px, square.1));
                 add((square.0, py));
             }
         }
     }
     squares
+}
+
+/// A one-square unit's diagonal step: the 2x2 block it crosses (its lowest corner) and whether
+/// it goes along x = y.
+type Diagonal = (Square, bool);
+
+/// The diagonal steps of a one-square unit along `path` (none for a bigger one: `covered` keeps
+/// its corners). Two units crossing a block on its two diagonals meet in the middle.
+fn diagonals(path: &[Square], side: i32) -> HashSet<Diagonal> {
+    if side != 1 {
+        return HashSet::new();
+    }
+    path.windows(2)
+        .filter(|step| step[0].0 != step[1].0 && step[0].1 != step[1].1)
+        .map(|step| ((step[0].0.min(step[1].0), step[0].1.min(step[1].1)), (step[1].0 - step[0].0) == (step[1].1 - step[0].1)))
+        .collect()
 }
 
 /// The squares on the straight line between the middles of two squares (every square it
@@ -341,11 +366,12 @@ pub fn committed(unit: Unit, first: u32) {
     let range = Overlay::MoveRange.squares();
     let plan = Plan { unit, order, path, side, first, end, walk_started: false, one_walk: false, range, clear_since: None, attack, barrier, waiting: None };
     eprintln!(
-        "gorky17: enemy moves: plan {order} {}: {} steps to ({}, {}){}{}",
+        "gorky17: enemy moves: plan {order} {}: {} steps to ({}, {}){}{}{}",
         plan.name(),
         plan.path.len() - 1,
         last.0,
         last.1,
+        if side > 1 || plan.path.len() > 1 { format!(" by {}{}", if side > 1 { format!("{side}x{side} ") } else { String::new() }, plan.path.iter().map(|(x, y)| format!("({x}, {y})")).collect::<Vec<_>>().join(" ")) } else { String::new() },
         plan.attack.as_ref().map_or(String::new(), |a| format!(", attack at ({}, {}) over {} squares", a.target.0, a.target.1, a.squares.len())),
         plan.barrier.as_ref().map_or(String::new(), |why| format!("; the turn waits for it: {why}")),
     );
@@ -695,11 +721,20 @@ fn stagger(order: u32) -> u32 {
 /// What a plan's walk waits for, if anything.
 fn walk_wait<'a>(plan: &Plan, others: impl Iterator<Item = &'a Plan>) -> Option<String> {
     let way = plan.way();
+    let crossing: HashSet<Diagonal> = diagonals(&plan.path, plan.side).into_iter().map(|(block, along)| (block, !along)).collect();
     let last = plan.last();
     for other in others {
         let earlier = other.order < plan.order;
-        if (earlier || other.walk_started) && !other.way_left().is_disjoint(&way) {
-            return Some(format!("the way of plan {} {}", other.order, other.name()));
+        if earlier || other.walk_started {
+            let mut shared: Vec<Square> = other.way_left().intersection(&way).copied().collect();
+            if !shared.is_empty() {
+                shared.sort();
+                let at = shared.iter().map(|(x, y)| format!("({x}, {y})")).collect::<Vec<_>>().join(" ");
+                return Some(format!("the way of plan {} {} at {at}", other.order, other.name()));
+            }
+            if let Some(((x, y), _)) = other.diagonals_left().intersection(&crossing).next() {
+                return Some(format!("the way of plan {} {}, crossing diagonally at ({x}, {y})", other.order, other.name()));
+            }
         }
         let Some(attack) = other.attack.as_ref().filter(|_| !other.attack_over()) else { continue };
         if attack.started && other.barrier.is_some() {
@@ -843,4 +878,35 @@ pub fn overlays_draw(height: f32) -> Flow<()> {
     }
     battle::SHOW_MOVE_RANGE.set(shown);
     Flow::Done(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ways that meet: a shared square, or two diagonals crossing one block.
+    fn meet(a: &[Square], b: &[Square], side: i32) -> bool {
+        let crossing: HashSet<Diagonal> = diagonals(b, side).into_iter().map(|(block, along)| (block, !along)).collect();
+        !covered(a, side).is_disjoint(&covered(b, side)) || diagonals(a, side).intersection(&crossing).next().is_some()
+    }
+
+    #[test]
+    fn a_diagonal_step_passes_a_unit_on_its_corner() {
+        // One Pain God cuts from (11, 11) to (10, 10) while another ends on the corner (11, 10).
+        assert!(!meet(&[(12, 12), (11, 11), (10, 10)], &[(12, 8), (12, 9), (11, 10)], 1));
+    }
+
+    #[test]
+    fn crossing_diagonals_and_shared_squares_meet() {
+        assert!(meet(&[(11, 11), (10, 10)], &[(10, 11), (11, 10)], 1));
+        assert!(meet(&[(12, 9), (11, 8), (10, 8)], &[(12, 7), (11, 8)], 1));
+        // The same diagonal one after the other is a shared square, not a crossing.
+        assert!(!meet(&[(0, 0), (1, 1)], &[(5, 5), (6, 6)], 1));
+    }
+
+    #[test]
+    fn a_big_unit_sweeps_its_diagonal_corners() {
+        assert!(covered(&[(0, 0), (1, 1)], 2).contains(&(2, 0)));
+        assert!(meet(&[(0, 0), (1, 1)], &[(3, 0), (2, 0)], 2));
+    }
 }
