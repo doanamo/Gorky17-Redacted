@@ -357,15 +357,18 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "WaitMessage" => {
             // (): sleeps until a message is waiting. The game calls it while it is paused
             // (game_tick, f_00403f60: inactive, after WM_ACTIVATEAPP 0) until it is activated
-            // again, e.g. when the player clicks the window. Deterministic runs are always
-            // active and never wait (the clock moves only by the game's own calls).
+            // again, e.g. when the player clicks the window. It sleeps until the window posts an
+            // event, and returns once one became a message, or once the close button set the
+            // quit state (which posts no message), so the game's message pump ends the game.
+            // Deterministic runs are always active and never wait (the clock moves only by the
+            // game's own calls).
             if !crate::state().clock.is_deterministic() {
                 loop {
                     u.collect_events();
-                    if !u.queue.is_empty() {
+                    if !u.queue.is_empty() || bridge::program::QUIT.get() != 0 {
                         break;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    window::wait_events();
                 }
             }
             c.ret(0, 1);

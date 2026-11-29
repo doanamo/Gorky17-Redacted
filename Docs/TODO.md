@@ -134,7 +134,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### Profiling and background mode
 
-- Hidden window: the paused game's `WaitMessage` (`user32.rs`) polls every 10 ms (100 wakeups a second); make it block until a window event arrives [Low]
 
 ## Release
 

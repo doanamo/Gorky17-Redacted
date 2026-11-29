@@ -32,7 +32,7 @@
 //! input and without sound (user32.rs, miles.rs), so the user can go on working meanwhile.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Condvar, Mutex, OnceLock, mpsc};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -166,6 +166,8 @@ fn saved_position() -> Option<(i32, i32)> {
 static PROXY: OnceLock<EventLoopProxy<Request>> = OnceLock::new();
 /// Events not yet read by the game thread. Locked only for a moment on either side.
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+/// Signalled whenever an event joins EVENTS (`wait_events`).
+static EVENT_POSTED: Condvar = Condvar::new();
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 /// The window is hidden, minimised or covered (winit's `Occluded`).
 static OCCLUDED: AtomicBool = AtomicBool::new(false);
@@ -200,6 +202,14 @@ pub fn request(r: Request) {
 /// The events since the last call, oldest first.
 pub fn take_events() -> Vec<Event> {
     std::mem::take(&mut *EVENTS.lock().unwrap())
+}
+
+/// Sleeps until an event is waiting (at once if one already is); `take_events` then reads it.
+pub fn wait_events() {
+    let mut events = EVENTS.lock().unwrap();
+    while events.is_empty() {
+        events = EVENT_POSTED.wait(events).unwrap();
+    }
 }
 
 /// Whether the window is the active one.
@@ -304,6 +314,7 @@ impl App {
 
     fn post(&self, e: Event) {
         EVENTS.lock().unwrap().push(e);
+        EVENT_POSTED.notify_one();
     }
 
     /// Tells the game when the window becomes visible or hidden (not when it only gains or loses
