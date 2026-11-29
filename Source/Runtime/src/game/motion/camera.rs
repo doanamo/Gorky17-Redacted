@@ -22,8 +22,9 @@
 //! where the mover's own formula is known (a DOLLY from CAMERA_DOLLY, a glide from its tick,
 //! `glide_update`), checked against the truncated camera; otherwise a tracker (`Axis`) with a
 //! position and a speed that follows the middle of the tick's pixel and never leaves the pixel
-//! (where the mover meant it), so it is never a pixel off; at the map's edge, and once stopped,
-//! the whole pixel. On the Direct3D path the game then draws at the whole pixel below the blend
+//! (where the mover meant it), so it is never a pixel off; while the pixel stays it only goes on
+//! the way the move went, and once the move has ended it stays put (a still camera never moves
+//! the picture); at the map's edge, the whole pixel. On the Direct3D path the game then draws at the whole pixel below the blend
 //! and the world is moved by the rest, times the zoom (render/renderer.rs, `set_world_shift`:
 //! background, depths, the zoom's stretch and the 3D, not the interface pass after them; turn
 //! texts, pinned to the screen, stay: widescreen.rs, `message_draw`). The Software Renderer,
@@ -64,12 +65,8 @@ const ALPHA: f64 = 0.15;
 const BETA: f64 = 0.01;
 /// the share of a step outside the pixel that the speed gives back,
 const PULL: f64 = 0.5;
-/// how far into the pixel the position may go,
+/// and how far into the pixel the position may go.
 const BAND: f64 = 1.0 - 1.0 / 64.0;
-/// the share of the way back onto the whole pixel a stopped camera goes each tick,
-const SETTLE: f64 = 0.25;
-/// and how near it then counts as on the pixel (any shift at all repaints the whole picture).
-const SETTLED: f64 = 1.0 / 64.0;
 /// A move has ended when the whole pixel stays longer than the tracker's speed explains:
 /// STOP_TICKS more than STOP_PIXELS take at that speed (at least MIN_SPEED pixels a tick, so a
 /// crawl stops too).
@@ -88,7 +85,7 @@ enum Mode {
     Tracking,
     /// The position the mover meant (a DOLLY, a glide).
     Exact,
-    /// Nothing: the move has ended, and the position settles onto the whole pixel.
+    /// Nothing: the move has ended, and the position stays where it ended.
     Stopped,
 }
 
@@ -100,6 +97,8 @@ struct Axis {
     vel: f64,
     /// Ticks since the game's whole pixel last changed.
     still: u32,
+    /// The way the whole pixel last changed (1 or -1; 0 before any change).
+    dir: f64,
     mode: Mode,
 }
 
@@ -108,20 +107,27 @@ impl Axis {
         Axis { pos: n as f64, ..Default::default() }
     }
 
-    /// A tick left the game's camera at the whole pixel `n` (`moved`: another one than the
-    /// tick before). The movers truncate, so the position they meant lies in [n, n + 1): the
-    /// tracker follows the middle of that pixel with a position and a speed and stays inside it.
+    /// A tick left the game's camera at the whole pixel `n` (`last`: the tick before's). The
+    /// movers truncate, so the position they meant lies in [n, n + 1): the tracker follows the
+    /// middle of that pixel with a position and a speed and stays inside it. While the pixel
+    /// stays, it goes on only the way the pixel last changed (a slow move between two
+    /// changes), never back and never from rest; once the move has ended it stays where it is,
+    /// up to a pixel off the whole one (going back onto it would move the still picture).
     /// `exact`: the position the mover meant, when known (a DOLLY, a glide). `pinned`: at the
     /// map's edge (or at 0), where the picture can't move further: the whole pixel.
-    fn tick(&mut self, n: i32, moved: bool, pinned: bool, exact: Option<f64>) {
+    fn tick(&mut self, n: i32, last: i32, pinned: bool, exact: Option<f64>) {
         let whole = n as f64;
+        let moved = n != last;
         self.still = if moved { 0 } else { self.still + 1 };
+        if moved {
+            self.dir = (n - last).signum() as f64;
+        }
         if let Some(x) = exact {
-            *self = Axis { pos: x, vel: x - self.pos, still: self.still, mode: Mode::Exact };
+            *self = Axis { pos: x, vel: x - self.pos, mode: Mode::Exact, ..*self };
             return;
         }
         if pinned {
-            *self = Axis { still: self.still, ..Axis::at(n) };
+            *self = Axis { still: self.still, dir: self.dir, ..Axis::at(n) };
             return;
         }
         // An exact move ends where it was meant to; a tracked one when the pixel stays.
@@ -132,10 +138,6 @@ impl Axis {
         }
         if self.mode == Mode::Stopped {
             self.vel = 0.0;
-            self.pos += (whole - self.pos) * SETTLE;
-            if (whole - self.pos).abs() < SETTLED {
-                self.pos = whole;
-            }
             return;
         }
         let predicted = self.pos + self.vel;
@@ -148,6 +150,16 @@ impl Axis {
         } else if pos > whole + BAND {
             self.vel -= PULL * (pos - whole - BAND);
             pos = whole + BAND;
+        }
+        if !moved {
+            // The pull toward the pixel's middle would move a stopping camera back, or a still
+            // one off its pixel.
+            if (pos - self.pos) * self.dir <= 0.0 {
+                pos = self.pos;
+            }
+            if self.vel * self.dir < 0.0 {
+                self.vel = 0.0;
+            }
         }
         self.pos = pos;
     }
@@ -203,10 +215,9 @@ impl Track {
         let glide = glide.and_then(|g| exact_if(g, now));
         self.source = if dolly.is_some() { "dolly" } else if glide.is_some() { "glide" } else { "tracked" };
         let exact = dolly.or(glide);
-        let moved = (now.0 != self.game.0, now.1 != self.game.1);
         let pinned = pinned(now);
-        self.axes[0].tick(now.0, moved.0, pinned.0, exact.map(|e| e.0));
-        self.axes[1].tick(now.1, moved.1, pinned.1, exact.map(|e| e.1));
+        self.axes[0].tick(now.0, self.game.0, pinned.0, exact.map(|e| e.0));
+        self.axes[1].tick(now.1, self.game.1, pinned.1, exact.map(|e| e.1));
         self.before = self.previous;
         self.previous = self.current;
         self.current = (self.axes[0].pos, self.axes[1].pos);
@@ -523,17 +534,17 @@ mod tests {
         }
     }
 
-    /// A move of `speed` pixels a tick from 500 for 150 ticks, truncated as the movers do, with
+    /// A move of `speed` pixels a tick from 5000 for 150 ticks, truncated as the movers do, with
     /// 20 still ticks before and 60 after: the meant positions and the tracker's.
     fn track(speed: f64) -> (Vec<f64>, Vec<f64>) {
-        let meant: Vec<f64> = (0..230).map(|k| 500.0 + speed * (k as f64 - 20.0).clamp(0.0, 150.0)).collect();
-        let mut axis = Axis::at(500);
-        let mut last = 500;
+        let meant: Vec<f64> = (0..230).map(|k| 5000.0 + speed * (k as f64 - 20.0).clamp(0.0, 150.0)).collect();
+        let mut axis = Axis::at(5000);
+        let mut last = 5000;
         let tracked = meant
             .iter()
             .map(|&m| {
                 let n = m as i32;
-                axis.tick(n, n != last, false, None);
+                axis.tick(n, last, false, None);
                 last = n;
                 assert!(axis.pos >= n as f64 && axis.pos < n as f64 + 1.0, "{} outside pixel {n}", axis.pos);
                 axis.pos
@@ -556,10 +567,19 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_camera_comes_back_onto_its_pixel() {
-        let (meant, tracked) = track(0.89);
-        // Exactly on it, so the world isn't drawn moved by a remainder too small to see.
-        assert_eq!(tracked[229], (meant[229] as i32) as f64);
+    fn a_camera_never_moves_back_or_on_its_own() {
+        // Slow moves, and whole pixels a tick (edge scrolling), either way: still before the
+        // move, never a step back during it or after its last pixel, and still once it has
+        // ended (else the picture creeps up to a pixel off and back after the camera stopped).
+        for speed in [0.2, 0.3, 0.89, 1.67, 23.0, -0.3, -0.89, -1.67, -23.0] {
+            let (_, tracked) = track(speed);
+            assert!(tracked[..=20].iter().all(|&x| x == 5000.0), "speed {speed}: moved before: {:?}", &tracked[..=20]);
+            for k in 20..229 {
+                let step = tracked[k + 1] - tracked[k];
+                assert!(step * speed >= 0.0, "speed {speed}: step {step} back at tick {k}");
+            }
+            assert!(tracked[200..].iter().all(|&x| x == tracked[229]), "speed {speed}: moved after: {:?}", &tracked[200..]);
+        }
     }
 
     #[test]
@@ -567,11 +587,11 @@ mod tests {
         let mut axis = Axis::at(500);
         for k in 1..=100 {
             let x = 500.0 + 0.3 * k as f64;
-            axis.tick(x as i32, true, false, Some(x));
+            axis.tick(x as i32, (x - 0.3) as i32, false, Some(x));
             assert_eq!(axis.pos, x);
         }
         for _ in 0..20 {
-            axis.tick(530, false, false, None);
+            axis.tick(530, 530, false, None);
             assert_eq!(axis.pos, 530.0);
         }
     }
@@ -579,8 +599,8 @@ mod tests {
     #[test]
     fn at_the_map_edge_the_whole_pixel() {
         let mut axis = Axis::at(500);
-        axis.tick(501, true, false, None);
-        axis.tick(502, true, true, None);
+        axis.tick(501, 500, false, None);
+        axis.tick(502, 501, true, None);
         assert_eq!(axis.pos, 502.0);
     }
 }
