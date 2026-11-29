@@ -96,7 +96,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Add camera panning with two fingers on the trackpad [Medium]
 - Allow panning all scroll panels with two-finger trackpad motion [Medium]
 - On clicking a monster, also show its potential attack range, not only its possible movement [Medium]
-- Check on screen the item list's ammo (`item_list.rs`) out of battle (the backpack button and the give button there) and for a weapon whose hero has no stack of its ammo (the cell shows 0) [Low]
+- Check on screen the item list (`item_list.rs`) out of battle (the backpack button and the give button there: ammo and armour hidden, then listed), for a weapon whose hero has no stack of its ammo (the cell shows 0), and with Hutchens owning a weapon he can't use (listed with the "can't use" mark) [Low]
 - Check on screen the item order (`item_order.rs`) in the battle panel's item list and the inventory's three tabs with a full late-game bag (strikes, throwables, melee weapons, vests, healing items), and after a drop and a give [Low]
 - Show the weapon badges (damage and level, `item_badges.rs`) in the chest screen's item rows too (`f_00456c60` draws each picture with `fit_sprite_in_rect` in a rectangle on its stack; the hook needs that screen's rectangles) [Low]
 - Check on screen that a click while aiming that would hit no enemy (empty ground or only the party) does nothing but the refusal sound (`empty_attack.rs`), that a blast reaching an enemy and a hero still goes off, and that the Time Bomb, Decoy (refused on a taken tile) and Napalm Launcher, a barrel and an air strike still work [Medium]

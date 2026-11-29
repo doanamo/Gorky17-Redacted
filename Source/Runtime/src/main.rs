@@ -344,9 +344,9 @@ pub struct State {
     /// --original-item-list-switch: the battle panel's item list closes when the active hero
     /// changes, as in the original (panel_hero.rs).
     pub original_item_list_switch: bool,
-    /// --original-item-list-ammo: the item list shows ammo as entries of their own also outside
-    /// a give, as in the original (item_list.rs).
-    pub original_item_list_ammo: bool,
+    /// --original-item-list-entries: the item list shows ammo and armour also outside a give, as
+    /// in the original (item_list.rs).
+    pub original_item_list_entries: bool,
     /// --original-item-order: the item list and the inventory screen's bag keep the game's order
     /// (item_order.rs).
     pub original_item_order: bool,
@@ -797,7 +797,7 @@ fn game() {
         original_console: flag("--original-console"),
         level: value("--level"),
         original_item_list_switch: flag("--original-item-list-switch"),
-        original_item_list_ammo: flag("--original-item-list-ammo"),
+        original_item_list_entries: flag("--original-item-list-entries"),
         original_item_order: flag("--original-item-order"),
         original_hud: flag("--original-hud"),
         original_item_use: flag("--original-item-use"),

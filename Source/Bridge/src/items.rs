@@ -164,6 +164,9 @@ pub const PLACE_BAG: u32 = 1;
 pub const PLACE_HAND: u32 = 0xb;
 /// The kind number of ammo: the item keeps a count, and taking more adds to a stack.
 pub const KIND_AMMO: u32 = 10;
+/// The kind number of armour (the vests): it is worn from the inventory screen's armour slot;
+/// neither use mode applies it.
+pub const KIND_ARMOUR: u32 = 0x1e;
 /// A kind number of plain items, which are given with `set_item_owner` and keep their object;
 /// the healing items have it.
 pub const KIND_PLAIN: u32 = 0x14;

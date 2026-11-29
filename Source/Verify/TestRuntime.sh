@@ -15,7 +15,7 @@
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
 #   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
 #   items    the item list panel in columns, a click on an item of the second column, ammo
-#            left out of the plain list (~25 s)
+#            and armour left out of the plain list (~40 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   all      every group (smoke too), side by side (~45 s)
@@ -581,6 +581,15 @@ group_items() {
     expect "items: plain list ends at frame 1150" "$code" 4
     expect "items: plain list without ammo"    "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 5 rows, 2 columns"
     same "items: picture of the plain list" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
+    # The plain list again with two vests given to the hero (save_repair.rs: Item_New): armour is
+    # left out like the ammo (7 entries); --original-item-list-entries lists all 10 (the vests one).
+    local vests="150;ammo ci_vest.s Sullivan 1;ammo ci_vest.s Sullivan 1"
+    use_battle_save "$d/VestLoad"
+    run "$d/vest.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/VestLoad" --repair-items "$vests"
+    expect "items: plain list without armour"  "$(grep -E '^gorky17: item list: ' "$d/vest.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 5 rows, 2 columns"
+    use_battle_save "$d/VestOrigLoad"
+    run "$d/vest_orig.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/VestOrigLoad" --repair-items "$vests" --original-item-list-entries
+    expect "items: original list with armour"  "$(grep -E '^gorky17: item list: ' "$d/vest_orig.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "10 entries, 5 rows, 2 columns"
 }
 
 group_direct3d() {

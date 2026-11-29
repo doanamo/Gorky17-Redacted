@@ -7,8 +7,9 @@
 //! items at x 6-80, a scroll bar track at x 81-100; frame 1: the scroll handle) drawn at the
 //! panel's position (83, 185). Four item cells, a table of four rectangles in the data (left,
 //! top, right, bottom, relative to the panel: 74x52 pixels, 53 apart). The list object holds the
-//! number of entries and the entries (each: number owned, the item, a "used" flag); the list is
-//! sorted when it opens (`item_list_fill_and_sort` `f_004b1510`; reordered by item_order.rs). The scroll bar is a
+//! number of entries and the entries (each: number owned, the item, a "can't use" flag); the list
+//! is filled and sorted when it opens (`item_list_fill_and_sort` `f_004b1510`: the bag's healing
+//! items, armour, ammo above 0 and weapons; reordered by item_order.rs). The scroll bar is a
 //! widget in the panel (`scroll_widget_update` `f_004aea50` handles the mouse, wheel and keys,
 //! `scroll_widget_position` `f_004ae970` returns its position: the first item shown; range 0 to
 //! count - 4, kept per hero). The update shows
@@ -33,11 +34,13 @@
 //! ammo shows them in its cell the way the battle panel shows them for the weapon in hand
 //! (`draw_charges`, `draw_ammo`), which the original list never did.
 //!
-//! **Ammo entries** are left out (`shown`), since each weapon shows its ammo: the list keeps the
-//! things a hero uses. They stay while a give picks its item (`ITEM_PICKING`: the panel's give
-//! button opens the list for that), so ammo can still be handed to another hero, and with
-//! `--original-item-list-ammo`. The list is filled and sorted as before; only what is drawn and
-//! clicked skips them, so the order is the list's.
+//! **Ammo and armour entries are left out** (`shown`): each weapon shows its own ammo, and armour
+//! is worn only from the inventory screen's armour slot (both use modes apply healing items
+//! alone). The weapons the hero can't use stay, with the game's "can't use" mark, so the player
+//! sees they are there. Ammo and armour stay while a give picks its item (`ITEM_PICKING`: the
+//! panel's give button opens the list for that), so they can still be handed to another hero,
+//! and with `--original-item-list-entries`. The list is filled and sorted as before (item_order.rs);
+//! only what is drawn and clicked skips them, so the order is kept.
 
 use crate::state;
 use bridge::battle::{BATTLE_RUNNING, enter_aim_mode, enter_battle_give_item_mode, enter_battle_use_item_mode, enter_give_item_mode, enter_use_item_mode};
@@ -45,7 +48,7 @@ use bridge::canvas::{draw_text, draw_text_centred};
 use bridge::heroes::{ACTIVE_HERO, Hero, draw_portrait, hero_update_held, hero_weapon_listed};
 use bridge::input::{LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, mouse_button_pressed};
 use bridge::interface::item_tooltip_set;
-use bridge::items::{Item, KIND_AMMO, PLACE_BAG, PLACE_HAND, find_owner_item_stack, item_set_place};
+use bridge::items::{Item, KIND_AMMO, KIND_ARMOUR, PLACE_BAG, PLACE_HAND, find_owner_item_stack, item_set_place};
 use bridge::panel::{
     ITEM_LIST_CELL, ITEM_LIST_OPEN, ITEM_PICKING, ItemList, ItemListEntry, PANEL_SPRITES, item_list_close, panel_ammo_refresh,
     scroll_widget_set, scroll_widget_update,
@@ -100,9 +103,10 @@ const BATTERY_DX: i32 = 3;
 const BATTERY_DY: i32 = 34;
 const CHARGES_DX: i32 = 24;
 const CHARGES_DY: i32 = 43;
-/// The frame of an item's sprite set the list draws, and the panel's frame marking an item in use.
+/// The frame of an item's sprite set the list draws, and the panel's frame marking an item the
+/// hero can't use.
 const ITEM_FRAME: u32 = 1;
-const USED_MARK: u32 = 0x2b;
+const UNUSABLE_MARK: u32 = 0x2b;
 /// The frame of the panel's sprite set (game_box.spr) for ammo, drawn where the battery is.
 const FRAME_AMMO: u32 = 0x2c;
 /// The frames of the panel's sprite set (game_box.spr, 21x20) for charges: a red battery (drawn
@@ -170,12 +174,14 @@ fn entry(this: ItemList, index: i32) -> Option<ItemListEntry> {
     this.entries().get()?.entry(index as u32).get()
 }
 
-/// The entries the list shows, as indices of the game's list: all but ammo, or all of them while
-/// a give picks its item or with `--original-item-list-ammo`.
+/// The entries the list shows, as indices of the game's list: all but ammo and armour, or all of
+/// them while a give picks its item or with `--original-item-list-entries`.
 fn shown(this: ItemList) -> Vec<i32> {
-    let all = ITEM_PICKING.get() || state().original_item_list_ammo;
-    let is_ammo = |i: i32| entry(this, i).and_then(|e| e.item().get()).is_some_and(|item| item.kind_number() == KIND_AMMO);
-    (0..this.count().get()).filter(|&i| all || !is_ammo(i)).collect()
+    let all = ITEM_PICKING.get() || state().original_item_list_entries;
+    let hidden = |i: i32| {
+        entry(this, i).and_then(|e| e.item().get()).is_some_and(|item| matches!(item.kind_number(), KIND_AMMO | KIND_ARMOUR))
+    };
+    (0..this.count().get()).filter(|&i| all || !hidden(i)).collect()
 }
 
 /// The screen rectangle (left, top, right, bottom) of item number `n` (counted from the first
@@ -450,8 +456,8 @@ pub fn draw(this: ItemList) -> Flow {
             draw_ammo(item, hero, r);
         }
         crate::game::items::item_badges::draw(item, ACTIVE_HERO.get(), r.0, r.1, r.2, r.3);
-        if entry.used().get() {
-            with_rect(r.0 - 1, r.1, r.2, r.3, |rect| draw_portrait(Some(rect), PANEL_SPRITES.get(), USED_MARK));
+        if entry.unusable().get() {
+            with_rect(r.0 - 1, r.1, r.2, r.3, |rect| draw_portrait(Some(rect), PANEL_SPRITES.get(), UNUSABLE_MARK));
         }
     }
     Flow::Done(())

@@ -63,7 +63,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Interface
 - **Continue** in the main menu: loads the newest save. `continue_game.rs`. Off: none.
 - **Quick save and load**: F5/Cmd+S and F9/Cmd+L, slot 31, with a fading toast. `quick_save.rs`. Off: none.
-- **Item grid** in the battle panel: up to 30 items; weapons show their ammo or charges as the weapon slot does, and ammo is listed only when picking what to give. `item_list.rs`. Off: `--original-item-list-ammo` (ammo listed; the grid stays).
+- **Item grid** in the battle panel: up to 30 items; weapons show their ammo or charges as the weapon slot does; ammo and armour are listed only when picking what to give. `item_list.rs`. Off: `--original-item-list-entries` (all listed; the grid stays).
 - **Item order** in the battle panel's item list and the inventory's bag: weapons, ammo, one-use strikes and bombs, throwables, Decoy, melee weapons, Matches, utility, healing; strongest first in each, ammo in its weapons' order. `item_order.rs`. Off: `--original-item-order`.
 - **Item list stays open** when the active hero changes. `panel_hero.rs`. Off: `--original-item-list-switch`.
 - **Item tooltips** show damage, level, shields or HP. `item_tooltip.rs`. Off: none.

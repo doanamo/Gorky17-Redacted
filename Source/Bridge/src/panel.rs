@@ -51,9 +51,10 @@ pub struct ItemListEntry {
     /// The item (the first of them).
     #[at(0x4)]
     item: Option<Item>,
-    /// The item is in use (equipped): the list marks it.
+    /// The active hero can't use it: `hero_weapon_listed` (`f_00481f50`) when the list is filled.
+    /// The list marks it, and a click takes it in hand without the aim.
     #[at(0x8)]
-    used: bool,
+    unusable: bool,
 }
 
 /// A scroll bar widget.
@@ -260,7 +261,7 @@ pub fn item_list_close(this: ItemList);
 #[game_function(0x004b_12f0, thiscall, sure, hook = replace)]
 pub fn item_list_draw(this: ItemList);
 
-/// Fills the item list with the active hero's bag items (weapons, ammo with a count, kinds 0x14 and 0x1e; one entry per id, counted), then orders them: each weapon followed by its ammo, the other ammo, the rest, each in the location's object order; hooked (item_order.rs).
+/// Fills the item list with the active hero's bag items (weapons, ammo with a count, kinds 0x14 (healing) and 0x1e (armour); one entry per id, counted, the "can't use" flag from hero_weapon_listed), then orders them: each weapon followed by its ammo, the other ammo, the rest, each in the location's object order; hooked (item_order.rs).
 #[game_function(0x004b_1510, thiscall, sure, hook = replace)]
 pub fn item_list_fill_and_sort(this: ItemList);
 
