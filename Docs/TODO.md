@@ -1,6 +1,7 @@
 # TODO
 
 Future tasks to consider. Not a plan: just things worth remembering.
+It holds real problems and ideas, mostly raised by the user, that are separate from the work at hand. Work related to a change, and checking that it is right, is done in that change, not filed here (`AGENTS.md`, Working style).
 Kept separate from `PROJECT.md` so it stays out of the working context.
 
 ## How tasks are filed
