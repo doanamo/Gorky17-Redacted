@@ -25,11 +25,11 @@
 //!   meanwhile is skipped; a battle stops the rest.
 //! - **The face:** the push button's face from the panel's picture (game_box.spr frame 0), its
 //!   icon painted over with the face's own background (a Coons patch from the pixels around it),
-//!   then the round lid badge of the Medical Kit's picture (icons\ultrahealer.spr), its
-//!   perspective undone and its colours brought to the panel icons' pale green, with the icons'
-//!   shadow. Pressed, the face is darker, shadowed at the top and left, and the badge one pixel
-//!   down and right, as the game's pressed buttons. Built from the release's own pictures once
-//!   per panel sprite set; drawn after the panel, then the button's shutter again over it.
+//!   then a raised cross drawn here in the panel icons' pale green (lit from above, a bevel light
+//!   at the top and left, dark at the bottom and right) over a soft dark shadow down and left of
+//!   it, as the icons have. Pressed, the face is darker, shadowed at the top and left, and the
+//!   cross one pixel down and right, as the game's pressed buttons. Made once per panel sprite
+//!   set; drawn after the panel, then the button's shutter again over it.
 
 use crate::state;
 use bridge::Flow;
@@ -40,10 +40,8 @@ use bridge::items::{Item, KIND_PLAIN, PLACE_BAG, use_healing_item};
 use bridge::panel::{
     BUTTON_SHUTTERS, HOVERED_BUTTON, INVENTORY_BUTTON, PANEL_BUTTONS, PANEL_SPRITES, PRESSED_BUTTON, PUSH_BUTTON, panel_button_available,
 };
-use bridge::program::game_file_path;
 use bridge::renderer::SCREEN_FORMAT;
-use bridge::sprites::{SPRITE_CLIP, SPRITE_LIBRARY, SPRITE_TARGET, SpriteSet, draw_sprite_frame, load_sprite_set};
-use bridge::with_game_str;
+use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame};
 use bridge::world::{self, WorldObject};
 use std::sync::Mutex;
 
@@ -250,20 +248,19 @@ const BUTTON_Y: i32 = 21;
 /// The push icon's box in the face (x 192-215, y 29-57 of the picture), painted over from the
 /// pixels just around it.
 const PATCH: (usize, usize, usize, usize) = (1, 6, 26, 36);
-/// The Medical Kit picture's lid badge (frame 0, 152 x 94): an ellipse around (79, 29) with
-/// radii 29 and 13; its cross leans by SHEAR (x per y) and TILT (y per x).
-const BADGE_CENTRE: (f64, f64) = (79.0, 29.0);
-const BADGE_RADII: (f64, f64) = (29.0, 13.0);
-const SHEAR: f64 = 0.35;
-const TILT: f64 = -0.12;
-/// The badge's diameter in the face and where it goes (its corner in the face).
-const BADGE: usize = 22;
-const BADGE_AT: (usize, usize) = (4, 8);
-/// The panel icons' colours from dark to light (the push icon's own range), by brightness.
-const RAMP: [(f64, [f64; 3]); 4] = [(0.0, [24.0, 28.0, 16.0]), (0.45, [90.0, 104.0, 80.0]), (0.8, [156.0, 174.0, 148.0]), (1.0, [204.0, 222.0, 198.0])];
-/// The Medical Kit's picture and the kind `game_file_path` takes for it.
-const ICON_FILE: &[u8] = b"icons\\ultrahealer.spr";
-const SPRITE_FILE_KIND: u32 = 1;
+/// The cross: CROSS × CROSS pixels with arms ARM wide, its corner in the face (centred on the
+/// button's inside).
+const CROSS: usize = 20;
+const ARM: usize = 8;
+const CROSS_AT: (usize, usize) = (5, 9);
+/// Its shadow: the cross moved 2 left and 2 down, the face darkened to SHADOW under it and to
+/// SHADOW_EDGE one pixel around that.
+const SHADOW_OFFSET: (i64, i64) = (-2, 2);
+const SHADOW: f64 = 0.35;
+const SHADOW_EDGE: f64 = 0.65;
+/// The panel icons' colours from dark to light (the push and defend icons' own range), by
+/// brightness.
+const RAMP: [(f64, [f64; 3]); 4] = [(0.0, [24.0, 28.0, 16.0]), (0.45, [90.0, 104.0, 80.0]), (0.8, [156.0, 174.0, 148.0]), (1.0, [214.0, 230.0, 206.0])];
 
 /// The faces made for a panel sprite set: plain and pressed, FACE_W × FACE_H screen pixels.
 struct Faces {
@@ -272,8 +269,6 @@ struct Faces {
     pressed: Vec<u16>,
 }
 static FACES: Mutex<Option<Faces>> = Mutex::new(None);
-/// Our own reference to the Medical Kit's picture (None until first needed).
-static ICON: Mutex<Option<SpriteSet>> = Mutex::new(None);
 
 /// The screen format's channels as (bits, shift): blue, green, red (red shifted furthest left).
 fn channels() -> [(u32, u32); 3] {
@@ -299,10 +294,6 @@ fn to_pixel(rgb: [f64; 3], format: [(u32, u32); 3]) -> u16 {
     [b, g, r].iter().zip(format).map(|(&v, (bits, at))| ((v.clamp(0.0, 255.0) as u32 >> (8 - bits)) << at) as u16).fold(0, |a, v| a | v)
 }
 
-fn brightness(c: [f64; 3]) -> f64 {
-    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
-}
-
 /// Fills the inside of the box (x0, y0)-(x1, y1) of `face` from its edges (a Coons patch).
 fn patch(face: &mut [[f64; 3]], (x0, y0, x1, y1): (usize, usize, usize, usize)) {
     let at = |x: usize, y: usize| y * FACE_W + x;
@@ -319,39 +310,29 @@ fn patch(face: &mut [[f64; 3]], (x0, y0, x1, y1): (usize, usize, usize, usize)) 
     }
 }
 
-/// The badge: BADGE × BADGE colours (None outside the round), from the Medical Kit's frame 0.
-fn badge(icon: &crate::platform::mac::cursor::Frame, format: [(u32, u32); 3]) -> Vec<Option<[f64; 3]>> {
-    const SAMPLES: usize = 4;
-    let mut badge = vec![None; BADGE * BADGE];
-    for (i, out) in badge.iter_mut().enumerate() {
-        let (tx, ty) = (i % BADGE, i / BADGE);
-        let (mut sum, mut hits, mut inside) = ([0.0; 3], 0, 0);
-        for s in 0..SAMPLES * SAMPLES {
-            let u = (tx as f64 + ((s % SAMPLES) as f64 + 0.5) / SAMPLES as f64) / BADGE as f64 * 2.0 - 1.0;
-            let v = (ty as f64 + ((s / SAMPLES) as f64 + 0.5) / SAMPLES as f64) / BADGE as f64 * 2.0 - 1.0;
-            if u * u + v * v > 1.0 {
-                continue;
-            }
-            inside += 1;
-            let x = BADGE_CENTRE.0 + u * BADGE_RADII.0 + SHEAR * v * BADGE_RADII.1;
-            let y = BADGE_CENTRE.1 + v * BADGE_RADII.1 + TILT * u * BADGE_RADII.0;
-            if x < 0.0 || y < 0.0 || x as usize >= icon.width || y as usize >= icon.height {
-                continue;
-            }
-            if let Some(p) = icon.pixels[y as usize * icon.width + x as usize] {
-                let c = to_rgb(p, format);
-                (0..3).for_each(|k| sum[k] += c[k]);
-                hits += 1;
-            }
-        }
-        if inside > 0 && hits * 2 >= SAMPLES * SAMPLES {
-            *out = Some(sum.map(|v| v / hits as f64));
-        }
+/// Whether (x, y) of the cross's box is on the cross.
+fn on_cross(x: i64, y: i64) -> bool {
+    let (size, arm) = (CROSS as i64, ARM as i64);
+    let band = |v: i64| ((size - arm) / 2..(size + arm) / 2).contains(&v);
+    (0..size).contains(&x) && (0..size).contains(&y) && (band(x) || band(y))
+}
+
+/// The cross's brightness at (x, y), 0-1: lit from above, its top and left edges light, its
+/// bottom and right edges dark (a raised bevel two pixels deep).
+fn cross_light(x: i64, y: i64) -> f64 {
+    let mut t = 0.82 - 0.30 * y as f64 / (CROSS - 1) as f64;
+    let open = |dx: i64, dy: i64| !on_cross(x + dx, y + dy);
+    if open(0, -1) || open(-1, 0) {
+        t += 0.22;
+    } else if open(0, -2) || open(-2, 0) {
+        t += 0.09;
     }
-    // Its brightness, stretched over its own range, picks the colour on the icons' ramp.
-    let lights: Vec<f64> = badge.iter().flatten().map(|&c| brightness(c)).collect();
-    let (low, high) = lights.iter().fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
-    badge.iter().map(|c| c.map(|c| ramp(((brightness(c) - low) / (high - low).max(1.0)).clamp(0.0, 1.0)))).collect()
+    if open(0, 1) || open(1, 0) {
+        t -= 0.30;
+    } else if open(0, 2) || open(2, 0) {
+        t -= 0.12;
+    }
+    t.clamp(0.0, 1.0)
 }
 
 /// The icons' colour at `t` (0 dark, 1 light).
@@ -366,44 +347,39 @@ fn ramp(t: f64) -> [f64; 3] {
     RAMP[RAMP.len() - 1].1
 }
 
-/// The face with the badge at `(x, y)`: its shadow one pixel down and left (the background
-/// halved where the badge doesn't cover it), then the badge.
-fn with_badge(face: &[[f64; 3]], badge: &[Option<[f64; 3]>], (x, y): (usize, usize)) -> Vec<[f64; 3]> {
+/// The face with the cross at `(x, y)`: its shadow first, then the cross.
+fn with_cross(face: &[[f64; 3]], (x, y): (usize, usize)) -> Vec<[f64; 3]> {
     let mut out = face.to_vec();
-    let covered = |bx: i64, by: i64| bx >= 0 && by >= 0 && (bx as usize) < BADGE && (by as usize) < BADGE && badge[by as usize * BADGE + bx as usize].is_some();
-    for by in 0..BADGE as i64 {
-        for bx in 0..BADGE as i64 {
-            let (sx, sy) = (bx - 1, by + 1);
-            if covered(bx, by) && !covered(sx, sy) {
-                let at = (y as i64 + sy) as usize * FACE_W + (x as i64 + sx) as usize;
-                out[at] = out[at].map(|v| v / 2.0);
-            }
+    let (x, y) = (x as i64, y as i64);
+    for fy in 0..FACE_H as i64 {
+        for fx in 0..FACE_W as i64 {
+            // Where this face pixel falls in the shadow's box.
+            let (sx, sy) = (fx - x - SHADOW_OFFSET.0, fy - y - SHADOW_OFFSET.1);
+            let factor = if on_cross(sx, sy) {
+                SHADOW
+            } else if (-1..=1).any(|dx| (-1..=1).any(|dy| on_cross(sx + dx, sy + dy))) {
+                SHADOW_EDGE
+            } else {
+                continue;
+            };
+            let at = fy as usize * FACE_W + fx as usize;
+            out[at] = out[at].map(|v| v * factor);
         }
     }
-    for (i, c) in badge.iter().enumerate() {
-        if let Some(c) = c {
-            out[(y + i / BADGE) * FACE_W + x + i % BADGE] = *c;
+    for cy in 0..CROSS as i64 {
+        for cx in 0..CROSS as i64 {
+            if on_cross(cx, cy) {
+                out[(y + cy) as usize * FACE_W + (x + cx) as usize] = ramp(cross_light(cx, cy));
+            }
         }
     }
     out
 }
 
-/// The Medical Kit's picture, loaded the first time.
-fn icon() -> Option<SpriteSet> {
-    let loaded = *ICON.lock().unwrap();
-    loaded.or_else(|| {
-        let icon = with_game_str(ICON_FILE, |file| load_sprite_set(SPRITE_LIBRARY, game_file_path(SPRITE_FILE_KIND, file)));
-        *ICON.lock().unwrap() = icon;
-        icon
-    })
-}
-
-/// Makes the faces from the panel's picture and the Medical Kit's.
+/// Makes the faces from the panel's picture.
 fn make_faces(set: SpriteSet) -> Option<Faces> {
-    use crate::platform::mac::cursor::guest_frame;
     let format = channels();
-    let panel = guest_frame(set, 0)?;
-    let medkit = guest_frame(icon()?, 0)?;
+    let panel = crate::platform::mac::cursor::guest_frame(set, 0)?;
     if panel.width < FACE_X as usize + FACE_W || panel.height < FACE_Y as usize + FACE_H {
         return None;
     }
@@ -414,8 +390,7 @@ fn make_faces(set: SpriteSet) -> Option<Faces> {
         }
     }
     patch(&mut face, PATCH);
-    let badge = badge(&medkit, format);
-    let plain = with_badge(&face, &badge, BADGE_AT);
+    let plain = with_cross(&face, CROSS_AT);
     // Pressed: darker, and darker still in the top three rows and left three columns.
     let dark: Vec<[f64; 3]> = face
         .iter()
@@ -425,7 +400,7 @@ fn make_faces(set: SpriteSet) -> Option<Faces> {
             c.map(|v| v * f)
         })
         .collect();
-    let pressed = with_badge(&dark, &badge, (BADGE_AT.0 + 1, BADGE_AT.1 + 1));
+    let pressed = with_cross(&dark, (CROSS_AT.0 + 1, CROSS_AT.1 + 1));
     let pack = |v: Vec<[f64; 3]>| v.into_iter().map(|c| to_pixel(c, format)).collect();
     Some(Faces { set, plain: pack(plain), pressed: pack(pressed) })
 }
