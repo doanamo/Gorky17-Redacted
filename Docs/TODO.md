@@ -107,6 +107,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Show a short on-screen note ("Interface hidden: press Space") while the panel is hidden: Space flips the "panel shown" byte 0x5247d0 in `game_keys_update` (`f_0045a870`) with no message, and the HUD looked lost after accidental presses; `hud_restore.rs` already restores it at battles, cutscenes and location changes [Low]
 - Move the quick save toast's texts ("quick save" and the others, `quick_save.rs`, English only) into `texts.txt` with all six languages [Low]
 - Check our German, Spanish, French and Russian lines of `texts.txt` against those releases (only English and Polish have been compared with their release's own texts): their style next to the game's own status labels (string.tab 526-530), and that the Russian release's fonts draw Windows-1251 Cyrillic [Low]
+- Show a hero hidden behind an enemy's body (e.g. behind the Puppet, whose back is its only weak side) as a see-through outline drawn over the enemy, in every battle; off with an `--original-…` switch [Medium]
 
 ## Gameplay
 
@@ -131,6 +132,7 @@ Things the original game does on purpose or by oversight that the port could do 
 - Redesign stat distribution: players dump every point into Luck, because it is unclear what each stat does and why there is a choice. Make each stat's effect clear and give the choice a real trade-off [Medium]
 - The flammable status effect should last longer than one player turn [Medium]
 - Items that make enemies flammable (e.g. vodka) do almost nothing: the status should clearly raise fire damage, also on enemies already weak to fire, and on flame-resistant enemies (where it now has no effect) it could remove or reduce the resistance instead of being cancelled by it [Medium]
+- Soften the Puppet's front (`04__city_passing`): its own hit function passes on a tenth of the damage (at least 4) unless the attacker is behind it (`RUNTIME.md`, "Attacks: hit chance and damage"), so most hits feel like none, and fighting from behind hides the hero behind its body. Let the front and sides take e.g. half and keep the back as the weak spot (a hook on `f_004e1bb0`, off with an `--original-…` switch) [Medium]
 
 ## Settings
 
