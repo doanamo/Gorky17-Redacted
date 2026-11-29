@@ -118,6 +118,22 @@ impl Files {
         self.locate(windows_path).filter(|p| p.is_file())
     }
 
+    /// The names in a game folder, Saves/ and Game/ together (each once, spelled as first found),
+    /// for code that reads the game's files itself. Read only.
+    pub fn folder_names(&self, windows_path: &str) -> Vec<String> {
+        let Some(parts) = Self::parts(windows_path) else { return Vec::new() };
+        let mut names: Vec<String> = Vec::new();
+        for folder in self.folders.iter().filter_map(|f| Self::find_in(f, &parts)) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
     /// Where `parts` goes in Saves/: existing folders and files matched without regard to
     /// case, the rest spelled as the game spells it.
     fn saves_path(&self, parts: &[String]) -> PathBuf {
@@ -614,6 +630,17 @@ mod tests {
         assert_eq!(f.create_folder("dat\\new"), Ok(())); // parent only in Game/: fine
         assert!(saves.join("dat/new").is_dir());
         assert_eq!(f.create_folder("no\\such"), Err(ERROR_PATH_NOT_FOUND));
+    }
+
+    #[test]
+    fn folder_names_join_saves_and_game() {
+        let (mut f, _game, _saves) = folders("names");
+        f.open("dat\\Original.txt", true, OPEN_EXISTING).unwrap(); // copied into Saves/dat: listed once
+        f.open("dat\\Mine.txt", true, CREATE_NEW).unwrap();
+        let mut names = f.folder_names("DAT");
+        names.sort();
+        assert_eq!(names, ["Mine.txt", "Original.txt"]);
+        assert!(f.folder_names("no\\such").is_empty());
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, hud_restore, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, health_repair, hud_restore, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party};
 use crate::game::menus::{console, continue_game, loading, quick_save, soundtrack, video_skip};
 use crate::game::motion::{blood, effects, facing_arrows, popup_slide, selection_brackets, shock_fade, ui_mouse};
@@ -70,6 +70,7 @@ pub fn install() {
         battle::fighter_take_hit::replace(enemy_moves::take_hit),
         bridge::crt::rand::replace(enemy_moves::rand),
         location::level_init::entry(|| {
+            health_repair::check_next_tick();
             enemy_health::level_made();
             double_hit::level_made();
         }),
@@ -235,9 +236,16 @@ pub fn install() {
         world::world_object_remove::replace(party::removed),
         menu::build_main_menu::replace(continue_game::build_menu),
         menu::menu_refresh::replace(quick_save::refresh_menu),
+        // A loaded save's characters: health raised by older builds put back (health_repair.rs).
+        menu::load_game::replace(|path| {
+            menu::load_game::original(path);
+            health_repair::check_next_tick();
+            Flow::Done(())
+        }),
         // The location's tick (zoom_step, the projection, actors): the base zoom first.
         location::debug_keys_update::replace(|| {
             widescreen::sync_zoom();
+            health_repair::tick();
             enemy_health::tick();
             double_hit::tick();
             quick_save::frame()

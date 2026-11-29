@@ -203,6 +203,6 @@ pub fn game_state_blocks_save() -> bool;
 #[game_function(0x0047_2020, cdecl, sure)]
 pub fn save_game(path: GameStr, name: GameStr);
 
-/// Loads the save at the path (the load slot's click, continue_game.rs, quick_save.rs); fades and changes location.
-#[game_function(0x0047_2400, cdecl, sure)]
+/// Loads the save at the path (the load slot's click, continue_game.rs, quick_save.rs); fades and changes location; hooked (health_repair.rs).
+#[game_function(0x0047_2400, cdecl, sure, hook = replace)]
 pub fn load_game(path: GameStr);
