@@ -1,10 +1,12 @@
-//! weapon_levels.rs: a hero's weapon levels go on past 10 to 20, and each level past 10 adds 1
-//! to the weapon's maximum damage in the roll. Off: `--original-weapon-levels`.
+//! weapon_levels.rs: a hero's weapon levels go on past 10 to 20, and the damage goes on rising
+//! with them as it does to 10: 5% of the weapon's damage a level, 125% at level 15 and 150% at 20.
+//! Off: `--original-weapon-levels`.
 //!
 //! **The original** (`RUNTIME.md`, "Weapon levels"): each hit a hero lands with a weapon counts
 //! in its weapon list (`hero_weapon_hit`), and the level goes up when the count reaches the
-//! game's table, 28 hits for level 10, the cap. The damage roll centres on 10 × the level in
-//! percent and caps it at 100, so levels past 10 would add nothing there.
+//! game's table, 28 hits for level 10, the cap. The damage roll centres on (1 + level / 10) / 2
+//! of the weapon's damage, 55% at level 1 to 100% at 10, a straight line, and caps there: the
+//! skill at 100 and the roll's result at 1.
 //!
 //! **The hooks:**
 //! - `hero_weapon_hit`: from level 10 on, the hit count goes on to the levels of
@@ -12,13 +14,14 @@
 //!   original runs. The count is the original's, never reset, so a weapon that reached 10 with
 //!   more hits than level 11 needs goes up one level a hit until it has caught up. Returning 1
 //!   gives the original's level-up message.
-//! - `weapon_attack_roll`: for a hero's attack with a weapon past level 10, the weapon's damage
-//!   is 1 higher a level ([`damage_bonus`]) while the original rolls, and put back after it. The
-//!   roll then works from the higher maximum as from any: range efficiency, the roll's spread
-//!   (bad rolls included), critical hits and rage all apply to it. A weapon of no damage (the
-//!   ones that only cause a state) and the attack kinds the roll leaves alone get none. The
-//!   inventory, which shows the weapon's damage, never sees the change.
-//! - The attack preview's cards work from the same higher damage (`attack_preview.rs`).
+//! - `weapon_attack_roll`: for a hero's attack with a weapon past level 10, the original's
+//!   rolled damage is multiplied by (10 + level) / 20 ([`damage_share`], [`scaled`]), rounded:
+//!   the line continued, every weapon by its own damage. It is the same as lifting both caps to
+//!   the level: the roll keeps its shape around the higher centre, bad rolls included, and
+//!   critical hits and rage, multipliers too, come out the same. A miss and a hit of no damage
+//!   stay; the attack kinds the roll leaves alone get nothing. The inventory keeps the weapon's
+//!   own damage.
+//! - The attack preview's cards scale their range the same way (`attack_preview.rs`).
 
 use bridge::Flow;
 use bridge::battle::{Unit, weapon_attack_roll};
@@ -48,27 +51,30 @@ fn after_hit(level: i32, hits: i32) -> Option<i32> {
     })
 }
 
-/// The extra damage of a weapon level: 1 for each level past 10.
-fn bonus_for_level(level: i32) -> i32 {
-    (level.min(CAP) - ORIGINAL_CAP).max(0)
+/// The share of the rolled damage a weapon level past 10 gives, in twentieths: 10 + the level
+/// (21 at 11, 25 at 15, 30 at 20); None at 10 or below.
+fn share_for_level(level: i32) -> Option<i32> {
+    (level > ORIGINAL_CAP).then(|| ORIGINAL_CAP + level.min(CAP))
 }
 
-/// What the attacker's levels with the weapon add to its maximum damage in the roll: 1 for each
-/// of a hero's levels past 10; 0 for an enemy, a weapon of no damage, the attack kinds the roll
-/// leaves alone or with the switch off.
-pub fn damage_bonus(attacker: Unit, weapon: Item) -> i32 {
+/// The rolled damage times a share in twentieths, rounded; a miss (below 0) and 0 stay.
+pub fn scaled(damage: i32, share: i32) -> i32 {
+    if damage > 0 { (damage * share + 10) / 20 } else { damage }
+}
+
+/// The share of the rolled damage the attacker's level with the weapon gives, in twentieths
+/// ([`share_for_level`]): None for an enemy, a hero at level 10 or below, the attack kinds the
+/// roll leaves alone or with the switch off.
+pub fn damage_share(attacker: Unit, weapon: Item) -> Option<i32> {
     if !crate::state().weapon_levels {
-        return 0;
+        return None;
     }
     let kind = weapon.attack_kind().get_checked().map_or(0, |k| k.get());
-    let damage = weapon.damage().get_checked().map_or(0, |d| d.get());
-    if UNROLLED_KINDS.contains(&kind) || damage <= 0 {
-        return 0;
+    if UNROLLED_KINDS.contains(&kind) {
+        return None;
     }
-    match attacker.object().as_hero() {
-        Some(hero) => bonus_for_level(item_level_for_hero(hero, weapon.id().get())),
-        None => 0,
-    }
+    let hero = attacker.object().as_hero()?;
+    share_for_level(item_level_for_hero(hero, weapon.id().get()))
 }
 
 /// The hero's weapon list entry for the weapon.
@@ -99,24 +105,22 @@ pub fn hit(hero: Hero, item_id: u32, _unused: u32) -> Flow<u32> {
     Flow::Done(1)
 }
 
-/// Hook on `weapon_attack_roll`: the original rolls with the weapon's damage raised by a hero's
-/// levels past 10, put back after.
+/// Hook on `weapon_attack_roll`: the original's rolled damage times a hero's share past level 10.
 pub fn roll(weapon: Item, attacker: Option<Unit>, x: i32, y: i32, to_x: i32, to_y: i32) -> Flow<u32> {
-    let bonus = attacker.map_or(0, |a| damage_bonus(a, weapon));
-    let Some(damage) = weapon.damage().get_checked().filter(|_| bonus > 0) else { return Flow::RunOriginal };
-    let own = damage.get();
-    damage.set(own + bonus);
+    let Some(share) = attacker.and_then(|a| damage_share(a, weapon)) else { return Flow::RunOriginal };
     let result = weapon_attack_roll::original(weapon, attacker, x, y, to_x, to_y);
-    damage.set(own);
+    let rolled = weapon.rolled_damage().get();
+    let damage = scaled(rolled, share);
+    weapon.rolled_damage().set(damage);
     if crate::state().trace {
-        eprintln!("gorky17: weapon level: damage {own} + {bonus}, rolled {}", weapon.rolled_damage().get());
+        eprintln!("gorky17: weapon level: rolled {rolled} x {share}/20 = {damage}");
     }
     Flow::Done(result)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CAP, after_hit, bonus_for_level};
+    use super::{CAP, after_hit, scaled, share_for_level};
 
     #[test]
     fn levels_past_ten_follow_the_table() {
@@ -129,11 +133,17 @@ mod tests {
     }
 
     #[test]
-    fn one_damage_a_level_past_ten() {
-        assert_eq!(bonus_for_level(1), 0);
-        assert_eq!(bonus_for_level(10), 0);
-        assert_eq!(bonus_for_level(11), 1);
-        assert_eq!(bonus_for_level(20), 10);
-        assert_eq!(bonus_for_level(25), 10);
+    fn five_percent_a_level_past_ten() {
+        assert_eq!(share_for_level(1), None);
+        assert_eq!(share_for_level(10), None);
+        assert_eq!(share_for_level(11), Some(21));
+        assert_eq!(share_for_level(15), Some(25));
+        assert_eq!(share_for_level(20), Some(30));
+        assert_eq!(share_for_level(25), Some(30));
+        // The Rifle's 25 at level 15 and 20; a miss and no damage stay.
+        assert_eq!(scaled(25, 25), 31);
+        assert_eq!(scaled(25, 30), 38);
+        assert_eq!(scaled(-1, 30), -1);
+        assert_eq!(scaled(0, 30), 0);
     }
 }

@@ -730,7 +730,7 @@ pub fn weapon_area();
 #[game_function(0x004c_ebe0, untyped, sure)]
 pub fn weapon_targets();
 
-/// Thiscall on a weapon (vtable 0xec), (attacker, its x, y, target x, y): rolls the attack: a miss (only weapons that can miss: accuracy, exposure, rage), then the damage (+0x1a9c, `Item::rolled_damage`, below 0 for a miss): range efficiency x damage, rolled around the attacker's weapon skill capped at 100 (not attack kinds 9 and 0x12), critical hits, rage last; 0 when out of reach; hooked (weapon_levels.rs: the damage bonus past level 10).
+/// Thiscall on a weapon (vtable 0xec), (attacker, its x, y, target x, y): rolls the attack: a miss (only weapons that can miss: accuracy, exposure, rage), then the damage (+0x1a9c, `Item::rolled_damage`, below 0 for a miss): range efficiency x damage, rolled around the attacker's weapon skill capped at 100 (not attack kinds 9 and 0x12), critical hits, rage last; 0 when out of reach; hooked (weapon_levels.rs: the damage past level 10).
 #[game_function(0x004c_ed30, thiscall, sure, hook = replace)]
 pub fn weapon_attack_roll(this: Item, attacker: Option<Unit>, x: i32, y: i32, to_x: i32, to_y: i32) -> u32;
 

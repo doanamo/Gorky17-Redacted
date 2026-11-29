@@ -107,6 +107,9 @@ struct Attack {
     /// The attacker's weapon skill in percent; None when the damage is not rolled.
     skill: Option<i32>,
     enraged: bool,
+    /// The share of the rolled damage a hero's weapon level past 10 gives, in twentieths
+    /// (weapon_levels.rs).
+    share: Option<i32>,
 }
 
 /// The damage of a roll that puts y off the skill by `off` (`weapon_attack_roll`).
@@ -124,8 +127,11 @@ fn attack_range(attack: Attack) -> (i32, i32) {
         }
         None => (attack.base, attack.base),
     };
-    let rage = |d: i32| if attack.enraged { d + d } else { d };
-    (rage(low), rage(high))
+    let finish = |d: i32| {
+        let d = if attack.enraged { d + d } else { d };
+        attack.share.map_or(d, |share| weapon_levels::scaled(d, share))
+    };
+    (finish(low), finish(high))
 }
 
 /// What a hit of `damage` does to the target (`fighter_take_hit`).
@@ -253,9 +259,8 @@ fn previews(mode: AimMode) -> Vec<(Unit, Preview)> {
     let Some(&first) = units.first() else { return Vec::new() };
     let enraged = attacker.enraged().get() > 0;
     let skill = (!UNROLLED_KINDS.contains(&value(weapon.attack_kind()))).then(|| fighter_weapon_skill(attacker, weapon.id().get()));
-    // A hero's levels past 10 raise the damage the roll works from (weapon_levels.rs).
-    let damage = value(weapon.damage()) + weapon_levels::damage_bonus(attacker, weapon);
-    let (low, high) = attack_range(Attack { base: efficiency * damage / 100, skill, enraged });
+    let share = weapon_levels::damage_share(attacker, weapon);
+    let (low, high) = attack_range(Attack { base: efficiency * value(weapon.damage()) / 100, skill, enraged, share });
     // One roll decides a miss for every unit hit, with the first one's exposure.
     let unhittable = units.iter().any(|&u| value(u.kind()) == UNHITTABLE_KIND);
     let limit = if unhittable && (attacker.grid_x().get(), attacker.grid_y().get()) != UNHITTABLE_FROM {
@@ -347,10 +352,12 @@ mod tests {
     #[test]
     fn damage_clusters_at_the_skill() {
         // A 20-damage weapon at full range: Lv.1, Lv.5 and Lv.10.
-        assert_eq!(attack_range(Attack { base: 20, skill: Some(10), enraged: false }), (10, 12));
-        assert_eq!(attack_range(Attack { base: 20, skill: Some(50), enraged: false }), (13, 16));
-        assert_eq!(attack_range(Attack { base: 20, skill: Some(100), enraged: false }), (18, 20));
-        assert_eq!(attack_range(Attack { base: 20, skill: None, enraged: true }), (40, 40));
+        assert_eq!(attack_range(Attack { base: 20, skill: Some(10), enraged: false, share: None }), (10, 12));
+        assert_eq!(attack_range(Attack { base: 20, skill: Some(50), enraged: false, share: None }), (13, 16));
+        assert_eq!(attack_range(Attack { base: 20, skill: Some(100), enraged: false, share: None }), (18, 20));
+        assert_eq!(attack_range(Attack { base: 20, skill: None, enraged: true, share: None }), (40, 40));
+        // Lv.15 (125%): the range times 25/20, rounded.
+        assert_eq!(attack_range(Attack { base: 20, skill: Some(150), enraged: false, share: Some(25) }), (23, 25));
     }
 
     #[test]

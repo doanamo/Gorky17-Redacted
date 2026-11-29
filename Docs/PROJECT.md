@@ -116,6 +116,9 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - The recompiler is touched only when the game shows a mistake. No Unicorn; Rosetta stays removed.
 - Builds are incremental, by contents: an object is recompiled only when its key (MD5 of compiler options, headers and C file) changes, and links rerun only when their inputs changed.
 
+**Gameplay**
+- Weapon levels scale damage linearly with the weapon's own damage, 5% a level to 150% at level 20 (`weapon_levels.rs`), not by flat amounts: a well-used weak weapon must not outclass a newer stronger one. A weapon type new to a hero starts at level 1; no inherited levels.
+
 **Runtime**
 - Files: `Game/` is opened read-only. Reads look in `Saves/` first, and writes copy into `Saves/` on write. The registry is `Saves/Registry.reg` (REGEDIT4), seeded with the installer's values.
 - The runtime reports Windows 98. The Windows layer stays; parts of it are replaced by Mac-native code when a task needs it.
