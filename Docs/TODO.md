@@ -69,7 +69,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ## Interface
 
-
 ## Gameplay
 
 - Add two active weapon slots that can be switched between quickly [Medium]

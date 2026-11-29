@@ -94,7 +94,7 @@ pub fn install() {
         battle::weapon_attack_roll::replace(weapon_levels::roll),
         heroes::fighter_start_state::replace(stun_turns::start),
         battle::bestiary_reveal::replace(immunity_messages::reveal),
-        canvas::get_string::replace(texts::get_string),
+        canvas::game_file_read_line::replace(texts::read_line),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         script::script_preprocess_file::replace(|file, found| match stun_guns::preprocess(file, found) {
             Flow::RunOriginal => enemy_damage::preprocess(file, found),

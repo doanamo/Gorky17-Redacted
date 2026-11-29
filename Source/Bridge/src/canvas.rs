@@ -2,7 +2,7 @@
 
 use bridge_macros::{game_function, game_struct};
 use crate::value::fixed;
-use crate::GameStr;
+use crate::{GameStr, TextBuffer};
 
 /// A picture the game draws into or saves (its surface object).
 #[game_struct]
@@ -51,6 +51,15 @@ pub fn with_game_file<R>(f: impl FnOnce(GameFile) -> R) -> R {
 /// The game file object's constructor (vtable 0x5082ec, nothing open).
 #[game_function(0x0040_32c0, thiscall, guess)]
 pub fn game_file_new(this: GameFile);
+
+/// Reads a line of an open game file (thiscall; buffer, size; ret 8): up to and with its line feed, at most size - 1 bytes, a CR LF ending made LF, zero-terminated; the buffer, or None at the file's end (or for a size below 2). The game reads its text files with it: lang.dat's string.tab (f_0040f470), items.inf (f_0047d420) and dialogues (f_00458910), and the scripts; hooked (texts.rs: the corrections of texts.txt).
+#[game_function(0x0040_3050, thiscall, guess, hook = replace)]
+pub fn game_file_read_line(this: GameFile, buffer: Option<GameStr>, size: u32) -> Option<GameStr>;
+
+/// The buffer game_file_read_line filled: the line it returned and its size argument.
+pub fn read_line_buffer(line: GameStr, size: u32) -> TextBuffer {
+    TextBuffer::of(line, size)
+}
 
 /// The game file object's destructor (closes it first).
 #[game_function(0x0040_3350, thiscall, guess)]
@@ -121,8 +130,8 @@ pub fn canvas_draw_line();
 #[game_function(0x0043_57b0, untyped, guess)]
 pub fn canvas_printf();
 
-/// The text for a string id (the game's language table, string.tab; wraps 0x0040f370, the one reader of the table, which f_0040f470 loads); hooked (texts.rs: the corrections of texts.txt).
-#[game_function(0x0045_ba60, cdecl, sure, hook = replace)]
+/// The text for a string id (the game's language table; wraps 0x0040f370).
+#[game_function(0x0045_ba60, cdecl, sure)]
 pub fn get_string(id: u32) -> GameStr;
 
 /// The width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances.

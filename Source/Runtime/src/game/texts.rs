@@ -2,10 +2,12 @@
 //! (lang.dat's string.tab) has texts only for what the original shows; a feature that shows
 //! something new takes its text from `texts.txt` (built in) by a key.
 //!
-//! **Corrections of the game's texts:** a `texts.txt` key `string_tab_N` replaces string.tab N in
-//! its language's release only (no English fallback: each release has its own table). The hook on
-//! `get_string` (the one reader of the table) returns it instead of the game's text; the game
-//! keeps the pointer, so the text is put once in the game's heap and lives on. Off:
+//! **Corrections of the game's texts:** a `texts.txt` line `correction LANGUAGE WRONG → RIGHT`
+//! fixes a typo of that language's release (no English fallback: each release has its own
+//! texts). The game reads its text files a line at a time with `game_file_read_line` (lang.dat's
+//! string.tab, items.inf and dialogues, and the scripts); its hook replaces WRONG by RIGHT in each
+//! line read, before the game parses it, and prints `gorky17: texts: corrected "WRONG"`. WRONG is
+//! long enough to be found only where it is meant (`CheckCorrections.py`). Off:
 //! `--original-texts`.
 //!
 //! **Which language:** GOG sells the game in English, German, Spanish, French, Polish and Russian,
@@ -18,6 +20,7 @@
 //! the Polish release is Windows-1250, and its fonts draw those bytes), so a text is turned from
 //! UTF-8 into that code page: Windows-1250 for Polish, 1251 for Russian, 1252 for the others.
 
+use bridge::canvas::{GameFile, game_file_read_line, read_line_buffer};
 use bridge::{Flow, GameStr};
 use std::collections::HashMap;
 use std::path::Path;
@@ -51,25 +54,28 @@ const FILE: &str = include_str!("texts.txt");
 const GOG_INFO: &str = "goggame-1207658744.info";
 /// The language every key has, shown when the release's language has no text.
 const ENGLISH: &str = "en";
-/// The start of a key that corrects a text of string.tab, before its id.
-const STRING_TAB: &str = "string_tab_";
+/// The key of a correction of the game's texts.
+const CORRECTION: &str = "correction";
+/// Between a correction's wrong and right text.
+const ARROW: &str = " → ";
 
-/// A correction of a string.tab text: its bytes, and their copy in the game's heap once made.
+/// A correction of the game's texts: the wrong text (for the log), and both in the game's code page.
 struct Correction {
-    text: Vec<u8>,
-    in_game: Option<GameStr>,
+    name: &'static str,
+    wrong: Vec<u8>,
+    right: Vec<u8>,
 }
 
 /// The texts of one language, in the game's code page.
 pub struct Texts {
     texts: HashMap<&'static str, Vec<u8>>,
-    /// The corrections of string.tab, by id.
-    corrections: HashMap<u32, Correction>,
+    /// The corrections of the game's texts in this language.
+    corrections: Vec<Correction>,
 }
 
 impl Texts {
     /// The texts in the language of the release in `game` (the exe's folder); without the
-    /// corrections of string.tab when `original`.
+    /// corrections of the game's texts when `original`.
     pub fn new(game: &Path, original: bool) -> Texts {
         let language = std::fs::read_to_string(game.join(GOG_INFO)).ok().and_then(|info| language_of(&info));
         let language = language.unwrap_or_else(|| {
@@ -87,17 +93,13 @@ impl Texts {
     pub fn for_language(language: &str) -> Texts {
         let lines = parse(FILE).unwrap_or_else(|e| panic!("texts.txt: {e}"));
         let mut texts = HashMap::new();
-        let mut corrections = HashMap::new();
+        let mut corrections = Vec::new();
         for wanted in [ENGLISH, language] {
             for &(key, line_language, text) in lines.iter().filter(|l| l.1 == wanted) {
-                match string_tab_id(key) {
-                    Some(id) if line_language == language => {
-                        corrections.insert(id, Correction { text: encode(line_language, text), in_game: None });
-                    }
-                    Some(_) => {}
-                    None => {
-                        texts.insert(key, encode(line_language, text));
-                    }
+                if key != CORRECTION {
+                    texts.insert(key, encode(line_language, text));
+                } else if let (true, Some((wrong, right))) = (line_language == language, text.split_once(ARROW)) {
+                    corrections.push(Correction { name: wrong, wrong: encode(language, wrong), right: encode(language, right) });
                 }
             }
         }
@@ -108,22 +110,53 @@ impl Texts {
     pub fn get<'a>(&'a self, key: &'a str) -> &'a [u8] {
         self.texts.get(key).map_or(key.as_bytes(), Vec::as_slice)
     }
-}
 
-/// Hook on `get_string`: the corrected text for a string.tab id `texts.txt` corrects.
-pub fn get_string(id: u32) -> Flow<GameStr> {
-    let Some(correction) = crate::state().texts.corrections.get_mut(&id) else {
-        return Flow::RunOriginal;
-    };
-    if correction.in_game.is_none() {
-        correction.in_game = GameStr::lasting(&correction.text);
+    /// `line` with every correction's wrong text replaced by its right one; None if it has none.
+    fn correct(&self, line: &[u8]) -> Option<Vec<u8>> {
+        let mut corrected: Option<Vec<u8>> = None;
+        for correction in &self.corrections {
+            let current = corrected.as_deref().unwrap_or(line);
+            if let Some(at) = find(current, &correction.wrong) {
+                eprintln!("gorky17: texts: corrected \"{}\"", correction.name);
+                let mut new = current[..at].to_vec();
+                let mut rest = &current[at..];
+                while let Some(at) = find(rest, &correction.wrong) {
+                    new.extend_from_slice(&rest[..at]);
+                    new.extend_from_slice(&correction.right);
+                    rest = &rest[at + correction.wrong.len()..];
+                }
+                new.extend_from_slice(rest);
+                corrected = Some(new);
+            }
+        }
+        corrected
     }
-    correction.in_game.map_or(Flow::RunOriginal, Flow::Done)
 }
 
-/// The string.tab id a key corrects (`string_tab_N`), if it is such a key.
-fn string_tab_id(key: &str) -> Option<u32> {
-    key.strip_prefix(STRING_TAB)?.parse().ok()
+/// Hook on `game_file_read_line`: the line read, with the corrections made in it.
+pub fn read_line(file: GameFile, buffer: Option<GameStr>, size: u32) -> Flow<Option<GameStr>> {
+    if crate::state().texts.corrections.is_empty() {
+        return Flow::RunOriginal;
+    }
+    // Nothing that needs dropping lives across the call: a game exception can jump over this
+    // frame (Tools/Recompiler/Design.md, section 15).
+    let Some(line) = game_file_read_line::original(file, buffer, size) else {
+        return Flow::Done(None);
+    };
+    let text = read_line_buffer(line, size);
+    if let Some(corrected) = crate::state().texts.correct(&text.to_bytes()) {
+        if corrected.len() < size as usize {
+            text.set(&corrected);
+        } else {
+            eprintln!("gorky17: texts: a corrected line is longer than the game's buffer, left as it is");
+        }
+    }
+    Flow::Done(Some(line))
+}
+
+/// Where `needle` first starts in `text`.
+fn find(text: &[u8], needle: &[u8]) -> Option<usize> {
+    text.windows(needle.len()).position(|window| window == needle)
 }
 
 /// The language of a goggame-*.info file: the two letters of its first `"languages"` entry, lower case.
@@ -190,12 +223,15 @@ mod tests {
         let lines = parse(FILE).unwrap();
         let mut seen = std::collections::HashSet::new();
         for &(key, language, text) in &lines {
-            assert!(seen.insert((key, language)), "{key} {language}: twice");
             assert!(!text.is_empty(), "{key} {language}: no text");
-            assert!(text.chars().all(|c| code_page_byte(language, c).is_some()), "{key} {language}: {text} has a letter its code page lacks");
-            if key.starts_with(STRING_TAB) {
-                assert!(string_tab_id(key).is_some(), "{key}: no string.tab id");
+            let in_code_page = |text: &str| text.chars().all(|c| code_page_byte(language, c).is_some());
+            if key == CORRECTION {
+                let (wrong, right) = text.split_once(ARROW).unwrap_or_else(|| panic!("{language} {text}: no arrow"));
+                assert!(!wrong.is_empty() && wrong != right, "{language} {text}: nothing to correct");
+                assert!(in_code_page(wrong) && in_code_page(right), "{language} {text}: has a letter its code page lacks");
             } else {
+                assert!(in_code_page(text), "{key} {language}: {text} has a letter its code page lacks");
+                assert!(seen.insert((key, language)), "{key} {language}: twice");
                 assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: no English line");
             }
         }
@@ -218,12 +254,14 @@ mod tests {
     }
 
     #[test]
-    fn corrections_only_in_their_language() {
+    fn corrections_in_their_language_only() {
         let polish = Texts::for_language("pl");
-        assert_eq!(polish.corrections[&807].text, b"Os\xb3ona przed \x9crodkami truj\xb9cymi");
-        assert!(!polish.texts.contains_key("string_tab_807"));
-        assert!(!Texts::for_language("en").corrections.contains_key(&807));
-        assert!(!Texts::for_language("xx").corrections.contains_key(&807));
+        assert_eq!(polish.correct(b"807=Od\xb3ona przed \x9crodkami truj\xb9cymi\n").as_deref(), Some(&b"807=Os\xb3ona przed \x9crodkami truj\xb9cymi\n"[..]));
+        assert_eq!(polish.correct(b"  Trangtine! Trangtine?\n").as_deref(), Some(&b"  Trantigne! Trantigne?\n"[..]));
+        assert_eq!(polish.correct(b"801=Os\xb3ona przed ogniem\n"), None);
+        assert!(!polish.texts.contains_key(CORRECTION));
+        assert_eq!(Texts::for_language("en").correct(b"807=Od\xb3ona przed\n"), None);
+        assert!(Texts::for_language("xx").corrections.is_empty());
     }
 
     #[test]

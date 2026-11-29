@@ -2,7 +2,7 @@
 # features we add (texts.rs). One line each: a key, a language (the two letters of the language
 # code in GOG's goggame-1207658744.info), then the text in UTF-8 to the end of the line.
 # Every key needs an English line: a language without a line shows the English text (except the
-# corrections of string.tab at the end).
+# corrections of the game's texts at the end).
 # Write each text in the style of the game's own texts around it. Only the English and Polish
 # lines have been compared with their release's own texts.
 
@@ -81,13 +81,26 @@ quick_none  fr  pas encore de sauvegarde rapide
 quick_none  pl  brak szybkiego zapisu
 quick_none  ru  быстрого сохранения еще нет
 
-# Corrections of the game's own texts (texts.rs): `string_tab_N` replaces string.tab N in that
-# language's release only, so it has no English line. Only typos certain beyond doubt.
-# 554, the inventory's tab "Srodki medyczne i osłony ciała": "Środki" (as 83 "Środki przeciwbólowe").
-string_tab_554  pl  Środki medyczne i osłony ciała
-# 568 (the inventory's armour lines, 562-568) and 807 (floated over an enemy immune to poison, 801-808)
-# say "Odłona przed środkami trującymi" for "Osłona", as the others of their lists.
-string_tab_568  pl  Osłona przed środkami trującymi
-string_tab_807  pl  Osłona przed środkami trującymi
-# 117, the monster's name "Shoggoh": "Shoggoth", as its attacks (1015, 1016).
-string_tab_117  pl  Shoggoth
+# Corrections of the game's own texts (texts.rs): `correction LANGUAGE WRONG → RIGHT`. Every
+# line the game reads from its files with its line reader (lang.dat's string.tab, items.inf and
+# dialogues, and the scripts) has WRONG replaced by RIGHT, in that language's release only. Only
+# typos certain beyond doubt; WRONG must be long enough to be found only where it is meant
+# (Tools/Analysis/Scripts/CheckCorrections.py lists where each is found).
+# string.tab 568 (the inventory's armour lines) and 807 (floated over an enemy immune to poison).
+correction  pl  Odłona przed → Osłona przed
+# string.tab 554, the inventory tab's tooltip (as 83 "Środki przeciwbólowe").
+correction  pl  =Srodki medyczne → =Środki medyczne
+# string.tab 117, the cut monster's name (as its attacks 1015, 1016).
+correction  pl  =Shoggoh → =Shoggoth
+# items.inf, the Missile's description.
+correction  pl  Istny armaggedon. → Istny armagedon.
+# The dialogues.
+correction  pl  spadamy stad! → spadamy stąd!
+correction  pl  Popołudniu wszyscy → Po południu wszyscy
+correction  pl  Pojawiły się z nikąd → Pojawiły się znikąd
+correction  pl  Nie łatwo nas → Niełatwo nas
+correction  pl  Właściwe to jest → Właściwie to jest
+correction  pl  Ovitz, Tragntine, → Ovitz, Trantigne,
+correction  pl  Trangtine → Trantigne
+correction  pl  Dobrosky, o czym → Dobrovsky, o czym
+correction  pl  Giancarlo, Jospeh. → Giancarlo, Joseph.
