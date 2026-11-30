@@ -10,8 +10,9 @@
 # in the Laboratory. Swarms (40 HP or less, three or more in a fight) only poke; regular
 # enemies take about 20 after armour, rising through the game; attacks that hit several tiles
 # or start a state take a little less; bosses get small raises, since their fights are about
-# outlasting their health. Attacks that only start a state (Reverend Insect, Stinger Long) do
-# no damage and are left out. The original values are in the notes.
+# outlasting their health. Enemies that act twice a turn (the Cripple, the Incubus) and attacks
+# that only start a state (Reverend Insect, Stinger Long; no damage) are left out. The original
+# values are in the notes.
 
 # Port
 wp_rc28short.ss        25   # 10: slow, 75 HP
@@ -37,7 +38,6 @@ wp_needle.ss           20   # 10: tranquilizes, has trouble reaching the heroes
 wp_c_specnaz.ss        25   # 20: seven in one battle, so no more
 wp_messiahleft.ss      25   # 20: boss, hits 9 tiles
 wp_messiahright.ss     25   # 20: boss, hits 9 tiles
-wp_cripple.ss          45   # 35: boss, 400 HP
 wp_puppet.ss           40   # 30: boss, 450 HP
 
 # Laboratory

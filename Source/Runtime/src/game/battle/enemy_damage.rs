@@ -141,7 +141,7 @@ mod tests {
     fn built_in_table_reads_whole() {
         let (entries, problems) = parse(FILE);
         assert_eq!(problems, Vec::<String>::new());
-        assert_eq!(entries.len(), 23);
+        assert_eq!(entries.len(), 22);
         assert!(entries.contains(&("wp_c_nato.ss".into(), 28)));
         assert!(entries.contains(&("wp_c_specnaz.ss".into(), 25)));
     }
