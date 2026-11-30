@@ -230,7 +230,7 @@ static COSMETIC_SEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 /// passes, not as the battle goes: the animations' choices (made as animations end) and the
 /// rockets' smoke trails (which outlive the attack).
 fn cosmetic(caller: bridge::Caller) -> bool {
-    caller == bridge::characters::ANIMATION_PICK_RAND || caller == bridge::models::ANIMATION_TRANSITION_RAND || bridge::effects::SMOKE_TRAIL_RAND.contains(&caller)
+    caller == bridge::characters::ANIMATION_PICK_RAND || caller == bridge::models::ANIMATION_SOUND_RAND || bridge::effects::SMOKE_TRAIL_RAND.contains(&caller)
 }
 
 /// Hook on `rand` (before enemy_moves.rs's), in a battle: counts the call by its caller, and

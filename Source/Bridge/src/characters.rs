@@ -21,6 +21,10 @@ pub struct Character {
     /// Its screen rectangle's bottom edge.
     #[at(0x70)]
     screen_bottom: i32,
+    /// Its four attached models (`character_play_animation` gives them the body's animation by
+    /// name, `character_update` ticks them with the body).
+    #[at(0x2e64, stride = 0x44)]
+    attachment: [Attachment],
     /// The index in its action queue of the step after the current one (`character_update`
     /// runs the steps in order, see `action`).
     /// The index in its action queue where the next queued step goes.
@@ -68,6 +72,9 @@ pub struct Character {
     /// Points at its angle (radians).
     #[at(0x2_457c)]
     angle: Option<Var<f32>>,
+    /// Its body's animation player.
+    #[at(0x2_4588, inline)]
+    animation: crate::models::AnimationPlayer,
     /// Points at its health, an int (the health label over a fighter reads it; console_heal
     /// copies the maximum to it).
     #[at(0x2_48a8)]
@@ -113,7 +120,38 @@ pub struct Character {
     enraged: i32,
 }
 
+/// One of a character's attached models (0x44 bytes).
+#[game_struct]
+pub struct Attachment {
+    /// Non-zero: not animated (`character_update` and `character_play_animation` skip it).
+    #[at(0x0)]
+    still: u32,
+    /// Its model; 0 when the place is empty.
+    #[at(0x4)]
+    model: u32,
+    /// Its animation player.
+    #[at(0x8, inline)]
+    animation: crate::models::AnimationPlayer,
+}
+
+impl Attachment {
+    /// It is animated with the body.
+    pub fn animated(self) -> bool {
+        self.model().get() != 0 && self.still().get() == 0
+    }
+}
+
 impl Character {
+    /// Swaps the steps at `a` and `b` in its action queue (all of each step's 0x108 bytes).
+    pub fn swap_queued(self, a: u32, b: u32) {
+        use crate::machine::{rd32, wr32};
+        let (a, b) = (self.queued(a).0.get(), self.queued(b).0.get());
+        for offset in (0..0x108).step_by(4) {
+            let (x, y) = (rd32(a + offset), rd32(b + offset));
+            wr32(a + offset, y);
+            wr32(b + offset, x);
+        }
+    }
     /// The step at `index` in its action queue (a ring of `ACTION_QUEUE_LENGTH` at +0x3568).
     pub fn queued(self, index: u32) -> QueuedAction {
         QueuedAction(fixed(self.0.get() + 0x3568 + index % ACTION_QUEUE_LENGTH * 0x108))
@@ -205,11 +243,20 @@ pub fn character_pick_animation();
 /// long units stand idle decides how many there are (battle_replay gives it numbers of its own).
 pub const ANIMATION_PICK_RAND: crate::Caller = crate::Caller(0x0042_301e);
 
+/// Thiscall on a character (name, loop, ...): plays an animation of its model by name on the
+/// body and the animated attachments (`animation_player_set`); `ACTION_PLAY` calls it.
+#[game_function(0x0042_30c0, untyped, sure)]
+pub fn character_play_animation();
+
 /// Thiscall: one tick of a character's turn, for the turn (action 0x12), the walk (0x11) and
 /// one more action's update: adds turn_speed to its angle (wrapped to 0-2π), or sets the angle
 /// to turn_target and returns 1 once that is at most |turn_speed| away; hooked (turn_speed.rs).
 #[game_function(0x0042_4d30, thiscall, sure, hook = replace)]
 pub fn character_turn_step(this: Character) -> u32;
+
+/// Thiscall on a character (angle): queues `ACTION_TURN`.
+#[game_function(0x0042_5150, untyped, sure)]
+pub fn character_queue_turn();
 
 /// A character's death: sets `away`, then queues the animation "death" (kind 0x13), a step
 /// that waits for its end (0x1b), an `ACTION_WAIT` of the tuning variable actor_fade_delay's
@@ -217,10 +264,42 @@ pub fn character_turn_step(this: Character) -> u32;
 #[game_function(0x0042_5340, untyped, sure)]
 pub fn character_die();
 
-/// A character's tick (thiscall): its action queue (`action`), the death's fade-out
-/// (`fading`), its busy countdown (`unit_busy`).
-#[game_function(0x0042_62d0, untyped, sure)]
-pub fn character_update();
+/// Fastcall on a character: queues `ACTION_ATTACK_BEGIN`.
+#[game_function(0x0042_55d0, untyped, sure)]
+pub fn character_queue_attack_begin();
+
+/// Fastcall on a character: queues `ACTION_ATTACK_END`.
+#[game_function(0x0042_5630, untyped, sure)]
+pub fn character_queue_attack_end();
+
+/// A character's tick (thiscall): its action queue (`action`: the current step's
+/// `unit_action_done`, then `unit_action_start` for the next, as long as steps are done), the
+/// body's and attachments' animation ticks (`animation_player_tick`; once an animation has ended,
+/// `character_pick_animation` may choose an idle one), the death's fade-out (`fading`), its busy
+/// countdown (`unit_busy`); hooked (aim_ahead.rs).
+#[game_function(0x0042_62d0, thiscall, sure, hook = replace)]
+pub fn character_update(this: Character);
+
+/// Thiscall on a character (attachment name, ...): queues `ACTION_EFFECT`.
+#[game_function(0x0042_7ce0, untyped, sure)]
+pub fn character_queue_effect();
+
+/// Thiscall on a character (name): the index of an animation name its script registered
+/// (`RegisterAnimation(set, name, animation)`, such as "attack_gun"), 0 when none.
+#[game_function(0x0042_80e0, untyped, guess)]
+pub fn character_registered_animation();
+
+/// Thiscall on a character (name, registered, two values): queues `ACTION_PLAY`.
+#[game_function(0x0042_8980, untyped, sure)]
+pub fn character_queue_play();
+
+/// Thiscall on a character (function, value): queues `ACTION_CALL`.
+#[game_function(0x0042_8b90, untyped, sure)]
+pub fn character_queue_call();
+
+/// Thiscall on a character (ticks): queues `ACTION_WAIT`.
+#[game_function(0x0042_8c00, untyped, sure)]
+pub fn character_queue_wait();
 
 /// Draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body.
 #[game_function(0x0042_94f0, untyped, guess)]
@@ -291,8 +370,24 @@ pub const ACTION_RUN_START: u32 = 1;
 /// A queued step that ends a run of steps (+0x3194 cleared, the standing animation); an enemy's
 /// plan ends with it.
 pub const ACTION_RUN_END: u32 = 2;
-/// A queued step that waits its `count` of ticks.
+/// A queued step that waits its `count` of ticks (in an attack, the wait from its animation's
+/// start to the hit, a tuning variable's ticks per weapon class: `attack_queue_steps`).
 pub const ACTION_WAIT: u32 = 0x16;
+/// A queued step that counts an attack in progress (+0x3198 up; `ACTION_AWAIT_COUNTERS` waits
+/// while it is above 0); done at once.
+pub const ACTION_ATTACK_BEGIN: u32 = 5;
+/// A queued step that counts an attack's end (+0x3198 down); done at once.
+pub const ACTION_ATTACK_END: u32 = 6;
+/// A queued step that plays an animation by name (at +4; with the byte at +0x24 set, a name its
+/// script registered, such as "attack_gun", else the idle): `character_play_animation`; done at
+/// once, and the animation plays on.
+pub const ACTION_PLAY: u32 = 0x14;
+/// A queued step that calls a function (at +4) with the character and a value (+8): an attack's
+/// hit is `attack_effect_start`; done at once.
+pub const ACTION_CALL: u32 = 0x1f;
+/// A queued step that starts an effect at one of the model's attachments by name (the muzzle
+/// flash at "two_hands"); done at once.
+pub const ACTION_EFFECT: u32 = 0x20;
 /// A queued step that puts the character on a grid square (`unit_grid_move`; heroes and
 /// fighters only): an enemy's plan queues one at its attack square and one at its last square.
 pub const ACTION_PLACE: u32 = 10;

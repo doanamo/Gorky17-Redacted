@@ -189,13 +189,73 @@ pub fn set_model_transform(point: Option<Point>, angle: f32, scale: f32);
 #[game_function(0x0044_f400, cdecl, guess, hook = replace)]
 pub fn model_transform_matrix(point: Option<Point>, matrix: u32, scale: f32);
 
-/// Thiscall on a model's animation player, (one argument): one tick of the animation, a transition to another chosen with rand at its end (`ANIMATION_TRANSITION_RAND`); characters' ticks and two others call it.
-#[game_function(0x0044_fae0, untyped, guess)]
+/// A model's animation player (15 words: a character's body has one, `Character::animation`,
+/// and each attachment one): the animation of the model's set it plays and its frame.
+/// `animation_player_tick` moves it a frame a tick (one frame per tick, whatever the `.ani`
+/// file's speed), playing the animation's sounds as their frames come; at the last frame it
+/// stops, or starts again when looping (+0x18). Its pose is blended between ticks
+/// (`animation_blend`).
+#[game_struct]
+pub struct AnimationPlayer {
+    /// The frame it shows (a frame number of the whole set, from the animation's `first_frame`
+    /// to its `last_frame`).
+    #[at(0x24)]
+    frame: i32,
+    /// The animation it plays (set by `animation_player_set`).
+    #[at(0x2c)]
+    animation: Option<Animation>,
+    /// Non-zero: held, `animation_player_tick` keeps the pose and moves no frame (no sound
+    /// plays). `fighter_update` sets a fighter body's to whether it is frozen before each
+    /// `character_update`.
+    #[at(0x34)]
+    held: u32,
+}
+
+/// One animation of a model's set (0x44 bytes, read from the model's `.ani` file, `DATAMINE.md`):
+/// its frames and the sounds played at given frames.
+#[game_struct]
+pub struct Animation {
+    #[at(0x20)]
+    first_frame: i32,
+    #[at(0x24)]
+    last_frame: i32,
+    #[at(0x2c)]
+    sound_count: i32,
+    #[at(0x30)]
+    sounds: Option<AnimationSounds>,
+}
+
+/// An animation's sounds: `sound_count` records 0x4c bytes apart.
+#[game_struct]
+pub struct AnimationSounds {
+    #[at(0x0, stride = 0x4c)]
+    sound: [AnimationSound],
+}
+
+/// One sound of an animation: its file name (at +0) and the frame it plays at.
+#[game_struct]
+pub struct AnimationSound {
+    #[at(0x40)]
+    frame: i32,
+}
+
+/// Sets an animation player's animation by name (thiscall on the player: name, loop, at once,
+/// backwards, blend ticks, no sounds): found among the model's set, it starts at its first frame
+/// (its last backwards), blended in from the current pose unless at once; false when the set has
+/// no such name.
+#[game_function(0x0044_f910, untyped, sure)]
+pub fn animation_player_set();
+
+/// Thiscall on a model's animation player, (the sounds' world point): one tick of its animation
+/// (`AnimationPlayer`): nothing while held, the blend into a new animation, else the sounds of
+/// the frame (one of each sound's variants, chosen with rand: `ANIMATION_SOUND_RAND`) and
+/// the next frame; true on the tick its animation ends. Characters' ticks and two others call it.
+#[game_function(0x0044_fae0, untyped, sure)]
 pub fn animation_player_tick();
 
-/// rand's call in animation_player_tick: cosmetic, made as often as animations end (as
-/// `ANIMATION_PICK_RAND`).
-pub const ANIMATION_TRANSITION_RAND: crate::Caller = crate::Caller(0x0044_fbc3);
+/// rand's call in animation_player_tick: which variant of a frame's sound plays; cosmetic, made
+/// as often as animations play their sounds (as `ANIMATION_PICK_RAND`).
+pub const ANIMATION_SOUND_RAND: crate::Caller = crate::Caller(0x0044_fbc3);
 
 /// Sets a model's pose between two keyframes by the fraction since the tick (mode 1), or from the pose at an animation change to the new first keyframe (mode 2, +0x1c start and +0x20 step): 3D animation is smooth at any frame rate.
 #[game_function(0x0044_fdc0, untyped, sure)]

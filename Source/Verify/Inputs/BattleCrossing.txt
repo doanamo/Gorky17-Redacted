@@ -1,0 +1,12 @@
+# Enemies aiming ahead (aim_ahead.rs): run with --level 04__city_crossing --skip-intro-videos
+# (Kozov and seven Specnaz with rifles; no saves needed). The heroes' turns are ended (four
+# times), so the soldiers walk in and shoot; those waiting for another's attack aim meanwhile
+# (`aim ahead: …` lines). Format: input.rs, parse_script.
+1000 move 588 445   # End turn (the panel's right part; the first clicks also end the battle's opening dialogue)
+1010 click left
+2500 move 588 445
+2510 click left
+4000 move 588 445
+4010 click left
+5500 move 588 445
+5510 click left

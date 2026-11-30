@@ -546,9 +546,6 @@ pub struct Action {
     kind: u32,
 }
 
-/// An action kind: an animation played to its end (a countdown of its length): among others an
-/// attack's, inside which its hit lands (a projectile's after it).
-pub const ACTION_ANIMATION: u32 = 0x16;
 /// An action kind: the wait an enemy queues before attacking (15 ticks).
 pub const ACTION_WAIT_BEFORE_ATTACK: u32 = 0x32;
 /// An action kind: the wait showing the attacker and the target (45 ticks, the camera on them).
@@ -601,7 +598,7 @@ pub fn unit_busy(unit: Unit) -> bool;
 #[game_function(0x0042_3680, fastcall, sure, hook = replace)]
 pub fn unit_action_start(unit: Unit);
 
-/// One tick of a unit's current action, true when it is done: kind 0x16 counts down its own ticks (an animation's length), 0x32 and 0x33 the countdown +0x32bc.
+/// One tick of a unit's current action, true when it is done: `ACTION_WAIT` (0x16) counts down its own ticks, 0x32 and 0x33 the countdown +0x32bc, an animation step of kind 0x13 waits for its animation's end.
 #[game_function(0x0042_4df0, untyped, guess)]
 pub fn unit_action_done();
 
@@ -885,15 +882,25 @@ pub fn battle_use_healing_item(grid: Var<Option<BattleGrid>>, user_x: i32, user_
 #[game_function(0x0047_bb60, thiscall, sure, hook = replace)]
 pub fn battle_push(grid: Var<Option<BattleGrid>>, from_x: i32, from_y: i32, x: i32, y: i32) -> u32;
 
-/// An attack (this: the battle, whose first field is GRID's grid; the last argument is 1 from the aiming mode): the weapon's reach and ammo (vtable 0x104, 0xcc), its targets (0xe8), weapon_attack_roll (0xec), the attack's animation; 0 when it starts, 1-3 when refused (messages 0x201, 0x202, 0x20d); heroes' and enemies' attacks alike; hooked (attack_cards.rs).
+/// An attack (this: the battle, whose first field is GRID's grid; the last argument is 1 from the aiming mode): the weapon's reach and ammo (vtable 0x104, 0xcc), its targets (0xe8), weapon_attack_roll (0xec), the attacker's steps (attack_queue_steps); 0 when it starts, 1-3 when refused (messages 0x201, 0x202, 0x20d); heroes' and enemies' attacks alike; hooked (attack_cards.rs).
 #[game_function(0x0047_c120, thiscall, sure, hook = replace)]
 pub fn attack_start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> u32;
+
+/// Queues an attack's steps on the attacker (attacker, weapon, from x, y, to x, y), by the weapon's class: `ACTION_ATTACK_BEGIN`, a turn to the target, the animation (`ACTION_PLAY`, such as the soldiers' "attack_sniper"), an `ACTION_WAIT` of a tuning variable's ticks, the hit (`ACTION_CALL` of attack_effect_start with the attack kind, the squares and the weapon), the effects (`ACTION_EFFECT`, the muzzle flash) and waits around it, `ACTION_ATTACK_END`.
+#[game_function(0x0048_96b0, untyped, sure)]
+pub fn attack_queue_steps();
 
 /// A fighter's start when it is put in the object list (vtable +0x20 of every fighter class): the base object's start, a few fields cleared, then heading_to_points set (`RUNTIME.md`, "The Decoy stops attacks").
 #[game_function(0x0048_e840, untyped, sure)]
 pub fn fighter_start();
 
-/// A fighter's tick (its class's vtable): character_update, then, once its fade-out has ended
+/// A fighter's update (thiscall; its class's vtable, three slots before fighter_tick): sets its
+/// body's animation `held` to whether it is frozen, `character_update`, then counts its ticks
+/// (+0x24af0).
+#[game_function(0x0048_e940, untyped, sure)]
+pub fn fighter_update();
+
+/// A fighter's tick (its class's vtable): f_004269b0, then, once its fade-out has ended
 /// (+0x60 set, `Character::fading`), clears ACTING_ENEMY when it is this one.
 #[game_function(0x0048_e970, untyped, sure)]
 pub fn fighter_tick();

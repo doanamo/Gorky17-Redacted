@@ -2,6 +2,7 @@
 //! the hidden HUD's return, the frozen state in the label over a character, faster turning.
 
 pub mod aim;
+pub mod aim_ahead;
 pub mod attack_cards;
 pub mod attack_preview;
 pub mod death_wait;

@@ -180,7 +180,8 @@ pub struct State {
     pub aggressive_enemies: bool,
     /// --no-simultaneous-enemies: the enemies act one after the other, each waiting for the last
     /// one's animations, as the original (enemy_moves.rs; by default their walks play together
-    /// when their ways do not cross, and the next enemy is planned while the last one moves).
+    /// when their ways do not cross, the next enemy is planned while the last one moves, and an
+    /// enemy whose ranged attack waits for an earlier one aims meanwhile: aim_ahead.rs).
     pub simultaneous_enemies: bool,
     /// --no-immunity-messages: an enemy kind's immunity is named ("Osłona przed …") only
     /// the first time it holds, as the original (immunity_messages.rs; by default every time).

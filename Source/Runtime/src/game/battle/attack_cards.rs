@@ -4,19 +4,20 @@
 //! addition; the original shows a unit's info only while the mouse is on it).
 //!
 //! **The attack:** `attack_start` returns 0 once it has started: it has rolled and queued the
-//! attacker's actions. A hero's, from the aiming mode's click, are a turn toward the target and
-//! the attack's animation (`ACTION_ANIMATION`) at once. An enemy's come from its plan, queued
-//! when the plan is made: its walk, the two waits before an attack, the turn, then the
-//! animation, and whatever follows. The hit lands inside the animation, or a projectile's
-//! after it (a rocket's about 0.6 s later); each target then plays its own hit or death. After
+//! attacker's actions (`attack_queue_steps`). A hero's, from the aiming mode's click, are a turn
+//! toward the target, the attack's animation and a wait (`ACTION_WAIT`) from its start to the
+//! hit, at once. An enemy's come from its plan, queued when the plan is made: its walk, the two
+//! waits before an attack, the turn, the animation and that wait, and whatever follows. The hit
+//! lands when the wait ends, or a projectile's after it (a rocket's about 0.6 s later); each
+//! target then plays its own hit or death. After
 //! the click the aiming mode puts the normal mode back, which draws no info then.
 //! **The targets** are the fighters on the tiles the weapon's area covers at the target tile
 //! (`Item::area`, the method the attack lists its targets with), as the attack preview counts
 //! them, and the museum terminal (`03mm_monitor`, a class of its own: `WorldObject::as_terminal`),
 //! which the enemies there attack; other scenery (obstacles) gets no card. The terminal's info
 //! methods are the heroes', so its card has a hero's green health bar.
-//! **How long:** from the first tick the attacker's current action is the animation (the
-//! attack is dropped if its queue empties before that) until the animation ends, then while no
+//! **How long:** from the first tick the attacker's current action is the wait to the hit (the
+//! attack is dropped if its queue empties before that) until the wait ends, then while no
 //! target's health has changed yet, for at most `FLIGHT_SECONDS` (a projectile on its way),
 //! and while a living target has an action queued or is busy (`Unit::busy`); then
 //! `HOLD_SECONDS` more so the hit can be read, and until no lost health is shrinking. What the attacker does afterwards does not count.
@@ -35,7 +36,8 @@
 
 use super::unit_cards;
 use bridge::Flow;
-use bridge::battle::{ACTION_ANIMATION, GRID, Unit, attack_start};
+use bridge::battle::{GRID, Unit, attack_start};
+use bridge::characters::ACTION_WAIT;
 use bridge::items::Item;
 use bridge::location::location_mode_draw;
 use std::cell::{Cell, RefCell};
@@ -184,7 +186,8 @@ fn step(attack: &mut Attack, t: f64) -> Step {
     if t - attack.started > MAX_SECONDS {
         return Step::Over;
     }
-    let animation = attack.attacker.action().get().map(|a| a.kind().get() == ACTION_ANIMATION);
+    // The wait from the attack's animation to its hit.
+    let animation = attack.attacker.action().get().map(|a| a.kind().get() == ACTION_WAIT);
     if attack.shown.is_none() {
         match animation {
             Some(true) => {

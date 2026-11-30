@@ -39,7 +39,8 @@
 //!   few ticks (from the plan's order, so a run plays the same again); the attack's first wait
 //!   until the earlier attacks are over and no walking enemy crosses its squares (one stopped at
 //!   its own attack does not count). A barrier attack waits until every other plan is over, so
-//!   a counter-attack starts with everyone standing still;
+//!   a counter-attack starts with everyone standing still. An enemy whose ranged attack (its
+//!   target not next to it) is held there turns and aims meanwhile (aim_ahead.rs);
 //! - `enemy_turn_update`: the main phase stays open while plans play (its hand-over of
 //!   counter-attacks runs only there); an enemy whose class commits its own way
 //!   (`commits_own_way`) is planned only once the other plans are over, and played as the
@@ -57,7 +58,8 @@
 //! too. Off: `--no-simultaneous-enemies`.
 
 use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, ACTION_WALK, Overlay, SavedOverlay, Unit};
-use bridge::characters::{ACTION_PLACE, ACTION_QUEUE_LENGTH, Character};
+use super::aim_ahead;
+use bridge::characters::{ACTION_PLACE, ACTION_PLAY, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::items::Item;
 use bridge::{Flow, crt};
 use std::collections::HashSet;
@@ -79,6 +81,10 @@ struct Attack {
     squares: HashSet<Square>,
     /// Its first wait has been let through.
     started: bool,
+    /// Its target is not next to the attacker: it may aim ahead while it waits (aim_ahead.rs).
+    ranged: bool,
+    /// It has been held at its first wait (and aims ahead if its steps allow).
+    aimed: bool,
     /// The counter-attack rolls made at the commit, per hero in the hit area.
     rolls: Vec<(Unit, i32)>,
     /// What it shows while it plays (the commit's lists): its reach, the attacker's squares and
@@ -159,6 +165,7 @@ fn plans() -> std::sync::MutexGuard<'static, Plans> {
         plans.list.clear();
         plans.put_back.clear();
         plans.grid = grid;
+        aim_ahead::clear();
     }
     plans
 }
@@ -170,7 +177,7 @@ fn steps(first: u32, end: u32) -> impl Iterator<Item = u32> {
 }
 
 /// Whether the queue step at `index` is still to come or is the current one.
-fn pending(character: Character, index: u32) -> bool {
+pub(super) fn pending(character: Character, index: u32) -> bool {
     let index = index % ACTION_QUEUE_LENGTH;
     if character.action().get().is_some_and(|current| current == character.queued(index)) {
         return true;
@@ -371,6 +378,7 @@ pub fn committed(unit: Unit, first: u32) {
             let from = path[step as usize];
             let area: Vec<Square> = (0..battle::PLAN_AREA_COUNT.get().clamp(0, 1024)).map(battle::plan_area_square).collect();
             let mut squares = body(from, side);
+            let ranged = squares.iter().all(|&(x, y)| (x - target.0).abs().max((y - target.1).abs()) > 1);
             squares.extend(area.iter().copied());
             squares.extend(line((from.0 + side / 2, from.1 + side / 2), target));
             let (rolls, reason) = hit_outcome(unit, weapon, &area);
@@ -385,7 +393,7 @@ pub fn committed(unit: Unit, first: u32) {
                 }
             }
             let (reach, attacker) = (Overlay::Reach.squares(), Overlay::Attacker.squares());
-            attack = Some(Attack { start, end: last, target, squares, started: false, rolls, reach, attacker, area });
+            attack = Some(Attack { start, end: last, target, squares, started: false, ranged, aimed: false, rolls, reach, attacker, area });
         } else {
             barrier = Some("its attack steps are not where expected".to_string());
         }
@@ -782,6 +790,9 @@ pub fn action_start(unit: Unit) -> Flow<()> {
         return Flow::RunOriginal;
     }
     let kind = character.queued(next).kind().get();
+    if kind == ACTION_PLAY || kind == ACTION_WAIT {
+        return aim_ahead::action_start(unit, next).unwrap_or(Flow::RunOriginal);
+    }
     if kind != ACTION_WALK && kind != ACTION_WAIT_BEFORE_ATTACK {
         return Flow::RunOriginal;
     }
@@ -816,6 +827,16 @@ pub fn action_start(unit: Unit) -> Flow<()> {
         }
     }
     if let Some(why) = wait {
+        // A ranged attack held at its first wait: the enemy turns and aims while it waits.
+        if let Some(attack) = plan.attack.as_mut().filter(|a| kind == ACTION_WAIT_BEFORE_ATTACK && a.start == next && a.ranged && !a.aimed) {
+            attack.aimed = true;
+            if let Some(start) = aim_ahead::begin(character, next) {
+                attack.start = start;
+                eprintln!("gorky17: enemy moves: plan {} {} aims ahead while it waits: {why}", plan.order, plan.name());
+                plan.waiting = Some(why);
+                return Flow::RunOriginal;
+            }
+        }
         if plan.waiting.as_ref() != Some(&why) {
             eprintln!("gorky17: enemy moves: plan {} {} waits: {why}", plan.order, plan.name());
             plan.waiting = Some(why);
