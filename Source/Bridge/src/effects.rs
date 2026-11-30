@@ -227,6 +227,11 @@ impl WorldObject {
     pub fn as_disturb(self) -> Option<Disturb> {
         self.has_entry(0x24, disturb_update::FUNCTION).then(|| Disturb(self.0))
     }
+    /// The object as a ParticleHit (the blood of a hit), by its class.
+    pub fn as_particle_hit(self) -> Option<Particles> {
+        let particles = Particles(self.0);
+        particles.is_hit().then_some(particles)
+    }
 }
 
 /// The effects whose draw works out where to draw from fields of their own (so the draw

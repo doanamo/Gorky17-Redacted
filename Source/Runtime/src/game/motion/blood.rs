@@ -29,15 +29,23 @@
 //!
 //! Every drop has its own size, speed, angle and start point, so no two hits look the same. The
 //! game's tick and draw are the original's, so this changes only the seeding, nothing per frame.
-//! `--no-blood-mist` keeps the original particles. Hooks: `particle_hit_init`, `particles_update`
-//! and `particles_draw`.
+//!
+//! **Draw order:** the location's late pass draws its objects from the list's head, where every
+//! new object goes, so a hit's blood drew over whatever came after it (a later hit's damage
+//! number, the turn text, a rocket's explosion), which the long-lived splats made plain. Before
+//! each frame's draw the ParticleHits are moved to the list's head (`draw_order`); the other
+//! objects keep their order.
+//!
+//! `--no-blood-mist` keeps the original particles and order. Hooks: `particle_hit_init`,
+//! `particles_update`, `particles_draw`, and `draw_screen` for the order.
 
 use crate::state;
 use bridge::Flow;
 use bridge::effects::{
     GRAVITY, PARTICLE_COUNTER_END, PARTICLE_FADE_FROM, ParticleBlock, Particles, particle_hit_init, particles_draw, particles_update,
 };
-use bridge::world::Point;
+use bridge::sprites::sprite_batch_flush;
+use bridge::world::{self, Point};
 use std::cell::Cell;
 
 /// While a ParticleHit ticks and draws, the game's particle counter end and fade start are set
@@ -145,9 +153,31 @@ pub fn tick(this: Particles) -> Flow<u32> {
     tick_or_draw(this, particles_update::original)
 }
 
-/// Hook on `particles_draw`.
+/// Hook on `particles_draw`; a hit's last drop is drawn at once rather than left queued in the
+/// sprite batch, where it would be drawn over the next object.
 pub fn draw(this: Particles) -> Flow<u32> {
-    tick_or_draw(this, particles_draw::original)
+    let flow = tick_or_draw(this, particles_draw::original);
+    if matches!(flow, Flow::Done(_)) {
+        sprite_batch_flush();
+    }
+    flow
+}
+
+/// Before each frame's draw (`draw_screen`, outside every walk of the object list): the hits'
+/// blood to the head of the location's objects, so the late pass draws it first and the effects,
+/// texts and fading bodies made after the hit over it.
+pub fn draw_order() {
+    if !state().original_blood {
+        world::objects_to_front(|o| o.as_particle_hit().is_some());
+    }
+}
+
+/// Before a text is drawn (`draw_menu_text`): the sprite still queued in the batch is drawn
+/// first, so it cannot cover the text (an explosion's over a damage number made after it).
+pub fn before_text() {
+    if !state().original_blood {
+        sprite_batch_flush();
+    }
 }
 
 /// Replaces the particles of a ParticleHit just made by the original with our spray.

@@ -224,6 +224,7 @@ pub fn install() {
         panel::stats_popup_draw::replace(widescreen::level_up_draw),
         battle::game_over_start::replace(widescreen::game_over_start),
         canvas::draw_menu_text::replace(|this, x, y, text, scale, colour, flag| {
+            blood::before_text();
             let moved = widescreen::game_over_text_x(x);
             let line = status_label::line_with_frozen(text);
             match line {
@@ -326,9 +327,11 @@ pub fn install() {
             walk_heal::tick();
             quick_save::frame()
         }),
-        // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs).
+        // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs); the
+        // blood is drawn under what came after it (blood.rs).
         program::draw_screen::replace(|| {
             hud_restore::frame();
+            blood::draw_order();
             ui_mouse::draw_screen()
         }),
         bridge::camera::camera_update_view::replace(|this, clamp| widescreen::update_view(this, clamp as u8 != 0)),

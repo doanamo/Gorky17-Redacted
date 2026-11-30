@@ -24,6 +24,9 @@ pub struct WorldObject {
     /// the location's tick then removes it (`world_object_remove`).
     #[at(0x60)]
     deleted: u32,
+    /// The previous object in `OBJECTS` (none for the first).
+    #[at(0x2bc)]
+    prev: Option<WorldObject>,
     /// The next object in `OBJECTS`.
     #[at(0x2c0)]
     next: Option<WorldObject>,
@@ -108,6 +111,42 @@ pub const OBJECTS: Var<Option<WorldObject>> = Var::at(0x0063_bcb8);
 /// broken list). Holds nothing that needs cleanup, so it may be used across game calls.
 pub fn objects(limit: usize) -> impl Iterator<Item = WorldObject> {
     std::iter::successors(OBJECTS.get(), |o| o.next().get()).take(limit)
+}
+
+/// Moves the objects `pick` chooses to the head of `OBJECTS`, ahead of the others; both keep
+/// their order. The location's passes walk the list from its head, and every object is added
+/// there, so the newest object draws first. Writes nothing when the chosen ones already lead.
+/// Only for callers outside every walk of the list (the main loop's `draw_screen`): a walk in
+/// progress would skip or repeat objects.
+pub fn objects_to_front(pick: impl Fn(WorldObject) -> bool) {
+    /// More than any location holds: a longer list is broken and left alone.
+    const MOST: usize = 100_000;
+    let mut leading = true;
+    let needed = objects(MOST).any(|o| match (pick(o), leading) {
+        (true, false) => true,
+        (false, _) => {
+            leading = false;
+            false
+        }
+        (true, true) => false,
+    });
+    if !needed || objects(MOST + 1).count() > MOST {
+        return;
+    }
+    let (mut order, others): (Vec<WorldObject>, Vec<WorldObject>) = objects(MOST).partition(|&o| pick(o));
+    order.extend(others);
+    let mut previous = None;
+    for &object in &order {
+        object.prev().set(previous);
+        if let Some(p) = previous {
+            p.next().set(Some(object));
+        }
+        previous = Some(object);
+    }
+    if let Some(last) = previous {
+        last.next().set(None);
+    }
+    OBJECTS.set(order.first().copied());
 }
 
 /// Makes an object from its file by extension: .act actor_create, .obs obstacle_create (crates), .obs_i obstacle_i_create, .itm, .are, .hro and .ftr character_create, .wpn, .lev, .ba, .aba.

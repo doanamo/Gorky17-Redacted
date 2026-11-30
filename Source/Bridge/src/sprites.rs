@@ -124,7 +124,11 @@ pub fn draw_sprite_row_mmx();
 #[game_function(0x0041_c8a0, untyped, sure)]
 pub fn draw_sprite_row();
 
-/// Thiscall on a sprite set: draws a frame as a camera-facing sprite at a world position (float[3] pointer) with size, alpha and colour; hooked (effects.rs blends the position, size and alpha between ticks).
+/// Draws the world sprites' batch and empties it: the quads sprite_draw_world queued (count 0x658538), turned to face the camera, in one draw with the batch's blend mode (0x525308), depth write off and, unless 0x696ea0 is set, the depth test off; nothing when empty. sprite_draw_world calls it before it queues its own quad, and location_frame after the late pass, so the last sprite queued is drawn only at the next one or there: over anything drawn at once in between (a text).
+#[game_function(0x0045_d8d0, cdecl, sure)]
+pub fn sprite_batch_flush();
+
+/// Thiscall on a sprite set: draws a frame as a camera-facing sprite at a world position (float[3] pointer) with size, alpha and colour, as a quad queued in the world sprites' batch (sprite_batch_flush first draws the one queued before); hooked (effects.rs blends the position, size and alpha between ticks).
 #[game_function(0x0045_e150, thiscall, guess, hook = replace)]
 pub fn sprite_draw_world(this: SpriteSet, point: Option<Point>, frame: u32, size: f32, alpha: f32, red: u32, green: u32, blue: u32);
 
