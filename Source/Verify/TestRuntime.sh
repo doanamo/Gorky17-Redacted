@@ -129,7 +129,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "217 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "220 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -517,6 +517,11 @@ group_replay() {
         "walk sullivan,attack sullivan,end seed,defend sullivan,end seed"
     expect "first battle recorded: a snapshot a turn" "$(ls "$rec/turns" | paste -sd, -)" \
         "000-start.txt,001-enemies.txt,001-heroes.txt,002-enemies.txt,002-heroes.txt,003-heroes.txt"
+    # The battle's start whole in base/, by kind; a turn file holds only what differs from it.
+    expect "first battle recorded: the base, by kind" "$(ls "$rec/base" | paste -sd, -) $(grep -c '^hero ' "$rec/base/heroes.txt") $(grep -c '^enemy ' "$rec/base/enemies.txt")" \
+        "battle.txt,enemies.txt,heroes.txt,items.txt,objects.txt 4 1"
+    expect "first battle recorded: turn 2's file holds only what changed" \
+        "$(grep -cE '^  ' "$rec/turns/002-heroes.txt" | awk '{print ($1 < 100) ? "under 100 lines" : $1 " lines"}') $(grep -c '^item ' "$rec/turns/002-heroes.txt")" "under 100 lines 0"
     expect "first battle recorded: the spider's plans and hits" "$(grep -cE '^  (plan|hit) ' "$rec/replay.txt")" 5
     # play <log> <from or -> [options...]: plays $rec back with saves of its own; prints the
     # comparison's summary.
@@ -546,7 +551,7 @@ group_replay() {
     local first="$rec"
     rec="$d/edited"; rm -rf "$rec"; cp -R "$first" "$rec"
     awk '/^defend sullivan /{print "use sullivan su_bandage1 6 6"; print "walk sullivan 7 4"; print "push sullivan 7 3"; print "face sullivan 6 4"; next} {print}' "$first/replay.txt" > "$rec/replay.txt"
-    awk '/^(unit|object|item) /{u=$2} u=="ovitz" && /^  var movable /{$0="  var movable 1"} {print}' "$first/turns/002-heroes.txt" > "$rec/turns/002-heroes.txt"
+    printf 'hero ovitz\n  var movable 1\n' >> "$rec/turns/002-heroes.txt"
     expect "edited replay played from 2 heroes" "$(play "$d/edited.txt" "2 heroes" --deterministic --replay-to "2 enemies")" "code 0: restored turn 2 heroes: ok|1 turn boundaries compared, 1 differed"
     expect "edited replay: the playback's actions" \
         "$(grep -E '^(use|walk|push|face|item|end) ' "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)/replay.txt" | sed 's/ seed .*//; s/^end seed.*/end/' | paste -sd'|' -)" \

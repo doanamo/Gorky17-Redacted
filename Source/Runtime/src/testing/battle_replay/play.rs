@@ -167,8 +167,8 @@ fn after_turn(lines: &[Line], point: Point) -> Option<usize> {
     lines.iter().position(|l| matches!(l, Line::Turn { point: p, .. } if *p == point)).map(|i| i + 1)
 }
 
-fn read_snapshot(dir: &Path, point: Point) -> Option<String> {
-    std::fs::read_to_string(dir.join(point.file())).ok()
+fn read_snapshot(dir: &Path, point: Point) -> Option<Snapshot> {
+    snapshot::read(dir, point)
 }
 
 /// A turn boundary (mod.rs, before the recorder's snapshot); false when the recorder should
@@ -210,7 +210,7 @@ pub fn at_boundary(point: Point) -> bool {
             if point == Point::START {
                 // The seed the battle began with (what came before differs: the start save's own
                 // history); every later seed must then follow by itself.
-                RAND_SEED.set(Snapshot::parse(&recorded).seed);
+                RAND_SEED.set(recorded.seed());
             }
             let differences = snapshot::differences(&recorded, &snapshot::capture(point));
             p.compared += 1;
@@ -223,13 +223,12 @@ pub fn at_boundary(point: Point) -> bool {
                     eprintln!("gorky17: replay:   {d}");
                 }
             }
-            let snapshot = Snapshot::parse(&recorded);
             if p.resync && !differences.is_empty() {
-                for problem in snapshot::restore(&snapshot) {
+                for problem in snapshot::restore(&recorded) {
                     eprintln!("gorky17: replay: resync {point}: {problem}");
                 }
             } else {
-                RAND_SEED.set(snapshot.seed);
+                RAND_SEED.set(recorded.seed());
             }
         }
         None => eprintln!("gorky17: replay: turn {point}: not in the recording"),
@@ -249,7 +248,7 @@ fn restore_point(p: &mut Player, point: Point) {
         eprintln!("gorky17: replay: no snapshot {}", point.file());
         return finish(p, 3);
     };
-    let problems = snapshot::restore(&Snapshot::parse(&recorded));
+    let problems = snapshot::restore(&recorded);
     for problem in &problems {
         eprintln!("gorky17: replay: restore {point}: {problem}");
     }

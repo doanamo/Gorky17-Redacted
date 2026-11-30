@@ -1,7 +1,8 @@
 //! record.rs: writes the battle being fought as a replay folder (RUNTIME.md, "Battle replays"):
-//! `replay.txt` (the header, each turn's line, the actions), `turns/NNN-side.txt` (the
-//! snapshots), `start.sav` and `start.sav.dat` (the game's own `battle.sav`, saved as the battle
-//! was entered) and `Settings.ini` (every setting in force).
+//! `replay.txt` (the header, each turn's line, the actions), `base/` (the state at the battle's
+//! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
+//! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
+//! `battle.sav`, saved as the battle was entered) and `Settings.ini` (every setting in force).
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
 //! file renamed), so a replay is complete up to the moment the game stopped, even after a crash.
@@ -29,6 +30,8 @@ struct Recorder {
     items: BTreeMap<String, ItemState>,
     /// Each hero's hand and armour as last noted.
     holding: BTreeMap<String, (Option<String>, Option<String>)>,
+    /// The state at the battle's start (`base/`), which every turn file is a delta of.
+    base: Option<snapshot::Snapshot>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -59,7 +62,7 @@ pub fn begin(level: &str, saved: bool) {
         }
         dir = config.folder.join(format!("{stamp} {level} {n}"));
     }
-    if let Err(e) = std::fs::create_dir_all(dir.join("turns")) {
+    if let Err(e) = std::fs::create_dir_all(dir.join("turns")).and_then(|_| std::fs::create_dir_all(dir.join(snapshot::BASE_DIR))) {
         eprintln!("gorky17: replay: cannot make {}: {e}", dir.display());
         return;
     }
@@ -80,7 +83,7 @@ pub fn begin(level: &str, saved: bool) {
         return;
     };
     eprintln!("gorky17: replay: recording {}", dir.display());
-    *RECORDER.lock().unwrap() = Some(Recorder { dir, file, items: BTreeMap::new(), holding: BTreeMap::new() });
+    *RECORDER.lock().unwrap() = Some(Recorder { dir, file, items: BTreeMap::new(), holding: BTreeMap::new(), base: None });
     write("# Gorky 17 battle replay (RUNTIME.md, \"Battle replays\"; Source/Verify/Repro/ReplayBattle.sh plays it)");
     for (key, value) in [("version", "1".to_string()), ("level", word(level)), ("entered", entered.into()), ("recorded", stamp)] {
         write(&Line::Header(key.into(), value).to_string());
@@ -121,13 +124,22 @@ pub fn turn(point: Point) {
     let Some(dir) = current_dir() else { return };
     // The Mac's clock, not the game's (reading those moves the virtual clock): the cost for the log.
     let started = std::time::Instant::now();
-    let text = snapshot::capture(point);
+    let now = snapshot::capture(point);
     let seed = bridge::crt::RAND_SEED.get();
-    let path = dir.join(point.file());
-    let temporary = path.with_extension("tmp");
-    if std::fs::write(&temporary, &text).and_then(|_| std::fs::rename(&temporary, &path)).is_err() {
-        eprintln!("gorky17: replay: cannot write {}", path.display());
-    }
+    // The first snapshot (the battle's start) is the base, written whole; every turn file is
+    // what differs from it. No game code runs while the recorder is held.
+    let text = {
+        let mut recorder = RECORDER.lock().unwrap();
+        let Some(r) = recorder.as_mut() else { return };
+        let base = r.base.get_or_insert_with(|| {
+            for (file, text) in now.base_files() {
+                write_whole(&dir.join(snapshot::BASE_DIR).join(file), &text);
+            }
+            now.clone()
+        });
+        snapshot::delta(base, &now).text(&format!("turn {point}, what differs from the battle's start (base/)"), Some(base))
+    };
+    write_whole(&dir.join(point.file()), &text);
     let (items, holding) = (party_items(), party_holding());
     if let Some(r) = RECORDER.lock().unwrap().as_mut() {
         r.items = items;
@@ -135,7 +147,15 @@ pub fn turn(point: Point) {
     }
     write(&Line::Turn { point, seed }.to_string());
     let took = started.elapsed();
-    eprintln!("gorky17: replay: turn {point} (frame {}; snapshot {} KB in {:.1} ms)", crate::state().ddraw.frames, text.len() / 1024, took.as_secs_f64() * 1000.0);
+    eprintln!("gorky17: replay: turn {point} (frame {}; turn file {} bytes in {:.1} ms)", crate::state().ddraw.frames, text.len(), took.as_secs_f64() * 1000.0);
+}
+
+/// Writes a file whole: a temporary file renamed, so a crash never leaves half of it.
+fn write_whole(path: &Path, text: &str) {
+    let temporary = path.with_extension("tmp");
+    if std::fs::write(&temporary, text).and_then(|_| std::fs::rename(&temporary, path)).is_err() {
+        eprintln!("gorky17: replay: cannot write {}", path.display());
+    }
 }
 
 /// An action, with the seed before it.

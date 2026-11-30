@@ -126,6 +126,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 
 **Battle replays**
 - Every battle is recorded to `Replays/` by default (`record-battles`), to gather reports from players. A replay holds actions as the game carried them out (the functions they end in), never mouse or key input, and a snapshot of the whole combat state at each turn boundary.
+- Replay files are plain text that people and agents read directly (no compression): the battle's start in `base/`, one file per kind of object so a reader takes only what it needs, and each turn as only the properties that changed since then.
 - In a battle, the game's rand calls that only decide looks (animations, smoke trails) take numbers of their own while recording is on, so that a turn plays the same from the same state and seed; a new such call found (the replay's `rand` lines) joins them.
 
 **Gameplay**
