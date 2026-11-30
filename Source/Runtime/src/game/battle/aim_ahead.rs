@@ -1,23 +1,22 @@
 //! aim_ahead.rs: part of the simultaneous enemy moves (enemy_moves.rs). An enemy whose gun attack
 //! has to wait for an earlier one turns to its target and aims while it waits, its attack
 //! animation held just before the shot; when its own attack plays, the shot comes almost at once.
-//! Every enemy gun attack of the turn fires on its shot's sound, with its muzzle flash and hit.
 //!
 //! **The original** (`RUNTIME.md`, "Aiming ahead"): an enemy's attack is queued at its plan's
 //! commit: the two waits (`ACTION_WAIT_BEFORE_ATTACK`, `ACTION_WAIT_SHOWING_TARGET`),
 //! `ACTION_ATTACK_BEGIN`, the turn to the target (`ACTION_TURN`), the animation (`ACTION_PLAY`,
-//! done at once, the animation playing on), an `ACTION_WAIT` of the weapon's ticks, then the
-//! muzzle flash (`ACTION_EFFECT`) and the hit (`ACTION_CALL`). The hit is timed by that wait, not
-//! by the animation's frames, and for every gun it comes 9 to 11 ticks after the shot's sound.
+//! done at once, the animation blending in and playing on), an `ACTION_WAIT` of the weapon's
+//! ticks, then the muzzle flash (`ACTION_EFFECT`) and the hit (`ACTION_CALL`). The hit is timed by
+//! that wait, counted from the animation's start, and lands on the gunshot in the animation.
 //!
 //! **Here** (gun attacks only, `GUN_ATTACK_KINDS`): when enemy_moves holds such an attack at its
 //! first wait (`begin`), its turn and its animation step are moved ahead of the waits, so they
-//! play now, and the animation is held (each animation player's `held`, which the game itself
-//! sets on frozen units) `LEAD` frames before the shot: the last gunshot sound at or before the
-//! hit (`is_shot`). When its turn comes, the two waits play as before (the camera goes to the
-//! attack, the reach and the hit area show); then the wait to the hit is cut to the frames left
-//! to the shot and the hold ends. An attack that need not wait (`time_shot`) gets the same cut
-//! wait, so its flash and hit come on its shot's sound too.
+//! play now. The ticks the animation runs are counted, and it is held (each animation player's
+//! `held`, which the game itself sets on frozen units) `LEAD` ticks before the hit's. When its
+//! turn comes, the two waits play as before (the camera goes to the attack, the reach and the hit
+//! area show); then the wait to the hit is cut to the ticks the animation has still to run and
+//! the hold ends, so the flash and the hit come on the same frame as in the original. An attack
+//! that need not wait plays as the original.
 
 use super::enemy_moves::pending;
 use bridge::Flow;
@@ -26,29 +25,24 @@ use bridge::characters::{ACTION_ATTACK_BEGIN, ACTION_CALL, ACTION_PLAY, ACTION_Q
 use bridge::models::Animation;
 use std::sync::Mutex;
 
-/// How many frames before its shot an aiming enemy's animation is held.
+/// How many ticks before its hit an aiming enemy's animation is held.
 const LEAD: i32 = 2;
 
 /// The most steps from an attack's first wait to its animation (the two waits, the attack's
 /// begin and the turn).
 const STEPS_TO_PLAY: u32 = 4;
 
-/// What the gunshot sounds' file names contain ("rifle_new.wav", "PISTOLET.WAV", "ggun1.wav",
-/// "sshot2.wav", "si_shoot.wav", "karabin.wav"); the others are aims, reloads, shell casings
-/// ("gluski.wav", "LUSKA2.WAV"), steps and voices.
-const SHOT_SOUNDS: [&str; 6] = ["shot", "shoot", "pistol", "gun", "rifle", "karabin"];
-
-/// An enemy gun attack under way: aiming ahead (held) or only timed to its shot.
+/// An enemy aiming ahead.
 struct Aim {
     character: Character,
     /// Where its animation step (`ACTION_PLAY`) and its wait to the hit are in its queue.
     play: u32,
     wait: u32,
-    /// Its animation is held before the shot while it waits.
-    held: bool,
-    /// Once its animation step has played: the animation, its shot's frame and the frame it is
-    /// held at.
-    shot: Option<(Animation, i32, i32)>,
+    /// Once its animation step has played: the animation, the wait's ticks to the hit and the
+    /// ticks the animation has run (the blend into it included; not while held).
+    animation: Option<Animation>,
+    hit: i32,
+    ran: i32,
 }
 
 static AIMS: Mutex<Vec<Aim>> = Mutex::new(Vec::new());
@@ -97,38 +91,13 @@ pub fn begin(character: Character, start: u32) -> Option<u32> {
         front = after(front, 1);
     }
     let play = after(start, u32::from(turn.is_some()));
-    AIMS.lock().unwrap().push(Aim { character, play, wait, held: true, shot: None });
+    AIMS.lock().unwrap().push(Aim { character, play, wait, animation: None, hit: 0, ran: 0 });
     Some(front)
 }
 
-/// At a gun attack's first wait (`start`), let through at once: its wait to the hit is cut to
-/// end on its shot's sound.
-pub fn time_shot(character: Character, start: u32) {
-    if let Some((_, play, wait)) = usual_steps(character, start) {
-        AIMS.lock().unwrap().push(Aim { character, play, wait, held: false, shot: None });
-    }
-}
-
-/// A gunshot's sound, by its file name.
-fn is_shot(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    SHOT_SOUNDS.iter().any(|shot| name.contains(shot))
-}
-
-/// The frame of an animation's shot: the last gunshot sound at or before `hit` (a frame), else
-/// the first after it, else the hit.
-fn shot_frame(animation: Animation, hit: i32) -> i32 {
-    let shots: Vec<i32> = animation
-        .sounds()
-        .get()
-        .map(|sounds| (0..animation.sound_count().get().clamp(0, 64) as u32).map(|i| sounds.sound(i)).filter(|sound| is_shot(&sound.name())).map(|sound| sound.frame().get()).collect())
-        .unwrap_or_default();
-    shots.iter().copied().filter(|&f| f <= hit).max().or_else(|| shots.iter().copied().filter(|&f| f > hit).min()).unwrap_or(hit)
-}
-
-/// From enemy_moves' hook on `unit_action_start`, for a step of a gun attack under way: its
-/// animation step (noting its shot's frame) or its wait to the hit (cut to end on the shot; the
-/// hold ends). None for any other step.
+/// From enemy_moves' hook on `unit_action_start`, for a step of an aiming enemy: its animation
+/// step (noting the animation and the ticks to its hit) or its wait to the hit (cut to the ticks
+/// the animation has still to run; the hold ends). None for any other step.
 pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
     let character = unit.character();
     let playing = {
@@ -140,15 +109,11 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
         bridge::battle::unit_action_start::original(unit);
         let mut aims = AIMS.lock().unwrap();
         let aim = aims.iter_mut().find(|aim| aim.character == character)?;
-        let wait = character.queued(aim.wait).count().get();
-        aim.shot = character.animation().animation().get().map(|animation| {
-            let (first, last) = (animation.first_frame().get(), animation.last_frame().get());
-            let shot = shot_frame(animation, first + wait);
-            (animation, shot, (shot - LEAD).clamp(first, last))
-        });
-        if let (true, Some((animation, _, hold))) = (aim.held, aim.shot) {
-            eprintln!("gorky17: aim ahead: {} aims, held at frame {} of its animation, the hit at {wait}", unit.object().name_text(), hold - animation.first_frame().get());
-        }
+        aim.animation = character.animation().animation().get();
+        aim.hit = character.queued(aim.wait).count().get();
+        // The animation's first tick comes later in this `character_update`.
+        aim.ran = 1;
+        eprintln!("gorky17: aim ahead: {} aims, to be held {LEAD} ticks before its hit at {}", unit.object().name_text(), aim.hit);
         return Some(Flow::Done(()));
     }
     let aim = {
@@ -156,17 +121,13 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
         let at = aims.iter().position(|aim| aim.character == character)?;
         aims.remove(at)
     };
-    let player = character.animation();
-    // The animation still plays (nothing replaced it): the flash and the hit come on its shot.
-    if let Some((_, shot, _)) = aim.shot.filter(|&(animation, _, _)| player.animation().get() == Some(animation)) {
-        let wait = character.queued(aim.wait);
-        let left = (shot - player.frame().get()).max(1);
-        eprintln!("gorky17: aim ahead: {} shoots, {left} ticks to the shot instead of {}", unit.object().name_text(), wait.count().get());
-        wait.count().set(left);
+    // The animation still plays (nothing replaced it): the hit comes after as many of its ticks
+    // as in the original.
+    if aim.animation.is_some() && character.animation().animation().get() == aim.animation {
+        let left = (aim.hit - aim.ran).max(1);
+        eprintln!("gorky17: aim ahead: {} shoots, {left} ticks to the hit instead of {}", unit.object().name_text(), aim.hit);        character.queued(aim.wait).count().set(left);
     }
-    if aim.held {
-        release(character);
-    }
+    release(character);
     Some(Flow::RunOriginal)
 }
 
@@ -181,7 +142,8 @@ fn release(character: Character) {
     }
 }
 
-/// Hook on `character_update`: holds an aiming enemy's animation once it has come to its frame.
+/// Hook on `character_update`: counts an aiming enemy's animation ticks and holds it `LEAD`
+/// ticks before its hit.
 pub fn character_update(this: Character) -> Flow<()> {
     let mut aims = AIMS.lock().unwrap();
     if aims.is_empty() {
@@ -190,23 +152,24 @@ pub fn character_update(this: Character) -> Flow<()> {
     let Some(at) = aims.iter().position(|aim| aim.character == this) else { return Flow::RunOriginal };
     // Its queue has gone (a death): nothing to hold.
     if !pending(this, aims[at].wait) {
-        let aim = aims.remove(at);
-        if aim.held {
-            release(this);
-        }
+        aims.remove(at);
+        release(this);
         return Flow::RunOriginal;
     }
-    if let (true, Some((animation, _, hold))) = (aims[at].held, aims[at].shot) {
-        let player = this.animation();
-        if player.animation().get() == Some(animation) && player.frame().get() >= hold {
-            player.held().set(1);
-            for i in 0..4 {
-                let attachment = this.attachment(i);
-                if attachment.animated() {
-                    attachment.animation().held().set(1);
-                }
+    let aim = &mut aims[at];
+    if aim.animation.is_none() || this.animation().animation().get() != aim.animation {
+        return Flow::RunOriginal;
+    }
+    if aim.ran >= aim.hit - LEAD {
+        this.animation().held().set(1);
+        for i in 0..4 {
+            let attachment = this.attachment(i);
+            if attachment.animated() {
+                attachment.animation().held().set(1);
             }
         }
+    } else {
+        aim.ran += 1;
     }
     Flow::RunOriginal
 }
@@ -214,8 +177,6 @@ pub fn character_update(this: Character) -> Flow<()> {
 /// The enemies' turn has ended or the battle changed: no one aims on.
 pub fn clear() {
     for aim in AIMS.lock().unwrap().drain(..) {
-        if aim.held {
-            release(aim.character);
-        }
+        release(aim.character);
     }
 }

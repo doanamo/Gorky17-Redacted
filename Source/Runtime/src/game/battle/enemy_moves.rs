@@ -40,8 +40,7 @@
 //!   until the earlier attacks are over and no walking enemy crosses its squares (one stopped at
 //!   its own attack does not count). A barrier attack waits until every other plan is over, so
 //!   a counter-attack starts with everyone standing still. An enemy whose gun attack is held
-//!   there turns and aims meanwhile, and every gun attack fires on its shot's sound
-//!   (aim_ahead.rs);
+//!   there turns and aims meanwhile (aim_ahead.rs);
 //! - `enemy_turn_update`: the main phase stays open while plans play (its hand-over of
 //!   counter-attacks runs only there); an enemy whose class commits its own way
 //!   (`commits_own_way`) is planned only once the other plans are over, and played as the
@@ -82,8 +81,7 @@ struct Attack {
     squares: HashSet<Square>,
     /// Its first wait has been let through.
     started: bool,
-    /// Fired from a gun (`GUN_ATTACK_KINDS`): it aims ahead while it waits and fires on its shot's
-    /// sound (aim_ahead.rs).
+    /// Fired from a gun (`GUN_ATTACK_KINDS`): it aims ahead while it waits (aim_ahead.rs).
     gun: bool,
     /// It has been held at its first wait (and aims ahead if its steps allow).
     aimed: bool,
@@ -850,14 +848,9 @@ pub fn action_start(unit: Unit) -> Flow<()> {
     if kind == ACTION_WALK {
         plan.walk_started = true;
         eprintln!("gorky17: enemy moves: plan {} {} walks", plan.order, plan.name());
-    } else if plan.attack.is_some() {
-        eprintln!("gorky17: enemy moves: plan {} {} attacks", plan.order, plan.name());
-        let attack = plan.attack.as_mut().expect("the plan's attack");
+    } else if let Some(attack) = plan.attack.as_mut() {
         attack.started = true;
-        // A gun attack that did not wait to aim ahead still fires on its shot's sound.
-        if attack.gun && !attack.aimed {
-            aim_ahead::time_shot(character, next);
-        }
+        eprintln!("gorky17: enemy moves: plan {} {} attacks", plan.order, plan.name());
     }
     Flow::RunOriginal
 }
