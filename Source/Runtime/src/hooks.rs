@@ -135,6 +135,7 @@ pub fn install() {
         battle::bestiary_reveal::replace(immunity_messages::reveal),
         canvas::game_file_read_line::replace(texts::read_line),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
+        menu::load_game::replace(stun_guns::load),
         script::script_preprocess_file::replace(|file, found| match stun_guns::preprocess(file, found) {
             Flow::RunOriginal => enemy_damage::preprocess(file, found),
             done => done,

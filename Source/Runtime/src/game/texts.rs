@@ -6,9 +6,10 @@
 //! fixes a typo of that language's release (no English fallback: each release has its own
 //! texts). The game reads its text files a line at a time with `game_file_read_line` (lang.dat's
 //! string.tab, items.inf and dialogues, and the scripts); its hook replaces WRONG by RIGHT in each
-//! line read, before the game parses it, and prints `gorky17: texts: corrected "WRONG"`. WRONG is
-//! long enough to be found only where it is meant (`CheckCorrections.py`). Off:
-//! `--no-fixed-texts`.
+//! line read, before the game parses it. The game reads string.tab whole several times (six at
+//! start-up), so each correction prints `gorky17: texts: corrected "WRONG" → "RIGHT"` only the
+//! first time it is made. WRONG is long enough to be found only where it is meant
+//! (`CheckCorrections.py`). Off: `--no-fixed-texts`.
 //!
 //! **Which language:** GOG sells the game in English, German, Spanish, French, Polish and Russian,
 //! one release (installer) per language, all with the same `gorky17.exe`. Each install names its
@@ -24,6 +25,7 @@ use bridge::canvas::{GameFile, game_file_read_line, read_line_buffer};
 use bridge::{Flow, GameStr};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The frozen state in the label over a character (status_label.rs).
 pub const FROZEN: &str = "frozen";
@@ -59,11 +61,14 @@ const CORRECTION: &str = "correction";
 /// Between a correction's wrong and right text.
 const ARROW: &str = " → ";
 
-/// A correction of the game's texts: the wrong text (for the log), and both in the game's code page.
+/// A correction of the game's texts: both texts as written (for the log), and in the game's code page.
 struct Correction {
-    name: &'static str,
+    wrong_text: &'static str,
+    right_text: &'static str,
     wrong: Vec<u8>,
     right: Vec<u8>,
+    /// Made (and logged) at least once.
+    made: AtomicBool,
 }
 
 /// The texts of one language, in the game's code page.
@@ -99,7 +104,13 @@ impl Texts {
                 if key != CORRECTION {
                     texts.insert(key, encode(line_language, text));
                 } else if let (true, Some((wrong, right))) = (line_language == language, text.split_once(ARROW)) {
-                    corrections.push(Correction { name: wrong, wrong: encode(language, wrong), right: encode(language, right) });
+                    corrections.push(Correction {
+                        wrong_text: wrong,
+                        right_text: right,
+                        wrong: encode(language, wrong),
+                        right: encode(language, right),
+                        made: AtomicBool::new(false),
+                    });
                 }
             }
         }
@@ -117,7 +128,9 @@ impl Texts {
         for correction in &self.corrections {
             let current = corrected.as_deref().unwrap_or(line);
             if let Some(at) = find(current, &correction.wrong) {
-                eprintln!("gorky17: texts: corrected \"{}\"", correction.name);
+                if !correction.made.swap(true, Ordering::Relaxed) {
+                    eprintln!("gorky17: texts: corrected \"{}\" → \"{}\"", correction.wrong_text, correction.right_text);
+                }
                 let mut new = current[..at].to_vec();
                 let mut rest = &current[at..];
                 while let Some(at) = find(rest, &correction.wrong) {
