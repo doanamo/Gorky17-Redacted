@@ -171,6 +171,15 @@ pub const DAMAGE_TYPES: [u32; 8] = [1, 3, 0xc, 0xb, 2, 9, 5, 0xe];
 /// status label").
 pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
 
+/// The enemy attack kinds (`attack_kind`) fired from a gun the attacker holds, by their
+/// animations' sounds (a shot, often an aim, a reload or shell casings): the soldiers' pistols
+/// (`wp_c_kozov.ss`, `wp_c_lamare.ss`, 126) and rifles (`wp_c_nato.ss`, `wp_c_specnaz.ss`, 127),
+/// the Nato captain's Energy Thrower (`wp_c_nato_cpt.ss`, the heroes' class 7), Garcia Long
+/// Attack (102), Lucy Distant Attack (119), Sister of Mercy (122), SmokeRider Long Attack
+/// (`wp_smokeridergun.ss`, 1001), Fatman Long Attack (1007), the Cripple's (1009) and Puppet Long
+/// Attack (1010). Not Jet Elmer's rockets or the Fang's shot, fired from the body.
+pub const GUN_ATTACK_KINDS: [i32; 10] = [126, 127, 7, 102, 119, 122, 1001, 1007, 1009, 1010];
+
 /// The share of its maximum health below which Garcia's planner score (its class's copy,
 /// f_004dfe40) weighs its secondary attacks (`Item::secondary`: the Long Attack) and from which
 /// up only its other ones (the Short Attack): 0.5.

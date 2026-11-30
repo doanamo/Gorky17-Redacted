@@ -239,6 +239,13 @@ pub struct AnimationSound {
     frame: i32,
 }
 
+impl AnimationSound {
+    /// Its file name ("rifle_new.wav").
+    pub fn name(self) -> String {
+        String::from_utf8_lossy(&crate::machine::read_cstr(self.0.get())).into_owned()
+    }
+}
+
 /// Sets an animation player's animation by name (thiscall on the player: name, loop, at once,
 /// backwards, blend ticks, no sounds): found among the model's set, it starts at its first frame
 /// (its last backwards), blended in from the current pose unless at once; false when the set has
