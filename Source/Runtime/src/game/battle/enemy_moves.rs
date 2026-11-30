@@ -45,7 +45,8 @@
 //!   (`commits_own_way`) is planned only once the other plans are over, and played as the
 //!   original does; while more enemies are to appear, the ones walking in are
 //!   not waited for (their ways are kept apart as the plans' are); after a unit's start- or
-//!   end-of-turn effect, the pause is cut to a tick while another unit has one due;
+//!   end-of-turn effect, the pause is cut to a tick while another unit has one due, and a unit
+//!   it killed falls on its own while the turn goes on;
 //! - `enemy_turn_camera` shows the attack under way (attacker and target), else the first
 //!   walking enemy;
 //! - `battle_overlays_draw` draws the move ranges of all walking enemies together (each up to
@@ -648,22 +649,28 @@ fn hide_put_back() -> Vec<(Unit, i32)> {
 }
 
 /// After `enemy_turn_update`: when it has just shown a unit's start- or end-of-turn effect
-/// (poison, fire) and another unit of the same phase has one due, the pause after it is cut to
-/// a tick (and a unit it killed falls on its own), so the phase's effects show together and only
-/// the last one's pause is kept.
+/// (poison, fire), a unit it killed falls on its own (the turn goes on once the effect's pause
+/// is over, not after the death animation and fade), and while another unit of the same phase
+/// has one due the pause is cut to a tick, so the phase's effects show together and only the
+/// last one's pause is kept.
 fn join_effects(wait_before: i32) {
     let phase = battle::ENEMY_EFFECT_PHASE.get();
     let wait = battle::ENEMY_TURN_EFFECT_WAIT.get();
-    if !(phase == 1 || phase == 2) || wait <= wait_before.max(1) || !effects_due(phase) {
+    if !(phase == 1 || phase == 2) || wait <= wait_before.max(1) {
         return;
     }
-    battle::ENEMY_TURN_EFFECT_WAIT.set(1);
     let shown = battle::ACTING_ENEMY.get();
     let name = shown.map_or_else(String::new, |unit| unit.object().name_text());
-    if shown.is_some_and(|unit| unit.away().get() != 0) {
+    let killed = shown.is_some_and(|unit| unit.away().get() != 0);
+    if killed {
         battle::ACTING_ENEMY.set(None);
     }
-    eprintln!("gorky17: enemy moves: effect on {name} shown, the next one follows at once");
+    if effects_due(phase) {
+        battle::ENEMY_TURN_EFFECT_WAIT.set(1);
+        eprintln!("gorky17: enemy moves: effect on {name} shown, the next one follows at once");
+    } else if killed {
+        eprintln!("gorky17: enemy moves: effect on {name} killed it, the turn goes on after the pause while it falls");
+    }
 }
 
 /// Whether a unit of the effect phase (1: the enemies, 2: the heroes) still has an effect due
