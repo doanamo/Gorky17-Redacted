@@ -129,7 +129,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "223 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "224 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -547,12 +547,13 @@ group_replay() {
         expect "first battle from $p" "$(play "$d/from_${p/ /_}.txt" "$p" --deterministic)" "code 0: restored turn $p: ok|$n turn boundaries compared, 0 differed"
     done
     expect "first battle to 1 enemies" "$(play "$d/to.txt" - --deterministic --replay-to "1 enemies") $(grep -c 'replay: reached 1 enemies' "$d/to.txt")" "code 0: 3 turn boundaries compared, 0 differed 1"
-    # An edited replay: in turn 2, instead of defending, Sullivan uses his bandage, walks next to
-    # Ovitz, pushes him (Ovitz made movable in the turn's snapshot: no unit of this battle is)
-    # and turns; played from turn 2 to the enemies' turn, the playback notes the same actions.
+    # An edited replay: in turn 2, instead of defending, Sullivan uses his bandage (its line as
+    # a recording notes it: the game has removed the used bandage by then), walks next to Ovitz,
+    # pushes him (Ovitz made movable in the turn's snapshot: no unit of this battle is) and
+    # turns; played from turn 2 to the enemies' turn, the playback notes the same actions.
     local first="$rec"
     rec="$d/edited"; rm -rf "$rec"; cp -R "$first" "$rec"
-    awk '/^defend sullivan /{print "use sullivan su_bandage1 6 6"; print "walk sullivan 7 4"; print "push sullivan 7 3"; print "face sullivan 6 4"; next} {print}' "$first/replay.txt" > "$rec/replay.txt"
+    awk '/^defend sullivan /{print "use sullivan su_bandage1 6 6"; print "item su_bandage1 owner \"\" place 0 deleted"; print "walk sullivan 7 4"; print "push sullivan 7 3"; print "face sullivan 6 4"; next} {print}' "$first/replay.txt" > "$rec/replay.txt"
     printf 'hero ovitz\n  var movable 1\n' >> "$rec/turns/002-heroes.txt"
     expect "edited replay played from 2 heroes" "$(play "$d/edited.txt" "2 heroes" --deterministic --replay-to "2 enemies")" "code 0: restored turn 2 heroes: ok|1 turn boundaries compared, 1 differed"
     expect "edited replay: the playback's actions" \
@@ -561,6 +562,12 @@ group_replay() {
     expect "edited replay: healed, Ovitz pushed, Sullivan in his square, turned" \
         "$(grep -oE 'replay:   (sullivan: var hp [0-9]+|ovitz: grid [0-9]+ [0-9]+|sullivan: grid [0-9]+ [0-9]+|sullivan: var angle f[0-9.-]{4})' "$d/edited.txt" | sed 's/replay:   //' | paste -sd'|' -)" \
         "ovitz: grid 7 2|sullivan: grid 7 3|sullivan: var angle f1.61|sullivan: var hp 130"
+    # Restored at an enemies' point, the heroes' turn before it is not played again: its item
+    # lines (here one added: the bandage in Sullivan's hand) would undo the snapshot's state.
+    rec="$d/handed"; rm -rf "$rec"; cp -R "$first" "$rec"
+    awk '{print} /^turn 1 heroes /{print "item su_bandage1 owner Sullivan place 11 count 0"}' "$first/replay.txt" > "$rec/replay.txt"
+    expect "item line before a restored enemies' turn not played" "$(play "$d/handed.txt" "1 enemies" --deterministic --replay-to "2 heroes")" \
+        "code 0: restored turn 1 enemies: ok|2 turn boundaries compared, 0 differed"
     rec="$first"
     # An item given in the battle (the party's items to the leader, as the game's give does):
     # noted as item lines, applied in playback.

@@ -6,7 +6,8 @@
 //!    `--level` (the script passes it). At the battle's start the recorded seed is set.
 //! 2. **`--replay-from POINT`:** at the fresh battle's first heroes' turn the point's snapshot
 //!    is restored (snapshot.rs) and read back; for an enemies' point the heroes' turn is then
-//!    ended the game's way (`end_turn_button`), so the enemies' turn starts as it did.
+//!    ended the game's way (`end_turn_button`), so the enemies' turn starts as it did; nothing
+//!    of that heroes' turn is played again (its item lines would undo the snapshot's).
 //! 3. **Actions:** each recorded action is carried out by the game function it ended in, once
 //!    the game is ready for it (the heroes' turn idle in the normal mode; a counter-attack when
 //!    the game has entered the aim mode for it), with the recorded seed set first. Item lines
@@ -188,7 +189,9 @@ pub fn at_boundary(point: Point) -> bool {
         let enemies = from.side == Side::Enemies;
         if enemies {
             super::set_point(Point { turn: from.turn, side: Side::Heroes });
-            p.next = after_turn(&p.lines, Point { turn: from.turn, side: Side::Heroes }).unwrap_or(p.lines.len());
+            // Wait at the enemies' turn line: the heroes' turn's actions and item lines are in
+            // the snapshot already (an item line played now would undo a later hand change).
+            p.next = after_turn(&p.lines, from).map_or(p.lines.len(), |i| i - 1);
             // Its heroes' turn had ended with "end": the end-of-turn mode moves on next tick.
             put(p);
             battle::end_turn_button();
@@ -411,7 +414,11 @@ fn play_action(action: &Action, seed: Option<u32>) -> Result<(), String> {
             Ok(())
         }
         Action::Item { name, owner, place, count, deleted } => {
-            let item = item_named(name).ok_or("no such item")?;
+            // A used-up item (thrown, a healing item used) is deleted by the action that used it
+            // and removed by the location's tick, often before its line comes.
+            let Some(item) = item_named(name) else {
+                return if *deleted { Ok(()) } else { Err("no such item".into()) };
+            };
             if !owner.is_empty() && !item.owner().get_checked().is_some_and(|o| o.to_string_lossy().eq_ignore_ascii_case(owner)) {
                 with_game_str(owner.as_bytes(), |o| set_item_owner(item, o));
             }

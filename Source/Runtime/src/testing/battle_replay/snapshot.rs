@@ -673,7 +673,8 @@ fn restore_unit(unit: Unit, block: &Block, find: &dyn Fn(&str) -> Option<WorldOb
 }
 
 /// The differences between a recorded snapshot and the live one, as lines for the log: each
-/// object's property that differs, objects only in one of them, and the battle-wide ones.
+/// object's property that differs, objects only in one of them (one marked deleted counts as
+/// gone), and the battle-wide ones.
 pub fn differences(recorded: &Snapshot, live: &Snapshot) -> Vec<String> {
     let mut out = Vec::new();
     if recorded.seed() != live.seed() {
@@ -685,10 +686,16 @@ pub fn differences(recorded: &Snapshot, live: &Snapshot) -> Vec<String> {
     if recorded.bestiary() != live.bestiary() {
         out.push("bestiary differs".into());
     }
+    // An object marked deleted and one no longer listed are the same: the location's tick
+    // removes a deleted object, a tick or more later (after a restore marks it, the enemies'
+    // turn can begin first).
+    let deleted = |b: &Block| b.int("deleted").is_some_and(|d| d != 0);
     for block in &recorded.blocks {
         let name = &block.name;
         let Some(now) = live.block(&block.kind, name) else {
-            out.push(format!("{} {name}: missing (recorded)", block.kind));
+            if !deleted(block) {
+                out.push(format!("{} {name}: missing (recorded)", block.kind));
+            }
             continue;
         };
         for p in block.props.iter().filter(|p| !p.is_string()) {
@@ -700,7 +707,7 @@ pub fn differences(recorded: &Snapshot, live: &Snapshot) -> Vec<String> {
         }
     }
     for block in &live.blocks {
-        if recorded.block(&block.kind, &block.name).is_none() {
+        if recorded.block(&block.kind, &block.name).is_none() && !deleted(block) {
             out.push(format!("{} {}: not recorded", block.kind, block.name));
         }
     }
@@ -774,5 +781,15 @@ mod tests {
         let b = Snapshot::parse("point 1 heroes\nseed 0x00000001\nhero Cole\n  grid 1 3\n  var hp 10\n  var ap 4\n  var name s:y\n");
         assert_eq!(differences(&a, &b), vec!["Cole: grid 1 3 (recorded grid 1 2)", "Cole: var ap 4 (recorded var ap 5)", "item gun: missing (recorded)"]);
         assert!(differences(&a, &a).is_empty());
+    }
+
+    #[test]
+    fn a_deleted_object_counts_as_gone() {
+        let a = Snapshot::parse("point 1 heroes\nseed 0x00000001\nitem gun\n  id 3\n");
+        let b = Snapshot::parse("point 1 heroes\nseed 0x00000001\nitem gun\n  id 3\nitem vodka\n  id 7\n  deleted 1\n");
+        assert!(differences(&a, &b).is_empty());
+        assert!(differences(&b, &a).is_empty());
+        let c = Snapshot::parse("point 1 heroes\nseed 0x00000001\nitem gun\n  id 3\nitem vodka\n  id 7\n  deleted 0\n");
+        assert_eq!(differences(&a, &c), vec!["item vodka: not recorded"]);
     }
 }

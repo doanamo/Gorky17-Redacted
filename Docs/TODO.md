@@ -65,8 +65,6 @@ Things the original game does on purpose or by oversight that the port could do 
 
 ### In the port
 
-- A replay restored at an enemies' turn can leave an item where the hero's earlier hand change put it: the hotel entrance replay where Sullivan takes the Ion Cannon, then the flamethrower, restored `--from "2 enemies"`, has `04cf_ion_rifle` at place 11 (the hand) instead of the recorded 1, at that turn and the next [Verify · Medium]
-
 ## Gameplay
 
 - Invisible enemies should be introduced earlier in the game [Low]
