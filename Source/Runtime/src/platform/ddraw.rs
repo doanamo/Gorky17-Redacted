@@ -1090,13 +1090,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             };
             dd.surface(this).expect("front").pixels = back_pixels;
             dd.frames += 1;
+            let wanted = PICTURE_WANTED.lock().unwrap().take();
             if dd.metal.is_some() {
                 // Direct3D on Metal: the GPU's pictures swap too; the front one is shown.
                 if let (Some(f), Some(b), Some((_, d))) = (dd.mem(this), dd.mem(back), dd.target_mems()) {
                     let r = dd.metal.as_mut().expect("metal");
                     r.flip(f, b, d);
-                    if s.trace {
-                        r.sync(f); // the trace's picture hash reads guest memory
+                    if s.trace || wanted.is_some() {
+                        r.sync(f); // the trace's picture hash and a wanted picture read guest memory
                     }
                     if let Some(folder) = s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)) {
                         r.sync(f);
@@ -1139,22 +1140,26 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             }
             let software = dd.metal.is_none();
             // The panel layer (widescreen.rs), taken with the picture: a copy for the saved one.
-            let layer = s.save_screens.as_ref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)).and_then(|_| crate::platform::mac::display::layer_copy());
+            let saving = s.save_screens.is_some() && crate::save_now(s.screens_every, s.screens_from, dd.frames);
+            let layer = (saving || wanted.is_some()).then(crate::platform::mac::display::layer_copy).flatten();
             let front = dd.surface(this).expect("front");
+            if let Some(path) = wanted {
+                if (front.width, front.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
+                    save_shown(&path, front.pixels, front.pitch, layer.as_ref());
+                } else {
+                    // Not a screen frame (a video's, a menu's of another size): the next one.
+                    *PICTURE_WANTED.lock().unwrap() = Some(path);
+                }
+            }
             if (front.width, front.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) && software {
                 crate::platform::mac::display::submit(front.pixels, front.pitch);
             }
             if (front.width, front.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
                 let (pixels, pitch) = (front.pixels, front.pitch);
-                save_picture(s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)), "frame", dd.frames, pixels, pitch);
-                if let (Some(folder), Some(layer)) = (s.save_screens.as_deref(), layer) {
+                save_picture(s.save_screens.as_deref().filter(|_| saving), "frame", dd.frames, pixels, pitch);
+                if let (Some(folder), Some(layer), true) = (s.save_screens.as_deref(), layer.as_ref(), saving) {
                     // As the window shows it: the panel's layer over the frame (`shown_NNNNNN.bmp`).
-                    let w = (crate::game::widescreen::active() as usize).min(pitch as usize / 2);
-                    let shown = crate::platform::mac::display::with_layer(&crate::platform::mac::display::read_picture_sized(pixels, pitch, w), w, &layer);
-                    let file = folder.join(format!("shown_{:06}.bmp", dd.frames));
-                    if let Err(e) = crate::platform::mac::display::save_bmp_sized(&file, &shown, w) {
-                        eprintln!("gorky17: warning: can't save {}: {e}", file.display());
-                    }
+                    save_shown(&folder.join(format!("shown_{:06}.bmp", dd.frames)), pixels, pitch, Some(layer));
                 }
             }
             if s.trace {
@@ -1358,6 +1363,32 @@ pub fn print_census() {
     eprintln!("gorky17: Direct3D census ({} frames):", s.ddraw.frames);
     for (k, n) in &s.ddraw.census {
         eprintln!("  {k}: {n}");
+    }
+}
+
+/// Where to save the next frame shown, when one is wanted (`save_next_frame`).
+static PICTURE_WANTED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Saves the next frame flipped onto the screen as `path` (a 24-bit BMP), as the window shows it:
+/// the game's picture (640×480, wider in widescreen) with the panel's layer over it (battle
+/// replays' `picture.bmp`).
+pub fn save_next_frame(path: std::path::PathBuf) {
+    *PICTURE_WANTED.lock().unwrap() = Some(path);
+}
+
+/// Saves a frame as the window shows it: the game's picture and, when given, the panel's layer
+/// over it. Written whole (a temporary file renamed).
+fn save_shown(path: &std::path::Path, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>) {
+    use crate::platform::mac::display::{read_picture_sized, save_bmp_sized, with_layer};
+    let w = (crate::game::widescreen::active() as usize).min(pitch as usize / 2);
+    let picture = read_picture_sized(pixels, pitch, w);
+    let shown = match layer {
+        Some(layer) => with_layer(&picture, w, layer),
+        None => picture,
+    };
+    let temporary = path.with_extension("tmp");
+    if let Err(e) = save_bmp_sized(&temporary, &shown, w).and_then(|_| std::fs::rename(&temporary, path)) {
+        eprintln!("gorky17: warning: can't save {}: {e}", path.display());
     }
 }
 

@@ -2,14 +2,15 @@
 //! `replay.txt` (the header, each turn's line, the actions), `base/` (the state at the battle's
 //! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
 //! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
-//! `battle.sav`, saved as the battle was entered) and `Settings.ini` (every setting in force).
+//! `battle.sav`, saved as the battle was entered), `picture.bmp` (the frame shown at the first heroes'
+//! turn) and `Settings.ini` (every setting in force).
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
 //! file renamed), so a replay is complete up to the moment the game stopped, even after a crash.
 //! The newest `KEEP` replays are kept; older ones are deleted when a new one starts, except one
 //! written to in the last hour. Several games can record into one folder at once (`claim`).
 
-use super::format::{word, Action, Line, Point};
+use super::format::{word, Action, Line, Point, Side};
 use super::snapshot;
 use bridge::heroes::Hero;
 use bridge::items::Item;
@@ -35,7 +36,13 @@ struct Recorder {
     holding: BTreeMap<String, (Option<String>, Option<String>)>,
     /// The state at the battle's start (`base/`), which every turn file is a delta of.
     base: Option<snapshot::Snapshot>,
+    /// `picture.bmp` is written (at the first heroes' turn).
+    pictured: bool,
 }
+
+/// The battle's picture in a replay folder: the frame shown at the first heroes' turn, at the
+/// game's size (640×480, wider in widescreen), to tell the battle at a glance.
+const PICTURE: &str = "picture.bmp";
 
 #[derive(Clone, PartialEq)]
 struct ItemState {
@@ -88,7 +95,7 @@ pub fn begin(level: &str, saved: bool) {
         return;
     };
     eprintln!("gorky17: replay: recording {}", dir.display());
-    *RECORDER.lock().unwrap() = Some(Recorder { dir, file, items: BTreeMap::new(), holding: BTreeMap::new(), base: None });
+    *RECORDER.lock().unwrap() = Some(Recorder { dir, file, items: BTreeMap::new(), holding: BTreeMap::new(), base: None, pictured: false });
     write("# Gorky 17 battle replay (RUNTIME.md, \"Battle replays\"; Source/Verify/Repro/ReplayBattle.sh plays it)");
     for (key, value) in [("version", "1".to_string()), ("level", word(level)), ("entered", entered.into()), ("recorded", stamp)] {
         write(&Line::Header(key.into(), value).to_string());
@@ -189,6 +196,10 @@ pub fn turn(point: Point) {
         snapshot::delta(base, &now).text(&format!("turn {point}, what differs from the battle's start (base/)"), Some(base))
     };
     write_whole(&dir.join(point.file()), &text);
+    let picture = point.side == Side::Heroes && RECORDER.lock().unwrap().as_mut().is_some_and(|r| !std::mem::replace(&mut r.pictured, true));
+    if picture {
+        write_picture(&dir);
+    }
     let (items, holding) = (party_items(), party_holding());
     if let Some(r) = RECORDER.lock().unwrap().as_mut() {
         r.items = items;
@@ -197,6 +208,12 @@ pub fn turn(point: Point) {
     write(&Line::Turn { point, seed }.to_string());
     let took = started.elapsed();
     eprintln!("gorky17: replay: turn {point} (frame {}; turn file {} bytes in {:.1} ms)", crate::state().ddraw.frames, text.len(), took.as_secs_f64() * 1000.0);
+}
+
+/// The replay's `picture.bmp`: the next frame shown, as the window shows it (ddraw.rs saves it
+/// when it is flipped onto the screen).
+fn write_picture(dir: &Path) {
+    crate::platform::ddraw::save_next_frame(dir.join(PICTURE));
 }
 
 /// Writes a file whole: a temporary file renamed, so a crash never leaves half of it.

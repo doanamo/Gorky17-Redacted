@@ -517,6 +517,8 @@ group_replay() {
         "walk sullivan,attack sullivan,end seed,defend sullivan,end seed"
     expect "first battle recorded: a snapshot a turn" "$(ls "$rec/turns" | paste -sd, -)" \
         "000-start.txt,001-enemies.txt,001-heroes.txt,002-enemies.txt,002-heroes.txt,003-heroes.txt"
+    # The battle's picture: the frame shown at the first heroes' turn, at the game's size.
+    expect "first battle recorded: its picture" "$(file -b "$rec/picture.bmp" | grep -oE '^PC bitmap|640 x 480' | paste -sd' ' -)" "PC bitmap 640 x 480"
     # The battle's start whole in base/, by kind; a turn file holds only what differs from it.
     expect "first battle recorded: the base, by kind" "$(ls "$rec/base" | paste -sd, -) $(grep -c '^hero ' "$rec/base/heroes.txt") $(grep -c '^enemy ' "$rec/base/enemies.txt")" \
         "battle.txt,enemies.txt,heroes.txt,items.txt,objects.txt 4 1"
