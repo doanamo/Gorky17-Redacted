@@ -6,7 +6,8 @@
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
 //! file renamed), so a replay is complete up to the moment the game stopped, even after a crash.
-//! The newest `KEEP` replays are kept; older ones are deleted when a new one starts.
+//! The newest `KEEP` replays are kept; older ones are deleted when a new one starts, except one
+//! written to in the last hour. Several games can record into one folder at once (`claim`).
 
 use super::format::{word, Action, Line, Point};
 use super::snapshot;
@@ -21,6 +22,8 @@ use std::sync::Mutex;
 
 /// How many replays are kept in the folder.
 const KEEP: usize = 30;
+/// A replay written to within this long is never pruned: another game may be recording it.
+const RECENT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// The replay being written.
 struct Recorder {
@@ -55,18 +58,20 @@ pub fn begin(level: &str, saved: bool) {
     let Some(config) = super::config() else { return };
     let date = crate::platform::clock::mac_local_time();
     let stamp = format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute, date.second);
-    let mut dir = config.folder.join(format!("{stamp} {level}"));
-    for n in 2.. {
-        if !dir.exists() {
-            break;
+    let minute = format!("{:04}-{:02}-{:02}_{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute);
+    let made = claim(&config.folder, &minute, &mut random_tag).and_then(|dir| {
+        std::fs::create_dir(dir.join("turns"))?;
+        std::fs::create_dir(dir.join(snapshot::BASE_DIR))?;
+        Ok(dir)
+    });
+    let dir = match made {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("gorky17: replay: cannot make a replay folder in {}: {e}", config.folder.display());
+            return;
         }
-        dir = config.folder.join(format!("{stamp} {level} {n}"));
-    }
-    if let Err(e) = std::fs::create_dir_all(dir.join("turns")).and_then(|_| std::fs::create_dir_all(dir.join(snapshot::BASE_DIR))) {
-        eprintln!("gorky17: replay: cannot make {}: {e}", dir.display());
-        return;
-    }
-    prune(&config.folder);
+    };
+    prune(&config.folder, KEEP, RECENT);
     let mut entered = if saved { "save" } else { "new-game" };
     if saved {
         let copied = ["sav", "sav.dat"].iter().all(|ext| {
@@ -90,8 +95,49 @@ pub fn begin(level: &str, saved: bool) {
     }
 }
 
-/// Deletes the oldest replays beyond `KEEP` (folders named by their date).
-fn prune(folder: &Path) {
+/// Makes a new replay folder in `folder` named `<minute>_<tag>` (`2026-11-30_10-39_K3F9X2AB`),
+/// with a new tag while the name is taken. Several games may record into one folder at once (a
+/// worktree's build shares the main checkout's `Replays/`): creating the folder is the claim,
+/// which the system grants to exactly one of them, so two battles never share a folder.
+fn claim(folder: &Path, minute: &str, tag: &mut dyn FnMut() -> String) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
+    let mut tries = 0;
+    loop {
+        let dir = folder.join(format!("{minute}_{}", tag()));
+        tries += 1;
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => {}
+            made => return made.map(|_| dir),
+        }
+    }
+}
+
+/// Eight random characters (A-Z, 0-9) for a replay folder's name, from the system's randomness
+/// (each `RandomState` has keys of its own), never the game's `rand`.
+fn random_tag() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    hasher.write_u32(std::process::id());
+    let mut bits = hasher.finish();
+    (0..8)
+        .map(|_| {
+            let c = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[(bits % 36) as usize];
+            bits /= 36;
+            c as char
+        })
+        .collect()
+}
+
+/// When a replay folder was last written: its own time (made, files added) or its log's.
+fn last_written(dir: &Path) -> Option<std::time::SystemTime> {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    time(dir).into_iter().chain(time(&dir.join("replay.txt"))).max()
+}
+
+/// Deletes the oldest replays beyond `keep` (folders named by their date), except those written
+/// within `recent`: another game may still be recording one.
+fn prune(folder: &Path, keep: usize, recent: std::time::Duration) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     let mut dirs: Vec<PathBuf> = entries
         .flatten()
@@ -99,9 +145,12 @@ fn prune(folder: &Path) {
         .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().chars().take(4).all(|c| c.is_ascii_digit())))
         .collect();
     dirs.sort();
-    let extra = dirs.len().saturating_sub(KEEP);
+    let extra = dirs.len().saturating_sub(keep);
     for old in &dirs[..extra] {
-        let _ = std::fs::remove_dir_all(old);
+        let in_use = last_written(old).and_then(|t| t.elapsed().ok()).is_none_or(|age| age < recent);
+        if !in_use {
+            let _ = std::fs::remove_dir_all(old);
+        }
     }
 }
 
@@ -258,5 +307,67 @@ pub fn items_changed() {
     }
     for line in lines {
         action(line, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// An empty folder of the test's own in the system's temporary folder.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gorky17-replay-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn games_claiming_in_one_minute_get_folders_of_their_own() {
+        let folder = scratch("claim");
+        let claims: Vec<_> = (0..8)
+            .map(|_| {
+                let folder = folder.clone();
+                std::thread::spawn(move || claim(&folder, "2026-11-30_10-39", &mut random_tag).unwrap())
+            })
+            .collect();
+        let mut dirs: Vec<String> = claims.into_iter().map(|t| t.join().unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect();
+        dirs.sort();
+        dirs.dedup();
+        assert_eq!(dirs.len(), 8);
+        for dir in &dirs {
+            let tag = dir.strip_prefix("2026-11-30_10-39_").unwrap();
+            assert!(tag.len() == 8 && tag.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()), "{dir}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_taken_name_is_tried_again_with_a_new_tag() {
+        let folder = scratch("retry");
+        std::fs::create_dir(folder.join("2026-11-30_10-39_AAAAAAAA")).unwrap();
+        let mut tags = ["AAAAAAAA", "AAAAAAAA", "BBBBBBBB"].into_iter().map(String::from);
+        let dir = claim(&folder, "2026-11-30_10-39", &mut || tags.next().unwrap()).unwrap();
+        assert_eq!(dir.file_name().unwrap(), "2026-11-30_10-39_BBBBBBBB");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn pruning_spares_replays_written_lately() {
+        let folder = scratch("prune");
+        for name in ["2026-01-01 a", "2026-01-02 b", "2026-01-03 c", "notes"] {
+            std::fs::create_dir(folder.join(name)).unwrap();
+        }
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names.join(",")
+        };
+        prune(&folder, 1, Duration::from_secs(3600));
+        assert_eq!(left(), "2026-01-01 a,2026-01-02 b,2026-01-03 c,notes");
+        prune(&folder, 1, Duration::ZERO);
+        assert_eq!(left(), "2026-01-03 c,notes");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -8,8 +8,8 @@
 #
 # Usage (from anywhere): Source/Verify/Repro/ReplayBattle.sh REPLAY [--from POINT] [--to POINT]
 #          [--then quit|play] [--resync] [game options]
-#   REPLAY  a replay folder, or `latest`: the newest in the main checkout's Replays/ (also from a
-#           worktree), the battle the player fought last
+#   REPLAY  a replay folder, or `latest`: the one written to last in the main checkout's Replays/
+#           (also from a worktree), the battle the player fought last
 #   POINT   `N heroes`, `N enemies`, `last heroes`, `last enemies` or `last`
 #   --then  quit (default; exit code 0, 3 when an action failed) or play (hand the battle over:
 #           the game runs in its window, not in the background)
@@ -31,8 +31,10 @@ replay="$1"
 shift
 if [ "$replay" = latest ]; then
     main="$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
-    replay="$( (find "$main/Replays" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true) | sort | tail -1)"
-    test -n "$replay" || { echo "ReplayBattle: no replays in $main/Replays" >&2; exit 1; }
+    # The replay written to last (folder names hold only the minute, then a random tag).
+    newest="$( (ls -t "$main/Replays"/*/replay.txt 2>/dev/null || true) | head -1)"
+    test -n "$newest" || { echo "ReplayBattle: no replays in $main/Replays" >&2; exit 1; }
+    replay="$(dirname "$newest")"
 fi
 test -f "$replay/replay.txt" || { echo "ReplayBattle: $replay is not a replay (no replay.txt)" >&2; exit 1; }
 
