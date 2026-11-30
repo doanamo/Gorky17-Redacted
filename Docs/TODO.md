@@ -66,7 +66,6 @@ Things the original game does on purpose or by oversight that the port could do 
 ### In the port
 
 - The arrival cutscene's zoomed DOLLY (new game, zoom 150 %, about frame 1750 of a real-time run clicking through the dialogue) shows black specks in the scenery and ragged black streaks along the picture's top and bottom, also with `--whole-pixel-camera` and with the build before the camera's sub-pixel drawing: find whether the zoom path (`zoom.rs`, the stretched depths) or the original game draws them, against `--no-sharp-zoom` [Graphics · Medium]
-- The Ion Cannon's laser is drawn offset: find whether the port (zoom, widescreen, the camera's sub-pixel drawing) or the original game causes it, and move it to "In the original game" if the original does [Graphics · Medium]
 - A replay restored at an enemies' turn can leave an item where the hero's earlier hand change put it: the hotel entrance replay where Sullivan takes the Ion Cannon, then the flamethrower, restored `--from "2 enemies"`, has `04cf_ion_rifle` at place 11 (the hand) instead of the recorded 1, at that turn and the next [Verify · Medium]
 
 ## Gameplay

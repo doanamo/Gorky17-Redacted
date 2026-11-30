@@ -134,6 +134,16 @@ impl Character {
     pub fn placement(self) -> Option<[Var<f32>; 4]> {
         Some([self.x().get_checked()?, self.y().get_checked()?, self.z().get_checked()?, self.angle().get_checked()?])
     }
+    /// The world point of its model's attachment `name` (such as `two_hands`) in its current
+    /// pose, by `character_attachment_point`; None when the model has no such attachment.
+    pub fn attachment_point(self, name: &[u8]) -> Option<[f32; 3]> {
+        crate::value::with_stack_bytes(&[0; 12], |at| {
+            let point = crate::world::Point(at);
+            crate::value::with_game_str(name, |name| character_attachment_point(self, name, point));
+            let p = [point.x().get(), point.y().get(), point.z().get()];
+            (p != [0.0; 3] && p.iter().all(|v| v.is_finite())).then_some(p)
+        })
+    }
 }
 
 impl WorldObject {
@@ -215,6 +225,20 @@ pub fn character_update();
 /// Draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body.
 #[game_function(0x0042_94f0, untyped, guess)]
 pub fn character_draw_weapon();
+
+/// Thiscall (name, out point): the world point of one of the character's model attachments
+/// ("two_hands", the Guard's "oko1") in its current pose, written to the point: the bone's offset
+/// through the pose's bone matrix (+0x2458c, from the last drawing) and the model's scale, then
+/// the character's place and angle (set_model_transform) and back out of the view; (0, 0, 0)
+/// when the model has no such attachment or no pose yet. The effects that start at a hand call it.
+#[game_function(0x0042_9840, thiscall, guess)]
+pub fn character_attachment_point(this: Character, name: GameStr, out: crate::world::Point);
+
+/// Thiscall (name, out point, out second point): character_attachment_point and a second point
+/// one model unit along the bone's x axis from it (the Ion Rifle's beam takes its direction from
+/// the two).
+#[game_function(0x0042_9ca0, untyped, guess)]
+pub fn character_attachment_frame();
 
 /// Draws a character's model (thiscall): world transform from x, y, z through the pointers at +0x2456c/+0x24570/+0x24574 and the angle through +0x2457c (plus offsets +0x31f4..+0x3200), then the model and its attachments; characters.rs blends those values between ticks.
 #[game_function(0x0042_a080, untyped, sure)]

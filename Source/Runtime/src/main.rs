@@ -201,6 +201,9 @@ pub struct State {
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
     pub double_hits: bool,
+    /// --no-shots-from-the-gun: the heroes' flamethrower and Ion Rifle shots start at a fixed
+    /// height above the shooter's feet, as the original, not at the gun (gun_height.rs).
+    pub shots_from_the_gun: bool,
     /// --no-garcia-flammable-ai: enemies plan as the original, a flammable hero counting as any
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
@@ -800,6 +803,7 @@ fn game() {
         gas_antidote: on("--working-gas-antidote"),
         stun_guns: on("--stun-gun-darts"),
         double_hits: on("--split-double-hits"),
+        shots_from_the_gun: on("--shots-from-the-gun"),
         fire_combo: on("--garcia-flammable-ai"),
         weapon_levels: on("--higher-weapon-levels"),
         original_death_wait: !on("--skip-death-wait"),

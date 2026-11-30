@@ -133,14 +133,37 @@ pub struct EnergyBeam {
     alpha: f32,
 }
 
-/// The particle stream from an enemy's hands (vtable +0x24 is hand_stream_update).
+/// The particle stream from a character's hands (vtable +0x24 is hand_stream_update; the
+/// heroes' flamethrower and some enemies' attacks, `hand_stream_create`).
 #[game_struct]
 pub struct HandStream {
     /// Its particles (`count` of them, at most HAND_STREAM_MOST).
     #[at(0x2d0, stride = 0x1c)]
     particle: [Point],
+    /// Who fires it.
+    #[at(0x1680)]
+    attacker: Option<WorldObject>,
+    /// Where it comes from: `hand_stream_create`'s origin (the attacker's x and y and a height),
+    /// or, with `from_attachments`, the attachment "t1" each tick.
+    #[at(0x1698, inline)]
+    origin: Point,
     #[at(0x16a4)]
     count: u32,
+    /// Not 0: the stream runs from the attacker's attachment "t1" toward "t2"; 0: from `origin`
+    /// toward "two_hands" (the flamethrower).
+    #[at(0x16ac)]
+    from_attachments: u32,
+    /// An object the tick puts at the stream's mouth (its +0x20, `StreamMouth`), where the next
+    /// particle starts.
+    #[at(0x16b4)]
+    mouth: Option<StreamMouth>,
+}
+
+/// The object a hand stream keeps at its mouth.
+#[game_struct]
+pub struct StreamMouth {
+    #[at(0x20, inline)]
+    point: Point,
 }
 
 pub const HAND_STREAM_MOST: u32 = 180;
@@ -259,7 +282,7 @@ pub fn sparks_update();
 #[game_function(0x0042_60a0, untyped, guess)]
 pub fn sparks_draw();
 
-/// Starts a battle attack's effect by its kind (switch on the first word; 0x19, 0x1c, 0x1d, 0x1e, 0x2b, 0x31 make the enemy effects named below); passed as a callback by the enemies' attack code (0x4876f6-0x48d5f8).
+/// Starts a battle attack's effect by its kind (switch on the first word; the heroes' weapons and the enemies' attacks alike: 0x19 the flamethrower, 0x1a the Ion Rifle, 0x1c the energy thrower, 0x23 the Guard's eye lasers; 0x1d, 0x1e, 0x2b, 0x31 enemy effects named below); passed as a callback by the attack code (0x4876f6-0x48d5f8). Most kinds start their effect at the attacker's x, y and z plus a fixed height, the tuning variable attack_*_start_level times the world scale 0x51e24c.
 #[game_function(0x0048_63c0, untyped, guess)]
 pub fn attack_effect_start();
 
@@ -291,13 +314,17 @@ pub fn rocket_draw();
 #[game_function(0x0049_ca40, untyped, guess)]
 pub fn projectile_update_arc();
 
-/// Tick of an enemy attack's particle stream (class 0x50a870, attack kinds 0x19, 0x1d, 0x2b): up to 180 particles of 0x1c bytes at +0x2d0 (count +0x16a4) move by their velocity, new ones start at the attacker's "two_hands" point.
-#[game_function(0x0049_fdc0, untyped, guess)]
-pub fn hand_stream_update();
+/// Tick of a hand stream (`HandStream`, class 0x50a870; attack kinds 0x19 the flamethrower, 0x1d, 0x2b): up to 180 particles of 0x1c bytes move by their velocity; every few ticks a new one starts ahead of the origin, at its height, along the line from the origin toward the attacker's "two_hands" (height left out) turned by the stream's angle, its reach scaled by the world scale; the mouth object follows that point. Hooked (gun_height.rs: a hero's new particles moved to the muzzle).
+#[game_function(0x0049_fdc0, thiscall, guess, hook = replace)]
+pub fn hand_stream_update(this: HandStream);
 
 /// Late draw of the hand stream: each particle projected and drawn as a screen sprite (draw_sprite).
 #[game_function(0x004a_0270, untyped, guess)]
 pub fn hand_stream_draw();
+
+/// Cdecl (origin, two words, a tile, attacker, target, angle, speed, two words): makes a hand stream (`HandStream`, class 0x50a870) and runs its first tick. `origin` is the attacker's x and y and a height (the flamethrower, kind 0x19: z plus attack_flameth_start_level 360 times 0.15; kind 0x1d the Reverend Insect's; kind 0x2b z itself); the stream keeps it, and each tick points from it toward the attacker's "two_hands" with the height left out, its particles starting along that line at the origin's height.
+#[game_function(0x004a_06f0, cdecl, guess)]
+pub fn hand_stream_create(origin: Point, a: u32, b: u32, attacker: Option<WorldObject>, target: u32, angle: f32, speed: f32, c: u32, d: u32);
 
 /// hand_stream_update for class 0x50a938 (attack kind 0x1e): up to 70 particles at +0x2cc, count +0xaa4.
 #[game_function(0x004a_0bf0, untyped, guess)]
@@ -307,6 +334,22 @@ pub fn hand_spray_update();
 #[game_function(0x004a_0fb0, untyped, guess)]
 pub fn hand_spray_draw();
 
+/// Constructor of the Ion Rifle's beam (class 0x50a9fc): the origin at +0x2e4, the attacker +0x2cc, its life +0x2f0 (attack_ion_life ticks), the "ion" texture +0x2f4.
+#[game_function(0x004a_1600, untyped, guess)]
+pub fn ion_beam_init();
+
+/// Tick of the Ion Rifle's beam: counts its life down (gone below 0); the hit (the target's +0xf0) comes when 5 ticks are left.
+#[game_function(0x004a_1840, untyped, guess)]
+pub fn ion_beam_update();
+
+/// Late draw of the Ion Rifle's beam: 2 × 25 textured quads along a line through the attacker's "two_hands" (character_attachment_frame), its direction from the attachment turned by a fixed angle with the height left out, at the height of the origin's z (+0x2ec), not the hands': the beam runs level at that height, from behind the shooter (attack_ion_vs) far past the target (attack_ion_vk).
+#[game_function(0x004a_18d0, untyped, guess)]
+pub fn ion_beam_draw();
+
+/// Cdecl (origin, two words, a tile, attacker, target): makes the Ion Rifle's beam (attack kind 0x1a; class 0x50a9fc, `ion_beam_init`) and runs its first tick. `origin` is the attacker's x, y and z plus attack_ion_start_level 465 times 0.15; the beam keeps only its height. Hooked (gun_height.rs).
+#[game_function(0x004a_2680, cdecl, guess, hook = replace)]
+pub fn ion_beam_create(origin: Point, a: u32, b: u32, attacker: Option<WorldObject>, target: u32);
+
 /// Tick of an enemy attack's beam (class 0x50aad8, attack kind 0x1c): adds one randomly jittered point a tick (+0x314, 12 bytes each, count +0x7c4, up to 100) from the attacker's hands.
 #[game_function(0x004a_2d00, untyped, guess)]
 pub fn growing_beam_update();
@@ -314,6 +357,14 @@ pub fn growing_beam_update();
 /// Late draw of the growing beam: its length is the point count times a step.
 #[game_function(0x004a_3000, untyped, guess)]
 pub fn growing_beam_draw();
+
+/// Late draw of an eye laser: a textured strip from the target point (+0x2f0) to the attacker's attachment named at +0x304 (character_attachment_point, every drawing), attack_laser_scale wide.
+#[game_function(0x004a_4f80, untyped, guess)]
+pub fn eye_laser_draw();
+
+/// Cdecl (attacker's x, y, z, two words, a tile, target point, attacker, target, attachment name): makes one of the Guard's eye lasers (attack kind 0x23 makes two, "oko1" and "oko2"; class 0x50ad30) and runs its first tick.
+#[game_function(0x004a_5580, untyped, guess)]
+pub fn eye_laser_create();
 
 /// Late draw of class 0x50aedc: a 32x32 grid of burning cells at +0x2cc, sprite frames chosen by the tick count (tick-locked).
 #[game_function(0x004a_6a70, untyped, guess)]
