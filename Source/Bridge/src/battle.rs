@@ -235,6 +235,11 @@ pub const GOAL_POINT_COUNT: Var<i32> = Var::at(0x006c_1290);
 /// the Decoys' Distractors, listed at each enemies' turn start (`enemy_turn_start`).
 const GOAL_POINTS: u32 = 0x006c_1270;
 
+/// The Decoys' Distractors made since the program started: the Decoy's hit (`f_004bdb40`) adds 1
+/// and names the new one `Distractor<count>`. Neither saved nor reset, so the names depend on
+/// the Decoys used before in that run of the program.
+pub const DISTRACTOR_COUNT: Var<i32> = Var::at(0x006c_7ea8);
+
 /// The `index`th unit the enemies with heading_to_points set go to (a Decoy's Distractor); none
 /// past GOAL_POINT_COUNT.
 pub fn goal_point(index: i32) -> Option<Unit> {
@@ -825,6 +830,15 @@ pub fn unit_under_mouse();
 #[game_function(0x0045_4fb0, untyped, sure)]
 pub fn battle_mode_update();
 
+/// Thiscall on the normal mode: its left click on the object under the mouse (+0x12d8): on the
+/// active hero (unless it is busy) the facing mode, on another hero `set_active_hero`
+/// (`HERO_CLICK_SELECT`), then the click's other uses for the object.
+#[game_function(0x0045_5200, untyped, sure)]
+pub fn normal_mode_click_object();
+
+/// `normal_mode_click_object`'s call of `set_active_hero`: the player clicked a hero.
+pub const HERO_CLICK_SELECT: crate::Caller = crate::Caller(0x0045_5252);
+
 /// Makes a unit the selected one (this 0x650710; arg 2 set: the camera glides to it, f_004c9100, and a sound); battle modes call it after a step or a ground action.
 #[game_function(0x0045_5490, untyped, guess)]
 pub fn unit_select();
@@ -1035,6 +1049,9 @@ pub fn panel_portrait_at_mouse() -> Option<Hero>;
 /// The battle panel's update: hover, button presses and releases, hero portraits; true when the mouse is over the panel.
 #[game_function(0x004b_2440, cdecl, sure, hook = replace)]
 pub fn battle_panel_update() -> bool;
+
+/// `battle_panel_update`'s call of `set_active_hero`: the player clicked a hero's portrait.
+pub const PORTRAIT_CLICK_SELECT: crate::Caller = crate::Caller(0x004b_278b);
 
 /// Constructor of a battle message at a point (thiscall; x, y, text, ...; ret 10h): x, y at +0x2fc, +0x300 (message_init).
 #[game_function(0x004c_8ac0, untyped, sure)]

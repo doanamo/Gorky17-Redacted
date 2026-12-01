@@ -1,8 +1,9 @@
 # The first battle with a level-up, for battle replays (battle_replay; TestRuntime.sh replay):
 # as BattleReplay.txt, with Cole Sullivan one point of experience short of his next level
 # (--repair-items "...;experience Sullivan 1"), so the rocket's hit raises it and the level-up
-# screen opens after the attack. Two points go to Luck and one to Accuracy, then OK, then the
-# turn ends; in the next turn he defends and the turn ends again.
+# screen opens after the attack. Two points go to Luck and one to Accuracy, then OK; Ovitz's
+# portrait is clicked (a selection with no action) and the turn ends; in the next turn Ovitz,
+# still selected, defends and the turn ends again.
 # Usage: INPUT=Source/Verify/Inputs/BattleLevelUp.txt Source/Verify/Repro/ReproBattle.sh
 #   --background --deterministic --quit-after-frames 3400
 #   --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;experience Sullivan 1"
@@ -29,6 +30,8 @@
 1970 click left
 2010 move 343 402   # OK
 2020 click left
+2150 move 345 445   # Ovitz's portrait: he is selected, and the turn ends with him
+2160 click left
 2200 move 588 445   # end of turn
 2210 click left
 2700 key d          # defends

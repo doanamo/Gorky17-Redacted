@@ -96,6 +96,10 @@ pub enum Action {
     Face { hero: String, x: i32, y: i32 },
     /// `defend_button`: the hero defends (guard stance).
     Defend { hero: String },
+    /// The active hero the player chose, noted before `End` when it is not the hero of the
+    /// turn's last action (whom playback selects for it): a click on a hero or a portrait that
+    /// led to no action. Playback selects it (`set_active_hero`).
+    Select { hero: String },
     /// `end_turn_mode_enter`: the heroes' turn ends.
     End,
     /// An item's state after the inventory changed (giving, the inventory screen, an item list
@@ -121,7 +125,8 @@ impl Action {
             | Action::Use { hero, .. }
             | Action::Push { hero, .. }
             | Action::Face { hero, .. }
-            | Action::Defend { hero } => Some(hero),
+            | Action::Defend { hero }
+            | Action::Select { hero } => Some(hero),
             _ => None,
         }
     }
@@ -198,6 +203,7 @@ impl fmt::Display for Action {
             Action::Push { hero, x, y } => write!(f, "push {} {x} {y}", word(hero)),
             Action::Face { hero, x, y } => write!(f, "face {} {x} {y}", word(hero)),
             Action::Defend { hero } => write!(f, "defend {}", word(hero)),
+            Action::Select { hero } => write!(f, "select {}", word(hero)),
             Action::End => write!(f, "end"),
             Action::Item { name, owner, place, count, deleted } => {
                 write!(f, "item {} owner {} place {place}", word(name), word(owner))?;
@@ -276,6 +282,7 @@ pub fn parse_line(line: &str) -> Result<Option<Line>, String> {
         "push" => Action::Push { hero: text(1)?, x: int(2)?, y: int(3)? },
         "face" => Action::Face { hero: text(1)?, x: int(2)?, y: int(3)? },
         "defend" => Action::Defend { hero: text(1)? },
+        "select" => Action::Select { hero: text(1)? },
         "end" => Action::End,
         "item" => Action::Item {
             name: text(1)?,
@@ -349,6 +356,7 @@ mod tests {
             Line::Act { action: Action::Hand { hero: "Cole".into(), item: Some("su_rifle".into()) }, seed: None },
             Line::Act { action: Action::Armour { hero: "Cole".into(), item: None }, seed: None },
             Line::Act { action: Action::LevelUp { hero: "Cole".into(), points: [0, 0, 5, -1, 0, 1] }, seed: Some(10) },
+            Line::Act { action: Action::Select { hero: "Ovitz".into() }, seed: Some(5) },
             Line::Act { action: Action::End, seed: Some(5) },
             Line::Turn { point: Point { turn: 3, side: Side::Enemies }, seed: 6 },
             Line::Over("victory".into()),

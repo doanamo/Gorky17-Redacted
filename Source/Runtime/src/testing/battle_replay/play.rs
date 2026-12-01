@@ -21,7 +21,7 @@
 
 use super::format::{self, Action, Line, Point, PointArg, Side};
 use super::snapshot::{self, Snapshot};
-use bridge::battle::{self, Unit, AIM_MODE, CURRENT_MODE, ENEMY_TURN_RUNNING, GRID, NORMAL_MODE};
+use bridge::battle::{self, Unit, AIM_MODE, CURRENT_MODE, DISTRACTOR_COUNT, ENEMY_TURN_RUNNING, GRID, NORMAL_MODE};
 use bridge::crt::RAND_SEED;
 use bridge::heroes::{hero_update_held, set_active_hero, ACTIVE_HERO};
 use bridge::items::{set_item_owner, Item};
@@ -214,8 +214,13 @@ pub fn at_boundary(point: Point) -> bool {
         Some(recorded) => {
             if point == Point::START {
                 // The seed the battle began with (what came before differs: the start save's own
-                // history); every later seed must then follow by itself.
+                // history); every later seed must then follow by itself. So too the Decoys'
+                // Distractors made before, in the recording program's run: they number the
+                // next one's name.
                 RAND_SEED.set(recorded.seed());
+                if let Some(count) = recorded.distractors() {
+                    DISTRACTOR_COUNT.set(count);
+                }
             }
             let differences = snapshot::differences(&recorded, &snapshot::capture(point));
             p.compared += 1;
@@ -379,7 +384,10 @@ fn play_action(action: &Action, seed: Option<u32>) -> Result<(), String> {
         let hero = hero_named(name).ok_or("no such hero")?;
         let object = hero.object().as_hero().ok_or("not a hero")?;
         if ACTIVE_HERO.get() != Some(object) && !matches!(action, Action::Counter { .. }) {
+            // A selection of its own stands for the player's click (battle_replay::select).
+            super::PLAYING.store(matches!(action, Action::Select { .. }), std::sync::atomic::Ordering::Relaxed);
             set_active_hero(object);
+            super::PLAYING.store(false, std::sync::atomic::Ordering::Relaxed);
         }
     }
     if let Some(seed) = seed {
@@ -421,6 +429,10 @@ fn play_action(action: &Action, seed: Option<u32>) -> Result<(), String> {
         Action::Defend { .. } => {
             bridge::panel::defend_button();
             Ok(())
+        }
+        Action::Select { .. } => {
+            let hero = hero()?.object().as_hero();
+            (ACTIVE_HERO.get() == hero).then_some(()).ok_or_else(|| "the game refused the selection".into())
         }
         Action::End => {
             battle::end_turn_button();

@@ -2,8 +2,9 @@
 //! running battle.
 //!
 //! A snapshot is a list of **properties**, one a line (`burning 2`, `hand repair_0_cw_axe`,
-//! `var hp 116`): a few battle-wide ones (point, seed, active hero, bestiary), then a block per
-//! object of the level's list (`objects`), by its name and kind:
+//! `var hp 116`): a few battle-wide ones (point, seed, active hero, the Decoys' Distractors
+//! made, bestiary), then a block per object of the level's list (`objects`), by its name and
+//! kind:
 //! - **hero**, **enemy** (every other unit: monsters, fighting objects such as barrels): its
 //!   grid square, the flags and turn counters the game keeps outside the script (away, the
 //!   states' turns and their attacker, defending, acted, counter flags, appearing), hand and
@@ -29,7 +30,7 @@
 //! and taken off the grid. String variables are compared but not written (they hold addresses).
 
 use super::format::{word, words, Point};
-use bridge::battle::{self, Unit, BESTIARY};
+use bridge::battle::{self, Unit, BESTIARY, DISTRACTOR_COUNT};
 use bridge::crt::RAND_SEED;
 use bridge::heroes::{hero_update_held, set_active_hero, Hero, ACTIVE_HERO};
 use bridge::items::{set_item_owner, Item};
@@ -182,6 +183,11 @@ impl Snapshot {
     }
     fn active(&self) -> Option<&str> {
         self.head_value("active").and_then(|v| v.first()).map(String::as_str).filter(|v| *v != "-")
+    }
+    /// The Decoys' Distractors made so far in the program's run (`DISTRACTOR_COUNT`); None in
+    /// a replay recorded before it was noted.
+    pub fn distractors(&self) -> Option<i32> {
+        self.head_value("distractors").and_then(|v| v.first()).and_then(|v| v.parse().ok())
     }
     /// The bestiary's kinds in order: id and slots.
     fn bestiary(&self) -> Vec<(i32, Vec<i32>)> {
@@ -374,6 +380,7 @@ pub fn capture(point: Point) -> Snapshot {
     s.head.push(Prop::new("point", point.to_string().split(' ')));
     s.head.push(Prop::new("seed", [format!("{:#010x}", RAND_SEED.get())]));
     s.head.push(Prop::new("active", [name_of(ACTIVE_HERO.get().map(Hero::object))]));
+    s.head.push(Prop::new("distractors", [DISTRACTOR_COUNT.get()]));
     for k in 0..BESTIARY.kind_count().get().clamp(0, 50) {
         let kind = BESTIARY.kind(k as u32);
         s.head.push(Prop { key: vec!["bestiary".into(), kind.id().get().to_string()], value: (0..BESTIARY_SLOTS).map(|i| kind.slot(i as u32).get().to_string()).collect() });
@@ -553,6 +560,9 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
         }
     }
     BESTIARY.kind_count().set(bestiary.len() as i32);
+    if let Some(count) = snapshot.distractors() {
+        DISTRACTOR_COUNT.set(count);
+    }
     if let Some(hero) = snapshot.active().and_then(find).and_then(WorldObject::as_hero) {
         if ACTIVE_HERO.get() != Some(hero) {
             set_active_hero(hero);
@@ -682,6 +692,11 @@ pub fn differences(recorded: &Snapshot, live: &Snapshot) -> Vec<String> {
     }
     if recorded.active() != live.active() {
         out.push(format!("active hero {:?} (recorded {:?})", live.active(), recorded.active()));
+    }
+    if let (Some(r), Some(l)) = (recorded.distractors(), live.distractors())
+        && r != l
+    {
+        out.push(format!("distractors {l} (recorded {r})"));
     }
     if recorded.bestiary() != live.bestiary() {
         out.push("bestiary differs".into());

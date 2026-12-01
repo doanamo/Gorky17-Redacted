@@ -579,7 +579,9 @@ group_replay() {
     expect "items given: played" "$(play "$d/give_play.txt" - --deterministic)" "code 0: 2 turn boundaries compared, 0 differed"
     # A level-up (BattleLevelUp.txt: Sullivan one point short of his next level, so the rocket's
     # hit raises it): the points put in at OK, two to Luck and one to Accuracy, noted as a line
-    # and played back by the game's own buttons' functions.
+    # and played back by the game's own buttons' functions. Then Ovitz's portrait is clicked
+    # and the turn ends with him selected: noted as "select ovitz" (the defend in turn 2 is his;
+    # a hero the game selects by itself, as the defend button does next, is not noted).
     use_battle_save "$d/levelup_saves"
     run "$d/levelup.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleLevelUp.txt --quit-after-frames 3400 \
         --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;experience Sullivan 1" --saves "$d/levelup_saves"
@@ -587,8 +589,19 @@ group_replay() {
     expect "level-up: its line, Sullivan's level, luck and accuracy" \
         "$(grep '^levelup ' "$rec/replay.txt" | sed 's/ seed .*//') $(awk '/^hero sullivan/{p=1; next} /^[a-z]/{p=0} p && /var (level|luck|accuracy) /{print $3}' "$rec/turns/001-enemies.txt" | paste -sd' ' -)" \
         "levelup sullivan 0 0 2 1 0 0 f91 f32 2"
+    expect "level-up: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded) ' | cut -d' ' -f1-2 | paste -sd, -)" \
+        "walk sullivan,attack sullivan,levelup sullivan,select ovitz,end seed,defend ovitz,end seed"
     expect "level-up: played" "$(play "$d/levelup_play.txt" - --deterministic)" "code 0: 6 turn boundaries compared, 0 differed"
     expect "level-up: its own replay the same" "$(same_replay "$rec" "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)")" yes
+    # The Decoys' Distractors made before the battle in the recording program's run (they number
+    # a new one's name): set at the start from the base (here edited: 3 made), so every boundary
+    # compares the same.
+    local first_levelup="$rec"
+    rec="$d/distractors"; rm -rf "$rec"; cp -R "$first_levelup" "$rec"
+    sed -i '' 's/^distractors 0$/distractors 3/' "$rec/base/battle.txt"
+    expect "Distractors made before: set at the start" "$(grep -c '^distractors 3$' "$rec/base/battle.txt") $(play "$d/distractors.txt" - --deterministic)" \
+        "1 code 0: 6 turn boundaries compared, 0 differed"
+    rec="$first_levelup"
     # The hotel entrance (--level, a new game; BattleSqueaker.txt ends the heroes' turns): six
     # enemies' plans play at once (enemy_moves.rs), with attacks from turn 2 on.
     run "$d/hotel.txt" --deterministic --skip-intro-videos --level 04__city_hotelentrance --input Source/Verify/Inputs/BattleSqueaker.txt \

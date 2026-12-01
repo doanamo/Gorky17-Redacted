@@ -37,7 +37,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
-/// True while playback turns a hero (play.rs): its call is noted as the player's.
+/// True while playback turns a hero or plays a `select` (play.rs): its call is noted as the
+/// player's.
 static PLAYING: AtomicBool = AtomicBool::new(false);
 
 /// What main.rs gives: the switches of recording and playback.
@@ -215,6 +216,10 @@ fn over(how: &str) {
 fn boundary(point: Point) {
     set_point(point);
     rand_summary();
+    // First: a restore selects its hero (the hook follows it) and may end this turn at once.
+    if point.side == Side::Heroes {
+        *SELECTED.lock().unwrap() = active_hero_name();
+    }
     if play::at_boundary(point) {
         record::turn(tracker().point);
     }
@@ -271,6 +276,28 @@ fn rand_summary() {
     record::info(&format!("rand {total}: {}", list.join(" ")));
 }
 
+/// The hero playback has selected by now: the active one at the heroes' turn's start and at each
+/// action's start (playback selects the action's hero first), then each the game chose itself.
+static SELECTED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Before an action the game carries out: the item changes noted, and its hero (the active one)
+/// is the one playback has selected.
+fn before_action() {
+    record::items_changed();
+    *SELECTED.lock().unwrap() = active_hero_name();
+}
+
+/// Hook on `set_active_hero`: a hero the game selects by itself, it selects again in playback;
+/// the player's clicks on a hero or a portrait count only if the turn ends with one (`end_turn`).
+pub fn select(hero: Hero) -> Flow<()> {
+    let caller = bridge::caller();
+    bridge::heroes::set_active_hero::original(hero);
+    if caller != battle::HERO_CLICK_SELECT && caller != battle::PORTRAIT_CLICK_SELECT && !PLAYING.load(Relaxed) {
+        *SELECTED.lock().unwrap() = active_hero_name();
+    }
+    Flow::Done(())
+}
+
 /// Notes an action the game just carried out, with the seed before it.
 fn note(action: Action, seed: u32) {
     let t = tracker();
@@ -295,7 +322,7 @@ fn active_hero_name() -> Option<String> {
 /// Hook on `hero_walk_to`: a walk the game started.
 pub fn walk(hero: Unit, x: i32, y: i32) -> Flow<bool> {
     let seed = RAND_SEED.get();
-    record::items_changed();
+    before_action();
     let walked = battle::hero_walk_to::original(hero, x, y);
     if walked {
         note(Action::Walk { hero: unit_name(hero), x, y }, seed);
@@ -307,7 +334,7 @@ pub fn walk(hero: Unit, x: i32, y: i32) -> Flow<bool> {
 /// it leaves the aim mode when it starts.
 pub fn aim_act(mode: BattleMode, hero: Unit, x: i32, y: i32) -> Flow<()> {
     let seed = RAND_SEED.get();
-    record::items_changed();
+    before_action();
     let weapon = mode.as_aim_mode().weapon().get();
     battle::aim_mode_act::original(mode, hero, x, y);
     if CURRENT_MODE.get() != Some(mode) {
@@ -321,7 +348,7 @@ pub fn aim_act(mode: BattleMode, hero: Unit, x: i32, y: i32) -> Flow<()> {
 /// Hook on `battle_use_healing_item`: an item the active hero used on the unit at (x, y).
 pub fn use_item(grid: Var<Option<battle::BattleGrid>>, user_x: i32, user_y: i32, x: i32, y: i32, item: Item) -> Flow<u32> {
     let seed = RAND_SEED.get();
-    record::items_changed();
+    before_action();
     let name = item_name(item);
     let used = battle::battle_use_healing_item::original(grid, user_x, user_y, x, y, item);
     if used != 0
@@ -335,7 +362,7 @@ pub fn use_item(grid: Var<Option<battle::BattleGrid>>, user_x: i32, user_y: i32,
 /// Hook on `battle_push`: the active hero pushed the unit at (x, y).
 pub fn push(grid: Var<Option<battle::BattleGrid>>, from_x: i32, from_y: i32, x: i32, y: i32) -> Flow<u32> {
     let seed = RAND_SEED.get();
-    record::items_changed();
+    before_action();
     let pushed = battle::battle_push::original(grid, from_x, from_y, x, y);
     if pushed != 0
         && let Some(hero) = active_hero_name()
@@ -353,7 +380,7 @@ pub fn face(unit: Unit, x: i32, y: i32, at_once: u32) -> Flow<()> {
     // call is the player's, or playback's.
     let hero = unit.object().is_hero() && (bridge::caller() == battle::FACING_MODE_FACE || PLAYING.load(Relaxed));
     if hero {
-        record::items_changed();
+        before_action();
     }
     battle::fighter_face::original(unit, x, y, at_once);
     if hero {
@@ -367,7 +394,7 @@ pub fn face(unit: Unit, x: i32, y: i32, at_once: u32) -> Flow<()> {
 /// game code, which the notes here do.)
 pub fn defend() -> Flow<()> {
     let seed = RAND_SEED.get();
-    record::items_changed();
+    before_action();
     let hero = active_hero_name();
     bridge::panel::defend_button::original();
     if let Some(hero) = hero {
@@ -381,6 +408,12 @@ pub fn defend() -> Flow<()> {
 pub fn end_turn(mode: BattleMode) -> Flow<()> {
     let seed = RAND_SEED.get();
     record::items_changed();
+    // The player's own choice of the active hero (a click that led to no action), which the
+    // enemies' turn starts with.
+    let active = active_hero_name();
+    if active.is_some() && active != *SELECTED.lock().unwrap() {
+        note(Action::Select { hero: active.unwrap_or_default() }, seed);
+    }
     battle::end_turn_mode_enter::original(mode);
     note(Action::End, seed);
     Flow::Done(())
@@ -399,7 +432,7 @@ fn level_up_points(popup: StatsPopup) -> [i32; 6] {
 /// (the screen's hero is the active one).
 pub fn level_up_accept(popup: StatsPopup) -> Flow<()> {
     let seed = RAND_SEED.get();
-    record::items_changed();
+    before_action();
     let hero = popup.hero().get().map(|h| unit_name(h.as_unit()));
     let points = level_up_points(popup);
     bridge::panel::level_up_accept::original(popup);

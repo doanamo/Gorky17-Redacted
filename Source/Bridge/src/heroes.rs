@@ -136,8 +136,8 @@ pub fn hero_unequip_item();
 #[game_function(0x0042_b300, thiscall, guess)]
 pub fn hero_update_held(this: Hero);
 
-/// Makes a hero the active one (ACTIVE_HERO; refused for 0, for a hero out of the fight and in some states): its name in the panel, in a battle unit_select with the camera's glide, then panel_hero_changed (0x45ad05, its only caller) and a sound; the clicks on a hero and on a portrait call it.
-#[game_function(0x0045_acb0, cdecl, sure)]
+/// Makes a hero the active one (ACTIVE_HERO; refused for 0, for a hero out of the fight and in some states): its name in the panel, in a battle unit_select with the camera's glide, then panel_hero_changed (0x45ad05, its only caller) and a sound; the clicks on a hero and on a portrait call it, and the game itself (defending, a counter-attack, ...). Replaced (battle_replay: the player's clicks, HERO_CLICK_SELECT and PORTRAIT_CLICK_SELECT, told from the game's own choices).
+#[game_function(0x0045_acb0, cdecl, sure, hook = replace)]
 pub fn set_active_hero(hero: Hero);
 
 /// Draws a hero portrait sprite in a rectangle; state 2 normal, 3 with the bars of a hero who has acted; hooked (portrait.rs) so the battle panel marks heroes as the inventory does.
