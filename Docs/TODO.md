@@ -74,8 +74,6 @@ Things the original game does on purpose or by oversight that the port could do 
 - Rebalance weapon armor penetration: many weapons have similar values. Low-caliber weapons should still do good damage to lightly armored enemies, and large calibers should be saved for armored ones [Medium]
 - Redesign stat distribution: players dump every point into Luck, because it is unclear what each stat does and why there is a choice. Make each stat's effect clear and give the choice a real trade-off [Medium]
 - Balance the status effects: with stuns, boss fights such as the Cripple's (`04__city_backofvideoshop`) feel trivial. Decide per state what it may do to a boss, e.g. shorter on bosses, weaker when applied again, or a resistance that grows with each use [Medium]
-- The flammable status effect should last longer than one player turn [Medium]
-- Items that make enemies flammable (e.g. vodka) do almost nothing: the status should clearly raise fire damage, also on enemies already weak to fire, and on flame-resistant enemies (where it now has no effect) it could remove or reduce the resistance instead of being cancelled by it [Medium]
 - Soften the Puppet's front (`04__city_passing`): its own hit function passes on a tenth of the damage (at least 4) unless the attacker is behind it (`RUNTIME.md`, "Attacks: hit chance and damage"), so most hits feel like none, and fighting from behind hides the hero behind its body. Let the front and sides take e.g. half and keep the back as the weak spot (a hook on `f_004e1bb0`, off with an `--no-…` switch) - Needs total rebalance. Worst boss fight by far, before after Messiaha. [Medium]
 
 ## Optimisation
