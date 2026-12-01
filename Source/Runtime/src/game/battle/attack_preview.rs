@@ -226,7 +226,8 @@ fn known_defence(target: Unit, weapon: Item) -> (bool, Armour) {
         let immune = slot.zip(armour_item).is_some_and(|(s, a)| value(a.immune(s as u32)) != 0);
         return (immune, Armour::Subtracted(bonus.max(item_value)));
     }
-    let immune = slot.is_some_and(|s| bestiary_known(BESTIARY, target, s as u32 + 1) != 0);
+    // The game's own answer: a stun the enemy resists (stun_resistance.rs) still takes its damage.
+    let immune = slot.is_some_and(|s| bestiary_known::original(BESTIARY, target, s as u32 + 1) != 0);
     let class = bestiary_known(BESTIARY, target, BESTIARY_ARMOUR);
     if class < 0 {
         return (immune, Armour::Unknown);

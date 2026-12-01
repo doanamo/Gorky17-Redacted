@@ -8,7 +8,8 @@
 //! - **hero**, **enemy** (every other unit: monsters, fighting objects such as barrels): its
 //!   grid square, the flags and turn counters the game keeps outside the script (away, the
 //!   states' turns and their attacker, defending, acted, counter flags, appearing), hand and
-//!   armour, and for a hero the turn's action cost and its weapon levels;
+//!   armour, for an enemy the stuns it resists (stun_resistance.rs), and for a hero the turn's
+//!   action cost and its weapon levels;
 //! - **item**: id, owner, place, deleted, enabled;
 //! - **object** (any other with a script): deleted, enabled;
 //! - and for each, every **script variable** of its script instance (health, action points,
@@ -30,6 +31,7 @@
 //! and taken off the grid. String variables are compared but not written (they hold addresses).
 
 use super::format::{word, words, Point};
+use crate::game::battle::stun_resistance;
 use bridge::battle::{self, Unit, BESTIARY, DISTRACTOR_COUNT};
 use bridge::crt::RAND_SEED;
 use bridge::heroes::{hero_update_held, set_active_hero, Hero, ACTIVE_HERO};
@@ -446,6 +448,9 @@ fn unit_props(props: &mut Vec<Prop>, unit: Unit) {
     props.push(Prop::new("counter", [unit.counter_pending().get()]));
     props.push(Prop::new("heading", [unit.heading_to_points().get()]));
     props.push(Prop::new("appear", [unit.appear_pending().get() as i32, unit.appear_x().get(), unit.appear_y().get()]));
+    if !o.is_hero() {
+        props.push(Prop::new("resists", stun_resistance::resisted(unit).map(i32::from)));
+    }
     props.push(Prop::new("hand", [item_name(unit.hand().get_checked())]));
     props.push(Prop::new("armour", [item_name(unit.armour().get_checked())]));
     if let Some(hero) = o.as_hero() {
@@ -620,6 +625,9 @@ fn restore_unit(unit: Unit, block: &Block, find: &dyn Fn(&str) -> Option<WorldOb
     }
     if let Some(v) = second("poisoned", 1) {
         c.poisoned_too().set(v);
+    }
+    if let (Some(frozen), Some(tranquilized)) = (int("resists"), second("resists", 1)) {
+        stun_resistance::set_resisted(unit, [frozen != 0, tranquilized != 0]);
     }
     if let Some(by) = block.get("attacker").and_then(|w| w.first()) {
         c.state_attacker().set(find(by).and_then(|o| Unit::of(o)).map(Unit::character));

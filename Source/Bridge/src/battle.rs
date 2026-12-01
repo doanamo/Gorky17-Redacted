@@ -542,6 +542,10 @@ pub struct BestiaryKind {
 /// `bestiary_known`'s slot for the armour class (slots 1-8 are the immunities, in the order of
 /// `Item::immune`).
 pub const BESTIARY_ARMOUR: u32 = 9;
+/// The bestiary's immunity slots for the two states that take turns away: freezing (frozen, the
+/// liquid nitrogen thrower) and the tranquilizer (darts, the stun grenade, the stun gun).
+pub const IMMUNITY_FREEZE: u32 = 5;
+pub const IMMUNITY_TRANQUILIZER: u32 = 6;
 
 /// An action in a unit's queue.
 #[game_struct]
@@ -1073,8 +1077,8 @@ pub fn message_draw(this: ScreenMessage);
 #[game_function(0x004c_aa80, thiscall, sure, hook = replace)]
 pub fn bestiary_reveal(this: Bestiary, unit: Unit, slot: u32) -> u32;
 
-/// What the player knows of the unit's kind (BESTIARY): slots 1-8 1 when known to be immune to that damage type, else 0; slot 9 (BESTIARY_ARMOUR) its armour class once known, else -1. Reads only (cursor_text_draw's icons).
-#[game_function(0x004c_acf0, thiscall, sure)]
+/// What the player knows of the unit's kind (BESTIARY): slots 1-8 1 when known to be immune to that damage type, else 0; slot 9 (BESTIARY_ARMOUR) its armour class once known, else -1. Reads only; called by cursor_text_draw alone (its icons); hooked (stun_resistance.rs: a stun an enemy has had shows as that immunity).
+#[game_function(0x004c_acf0, thiscall, sure, hook = replace)]
 pub fn bestiary_known(this: Bestiary, unit: Unit, slot: u32) -> i32;
 
 /// Thiscall on a weapon (vtable 0x100), (x, y, tiles, count, two flags not studied): the tiles it reaches from x, y with their hit shape and range efficiency, each line stopping at a unit, written to `tiles` and their count to `count`; returns 1. AimMode's reach; enemy_plan_score weighs each tile's hit by its efficiency and keeps only its x, y; hooked (fire_combo.rs: while an enemy plans, the tiles where its attack would set a flammable hero on fire count more).

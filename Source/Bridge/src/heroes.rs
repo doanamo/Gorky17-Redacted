@@ -181,7 +181,7 @@ pub fn hero_weapon_hit(this: Hero, item_id: u32, unused: u32) -> u32;
 #[game_function(0x0048_ff50, thiscall, sure, hook = replace)]
 pub fn hero_apply_healing_item(this: Hero, item: Item, user: u32) -> u32;
 
-/// Starts a state when the fighter's resistance (f_004caa80, by the script's pr* order: 1 fire, 5 freeze, 6 tranquilizer, 7 gas, 8 flammability) and its armour let it: 1 burning (+0x248dc, 3 turns), 2 frozen (+0x248e0, 2; +0x3264 = 100), 3 poisoned (+0x248e4, 3), 4 flammable (+0x248ec), 5 +0x248f0, 6 tranquilized (+0x248f4, 2), 8 poisoned (+0x248e8); one turn more in the enemies' turn (ENEMY_TURN_RUNNING); the weapon's effect_time is not read; 1 when started; hooked (stun_turns.rs).
+/// Starts a state when the fighter's resistance (f_004caa80, by the script's pr* order: 1 fire, 5 freeze, 6 tranquilizer, 7 gas, 8 flammability) and its armour let it: 1 burning (+0x248dc, 3 turns), 2 frozen (+0x248e0, 2; +0x3264 = 100), 3 poisoned (+0x248e4, 3), 4 flammable (+0x248ec), 5 +0x248f0, 6 tranquilized (+0x248f4, 2), 8 poisoned (+0x248e8); one turn more in the enemies' turn (ENEMY_TURN_RUNNING); the weapon's effect_time is not read; 1 when started; hooked (stun_turns.rs: one-turn stuns, and the stuns an enemy then resists, stun_resistance.rs).
 #[game_function(0x0049_00f0, thiscall, sure, hook = replace)]
 pub fn fighter_start_state(this: Character, kind: u32, attacker: u32) -> u32;
 

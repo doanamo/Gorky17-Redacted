@@ -131,6 +131,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 
 **Gameplay**
 - Weapon levels scale damage linearly with the weapon's own damage, 5% a level to 150% at level 20 (`weapon_levels.rs`), not by flat amounts: a well-used weak weapon must not outclass a newer stronger one. A weapon type new to a hero starts at level 1; no inherited levels.
+- Stuns are limited by count, not length: an enemy can be frozen once and tranquilized once a battle (`stun_resistance.rs`), each for the original's two turns; one-turn stuns are only an opt-in. Why: stun-lock trivialised boss fights, and a resistance shown as the game's own immunity is a rule players read at once.
 
 **Runtime**
 - Files: `Game/` is opened read-only. Reads look in `Saves/` first, and writes copy into `Saves/` on write. The game's saves folder `SaveGame\` is `Saves/` itself. The registry is `Saves/Registry.ini` (readable INI), seeded with the installer's values.

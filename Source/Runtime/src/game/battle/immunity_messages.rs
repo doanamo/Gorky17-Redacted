@@ -15,7 +15,7 @@
 //! `--no-immunity-messages`.
 
 use bridge::battle::{Bestiary, Unit};
-use bridge::{Flow, place};
+use bridge::{Flow, Var, place};
 
 /// The bestiary's immunity slots.
 const IMMUNITY_SLOTS: std::ops::RangeInclusive<u32> = 1..=8;
@@ -24,7 +24,7 @@ const IMMUNITY_SLOTS: std::ops::RangeInclusive<u32> = 1..=8;
 const SHOWN: i32 = 2;
 
 /// An immunity slot's value while its message has not been shown.
-const IMMUNE: i32 = 1;
+pub(super) const IMMUNE: i32 = 1;
 
 /// Room for kinds in the bestiary.
 const MOST_KINDS: i32 = 50;
@@ -34,14 +34,19 @@ pub fn reveal(bestiary: Bestiary, unit: Unit, slot: u32) -> Flow<u32> {
     if !crate::state().immunity_messages || !IMMUNITY_SLOTS.contains(&slot) {
         return Flow::RunOriginal;
     }
-    let id = unit.id().get();
-    let count = bestiary.kind_count().get().clamp(0, MOST_KINDS) as u32;
-    if let Some(kind) = (0..count).map(|i| bestiary.kind(i)).find(|kind| kind.id().get() == id) {
-        let value = kind.slot(slot - 1);
-        if value.get() == SHOWN {
-            eprintln!("gorky17: immunity message: {:x} slot {slot} again", place(unit));
-            value.set(IMMUNE);
-        }
+    if let Some(value) = kind_slot(bestiary, unit, slot)
+        && value.get() == SHOWN
+    {
+        eprintln!("gorky17: immunity message: {:x} slot {slot} again", place(unit));
+        value.set(IMMUNE);
     }
     Flow::RunOriginal
+}
+
+/// The bestiary's value for the unit's kind in an immunity slot (1-8); None when the bestiary
+/// has no entry for its kind.
+pub(super) fn kind_slot(bestiary: Bestiary, unit: Unit, slot: u32) -> Option<Var<i32>> {
+    let id = unit.id().get();
+    let count = bestiary.kind_count().get().clamp(0, MOST_KINDS) as u32;
+    (0..count).map(|i| bestiary.kind(i)).find(|kind| kind.id().get() == id).map(|kind| kind.slot(slot - 1))
 }

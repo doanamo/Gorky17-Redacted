@@ -192,9 +192,12 @@ pub struct State {
     /// --no-skip-death-wait: the enemies' turn waits for a unit that died there to fade out
     /// completely, as the original (death_wait.rs; by default until its death animation ends).
     pub original_death_wait: bool,
-    /// --no-short-stuns: the player's freezing and tranquilizing weapons stun an enemy for
-    /// two turns, as the original (stun_turns.rs; by default one).
+    /// --short-stuns: the player's freezing and tranquilizing weapons stun an enemy for one
+    /// turn (stun_turns.rs; by default two, as the original).
     pub short_stuns: bool,
+    /// --no-stun-resistance: an enemy can be frozen and tranquilized again and again, as the
+    /// original (stun_resistance.rs; by default once each a battle).
+    pub stun_resistance: bool,
     /// --no-working-gas-antidote: the combat gas antidote does nothing, as the original
     /// (gas_antidote.rs; by default it cures poison).
     pub gas_antidote: bool,
@@ -805,6 +808,7 @@ fn game() {
         enemy_gap: if faster { setting("--enemy-gap", |v| v.parse().ok().filter(|v: &u32| *v <= 100)) } else { 100 },
         aggressive_enemies: on("--aggressive-enemies"),
         short_stuns: on("--short-stuns"),
+        stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
         stun_guns: on("--stun-gun-darts"),
         double_hits: on("--split-double-hits"),

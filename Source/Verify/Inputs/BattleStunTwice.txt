@@ -1,0 +1,32 @@
+# Tranquilizes the spider in the first battle twice with darts (stun_resistance.rs): Sullivan
+# walks next to it and fires in the first turn (as BattleShock.txt), the turn ends, and he fires
+# again in the next, which the spider resists ("stun resistance: … resists slot 6", the
+# immunity's text "Osłona przed ogłuszeniem" floating over it). After each shot the mouse rests
+# on the spider, so its card shows the tranquilizer's icon from the first. The stun gun and the
+# nitrogen thrower recharge for a turn after a shot, so only the dart gun fires twice here. The
+# weapon is given before the battle, so its replay (turn 2 has `resists 0 1`) plays back.
+# Usage: INPUT=Source/Verify/Inputs/BattleStunTwice.txt Source/Verify/Repro/ReproBattle.sh
+#   --background --deterministic --quit-after-frames 3200
+#   --repair-items "190;equip cw_dartgun.s Sullivan;ammo ca_darts.s Sullivan 10"
+#   (--save-screens DIR --screens-every 20 --screens-from 1580: the card at 1800, the text at 2720;
+#   --no-stun-resistance: no icon, and the second dart tranquilizes again)
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 185 262   # the tile next to the spider
+1060 click left     # Sullivan walks there
+1250 move 125 445   # the attack box
+1260 click left     # attack mode
+1540 move 115 235   # on the spider, on the red cross of his reach
+1560 click left     # fires: tranquilized
+1900 move 588 445   # end of turn
+1910 click left
+2400 move 125 445   # the attack box
+2410 click left     # attack mode
+2540 move 115 235   # on the spider
+2560 click left     # fires again: resisted

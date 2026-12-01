@@ -13,7 +13,7 @@
 #   save     a new game up to the battle save in slot 1 (~20 s)
 #   battle   the save loaded, walk into the first battle (~15 s)
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle (~25 s)
-#   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the Decoy lures for one enemies' turn, the damage preview under the crosshair, the targets' cards during attacks (~35 s)
+#   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste the Decoy does nothing, the Decoy lures for one enemies' turn, the damage preview under the crosshair, the targets' cards during attacks, a second stun resisted (~40 s)
 #   items    the item list panel in columns, a click on an item of the second column, ammo
 #            and armour left out of the plain list, scrolling lists with the trackpad (~50 s)
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks (~20 s)
@@ -713,6 +713,22 @@ group_aim() {
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;level Sullivan 12 44" --saves "$d/LevelsOriginalLoad" --no-higher-weapon-levels
     expect "aim: level 12 as the original"        "$(grep -E '^gorky17: (attack preview|weapon level): ' "$d/levels_original.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "attack preview: 64-70? damage, 100% hit"
+    # stun_resistance.rs: BattleStunTwice.txt tranquilizes the spider with a dart, ends the turn
+    # and fires again in the next: resisted (the immunity's text floats). With
+    # --no-stun-resistance and the opt-in --short-stuns (stun_turns.rs) the second dart stuns
+    # again: each start is cut to one turn.
+    local stun_items="190;equip cw_dartgun.s Sullivan;ammo ca_darts.s Sullivan 10"
+    stun_lines() { grep -E '^gorky17: stun (resistance|turns): ' "$1" | sed -E 's/^gorky17: //; s/: [0-9a-f]+ /: /' | paste -sd'|' -; }
+    use_battle_save "$d/StunLoad"
+    run "$d/stun.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-frames 2800 \
+        --repair-items "$stun_items" --saves "$d/StunLoad"
+    expect "aim: the second stun resisted"         "$(stun_lines "$d/stun.txt")" \
+        "stun resistance: resists slot 6 from now on|stun resistance: resists slot 6"
+    use_battle_save "$d/StunOriginalLoad"
+    run "$d/stun_original.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-frames 2800 \
+        --repair-items "$stun_items" --saves "$d/StunOriginalLoad" --no-stun-resistance --short-stuns
+    expect "aim: stunned again, one turn each"      "$(stun_lines "$d/stun_original.txt")" \
+        "stun turns: tranquilized 2 -> 1 turn|stun turns: tranquilized 2 -> 1 turn"
 }
 
 group_items() {

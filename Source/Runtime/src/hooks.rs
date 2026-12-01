@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_height, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_height, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
 use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
@@ -127,6 +127,7 @@ pub fn install() {
         location::level_init::entry(|| {
             enemy_health::level_made();
             double_hit::level_made();
+            stun_resistance::level_made();
         }),
         battle::weapon_hit::replace(double_hit::hit),
         // The heroes' flame and Ion Rifle beam from the gun (gun_height.rs).
@@ -135,8 +136,11 @@ pub fn install() {
         // Weapon levels past 10, each adding 1 damage (weapon_levels.rs).
         heroes::hero_weapon_hit::replace(weapon_levels::hit),
         battle::weapon_attack_roll::replace(weapon_levels::roll),
+        // One-turn stuns, then a stun an enemy has had resisted for the rest of the battle and
+        // shown as that immunity (stun_turns.rs, stun_resistance.rs, immunity_messages.rs).
         heroes::fighter_start_state::replace(stun_turns::start),
         battle::bestiary_reveal::replace(immunity_messages::reveal),
+        battle::bestiary_known::replace(stun_resistance::known),
         canvas::game_file_read_line::replace(texts::read_line),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         menu::load_game::replace(stun_guns::load),
