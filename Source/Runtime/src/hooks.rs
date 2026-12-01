@@ -18,7 +18,7 @@ use crate::game::{span_patch, texts};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
-use crate::testing::{battle_replay, studies};
+use crate::testing::{battle_replay, dialogue_skip, studies};
 use bridge::{
     Flow, battle, canvas, characters, chest, dialogue, fades, heroes, interface, inventory, location, menu, models, panel, program,
     renderer, script, shadows, software, sound, sprites, video, with_game_str, world,
@@ -314,6 +314,7 @@ pub fn install() {
         }),
         battle::message_draw::replace(widescreen::message_draw),
         canvas::screen_rect_draw::replace(widescreen::game_over_picture),
+        dialogue::dialogue_tick::replace(dialogue_skip::tick),
         dialogue::dialogue_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_draw::original(this))),
         dialogue::dialogue_box_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_box_draw::original(this))),
         heroes::party_refresh::replace(party::refresh),

@@ -76,6 +76,9 @@
 //!                      (its duration is reported shorter): the game plays every video and goes
 //!                      on as after its end; for quicker test runs (amstream.rs). (Escape would
 //!                      skip the rest of a chain: the start-up videos stop at the first.)
+//!   --skip-dialogues   every dialogue moves on by itself, each part of a line shown half a
+//!                      second, as if clicked: for repros and tests that would wait for the
+//!                      speech or clicks (testing/dialogue_skip.rs)
 //!   --hardware-cursor  the Mac's cursor even with --deterministic or --background, which
 //!                      otherwise have the game draw it into the picture (tests; cursor.rs)
 //!   --trace-cursor     print each new way the game draws its cursor once (cursor.rs)
@@ -698,6 +701,7 @@ fn main() {
     if flag("--log-pacing") {
         testing::pacing::set_enabled(true);
     }
+    testing::dialogue_skip::SKIP_DIALOGUES.store(flag("--skip-dialogues"), Relaxed);
     platform::mac::vsync::FORCE_LOW_POWER.store(on("--low-power"), Relaxed);
     platform::mac::trap::DISABLED.store(!on("--confine-cursor"), Relaxed);
     platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
