@@ -1,0 +1,36 @@
+# The first battle with a level-up, for battle replays (battle_replay; TestRuntime.sh replay):
+# as BattleReplay.txt, with Cole Sullivan one point of experience short of his next level
+# (--repair-items "...;experience Sullivan 1"), so the rocket's hit raises it and the level-up
+# screen opens after the attack. Two points go to Luck and one to Accuracy, then OK, then the
+# turn ends; in the next turn he defends and the turn ends again.
+# Usage: INPUT=Source/Verify/Inputs/BattleLevelUp.txt Source/Verify/Repro/ReproBattle.sh
+#   --background --deterministic --quit-after-frames 3400
+#   --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;experience Sullivan 1"
+# The level-up screen is open and past its pause by frame 1875 (640 wide: its - and + buttons
+# at x 237 and 447, the rows with buttons at y 194, 258, 294, 324, 358; OK at 343,402).
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 300 330   # a tile next to Cole Sullivan
+1060 click left     # he walks there
+1250 move 125 445   # the attack box (the rocket launcher)
+1260 click left     # attack mode
+1300 move 90 250    # on the spider
+1340 click left     # fires; the hit raises his level
+1890 move 447 258   # Luck's +
+1900 click left
+1930 click left     # Luck's + again
+1960 move 447 294   # Accuracy's +
+1970 click left
+2010 move 343 402   # OK
+2020 click left
+2200 move 588 445   # end of turn
+2210 click left
+2700 key d          # defends
+2900 move 588 445   # end of turn
+2910 click left

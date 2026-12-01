@@ -577,6 +577,18 @@ group_replay() {
     rec="$(find "$d/give_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "items given: item lines" "$(grep -cE '^item tr_.* owner sullivan ' "$rec/replay.txt")" 9
     expect "items given: played" "$(play "$d/give_play.txt" - --deterministic)" "code 0: 2 turn boundaries compared, 0 differed"
+    # A level-up (BattleLevelUp.txt: Sullivan one point short of his next level, so the rocket's
+    # hit raises it): the points put in at OK, two to Luck and one to Accuracy, noted as a line
+    # and played back by the game's own buttons' functions.
+    use_battle_save "$d/levelup_saves"
+    run "$d/levelup.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleLevelUp.txt --quit-after-frames 3400 \
+        --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;experience Sullivan 1" --saves "$d/levelup_saves"
+    rec="$(find "$d/levelup_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    expect "level-up: its line, Sullivan's level, luck and accuracy" \
+        "$(grep '^levelup ' "$rec/replay.txt" | sed 's/ seed .*//') $(awk '/^hero sullivan/{p=1; next} /^[a-z]/{p=0} p && /var (level|luck|accuracy) /{print $3}' "$rec/turns/001-enemies.txt" | paste -sd' ' -)" \
+        "levelup sullivan 0 0 2 1 0 0 f91 f32 2"
+    expect "level-up: played" "$(play "$d/levelup_play.txt" - --deterministic)" "code 0: 6 turn boundaries compared, 0 differed"
+    expect "level-up: its own replay the same" "$(same_replay "$rec" "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)")" yes
     # The hotel entrance (--level, a new game; BattleSqueaker.txt ends the heroes' turns): six
     # enemies' plans play at once (enemy_moves.rs), with attacks from turn 2 on.
     run "$d/hotel.txt" --deterministic --skip-intro-videos --level 04__city_hotelentrance --input Source/Verify/Inputs/BattleSqueaker.txt \

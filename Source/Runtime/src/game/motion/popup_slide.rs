@@ -124,7 +124,7 @@ impl Popup {
     fn slides(self) -> bool {
         match self {
             Popup::WeaponSkills => true,
-            Popup::Stats => STATS_POPUP.sliding().get() && !(STATS_POPUP.pausing().get() && STATS_POPUP.pause().get() > 0),
+            Popup::Stats => STATS_POPUP.sliding().get() && !(STATS_POPUP.level_up().get() && STATS_POPUP.pause().get() > 0),
         }
     }
     fn target_x(self, state: u32) -> Var<i32> {

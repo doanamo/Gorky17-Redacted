@@ -114,6 +114,7 @@ pub fn install() {
         battle::fighter_face::replace(battle_replay::face),
         panel::defend_button::replace(battle_replay::defend),
         battle::end_turn_mode_enter::replace(battle_replay::end_turn),
+        panel::level_up_accept::replace(battle_replay::level_up_accept),
         battle::end_turn_mode_update::replace(battle_replay::end_turn_update),
         location::change_location::replace(battle_replay::location_changing),
         // The animations' calls apart in a battle (battle_replay), then the counter-attack roll

@@ -1,7 +1,7 @@
 //! The battle panel's popups (weapon skills, character stats, item list) and its other functions.
 
 use bridge_macros::{game_function, game_struct, vtable};
-use crate::Var;
+use crate::{GameStr, Var};
 use crate::battle::BattleMode;
 use crate::heroes::Hero;
 use crate::items::Item;
@@ -262,19 +262,39 @@ pub struct StatsPopup {
     /// Its place's y.
     #[at(0x8)]
     y: f32,
+    /// The hero it shows (the level-up's: the active hero when it opened).
+    #[at(0x14)]
+    hero: Option<Hero>,
     /// It slides only while this is set.
     #[at(0x18)]
     sliding: bool,
-    /// Set while `pause` counts (the level-up's pause, when it does not slide).
+    /// Set for the level-up screen (opened with points to spend): its rows' - and + buttons and
+    /// Accept work, after `pause`.
     #[at(0x19)]
-    pausing: bool,
+    level_up: bool,
+    /// The level-up's points to spend.
+    #[at(0x20)]
+    points: i32,
+    /// The points left: `points` less the sum of the rows' points, each counted as a positive
+    /// number (`level_up_add_point` and `level_up_take_point` keep it from going below 0).
+    #[at(0x24)]
+    points_left: i32,
     /// Its state: 9 closing, 10 open (its target place in STATS_PLACES).
     #[at(0x28)]
     state: u32,
-    /// The level-up's pause counter.
+    /// The points the level-up puts into each row (0-6; rows 1-6 are the stats with buttons:
+    /// LEVEL_UP_ROWS), below 0 for a stat lowered; Accept (`level_up_accept`) adds them to the
+    /// hero's stats.
+    #[at(0x30)]
+    row_points: [i32],
+    /// The level-up's pause: its update does nothing else while this counts down (150 ticks
+    /// from the opening).
     #[at(0x50)]
     pause: i32,
 }
+
+/// The level-up screen's rows with - and + buttons: 1 to 6.
+pub const LEVEL_UP_ROWS: std::ops::RangeInclusive<u32> = 1..=6;
 
 /// The battle panel's character stats popup.
 pub const STATS_POPUP: StatsPopup = StatsPopup(fixed(0x006c_5fd0));
@@ -334,9 +354,35 @@ pub fn stats_popup_open();
 #[game_function(0x004a_f890, thiscall, sure, hook = replace)]
 pub fn stats_popup_update(this: StatsPopup) -> u32;
 
+/// Thiscall on the stats popup, (at once): sets its closing state; while it slides and not at
+/// once, it slides out (a sound) and the slide's end calls this again at once, which frees its
+/// sprite and, for the level-up, makes the mode before it current again and the music too.
+#[game_function(0x004a_fcd0, thiscall, sure)]
+pub fn stats_popup_close(this: StatsPopup, at_once: u32);
+
 /// Draws the character stats popup (portrait, name, level, experience, HP, walk range, luck, accuracy, counter attack, calmness bars); battle_panel_draw calls it when 0x6c624a is set.
 #[game_function(0x004a_fe00, thiscall, sure, hook = replace)]
 pub fn stats_popup_draw(this: StatsPopup);
+
+/// Thiscall on the stats popup, (row): the level-up's + button: a point more in the row
+/// (`row_points`), unless the stat would pass its limit or no point is left.
+#[game_function(0x004b_0980, thiscall, sure)]
+pub fn level_up_add_point(this: StatsPopup, row: u32);
+
+/// Thiscall on the stats popup, (row): the level-up's - button: a point less in the row, unless
+/// the stat would go below its limit or no point is left (a stat lowered costs a point too).
+#[game_function(0x004b_0a90, thiscall, sure)]
+pub fn level_up_take_point(this: StatsPopup, row: u32);
+
+/// The level-up's Accept: adds each row's points (`row_points`, times the row's step) to the
+/// hero's stats (health and its maximum, accuracy, luck, counter attack, ...); the update then
+/// plays "invgive" and starts closing (`stats_popup_close` with 0). Replaced (battle_replay: the
+/// points noted).
+#[game_function(0x004b_0bc0, thiscall, sure, hook = replace)]
+pub fn level_up_accept(this: StatsPopup);
+
+/// The level-up's Accept sound ("invgive").
+pub const LEVEL_UP_ACCEPT_SOUND: GameStr = GameStr(fixed(0x0051_f630));
 
 /// Opens the item list panel (item_list.spr at 83,185; sorts the entries, sets the scroll bar); vtable 0x50b698 entry 0.
 #[game_function(0x004b_0ed0, thiscall, sure)]

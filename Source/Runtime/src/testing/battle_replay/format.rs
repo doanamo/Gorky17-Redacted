@@ -105,6 +105,10 @@ pub enum Action {
     Hand { hero: String, item: Option<String> },
     /// What a hero wears as armour, after it changed.
     Armour { hero: String, item: Option<String> },
+    /// `level_up_accept`: the level-up screen's Accept, with the points put into each of its
+    /// rows 1-6 (below 0 for a stat lowered). The screen shows `hero`, the active one when it
+    /// opened, so this names it only to check.
+    LevelUp { hero: String, points: [i32; 6] },
 }
 
 impl Action {
@@ -207,6 +211,10 @@ impl fmt::Display for Action {
             }
             Action::Hand { hero, item } => write!(f, "hand {} {}", word(hero), name_or_none(item)),
             Action::Armour { hero, item } => write!(f, "armour {} {}", word(hero), name_or_none(item)),
+            Action::LevelUp { hero, points } => {
+                write!(f, "levelup {}", word(hero))?;
+                points.iter().try_for_each(|p| write!(f, " {p}"))
+            }
         }
     }
 }
@@ -278,6 +286,13 @@ pub fn parse_line(line: &str) -> Result<Option<Line>, String> {
         },
         "hand" => Action::Hand { hero: text(1)?, item: optional(2)? },
         "armour" => Action::Armour { hero: text(1)?, item: optional(2)? },
+        "levelup" => {
+            let mut points = [0; 6];
+            for (i, p) in points.iter_mut().enumerate() {
+                *p = int(2 + i)?;
+            }
+            Action::LevelUp { hero: text(1)?, points }
+        }
         _ if w.len() >= 2 => return Ok(Some(Line::Header(w[0].clone(), line[w[0].len()..].trim().to_string()))),
         _ => return Err(bad()),
     };
@@ -333,6 +348,7 @@ mod tests {
             Line::Act { action: Action::Item { name: "food".into(), owner: "".into(), place: 0, count: None, deleted: true }, seed: None },
             Line::Act { action: Action::Hand { hero: "Cole".into(), item: Some("su_rifle".into()) }, seed: None },
             Line::Act { action: Action::Armour { hero: "Cole".into(), item: None }, seed: None },
+            Line::Act { action: Action::LevelUp { hero: "Cole".into(), points: [0, 0, 5, -1, 0, 1] }, seed: Some(10) },
             Line::Act { action: Action::End, seed: Some(5) },
             Line::Turn { point: Point { turn: 3, side: Side::Enemies }, seed: 6 },
             Line::Over("victory".into()),

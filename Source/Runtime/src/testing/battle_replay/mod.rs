@@ -29,6 +29,7 @@ use bridge::battle::{self, BattleMode, Unit, BATTLE_RUNNING, CURRENT_MODE, ENEMY
 use bridge::crt::RAND_SEED;
 use bridge::heroes::{Hero, ACTIVE_HERO};
 use bridge::items::Item;
+use bridge::panel::{StatsPopup, LEVEL_UP_ROWS};
 use bridge::world::{objects, WorldObject};
 use bridge::{Flow, GameStr, Var};
 use format::{Action, Point, Side};
@@ -382,6 +383,29 @@ pub fn end_turn(mode: BattleMode) -> Flow<()> {
     record::items_changed();
     battle::end_turn_mode_enter::original(mode);
     note(Action::End, seed);
+    Flow::Done(())
+}
+
+/// The points the level-up screen puts into each of its rows.
+fn level_up_points(popup: StatsPopup) -> [i32; 6] {
+    let mut points = [0; 6];
+    for (p, row) in points.iter_mut().zip(LEVEL_UP_ROWS) {
+        *p = popup.row_points(row).get();
+    }
+    points
+}
+
+/// Hook on `level_up_accept`: the level-up screen's Accept, with the points the player put in
+/// (the screen's hero is the active one).
+pub fn level_up_accept(popup: StatsPopup) -> Flow<()> {
+    let seed = RAND_SEED.get();
+    record::items_changed();
+    let hero = popup.hero().get().map(|h| unit_name(h.as_unit()));
+    let points = level_up_points(popup);
+    bridge::panel::level_up_accept::original(popup);
+    if let Some(hero) = hero {
+        note(Action::LevelUp { hero, points }, seed);
+    }
     Flow::Done(())
 }
 

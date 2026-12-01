@@ -41,6 +41,10 @@
 //!   `hero_set_weapon_level` (`f_0048fe30`), as the heroes' set-up does for their starting
 //!   weapons, and the hits it has landed with it (`WeaponSkill::hits`, unchanged without HITS):
 //!   a test of weapon levels past 10 (`TestRuntime.sh aim`, weapon_levels.rs);
+//! - `experience HERO SHORT`: HERO's experience set SHORT points below what its next level
+//!   needs (`hero_level_experience`), so the experience of a hit in the battle that follows
+//!   raises its level (`hero_add_experience` after the attack) and opens the level-up screen:
+//!   the level-up in `TestRuntime.sh replay`;
 //! - `health NAME MAX`: if the maximum health of the level's character NAME lies on the chain
 //!   MAX makes when the enemies' extra health scales it (×1.3, rounded up to tens:
 //!   `enemy_health::scaled`; 100, 130, 170, …), it is set back to MAX and the health in
@@ -50,7 +54,7 @@
 //!
 //! Prints `gorky17: repair: ...` lines.
 
-use bridge::heroes::{fighter_start_state, hero_set_weapon_level, hero_update_held};
+use bridge::heroes::{fighter_start_state, hero_level_experience, hero_set_weapon_level, hero_update_held};
 use bridge::items::{PLACE_BAG, PLACE_HAND};
 use bridge::script::{ScriptArgs, script_item_new, script_weapon_new, start_scriptlet};
 use bridge::world::objects;
@@ -72,6 +76,7 @@ pub enum Action {
     State(String, u32),
     Level(String, i32, Option<i32>),
     Health(String, i32),
+    Experience(String, u32),
 }
 
 /// The parsed option: the frame and its actions (None if it does not parse).
@@ -93,6 +98,7 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
             ["state", name, kind] => Some(Action::State(name.to_string(), kind.parse().ok()?)),
             ["level", hero, level] => Some(Action::Level(hero.to_string(), level.parse().ok()?, None)),
             ["health", name, max] => Some(Action::Health(name.to_string(), max.parse().ok()?)),
+            ["experience", hero, short] => Some(Action::Experience(hero.to_string(), short.parse().ok()?)),
             ["level", hero, level, hits] => Some(Action::Level(hero.to_string(), level.parse().ok()?, Some(hits.parse().ok()?))),
             _ => None,
         })
@@ -195,6 +201,17 @@ pub fn run(actions: &[Action]) {
                 }
                 None => eprintln!("gorky17: repair: level {name}: no such hero, or nothing in its hand"),
             },
+            Action::Experience(name, short) => {
+                let hero = crate::game::items::party::hero_named(name);
+                match hero.and_then(|h| Some((h, h.experience().get_checked()?, h.level().get_checked()?))) {
+                    Some((hero, experience, level)) => {
+                        let next = hero_level_experience(hero, level.get());
+                        experience.set(next.saturating_sub(*short));
+                        eprintln!("gorky17: repair: {name}: experience {} ({short} short of level {})", experience.get(), level.get() + 1);
+                    }
+                    None => eprintln!("gorky17: repair: experience {name}: no such hero"),
+                }
+            }
             Action::Health(name, file_max) => {
                 let fighter = objects(100_000).find(|o| o.is_named(name.as_bytes())).and_then(|o| o.as_character());
                 match fighter.and_then(|f| Some((f.health().get_checked()?, f.max_health().get_checked()?))) {

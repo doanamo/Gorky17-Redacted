@@ -25,6 +25,8 @@ use bridge::battle::{self, Unit, AIM_MODE, CURRENT_MODE, ENEMY_TURN_RUNNING, GRI
 use bridge::crt::RAND_SEED;
 use bridge::heroes::{hero_update_held, set_active_hero, ACTIVE_HERO};
 use bridge::items::{set_item_owner, Item};
+use bridge::panel::{level_up_accept, level_up_add_point, level_up_take_point, stats_popup_close, LEVEL_UP_ACCEPT_SOUND, LEVEL_UP_ROWS, STATS_OPEN_STATE, STATS_POPUP};
+use bridge::sound::{sound_slot_play, INTERFACE_SOUND_PLACE};
 use bridge::world::WorldObject;
 use bridge::{with_game_str, Flow};
 use std::path::{Path, PathBuf};
@@ -322,6 +324,16 @@ pub fn tick_battle(point: Point) {
         put(p);
         return;
     }
+    // A level-up with no line of its own (a replay recorded before they were noted): accepted
+    // with no points spent, so the playback goes on; the next boundary shows the stats.
+    let next = p.lines.get(p.next);
+    let its_line = matches!(next, Some(Line::Act { action: a, .. }) if matches!(a, Action::LevelUp { .. }) || a.is_item_change());
+    if level_up_waiting() && !its_line {
+        put(p);
+        eprintln!("gorky17: replay: a level-up the replay holds no line for: accepted with no points spent");
+        accept_level_up();
+        return;
+    }
     let Some(line) = p.lines.get(p.next).cloned() else {
         // Every action played: stop once the units are idle.
         if super::all_settled() && CURRENT_MODE.get() == Some(NORMAL_MODE) {
@@ -340,6 +352,7 @@ pub fn tick_battle(point: Point) {
     let ready = match &action {
         Action::Counter { .. } => ENEMY_TURN_RUNNING.get() != 0 && CURRENT_MODE.get() == Some(AIM_MODE),
         a if a.is_item_change() => super::all_idle(),
+        Action::LevelUp { .. } => level_up_waiting(),
         _ => heroes_ready,
     };
     if !ready {
@@ -449,5 +462,40 @@ fn play_action(action: &Action, seed: Option<u32>) -> Result<(), String> {
             }
             Ok(())
         }
+        Action::LevelUp { hero, points } => {
+            let shown = STATS_POPUP.hero().get().map(|h| super::unit_name(h.as_unit()));
+            if shown.as_deref() != Some(hero.as_str()) {
+                return Err(format!("the level-up screen shows {}", shown.as_deref().unwrap_or("no hero")));
+            }
+            for (&n, row) in points.iter().zip(LEVEL_UP_ROWS) {
+                for _ in 0..n.unsigned_abs() {
+                    if n > 0 {
+                        level_up_add_point(STATS_POPUP, row);
+                    } else {
+                        level_up_take_point(STATS_POPUP, row);
+                    }
+                }
+            }
+            let taken = super::level_up_points(STATS_POPUP);
+            if taken != *points {
+                return Err(format!("the screen took the points as {taken:?}"));
+            }
+            accept_level_up();
+            Ok(())
+        }
     }
+}
+
+/// The level-up screen is the current mode and takes clicks: open, past its pause.
+fn level_up_waiting() -> bool {
+    let popup = STATS_POPUP;
+    CURRENT_MODE.get() == Some(popup.mode()) && popup.level_up().get() && popup.pause().get() <= 0 && popup.state().get() == STATS_OPEN_STATE
+}
+
+/// The level-up screen's Accept, as its click does: the points added to the hero's stats, the
+/// sound, and the screen closing.
+fn accept_level_up() {
+    level_up_accept(STATS_POPUP);
+    sound_slot_play(LEVEL_UP_ACCEPT_SOUND, INTERFACE_SOUND_PLACE, 1.0);
+    stats_popup_close(STATS_POPUP, 0);
 }
