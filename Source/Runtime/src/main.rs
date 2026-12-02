@@ -223,6 +223,13 @@ pub struct State {
     /// --no-soldier-gun-falloff: the soldiers' rifles and pistols hit at full strength up to 6
     /// squares, as the original (gun_falloff.rs; by default they drop after 3 as the heroes' do).
     pub soldier_gun_falloff: bool,
+    /// --no-soldier-best-shots: a soldier (Specnaz, Nato, Kozov, Lamare) plans as the original,
+    /// often taking a weak shot from a safe square 6 or more squares away (enemy_ai.rs; by default it
+    /// steps into its best range, shoots and backs off to at most soldier_max_distance).
+    pub soldier_best_shots: bool,
+    /// `--soldier-max-distance SQUARES`: the farthest a soldier keeps from the nearest hero with
+    /// soldier-best-shots (default 4, 1-10; enemy_ai.rs).
+    pub soldier_max_distance: i32,
     /// --no-higher-weapon-levels: a hero's weapon levels stop at 10, as the original
     /// (weapon_levels.rs; by default they go on to 20, each past 10 adding 1 damage).
     pub weapon_levels: bool,
@@ -546,7 +553,7 @@ fn paths(args: &[String]) -> (String, std::path::PathBuf, std::path::PathBuf, st
     let saves_arg = value("--saves");
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -841,6 +848,8 @@ fn game() {
         shots_from_the_gun: on("--shots-from-the-gun"),
         fire_combo: on("--garcia-flammable-ai"),
         soldier_gun_falloff: on("--soldier-gun-falloff"),
+        soldier_best_shots: on("--soldier-best-shots"),
+        soldier_max_distance: setting("--soldier-max-distance", |v| v.parse().ok().filter(|v: &i32| (1..=10).contains(v))),
         weapon_levels: on("--higher-weapon-levels"),
         original_death_wait: !on("--skip-death-wait"),
         simultaneous_enemies: on("--simultaneous-enemies"),

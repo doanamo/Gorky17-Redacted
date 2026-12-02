@@ -325,6 +325,26 @@ impl BattleGrid {
     }
 }
 
+/// How many units the enemy planner measures its distance to (`enemy_plan` lists them before
+/// its search, in object-list order: each enabled unit that is a hero or the `aiTarget` unit and
+/// not away; the score takes the nearest, or in aiMode 1 only `PLAN_AI_TARGET`).
+pub const PLAN_HERO_COUNT: Var<i32> = Var::at(0x006c_4a84);
+/// Where `enemy_plan` lists them: 8 places before its list of the enemy's attacks (0x6c4aa8,
+/// counted at 0x6c4a80); it checks no bound.
+const PLAN_HEROES: u32 = 0x006c_4a88;
+
+/// The `index`th unit the enemy planner measures its distance to; none past PLAN_HERO_COUNT.
+pub fn plan_hero(index: i32) -> Option<Unit> {
+    if !(0..PLAN_HERO_COUNT.get().min(8)).contains(&index) {
+        return None;
+    }
+    std::num::NonZeroU32::new(crate::machine::rd32(PLAN_HEROES + index as u32 * 4)).map(Unit)
+}
+
+/// The unit an enemy in aiMode 1 hunts (its `aiTarget` name, looked up by `enemy_plan`; the
+/// enemy turns to aiMode 0 when no unit has that name).
+pub const PLAN_AI_TARGET: Var<Option<Unit>> = Var::at(0x006c_4e90);
+
 /// The enemy planner's best plan so far (`enemy_plan_score` keeps it, `enemy_plan_commit`
 /// queues it): its score, `i32::MIN` before the search.
 pub const PLAN_SCORE: Var<i32> = Var::at(PLAN_START);

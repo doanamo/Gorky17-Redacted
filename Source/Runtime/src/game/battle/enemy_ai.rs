@@ -23,8 +23,25 @@
 //! - aicAttack is multiplied, so any attack it can make wins over not attacking, the strongest
 //!   first.
 //!
-//! Plans with an attack are kept, as are enemies that guard a point or stand still (aiMode 2
-//! and 3) or cannot move (moveLock). Off: `--no-aggressive-enemies`.
+//! Plans with an attack are kept (but see below), as are enemies that guard a point or stand
+//! still (aiMode 2 and 3) or cannot move (moveLock). Off: `--no-aggressive-enemies`.
+//!
+//! **The soldiers' best shot** (a plan whose attack is a soldier's gun, `SOLDIER_GUN_KINDS`: the
+//! Specnaz, the Nato soldiers, Kozov, Lamare): the best attack along a path counts, so an enemy
+//! can attack on the way and walk on, but a hit at full range efficiency is worth little more
+//! than a weak one against the distance and the threat at the walk's end, and the distance has no
+//! bound: with their 2–3 squares of walk and aicDefense 20, the soldiers shot at 50% from where
+//! they stood and stepped back rather than step in to hit at 100% (gun_falloff.rs), and kept 6 or
+//! more squares away. The same search runs again before the plan is queued with aicAttack
+//! multiplied (`ATTACK_BOOST`), so the strongest attack within its walk wins, aicPlayerDist 0 and
+//! aicDefense 1, and through `threat_at` the threat × the soldier's aicDefense (as the game
+//! weighs it), less aicPlayerDist for each square of range distance (the larger of the x and y
+//! steps) to the nearest hero up to `--soldier-max-distance` (4), plus aicPlayerDist for each
+//! square beyond it, 100 times over (`BEYOND_MOST_SQUARES`): the soldier steps into its best
+//! range, shoots, and backs off with the walk
+//! it has left, to at most that distance; one farther away comes in. When the search finds no
+//! attack, the game's plan is kept. Other enemies keep the game's plan. Off:
+//! `--no-soldier-best-shots`.
 //!
 //! **Lured enemies** (a Decoy stands and the enemy follows it, `heading_to_points`): the planner
 //! scores no attack and pulls the enemy to the nearest Decoy by its walking distance, 10000 times
@@ -50,6 +67,7 @@
 use bridge::battle::{self, ACTION_WALK, BattleGrid, Unit};
 use bridge::characters::{ACTION_QUEUE_LENGTH, ACTION_RUN_END, ACTION_RUN_START, ACTION_START_FADE};
 use bridge::effects::{DISTURB_RINGS, Disturb, disturb_update};
+use bridge::items::SOLDIER_GUN_KINDS;
 use bridge::world;
 use bridge::{Flow, place};
 use std::collections::HashMap;
@@ -64,6 +82,27 @@ static SEARCHING: AtomicBool = AtomicBool::new(false);
 
 /// True while the second search runs for an enemy a Decoy lures.
 static LURED_SEARCH: AtomicBool = AtomicBool::new(false);
+
+/// The soldier's search running (`soldier_shot`): what the `threat_at` hook needs to cost a
+/// square.
+#[derive(Clone, Copy)]
+struct Soldier {
+    /// Its aiMode: in 1 only the `aiTarget` unit counts as the nearest hero.
+    mode: i32,
+    /// Its aicDefense: the threat's weight (aicDefense is 1 while the search runs).
+    defense: i32,
+    /// Its aicPlayerDist: what one square of distance is worth.
+    square: i32,
+    /// The farthest it keeps from the nearest hero (`--soldier-max-distance`).
+    most: i32,
+}
+
+static SOLDIER: Mutex<Option<Soldier>> = Mutex::new(None);
+
+/// What each square a soldier would end beyond the farthest it keeps costs, in squares of
+/// distance: more than any threat (the soldiers' aicDefense 20 makes a square of threat cost
+/// more than one of distance), less than a step of the best shot's efficiency (boosted aicAttack).
+const BEYOND_MOST_SQUARES: i32 = 100;
 
 /// The plan cache (`search`, `distance`): `--no-plan-cache` measures every distance anew,
 /// `--check-plan-cache` measures each kept one again and reports a difference (main.rs).
@@ -138,6 +177,10 @@ const AFTER_ATTACK_WAIT: i32 = 80;
 pub fn commit(unit: Unit) -> Flow<()> {
     let state = crate::state();
     let lured = heading_to_points(unit);
+    let soldier_gun = battle::PLAN_ATTACK.get().and_then(|attack| attack.attack_kind().get_checked()).is_some_and(|kind| SOLDIER_GUN_KINDS.contains(&kind.get()));
+    if !lured && state.soldier_best_shots && soldier_gun {
+        return soldier_shot(unit);
+    }
     let aggressive = state.aggressive_enemies && battle::PLAN_ATTACK.get().is_none();
     if !(if lured { !state.original_decoy } else { aggressive }) {
         return Flow::RunOriginal;
@@ -207,6 +250,83 @@ pub fn commit(unit: Unit) -> Flow<()> {
     );
     Flow::RunOriginal
 }
+
+/// The second search for a soldier's plan (the module's "The soldiers' best shot"); keeps the
+/// game's plan when it finds no attack. Always lets the original queue the plan.
+fn soldier_shot(unit: Unit) -> Flow<()> {
+    let (Some(mode), Some(attack), Some(defense), Some(distance), Some(move_lock), Some(walk)) = (
+        unit.ai_mode().get_checked(),
+        unit.ai_attack().get_checked(),
+        unit.ai_defense().get_checked(),
+        unit.ai_player_distance().get_checked(),
+        unit.move_lock().get_checked(),
+        unit.walk_range().get_checked(),
+    ) else {
+        return Flow::RunOriginal;
+    };
+    if ![0, 1].contains(&mode.get()) || move_lock.get() != 0 {
+        return Flow::RunOriginal;
+    }
+    let first = battle::plan_snapshot();
+    let (mode, most) = (mode.get(), crate::state().soldier_max_distance);
+    let shot = || {
+        let length = battle::PLAN_LENGTH.get();
+        let from = battle::plan_square(battle::PLAN_ATTACK_STEP.get().clamp(0, length - 1));
+        let end = battle::plan_square(length - 1);
+        format!(
+            "from ({}, {}) at {} to ({}, {}), ending at ({}, {}) at {}",
+            from.0,
+            from.1,
+            nearest_hero(mode, from.0, from.1),
+            battle::PLAN_TARGET_X.get(),
+            battle::PLAN_TARGET_Y.get(),
+            end.0,
+            end.1,
+            nearest_hero(mode, end.0, end.1)
+        )
+    };
+    let game = shot();
+    let weights = (attack.get(), defense.get(), distance.get());
+    attack.set(weights.0.max(1).saturating_mul(ATTACK_BOOST));
+    defense.set(1);
+    distance.set(0);
+    *SOLDIER.lock().unwrap() = Some(Soldier { mode, defense: weights.1, square: weights.2.max(0), most });
+    battle::PLAN_SCORE.set(i32::MIN);
+    let (x, y) = (unit.grid_x().get(), unit.grid_y().get());
+    search(|| battle::enemy_plan_step(unit, 0, x, y, walk.get() as f32, 0, 0, 0, 0, 0));
+    battle::unit_grid_move(unit, x, y, 0);
+    *SOLDIER.lock().unwrap() = None;
+    attack.set(weights.0);
+    defense.set(weights.1);
+    distance.set(weights.2);
+
+    let length = battle::PLAN_LENGTH.get();
+    if battle::PLAN_SCORE.get() == i32::MIN || battle::PLAN_ATTACK.get().is_none() {
+        first.restore();
+        eprintln!("gorky17: enemy ai: {:x} from ({x}, {y}): no soldier's shot, the game's plan kept", place(unit));
+        return Flow::RunOriginal;
+    }
+    if battle::PLAN_ATTACK_STEP.get() == length - 1 {
+        battle::ENEMY_TURN_AFTER_ATTACK_WAIT.set(AFTER_ATTACK_WAIT);
+    }
+    eprintln!("gorky17: enemy ai: {:x} soldier's shot: the game's {game} -> {}", place(unit), shot());
+    Flow::RunOriginal
+}
+
+/// The range distance (the larger of the x and y steps) from (x, y) to the nearest hero of the
+/// planner's list: in aiMode 1 only to the `aiTarget` unit.
+fn nearest_hero(mode: i32, x: i32, y: i32) -> i32 {
+    let target = if mode == 1 { battle::PLAN_AI_TARGET.get() } else { None };
+    (0..battle::PLAN_HERO_COUNT.get())
+        .filter_map(battle::plan_hero)
+        .filter(|hero| target.is_none_or(|target| target == *hero))
+        .map(|hero| (hero.grid_x().get() - x).abs().max((hero.grid_y().get() - y).abs()))
+        .min()
+        .unwrap_or(FAR_AWAY)
+}
+
+/// The distance to the nearest hero when there is none: farther than any grid.
+const FAR_AWAY: i32 = 1000;
 
 /// A Decoy stands and the enemy follows it (the planner then pulls it there above all).
 fn heading_to_points(unit: Unit) -> bool {
@@ -382,8 +502,19 @@ fn measure(unit: Unit, x: i32, y: i32, target_x: i32, target_y: i32) -> f64 {
     straight + NO_WAY_MARGIN
 }
 
-/// Hook on `threat_at`: the threat capped while the second search runs.
+/// Hook on `threat_at`: the threat capped while the second search runs; in a soldier's search
+/// (aicDefense 1), the threat × the soldier's aicDefense, less one square of distance for each
+/// square of range distance to the nearest hero up to the farthest it keeps, plus
+/// `BEYOND_MOST_SQUARES` for each square beyond it.
 pub fn threat(grid: BattleGrid, x: i32, y: i32) -> Flow<i32> {
+    let soldier = *SOLDIER.lock().unwrap();
+    if let Some(soldier) = soldier {
+        let threat = battle::threat_at::original(grid, x, y).saturating_mul(soldier.defense);
+        let nearest = nearest_hero(soldier.mode, x, y);
+        let (within, beyond) = (nearest.min(soldier.most), (nearest - soldier.most).max(0));
+        let squares = beyond.saturating_mul(BEYOND_MOST_SQUARES) - within;
+        return Flow::Done(threat.saturating_add(squares.saturating_mul(soldier.square)));
+    }
     let cap = THREAT_CAP.load(Ordering::Relaxed);
     if cap < 0 {
         return Flow::RunOriginal;
