@@ -31,7 +31,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 ```
 
 ## Core commands
-A Ghidra **project** (`<Name>.gpr` + `<Name>.rep/`) stores everything the analysis learns. **The `.gpr` file is an empty (0-byte) marker**; all data lives in the `.rep/` folder. Opening the `.gpr` in an editor shows nothing. Open it from Ghidra instead (see "Browsing in the GUI"). Put it in a git-ignored output folder, apart from your scripts (e.g. `Output/GhidraProject/`, with logs in `Output/Logs/`), since it's derived from the binary. Prefer relative paths for `<projectDir>` and logs: a path with spaces breaks unquoted shell variables in check scripts.
+A Ghidra **project** (`<Name>.gpr` + `<Name>.rep/`) stores everything the analysis learns. **The `.gpr` file is an empty (0-byte) marker**; all data lives in the `.rep/` folder. Opening the `.gpr` in an editor shows nothing. Open it from Ghidra instead (see "Browsing in the GUI"). Put it in a git-ignored output folder, apart from your scripts (e.g. `Output/GhidraProject/`, with logs in `Output/Logs/`), since it's derived from the binary. Prefer relative paths for `<projectDir>` and logs: a path with spaces breaks unquoted shell variables in check scripts. Ghidra makes `<projectDir>` absolute without resolving symbolic links and refuses it if any element starts with `.` (`Path element starting with '.' is not permitted`), for example when run from a worktree under `.claude/`: pass the link's resolved path (`pwd -P`) instead. Script, log and output paths may contain such elements.
 
 **Import + full auto-analysis** (a 1 MB x86 exe takes about 30 s; the decompiler's switch analysis is the slowest part):
 ```bash

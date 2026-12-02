@@ -95,10 +95,12 @@ General know-how: `Tools/Analysis/Ghidra/SKILL.md` (read it first). Gorky specif
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
-"$H" Tools/Analysis/Output/GhidraProject Gorky17 -process gorky17.exe -noanalysis -readOnly \
+P="$(cd Tools/Analysis/Output/GhidraProject && pwd -P)"
+"$H" "$P" Gorky17 -process gorky17.exe -noanalysis -readOnly \
   -scriptPath Tools/Analysis/Ghidra/Scripts -postScript MyScript.java > Tools/Analysis/Output/Logs/MyScript.out 2>&1
 ```
-- Project `Gorky17` is in `Tools/Analysis/Output/GhidraProject/`, logs in `Tools/Analysis/Output/Logs/`. Use relative paths (the project path has a space).
+- Project `Gorky17` is in `Tools/Analysis/Output/GhidraProject/`, logs in `Tools/Analysis/Output/Logs/`. Quote `"$P"` (the path has a space); keep the other paths relative.
+- **In a worktree**, run this from the worktree itself, with its own scripts. `$P` is the main checkout's project, which the worktree's `Tools/Analysis/Output` links to: Ghidra refuses the unresolved path because of the `.claude` element (`Path element starting with '.' is not permitted`). Don't switch to the main checkout for it. (`RunReports.sh` and `RebuildAnalysis.sh` handle this themselves.) The project is shared, so a worktree only reads it (`-readOnly`).
 - Re-import via `RebuildAnalysis.sh` (ask before deleting the Ghidra project). Afterwards run `VerifyGame.sh`.
 
 ## Decisions in force
