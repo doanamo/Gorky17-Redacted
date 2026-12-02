@@ -3,7 +3,8 @@
 //! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
 //! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
 //! `battle.sav`, saved as the battle was entered), `picture.bmp` (the frame shown at the first heroes'
-//! turn) and `Settings.ini` (every setting in force).
+//! turn), `Settings.ini` (every setting in force) and `Play.sh` (starts the game at a turn the
+//! player picks).
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
 //! file renamed), so a replay is complete up to the moment the game stopped, even after a crash.
@@ -89,6 +90,7 @@ pub fn begin(level: &str, saved: bool) {
         }
     }
     let _ = std::fs::write(dir.join("Settings.ini"), crate::effective_settings());
+    write_play_script(&dir, &crate::port_folder());
     let Ok(file) = File::create(dir.join("replay.txt")) else {
         eprintln!("gorky17: replay: cannot write {}", dir.join("replay.txt").display());
         return;
@@ -133,6 +135,26 @@ fn random_tag() -> String {
             c as char
         })
         .collect()
+}
+
+/// The replay's script that starts the game at a turn the player picks and hands the battle over
+/// (`play_script.sh`).
+const PLAY_SCRIPT: &str = "Play.sh";
+
+/// Writes `Play.sh` into the replay folder `dir`; `checkout`: the folder holding the recording
+/// program's game, whose `ReplayBattle.sh` the script runs while it is there.
+fn write_play_script(dir: &Path, checkout: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let text = include_str!("play_script.sh").replace("__RECORDED_BY__", &shell_quoted(&checkout.to_string_lossy()));
+    let path = dir.join(PLAY_SCRIPT);
+    if let Err(e) = std::fs::write(&path, text).and_then(|_| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))) {
+        eprintln!("gorky17: replay: cannot write {}: {e}", path.display());
+    }
+}
+
+/// `text` as one word for the shell, in single quotes.
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// When a replay folder was last written: its own time (made, files added) or its log's.
@@ -369,6 +391,51 @@ mod tests {
         let mut tags = ["AAAAAAAA", "AAAAAAAA", "BBBBBBBB"].into_iter().map(String::from);
         let dir = claim(&folder, "2026-11-30_10-39", &mut || tags.next().unwrap()).unwrap();
         assert_eq!(dir.file_name().unwrap(), "2026-11-30_10-39_BBBBBBBB");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn play_script_lists_the_turns_in_order_and_starts_the_one_picked() {
+        let folder = scratch("play's");
+        let checkout = folder.join("it's checkout");
+        let stub = checkout.join("Source/Verify/Repro/ReplayBattle.sh");
+        std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
+        std::fs::write(&stub, "#!/bin/bash\nprintf '<%s>' \"$@\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dir = folder.join("Replays/2026-12-02_16-28_AAAAAAAA");
+        std::fs::create_dir_all(dir.join("turns")).unwrap();
+        std::fs::write(dir.join("replay.txt"), "version 1\nlevel 04__city_crossing\n").unwrap();
+        for name in ["000-start", "001-enemies", "001-heroes", "002-heroes", "010-heroes", "009-enemies"] {
+            std::fs::write(dir.join(format!("turns/{name}.txt")), "").unwrap();
+        }
+        std::fs::write(dir.join("turns/002-enemies.txt.tmp"), "").unwrap();
+        write_play_script(&dir, &checkout);
+        let run = |args: &[&str], input: &str| {
+            let mut child = std::process::Command::new(dir.join(PLAY_SCRIPT))
+                .args(args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let replay = dir.to_string_lossy();
+        // The list: start, then each turn's heroes before its enemies; a wrong pick asks again.
+        let (out, _) = run(&[], "0\n2 enemies\n3\n");
+        assert!(out.starts_with("Battle 04__city_crossing"), "{out}");
+        let listed: Vec<&str> = out.lines().filter_map(|l| l.split_once(") ").map(|(_, t)| t)).collect();
+        assert_eq!(listed, ["start", "1 heroes", "1 enemies", "2 heroes", "9 enemies", "10 heroes"]);
+        assert!(out.ends_with(&format!("<{replay}><--from><1 enemies><--to><1 enemies><--then><play>")), "{out}");
+        let (out, _) = run(&[], "9 enemies\n");
+        assert!(out.ends_with(&format!("<{replay}><--from><9 enemies><--to><9 enemies><--then><play>")), "{out}");
+        let (out, _) = run(&["last heroes", "--fullscreen"], "");
+        assert_eq!(out, format!("<{replay}><--from><last heroes><--to><last heroes><--then><play><--fullscreen>"));
+        let (out, _) = run(&[], "");
+        assert!(!out.contains('<'), "no pick, no game: {out}");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

@@ -53,9 +53,14 @@ while [ $# -gt 0 ]; do
 done
 
 work=Build/Repro/Replay
+# Copied out first: the replay may be one an earlier playback recorded inside $work.
+mkdir -p Build/Repro
+copy="$(mktemp -d Build/Repro/ReplayCopy.XXXXXX)"
+cp -R "$replay" "$copy/Replay"
 rm -rf "$work"
 mkdir -p "$work/Saves"
-cp -R "$replay" "$work/Replay"
+mv "$copy/Replay" "$work/Replay"
+rmdir "$copy"
 echo "ReplayBattle: playing $replay"
 
 level="$(sed -n 's/^level //p' "$work/Replay/replay.txt" | head -1 | tr -d '"')"

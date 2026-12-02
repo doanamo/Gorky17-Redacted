@@ -577,6 +577,13 @@ fn startup_args() -> &'static [String] {
     &STARTUP.get().expect("started in main").args
 }
 
+/// The folder that holds the game folder (`Game/`): the checkout, with `Settings.ini` and the
+/// port's scripts.
+pub fn port_folder() -> std::path::PathBuf {
+    let game = &STARTUP.get().expect("started in main").game;
+    game.parent().unwrap_or(game).to_path_buf()
+}
+
 /// Every setting with the value in force (the command line, the settings file, the defaults),
 /// as a settings file: a battle replay's `Settings.ini` (testing/battle_replay).
 pub fn effective_settings() -> String {
