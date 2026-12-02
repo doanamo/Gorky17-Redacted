@@ -42,6 +42,10 @@
 //!   a counter-attack starts with everyone standing still. An enemy whose gun attack is held
 //!   there turns and aims meanwhile, and an attack let through winds up during its waits
 //!   (aim_ahead.rs);
+//! - `weapon_hit` and `weapon_reach`: an impact lists its targets anew along lines that stop at
+//!   the first unit; when an enemy planned later stands on the line on the grid (its walk held
+//!   until the attack is over), the impact's lines pass units, so the attack its roll decided
+//!   lands;
 //! - `enemy_turn_update`: the main phase stays open while plans play (its hand-over of
 //!   counter-attacks runs only there); an enemy whose class commits its own way
 //!   (`commits_own_way`) is planned only once the other plans are over, and played as the
@@ -919,6 +923,43 @@ fn attack_wait<'a>(plan: &Plan, attack: &Attack, others: impl Iterator<Item = &'
         }
     }
     None
+}
+
+/// The impact under way (`weapon_hit`): its weapon, the attacker's square and the target square.
+static IMPACT: Mutex<Option<(Item, Square, Square)>> = Mutex::new(None);
+
+/// Before an impact (`weapon_hit`): notes it for `reach_at_impact`.
+pub fn impact_starts(weapon: Item, from: Square, target: Square) {
+    *IMPACT.lock().unwrap() = enabled().then_some((weapon, from, target));
+}
+
+/// After an impact.
+pub fn impact_over() {
+    *IMPACT.lock().unwrap() = None;
+}
+
+/// After `weapon_reach` with lines that stop at the first unit (`stop` 1, as `weapon_reach_at`
+/// asks): in an impact whose target is not among the tiles, the reach again with lines that pass
+/// units, which it returns. The impact lists its targets anew (`weapon_targets`), and its roll
+/// found the target in reach: an enemy planned later stands on the line on the grid (put on its
+/// last square at its commit, its walk held until this attack is over), so without this the
+/// impact would do nothing, neither the hit nor the miss's text. In the original nothing moves
+/// between the roll and the impact, so the first call always finds the target.
+pub fn reach_at_impact(weapon: Item, x: i32, y: i32, tiles: Option<battle::ReachList>, count: Option<bridge::Var<i32>>, stop: i32, b: i32) -> Option<u32> {
+    let (Some(list), Some(counted)) = (tiles, count) else { return None };
+    let (_, _, target) = (*IMPACT.lock().unwrap()).filter(|&(w, from, _)| stop != 0 && w == weapon && from == (x, y))?;
+    let reached = |n: i32| (0..n.clamp(0, 1000) as u32).any(|i| (i32::from(list.tile(i).x().get()), i32::from(list.tile(i).y().get())) == target);
+    if reached(counted.get()) {
+        return None;
+    }
+    let result = battle::weapon_reach::original(weapon, x, y, tiles, count, 0, b);
+    eprintln!(
+        "gorky17: enemy moves: the impact from ({x}, {y}) at ({}, {}) is blocked by a unit since its roll: its lines pass units{}",
+        target.0,
+        target.1,
+        if reached(counted.get()) { "" } else { ", and still miss it" }
+    );
+    Some(result)
 }
 
 /// Hook on `fighter_take_hit`: notes the unit hit while the game's code runs (for `rand`).

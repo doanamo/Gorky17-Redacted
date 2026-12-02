@@ -1103,9 +1103,9 @@ pub fn bestiary_reveal(this: Bestiary, unit: Unit, slot: u32) -> u32;
 #[game_function(0x004c_acf0, thiscall, sure, hook = replace)]
 pub fn bestiary_known(this: Bestiary, unit: Unit, slot: u32) -> i32;
 
-/// Thiscall on a weapon (vtable 0x100), (x, y, tiles, count, two flags not studied): the tiles it reaches from x, y with their hit shape and range efficiency, each line stopping at a unit, written to `tiles` and their count to `count`; returns 1. AimMode's reach; enemy_plan_score weighs each tile's hit by its efficiency and keeps only its x, y; hooked (fire_combo.rs: while an enemy plans, the tiles where its attack would set a flammable hero on fire count more).
+/// Thiscall on a weapon (vtable 0x100), (x, y, tiles, count, stop, a flag not studied): the tiles it reaches from x, y with their hit shape and range efficiency, each line stopping after a square that holds a unit when `stop` is set (`weapon_reach_at` sets it; the grid cell's unit is all it reads), written to `tiles` and their count to `count`; returns 1. AimMode's reach; enemy_plan_score weighs each tile's hit by its efficiency and keeps only its x, y; hooked (fire_combo.rs: while an enemy plans, the tiles where its attack would set a flammable hero on fire count more; enemy_moves.rs: an impact whose target a unit has blocked since the roll asks again without `stop`).
 #[game_function(0x004c_e3f0, thiscall, sure, hook = replace)]
-pub fn weapon_reach(this: Item, x: i32, y: i32, tiles: Option<ReachList>, count: Option<Var<i32>>, a: i32, b: i32) -> u32;
+pub fn weapon_reach(this: Item, x: i32, y: i32, tiles: Option<ReachList>, count: Option<Var<i32>>, stop: i32, b: i32) -> u32;
 
 /// Thiscall on a weapon (vtable 0x104), (from x, y, to x, y, efficiency out): the hit shape at the target tile and its range efficiency, -1 when out of reach.
 #[game_function(0x004c_e710, untyped, guess)]
@@ -1123,7 +1123,7 @@ pub fn weapon_targets();
 #[game_function(0x004c_ed30, thiscall, sure, hook = replace)]
 pub fn weapon_attack_roll(this: Item, attacker: Option<Unit>, x: i32, y: i32, to_x: i32, to_y: i32) -> u32;
 
-/// Thiscall on a weapon (vtable 0xf0), (attacker, its x, y, target x, y, apply): one impact: unless the roll missed (rolled damage below 0), each unit weapon_targets lists takes the rolled damage (+0x1a9c, `Item::rolled_damage`) through the weapon's hit method (vtable 0xdc, mostly fighter_hit with `apply`) or shows a miss (+0x1a94 set); then the damage for the next impact varies by -17, -10, +10 or +17 percent. attack_effect_start calls it at the attack's effect (melee kinds at once, projectiles on arrival); 0 when it missed; hooked (double_hit.rs).
+/// Thiscall on a weapon (vtable 0xf0), (attacker, its x, y, target x, y, apply): one impact: unless the roll missed (rolled damage below 0), each unit weapon_targets lists takes the rolled damage (+0x1a9c, `Item::rolled_damage`) through the weapon's hit method (vtable 0xdc, mostly fighter_hit with `apply`) or shows a miss (+0x1a94 set); then the damage for the next impact varies by -17, -10, +10 or +17 percent. attack_effect_start calls it at the attack's effect (melee kinds at once, projectiles on arrival); 0 when it missed or the target is out of reach; hooked (enemy_moves.rs notes the impact for weapon_reach; double_hit.rs).
 #[game_function(0x004c_f210, thiscall, sure, hook = replace)]
 pub fn weapon_hit(this: Item, attacker: u32, x: i32, y: i32, to_x: i32, to_y: i32, apply: u32) -> u32;
 
