@@ -13,9 +13,12 @@
 //! own. main.rs reads every setting through `on` and `value`: the command line first, then the
 //! settings file's switches (`read`), then the default, so the command line wins.
 //!
-//! Which file (main.rs, `paths`): `--settings FILE`; else, with `--saves DIR`, `DIR/Settings.ini`
-//! if there is one (a run with saves of its own gets no player settings: tests, repros); else
-//! the root's. A missing file, or a setting left out or empty, gives the defaults.
+//! Which file (main.rs, `paths`): `--settings FILE`, else the root's, whatever the saves folder;
+//! `--no-settings` reads none. A feature is on only where a file says so: an on-or-off setting
+//! left out or empty is off, the original game's behaviour, so a battle replay recorded before
+//! a feature existed (its `Settings.ini` lists every setting then in force) plays without it,
+//! and a missing file is the original game. A value setting left out or empty takes its
+//! default.
 
 use std::path::Path;
 
@@ -42,19 +45,32 @@ pub fn default(name: &str) -> Option<&'static str> {
     parse(DEFAULTS).0.into_iter().find(|s| s.0 == name).map(|s| s.1)
 }
 
-/// The switches the settings file at `file` gives, and a warning for each line it cannot use.
+/// The switches the settings file at `file` gives, and a warning for each line it cannot use;
+/// without the file, every feature off.
 pub fn read(file: &Path) -> (Vec<String>, Vec<String>) {
     match std::fs::read_to_string(file) {
         Ok(text) => switches(&text),
-        Err(_) => (Vec::new(), Vec::new()),
+        Err(_) => original(),
     }
 }
 
+/// The switches of no settings file (`--no-settings`, or a missing file): every feature off.
+pub fn original() -> (Vec<String>, Vec<String>) {
+    switches("")
+}
+
 /// The switches a settings file's text gives: only the settings that differ from the defaults
-/// (the others change nothing), each checked against its default's kind.
+/// (the others change nothing), each checked against its default's kind, and `--no-name` for
+/// each on-or-off setting the file leaves out or empty: a feature is on only where the file
+/// turns it on, so an older file (a battle replay's) leaves a newer feature off.
 fn switches(text: &str) -> (Vec<String>, Vec<String>) {
     let (settings, mut problems) = parse(text);
-    let mut out = Vec::new();
+    let mut out: Vec<String> = parse(DEFAULTS)
+        .0
+        .into_iter()
+        .filter(|&(name, d)| d == "true" && !settings.iter().any(|&(n, v)| n == name && !v.is_empty()))
+        .map(|(name, _)| format!("--no-{name}"))
+        .collect();
     for (name, value) in settings {
         let switch = matches!(value, "true" | "false");
         match default(name) {
@@ -148,8 +164,30 @@ mod tests {
     fn settings_become_switches() {
         let text = "; a comment\n[Widescreen]\nwide-menu = false\nblood-mist = true\nfps = true\n\n[Gameplay]\nenemy-health = 1.5\nenemy-gap = 0\nmsaa =\nrender-scale = off\nbroken line\n= 3\nno-such = 1\nwidescreen = 800\nmsaa = true\n";
         let (switches, problems) = switches(text);
-        assert_eq!(switches, ["--no-wide-menu", "--fps", "--enemy-health", "1.5", "--render-scale", "off"]);
+        let own = ["--no-wide-menu", "--fps", "--enemy-health", "1.5", "--render-scale", "off"].map(String::from);
+        assert!(switches.ends_with(&own), "{switches:?}");
         assert_eq!(problems.len(), 5, "{problems:?}");
+    }
+
+    #[test]
+    fn a_missing_file_is_the_original_game() {
+        let (off, problems) = read(Path::new("/no/such/folder/Settings.ini"));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(off, switches("").0);
+        assert_eq!(off.len(), defaults().iter().filter(|&&(_, d)| d == "true").count(), "every feature off");
+        let mut args: Vec<String> = vec!["--stun-resistance".into()];
+        args.extend(off);
+        assert!(on(&args, "--stun-resistance") && !on(&args, "--aggressive-enemies"), "the command line wins over the file");
+    }
+
+    #[test]
+    fn features_left_out_are_off() {
+        let (switches, problems) = switches("blood-mist = true\nstun-resistance =\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        let on_by_default: Vec<String> =
+            defaults().into_iter().filter(|&(n, d)| d == "true" && n != "blood-mist").map(|(n, _)| format!("--no-{n}")).collect();
+        assert_eq!(switches, on_by_default, "every improvement but the one turned on, the empty one too; no opt-in, no value");
+        assert!(switches.contains(&"--no-stun-resistance".to_string()));
     }
 
     #[test]

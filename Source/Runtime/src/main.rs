@@ -39,8 +39,11 @@
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
-//!   --settings <file>  the settings file (default: Settings.ini in the --saves folder if given and there,
-//!                      else next to the game folder)
+//!   --settings <file>  the settings file (default: Settings.ini next to the game folder, the
+//!                      project's root, also with --saves). A feature is on only where the
+//!                      file says so; without the file, the original game
+//!   --no-settings      read no settings file: the original game, every feature off (value
+//!                      settings at their defaults); switches on the command line still apply
 //!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it);
 //!                      without it the game starts as the last run ended (Saves/Registry.ini)
 //!   --windowed         start in a window even if the last run ended in full screen
@@ -527,9 +530,9 @@ fn set_state(state: State) {
 }
 
 /// The exe, the game folder (the exe's), the saves folder and the settings file, from the
-/// command line `args`. The settings file is `--settings FILE`; else, with `--saves`, the one in
-/// that folder if there is one (a run with saves of its own gets no player settings: tests,
-/// repros); else Settings.ini next to the game folder (the project's root, tracked).
+/// command line `args`. The settings file is `--settings FILE`, else Settings.ini next to the
+/// game folder (the project's root, tracked), whatever the saves folder; without it, the
+/// original game.
 fn paths(args: &[String]) -> (String, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     let saves_arg = value("--saves");
@@ -543,12 +546,11 @@ fn paths(args: &[String]) -> (String, std::path::PathBuf, std::path::PathBuf, st
         .map(|(_, a)| a)
         .cloned()
         .unwrap_or_else(|| "Game/gorky17.exe".to_string());
-    let game = std::fs::canonicalize(&exe).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
-    let settings = match (value("--settings"), &saves_arg) {
-        (Some(file), _) => std::path::PathBuf::from(file),
-        (None, Some(folder)) => std::path::Path::new(folder).join("Settings.ini"),
-        (None, None) => game.parent().unwrap_or(&game).join("Settings.ini"),
-    };
+    // The exe's own folder, not the one a link to the exe leads to: a worktree's Game/ holds
+    // links to the main checkout's files, and its settings and saves are its own.
+    let folder = std::path::Path::new(&exe).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let game = std::fs::canonicalize(folder).unwrap_or_default();
+    let settings = value("--settings").map(std::path::PathBuf::from).unwrap_or_else(|| game.parent().unwrap_or(&game).join("Settings.ini"));
     let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
     (exe, game, saves, settings)
 }
@@ -613,12 +615,15 @@ fn main() {
     let (exe, game_folder, saves, settings) = paths(&given);
     platform::registry::start(saves.join("Registry.ini"), platform::files::INSTALL_FOLDER);
     if !given.iter().any(|a| a == "--dump-video") {
-        let (from_file, problems) = settings::read(&settings);
+        // Without the file, or with --no-settings, the original game (settings.rs).
+        let has = |switch: &str| given.iter().any(|a| a == switch);
+        let (from_file, problems) = if has("--no-settings") { settings::original() } else { settings::read(&settings) };
         for problem in problems {
             eprintln!("gorky17: warning: {}: {problem}", settings.display());
         }
         if !from_file.is_empty() {
-            eprintln!("gorky17: from {}: {}", settings.display(), from_file.join(" "));
+            let source = if has("--no-settings") { "--no-settings".to_string() } else { settings.display().to_string() };
+            eprintln!("gorky17: from {source}: {}", from_file.join(" "));
         }
         given.extend(from_file);
     }

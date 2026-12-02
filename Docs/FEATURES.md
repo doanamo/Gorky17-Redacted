@@ -8,7 +8,7 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 
 ## Mac port
 - **Mac window**: any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.ini`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).
-- **Settings file**: `Settings.ini` in the game's root folder sets every feature switch below, each explained for players; the command line wins over it. What the game remembers (its options, the window) is readable in `Saves/Registry.ini`. `settings.rs`, `registry.rs`. Off: none.
+- **Settings file**: `Settings.ini` in the root folder turns on the features below, each explained for players; any it leaves out are off, and no file (or `--no-settings`) is the original game; the command line wins. Options and window: `Saves/Registry.ini`. `settings.rs`, `registry.rs`. Off: none.
 - **Saves in one folder**: the saves lie directly in `Saves/`, not in a `SaveGame` folder inside it (older ones are moved up at start). `files.rs`. Off: none.
 
 ## Display
