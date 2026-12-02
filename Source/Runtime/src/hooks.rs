@@ -130,17 +130,7 @@ pub fn install() {
             double_hit::level_made();
             stun_resistance::level_made();
         }),
-        // An impact is noted for its reach (enemy_moves.rs), then a double attack deals its
-        // damage in two blows (double_hit.rs).
-        battle::weapon_hit::replace(|weapon, attacker, x, y, to_x, to_y, apply| {
-            enemy_moves::impact_starts(weapon, (x, y), (to_x, to_y));
-            let result = match double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply) {
-                Flow::Done(result) => result,
-                Flow::RunOriginal => battle::weapon_hit::original(weapon, attacker, x, y, to_x, to_y, apply),
-            };
-            enemy_moves::impact_over();
-            Flow::Done(result)
-        }),
+        battle::weapon_hit::replace(double_hit::hit),
         // The heroes' flame and Ion Rifle beam from the gun (gun_height.rs).
         bridge::effects::ion_beam_create::replace(gun_height::ion),
         bridge::effects::hand_stream_update::replace(gun_height::stream_tick),
@@ -169,16 +159,11 @@ pub fn install() {
             });
             Flow::Done(())
         }),
-        // The soldiers' guns lose strength with range (gun_falloff.rs), the fire combo while an enemy
-        // plans (fire_combo.rs), then an impact's lines passing a unit that stepped onto them after
-        // its roll (enemy_moves.rs).
+        // The soldiers' guns lose strength with range (gun_falloff.rs), then the fire combo while an
+        // enemy plans (fire_combo.rs).
         battle::weapon_reach::replace(|weapon, x, y, tiles, count, a, b| {
             gun_falloff::reach(weapon);
-            let result = match fire_combo::reach(weapon, x, y, tiles, count, a, b) {
-                Flow::Done(result) => result,
-                Flow::RunOriginal => battle::weapon_reach::original(weapon, x, y, tiles, count, a, b),
-            };
-            Flow::Done(enemy_moves::reach_at_impact(weapon, x, y, tiles, count, a, b).unwrap_or(result))
+            fire_combo::reach(weapon, x, y, tiles, count, a, b)
         }),
         battle::threat_at::replace(enemy_ai::threat),
         battle::path_distance::replace(enemy_ai::distance),

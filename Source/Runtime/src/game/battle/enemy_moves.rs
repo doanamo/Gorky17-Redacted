@@ -18,18 +18,18 @@
 //!   step onto the attack square moved to the last square), so the next plan sees where it will
 //!   stand. A barrier (below) keeps the original's places, so what the turn waits for finds it
 //!   on the grid where it is drawn: a counter-attack aims at it there, and an enemy that would
-//!   stand in the hit area of an earlier attack still to play is not hit there before it has
-//!   walked in. The counter-attack roll of each hero the attack
+//!   end on the squares of an earlier attack still to play is not hit there, nor in the way of
+//!   its shot, before it has walked in. The counter-attack roll of each hero the attack
 //!   hits that would roll (a weapon in hand, able to attack) is made now (`rand` in
 //!   `fighter_take_hit` gets it back when the hit lands), so whether one comes is known;
 //! - `unit_busy`, asked by `enemy_turn_update` about the acting enemy, answers "not busy" when
 //!   its plan may go on by itself, so the turn plans the next enemy at once. A plan whose result
 //!   could change the plans after it holds the turn until it is over (a barrier): an attack that
 //!   may kill, that hits anything but heroes (other enemies, barrels), or that brings a
-//!   counter-attack, an enemy that would end in the hit area of an earlier attack still to play,
-//!   and an enemy that acts twice. A plan that would be a barrier only for what its attack or an
-//!   earlier one may do is undone while other enemies are still to
-//!   plan (its queued steps dropped, the enemy back on its square and not yet acted), and the
+//!   counter-attack, an enemy that would end on the squares of an earlier attack still to play
+//!   (its hit area or its line of fire: a shot cannot pass a unit), and an enemy that acts
+//!   twice. A plan that would be a barrier only for what its attack or an earlier one may do is
+//!   undone while other enemies are still to plan (its queued steps dropped, the enemy back on its square and not yet acted), and the
 //!   enemy is planned again after them (`enemy_turn_update` sees it as done meanwhile), once a
 //!   turn: the others walk at once instead of waiting for that attack, and its outcome changes
 //!   no plan made before it;
@@ -42,10 +42,6 @@
 //!   a counter-attack starts with everyone standing still. An enemy whose gun attack is held
 //!   there turns and aims meanwhile, and an attack let through winds up during its waits
 //!   (aim_ahead.rs);
-//! - `weapon_hit` and `weapon_reach`: an impact lists its targets anew along lines that stop at
-//!   the first unit; when an enemy planned later stands on the line on the grid (its walk held
-//!   until the attack is over), the impact's lines pass units, so the attack its roll decided
-//!   lands;
 //! - `enemy_turn_update`: the main phase stays open while plans play (its hand-over of
 //!   counter-attacks runs only there); an enemy whose class commits its own way
 //!   (`commits_own_way`) is planned only once the other plans are over, and played as the
@@ -409,15 +405,17 @@ pub fn committed(unit: Unit, first: u32) {
     }
     let last = path[path.len() - 1];
     let mut plans = plans();
-    // An enemy that ends in the hit area of an earlier attack still to play would be hit there
-    // before it has walked in (the hit takes whoever stands on the grid then): it stays on its
-    // first square until its queued steps move it, its walk waits for that attack (`walk_wait`),
-    // and the turn waits for it.
+    // An enemy that ends on the squares of an earlier attack still to play would stand there on
+    // the grid before it has walked in: in the hit area it would be hit (the hit takes whoever
+    // stands on the grid then), on the line between it would stop the shot (the impact lists its
+    // targets anew, along lines that end at the first unit, so a shot cannot pass a unit). It
+    // stays on its first square until its queued steps move it, its walk waits for that attack
+    // (`walk_wait`), and the turn waits for it.
     let ends = body(last, side);
     let ends_in_attack = plans
         .list
         .iter()
-        .find(|other| other.unit != unit && !other.attack_over() && other.attack.as_ref().is_some_and(|attack| attack.area.iter().any(|square| ends.contains(square))));
+        .find(|other| other.unit != unit && !other.attack_over() && other.attack.as_ref().is_some_and(|attack| !attack.squares.is_disjoint(&ends)));
     if let Some(other) = ends_in_attack {
         outcome = Some(format!("it ends in the attack of plan {} {}", other.order, other.name()));
     }
@@ -925,43 +923,6 @@ fn attack_wait<'a>(plan: &Plan, attack: &Attack, others: impl Iterator<Item = &'
         }
     }
     None
-}
-
-/// The impact under way (`weapon_hit`): its weapon, the attacker's square and the target square.
-static IMPACT: Mutex<Option<(Item, Square, Square)>> = Mutex::new(None);
-
-/// Before an impact (`weapon_hit`): notes it for `reach_at_impact`.
-pub fn impact_starts(weapon: Item, from: Square, target: Square) {
-    *IMPACT.lock().unwrap() = enabled().then_some((weapon, from, target));
-}
-
-/// After an impact.
-pub fn impact_over() {
-    *IMPACT.lock().unwrap() = None;
-}
-
-/// After `weapon_reach` with lines that stop at the first unit (`stop` 1, as `weapon_reach_at`
-/// asks): in an impact whose target is not among the tiles, the reach again with lines that pass
-/// units, which it returns. The impact lists its targets anew (`weapon_targets`), and its roll
-/// found the target in reach: an enemy planned later stands on the line on the grid (put on its
-/// last square at its commit, its walk held until this attack is over), so without this the
-/// impact would do nothing, neither the hit nor the miss's text. In the original nothing moves
-/// between the roll and the impact, so the first call always finds the target.
-pub fn reach_at_impact(weapon: Item, x: i32, y: i32, tiles: Option<battle::ReachList>, count: Option<bridge::Var<i32>>, stop: i32, b: i32) -> Option<u32> {
-    let (Some(list), Some(counted)) = (tiles, count) else { return None };
-    let (_, _, target) = (*IMPACT.lock().unwrap()).filter(|&(w, from, _)| stop != 0 && w == weapon && from == (x, y))?;
-    let reached = |n: i32| (0..n.clamp(0, 1000) as u32).any(|i| (i32::from(list.tile(i).x().get()), i32::from(list.tile(i).y().get())) == target);
-    if reached(counted.get()) {
-        return None;
-    }
-    let result = battle::weapon_reach::original(weapon, x, y, tiles, count, 0, b);
-    eprintln!(
-        "gorky17: enemy moves: the impact from ({x}, {y}) at ({}, {}) is blocked by a unit since its roll: its lines pass units{}",
-        target.0,
-        target.1,
-        if reached(counted.get()) { "" } else { ", and still miss it" }
-    );
-    Some(result)
 }
 
 /// Hook on `fighter_take_hit`: notes the unit hit while the game's code runs (for `rand`).
