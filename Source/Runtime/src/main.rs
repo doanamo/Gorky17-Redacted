@@ -35,6 +35,8 @@
 //!   --no-span-patch    the Software Renderer's span fault as the original has it (span_patch.rs)
 //!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock,
 //!   --no-skip-interface-lock  the original's extra work for the picture, for comparing (empty_locks.rs)
+//!   --no-plan-cache    the enemies' planner measures every distance anew, for comparing;
+//!   --check-plan-cache  measures each kept one again and reports a difference (enemy_ai.rs)
 //!   --trace            print every Windows call with its caller and result
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
@@ -659,6 +661,11 @@ fn main() {
     game::widescreen::ORIGINAL_SOUND_CENTRE.store(!on("--wide-sound"), Relaxed);
     render::empty_locks::ORIGINAL_LOCKS.store(flag("--no-skip-empty-locks"), Relaxed);
     render::empty_locks::ORIGINAL_BORDER.store(flag("--no-skip-menu-border"), Relaxed);
+    game::battle::enemy_ai::set_cache_mode(match (flag("--no-plan-cache"), flag("--check-plan-cache")) {
+        (true, _) => game::battle::enemy_ai::CacheMode::Off,
+        (false, true) => game::battle::enemy_ai::CacheMode::Check,
+        (false, false) => game::battle::enemy_ai::CacheMode::On,
+    });
     game::widescreen::wide_menu::ORIGINAL_MENU.store(!on("--wide-menu"), Relaxed);
     game::widescreen::ORIGINAL_CAMERA_CENTRE.store(!on("--centred-camera"), Relaxed);
     game::widescreen::ORIGINAL_BATTLE_SUMMARY.store(!on("--centred-battle-summary"), Relaxed);

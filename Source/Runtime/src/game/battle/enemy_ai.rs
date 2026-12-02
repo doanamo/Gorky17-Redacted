@@ -17,7 +17,7 @@
 //!   squares about as near;
 //! - a hero with no way to it (other units in the way, often the other enemies in a passage)
 //!   counts the way through the heroes and enemies, as if they will have moved on, plus a small
-//!   margin (`grid_cell_free` lets them through while that way is measured), instead of the
+//!   margin (they are lifted off the grid while that way is measured), instead of the
 //!   original's flat 100, so the enemy closes in behind them; with no way even then (walls,
 //!   crates), the straight distance plus a larger margin;
 //! - aicAttack is multiplied, so any attack it can make wins over not attacking, the strongest
@@ -52,7 +52,9 @@ use bridge::characters::{ACTION_QUEUE_LENGTH, ACTION_RUN_END, ACTION_RUN_START, 
 use bridge::effects::{DISTURB_RINGS, Disturb, disturb_update};
 use bridge::world;
 use bridge::{Flow, place};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// The threat cap while the second search runs; below 0 outside it or without a cap.
 static THREAT_CAP: AtomicI32 = AtomicI32::new(-1);
@@ -63,8 +65,58 @@ static SEARCHING: AtomicBool = AtomicBool::new(false);
 /// True while the second search runs for an enemy a Decoy lures.
 static LURED_SEARCH: AtomicBool = AtomicBool::new(false);
 
-/// True while a distance is measured through the heroes and enemies.
-static THROUGH_UNITS: AtomicBool = AtomicBool::new(false);
+/// The plan cache (`search`, `distance`): `--no-plan-cache` measures every distance anew,
+/// `--check-plan-cache` measures each kept one again and reports a difference (main.rs).
+#[derive(Clone, Copy, PartialEq)]
+pub enum CacheMode {
+    Off,
+    On,
+    Check,
+}
+
+static CACHE_MODE: OnceLock<CacheMode> = OnceLock::new();
+
+/// Sets the plan cache's mode, once at start-up (main.rs).
+pub fn set_cache_mode(mode: CacheMode) {
+    let _ = CACHE_MODE.set(mode);
+}
+
+fn cache_mode() -> CacheMode {
+    CACHE_MODE.get().copied().unwrap_or(CacheMode::On)
+}
+
+/// The search running (`search`): the distances asked and measured, and the answers kept by
+/// (from x, y, to x, y).
+struct Search {
+    known: HashMap<(i32, i32, i32, i32), f64>,
+    asked: u32,
+    measured: u32,
+    differ: u32,
+}
+
+static SEARCH: Mutex<Option<Search>> = Mutex::new(None);
+
+/// Runs one search of the planner (`enemy_plan_step`, from `enemy_plan` or the second search),
+/// keeping `path_distance`'s answers, and logs its time and the distances asked and measured.
+/// The search reaches each square by many paths and scores it each time, and the distance (a
+/// walk over the grid) is most of the cost. The search moves only the enemy it plans and scores a
+/// square right after moving it there, so the grid is the same each time a distance from that
+/// square is asked: the same answer. Kept for one search: the second measures differently.
+pub fn search<T>(run: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    *SEARCH.lock().unwrap() = Some(Search { known: HashMap::new(), asked: 0, measured: 0, differ: 0 });
+    let result = run();
+    if let Some(done) = SEARCH.lock().unwrap().take() {
+        let differ = if cache_mode() == CacheMode::Check { format!(", {} differ", done.differ) } else { String::new() };
+        eprintln!(
+            "gorky17: enemy ai: search took {:.1} ms: {} distances asked, {} measured{differ}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            done.asked,
+            done.measured
+        );
+    }
+    result
+}
 
 /// How much more an attack counts in the second search: enough that any attack outscores the
 /// threat and distance of the squares without one.
@@ -119,15 +171,15 @@ pub fn commit(unit: Unit) -> Flow<()> {
     LURED_SEARCH.store(lured, Ordering::Relaxed);
     battle::PLAN_SCORE.set(i32::MIN);
     let (x, y) = (unit.grid_x().get(), unit.grid_y().get());
-    let search = || {
-        battle::enemy_plan_step(unit, 0, x, y, walk.get() as f32, 0, 0, 0, 0, 0);
+    let second_search = || {
+        search(|| battle::enemy_plan_step(unit, 0, x, y, walk.get() as f32, 0, 0, 0, 0, 0));
         battle::unit_grid_move(unit, x, y, 0);
     };
     if lured {
         // The Garcia's own score ignores the Decoy: score its squares by the shared one.
-        unit.with_shared_score(search);
+        unit.with_shared_score(second_search);
     } else {
-        search();
+        second_search();
     }
     SEARCHING.store(false, Ordering::Relaxed);
     LURED_SEARCH.store(false, Ordering::Relaxed);
@@ -269,9 +321,42 @@ pub fn rings_update(rings: Disturb) -> Flow<()> {
 /// Hook on `path_distance`: in the second search, no way counts the way through the heroes and
 /// enemies plus `THROUGH_UNITS_MARGIN`, else the straight distance (1.0 straight, 1.5 diagonal)
 /// plus `NO_WAY_MARGIN`; a lured enemy's way to a Decoy always goes through them, with no margin.
+/// Inside a search, an answer already given is given again (`search`).
 pub fn distance(unit: Unit, x: i32, y: i32, target_x: i32, target_y: i32) -> Flow<f64> {
+    let (mode, key) = (cache_mode(), (x, y, target_x, target_y));
+    let known = match SEARCH.lock().unwrap().as_mut() {
+        None => return Flow::Done(measure(unit, x, y, target_x, target_y)),
+        Some(search) => {
+            search.asked += 1;
+            if mode == CacheMode::Off { None } else { search.known.get(&key).copied() }
+        }
+    };
+    if let Some(known) = known
+        && mode != CacheMode::Check
+    {
+        return Flow::Done(known);
+    }
+    let measured = measure(unit, x, y, target_x, target_y);
+    if let Some(search) = SEARCH.lock().unwrap().as_mut() {
+        search.measured += 1;
+        match known {
+            None if mode != CacheMode::Off => {
+                search.known.insert(key, measured);
+            }
+            Some(known) if known.to_bits() != measured.to_bits() => {
+                search.differ += 1;
+                eprintln!("gorky17: enemy ai: plan cache differs: {:x} from ({x}, {y}) to ({target_x}, {target_y}): kept {known}, measured {measured}", place(unit));
+            }
+            _ => {}
+        }
+    }
+    Flow::Done(known.unwrap_or(measured))
+}
+
+/// What `path_distance` answers in the hook (above).
+fn measure(unit: Unit, x: i32, y: i32, target_x: i32, target_y: i32) -> f64 {
     if !SEARCHING.load(Ordering::Relaxed) {
-        return Flow::RunOriginal;
+        return battle::path_distance::original(unit, x, y, target_x, target_y);
     }
     // The way to a Decoy goes through the units: a lured enemy takes the short way and waits.
     let to_decoy = LURED_SEARCH.load(Ordering::Relaxed)
@@ -281,28 +366,20 @@ pub fn distance(unit: Unit, x: i32, y: i32, target_x: i32, target_y: i32) -> Flo
     if !to_decoy {
         let walked = battle::path_distance::original(unit, x, y, target_x, target_y);
         if walked >= 0.0 {
-            return Flow::Done(walked);
+            return walked;
         }
     }
-    THROUGH_UNITS.store(true, Ordering::Relaxed);
-    let through = battle::path_distance::original(unit, x, y, target_x, target_y);
-    THROUGH_UNITS.store(false, Ordering::Relaxed);
+    let walk = || battle::path_distance::original(unit, x, y, target_x, target_y);
+    let through = match battle::GRID.get() {
+        Some(grid) => grid.with_units_lifted(|unit| unit.is_fighter(), walk),
+        None => walk(),
+    };
     if through >= 0.0 {
-        return Flow::Done(through + if to_decoy { 0.0 } else { THROUGH_UNITS_MARGIN });
+        return through + if to_decoy { 0.0 } else { THROUGH_UNITS_MARGIN };
     }
     let (dx, dy) = ((x - target_x).abs(), (y - target_y).abs());
     let straight = dx.min(dy) as f64 * 1.5 + (dx - dy).abs() as f64;
-    Flow::Done(straight + NO_WAY_MARGIN)
-}
-
-/// Hook on `grid_cell_free`: while a distance is measured through the heroes and enemies, a
-/// floor cell one of them stands on counts as free.
-pub fn cell_free(x: i32, y: i32) -> Flow<bool> {
-    if !THROUGH_UNITS.load(Ordering::Relaxed) {
-        return Flow::RunOriginal;
-    }
-    let cell = battle::GRID.get().and_then(|grid| grid.cell(x, y));
-    Flow::Done(cell.is_some_and(|cell| cell.floor && cell.unit.is_none_or(|unit| unit.is_fighter())))
+    straight + NO_WAY_MARGIN
 }
 
 /// Hook on `threat_at`: the threat capped while the second search runs.

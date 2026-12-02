@@ -17,6 +17,7 @@ Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3
 | `--dump-video FILE OUT --processed` (game option) | Every picture of a video through the video layer's filters as fast as possible: its wall time with and without a filter is that filter's cost |
 | `CompareShadowFrames.sh`, `CompareWideInterfaceLock.sh`, `DiffBmp.py` | Pictures before and after a change, to prove a change keeps the picture |
 | `--log-bridge` (game option) | Per frame: frame time, CPU wait, GPU busy, each command buffer's GPU time, painted pixels |
+| `Source/Verify/Measure/ComparePlans.sh [BASELINE]` | Five battles played deterministically with this build and a baseline (another build, or `--no-plan-cache`): plans compared, and each side's enemy searches (`enemy ai: search took …`): count, total and longest time, distances asked and measured |
 | `--log-pacing` (game option) | Per frame, in a visible window: game thread work and wait for the refresh, refreshes counted, how late the main thread counted one, the presenter's drawing time and its longest wait for a drawable, frames the window server showed and replaced unseen, mouse moves; window sizes. `pacing.rs` |
 | `fps` console command / `--fps` | On-screen overlay: frames a second, longest frame, game thread CPU, GPU time |
 
@@ -106,6 +107,7 @@ A frame shows at the display refresh after its `Flip`: the game thread works, th
 ## Hitches
 
 - **3D fonts:** each font's distance fields take 34–37 ms on worker threads. They are made ahead when the game makes the font and at each loading screen, so the first damage number doesn't stall. A font not made ahead draws the game's way until its fields are ready.
+- **Enemy planning** (`enemy_ai.rs`): each enemy's plan is one or two searches on the game thread, in the frame it is planned. A search takes 0.4–4 ms (the five battles of `ComparePlans.sh`: longest 3–7 ms a battle), 4–5 times less than measuring every distance (`--no-plan-cache`: longest 16–29 ms, as each search asks 4–5 times as many distances as there are). In real time (the hotel entrance, `BattleSqueaker.txt`, `--log-pacing`) a planning frame's work is 8–14 ms, against about 7 ms for the frames around it, and none of the run's frames goes over 16 ms; with the game's planning and a replace hook on `grid_cell_free`, planning frames took 20–45 ms, dropping one or two refreshes at 60 Hz for each enemy. **A replace hook on a small function called in a loop costs more than the function:** `rt_replaced`'s dispatch (the hook's lookup, the wait frame, the arguments read, thread-locals) ran about two and a half times as long as `grid_cell_free` itself, even when the hook only answered `RunOriginal`; such a function is better left unhooked and its callers hooked. Measure: `ComparePlans.sh`; a visible or `--background` run with `--log-pacing` for the frames.
 - **Frames over 40 ms before the first attack** in the first-battle repro (frames 4, 22, 117, 119, 345, 347: 46 to 516 ms) are not explained yet (`TODO.md`).
 
 ## Tried, not worth it

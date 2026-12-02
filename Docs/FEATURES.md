@@ -125,8 +125,9 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Replays
 - **Battle replays**: every battle is recorded in `Replays/` (its start, every action, the whole combat state at each turn; the newest 10 kept; 0 or no setting: all kept), so a battle can be played back from any turn. `battle_replay`. Off: `--no-record-battles` (`--keep-replays N`, `--replay`, `--replays`).
 
-## Less work for the same picture
+## Less work for the same result
 - **Empty locks skipped and the menu border not drawn**. `empty_locks.rs`. Off: `--no-skip-empty-locks`, `--no-skip-menu-border`.
 - **Unlock paints only changed pixels**. `render/renderer.rs`. Off: `--no-paint-changes-only`.
 - **Depth lock without a read-back**. `render/renderer.rs`. Off: `--no-skip-depth-lock`.
 - **Interface lock without a read-back**. `render/renderer.rs`. Off: `--no-skip-interface-lock`.
+- **Quick enemy planning**: an enemy plans its move in a few milliseconds, so the enemies' turn no longer stutters as each one plans; the plans are the same. `enemy_ai.rs`. Off: `--no-plan-cache`.

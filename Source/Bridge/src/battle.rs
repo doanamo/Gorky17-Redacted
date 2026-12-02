@@ -301,6 +301,28 @@ impl BattleGrid {
             unit: std::num::NonZeroU32::new(crate::machine::rd32(at + 0xc)).map(crate::world::WorldObject),
         })
     }
+
+    /// Runs `f` with the units `lift` picks taken off their cells, and puts them back after: the
+    /// game's reads of the grid (`grid_cell_free`) see those cells empty meanwhile. Only the
+    /// cells change; the units keep their own squares.
+    pub fn with_units_lifted<T>(self, lift: impl Fn(crate::world::WorldObject) -> bool, f: impl FnOnce() -> T) -> T {
+        let (cells, count) = (self.cells().get(), (self.width().get() * self.height().get()).max(0) as u32);
+        let mut lifted = Vec::new();
+        for i in 0..count {
+            let at = cells.wrapping_add(i * 0x30 + 0xc);
+            if let Some(unit) = std::num::NonZeroU32::new(crate::machine::rd32(at)).map(crate::world::WorldObject)
+                && lift(unit)
+            {
+                lifted.push((at, unit.0.get()));
+                crate::machine::wr32(at, 0);
+            }
+        }
+        let result = f();
+        for (at, unit) in lifted {
+            crate::machine::wr32(at, unit);
+        }
+        result
+    }
 }
 
 /// The enemy planner's best plan so far (`enemy_plan_score` keeps it, `enemy_plan_commit`
@@ -1034,8 +1056,8 @@ pub fn enemy_plan_score();
 #[game_function(0x0049_9770, fastcall, sure, hook = replace)]
 pub fn enemy_plan_commit(unit: Unit);
 
-/// Stdcall (x, y): the grid cell is floor with nobody on it (false outside the grid); path_distance's way through the grid and the enemy planner's steps ask it; hooked (enemy_ai.rs: heroes and enemies let through in a second search's distances).
-#[game_function(0x0049_a0a0, stdcall, sure, hook = replace)]
+/// Stdcall (x, y): the grid cell is floor with nobody on it (false outside the grid); path_distance's way through the grid and the enemy planner's steps ask it (up to 60 times a square, for the unit's footprint), so it is not hooked: a way through units lifts them off the grid instead (`BattleGrid::with_units_lifted`).
+#[game_function(0x0049_a0a0, stdcall, sure)]
 pub fn grid_cell_free(x: i32, y: i32) -> bool;
 
 /// Thiscall on the moving enemy, (x, y, target x, target y): the walking distance from a square to next to the target for its size (breadth-first, 1.0 straight, 1.5 diagonal; other units block), -1 when there is no way (the planner then counts 100); hooked (enemy_ai.rs: no way counts the straight distance in the second search).

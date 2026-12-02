@@ -148,12 +148,19 @@ pub fn install() {
             Flow::RunOriginal => enemy_damage::preprocess(file, found),
             done => done,
         }),
-        // Igniting attacks go for the flammable heroes (fire_combo.rs).
-        battle::enemy_plan::replace(fire_combo::plan),
+        // Igniting attacks go for the flammable heroes (fire_combo.rs); the search keeps its
+        // distances (enemy_ai.rs).
+        battle::enemy_plan::replace(|unit| {
+            enemy_ai::search(|| {
+                if let Flow::RunOriginal = fire_combo::plan(unit) {
+                    battle::enemy_plan::original(unit);
+                }
+            });
+            Flow::Done(())
+        }),
         battle::weapon_reach::replace(fire_combo::reach),
         battle::threat_at::replace(enemy_ai::threat),
         battle::path_distance::replace(enemy_ai::distance),
-        battle::grid_cell_free::replace(enemy_ai::cell_free),
         // A click on the panel cancels the aim (aim.rs); one that would hit nothing does nothing.
         battle::aim_mode_update::replace(|mode| match aim::update(mode, &aim::AIM) {
             Flow::RunOriginal => empty_attack::update(mode),
