@@ -18,12 +18,22 @@
 //! left out or empty is off, the original game's behaviour, so a battle replay recorded before
 //! a feature existed (its `Settings.ini` lists every setting then in force) plays without it,
 //! and a missing file is the original game. A value setting left out or empty takes its
-//! default.
+//! default, the tracked file's value: most only tune a feature that is off without its
+//! on-or-off setting. One whose own value is a feature (`ORIGINAL_VALUES`) takes the original
+//! game's value instead, as an on-or-off setting is off.
 
 use std::path::Path;
 
 /// The tracked Settings.ini as built: every setting and its default.
 const DEFAULTS: &str = include_str!("../../../Settings.ini");
+
+/// Value settings whose own value is a feature: (name, the original game's value). A settings
+/// file that leaves one out or empty, or no file, gives the original's value, as it leaves an
+/// on-or-off setting off: no settings is the original game.
+const ORIGINAL_VALUES: &[(&str, &str)] = &[
+    // The original game deletes nothing: every replay kept.
+    ("keep-replays", "0"),
+];
 
 /// The settings in a settings file's text: (name, value), and the lines that are no setting.
 fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
@@ -60,17 +70,18 @@ pub fn original() -> (Vec<String>, Vec<String>) {
 }
 
 /// The switches a settings file's text gives: only the settings that differ from the defaults
-/// (the others change nothing), each checked against its default's kind, and `--no-name` for
-/// each on-or-off setting the file leaves out or empty: a feature is on only where the file
-/// turns it on, so an older file (a battle replay's) leaves a newer feature off.
+/// (the others change nothing), each checked against its default's kind, `--no-name` for each
+/// on-or-off setting the file leaves out or empty (a feature is on only where the file turns it
+/// on, so an older file, a battle replay's, leaves a newer feature off) and `--name VALUE` for
+/// each `ORIGINAL_VALUES` setting it leaves out or empty.
 fn switches(text: &str) -> (Vec<String>, Vec<String>) {
     let (settings, mut problems) = parse(text);
-    let mut out: Vec<String> = parse(DEFAULTS)
-        .0
-        .into_iter()
-        .filter(|&(name, d)| d == "true" && !settings.iter().any(|&(n, v)| n == name && !v.is_empty()))
-        .map(|(name, _)| format!("--no-{name}"))
-        .collect();
+    let given = |name: &str| settings.iter().any(|&(n, v)| n == name && !v.is_empty());
+    let mut out: Vec<String> =
+        parse(DEFAULTS).0.into_iter().filter(|&(name, d)| d == "true" && !given(name)).map(|(name, _)| format!("--no-{name}")).collect();
+    for &(name, value) in ORIGINAL_VALUES.iter().filter(|&&(name, _)| !given(name)) {
+        out.extend([format!("--{name}"), value.to_string()]);
+    }
     for (name, value) in settings {
         let switch = matches!(value, "true" | "false");
         match default(name) {
@@ -153,6 +164,9 @@ mod tests {
         for (name, value) in &all {
             assert!(!value.is_empty(), "{name}: the tracked file writes every default");
         }
+        for (name, _) in ORIGINAL_VALUES {
+            assert!(default(name).is_some_and(|d| !matches!(d, "true" | "false")), "ORIGINAL_VALUES: {name} is no value setting");
+        }
         let mut names: Vec<_> = all.iter().map(|s| s.0).collect();
         names.sort();
         names.dedup();
@@ -174,7 +188,8 @@ mod tests {
         let (off, problems) = read(Path::new("/no/such/folder/Settings.ini"));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(off, switches("").0);
-        assert_eq!(off.len(), defaults().iter().filter(|&&(_, d)| d == "true").count(), "every feature off");
+        assert_eq!(off.len(), defaults().iter().filter(|&&(_, d)| d == "true").count() + 2 * ORIGINAL_VALUES.len(), "every feature off");
+        assert_eq!(value(&off, "--keep-replays", |v| v.parse::<usize>().ok()), 0, "no file: every replay kept");
         let mut args: Vec<String> = vec!["--stun-resistance".into()];
         args.extend(off);
         assert!(on(&args, "--stun-resistance") && !on(&args, "--aggressive-enemies"), "the command line wins over the file");
@@ -184,9 +199,11 @@ mod tests {
     fn features_left_out_are_off() {
         let (switches, problems) = switches("blood-mist = true\nstun-resistance =\n");
         assert!(problems.is_empty(), "{problems:?}");
-        let on_by_default: Vec<String> =
+        let mut expected: Vec<String> =
             defaults().into_iter().filter(|&(n, d)| d == "true" && n != "blood-mist").map(|(n, _)| format!("--no-{n}")).collect();
-        assert_eq!(switches, on_by_default, "every improvement but the one turned on, the empty one too; no opt-in, no value");
+        expected.extend(["--keep-replays", "0"].map(String::from));
+        assert_eq!(switches, expected, "every improvement but the one turned on, the empty one too; no opt-in; a left-out value only from ORIGINAL_VALUES");
+        assert!(!super::switches("keep-replays = 5\n").0.iter().any(|s| s == "0"), "a file that gives the value keeps it");
         assert!(switches.contains(&"--no-stun-resistance".to_string()));
     }
 

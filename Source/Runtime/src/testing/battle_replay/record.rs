@@ -7,7 +7,8 @@
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
 //! file renamed), so a replay is complete up to the moment the game stopped, even after a crash.
-//! The newest `KEEP` replays are kept; older ones are deleted when a new one starts, except one
+//! The newest replays are kept (the `keep-replays` setting, 0 for all, the new one counted);
+//! older ones are deleted when a new one starts, before anything is written into it, except one
 //! written to in the last hour. Several games can record into one folder at once (`claim`).
 
 use super::format::{word, Action, Line, Point, Side};
@@ -21,8 +22,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// How many replays are kept in the folder.
-const KEEP: usize = 30;
 /// A replay written to within this long is never pruned: another game may be recording it.
 const RECENT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
@@ -78,7 +77,7 @@ pub fn begin(level: &str, saved: bool) {
             return;
         }
     };
-    prune(&config.folder, KEEP, RECENT);
+    prune(&config.folder, config.keep, RECENT);
     let mut entered = if saved { "save" } else { "new-game" };
     if saved {
         let copied = ["sav", "sav.dat"].iter().all(|ext| {
@@ -142,9 +141,12 @@ fn last_written(dir: &Path) -> Option<std::time::SystemTime> {
     time(dir).into_iter().chain(time(&dir.join("replay.txt"))).max()
 }
 
-/// Deletes the oldest replays beyond `keep` (folders named by their date), except those written
-/// within `recent`: another game may still be recording one.
+/// Deletes the oldest replays beyond `keep` (folders named by their date; 0 keeps all), except
+/// those written within `recent`: another game may still be recording one.
 fn prune(folder: &Path, keep: usize, recent: std::time::Duration) {
+    if keep == 0 {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     let mut dirs: Vec<PathBuf> = entries
         .flatten()
@@ -383,6 +385,8 @@ mod tests {
         };
         prune(&folder, 1, Duration::from_secs(3600));
         assert_eq!(left(), "2026-01-01 a,2026-01-02 b,2026-01-03 c,notes");
+        prune(&folder, 0, Duration::ZERO);
+        assert_eq!(left(), "2026-01-01 a,2026-01-02 b,2026-01-03 c,notes", "0 keeps every replay");
         prune(&folder, 1, Duration::ZERO);
         assert_eq!(left(), "2026-01-03 c,notes");
         let _ = std::fs::remove_dir_all(&folder);

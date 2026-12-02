@@ -47,6 +47,8 @@ pub struct Config {
     pub record: bool,
     /// Where new replays go (`--replays`; else `Replays/` beside the saves).
     pub folder: PathBuf,
+    /// The `keep-replays` setting: how many of the newest replays are kept (0: all).
+    pub keep: usize,
     /// `--replay DIR`: the replay to play back.
     pub replay: Option<PathBuf>,
     /// `--replay-from POINT`: start at this point's snapshot.
