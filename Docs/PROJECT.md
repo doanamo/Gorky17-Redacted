@@ -61,7 +61,7 @@ Source/BuildGame.sh                           # the game, incremental (cargo --o
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
 Source/Verify/CheckBoundary.sh                # no raw game addresses, offsets or registers in the runtime, unsafe only in platform modules (part of smoke; its host list may only shrink)
-Source/Verify/Repro/ReplayBattle.sh REPLAY|latest [--from POINT] [--to POINT] [--then quit|play]   # plays a battle replay back (POINT: "N heroes", "last enemies", ...)
+Source/Verify/Repro/ReplayBattle.sh REPLAY|latest [--from POINT] [--to POINT] [--then quit|play]   # plays a battle replay back (POINT: "2h" or "2 heroes", "1e", "last e", ...)
 Tools/RepairSaveHealth.sh SAVES              # one-off: puts back character health raised by older enemy-health builds, quick-saves slot 31
 Tools/RepairSaveStunGun.sh SAVES             # one-off: the observatory's Stun Gun out of the newest save, 5 darts to its owner, quick-saves slot 31
 ```

@@ -10,7 +10,7 @@
 #          [--then quit|play] [--resync] [game options]
 #   REPLAY  a replay folder, or `latest`: the one written to last in the main checkout's Replays/
 #           (also from a worktree), the battle the player fought last
-#   POINT   `N heroes`, `N enemies`, `last heroes`, `last enemies` or `last`
+#   POINT   `start`, `Nh` or `N heroes`, `Ne` or `N enemies`, `last h`, `last e` or `last`
 #   --then  quit (default; exit code 0, 3 when an action failed) or play (hand the battle over:
 #           the game runs in its window, not in the background)
 #   --resync  restore each recorded snapshot as its point is reached (after code changes)

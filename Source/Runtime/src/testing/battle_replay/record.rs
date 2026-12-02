@@ -424,14 +424,16 @@ mod tests {
             (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
         };
         let replay = dir.to_string_lossy();
-        // The list: start, then each turn's heroes before its enemies; a wrong pick asks again.
-        let (out, _) = run(&[], "0\n2 enemies\n3\n");
+        // The list: start, then a row per turn, its heroes before its enemies; a wrong pick asks
+        // again, and a pick may be written out or in capitals.
+        let (out, _) = run(&[], "0\n2 enemies\n1E\n");
         assert!(out.starts_with("Battle 04__city_crossing"), "{out}");
-        let listed: Vec<&str> = out.lines().filter_map(|l| l.split_once(") ").map(|(_, t)| t)).collect();
-        assert_eq!(listed, ["start", "1 heroes", "1 enemies", "2 heroes", "9 enemies", "10 heroes"]);
-        assert!(out.ends_with(&format!("<{replay}><--from><1 enemies><--to><1 enemies><--then><play>")), "{out}");
+        let listed: Vec<&str> = out.lines().filter_map(|l| l.strip_prefix("  ")).collect();
+        assert_eq!(listed, ["start", "1h  1e", "2h", "9e", "10h"]);
+        assert_eq!(out.matches("no turn").count(), 2, "{out}");
+        assert!(out.ends_with(&format!("<{replay}><--from><1e><--to><1e><--then><play>")), "{out}");
         let (out, _) = run(&[], "9 enemies\n");
-        assert!(out.ends_with(&format!("<{replay}><--from><9 enemies><--to><9 enemies><--then><play>")), "{out}");
+        assert!(out.ends_with(&format!("<{replay}><--from><9e><--to><9e><--then><play>")), "{out}");
         let (out, _) = run(&["last heroes", "--fullscreen"], "");
         assert_eq!(out, format!("<{replay}><--from><last heroes><--to><last heroes><--then><play><--fullscreen>"));
         let (out, _) = run(&[], "");

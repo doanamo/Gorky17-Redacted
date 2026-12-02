@@ -45,7 +45,8 @@ impl fmt::Display for Point {
 }
 
 /// A point as the command line gives it: `start`, `N heroes`, `N enemies`, or `last heroes`,
-/// `last enemies`, `last` (the last such point the replay reached).
+/// `last enemies`, `last` (the last such point the replay reached); a side may be written `h` or
+/// `e`, and joined to its number (`2h`, `1e`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointArg {
     At(Point),
@@ -54,10 +55,16 @@ pub enum PointArg {
 
 impl PointArg {
     pub fn parse(text: &str) -> Option<PointArg> {
-        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut words: Vec<&str> = text.split_whitespace().collect();
+        if let [word] = words[..] {
+            let digits = word.find(|c: char| !c.is_ascii_digit()).unwrap_or(word.len());
+            if digits > 0 && digits < word.len() {
+                words = vec![&word[..digits], &word[digits..]];
+            }
+        }
         let side = |w: &str| match w {
-            "heroes" | "hero" | "player" => Some(Side::Heroes),
-            "enemies" | "enemy" => Some(Side::Enemies),
+            "heroes" | "hero" | "player" | "h" => Some(Side::Heroes),
+            "enemies" | "enemy" | "e" => Some(Side::Enemies),
             _ => None,
         };
         match words.as_slice() {
@@ -374,6 +381,12 @@ mod tests {
         assert_eq!(resolve("last enemies"), Some(points[2]));
         assert_eq!(resolve("last"), Some(points[3]));
         assert_eq!(resolve("1 enemies"), Some(points[2]));
+        assert_eq!(resolve("1e"), Some(points[2]));
+        assert_eq!(resolve("2h"), Some(points[3]));
+        assert_eq!(resolve("1 h"), Some(points[1]));
+        assert_eq!(resolve("last e"), Some(points[2]));
+        assert_eq!(PointArg::parse("1x"), None);
+        assert_eq!(PointArg::parse("0e"), None);
         assert_eq!(resolve("2 enemies"), None);
         assert_eq!(resolve("start"), Some(Point::START));
         assert_eq!(PointArg::parse("0 heroes"), None);

@@ -95,8 +95,8 @@
 //!   --replay <folder>  play a battle replay back (testing/battle_replay; Source/Verify/Repro/
 //!                      ReplayBattle.sh): its start save loaded, the battle entered, its actions
 //!                      carried out by the game's own functions, each turn compared with its snapshot
-//!   --replay-from <point>  start at that point's snapshot instead: `N heroes`, `N enemies`,
-//!                      `last heroes`, `last enemies` or `last`
+//!   --replay-from <point>  start at that point's snapshot instead: `N heroes` (`Nh`),
+//!                      `N enemies` (`Ne`), `last heroes`, `last enemies` or `last`
 //!   --replay-to <point>  stop there (by default after the last action)
 //!   --replay-then play|quit  when playback stops, hand the battle over or quit (default quit;
 //!                      code 0, 3 when an action failed)
