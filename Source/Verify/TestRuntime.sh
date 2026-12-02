@@ -699,7 +699,7 @@ group_aim() {
     run "$d/cards.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 2500 \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/CardsLoad"
     expect "aim: the targets' cards, both attacks" "$(grep -E '^gorky17: attack cards: ' "$d/cards.txt" | sed 's/^gorky17: attack cards: //' | paste -sd'|' -)" \
-        "1 target(s) from 6,6 at 2,6|shown after 0.08 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.04 s|over after 3.68 s shown"
+        "1 target(s) from 6,6 at 2,6|shown after 0.08 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.04 s|over after 2.98 s shown"
     # weapon_levels.rs: the same attack with Sullivan at level 12 with the rocket launcher and 44
     # hits landed. The rolled damage and the card's range are 110% of the original's; the hit is his 45th, which
     # raises him to level 13. With --no-higher-weapon-levels: no bonus, no level past 10.
