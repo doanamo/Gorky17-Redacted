@@ -97,6 +97,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Gameplay
 - **Enemies join the fight**: an enemy out of reach closes in, taking the safest of the nearest squares, and queues behind units in its way; one that can attack does, even outnumbered. `enemy_ai.rs`. Off: `--no-aggressive-enemies`.
+- **Soldiers' guns lose range**: the Specnaz and Nato rifles and Kozov's and Lamare's pistols hit as the heroes' guns do, full strength to 3 squares, then 75%, 50% and 25%, so the soldiers come nearer instead of sniping from 6. `gun_falloff.rs`. Off: `--no-soldier-gun-falloff`.
 - **Fire combo**: Garcias (and Headnails) aim their fire-starting attack at a hero a Hornet made flammable, setting them ablaze; a healthy Garcia, which the original lets use only its slashes, uses its Long Attack for that. `fire_combo.rs`. Off: `--no-garcia-flammable-ai`.
 - **Decoy for one turn**: a taken tile is refused; enemies that don't resist, Garcias too, go the short way to each Decoy, facing it, and it fades after that turn. The original wastes it there and lures each enemy once, often forever. `empty_attack.rs`, `enemy_ai.rs`. Off: `--no-better-decoy`.
 - **One stun of each kind**: an enemy can be frozen once and tranquilized once a battle, then resists that stun: its card shows the stun's immunity icon and a further one floats the immunity text, so stuns can't keep a boss out of the fight. `stun_resistance.rs`. Off: `--no-stun-resistance`.

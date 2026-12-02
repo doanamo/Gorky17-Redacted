@@ -14,6 +14,7 @@ pub mod enemy_health;
 pub mod enemy_moves;
 pub mod enemy_turn;
 pub mod fire_combo;
+pub mod gun_falloff;
 pub mod gun_height;
 pub mod panel_hero;
 pub mod portrait;

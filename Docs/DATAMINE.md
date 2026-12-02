@@ -218,6 +218,19 @@ Boss fights (their `.lev` sets `bossmonsterLevel = 1`; the game plays boss music
 
 Min dmg is None (not set) in every used template: an attack's damage is its Max dmg, and its reach, area and state come from its class in the exe (`RUNTIME.md`, "Enemy attack damage"). The port changes some of them (`enemy_damage.txt`).
 
+**Reach** (the reach pattern each weapon class's constructor writes, `Item::reach_step`; `Source/Verify/Measure/ListEnemyReach.sh` dumps it in every battle of the table below). Range distance is the larger of the x and y steps; every enemy attack hits at 100% across its whole reach, except where noted:
+
+| Reach | Enemy attacks (boss fights in italics) |
+|---|---|
+| 11 | *Grandma* |
+| 7 | *SmokeRider*, *Cripple* |
+| 6 | Specnaz and Nato rifles, Kozov's and Lamare's pistols, Jet Elmer Long Attack, Garcia Long Attack (only below half health); *Incubus*, *Fatman Long Attack*, *Stinger* (its 5-damage attack), *Puppet* (20% nearer than 6) |
+| 5 | Fang, Lucy Distant Attack (100% to 4, 50% at 5) |
+| 4 | Sister of Mercy, *Guard Attack 3* (from 2), the Mutated Dobrovsky of the last battle (three attacks) |
+| 1–3 | the rest: most monsters 2, Hound, Lilith, Pain God, Invisible, Medusa, Lucy Short Attack, Nato captain's Energy Thrower and the Judge's and Grandma's children 1, *Stinger*'s other attack 3 |
+
+The heroes' guns are the other way round: the starting rifles and pistols reach 6 but hit at 100% only to 3, then 75%, 50% and 25%; bayonets, matches and Medusa's two attacks reach 1. The port gives the soldiers' guns the heroes' drop (`RUNTIME.md`, "Port, the soldiers' guns").
+
 | Template | Name | Min dmg | Max dmg | Range | Max range | Given | Status |
 |---|---|---|---|---|---|---|---|
 | `wp_barrel_explode.ss` | Barrel Explosion | None | 40 | None | None | 22 | used |

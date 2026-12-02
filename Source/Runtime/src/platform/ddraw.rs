@@ -1119,6 +1119,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             if let Some((_, actions)) = s.repair_items.as_ref().filter(|r| r.0 == dd.frames) {
                 crate::testing::save_repair::run(actions);
             }
+            if s.dump_reach.contains(&dd.frames) {
+                crate::testing::studies::dump_reach(dd.frames);
+            }
             if s.dump_items.contains(&dd.frames) {
                 crate::testing::studies::dump_items(dd.frames);
             }

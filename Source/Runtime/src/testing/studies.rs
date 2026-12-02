@@ -93,6 +93,43 @@ fn text(s: Option<GameStr>) -> String {
     s.map_or("<0x0>".into(), |s| String::from_utf8_lossy(&s.to_bytes().into_iter().take(40).collect::<Vec<u8>>()).into_owned())
 }
 
+/// `--dump-reach`: lists every weapon's reach pattern (`Item::reach_step`): its object name, owner
+/// (and whether an object of that name is a hero),
+/// its attack kind and damage, the efficiencies (percent) at each range distance (the larger of the x
+/// and y steps), its effective range (the farthest distance at its best efficiency) and its full
+/// reach. Prints `gorky17: reach frame N:` lines and goes on.
+pub fn dump_reach(frame: u32) {
+    for item in objects(5000).filter_map(|object| object.as_item()) {
+        if item.weapon() == 0 || item.reach_step_count().get() <= 0 {
+            continue;
+        }
+        let mut by_distance: std::collections::BTreeMap<i32, std::collections::BTreeSet<u8>> = Default::default();
+        for step in (0..item.reach_step_count().get().min(1000) as u32).map(|i| item.reach_step(i)) {
+            if step.line().get() != -1 {
+                let distance = (step.dx().get() as i32).abs().max((step.dy().get() as i32).abs());
+                by_distance.entry(distance).or_default().insert(step.efficiency().get());
+            }
+        }
+        let best = by_distance.values().flatten().copied().max().unwrap_or(0);
+        let effective = by_distance.iter().filter(|(_, e)| e.contains(&best)).map(|(d, _)| *d).max().unwrap_or(0);
+        let reach = by_distance.keys().copied().max().unwrap_or(0);
+        let profile: Vec<String> = by_distance
+            .iter()
+            .map(|(d, e)| format!("{d}:{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("/")))
+            .collect();
+        let owner = text(item.owner().get_checked());
+        let hero = objects(5000).any(|object| object.name_text().eq_ignore_ascii_case(&owner) && object.is_hero());
+        eprintln!(
+            "gorky17: reach frame {frame}: {} owner={owner} hero={} kind={} damage={} effective={effective} reach={reach} best={best} {}",
+            text(item.object().name()),
+            if hero { "yes" } else { "no" },
+            item.attack_kind().get_checked().map_or("-".into(), |k| k.get().to_string()),
+            item.damage().get_checked().map_or("-".into(), |d| d.get().to_string()),
+            profile.join(" ")
+        );
+    }
+}
+
 /// `--dump-items`: lists the game's item objects (the location's objects that are items): its object name, item
 /// id, owner name (empty for loot in a chest or on the ground), kind (10 = ammo with a count),
 /// count, where it is kept (1 in the bag, 0xb the ammo slot, 0xd the armour slot, from

@@ -220,6 +220,9 @@ pub struct State {
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
     pub fire_combo: bool,
+    /// --no-soldier-gun-falloff: the soldiers' rifles and pistols hit at full strength up to 6
+    /// squares, as the original (gun_falloff.rs; by default they drop after 3 as the heroes' do).
+    pub soldier_gun_falloff: bool,
     /// --no-higher-weapon-levels: a hero's weapon levels stop at 10, as the original
     /// (weapon_levels.rs; by default they go on to 20, each past 10 adding 1 damage).
     pub weapon_levels: bool,
@@ -462,6 +465,9 @@ pub struct State {
     pub save_globals: Option<(u32, u32, std::path::PathBuf)>,
     /// --dump-items FRAME[,FRAME...]: the game's item objects listed at those frames (testing/studies.rs).
     pub dump_items: Vec<u32>,
+    /// --dump-reach FRAME[,FRAME...]: every weapon's reach pattern by range distance at those frames
+    /// (testing/studies.rs).
+    pub dump_reach: Vec<u32>,
     /// --level-up FRAME[,FRAME...]: the active hero gains a level at those frames (testing/studies.rs).
     pub level_up: Vec<u32>,
     /// --panorama FRAME[,FRAME...]: the cutscene letterbox turned on at those frames (testing/studies.rs).
@@ -540,7 +546,7 @@ fn paths(args: &[String]) -> (String, std::path::PathBuf, std::path::PathBuf, st
     let saves_arg = value("--saves");
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args
         .iter()
         .enumerate()
@@ -834,6 +840,7 @@ fn game() {
         double_hits: on("--split-double-hits"),
         shots_from_the_gun: on("--shots-from-the-gun"),
         fire_combo: on("--garcia-flammable-ai"),
+        soldier_gun_falloff: on("--soldier-gun-falloff"),
         weapon_levels: on("--higher-weapon-levels"),
         original_death_wait: !on("--skip-death-wait"),
         simultaneous_enemies: on("--simultaneous-enemies"),
@@ -927,6 +934,7 @@ fn game() {
         find_pixels: value("--find-pixels").and_then(|v| testing::studies::parse(&v)),
         save_globals: value("--save-globals").and_then(|v| testing::studies::parse_globals(&v)),
         dump_items: value("--dump-items").map(|v| testing::studies::parse_frames(&v)).unwrap_or_default(),
+        dump_reach: value("--dump-reach").map(|v| testing::studies::parse_frames(&v)).unwrap_or_default(),
         level_up: value("--level-up").map(|v| testing::studies::parse_frames(&v)).unwrap_or_default(),
         panorama: value("--panorama").map(|v| testing::studies::parse_frames(&v)).unwrap_or_default(),
         game_over: value("--game-over").map(|v| testing::studies::parse_frames(&v)).unwrap_or_default(),

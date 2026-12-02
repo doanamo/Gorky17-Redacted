@@ -44,6 +44,12 @@ pub struct Item {
     /// Its picture (a sprite set; the item list draws frame 1).
     #[at(0x3a4)]
     sprite: Option<SpriteSet>,
+    /// A weapon's reach pattern, which its class's constructor writes and `weapon_reach` walks
+    /// from the attacker's tile: `reach_step_count` steps of 5 bytes.
+    #[at(0x3a8, stride = 5)]
+    reach_step: [ReachStep],
+    #[at(0x1730)]
+    reach_step_count: i32,
     /// Points at a weapon's attack kind (an int): kinds 9 and 0x12 do their damage without the
     /// roll around the attacker's skill (`weapon_attack_roll`).
     #[at(0x1a68)]
@@ -155,6 +161,27 @@ impl Item {
     }
 }
 
+/// A step of a weapon's reach pattern (`Item::reach_step`, walked by `weapon_reach`).
+#[game_struct]
+pub struct ReachStep {
+    /// The tile's offset from the attacker's.
+    #[at(0x0)]
+    dx: i8,
+    #[at(0x1)]
+    dy: i8,
+    /// 0 starts a line of tiles, another value goes on with it (a line stops at a unit or off the
+    /// floor, and its later tiles are skipped up to the next 0); -1 is no tile but sets which way
+    /// a two-wide reach widens, by its shape byte.
+    #[at(0x2)]
+    line: i8,
+    /// The hit shape a hit there has (`weapon_area`).
+    #[at(0x3)]
+    shape: u8,
+    /// The share of the weapon's damage a hit there does, in percent (as `battle::ReachTile`).
+    #[at(0x4)]
+    efficiency: u8,
+}
+
 /// The scratch buffer `hit_efficiency` gives `area`: the count and the tiles, 2 bytes each (as
 /// large as `weapon_targets` keeps on its stack).
 const AREA_SCRATCH: usize = 0x7e0;
@@ -179,6 +206,12 @@ pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
 /// (`wp_smokeridergun.ss`, 1001), Fatman Long Attack (1007), the Cripple's (1009) and Puppet Long
 /// Attack (1010). Not Jet Elmer's rockets or the Fang's shot, fired from the body.
 pub const GUN_ATTACK_KINDS: [i32; 10] = [126, 127, 7, 102, 119, 122, 1001, 1007, 1009, 1010];
+
+/// The soldiers' guns' attack kinds: the pistols of Kozov and Lamare (`wp_c_kozov.ss`,
+/// `wp_c_lamare.ss`, 126) and the rifles of the Nato soldiers and the Specnaz (`wp_c_nato.ss`,
+/// `wp_c_specnaz.ss`, 127). Their classes' reach patterns hit at 100% to 6 squares, where the
+/// heroes' rifle and pistol (attack kinds 2 and 1) drop after 3.
+pub const SOLDIER_GUN_KINDS: [i32; 2] = [126, 127];
 
 /// The share of its maximum health below which Garcia's planner score (its class's copy,
 /// f_004dfe40) weighs its secondary attacks (`Item::secondary`: the Long Attack) and from which

@@ -83,6 +83,8 @@ struct Attack {
     end: u32,
     /// The square it targets.
     target: Square,
+    /// The path square it is made from.
+    from: Square,
     /// The squares it needs while it plays: the attacker's, the hit area and the line between.
     squares: HashSet<Square>,
     /// Its first wait has been let through.
@@ -400,7 +402,7 @@ pub fn committed(unit: Unit, first: u32) {
                 }
             }
             let (reach, attacker) = (Overlay::Reach.squares(), Overlay::Attacker.squares());
-            attack = Some(Attack { start, end: last, target, squares, started: false, gun, wound_up: false, rolls, reach, attacker, area });
+            attack = Some(Attack { start, end: last, target, from, squares, started: false, gun, wound_up: false, rolls, reach, attacker, area });
         } else {
             barrier = Some("its attack steps are not where expected".to_string());
         }
@@ -459,7 +461,7 @@ pub fn committed(unit: Unit, first: u32) {
         last.0,
         last.1,
         if side > 1 || plan.path.len() > 1 { format!(" by {}{}", if side > 1 { format!("{side}x{side} ") } else { String::new() }, plan.path.iter().map(|(x, y)| format!("({x}, {y})")).collect::<Vec<_>>().join(" ")) } else { String::new() },
-        plan.attack.as_ref().map_or(String::new(), |a| format!(", attack at ({}, {}) over {} squares", a.target.0, a.target.1, a.squares.len())),
+        plan.attack.as_ref().map_or(String::new(), |a| format!(", attack at ({}, {}) over {} squares from ({}, {})", a.target.0, a.target.1, a.squares.len(), a.from.0, a.from.1)),
         plan.barrier.as_ref().map_or(String::new(), |why| format!("; the turn waits for it: {why}")),
     );
     plans.list.retain(|plan| plan.unit != unit || !plan.over());

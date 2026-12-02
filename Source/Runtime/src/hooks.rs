@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_height, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
 use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
@@ -169,9 +169,11 @@ pub fn install() {
             });
             Flow::Done(())
         }),
-        // The fire combo while an enemy plans (fire_combo.rs), then an impact's lines passing a unit
-        // that stepped onto them after its roll (enemy_moves.rs).
+        // The soldiers' guns lose strength with range (gun_falloff.rs), the fire combo while an enemy
+        // plans (fire_combo.rs), then an impact's lines passing a unit that stepped onto them after
+        // its roll (enemy_moves.rs).
         battle::weapon_reach::replace(|weapon, x, y, tiles, count, a, b| {
+            gun_falloff::reach(weapon);
             let result = match fire_combo::reach(weapon, x, y, tiles, count, a, b) {
                 Flow::Done(result) => result,
                 Flow::RunOriginal => battle::weapon_reach::original(weapon, x, y, tiles, count, a, b),
