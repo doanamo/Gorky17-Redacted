@@ -123,7 +123,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--no-span-patch`.
 
 ## Replays
-- **Battle replays**: every battle is recorded in `Replays/` (start, actions, combat state each turn; newest 10 kept, 0: all) to play back from any turn; its `Play.sh` starts the game at a turn you pick. `battle_replay`. Off: `--no-record-battles` (`--keep-replays N`, `--replay`, `--replays`).
+- **Battle replays**: every battle is recorded in `Replays/` (start, actions, combat state each turn; newest 10 kept, 0: all) to play back from any turn; its `PlayReplay.sh` starts the game at a turn you pick. `battle_replay`. Off: `--no-record-battles` (`--keep-replays N`, `--replay`, `--replays`).
 
 ## Less work for the same result
 - **Empty locks skipped and the menu border not drawn**. `empty_locks.rs`. Off: `--no-skip-empty-locks`, `--no-skip-menu-border`.

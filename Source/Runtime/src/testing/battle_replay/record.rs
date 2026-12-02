@@ -3,7 +3,7 @@
 //! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
 //! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
 //! `battle.sav`, saved as the battle was entered), `picture.bmp` (the frame shown at the first heroes'
-//! turn), `Settings.ini` (every setting in force) and `Play.sh` (starts the game at a turn the
+//! turn), `Settings.ini` (every setting in force) and `PlayReplay.sh` (starts the game at a turn the
 //! player picks).
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
@@ -138,14 +138,14 @@ fn random_tag() -> String {
 }
 
 /// The replay's script that starts the game at a turn the player picks and hands the battle over
-/// (`play_script.sh`).
-const PLAY_SCRIPT: &str = "Play.sh";
+/// (`play_replay.sh`).
+const PLAY_SCRIPT: &str = "PlayReplay.sh";
 
-/// Writes `Play.sh` into the replay folder `dir`; `checkout`: the folder holding the recording
+/// Writes `PlayReplay.sh` into the replay folder `dir`; `checkout`: the folder holding the recording
 /// program's game, whose `ReplayBattle.sh` the script runs while it is there.
 fn write_play_script(dir: &Path, checkout: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let text = include_str!("play_script.sh").replace("__RECORDED_BY__", &shell_quoted(&checkout.to_string_lossy()));
+    let text = include_str!("play_replay.sh").replace("__RECORDED_BY__", &shell_quoted(&checkout.to_string_lossy()));
     let path = dir.join(PLAY_SCRIPT);
     if let Err(e) = std::fs::write(&path, text).and_then(|_| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))) {
         eprintln!("gorky17: replay: cannot write {}: {e}", path.display());
@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn play_script_lists_the_turns_in_order_and_starts_the_one_picked() {
+    fn play_replay_lists_the_turns_in_order_and_starts_the_one_picked() {
         let folder = scratch("play's");
         let checkout = folder.join("it's checkout");
         let stub = checkout.join("Source/Verify/Repro/ReplayBattle.sh");
@@ -424,18 +424,18 @@ mod tests {
             (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
         };
         let replay = dir.to_string_lossy();
-        // The list: start, then a row per turn, its heroes before its enemies; a wrong pick asks
-        // again, and a pick may be written out or in capitals.
+        // The list: start, then each turn's heroes before its enemies; a wrong pick asks again,
+        // and a pick may be written out or in capitals.
         let (out, _) = run(&[], "0\n2 enemies\n1E\n");
         assert!(out.starts_with("Battle 04__city_crossing"), "{out}");
-        let listed: Vec<&str> = out.lines().filter_map(|l| l.strip_prefix("  ")).collect();
-        assert_eq!(listed, ["start", "1h  1e", "2h", "9e", "10h"]);
+        let listed: Vec<&str> = out.lines().filter(|l| l.contains(" - ")).collect();
+        assert_eq!(listed, ["start - battle start", "1h - 1 hero turn", "1e - 1 enemy turn", "2h - 2 hero turn", "9e - 9 enemy turn", "10h - 10 hero turn"]);
         assert_eq!(out.matches("no turn").count(), 2, "{out}");
-        assert!(out.ends_with(&format!("<{replay}><--from><1e><--to><1e><--then><play>")), "{out}");
+        assert!(out.ends_with(&format!("<{replay}><--from><1e><--to><1e><--then><play><--skip-dialogues>")), "{out}");
         let (out, _) = run(&[], "9 enemies\n");
-        assert!(out.ends_with(&format!("<{replay}><--from><9e><--to><9e><--then><play>")), "{out}");
+        assert!(out.ends_with(&format!("<{replay}><--from><9e><--to><9e><--then><play><--skip-dialogues>")), "{out}");
         let (out, _) = run(&["last heroes", "--fullscreen"], "");
-        assert_eq!(out, format!("<{replay}><--from><last heroes><--to><last heroes><--then><play><--fullscreen>"));
+        assert_eq!(out, format!("<{replay}><--from><last heroes><--to><last heroes><--then><play><--skip-dialogues><--fullscreen>"));
         let (out, _) = run(&[], "");
         assert!(!out.contains('<'), "no pick, no game: {out}");
         let _ = std::fs::remove_dir_all(&folder);
