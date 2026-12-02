@@ -12,7 +12,8 @@
 //! **Here** (gun attacks only, `GUN_ATTACK_KINDS`): when enemy_moves holds such an attack at its
 //! first wait (`begin`), its turn and its animation step are moved ahead of the waits, so they
 //! play now. The ticks the animation runs are counted, and it is held (each animation player's
-//! `held`, which the game itself sets on frozen units) `LEAD` ticks before the hit's. When its
+//! `held`, which the game itself sets on frozen units, drawn in the pose of its frame) `LEAD`
+//! ticks before the hit's. When its
 //! turn comes, the two waits play as before (the camera goes to the attack, the reach and the hit
 //! area show); then the wait to the hit is cut to the ticks the animation has still to run and
 //! the hold ends, so the flash and the hit come on the same frame as in the original. An attack
@@ -22,7 +23,7 @@ use super::enemy_moves::pending;
 use bridge::Flow;
 use bridge::battle::{ACTION_TURN, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, Unit};
 use bridge::characters::{ACTION_ATTACK_BEGIN, ACTION_CALL, ACTION_PLAY, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
-use bridge::models::Animation;
+use bridge::models::{Animation, AnimationPlayer};
 use std::sync::Mutex;
 
 /// How many ticks before its hit an aiming enemy's animation is held.
@@ -125,7 +126,8 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
     // as in the original.
     if aim.animation.is_some() && character.animation().animation().get() == aim.animation {
         let left = (aim.hit - aim.ran).max(1);
-        eprintln!("gorky17: aim ahead: {} shoots, {left} ticks to the hit instead of {}", unit.object().name_text(), aim.hit);        character.queued(aim.wait).count().set(left);
+        eprintln!("gorky17: aim ahead: {} shoots, {left} ticks to the hit instead of {}", unit.object().name_text(), aim.hit);
+        character.queued(aim.wait).count().set(left);
     }
     release(character);
     Some(Flow::RunOriginal)
@@ -140,6 +142,14 @@ fn release(character: Character) {
             attachment.animation().held().set(0);
         }
     }
+}
+
+/// Holds an animation player in the pose of its frame. The game's blend skips a held player, so
+/// it would keep the pose of its last drawing: for an enemy off screen when it took aim, its
+/// stance from before, until the hold ends just before the shot.
+fn hold(player: AnimationPlayer) {
+    player.held().set(1);
+    player.pose().set(player.next_pose().get());
 }
 
 /// Hook on `character_update`: counts an aiming enemy's animation ticks and holds it `LEAD`
@@ -161,11 +171,11 @@ pub fn character_update(this: Character) -> Flow<()> {
         return Flow::RunOriginal;
     }
     if aim.ran >= aim.hit - LEAD {
-        this.animation().held().set(1);
+        hold(this.animation());
         for i in 0..4 {
             let attachment = this.attachment(i);
             if attachment.animated() {
-                attachment.animation().held().set(1);
+                hold(attachment.animation());
             }
         }
     } else {

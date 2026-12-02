@@ -197,6 +197,15 @@ pub fn model_transform_matrix(point: Option<Point>, matrix: u32, scale: f32);
 /// (`animation_blend`).
 #[game_struct]
 pub struct AnimationPlayer {
+    /// The pose the model is drawn in (bone data): a keyframe's, or the blend `animation_blend`
+    /// writes. Only that blend sets it, and only when the model is drawn and not held, so a model
+    /// off screen keeps the pose of its last drawing.
+    #[at(0x4)]
+    pose: u32,
+    /// The keyframe pose it blends towards (the pose of `frame`); while held, `animation_player_tick`
+    /// makes it the pose blended from too.
+    #[at(0xc)]
+    next_pose: u32,
     /// The frame it shows (a frame number of the whole set, from the animation's `first_frame`
     /// to its `last_frame`).
     #[at(0x24)]
