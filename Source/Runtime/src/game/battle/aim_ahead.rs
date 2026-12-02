@@ -1,6 +1,8 @@
-//! aim_ahead.rs: part of the simultaneous enemy moves (enemy_moves.rs). An enemy whose gun attack
-//! has to wait for an earlier one turns to its target and aims while it waits, its attack
-//! animation held just before the shot; when its own attack plays, the shot comes almost at once.
+//! aim_ahead.rs: part of the simultaneous enemy moves (enemy_moves.rs). An enemy's attack winds
+//! up while its reach and target show, not after them, and the target shows until the hit. An
+//! enemy whose gun attack has to wait for an earlier one turns to its target and aims while it
+//! waits, its attack animation held just before the shot; when its own attack plays, the shot
+//! comes almost at once.
 //!
 //! **The original** (`RUNTIME.md`, "Aiming ahead"): an enemy's attack is queued at its plan's
 //! commit: the two waits (`ACTION_WAIT_BEFORE_ATTACK`, `ACTION_WAIT_SHOWING_TARGET`),
@@ -9,15 +11,22 @@
 //! ticks, then the muzzle flash (`ACTION_EFFECT`) and the hit (`ACTION_CALL`). The hit is timed by
 //! that wait, counted from the animation's start, and lands on the gunshot in the animation.
 //!
-//! **Here** (gun attacks only, `GUN_ATTACK_KINDS`): when enemy_moves holds such an attack at its
-//! first wait (`begin`), its turn and its animation step are moved ahead of the waits, so they
-//! play now. The ticks the animation runs are counted, and it is held (each animation player's
-//! `held`, which the game itself sets on frozen units, drawn in the pose of its frame) `LEAD`
-//! ticks before the hit's. When its
-//! turn comes, the two waits play as before (the camera goes to the attack, the reach and the hit
-//! area show); then the wait to the hit is cut to the ticks the animation has still to run and
-//! the hold ends, so the flash and the hit come on the same frame as in the original. An attack
-//! that need not wait plays as the original.
+//! **Here** (`begin`, from enemy_moves at an attack's first wait): its turn and its animation
+//! step are moved ahead of the waits, so they play now, and the ticks the animation runs are
+//! counted. The wait to the hit is then cut to the ticks the animation has still to run, so the
+//! flash and the hit come on the same frame as in the original, and the attack's reach and hit
+//! area show until the hit (`winding_up`).
+//! - An attack whose turn has come winds up during its waits, which end by the hit (cut each
+//!   tick to the ticks left before it): the target shows for the wind-up, and the waits add no
+//!   time of their own.
+//! - A gun attack (`GUN_ATTACK_KINDS`) held at its first wait for an earlier attack aims while it
+//!   waits, held (each animation player's `held`, which the game itself sets on frozen units,
+//!   drawn in the pose of its frame) `LEAD` ticks before the hit's. When its turn comes, the two
+//!   waits play in full (the camera goes to the attack, the reach and the hit area show), then
+//!   the hold ends and it fires. Other attacks are not held ahead: Jet Elmer's rockets and the
+//!   Fang's shot, fired from the body, do not look right held.
+//!
+//! An attack whose steps are not the usual ones plays as the original.
 
 use super::enemy_moves::pending;
 use bridge::Flow;
@@ -33,9 +42,15 @@ const LEAD: i32 = 2;
 /// begin and the turn).
 const STEPS_TO_PLAY: u32 = 4;
 
-/// An enemy aiming ahead.
+/// An enemy winding up its attack.
 struct Aim {
+    unit: Unit,
     character: Character,
+    /// Held at its first wait for an earlier attack: it aims ahead, and its waits play in full
+    /// once its turn comes. Otherwise its attack plays now and its waits end by the hit.
+    held: bool,
+    /// Its wait to the hit has started: nothing is held or cut any more.
+    shot: bool,
     /// Where its animation step (`ACTION_PLAY`) and its wait to the hit are in its queue.
     play: u32,
     wait: u32,
@@ -75,10 +90,12 @@ fn usual_steps(character: Character, start: u32) -> Option<(Option<u32>, u32, u3
     Some((turn, play, wait))
 }
 
-/// At a gun attack's first wait (`start`), which the turn holds: moves its turn and animation
-/// step ahead of the waits so the enemy aims now. Returns where the first wait is then, or None
-/// when the steps are not the usual ones (the attack then plays as the original).
-pub fn begin(character: Character, start: u32) -> Option<u32> {
+/// At an attack's first wait (`start`): moves its turn and animation step ahead of the waits so
+/// the enemy winds up now, `held` while the turn holds the attack for an earlier one (a gun
+/// attack: it aims ahead). Returns where the first wait is then, or None when the steps are not
+/// the usual ones (the attack then plays as the original).
+pub fn begin(unit: Unit, start: u32, held: bool) -> Option<u32> {
+    let character = unit.character();
     let (turn, play, wait) = usual_steps(character, start)?;
     // Move the turn (if any), then the animation step, to the front, keeping the others' order.
     let mut front = start;
@@ -92,18 +109,21 @@ pub fn begin(character: Character, start: u32) -> Option<u32> {
         front = after(front, 1);
     }
     let play = after(start, u32::from(turn.is_some()));
-    AIMS.lock().unwrap().push(Aim { character, play, wait, animation: None, hit: 0, ran: 0 });
+    let mut aims = AIMS.lock().unwrap();
+    // An earlier attack's (an enemy that acts twice) is over.
+    aims.retain(|aim| aim.character != character);
+    aims.push(Aim { unit, character, held, shot: false, play, wait, animation: None, hit: 0, ran: 0 });
     Some(front)
 }
 
-/// From enemy_moves' hook on `unit_action_start`, for a step of an aiming enemy: its animation
-/// step (noting the animation and the ticks to its hit) or its wait to the hit (cut to the ticks
-/// the animation has still to run; the hold ends). None for any other step.
+/// From enemy_moves' hook on `unit_action_start`, for a step of an enemy winding up: its
+/// animation step (noting the animation and the ticks to its hit) or its wait to the hit (cut to
+/// the ticks the animation has still to run; a hold ends). None for any other step.
 pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
     let character = unit.character();
     let playing = {
         let aims = AIMS.lock().unwrap();
-        let aim = aims.iter().find(|aim| aim.character == character && (aim.play == next || aim.wait == next))?;
+        let aim = aims.iter().find(|aim| aim.character == character && !aim.shot && (aim.play == next || aim.wait == next))?;
         aim.play == next
     };
     if playing {
@@ -114,20 +134,24 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
         aim.hit = character.queued(aim.wait).count().get();
         // The animation's first tick comes later in this `character_update`.
         aim.ran = 1;
-        eprintln!("gorky17: aim ahead: {} aims, to be held {LEAD} ticks before its hit at {}", unit.object().name_text(), aim.hit);
+        if aim.held {
+            eprintln!("gorky17: aim ahead: {} aims, to be held {LEAD} ticks before its hit at {}", unit.object().name_text(), aim.hit);
+        } else {
+            eprintln!("gorky17: aim ahead: {} winds up during its waits, its hit at {}", unit.object().name_text(), aim.hit);
+        }
         return Some(Flow::Done(()));
     }
-    let aim = {
+    {
         let mut aims = AIMS.lock().unwrap();
-        let at = aims.iter().position(|aim| aim.character == character)?;
-        aims.remove(at)
-    };
-    // The animation still plays (nothing replaced it): the hit comes after as many of its ticks
-    // as in the original.
-    if aim.animation.is_some() && character.animation().animation().get() == aim.animation {
-        let left = (aim.hit - aim.ran).max(1);
-        eprintln!("gorky17: aim ahead: {} shoots, {left} ticks to the hit instead of {}", unit.object().name_text(), aim.hit);
-        character.queued(aim.wait).count().set(left);
+        let aim = aims.iter_mut().find(|aim| aim.character == character)?;
+        aim.shot = true;
+        // The animation still plays (nothing replaced it): the hit comes after as many of its
+        // ticks as in the original.
+        if aim.animation.is_some() && character.animation().animation().get() == aim.animation {
+            let left = (aim.hit - aim.ran).max(1);
+            eprintln!("gorky17: aim ahead: {} attacks, {left} ticks to the hit instead of {}", unit.object().name_text(), aim.hit);
+            character.queued(aim.wait).count().set(left);
+        }
     }
     release(character);
     Some(Flow::RunOriginal)
@@ -152,8 +176,14 @@ fn hold(player: AnimationPlayer) {
     player.pose().set(player.next_pose().get());
 }
 
-/// Hook on `character_update`: counts an aiming enemy's animation ticks and holds it `LEAD`
-/// ticks before its hit.
+/// Whether an enemy is winding up an attack: from its turn and animation step to its hit. Its
+/// attack's reach and hit area show meanwhile, once its turn has come (enemy_moves.rs).
+pub fn winding_up(character: Character) -> bool {
+    AIMS.lock().unwrap().iter().any(|aim| aim.character == character && pending(character, aim.wait))
+}
+
+/// Hook on `character_update`: counts the animation ticks of an enemy winding up, ends the waits
+/// of an attack under way by its hit, and holds the animation `LEAD` ticks before its hit.
 pub fn character_update(this: Character) -> Flow<()> {
     let mut aims = AIMS.lock().unwrap();
     if aims.is_empty() {
@@ -167,8 +197,16 @@ pub fn character_update(this: Character) -> Flow<()> {
         return Flow::RunOriginal;
     }
     let aim = &mut aims[at];
-    if aim.animation.is_none() || this.animation().animation().get() != aim.animation {
+    if aim.shot || aim.animation.is_none() || this.animation().animation().get() != aim.animation {
         return Flow::RunOriginal;
+    }
+    // An attack under way: its waits, showing its target, end by its hit.
+    if !aim.held {
+        let kind = aim.unit.action().get().map_or(0, |action| action.kind().get());
+        let left = (aim.hit - LEAD - aim.ran).max(0);
+        if (kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET) && aim.unit.action_wait().get() > left {
+            aim.unit.action_wait().set(left);
+        }
     }
     if aim.ran >= aim.hit - LEAD {
         hold(this.animation());
@@ -184,7 +222,7 @@ pub fn character_update(this: Character) -> Flow<()> {
     Flow::RunOriginal
 }
 
-/// The enemies' turn has ended or the battle changed: no one aims on.
+/// The enemies' turn has ended or the battle changed: no one winds up on.
 pub fn clear() {
     for aim in AIMS.lock().unwrap().drain(..) {
         release(aim.character);

@@ -40,7 +40,8 @@
 //!   until the earlier attacks are over and no walking enemy crosses its squares (one stopped at
 //!   its own attack does not count). A barrier attack waits until every other plan is over, so
 //!   a counter-attack starts with everyone standing still. An enemy whose gun attack is held
-//!   there turns and aims meanwhile (aim_ahead.rs);
+//!   there turns and aims meanwhile, and an attack let through winds up during its waits
+//!   (aim_ahead.rs);
 //! - `enemy_turn_update`: the main phase stays open while plans play (its hand-over of
 //!   counter-attacks runs only there); an enemy whose class commits its own way
 //!   (`commits_own_way`) is planned only once the other plans are over, and played as the
@@ -51,8 +52,9 @@
 //! - `enemy_turn_camera` shows the attack under way (attacker and target), else the first
 //!   walking enemy;
 //! - `battle_overlays_draw` draws the move ranges of all walking enemies together (each up to
-//!   its attack) and the reach and area of the attack under way, which go first where they meet, from the lists each commit made (the game keeps one of
-//!   each, which the next plan overwrites).
+//!   its attack) and the reach and area of the attack under way up to its hit, which go first
+//!   where they meet, from the lists each commit made (the game keeps one of each, which the
+//!   next plan overwrites).
 //!
 //! Each enemies' turn logs its length (`the enemies' turn took N ticks`), with the switch off
 //! too. Off: `--no-simultaneous-enemies`.
@@ -83,8 +85,9 @@ struct Attack {
     started: bool,
     /// Fired from a gun (`GUN_ATTACK_KINDS`): it aims ahead while it waits (aim_ahead.rs).
     gun: bool,
-    /// It has been held at its first wait (and aims ahead if its steps allow).
-    aimed: bool,
+    /// Its turn and animation have been moved ahead of its waits, if its steps allow
+    /// (aim_ahead.rs): when it was first held at its first wait (a gun's), else when it started.
+    wound_up: bool,
     /// The counter-attack rolls made at the commit, per hero in the hit area.
     rolls: Vec<(Unit, i32)>,
     /// What it shows while it plays (the commit's lists): its reach, the attacker's squares and
@@ -393,7 +396,7 @@ pub fn committed(unit: Unit, first: u32) {
                 }
             }
             let (reach, attacker) = (Overlay::Reach.squares(), Overlay::Attacker.squares());
-            attack = Some(Attack { start, end: last, target, squares, started: false, gun, aimed: false, rolls, reach, attacker, area });
+            attack = Some(Attack { start, end: last, target, squares, started: false, gun, wound_up: false, rolls, reach, attacker, area });
         } else {
             barrier = Some("its attack steps are not where expected".to_string());
         }
@@ -828,13 +831,14 @@ pub fn action_start(unit: Unit) -> Flow<()> {
     }
     if let Some(why) = wait {
         // A gun attack held at its first wait: the enemy turns and aims while it waits.
-        if let Some(attack) = plan.attack.as_mut().filter(|a| kind == ACTION_WAIT_BEFORE_ATTACK && a.start == next && a.gun && !a.aimed) {
-            attack.aimed = true;
-            if let Some(start) = aim_ahead::begin(character, next) {
+        if let Some(attack) = plan.attack.as_mut().filter(|a| kind == ACTION_WAIT_BEFORE_ATTACK && a.start == next && a.gun && !a.wound_up) {
+            attack.wound_up = true;
+            if let Some(start) = aim_ahead::begin(unit, next, true) {
                 attack.start = start;
                 eprintln!("gorky17: enemy moves: plan {} {} aims ahead while it waits: {why}", plan.order, plan.name());
                 plan.waiting = Some(why);
-                return Flow::RunOriginal;
+                drop(plans);
+                return aim_ahead::action_start(unit, next).unwrap_or(Flow::RunOriginal);
             }
         }
         if plan.waiting.as_ref() != Some(&why) {
@@ -848,9 +852,19 @@ pub fn action_start(unit: Unit) -> Flow<()> {
     if kind == ACTION_WALK {
         plan.walk_started = true;
         eprintln!("gorky17: enemy moves: plan {} {} walks", plan.order, plan.name());
-    } else if let Some(attack) = plan.attack.as_mut() {
-        attack.started = true;
+    } else if plan.attack.is_some() {
         eprintln!("gorky17: enemy moves: plan {} {} attacks", plan.order, plan.name());
+        let Some(attack) = plan.attack.as_mut() else { return Flow::RunOriginal };
+        attack.started = true;
+        // It winds up while its waits show its target (aim_ahead.rs).
+        if !attack.wound_up {
+            attack.wound_up = true;
+            if let Some(start) = aim_ahead::begin(unit, next, false) {
+                attack.start = start;
+                drop(plans);
+                return aim_ahead::action_start(unit, next).unwrap_or(Flow::RunOriginal);
+            }
+        }
     }
     Flow::RunOriginal
 }
@@ -980,7 +994,8 @@ pub fn camera() -> Flow<()> {
 /// Hook on `battle_overlays_draw`: while plans play, the move ranges of all the walking enemies
 /// together, and the reach and area of the attack under way, from the lists each commit made
 /// (the game has one list each, which the next plan overwrites, and an attack switches the move
-/// range off). The game's lists and switch are put back after the draw.
+/// range off), also after its waits while it winds up to its hit (the game switches them off
+/// when its waits end). The game's lists and switches are put back after the draw.
 pub fn overlays_draw(height: f32) -> Flow<()> {
     if !enabled() {
         return Flow::RunOriginal;
@@ -990,27 +1005,35 @@ pub fn overlays_draw(height: f32) -> Flow<()> {
         if plans.list.is_empty() {
             return Flow::RunOriginal;
         }
-        // Only during its waits that show it: a hero's counter-attack after it has its own.
+        // Only during its waits that show it (the game's switches) and its wind-up to the hit
+        // after them (`winding_up`, ours): a hero's counter-attack after it has its own.
         let attack = plans.list.iter().find_map(|plan| {
             let attack = plan.attack.as_ref().filter(|a| a.started && !plan.attack_over())?;
-            let kind = plan.character().action().get()?.kind().get();
-            (kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET).then(|| (attack.reach.clone(), attack.attacker.clone(), attack.area.clone()))
+            let kind = plan.character().action().get().map_or(0, |action| action.kind().get());
+            let waits = kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET;
+            let winding_up = !waits && aim_ahead::winding_up(plan.character());
+            (waits || winding_up).then(|| (attack.reach.clone(), attack.attacker.clone(), attack.area.clone(), winding_up))
         });
         // The attack's squares go before the move ranges (the game draws the move range last,
         // over the others), so both show.
-        let mut seen: HashSet<Square> = attack.iter().flat_map(|(reach, attacker, area)| reach.iter().chain(attacker).chain(area).copied()).collect();
+        let mut seen: HashSet<Square> = attack.iter().flat_map(|(reach, attacker, area, _)| reach.iter().chain(attacker).chain(area).copied()).collect();
         let range: Vec<Square> =
             plans.list.iter().filter(|plan| !plan.over() && plan.shows_range()).flat_map(|plan| plan.range.iter().copied()).filter(|&square| seen.insert(square)).collect();
         (range, attack)
     };
     let saved = [Overlay::MoveRange, Overlay::Reach, Overlay::Attacker, Overlay::Area].map(Overlay::save);
-    let shown = battle::SHOW_MOVE_RANGE.get();
+    let switches = [battle::SHOW_MOVE_RANGE, battle::SHOW_REACH, battle::SHOW_AREA];
+    let shown = switches.map(|switch| switch.get());
     Overlay::MoveRange.set_squares(&range);
     battle::SHOW_MOVE_RANGE.set(u32::from(!range.is_empty()));
-    if let Some((reach, attacker, area)) = &attack {
+    if let Some((reach, attacker, area, winding_up)) = &attack {
         Overlay::Reach.set_squares(reach);
         Overlay::Attacker.set_squares(attacker);
         Overlay::Area.set_squares(area);
+        if *winding_up {
+            battle::SHOW_REACH.set(1);
+            battle::SHOW_AREA.set(1);
+        }
     }
     drop((range, attack));
     *SAVED_OVERLAYS.lock().unwrap() = Some(saved);
@@ -1019,7 +1042,9 @@ pub fn overlays_draw(height: f32) -> Flow<()> {
     for list in saved.iter().flatten() {
         list.restore();
     }
-    battle::SHOW_MOVE_RANGE.set(shown);
+    for (switch, shown) in switches.into_iter().zip(shown) {
+        switch.set(shown);
+    }
     Flow::Done(())
 }
 

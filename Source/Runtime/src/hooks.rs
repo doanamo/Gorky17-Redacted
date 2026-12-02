@@ -93,7 +93,8 @@ pub fn install() {
         battle::battle_overlays_draw::replace(enemy_moves::overlays_draw),
         battle::unit_busy::replace(enemy_moves::busy),
         battle::unit_action_start::replace(enemy_moves::action_start),
-        // An enemy aiming ahead holds its attack animation (aim_ahead.rs).
+        // An enemy winding up its attack: its waits end by its hit, an enemy aiming ahead holds
+        // its animation (aim_ahead.rs).
         bridge::characters::character_update::replace(aim_ahead::character_update),
         // A hit is noted in the battle's replay with the health it left (battle_replay).
         battle::fighter_take_hit::replace(|this, damage, weapon, attacker| {
