@@ -10,10 +10,12 @@
 //! done at once, the animation blending in and playing on), an `ACTION_WAIT` of the weapon's
 //! ticks, then the muzzle flash (`ACTION_EFFECT`) and the hit (`ACTION_CALL`). The hit is timed by
 //! that wait, counted from the animation's start, and lands on the gunshot in the animation.
+//! Garcia's and the Fang's attacks have two waits in a row; the Fang's has no flash, and its hit
+//! launches its rocket.
 //!
 //! **Here** (`begin`, from enemy_moves at an attack's first wait): its turn and its animation
 //! step are moved ahead of the waits, so they play now, and the ticks the animation runs are
-//! counted. The wait to the hit is then cut to the ticks the animation has still to run, so the
+//! counted. The waits to the hit are then cut to the ticks the animation has still to run, so the
 //! flash and the hit come on the same frame as in the original, and the attack's reach and hit
 //! area show until the hit (`winding_up`).
 //! - An attack whose turn has come winds up during its waits, which end by the hit (cut each
@@ -49,16 +51,25 @@ struct Aim {
     /// Held at its first wait for an earlier attack: it aims ahead, and its waits play in full
     /// once its turn comes. Otherwise its attack plays now and its waits end by the hit.
     held: bool,
-    /// Its wait to the hit has started: nothing is held or cut any more.
+    /// Its first wait to the hit has started: nothing is held or cut any more.
     shot: bool,
-    /// Where its animation step (`ACTION_PLAY`) and its wait to the hit are in its queue.
+    /// Where its animation step (`ACTION_PLAY`) and its first wait to the hit are in its queue,
+    /// and how many waits in a row lead to the hit.
     play: u32,
     wait: u32,
-    /// Once its animation step has played: the animation, the wait's ticks to the hit and the
+    waits: u32,
+    /// Once its animation step has played: the animation, the waits' ticks to the hit and the
     /// ticks the animation has run (the blend into it included; not while held).
     animation: Option<Animation>,
     hit: i32,
     ran: i32,
+}
+
+impl Aim {
+    /// Where its last wait to the hit is in its queue.
+    fn last_wait(&self) -> u32 {
+        after(self.wait, self.waits - 1)
+    }
 }
 
 static AIMS: Mutex<Vec<Aim>> = Mutex::new(Vec::new());
@@ -68,17 +79,20 @@ fn after(index: u32, steps: u32) -> u32 {
     (index + steps) % ACTION_QUEUE_LENGTH
 }
 
-/// The places of an attack's turn (if any), animation step and wait to the hit, from its first
-/// wait (`start`), when its steps are the usual ones: the waits, the attack's begin and the turn,
-/// the animation, the wait, then the hit within three steps (after the muzzle flash's effect).
-fn usual_steps(character: Character, start: u32) -> Option<(Option<u32>, u32, u32)> {
+/// The places of an attack's turn (if any), animation step and first wait to the hit, and the
+/// number of waits in a row, from its first wait (`start`), when its steps are the usual ones: the
+/// waits, the attack's begin and the turn, the animation, one or more waits, then the hit within
+/// three steps (after the muzzle flash's effect).
+fn usual_steps(character: Character, start: u32) -> Option<(Option<u32>, u32, u32, u32)> {
     let kind = |index: u32| character.queued(index).kind().get();
     let play = (1..=STEPS_TO_PLAY).map(|k| after(start, k)).find(|&index| kind(index) == ACTION_PLAY)?;
     let wait = after(play, 1);
-    if kind(wait) != ACTION_WAIT || character.queued(wait).count().get() < 1 {
+    let waits = (0..STEPS_TO_PLAY).take_while(|&k| kind(after(wait, k)) == ACTION_WAIT).count() as u32;
+    if waits == 0 || (0..waits).any(|k| character.queued(after(wait, k)).count().get() < 1) {
         return None;
     }
-    if !(1..=3).map(|k| after(wait, k)).any(|index| kind(index) == ACTION_CALL) {
+    let last = after(wait, waits - 1);
+    if !(1..=3).map(|k| after(last, k)).any(|index| kind(index) == ACTION_CALL) {
         return None;
     }
     let before: Vec<u32> = (0..).map(|k| after(start, k)).take_while(|&index| index != play).collect();
@@ -87,7 +101,7 @@ fn usual_steps(character: Character, start: u32) -> Option<(Option<u32>, u32, u3
         return None;
     }
     let turn = before.iter().copied().find(|&index| kind(index) == ACTION_TURN);
-    Some((turn, play, wait))
+    Some((turn, play, wait, waits))
 }
 
 /// At an attack's first wait (`start`): moves its turn and animation step ahead of the waits so
@@ -96,7 +110,7 @@ fn usual_steps(character: Character, start: u32) -> Option<(Option<u32>, u32, u3
 /// the usual ones (the attack then plays as the original).
 pub fn begin(unit: Unit, start: u32, held: bool) -> Option<u32> {
     let character = unit.character();
-    let (turn, play, wait) = usual_steps(character, start)?;
+    let (turn, play, wait, waits) = usual_steps(character, start)?;
     // Move the turn (if any), then the animation step, to the front, keeping the others' order.
     let mut front = start;
     for step in turn.into_iter().chain([play]) {
@@ -112,13 +126,14 @@ pub fn begin(unit: Unit, start: u32, held: bool) -> Option<u32> {
     let mut aims = AIMS.lock().unwrap();
     // An earlier attack's (an enemy that acts twice) is over.
     aims.retain(|aim| aim.character != character);
-    aims.push(Aim { unit, character, held, shot: false, play, wait, animation: None, hit: 0, ran: 0 });
+    aims.push(Aim { unit, character, held, shot: false, play, wait, waits, animation: None, hit: 0, ran: 0 });
     Some(front)
 }
 
 /// From enemy_moves' hook on `unit_action_start`, for a step of an enemy winding up: its
-/// animation step (noting the animation and the ticks to its hit) or its wait to the hit (cut to
-/// the ticks the animation has still to run; a hold ends). None for any other step.
+/// animation step (noting the animation and the ticks to its hit) or its first wait to the hit
+/// (the waits cut to the ticks the animation has still to run; a hold ends). None for any other
+/// step.
 pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
     let character = unit.character();
     let playing = {
@@ -131,7 +146,7 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
         let mut aims = AIMS.lock().unwrap();
         let aim = aims.iter_mut().find(|aim| aim.character == character)?;
         aim.animation = character.animation().animation().get();
-        aim.hit = character.queued(aim.wait).count().get();
+        aim.hit = (0..aim.waits).map(|k| character.queued(after(aim.wait, k)).count().get()).sum();
         // The animation's first tick comes later in this `character_update`.
         aim.ran = 1;
         if aim.held {
@@ -146,11 +161,15 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
         let aim = aims.iter_mut().find(|aim| aim.character == character)?;
         aim.shot = true;
         // The animation still plays (nothing replaced it): the hit comes after as many of its
-        // ticks as in the original.
+        // ticks as in the original, the first wait taking the ticks left and any later one 1.
         if aim.animation.is_some() && character.animation().animation().get() == aim.animation {
-            let left = (aim.hit - aim.ran).max(1);
+            let later = aim.waits as i32 - 1;
+            let left = (aim.hit - aim.ran).max(1 + later);
             eprintln!("gorky17: aim ahead: {} attacks, {left} ticks to the hit instead of {}", unit.object().name_text(), aim.hit);
-            character.queued(aim.wait).count().set(left);
+            character.queued(aim.wait).count().set(left - later);
+            for k in 1..aim.waits {
+                character.queued(after(aim.wait, k)).count().set(1);
+            }
         }
     }
     release(character);
@@ -179,7 +198,7 @@ fn hold(player: AnimationPlayer) {
 /// Whether an enemy is winding up an attack: from its turn and animation step to its hit. Its
 /// attack's reach and hit area show meanwhile, once its turn has come (enemy_moves.rs).
 pub fn winding_up(character: Character) -> bool {
-    AIMS.lock().unwrap().iter().any(|aim| aim.character == character && pending(character, aim.wait))
+    AIMS.lock().unwrap().iter().any(|aim| aim.character == character && pending(character, aim.last_wait()))
 }
 
 /// Hook on `character_update`: counts the animation ticks of an enemy winding up, ends the waits
@@ -191,7 +210,7 @@ pub fn character_update(this: Character) -> Flow<()> {
     }
     let Some(at) = aims.iter().position(|aim| aim.character == this) else { return Flow::RunOriginal };
     // Its queue has gone (a death): nothing to hold.
-    if !pending(this, aims[at].wait) {
+    if !pending(this, aims[at].last_wait()) {
         aims.remove(at);
         release(this);
         return Flow::RunOriginal;
