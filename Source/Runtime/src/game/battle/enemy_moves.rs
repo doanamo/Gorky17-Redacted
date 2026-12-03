@@ -3,8 +3,8 @@
 //! play together when their ways do not cross, and the attacks one after the other, in the order
 //! they were planned, but for the Incubus's mine throws, which hit nothing when they play and go
 //! alongside the others. The enemies a battle's script adds walk in together too, the poison and
-//! fire effects at the turn's start and end show together, and so do the explosions of the
-//! Incubus's mines.
+//! fire effects at the turn's start and end show together, and the Incubus's mines explode in
+//! quick succession.
 //!
 //! **The original** (`RUNTIME.md`, "Simultaneous enemy moves"): `enemy_turn_update` plans one
 //! enemy (`enemy_plan`, `enemy_plan_commit`) and waits until its busy countdown (`unit_busy`)
@@ -52,8 +52,8 @@
 //!   not waited for (their ways are kept apart as the plans' are); after a unit's start- or
 //!   end-of-turn effect, the pause is cut to a tick while another unit has one due, and a unit
 //!   it killed falls on its own while the turn goes on; at the turn's start, the Incubus's mines
-//!   due to explode go off in the same tick (the game sets them off one by one, with a pause
-//!   after each), the camera on the middle of them;
+//!   due to explode go off `BLAST_GAP` ticks apart (the game sets them off one by one, with a
+//!   pause after each), the camera on the middle of them;
 //! - `enemy_turn_camera` shows the attack under way (attacker and target), else the first
 //!   walking enemy;
 //! - `battle_overlays_draw` draws the move ranges of all walking enemies together (each up to
@@ -625,6 +625,9 @@ pub fn turn_update() -> Flow<u32> {
 static TURN_STARTED: Mutex<Option<u32>> = Mutex::new(None);
 
 fn turn_update_simultaneous() -> u32 {
+    if blast_gap_running() {
+        return 0;
+    }
     let playing = {
         let mut plans = plans();
         plans.list.retain(|plan| !plan.over());
@@ -652,9 +655,9 @@ fn turn_update_simultaneous() -> u32 {
     let hidden = hide_put_back();
     let mines = mines_due();
     IN_TURN_UPDATE.store(true, Ordering::Relaxed);
-    let mut result = battle::enemy_turn_update::original();
+    let result = battle::enemy_turn_update::original();
     if !mines.is_empty() {
-        result = join_explosions(&mines, result);
+        stagger_explosions(&mines);
     }
     IN_TURN_UPDATE.store(false, Ordering::Relaxed);
     for (unit, acted) in hidden {
@@ -727,36 +730,58 @@ fn mines_due() -> Vec<IncubusMine> {
     bridge::world::objects(4096).filter_map(|object| object.as_incubus_mine()).filter(|mine| mine.due()).collect()
 }
 
-/// After `enemy_turn_update` (given the mines due before it and its result): when it has just
-/// set off one of the Incubus's mines (it would pause `EXPLOSION_PAUSE` ticks with the camera
-/// on it, then set off the next), the others due go off in the same tick: the update runs again
-/// with the pause cleared until none is left, so only the last pause is kept, and the camera
-/// shows the middle of their squares. Gives the last update's result.
-fn join_explosions(mines: &[IncubusMine], mut result: u32) -> u32 {
-    let exploded = || mines.iter().filter(|mine| mine.deleted().get() != 0).count();
-    if exploded() == 0 {
-        return result;
+/// The ticks between two of the Incubus's mines exploding at the turn's start (0.1 s).
+const BLAST_GAP: u32 = 3;
+
+/// The Incubus's mines exploding at this turn's start: the tick of the last one's explosion and
+/// the squares of all of them (the camera shows their middle).
+struct Volley {
+    last: u32,
+    squares: Vec<Square>,
+}
+
+static VOLLEY: Mutex<Option<Volley>> = Mutex::new(None);
+
+/// Before `enemy_turn_update`: true while the turn waits `BLAST_GAP` ticks before the next mine
+/// of a volley explodes (the update is not run meanwhile). Forgets a volley that is over.
+fn blast_gap_running() -> bool {
+    let mut volley = VOLLEY.lock().unwrap();
+    let Some(last) = volley.as_ref().map(|v| v.last) else { return false };
+    if battle::ENEMY_TURN_EXPLOSIONS.get() != 2 || mines_due().is_empty() {
+        *volley = None;
+        return false;
     }
-    while battle::ENEMY_TURN_EXPLOSIONS.get() == 2 && mines.iter().any(|mine| mine.due()) {
-        let before = exploded();
+    bridge::program::TICKS.get().wrapping_sub(last) < BLAST_GAP
+}
+
+/// After `enemy_turn_update` (given the mines due before it): when it has just set off one of
+/// the Incubus's mines (it would pause `EXPLOSION_PAUSE` ticks with the camera on it, then set
+/// off the next), while others are due the pause is cleared and the next goes off `BLAST_GAP`
+/// ticks later (`blast_gap_running`), so only the last pause is kept; the camera shows the
+/// middle of their squares throughout.
+fn stagger_explosions(mines: &[IncubusMine]) {
+    let Some(exploded) = mines.iter().find(|mine| mine.deleted().get() != 0) else { return };
+    let mut volley = VOLLEY.lock().unwrap();
+    let now = bridge::program::TICKS.get();
+    let volley_now = volley.get_or_insert_with(|| Volley { last: now, squares: mines.iter().map(|mine| (mine.square_x().get(), mine.square_y().get())).collect() });
+    volley_now.last = now;
+    let squares = &volley_now.squares;
+    if squares.len() < 2 {
+        *volley = None;
+        return;
+    }
+    let n = squares.len() as i32;
+    let (x, y) = squares.iter().fold((0, 0), |(x, y), &(sx, sy)| (x + sx, y + sy));
+    battle::EXPLOSION_SQUARE_X.set((x + n / 2) / n);
+    battle::EXPLOSION_SQUARE_Y.set((y + n / 2) / n);
+    let (sx, sy) = (exploded.square_x().get(), exploded.square_y().get());
+    if mines.iter().any(|mine| mine.due()) {
         battle::ENEMY_TURN_START_WAIT.set(0);
-        result = battle::enemy_turn_update::original();
-        // A time bomb before the next mine in the list went off instead: it keeps its pause.
-        if exploded() == before {
-            break;
-        }
+        eprintln!("gorky17: enemy moves: a mine of the Incubus explodes at ({sx}, {sy}), the next in {BLAST_GAP} ticks");
+    } else {
+        eprintln!("gorky17: enemy moves: the last of {} mines of the Incubus explodes at ({sx}, {sy}), the turn pauses after it", squares.len());
+        *volley = None;
     }
-    let squares: Vec<Square> =
-        mines.iter().filter(|mine| mine.deleted().get() != 0).map(|mine| (mine.square_x().get(), mine.square_y().get())).collect();
-    if squares.len() > 1 {
-        let n = squares.len() as i32;
-        let (x, y) = squares.iter().fold((0, 0), |(x, y), &(sx, sy)| (x + sx, y + sy));
-        battle::EXPLOSION_SQUARE_X.set((x + n / 2) / n);
-        battle::EXPLOSION_SQUARE_Y.set((y + n / 2) / n);
-        let list: Vec<String> = squares.iter().map(|(x, y)| format!("({x}, {y})")).collect();
-        eprintln!("gorky17: enemy moves: {} mines of the Incubus explode together at {}", squares.len(), list.join(" "));
-    }
-    result
 }
 
 /// Whether a unit of the effect phase (1: the enemies, 2: the heroes) still has an effect due
