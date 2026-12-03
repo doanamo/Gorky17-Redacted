@@ -730,8 +730,8 @@ fn mines_due() -> Vec<IncubusMine> {
     bridge::world::objects(4096).filter_map(|object| object.as_incubus_mine()).filter(|mine| mine.due()).collect()
 }
 
-/// The ticks between two of the Incubus's mines exploding at the turn's start (0.1 s).
-const BLAST_GAP: u32 = 3;
+/// The ticks between two of the Incubus's mines exploding at the turn's start (0.3 s).
+const BLAST_GAP: u32 = 9;
 
 /// The Incubus's mines exploding at this turn's start: the tick of the last one's explosion and
 /// the squares of all of them (the camera shows their middle).
