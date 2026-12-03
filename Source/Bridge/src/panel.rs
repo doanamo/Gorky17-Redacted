@@ -326,9 +326,9 @@ pub const LAST_HERO: Var<Option<Hero>> = Var::at(0x006c_6028);
 #[game_function(0x004a_e8f0, thiscall, guess)]
 pub fn scroll_widget_set(this: ScrollWidget, position: i32);
 
-/// A scroll bar widget's position (this+0x34): the first item shown.
-#[game_function(0x004a_e970, untyped, guess)]
-pub fn scroll_widget_position();
+/// A scroll bar widget's position (this+0x34): the first item shown; hooked (bag_rows.rs: the bag's scroll bar counts rows).
+#[game_function(0x004a_e970, thiscall, sure, hook = replace)]
+pub fn scroll_widget_position(this: ScrollWidget) -> i32;
 
 /// A scroll bar widget's per-frame update: a click on the track moves it a step toward the click, the handle drags, the arrow keys move the handle 10 pixels; no mouse wheel (the game never reads WM_MOUSEWHEEL); true when it acted. Users: the inventory's bag, the battle summary, the weapon skills popup, the item list; hooked (scroll_pan.rs).
 #[game_function(0x004a_ea50, thiscall, sure, hook = replace)]

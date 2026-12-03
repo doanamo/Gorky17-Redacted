@@ -129,7 +129,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "227 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "229 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -734,10 +734,10 @@ group_aim() {
 group_items() {
     local d="$out/items"; rm -rf "$d"; mkdir -p "$d"
     # item_list_update and item_list_draw (f_004b0f90, f_004b12f0) are replacement hooks
-    # (item_list.rs): the item list shows its items in a grid (5 rows, up to 6 columns). The
+    # (item_list.rs): the item list shows its items in a grid (5 rows, up to 3 columns, filled row by row). The
     # first hero of the battle save has 9 entries with its two ammo stacks: 5 rows, 2 columns.
     # BattleItemList.txt opens the list with the give button (frame 1010; ammo is listed only for a
-    # give), moves onto the first item of the second column (1110) and clicks it (1150): "Give
+    # give), moves onto the second column's third item (1110) and clicks it (1150): "Give
     # Matches" (a target mode, the list closed). Pictures at 1100 (list open) and 1200. The
     # entries are in item_order.rs's order (item ids): Rifle, Pistol, their ammo, Bayonet,
     # Matches, Bandage, Adhesive Tape, Food.
@@ -780,7 +780,7 @@ group_items() {
     run "$d/scroll.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/ScrollPanels.txt --quit-after-frames 1360 --saves "$d/ScrollLoad" --repair-items "$weapons"
     expect "items: scrolling ends at frame 1360" "$code" 4
     expect "items: scrolled lists"             "$(grep -E '^gorky17: scroll pan: ' "$d/scroll.txt" | sed 's/^gorky17: scroll pan: //' | paste -sd'|' -)" \
-        "menu -1 rows, first row shown 1 (of 0-27), selected 2|menu -1 rows, first row shown 2 (of 0-27), selected 3|menu -21 rows, first row shown 23 (of 0-27), selected 24|menu +42 rows, first row shown 0 (of 0-27), selected 3|bag -2 rows, position 0 -> 2 (of 0-17)|bag -43 rows, position 2 -> 17 (of 0-17)|item list -1 rows, position 0 -> 5 (of 0-5)|item list +38 rows, position 5 -> 0 (of 0-5)"
+        "menu -1 rows, first row shown 1 (of 0-27), selected 2|menu -1 rows, first row shown 2 (of 0-27), selected 3|menu -21 rows, first row shown 23 (of 0-27), selected 24|menu +42 rows, first row shown 0 (of 0-27), selected 3|bag -2 rows, position 0 -> 2 (of 0-9)|bag -43 rows, position 2 -> 9 (of 0-9)|item list -1 rows, position 0 -> 3 (of 0-21)|item list +38 rows, position 3 -> 0 (of 0-21)"
 }
 
 group_direct3d() {

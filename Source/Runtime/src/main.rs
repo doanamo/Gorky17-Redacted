@@ -345,6 +345,8 @@ pub struct State {
     pub continue_entry: bool,
     /// Two fingers on the trackpad scroll lists (scroll_pan.rs).
     pub trackpad_scrolling: bool,
+    /// The inventory's bag laid out and scrolled by rows (bag_rows.rs).
+    pub bag_rows: bool,
     /// --no-span-patch: the Software Renderer's call (`software::SPAN_PATCH_SLIP`) applies
     /// the wrong patcher to a copied span routine, as in the original; the copy check then stops
     /// the program (span_patch.rs).
@@ -899,6 +901,7 @@ fn game() {
         turn_marks: on("--turn-marks"),
         continue_entry: on("--continue-entry"),
         trackpad_scrolling: on("--trackpad-scrolling"),
+        bag_rows: on("--bag-rows"),
         original_span_patch: flag("--no-span-patch"),
         original_inventory: !on("--return-held-item"),
         original_console: !on("--easy-console"),
@@ -975,6 +978,9 @@ fn game() {
         soundtrack,
         texts,
     });
+    if state().bag_rows {
+        game::items::bag_rows::arrange();
+    }
 
     // The first thread: data block and stack; then the entry point, as if called.
     let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);

@@ -15,10 +15,10 @@
 //! carries on, and is dropped at either end of the list, after a pause, or when another list
 //! takes over. The lists:
 //! - scroll bar widgets (the hook on `scroll_widget_update`, after the game's own): the
-//!   inventory's bag (an entry per cell height: the cells run down one column and on into the
-//!   next), the weapon skills popup (a weapon per row), the battle summary (a hero per row; it
-//!   covers the screen, so anywhere) and the item list (a column per row height, moving up and
-//!   down or sideways: its grid runs on to the right, item_list.rs);
+//!   inventory's bag (a row of two entries per cell height, bag_rows.rs; with `--no-bag-rows` an
+//!   entry, the cells running down one column and on into the next), the weapon skills popup (a
+//!   weapon per row), the battle summary (a hero per row; it covers the screen, so anywhere) and
+//!   the item list (a row of its grid per row height, item_list.rs);
 //! - the current menu (the hook on `main_menu_update`, before the game's): its first row shown.
 //!   When that leaves the selected row out of sight, the selection moves to the nearest row shown
 //!   but stays off the first and last ones: the game's tick scrolls on by itself while the
@@ -101,11 +101,11 @@ fn split(total: f32, pitch: f32) -> (i32, f32) {
     (rows as i32, total - rows * pitch)
 }
 
-/// Takes this tick's scrolling for `list` (rows `pitch` apart; `along` reads the axes it moves
-/// on): the rows it moves toward its start (negative: toward its end).
-fn take_rows(list: List, pitch: f32, along: fn(&Scroll, f32) -> f32) -> i32 {
+/// Takes this tick's scrolling for `list` (rows `pitch` apart): the rows it moves toward its
+/// start (negative: toward its end).
+fn take_rows(list: List, pitch: f32) -> i32 {
     let mut pan = PAN.get();
-    let moved = along(&pan.scroll, pitch);
+    let moved = pan.scroll.vertical(pitch);
     pan.scroll = Scroll::default();
     if pan.list != Some(list) {
         pan.list = Some(list);
@@ -165,9 +165,10 @@ fn list_of(w: ScrollWidget) -> Option<(List, Option<Area>, f32)> {
     }
 }
 
-/// Hook on `scroll_widget_update`: the game's update, then this tick's scrolling if the mouse is
-/// over the widget's list.
+/// Hook on `scroll_widget_update`: the bag's range in rows (bag_rows.rs), the game's update, then
+/// this tick's scrolling if the mouse is over the widget's list.
 pub fn widget_update(w: ScrollWidget) -> Flow<bool> {
+    crate::game::items::bag_rows::before_update(w);
     let acted = scroll_widget_update::original(w);
     Flow::Done(pan_widget(w) || acted)
 }
@@ -177,8 +178,7 @@ fn pan_widget(w: ScrollWidget) -> bool {
     if area.is_some_and(|a| !a.contains(MOUSE_X.get(), MOUSE_Y.get())) {
         return false;
     }
-    let along = if list == List::Items { Scroll::both } else { Scroll::vertical };
-    let rows = take_rows(list, pitch, along);
+    let rows = take_rows(list, pitch);
     if rows == 0 {
         return false;
     }
@@ -205,7 +205,7 @@ pub fn menu_update() {
         return;
     }
     let pitch = MENU_ROW_PITCH.get().max(1) as f32;
-    let rows = take_rows(List::Menu(menu), pitch, Scroll::vertical);
+    let rows = take_rows(List::Menu(menu), pitch);
     if rows == 0 {
         return;
     }

@@ -41,11 +41,11 @@ pub struct BagItems {
     item: [Option<Item>],
 }
 
-/// The bag's scroll bar (its position: the first entry shown).
+/// The bag's scroll bar (its position: the first entry shown; bag_rows.rs makes it a row).
 pub const INVENTORY_SCROLL: ScrollWidget = ScrollWidget(fixed(0x005a_5bc0));
 
 /// The bag's cells: two columns of eight, 70 x 46 pixels each, the first column from the top,
-/// then the second.
+/// then the second (bag_rows.rs puts them in row order).
 #[game_struct]
 pub struct BagCells {
     /// The rectangle of the shown entry `index`.

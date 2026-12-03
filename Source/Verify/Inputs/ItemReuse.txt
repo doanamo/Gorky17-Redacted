@@ -27,7 +27,7 @@
 880 click left
 1000 move 165 445   # the item list button (the arrow right of the hand; 57 is the give button)
 1010 click left     # the item list opens
-1100 move 125 375   # onto the bandages (4; the fifth row of the first column)
+1100 move 125 269   # onto the bandages (4; the third row of the first column)
 1110 click left     # picks them: the use mode, a bandage in the hand
 1200 move 345 445   # onto the second hero's portrait
 1210 click left     # uses a bandage on him

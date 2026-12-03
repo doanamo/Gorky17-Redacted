@@ -31,7 +31,7 @@ use crate::game::items::item_order::DECOY_CLASS;
 use crate::game::items::item_tooltip::{damage_colour, level_text, weapon_damage};
 use bridge::canvas::{draw_text, text_width};
 use bridge::heroes::{ACTIVE_HERO, Hero};
-use bridge::inventory::{BAG_CELL_COUNT, BAG_CELLS, HAND_SLOT, INVENTORY_BAG, INVENTORY_BAG_COUNT, INVENTORY_HERO, INVENTORY_SCROLL};
+use bridge::inventory::{BAG_CELL_COUNT, BAG_CELLS, HAND_SLOT, INVENTORY_BAG, INVENTORY_BAG_COUNT, INVENTORY_HERO};
 use bridge::items::{Item, KIND_AMMO, PLACE_BAG};
 use bridge::world::{self, WorldObject};
 use bridge::panel::WEAPON_SLOT;
@@ -122,7 +122,7 @@ fn slot_item(rect: Rect) -> Option<(Item, Option<Hero>, bool)> {
         return Some((hero.hand().get()?, Some(hero), true));
     }
     let cell = (0..BAG_CELL_COUNT).find(|&i| BAG_CELLS.rect(i) == rect)?;
-    let index = INVENTORY_SCROLL.position().get() + cell as i32;
+    let index = super::bag_rows::first_entry() + cell as i32;
     if index < 0 || index >= INVENTORY_BAG_COUNT.get() {
         return None;
     }

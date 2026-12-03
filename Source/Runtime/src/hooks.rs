@@ -11,7 +11,7 @@
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
-use crate::game::items::{chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
+use crate::game::items::{bag_rows, chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
 use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
 use crate::game::{span_patch, texts};
@@ -59,6 +59,7 @@ pub fn install() {
         program::win_main::entry(win_main_started),
         program::screen_update::entry(scroll_pan::tick),
         panel::scroll_widget_update::replace(scroll_pan::widget_update),
+        panel::scroll_widget_position::replace(|w| Flow::Done(bag_rows::position(w))),
         inventory::inventory_close::replace(inventory_close::close),
         // The item list and the inventory screen's bag ordered by group and damage (item_order.rs).
         inventory::inventory_bag_fill::replace(item_order::fill_bag),

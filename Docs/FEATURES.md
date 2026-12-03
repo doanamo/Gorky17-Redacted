@@ -76,7 +76,8 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Interface
 - **Continue** in the main menu: loads the newest save. `continue_game.rs`. Off: `--no-continue-entry`.
-- **Item grid** in the battle panel: up to 30 items; weapons show their ammo or charges as the weapon slot does; ammo and armour are listed only when picking what to give. `item_list.rs`. Off: `--no-usable-items-only` (all listed; the grid stays).
+- **Item grid** in the battle panel: up to 15 items in at most three columns, filled and scrolled row by row; weapons show their ammo or charges as the weapon slot does; ammo and armour are listed only when picking what to give. `item_list.rs`. Off: `--no-usable-items-only` (all listed; the grid stays).
+- **Bag in rows**: the inventory's bag fills its two columns row by row and scrolls a whole row at a time, so the items shown keep their places instead of each moving one cell on. `bag_rows.rs`. Off: `--no-bag-rows`.
 - **Item order** in the battle panel's item list and the inventory's bag: weapons, ammo, one-use strikes and bombs, throwables, Decoy, melee weapons, Matches, utility, healing; strongest first in each, ammo in its weapons' order. `item_order.rs`. Off: `--no-sorted-items`.
 - **Item list stays open** when the active hero changes. `panel_hero.rs`. Off: `--no-keep-item-list`.
 - **Next bandage stays picked** after an item is used out of battle. `item_reuse.rs`. Off: `--no-keep-item-picked`.

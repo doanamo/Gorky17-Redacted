@@ -46,11 +46,6 @@ impl Scroll {
     pub fn vertical(&self, pitch: f32) -> f32 {
         self.pixels.1 + self.lines.1 * pitch
     }
-
-    /// The movement on both axes added, for a list that runs on in columns as well as rows.
-    pub fn both(&self, pitch: f32) -> f32 {
-        self.vertical(pitch) + self.pixels.0 + self.lines.0 * pitch
-    }
 }
 
 pub struct Input {
@@ -352,11 +347,11 @@ mod tests {
 
     #[test]
     fn wheel_lines_are_rows() {
-        // A wheel's lines count a row each; the trackpad's pixels add to them.
+        // A wheel's lines count a row each; the trackpad's pixels add to them, sideways ignored.
         let mut s = Scroll { pixels: (0.0, 0.0), lines: (0.0, -2.0) };
         assert_eq!(s.vertical(46.0), -92.0);
         s.add(Scroll { pixels: (-10.0, 5.0), lines: (1.0, 0.0) });
-        assert_eq!((s.vertical(46.0), s.both(46.0)), (-87.0, -51.0));
+        assert_eq!(s.vertical(46.0), -87.0);
     }
 
     #[test]

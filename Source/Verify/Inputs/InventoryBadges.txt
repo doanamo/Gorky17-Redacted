@@ -8,7 +8,7 @@
 110 click left      # loads it
 200 move 20 450     # the backpack button
 210 click left      # the inventory opens (screen 2)
-250 move 50 135     # onto the pistol (the second cell)
+250 move 120 93     # onto the pistol (the second cell, right of the rifle)
 260 click left      # picks it up
 262 move 120 240
 264 move 200 260

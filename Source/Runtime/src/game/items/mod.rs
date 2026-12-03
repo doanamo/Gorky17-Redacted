@@ -1,7 +1,8 @@
-//! Items: chests, the inventory screen, the gas antidote, badges on weapon pictures, the item list, the order of the item lists, using items one after another, tooltips,
+//! Items: chests, the inventory screen and its bag's rows, the gas antidote, badges on weapon pictures, the item list, the order of the item lists, using items one after another, tooltips,
 //! the items of a hero who leaves the party, the observatory chest's Stun Gun, and the panel's heal
 //! button out of battle.
 
+pub mod bag_rows;
 pub mod chest_take;
 pub mod gas_antidote;
 pub mod inventory_close;

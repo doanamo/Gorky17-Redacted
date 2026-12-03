@@ -1,5 +1,5 @@
 //! item_list.rs: the item list panel (the backpack button, in and out of battle) shows its items in
-//! as many columns as it needs, side by side, instead of four rows and a scroll bar.
+//! a grid of up to three columns, instead of four rows and a scroll bar.
 //!
 //! **The original** (`item_list_open` `f_004b0ed0`, `item_list_update` `f_004b0f90`,
 //! `item_list_draw` `f_004b12f0`, the three entries of the panel's vtable): the panel is the
@@ -19,16 +19,17 @@
 //! **Here** both functions are replaced (hooks.rs), doing what the original does with the cells
 //! laid out in a grid that grows with the entries: up to 4 entries the original's four rows and
 //! one column; more, five rows, and one column for every five entries, at most `MAX_COLS`. A
-//! column fills from top to bottom and the next one continues to the right, so the game's
-//! sorting reads in the same order, column by column. The panel grows to the right, and, with
+//! row fills from left to right and the next one continues below, so the game's sorting reads in
+//! the same order, row by row, and the items keep their places as the grid scrolls. The panel
+//! grows to the right, and, with
 //! five rows, upwards (its bottom stays where it was). Its background is made from the game's own
 //! frame 0, decoded (`cursor::guest_frame`) and drawn by our code: the border, the scroll bar's
 //! track and the dark area keep their pixels; the dark area is extended with every other tile
 //! **mirrored** (the middle of the panel for the fifth row runs down, back up and down again, so it starts and ends in matching pixels), so the tiles meet in
 //! matching pixels and show no seam. The scroll bar moves to the right end and down to the
 //! panel's new bottom (its track grows by a row). With more entries than the grid holds it
-//! scrolls a whole column at a time (step = rows, range = the entries that do not fit, rounded up
-//! to whole columns). With four entries or fewer the panel is the original's, pixel for pixel.
+//! scrolls a whole row at a time (step = columns, range = the entries that do not fit, rounded up
+//! to whole rows). With four entries or fewer the panel is the original's, pixel for pixel.
 //!
 //! **Charges and ammo**: a weapon with charges (Shocker, Flame Thrower, ...) or one that fires
 //! ammo shows them in its cell the way the battle panel shows them for the weapon in hand
@@ -67,8 +68,9 @@ const BASE_ROWS: i32 = 4;
 const MAX_ROWS: i32 = 5;
 /// The distance between rows of cells (the table's rows are 53 apart).
 pub const ROW_PITCH: i32 = 53;
-/// The most columns (the panel then ends at x 560 of the 640 pixels).
-const MAX_COLS: i32 = 6;
+/// The most columns (the panel then ends at x 334 of the 640 pixels, short of the screen's
+/// middle).
+const MAX_COLS: i32 = 3;
 /// The distance between columns: the dark area of frame 0 (x 6-80) is 75 wide.
 const PITCH: i32 = 75;
 /// Frame 0 (101x227): where the left border ends and the scroll bar starts; the rows at the top
@@ -152,9 +154,9 @@ fn layout(this: ItemList, count: i32) -> Layout {
     let scroll = this.scroll();
     scroll.x().set(l.x + SCROLL_DX + PITCH * (cols - 1));
     scroll.y().set(l.y + SCROLL_DY);
-    scroll.step().set(rows);
+    scroll.step().set(cols);
     let track = SCROLL_TRACK + ROW_PITCH * (rows - BASE_ROWS);
-    let max = if count > l.slots() { (count - l.slots() + rows - 1) / rows * rows } else { 0 };
+    let max = if count > l.slots() { (count - l.slots() + cols - 1) / cols * cols } else { 0 };
     if scroll.max().get() != max || scroll.track().get() != track {
         scroll.max().set(max);
         scroll.track().set(track);
@@ -172,10 +174,10 @@ pub fn area(this: ItemList) -> (i32, i32, i32, i32) {
     (this.x().get() as i32, top, right, top + FRAME_H + scroll.track().get() - SCROLL_TRACK)
 }
 
-/// The first item shown: the scroll position down to a whole column.
-fn first_shown(this: ItemList, rows: i32) -> i32 {
+/// The first item shown: the scroll position down to a whole row.
+fn first_shown(this: ItemList, cols: i32) -> i32 {
     let scroll = this.scroll();
-    (scroll.position().get().max(0) / rows * rows).min(scroll.max().get())
+    (scroll.position().get().max(0) / cols * cols).min(scroll.max().get())
 }
 
 /// Entry `index` of the list.
@@ -194,10 +196,10 @@ fn shown(this: ItemList) -> Vec<i32> {
 }
 
 /// The screen rectangle (left, top, right, bottom) of item number `n` (counted from the first
-/// shown): the first row's cell from the table, moved by the column and row and the panel's
-/// place, whole numbers.
+/// shown, row by row): the first row's cell from the table, moved by the column and row and the
+/// panel's place, whole numbers.
 fn cell(l: &Layout, n: i32) -> (i32, i32, i32, i32) {
-    let (col, row) = (n / l.rows, n % l.rows);
+    let (col, row) = (n % l.cols, n / l.cols);
     let c = ITEM_LIST_CELL;
     (
         c.left().get() + l.x + PITCH * col,
@@ -326,7 +328,7 @@ pub fn update(this: ItemList) -> Flow<u32> {
         item_list_close(this);
         return Flow::Done(1);
     }
-    let first = first_shown(this, l.rows);
+    let first = first_shown(this, l.cols);
     let (mx, my) = (MOUSE_X.get(), MOUSE_Y.get());
     for n in 0..l.slots() {
         if !inside(cell(&l, n), mx, my) {
@@ -441,7 +443,7 @@ pub fn draw(this: ItemList) -> Flow {
     // The scroll bar (arrows and handle).
     this.scroll().draw();
     // The items.
-    let first = first_shown(this, l.rows);
+    let first = first_shown(this, l.cols);
     for n in 0..l.slots() {
         let index = first + n;
         if index >= count {
@@ -478,9 +480,9 @@ mod tests {
 
     #[test]
     fn columns_follow_the_entries() {
-        // Four rows up to four entries, then five; one column at least, six at most.
-        let got: Vec<i32> = [0, 1, 4, 5, 6, 10, 11, 30, 31, 99].iter().map(|&n| columns(n)).collect();
-        assert_eq!(got, [1, 1, 1, 1, 2, 2, 3, 6, 6, 6]);
+        // Four rows up to four entries, then five; one column at least, three at most.
+        let got: Vec<i32> = [0, 1, 4, 5, 6, 10, 11, 15, 16, 99].iter().map(|&n| columns(n)).collect();
+        assert_eq!(got, [1, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
         assert_eq!([4, 5].map(rows), [4, 5]);
     }
 
