@@ -17,8 +17,9 @@
 #   e.g. "I had a problem in the last enemies' turn":
 #        Source/Verify/Repro/ReplayBattle.sh latest --from "last enemies" > Build/Logs/Replay.txt 2>&1
 # Runs in the background with the replay's own Settings.ini unless --then play or --settings is
-# given; --deterministic is optional (the seed is set at every turn and action). Other game
-# options go to the program (main.rs).
+# given; --deterministic is optional (the seed is set at every turn and action). Videos are
+# always skipped: the intros, and every other one ends at once (--skip-videos-after 0; a battle
+# may open with one, as the Incubus's does). Other game options go to the program (main.rs).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -71,4 +72,4 @@ fi
 [ $settings_given = no ] && options+=(--settings "$work/Replay/Settings.ini")
 [ $then_play = no ] && options+=(--background)
 
-exec "$P" --skip-intro-videos --saves "$work/Saves" --replay "$work/Replay" ${start[@]+"${start[@]}"} "${options[@]}" Game/gorky17.exe
+exec "$P" --skip-intro-videos --skip-videos-after 0 --saves "$work/Saves" --replay "$work/Replay" ${start[@]+"${start[@]}"} "${options[@]}" Game/gorky17.exe
