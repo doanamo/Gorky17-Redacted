@@ -1,8 +1,9 @@
 //! enemy_moves.rs: the enemies move at the same time. The turn plans the next enemy as soon as
 //! the last one's plan is settled, not when its animations end; the walks of several enemies
 //! play together when their ways do not cross, and the attacks one after the other, in the order
-//! they were planned. The enemies a battle's script adds walk in together too, and the poison
-//! and fire effects at the turn's start and end show together.
+//! they were planned. The enemies a battle's script adds walk in together too, the poison and
+//! fire effects at the turn's start and end show together, and so do the explosions of the
+//! Incubus's mines.
 //!
 //! **The original** (`RUNTIME.md`, "Simultaneous enemy moves"): `enemy_turn_update` plans one
 //! enemy (`enemy_plan`, `enemy_plan_commit`) and waits until its busy countdown (`unit_busy`)
@@ -48,7 +49,9 @@
 //!   original does; while more enemies are to appear, the ones walking in are
 //!   not waited for (their ways are kept apart as the plans' are); after a unit's start- or
 //!   end-of-turn effect, the pause is cut to a tick while another unit has one due, and a unit
-//!   it killed falls on its own while the turn goes on;
+//!   it killed falls on its own while the turn goes on; at the turn's start, the Incubus's mines
+//!   due to explode go off in the same tick (the game sets them off one by one, with a pause
+//!   after each), the camera on the middle of them;
 //! - `enemy_turn_camera` shows the attack under way (attacker and target), else the first
 //!   walking enemy;
 //! - `battle_overlays_draw` draws the move ranges of all walking enemies together (each up to
@@ -62,6 +65,7 @@
 use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, ACTION_WALK, Overlay, SavedOverlay, Unit};
 use super::aim_ahead;
 use bridge::characters::{ACTION_PLACE, ACTION_PLAY, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
+use bridge::effects::IncubusMine;
 use bridge::items::{GUN_ATTACK_KINDS, Item};
 use bridge::{Flow, crt};
 use std::collections::HashSet;
@@ -624,8 +628,12 @@ fn turn_update_simultaneous() -> u32 {
     MORE_TO_APPEAR.store(!appearing.is_empty(), Ordering::Relaxed);
     let effect_wait = battle::ENEMY_TURN_EFFECT_WAIT.get();
     let hidden = hide_put_back();
+    let mines = mines_due();
     IN_TURN_UPDATE.store(true, Ordering::Relaxed);
-    let result = battle::enemy_turn_update::original();
+    let mut result = battle::enemy_turn_update::original();
+    if !mines.is_empty() {
+        result = join_explosions(&mines, result);
+    }
     IN_TURN_UPDATE.store(false, Ordering::Relaxed);
     for (unit, acted) in hidden {
         if unit.acted().get() == 1 {
@@ -686,6 +694,47 @@ fn join_effects(wait_before: i32) {
     } else if killed {
         eprintln!("gorky17: enemy moves: effect on {name} killed it, the turn goes on after the pause while it falls");
     }
+}
+
+/// The Incubus's mines that explode when `enemy_turn_update` comes to them, while it goes
+/// through the explosions at the turn's start (none otherwise).
+fn mines_due() -> Vec<IncubusMine> {
+    if battle::ENEMY_TURN_EXPLOSIONS.get() == 0 {
+        return Vec::new();
+    }
+    bridge::world::objects(4096).filter_map(|object| object.as_incubus_mine()).filter(|mine| mine.due()).collect()
+}
+
+/// After `enemy_turn_update` (given the mines due before it and its result): when it has just
+/// set off one of the Incubus's mines (it would pause `EXPLOSION_PAUSE` ticks with the camera
+/// on it, then set off the next), the others due go off in the same tick: the update runs again
+/// with the pause cleared until none is left, so only the last pause is kept, and the camera
+/// shows the middle of their squares. Gives the last update's result.
+fn join_explosions(mines: &[IncubusMine], mut result: u32) -> u32 {
+    let exploded = || mines.iter().filter(|mine| mine.deleted().get() != 0).count();
+    if exploded() == 0 {
+        return result;
+    }
+    while battle::ENEMY_TURN_EXPLOSIONS.get() == 2 && mines.iter().any(|mine| mine.due()) {
+        let before = exploded();
+        battle::ENEMY_TURN_START_WAIT.set(0);
+        result = battle::enemy_turn_update::original();
+        // A time bomb before the next mine in the list went off instead: it keeps its pause.
+        if exploded() == before {
+            break;
+        }
+    }
+    let squares: Vec<Square> =
+        mines.iter().filter(|mine| mine.deleted().get() != 0).map(|mine| (mine.square_x().get(), mine.square_y().get())).collect();
+    if squares.len() > 1 {
+        let n = squares.len() as i32;
+        let (x, y) = squares.iter().fold((0, 0), |(x, y), &(sx, sy)| (x + sx, y + sy));
+        battle::EXPLOSION_SQUARE_X.set((x + n / 2) / n);
+        battle::EXPLOSION_SQUARE_Y.set((y + n / 2) / n);
+        let list: Vec<String> = squares.iter().map(|(x, y)| format!("({x}, {y})")).collect();
+        eprintln!("gorky17: enemy moves: {} mines of the Incubus explode together at {}", squares.len(), list.join(" "));
+    }
+    result
 }
 
 /// Whether a unit of the effect phase (1: the enemies, 2: the heroes) still has an effect due

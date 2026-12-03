@@ -613,8 +613,23 @@ pub const ACTION_TURN: u32 = 0x12;
 pub const ENEMY_TURN_RUNNING: Var<u32> = Var::at(0x006c_4e88);
 
 /// The enemies' turn waits while these countdowns (in ticks) run (`enemy_turn_update`):
-/// before the turn's first enemy (80; 90 after a spawning unit's turn).
+/// before the turn's first enemy (80), and 90 after each explosion of the turn's start
+/// (`ENEMY_TURN_EXPLOSIONS`).
 pub const ENEMY_TURN_START_WAIT: Var<i32> = Var::at(0x006c_4ea0);
+/// The pause `enemy_turn_update` sets in `ENEMY_TURN_START_WAIT` after each explosion.
+pub const EXPLOSION_PAUSE: i32 = 90;
+/// The explosions at the enemies' turn's start (`enemy_turn_update`, before the start-of-turn
+/// effects): 1 from enemy_turn_start (not the battle's first turn) while the objects are still to
+/// go through: each time bomb (kind 0x1c, vtable +0xe8) and Incubus mine (kind 3,
+/// `incubus_mine_explode`) not yet done this turn, in list order, the camera square
+/// (`EXPLOSION_SQUARE_X`, `_Y`) set to its square first; one that explodes sets 2 and the pause
+/// `EXPLOSION_PAUSE`, and the next update goes on to the next. 0 once none is left.
+pub const ENEMY_TURN_EXPLOSIONS: Var<u32> = Var::at(0x006c_12c8);
+/// The square of the last time bomb or mine `enemy_turn_update` went to (x): the camera's while
+/// `ENEMY_TURN_EXPLOSIONS` is 2 (`enemy_turn_camera`).
+pub const EXPLOSION_SQUARE_X: Var<i32> = Var::at(0x006c_12c4);
+/// The square of the last time bomb or mine `enemy_turn_update` went to (y).
+pub const EXPLOSION_SQUARE_Y: Var<i32> = Var::at(0x006c_12c0);
 /// After an enemy whose plan ends in an attack, before the next enemy (80).
 pub const ENEMY_TURN_AFTER_ATTACK_WAIT: Var<i32> = Var::at(0x006c_4ea4);
 /// After each start- or end-of-turn effect shown on a unit (60).
@@ -856,7 +871,7 @@ pub fn enemy_turn_text();
 #[game_function(0x0045_4c80, thiscall, sure, hook = replace)]
 pub fn enemy_turn_mode_update(mode: BattleMode) -> u32;
 
-/// The camera in the enemies' turn (cdecl, no arguments; each tick): on a spawning unit's square while it spawns, else eases between ACTING_ENEMY and its target square (0x6c4eb0, 0x6c4eb4) while the attack framing countdown 0x6c4eac runs, else follows ACTING_ENEMY (camera_follow); hooked (enemy_moves.rs: the attacking or walking enemy while several act).
+/// The camera in the enemies' turn (cdecl, no arguments; each tick): on the square of the time bomb or mine that just exploded while ENEMY_TURN_EXPLOSIONS is 2, else eases between ACTING_ENEMY and its target square (0x6c4eb0, 0x6c4eb4) while the attack framing countdown 0x6c4eac runs, else follows ACTING_ENEMY (camera_follow); hooked (enemy_moves.rs: the attacking or walking enemy while several act).
 #[game_function(0x0045_4cb0, cdecl, sure, hook = replace)]
 pub fn enemy_turn_camera();
 

@@ -6,7 +6,8 @@
 //! **The original** (`RUNTIME.md`, "Enemy turn pauses"): the enemy turn mode's update
 //! (`enemy_turn_mode_update` `f_00454c80`, once per tick) runs the turn's controller
 //! (`enemy_turn_update` `f_00498650`), which waits while these countdowns run:
-//! - the turn's start: 80 ticks (the "Enemy Turn" text), 90 after a spawning unit's turn;
+//! - the turn's start: 80 ticks (the "Enemy Turn" text), and 90 after each time bomb or Incubus mine
+//!   that explodes then;
 //! - after an enemy whose plan ends in an attack, before the next enemy: 80 ticks;
 //! - after each start- or end-of-turn effect shown on a unit: 60 ticks;
 //! - the acting enemy's own countdown, for its action queue's wait actions before an attack:

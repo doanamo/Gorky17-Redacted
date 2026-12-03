@@ -207,6 +207,45 @@ pub struct Disturb {
     ticks: u32,
 }
 
+/// One of the Incubus's mines (class 0x50adf8, "KulaExpl"; its attack, kind 0x2a, throws one at
+/// its target square): a glowing ball that floats over the square and explodes there at the
+/// start of a later enemies' turn, hitting the square's hit area with the Incubus's weapon.
+#[game_struct]
+pub struct IncubusMine {
+    /// The deleted mark of every object (`WorldObject::deleted`): set when it has exploded.
+    #[at(0x60)]
+    deleted: u32,
+    /// The square it was thrown at (x).
+    #[at(0x38c)]
+    square_x: i32,
+    /// The square it was thrown at (y).
+    #[at(0x390)]
+    square_y: i32,
+    /// The enemies' turn starts left before it explodes: 0 while it flies, 3 when it lands
+    /// (attack_ball_exp + 3), counted down at each enemies' turn's start (vtable +0xc0) and
+    /// explodes at the one where it reads 1, so two turns after the one it was thrown in.
+    #[at(0x3b8)]
+    turns_left: i32,
+    /// Set by `enemy_turn_update` when it has called the mine's explode method this turn
+    /// (cleared at the turn's start).
+    #[at(0x3f8)]
+    done: u32,
+}
+
+impl IncubusMine {
+    /// Whether it explodes when `enemy_turn_update` comes to it this turn.
+    pub fn due(self) -> bool {
+        self.deleted().get() == 0 && self.done().get() == 0 && self.turns_left().get() == 1
+    }
+}
+
+impl WorldObject {
+    /// The object as an Incubus mine, by its vtable's tick update (+0x24).
+    pub fn as_incubus_mine(self) -> Option<IncubusMine> {
+        self.has_entry(0x24, incubus_mine_update::FUNCTION).then(|| IncubusMine(self.0))
+    }
+}
+
 /// The rings a Disturb has room for.
 pub const DISTURB_RINGS: u32 = 5;
 
@@ -370,6 +409,22 @@ pub fn eye_laser_draw();
 /// Cdecl (attacker's x, y, z, two words, a tile, target point, attacker, target, attachment name): makes one of the Guard's eye lasers (attack kind 0x23 makes two, "oko1" and "oko2"; class 0x50ad30) and runs its first tick.
 #[game_function(0x004a_5580, untyped, guess)]
 pub fn eye_laser_create();
+
+/// Tick of an Incubus mine (`IncubusMine`, vtable +0x24): it flies from the Incubus's hand to its target square, then floats there; on landing its `turns_left` is set to the tuning variable attack_ball_exp + 3 (at least 2).
+#[game_function(0x004a_5c80, fastcall, sure)]
+pub fn incubus_mine_update(mine: IncubusMine);
+
+/// Fastcall (mine), vtable +0xc4: when its `turns_left` is 1, the mine explodes: the Incubus's weapon hits its target square (`weapon_hit`, apply 1), the explosion effect and kula_explo.wav at its point, and it is marked deleted; else nothing. Called by `enemy_turn_update` for each mine at the enemies' turn's start.
+#[game_function(0x004a_61d0, fastcall, sure)]
+pub fn incubus_mine_explode(mine: IncubusMine);
+
+/// Fastcall (mine), vtable +0xc0: counts its `turns_left` down by one while above 1; called for every object at the enemies' turn's start (not the battle's first).
+#[game_function(0x004a_6260, fastcall, sure)]
+pub fn incubus_mine_count_down(mine: IncubusMine);
+
+/// Cdecl (from point, tile, target point, target tile, attacker, weapon, 0): makes an Incubus mine (attack kind 0x2a, the Incubus's attack) and puts it in the location (`world_object_add`).
+#[game_function(0x004a_63d0, untyped, sure)]
+pub fn incubus_mine_create();
 
 /// Late draw of class 0x50aedc: a 32x32 grid of burning cells at +0x2cc, sprite frames chosen by the tick count (tick-locked).
 #[game_function(0x004a_6a70, untyped, guess)]
