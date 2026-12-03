@@ -30,7 +30,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | Path | What | Published? |
 |---|---|---|
 | `Installer/` | The user's GOG installer; `ExtractGame.sh` and the placeholder are tracked | Never (except those two) |
-| `Game/` | The extracted game, read-only; `Game/Game.sha256` is our checksum list (git-ignored) | Never |
+| `Game/` | The extracted game, read-only (the setting `game-folder` may name another for running); `Game/Game.sha256` is our checksum list (git-ignored) | Never |
 | `Saves/` | Everything the running game writes, read before `Game/`: the saves directly in it (the game's `SaveGame\` is `Saves/` itself), `Registry.ini` (the game's registry and the window) | Never |
 | `Replays/` | The battle replays the running game records (one folder per battle, its `RunReplay.sh` starts the game at a turn, to play on or watch; `RUNTIME.md`, "Battle replays") | Never |
 | `Settings.ini` | The player's settings: every feature switch with a comment for players and its default; the game only reads it, the launcher edits it (`settings.rs`) | Yes |

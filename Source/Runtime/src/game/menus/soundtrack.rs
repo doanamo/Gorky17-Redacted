@@ -1,5 +1,5 @@
 //! soundtrack.rs: GOG's soundtrack release (the "OST", 320 kbps MP3) played instead of the game's
-//! own music (128 kbps MP3), when the user has put it in `Soundtrack/` next to `Game/`.
+//! own music (128 kbps MP3), when the user has put it in `Soundtrack/` in the root (the setting `soundtrack-folder`).
 //!
 //! **The original:** the music player's `load_music` (`f_0040eed0`: slot, name, a play-once
 //! flag) returns at once if the slot already holds that track; otherwise it reads

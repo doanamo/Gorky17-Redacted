@@ -9,6 +9,7 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 ## Mac port
 - **Mac window**: any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.ini`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).
 - **Settings file**: `Settings.ini` in the root folder turns on the features below, each explained for players; any it leaves out are off, and no file (or `--no-settings`) is the original game; the command line wins. Options and window: `Saves/Registry.ini`. `settings.rs`, `registry.rs`. Off: none.
+- **Game and soundtrack folders**: the game's files and GOG's soundtrack may lie anywhere, named in `Settings.ini` (from its folder or a full path); the saves and settings stay put. `main.rs`. Off: none (`--game-folder`, `--soundtrack-folder`).
 - **Saves in one folder**: the saves lie directly in `Saves/`, not in a `SaveGame` folder inside it (older ones are moved up at start). `files.rs`. Off: none.
 
 ## Display

@@ -549,41 +549,70 @@ fn set_state(state: State) {
     unsafe { STATE = Some(state) };
 }
 
-/// The exe, the game folder (the exe's), the saves folder and the settings file, from the
-/// command line `args`. The settings file is `--settings FILE`, else Settings.ini next to the
-/// game folder (the project's root, tracked), whatever the saves folder; without it, the
-/// original game.
-fn paths(args: &[String]) -> (String, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+/// The exe given on the command line (if any), the port's root folder, the saves folder and the
+/// settings file, from the command line `args`. The root holds the given exe's folder, else it
+/// is the current folder (RunGame.sh runs from the project's root). The settings file is
+/// `--settings FILE`, else Settings.ini in the root (tracked), whatever the saves folder; without
+/// it, the original game. The game folder comes once the settings are read (`game_folder`).
+fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
-    let saves_arg = value("--saves");
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
-    let exe = args
-        .iter()
-        .enumerate()
-        .find(|(i, a)| !a.starts_with("--") && !option_values.contains(i))
-        .map(|(_, a)| a)
-        .cloned()
-        .unwrap_or_else(|| "Game/gorky17.exe".to_string());
-    // The exe's own folder, not the one a link to the exe leads to: a worktree's Game/ holds
-    // links to the main checkout's files, and its settings and saves are its own.
-    let folder = std::path::Path::new(&exe).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    let game = std::fs::canonicalize(folder).unwrap_or_default();
-    let settings = value("--settings").map(std::path::PathBuf::from).unwrap_or_else(|| game.parent().unwrap_or(&game).join("Settings.ini"));
-    let saves = saves_arg.map(std::path::PathBuf::from).unwrap_or_else(|| game.join("../Saves"));
-    (exe, game, saves, settings)
+        ["--saves", "--settings", "--game-folder", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+    let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
+    let root = match &exe {
+        Some(exe) => {
+            let game = exe_folder(exe);
+            game.parent().unwrap_or(&game).to_path_buf()
+        }
+        None => std::env::current_dir().and_then(std::fs::canonicalize).unwrap_or_default(),
+    };
+    let settings = value("--settings").map(std::path::PathBuf::from).unwrap_or_else(|| root.join("Settings.ini"));
+    let saves = value("--saves").map(std::path::PathBuf::from).unwrap_or_else(|| root.join("Saves"));
+    (exe, root, saves, settings)
+}
+
+/// The folder of the exe at `exe`: its own folder, not the one a link to the exe leads to (a
+/// worktree's Game/ holds links to the main checkout's files, and its settings and saves are its
+/// own).
+fn exe_folder(exe: &str) -> std::path::PathBuf {
+    let folder = std::path::Path::new(exe).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    std::fs::canonicalize(folder).unwrap_or_default()
+}
+
+/// The exe and the game folder: the exe given on the command line, else gorky17.exe in the
+/// setting `game-folder` (from the port's root, or a full path). Stops the port with a message
+/// when there is no exe there.
+fn game_folder() -> (String, std::path::PathBuf) {
+    let startup = STARTUP.get().expect("started in main");
+    let (exe, game) = match &startup.exe {
+        Some(exe) => (exe.clone(), exe_folder(exe)),
+        None => {
+            let folder = startup.root.join(setting("--game-folder", |v| Some(v.to_string())));
+            let game = std::fs::canonicalize(&folder).unwrap_or(folder);
+            (game.join("gorky17.exe").to_string_lossy().into_owned(), game)
+        }
+    };
+    if !std::path::Path::new(&exe).is_file() {
+        eprintln!("gorky17: fatal: no game at {exe} (the setting game-folder names the folder that holds gorky17.exe)");
+        std::process::exit(1);
+    }
+    (exe, game)
 }
 
 /// What main() works out before anything else (`args`, `paths`).
 struct Startup {
     args: Vec<String>,
-    exe: String,
-    game: std::path::PathBuf,
+    /// The exe given on the command line, if any (`game_folder`).
+    exe: Option<String>,
+    root: std::path::PathBuf,
     saves: std::path::PathBuf,
 }
 
 static STARTUP: std::sync::OnceLock<Startup> = std::sync::OnceLock::new();
+
+/// The exe and the game folder (`game_folder`), found before the window opens.
+static GAME: std::sync::OnceLock<(String, std::path::PathBuf)> = std::sync::OnceLock::new();
 
 /// The switches in force, without the program's name: the command line's, then the settings
 /// file's (settings.rs). Every switch is read from its first place, so the command line wins.
@@ -595,11 +624,10 @@ fn startup_args() -> &'static [String] {
     &STARTUP.get().expect("started in main").args
 }
 
-/// The folder that holds the game folder (`Game/`): the checkout, with `Settings.ini` and the
-/// port's scripts.
+/// The port's root folder (`paths`): the checkout, with `Settings.ini`, `Saves/` and the port's
+/// scripts.
 pub fn port_folder() -> std::path::PathBuf {
-    let game = &STARTUP.get().expect("started in main").game;
-    game.parent().unwrap_or(game).to_path_buf()
+    STARTUP.get().expect("started in main").root.clone()
 }
 
 /// Every setting with the value in force (the command line, the settings file, the defaults),
@@ -639,7 +667,7 @@ fn main() {
     // The settings file (settings.rs) before any switch is read: its settings are switches too.
     // A video dump (a study without the game) reads only the command line.
     let mut given: Vec<String> = std::env::args().skip(1).collect();
-    let (exe, game_folder, saves, settings) = paths(&given);
+    let (exe, root, saves, settings) = paths(&given);
     platform::registry::start(saves.join("Registry.ini"), platform::files::INSTALL_FOLDER);
     if !given.iter().any(|a| a == "--dump-video") {
         // Without the file, or with --no-settings, the original game (settings.rs).
@@ -654,7 +682,7 @@ fn main() {
         }
         given.extend(from_file);
     }
-    STARTUP.set(Startup { args: given, exe, game: game_folder, saves }).ok();
+    STARTUP.set(Startup { args: given, exe, root, saves }).ok();
     // The main thread belongs to the window system; the game gets its own (window.rs).
     if flag("--fullscreen") {
         platform::mac::window::START_FULLSCREEN.store(true, Relaxed);
@@ -750,6 +778,7 @@ fn main() {
     // pictures hold it; --hardware-cursor forces the Mac's even then (tests).
     let hardware_cursor = flag("--hardware-cursor") || (on("--mac-cursor") && !flag("--deterministic") && !flag("--background"));
     platform::mac::cursor::HARDWARE.store(hardware_cursor, Relaxed);
+    GAME.set(game_folder()).ok();
     platform::mac::window::run(game)
 }
 
@@ -762,11 +791,12 @@ fn game() {
             std::process::exit(4);
         });
     }
-    let Startup { exe, game, saves, .. } = STARTUP.get().expect("started in main");
-    let (exe, game, saves) = (exe.clone(), game.clone(), saves.clone());
+    let Startup { root, saves, .. } = STARTUP.get().expect("started in main");
+    let (exe, game) = GAME.get().expect("found in main").clone();
+    let (root, saves) = (root.clone(), saves.clone());
     let soundtrack = game::menus::soundtrack::Soundtrack::new(
         !on("--soundtrack"),
-        &game.join("..").join(setting("--soundtrack-folder", |v| Some(v.to_string()))),
+        &root.join(setting("--soundtrack-folder", |v| Some(v.to_string()))),
         !on("--match-soundtrack-volume"),
     );
     let texts = game::texts::Texts::new(&game, !on("--fixed-texts"));
@@ -818,7 +848,7 @@ fn game() {
         record: on("--record-battles"),
         folder: value("--replays").map(std::path::PathBuf::from).unwrap_or_else(|| match value("--saves") {
             Some(folder) => std::path::Path::new(&folder).join("Replays"),
-            None => game.join("../Replays"),
+            None => root.join("Replays"),
         }),
         keep: setting("--keep-replays", |v| v.parse().ok()),
         replay: value("--replay").map(std::path::PathBuf::from),
