@@ -4,7 +4,7 @@
 //! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
 //! `battle.sav`, saved as the battle was entered), `picture.bmp` (the frame shown at the first heroes'
 //! turn), `Settings.ini` (every setting in force) and `PlayReplay.sh` (starts the game at a turn the
-//! player picks).
+//! player picks, to play on from there or watch the replay play on to its end).
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
 //! file renamed), so a replay is complete up to the moment the game stopped, even after a crash.
@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn play_replay_lists_the_turns_in_order_and_starts_the_one_picked() {
+    fn play_replay_lists_the_turns_in_order_and_starts_the_one_picked_to_play_or_watch() {
         let folder = scratch("play's");
         let checkout = folder.join("it's checkout");
         let stub = checkout.join("Source/Verify/Repro/ReplayBattle.sh");
@@ -426,18 +426,28 @@ mod tests {
         let replay = dir.to_string_lossy();
         // The list: start, then each turn's heroes before its enemies; a wrong pick asks again,
         // and a pick may be written out or in capitals.
-        let (out, _) = run(&[], "0\n2 enemies\n1E\n");
+        // Then play (Enter, p) stops at the turn; watch (w) plays on to the replay's end.
+        let (out, _) = run(&[], "0\n2 enemies\n1E\n\n");
         assert!(out.starts_with("Battle 04__city_crossing"), "{out}");
         let listed: Vec<&str> = out.lines().filter(|l| l.contains(" - ")).collect();
-        assert_eq!(listed, ["start - battle start", "1h - 1 hero turn", "1e - 1 enemy turn", "2h - 2 hero turn", "9e - 9 enemy turn", "10h - 10 hero turn"]);
+        assert_eq!(listed, ["start - battle start", "1h - 1 hero turn", "1e - 1 enemy turn", "2h - 2 hero turn", "9e - 9 enemy turn", "10h - 10 hero turn", "p - play on from there yourself", "w - watch the replay play on to its end (then play on, if the battle goes on)"]);
         assert_eq!(out.matches("no turn").count(), 2, "{out}");
         assert!(out.ends_with(&format!("<{replay}><--from><1e><--to><1e><--then><play><--skip-dialogues>")), "{out}");
-        let (out, _) = run(&[], "9 enemies\n");
+        let (out, _) = run(&[], "9 enemies\nP\n");
         assert!(out.ends_with(&format!("<{replay}><--from><9e><--to><9e><--then><play><--skip-dialogues>")), "{out}");
+        let (out, _) = run(&[], "start\nx\n W \n");
+        assert_eq!(out.matches(": p or w").count(), 1, "{out}");
+        assert!(out.ends_with(&format!("<{replay}><--from><start><--then><play><--skip-dialogues>")), "{out}");
         let (out, _) = run(&["last heroes", "--fullscreen"], "");
         assert_eq!(out, format!("<{replay}><--from><last heroes><--to><last heroes><--then><play><--skip-dialogues><--fullscreen>"));
+        let (out, _) = run(&["2h", "watch", "--fullscreen"], "");
+        assert_eq!(out, format!("<{replay}><--from><2h><--then><play><--skip-dialogues><--fullscreen>"));
+        let (out, _) = run(&["2h", "play"], "");
+        assert_eq!(out, format!("<{replay}><--from><2h><--to><2h><--then><play><--skip-dialogues>"));
         let (out, _) = run(&[], "");
         assert!(!out.contains('<'), "no pick, no game: {out}");
+        let (out, _) = run(&[], "1h\n");
+        assert!(!out.contains('<'), "no way to go on, no game: {out}");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

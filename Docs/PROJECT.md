@@ -32,7 +32,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Installer/` | The user's GOG installer; `ExtractGame.sh` and the placeholder are tracked | Never (except those two) |
 | `Game/` | The extracted game, read-only; `Game/Game.sha256` is our checksum list (git-ignored) | Never |
 | `Saves/` | Everything the running game writes, read before `Game/`: the saves directly in it (the game's `SaveGame\` is `Saves/` itself), `Registry.ini` (the game's registry and the window) | Never |
-| `Replays/` | The battle replays the running game records (one folder per battle, its `PlayReplay.sh` starts the game at a turn; `RUNTIME.md`, "Battle replays") | Never |
+| `Replays/` | The battle replays the running game records (one folder per battle, its `PlayReplay.sh` starts the game at a turn, to play on or watch; `RUNTIME.md`, "Battle replays") | Never |
 | `Settings.ini` | The player's settings: every feature switch with a comment for players and its default; the game only reads it, the launcher edits it (`settings.rs`) | Yes |
 | `Tools/Analysis/` | `Scripts/` (Python, shell), `Ghidra/Scripts/` (Java), `Ghidra/SKILL.md`, `Analyzer/` (Rust; its PE reader is shared) | Yes |
 | `Tools/Analysis/Output/`, `Tools/Analysis/Backup/` | Everything the analysis generates (Ghidra project, logs, exports) | Never |
