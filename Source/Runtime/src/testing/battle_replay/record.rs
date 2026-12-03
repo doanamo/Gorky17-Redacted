@@ -3,7 +3,7 @@
 //! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
 //! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
 //! `battle.sav`, saved as the battle was entered), `picture.bmp` (the frame shown at the first heroes'
-//! turn), `Settings.ini` (every setting in force) and `PlayReplay.sh` (starts the game at a turn the
+//! turn), `Settings.ini` (every setting in force) and `RunReplay.sh` (starts the game at a turn the
 //! player picks, to play on from there or watch the replay play on to its end).
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
@@ -138,15 +138,15 @@ fn random_tag() -> String {
 }
 
 /// The replay's script that starts the game at a turn the player picks and hands the battle over
-/// (`play_replay.sh`).
-const PLAY_SCRIPT: &str = "PlayReplay.sh";
+/// (`run_replay.sh`).
+const RUN_SCRIPT: &str = "RunReplay.sh";
 
-/// Writes `PlayReplay.sh` into the replay folder `dir`; `checkout`: the folder holding the recording
+/// Writes `RunReplay.sh` into the replay folder `dir`; `checkout`: the folder holding the recording
 /// program's game, whose `ReplayBattle.sh` the script runs while it is there.
 fn write_play_script(dir: &Path, checkout: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let text = include_str!("play_replay.sh").replace("__RECORDED_BY__", &shell_quoted(&checkout.to_string_lossy()));
-    let path = dir.join(PLAY_SCRIPT);
+    let text = include_str!("run_replay.sh").replace("__RECORDED_BY__", &shell_quoted(&checkout.to_string_lossy()));
+    let path = dir.join(RUN_SCRIPT);
     if let Err(e) = std::fs::write(&path, text).and_then(|_| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))) {
         eprintln!("gorky17: replay: cannot write {}: {e}", path.display());
     }
@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn play_replay_lists_the_turns_in_order_and_starts_the_one_picked_to_play_or_watch() {
+    fn run_replay_lists_the_turns_in_order_and_starts_the_one_picked_to_play_or_watch() {
         let folder = scratch("play's");
         let checkout = folder.join("it's checkout");
         let stub = checkout.join("Source/Verify/Repro/ReplayBattle.sh");
@@ -412,7 +412,7 @@ mod tests {
         std::fs::write(dir.join("turns/002-enemies.txt.tmp"), "").unwrap();
         write_play_script(&dir, &checkout);
         let run = |args: &[&str], input: &str| {
-            let mut child = std::process::Command::new(dir.join(PLAY_SCRIPT))
+            let mut child = std::process::Command::new(dir.join(RUN_SCRIPT))
                 .args(args)
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())

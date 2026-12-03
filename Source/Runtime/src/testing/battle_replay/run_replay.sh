@@ -11,19 +11,19 @@
 # --from TURN (play: also --to TURN) --then play --skip-dialogues, with the checkout whose
 # program recorded the replay, else the one this folder is in (Replays/ beside Game/).
 #
-# Usage: PlayReplay.sh [TURN [play|watch]] [game options]
+# Usage: RunReplay.sh [TURN [play|watch]] [game options]
 #   TURN  `start`, `Nh` (turn N, the heroes'), `Ne` (turn N, the enemies'), `last h`, `last e`
 #         or `last` (also written out: `2 heroes`, `1 enemies`); without it the turns this
 #         replay holds are listed to pick from, then the way to go on is asked
 #   play or watch: how to go on from TURN (default play)
-# e.g. PlayReplay.sh 2e        PlayReplay.sh start watch
+# e.g. RunReplay.sh 2e        RunReplay.sh start watch
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 script=Source/Verify/Repro/ReplayBattle.sh
 root=__RECORDED_BY__
 [ -x "$root/$script" ] || root="$(cd "$here/../.." && pwd)"
-[ -x "$root/$script" ] || { echo "PlayReplay.sh: no $script in the checkout that recorded this replay or in $root" >&2; exit 1; }
+[ -x "$root/$script" ] || { echo "RunReplay.sh: no $script in the checkout that recorded this replay or in $root" >&2; exit 1; }
 
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
     turn="$1"
@@ -44,7 +44,7 @@ else
             enemies) turns+=("$((10#$number))e"); labels+=("$((10#$number)) enemy turn") ;;
         esac
     done < <(ls "$here/turns" | sed -nE 's/^([0-9]+)-(start|heroes|enemies)\.txt$/\1 \2/p' | sort -k1,1n -k2,2r)
-    [ ${#turns[@]} -gt 0 ] || { echo "PlayReplay.sh: no turns recorded in $here" >&2; exit 1; }
+    [ ${#turns[@]} -gt 0 ] || { echo "RunReplay.sh: no turns recorded in $here" >&2; exit 1; }
     level="$(sed -n 's/^level //p' "$here/replay.txt" | head -1 | tr -d '"')"
     echo "Battle $level: start the game at which turn?"
     for i in "${!turns[@]}"; do
@@ -59,7 +59,7 @@ else
         for t in "${turns[@]}"; do
             if [ "$t" = "$pick" ]; then turn="$t"; fi
         done
-        [ -n "$turn" ] || echo "PlayReplay.sh: no turn $pick in this replay"
+        [ -n "$turn" ] || echo "RunReplay.sh: no turn $pick in this replay"
     done
     echo "Then:"
     echo "p - play on from there yourself"
@@ -71,7 +71,7 @@ else
         case "$(printf '%s' "$pick" | tr 'A-Z' 'a-z' | tr -d ' \t')" in
             ''|p|play) mode=play ;;
             w|watch) mode=watch ;;
-            *) echo "PlayReplay.sh: $pick: p or w" ;;
+            *) echo "RunReplay.sh: $pick: p or w" ;;
         esac
     done
 fi
