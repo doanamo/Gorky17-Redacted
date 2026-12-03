@@ -23,8 +23,8 @@
 //!   waits, held (each animation player's `held`, which the game itself sets on frozen units,
 //!   drawn in the pose of its frame) `LEAD` ticks before the hit's. When its turn comes, the two
 //!   waits play in full (the camera goes to the attack, the reach and the hit area show), then
-//!   the hold ends and it fires. Other attacks are not held ahead: Jet Elmer's rockets and the
-//!   Fang's shot, fired from the body, do not look right held.
+//!   the hold ends and it fires. Other attacks are not held ahead: Jet Elmer's rockets, fired
+//!   from the body, do not look right held.
 //!
 //! An attack whose steps are not the usual ones plays as the original.
 

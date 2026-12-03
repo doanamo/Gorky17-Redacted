@@ -202,10 +202,11 @@ pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
 /// animations' sounds (a shot, often an aim, a reload or shell casings): the soldiers' pistols
 /// (`wp_c_kozov.ss`, `wp_c_lamare.ss`, 126) and rifles (`wp_c_nato.ss`, `wp_c_specnaz.ss`, 127),
 /// the Nato captain's Energy Thrower (`wp_c_nato_cpt.ss`, the heroes' class 7), Garcia Long
-/// Attack (102), Lucy Distant Attack (119), Sister of Mercy (122), SmokeRider Long Attack
-/// (`wp_smokeridergun.ss`, 1001), Fatman Long Attack (1007), the Cripple's (1009) and Puppet Long
-/// Attack (1010). Not Jet Elmer's rockets or the Fang's shot, fired from the body.
-pub const GUN_ATTACK_KINDS: [i32; 10] = [126, 127, 7, 102, 119, 122, 1001, 1007, 1009, 1010];
+/// Attack (102), Fang Long Attack (113), Lucy Distant Attack (119), Sister of Mercy (122),
+/// SmokeRider Long Attack (`wp_smokeridergun.ss`, 1001), Fatman Long Attack (1007), the
+/// Cripple's (1009) and Puppet Long Attack (1010). Not Jet Elmer's rockets (105, 106), fired from
+/// the body.
+pub const GUN_ATTACK_KINDS: [i32; 11] = [126, 127, 7, 102, 113, 119, 122, 1001, 1007, 1009, 1010];
 
 /// The soldiers' guns' attack kinds: the pistols of Kozov and Lamare (`wp_c_kozov.ss`,
 /// `wp_c_lamare.ss`, 126) and the rifles of the Nato soldiers and the Specnaz (`wp_c_nato.ss`,
