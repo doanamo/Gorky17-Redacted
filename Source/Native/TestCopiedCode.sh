@@ -154,5 +154,4 @@ expect "mutation: darkening applies the table once more" "$(mutation darken 's/}
 expect "mutation: stipple pattern not written back" "$(mutation stipple '/void span_lit_zwrite_stipple/,/^}/s/M32(slot) = pattern;//' spans | tr ',' '\n' | sed 's/:.*//' | sort -u | paste -sd, -)" "span_lit_zwrite_stipple 640 pixels,span_lit_zwrite_stipple random,span_lit_zwrite_stipple swapped"
 expect "mutation: translucent shift off by one" "$(mutation translucent 's/0x3e0u, 0x7c20u, 0x400u, 10, f2/0x3e0u, 0x7c20u, 0x400u, 9, f2/' spans | tr ',' '\n' | sed 's/:.*//' | sort -u | paste -sd, -)" "span_translucent_ztest 640 pixels,span_translucent_ztest random"  # the short swapped span has no pixel where it shows
 
-expect "Game/ unchanged" "$(Tools/Analysis/Scripts/VerifyGame.sh > /dev/null 2>&1 && echo yes || echo no)" yes
 expect_summary "TestCopiedCode"

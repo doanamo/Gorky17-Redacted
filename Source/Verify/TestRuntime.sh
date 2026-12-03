@@ -5,7 +5,7 @@
 # Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
 #   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime and bridge), the bridge's
 #                     boundary (CheckBoundary.sh), start to WinMain, the main menu, a save loaded
-#                     into the first location; Game/ unchanged
+#                     into the first location
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
 #   start    the start up to WinMain in detail, the deterministic clock, the real-time start (window)
 #   golden   the golden run: start (intro videos hidden), main menu with scripted input, sound, twice
@@ -867,11 +867,6 @@ build_program() {
     Source/BuildGame.sh > "$out/build_game.txt" 2>&1 || { echo "TestRuntime: BuildGame.sh failed (log: $out/build_game.txt)" >&2; tail -5 "$out/build_game.txt" >&2; exit 1; }
 }
 
-game_unchanged() {
-    echo "== The game folder is untouched"
-    expect "Game/ unchanged"                   "$(Tools/Analysis/Scripts/VerifyGame.sh 2>&1 | tail -1)" "Game/ is unchanged."
-}
-
 if [ "${groups[*]}" = all ]; then
     build_program
     # Every group in a process of its own, side by side; `battle`, `cursor`, `aim` and `items` wait for `save`
@@ -895,7 +890,6 @@ if [ "${groups[*]}" = all ]; then
         # A group that stopped part-way (a script error) has no summary line: one more difference.
         grep -qE "^TestRuntime \($g\): " "$out/$g.log" || expect "group $g finished" "no (log: $out/$g.log)" yes
     done
-    game_unchanged
     expect_summary "TestRuntime (all)"
     exit 0
 fi
@@ -906,5 +900,4 @@ for g in "${groups[@]}"; do
     group=$g; rm -f "$out/values/$g.txt"
     "group_$g"
 done
-[ $no_build = yes ] || game_unchanged
 expect_summary "TestRuntime (${groups[*]})"

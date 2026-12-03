@@ -18,7 +18,6 @@
 # installer itself.
 #
 # Needs innoextract (https://constexpr.org/innoextract/), e.g.: brew install innoextract
-# Afterwards it writes Game/Game.sha256, the baseline for Tools/Analysis/Scripts/VerifyGame.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -74,8 +73,4 @@ innoextract --gog --test "$installer" | tail -1
 echo "Extracting $(basename "$installer") ($language) into $target ..."
 innoextract --gog --silent --language "$language" -d "$target" "$installer"
 
-echo "Writing checksum baseline $target/Game.sha256 ..."
-cd "$target"
-find . -type f ! -name .DS_Store ! -name Game.sha256 ! -name PutGameFilesHere.txt -print0 \
-    | LC_ALL=C sort -z | xargs -0 shasum -a 256 > Game.sha256
-echo "Done: $(wc -l < Game.sha256 | tr -d ' ') files, $(du -sh . | cut -f1)."
+echo "Done: $(find "$target" -type f ! -name PutGameFilesHere.txt ! -name .DS_Store | wc -l | tr -d " ") files, $(du -sh "$target" | cut -f1)."

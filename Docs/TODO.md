@@ -86,7 +86,7 @@ Things the original game does on purpose or by oversight that the port could do 
 Recompiled binaries are published only at release, never during development.
 
 - Settle two questions first: which exe versions the prebuilt binaries support (today one GOG `gorky17.exe`, the same in the English and Polish releases), and whether prebuilt binaries count as "the game's code in another form" (fallback: build on the user's Mac, which needs clang and `Functions.json`, today from Ghidra) [Low]
-- Setup and launcher app in Rust: provide the game (GOG installer, or a folder it writes to `Settings.ini`'s `game-folder`, the soundtrack's to `soundtrack-folder`), verify it by checksum, run it with the prebuilt binaries, offer the start-up choices (device and options) [Low]
+- Setup and launcher app in Rust: provide the game (GOG installer, or a folder it writes to `Settings.ini`'s `game-folder`, the soundtrack's to `soundtrack-folder`), run it with the prebuilt binaries, offer the start-up choices (device and options) [Low]
 - Packaging: Mac app bundle + prebuilt binaries + runtime; never game files or the exe [Low]
 - FFmpeg: ship its license and credit, link to the exact upstream tarball and our build script; libraries stay dynamic [Low]
 - Final check of what's distributed and how it's presented (credit the original developers, link to GOG) [Low]
