@@ -198,8 +198,9 @@ pub const DAMAGE_TYPES: [u32; 8] = [1, 3, 0xc, 0xb, 2, 9, 5, 0xe];
 /// status label").
 pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
 
-/// The Incubus's attack kind (`attack_kind`, `wp_incubus.ss`' classType): its hit lays a
-/// delayed blast that goes off at the start of the enemies' turn after next.
+/// The Incubus's attack kind (`attack_kind`, `wp_incubus.ss`' classType): it throws a delayed
+/// blast (`IncubusMine`) at its target square and hits nothing then; the blast goes off at the
+/// start of the enemies' turn after next.
 pub const INCUBUS_ATTACK_KIND: i32 = 1008;
 
 /// The enemy attack kinds (`attack_kind`) fired from a gun the attacker holds, by their
@@ -211,11 +212,6 @@ pub const INCUBUS_ATTACK_KIND: i32 = 1008;
 /// Cripple's (1009) and Puppet Long Attack (1010). Not Jet Elmer's rockets (105, 106), fired from
 /// the body.
 pub const GUN_ATTACK_KINDS: [i32; 11] = [126, 127, 7, 102, 113, 119, 122, 1001, 1007, 1009, 1010];
-
-/// The Incubus's attack (`wp_incubus.ss`, classType 1008, `attack_kind`): it throws a mine
-/// (`IncubusMine`) at its target square and hits nothing then; the mine explodes two enemies'
-/// turns later.
-pub const MINE_THROW_KIND: i32 = 1008;
 
 /// The soldiers' guns' attack kinds: the pistols of Kozov and Lamare (`wp_c_kozov.ss`,
 /// `wp_c_lamare.ss`, 126) and the rifles of the Nato soldiers and the Specnaz (`wp_c_nato.ss`,

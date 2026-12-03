@@ -68,7 +68,7 @@ use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACT
 use super::aim_ahead;
 use bridge::characters::{ACTION_PLACE, ACTION_PLAY, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::effects::IncubusMine;
-use bridge::items::{GUN_ATTACK_KINDS, Item, MINE_THROW_KIND};
+use bridge::items::{GUN_ATTACK_KINDS, Item, INCUBUS_ATTACK_KIND};
 use bridge::{Flow, crt};
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -93,7 +93,7 @@ struct Attack {
     started: bool,
     /// Fired from a gun (`GUN_ATTACK_KINDS`): it aims ahead while it waits (aim_ahead.rs).
     gun: bool,
-    /// The Incubus throwing a mine (`MINE_THROW_KIND`): it hits nothing when it plays (the mine
+    /// The Incubus throwing a mine (`INCUBUS_ATTACK_KIND`): it hits nothing when it plays (the mine
     /// explodes in a later turn), so it plays alongside the other attacks, neither waiting for
     /// them nor holding them up.
     throw: bool,
@@ -399,7 +399,7 @@ pub fn committed(unit: Unit, first: u32) {
             let area: Vec<Square> = (0..battle::PLAN_AREA_COUNT.get().clamp(0, 1024)).map(battle::plan_area_square).collect();
             let kind = weapon.attack_kind().get().map(|kind| kind.get());
             let gun = kind.is_some_and(|kind| GUN_ATTACK_KINDS.contains(&kind));
-            let throw = kind == Some(MINE_THROW_KIND);
+            let throw = kind == Some(INCUBUS_ATTACK_KIND);
             // A mine throw needs only the thrower's squares: nothing is hit when it plays.
             let mut squares = body(from, side);
             let mut rolls = Vec::new();
