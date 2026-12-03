@@ -212,6 +212,11 @@ pub const INCUBUS_ATTACK_KIND: i32 = 1008;
 /// the body.
 pub const GUN_ATTACK_KINDS: [i32; 11] = [126, 127, 7, 102, 113, 119, 122, 1001, 1007, 1009, 1010];
 
+/// The Incubus's attack (`wp_incubus.ss`, classType 1008, `attack_kind`): it throws a mine
+/// (`IncubusMine`) at its target square and hits nothing then; the mine explodes two enemies'
+/// turns later.
+pub const MINE_THROW_KIND: i32 = 1008;
+
 /// The soldiers' guns' attack kinds: the pistols of Kozov and Lamare (`wp_c_kozov.ss`,
 /// `wp_c_lamare.ss`, 126) and the rifles of the Nato soldiers and the Specnaz (`wp_c_nato.ss`,
 /// `wp_c_specnaz.ss`, 127). Their classes' reach patterns hit at 100% to 6 squares, where the

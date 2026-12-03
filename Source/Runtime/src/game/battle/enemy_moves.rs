@@ -1,7 +1,8 @@
 //! enemy_moves.rs: the enemies move at the same time. The turn plans the next enemy as soon as
 //! the last one's plan is settled, not when its animations end; the walks of several enemies
 //! play together when their ways do not cross, and the attacks one after the other, in the order
-//! they were planned. The enemies a battle's script adds walk in together too, the poison and
+//! they were planned, but for the Incubus's mine throws, which hit nothing when they play and go
+//! alongside the others. The enemies a battle's script adds walk in together too, the poison and
 //! fire effects at the turn's start and end show together, and so do the explosions of the
 //! Incubus's mines.
 //!
@@ -29,7 +30,7 @@
 //!   may kill, that hits anything but heroes (other enemies, barrels), or that brings a
 //!   counter-attack, an enemy that would end on the squares of an earlier attack still to play
 //!   (its hit area or its line of fire: a shot cannot pass a unit), and an enemy that acts
-//!   twice. A plan that would be a barrier only for what its attack or an earlier one may do is
+//!   twice, but the Incubus (its second plan's steps follow its first's in its queue). A plan that would be a barrier only for what its attack or an earlier one may do is
 //!   undone while other enemies are still to plan (its queued steps dropped, the enemy back on its square and not yet acted), and the
 //!   enemy is planned again after them (`enemy_turn_update` sees it as done meanwhile), once a
 //!   turn: the others walk at once instead of waiting for that attack, and its outcome changes
@@ -38,8 +39,9 @@
 //!   (no earlier plan's or walking enemy's way crosses it, no attack under way covers it, and it
 //!   does not end on an earlier attack's squares), then, while others walk, for a stagger of a
 //!   few ticks (from the plan's order, so a run plays the same again); the attack's first wait
-//!   until the earlier attacks are over and no walking enemy crosses its squares (one stopped at
-//!   its own attack does not count). A barrier attack waits until every other plan is over, so
+//!   until the earlier attacks are over (a mine throw neither waits for others nor is waited
+//!   for) and no walking enemy crosses its squares (one stopped at its own attack does not
+//!   count). A barrier attack waits until every other plan is over, so
 //!   a counter-attack starts with everyone standing still. An enemy whose gun attack is held
 //!   there turns and aims meanwhile, and an attack let through winds up during its waits
 //!   (aim_ahead.rs);
@@ -66,7 +68,7 @@ use bridge::battle::{self, ACTION_AWAIT_COUNTERS, ACTION_WAIT_BEFORE_ATTACK, ACT
 use super::aim_ahead;
 use bridge::characters::{ACTION_PLACE, ACTION_PLAY, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::effects::IncubusMine;
-use bridge::items::{GUN_ATTACK_KINDS, Item};
+use bridge::items::{GUN_ATTACK_KINDS, Item, MINE_THROW_KIND};
 use bridge::{Flow, crt};
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -91,6 +93,10 @@ struct Attack {
     started: bool,
     /// Fired from a gun (`GUN_ATTACK_KINDS`): it aims ahead while it waits (aim_ahead.rs).
     gun: bool,
+    /// The Incubus throwing a mine (`MINE_THROW_KIND`): it hits nothing when it plays (the mine
+    /// explodes in a later turn), so it plays alongside the other attacks, neither waiting for
+    /// them nor holding them up.
+    throw: bool,
     /// Its turn and animation have been moved ahead of its waits, if its steps allow
     /// (aim_ahead.rs): when it was first held at its first wait (a gun's), else when it started.
     wound_up: bool,
@@ -373,7 +379,12 @@ pub fn committed(unit: Unit, first: u32) {
     // changes no plan).
     let mut barrier = None;
     let mut outcome = None;
-    if unit.acted().get() == 2 {
+    // An enemy that acts again is planned again at once, so its first plan must be over first,
+    // but for the Incubus: its attack hits nothing when it plays (it throws a mine), and its
+    // second plan's steps follow the first's in its queue (the commit appends them), planned
+    // from the last square the first put it on.
+    let incubus = unit.kind().get_checked().is_some_and(|kind| kind.get() == INCUBUS_KIND);
+    if unit.acted().get() == 2 && !incubus {
         barrier = Some("it acts again".to_string());
     }
     let weapon = battle::PLAN_ATTACK.get();
@@ -386,12 +397,19 @@ pub fn committed(unit: Unit, first: u32) {
             let target = (battle::PLAN_TARGET_X.get(), battle::PLAN_TARGET_Y.get());
             let from = path[step as usize];
             let area: Vec<Square> = (0..battle::PLAN_AREA_COUNT.get().clamp(0, 1024)).map(battle::plan_area_square).collect();
+            let kind = weapon.attack_kind().get().map(|kind| kind.get());
+            let gun = kind.is_some_and(|kind| GUN_ATTACK_KINDS.contains(&kind));
+            let throw = kind == Some(MINE_THROW_KIND);
+            // A mine throw needs only the thrower's squares: nothing is hit when it plays.
             let mut squares = body(from, side);
-            squares.extend(area.iter().copied());
-            let gun = weapon.attack_kind().get().is_some_and(|kind| GUN_ATTACK_KINDS.contains(&kind.get()));
-            squares.extend(line((from.0 + side / 2, from.1 + side / 2), target));
-            let (rolls, reason) = hit_outcome(unit, weapon, &area);
-            outcome = reason;
+            let mut rolls = Vec::new();
+            if !throw {
+                squares.extend(area.iter().copied());
+                squares.extend(line((from.0 + side / 2, from.1 + side / 2), target));
+                let (hit_rolls, reason) = hit_outcome(unit, weapon, &area);
+                rolls = hit_rolls;
+                outcome = reason;
+            }
             // An attack before the walk's end: its step that puts the enemy on the attack square.
             if step != length - 1 {
                 let index = (start + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH;
@@ -402,7 +420,7 @@ pub fn committed(unit: Unit, first: u32) {
                 }
             }
             let (reach, attacker) = (Overlay::Reach.squares(), Overlay::Attacker.squares());
-            attack = Some(Attack { start, end: last, target, from, squares, started: false, gun, wound_up: false, rolls, reach, attacker, area });
+            attack = Some(Attack { start, end: last, target, from, squares, started: false, gun, throw, wound_up: false, rolls, reach, attacker, area });
         } else {
             barrier = Some("its attack steps are not where expected".to_string());
         }
@@ -472,7 +490,10 @@ pub fn committed(unit: Unit, first: u32) {
 
 /// The fighting kinds that act twice a turn (`enemy_turn_update` sets their `acted` to 2 after
 /// the first action, 1 after the second).
-const ACTS_TWICE_KINDS: [i32; 2] = [0xb, 0xc];
+const ACTS_TWICE_KINDS: [i32; 2] = [INCUBUS_KIND, 0xc];
+
+/// The Incubus's fighting kind (`Unit::kind`).
+const INCUBUS_KIND: i32 = 0xb;
 
 /// Undoes a commit before any of it has played, as if the turn had not picked the enemy yet: its
 /// queued steps dropped (the roll `attack_start` made is made again by the next commit), the
@@ -569,7 +590,8 @@ pub fn busy(unit: Unit) -> Flow<bool> {
         return Flow::RunOriginal;
     }
     let plans = plans();
-    let Some(plan) = plans.list.iter().find(|plan| plan.unit == unit && !plan.over()) else { return Flow::RunOriginal };
+    // Its latest plan (the Incubus may have two).
+    let Some(plan) = plans.list.iter().rev().find(|plan| plan.unit == unit && !plan.over()) else { return Flow::RunOriginal };
     let blocked = plans.list.iter().any(|other| other.barrier.is_some() && !other.over());
     if blocked {
         return Flow::RunOriginal;
@@ -853,7 +875,10 @@ pub fn action_start(unit: Unit) -> Flow<()> {
         return Flow::RunOriginal;
     }
     let mut plans = plans();
-    let Some(at) = plans.list.iter().position(|plan| plan.unit == unit && !plan.over()) else { return Flow::RunOriginal };
+    // The plan the step belongs to (the Incubus's second plan follows its first in its queue).
+    let Some(at) = plans.list.iter().position(|plan| plan.unit == unit && !plan.over() && steps(plan.first, plan.end).any(|index| index == next)) else {
+        return Flow::RunOriginal;
+    };
     let wait = {
         let plan = &plans.list[at];
         let others = plans.list.iter().filter(|other| other.unit != unit && !other.over());
@@ -963,7 +988,8 @@ fn attack_wait<'a>(plan: &Plan, attack: &Attack, others: impl Iterator<Item = &'
         if plan.barrier.is_some() {
             return Some(format!("plan {} {} to be over (no one moves during this attack)", other.order, other.name()));
         }
-        if other.order < plan.order && other.attack.is_some() && !other.attack_over() {
+        let throws = attack.throw || other.attack.as_ref().is_some_and(|a| a.throw);
+        if other.order < plan.order && other.attack.is_some() && !other.attack_over() && !throws {
             return Some(format!("the attack of plan {} {}", other.order, other.name()));
         }
         // An enemy stopped at its own attack does not count: it waits for this one.
@@ -1012,7 +1038,16 @@ pub fn attacking() -> Option<Unit> {
         return None;
     }
     let plans = plans();
-    plans.list.iter().find(|plan| plan.attack.as_ref().is_some_and(|a| a.started) && !plan.attack_over()).map(|plan| plan.unit)
+    attacks_under_way(&plans.list).next().map(|(plan, _)| plan.unit)
+}
+
+/// The plans whose attack is under way (started, not over) and their attacks, the mine throws
+/// last: the camera and the overlays show one attack, and a throw plays alongside the others.
+fn attacks_under_way(list: &[Plan]) -> impl Iterator<Item = (&Plan, &Attack)> {
+    let under_way = move |throw: bool| {
+        list.iter().filter_map(move |plan| plan.attack.as_ref().filter(|a| a.started && a.throw == throw && !plan.attack_over()).map(|a| (plan, a)))
+    };
+    under_way(false).chain(under_way(true))
 }
 
 /// Hook on `enemy_turn_camera`: while plans play, the attack under way (attacker and target),
@@ -1023,10 +1058,7 @@ pub fn camera() -> Flow<()> {
     }
     let focus = {
         let plans = plans();
-        let attacking = plans.list.iter().find_map(|plan| {
-            let attack = plan.attack.as_ref().filter(|a| a.started && !plan.attack_over())?;
-            Some((plan.unit, Some(attack.target)))
-        });
+        let attacking = attacks_under_way(&plans.list).next().map(|(plan, attack)| (plan.unit, Some(attack.target)));
         attacking.or_else(|| {
             plans.list.iter().filter(|plan| !plan.over() && plan.moving()).min_by_key(|plan| plan.order).map(|plan| (plan.unit, None))
         })
@@ -1060,8 +1092,7 @@ pub fn overlays_draw(height: f32) -> Flow<()> {
         }
         // Only during its waits that show it (the game's switches) and its wind-up to the hit
         // after them (`winding_up`, ours): a hero's counter-attack after it has its own.
-        let attack = plans.list.iter().find_map(|plan| {
-            let attack = plan.attack.as_ref().filter(|a| a.started && !plan.attack_over())?;
+        let attack = attacks_under_way(&plans.list).find_map(|(plan, attack)| {
             let kind = plan.character().action().get().map_or(0, |action| action.kind().get());
             let waits = kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET;
             let winding_up = !waits && aim_ahead::winding_up(plan.character());
