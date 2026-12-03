@@ -407,6 +407,9 @@ pub struct State {
     /// lost), a lured Garcia scores attacks, and a lured plan ends facing its last step, not the
     /// Decoy (enemy_ai.rs).
     pub original_decoy: bool,
+    /// --no-incubus-self-immunity: Incubus blasts hurt the Incubi, as in the original
+    /// (incubus_blast.rs).
+    pub incubus_self_immunity: bool,
     /// --no-fading-shock: the electrified look stops at once when the state ends, as in the
     /// original, instead of fading out (shock_fade.rs).
     pub original_shock_end: bool,
@@ -918,6 +921,7 @@ fn game() {
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),
         original_decoy: !on("--better-decoy"),
+        incubus_self_immunity: on("--incubus-self-immunity"),
         original_shock_end: !on("--fading-shock"),
         original_depth_lock: flag("--no-skip-depth-lock"),
         original_interface_lock: flag("--no-skip-interface-lock"),

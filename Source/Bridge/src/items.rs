@@ -198,6 +198,10 @@ pub const DAMAGE_TYPES: [u32; 8] = [1, 3, 0xc, 0xb, 2, 9, 5, 0xe];
 /// status label").
 pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
 
+/// The Incubus's attack kind (`attack_kind`, `wp_incubus.ss`' classType): its hit lays a
+/// delayed blast that goes off at the start of the enemies' turn after next.
+pub const INCUBUS_ATTACK_KIND: i32 = 1008;
+
 /// The enemy attack kinds (`attack_kind`) fired from a gun the attacker holds, by their
 /// animations' sounds (a shot, often an aim, a reload or shell casings): the soldiers' pistols
 /// (`wp_c_kozov.ss`, `wp_c_lamare.ss`, 126) and rifles (`wp_c_nato.ss`, `wp_c_specnaz.ss`, 127),

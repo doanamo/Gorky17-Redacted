@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, scroll_pan, soundtrack, video_skip};
 use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
@@ -100,6 +100,9 @@ pub fn install() {
         // A hit is noted in the battle's replay with the health it left (battle_replay).
         battle::fighter_take_hit::replace(|this, damage, weapon, attacker| {
             let before = battle_replay::health(this);
+            if incubus_blast::spared(this, weapon, attacker) {
+                return Flow::Done(0);
+            }
             let result = match enemy_moves::take_hit(this, damage, weapon, attacker) {
                 Flow::Done(result) => result,
                 Flow::RunOriginal => battle::fighter_take_hit::original(this, damage, weapon, attacker),
