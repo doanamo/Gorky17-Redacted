@@ -90,10 +90,11 @@ const FRAME_H: i32 = 227;
 const KEEP_TOP: i32 = 40;
 const KEEP_BOTTOM: i32 = 40;
 /// The scroll bar's place relative to the panel's top left corner (the right column's), and its
-/// track's length with four rows.
+/// track's length with four rows as the widget keeps it: less the handle's height (the game opens
+/// it with 175 and a 29 pixels high handle; more would take the handle past the track's end).
 const SCROLL_DX: i32 = 81;
 const SCROLL_DY: i32 = 26;
-const SCROLL_TRACK: i32 = 175;
+const SCROLL_TRACK: i32 = 175 - 29;
 /// The fonts of the counts in the cells and of the charges and ammo.
 const COUNT_FONT: u32 = 3;
 const CHARGES_FONT: u32 = 2;
