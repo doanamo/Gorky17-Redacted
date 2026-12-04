@@ -205,6 +205,7 @@ B=$out/Build
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 30
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0
 expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8439
+expect "build: dispatch's longest search" "$(grep 'RESULT dispatch-longest-search' "$out/build_game.txt" | cut -d= -f2)" 8
 # __stack_chk_*: the C library's stack guard, for the few functions whose x87 locals stay an
 # array on the host stack (RECOMPILER.md, "x87 stack in locals").
 expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" __stack_chk_fail,__stack_chk_guard,_setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_frame_extra,rt_replaced,rt_resume_pop,rt_resume_push,sin,tan

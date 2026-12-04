@@ -76,8 +76,15 @@ typedef struct Cpu {
 
 /* ---- Guest memory ---------------------------------------------------------------------- */
 
-/* Start of the 4 GB guest memory block, set by the runtime at startup. */
+/* Start of the 4 GB guest memory block, set by the runtime at startup, before any game code runs,
+ * and never changed after. The generated code (its functions.h defines GUEST_GENERATED_CODE)
+ * sees it constant, so clang keeps it in a register instead of loading it again after every
+ * guest store (a store through the may_alias types below could otherwise be one to `mem`). */
+#ifdef GUEST_GENERATED_CODE
+extern uint8_t *const mem;
+#else
 extern uint8_t *mem;
+#endif
 
 /* Types for guest memory. Plain C forbids two things the game does all the time:
  *   - reading a 4-byte value at an address that isn't a multiple of 4  -> aligned(1)

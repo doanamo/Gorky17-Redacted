@@ -42,7 +42,7 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 | ~11% | The game's MMX copy (`f_0041c3a0`) blitting the background row by row (`f_004308b0`, about a thousand calls a frame): 8 bytes an iteration, bound by memory more than by its instructions (below, "Tried, not worth it") |
 | ~4% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
 
-By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the general and x87 registers live in host registers within a function (`RECOMPILER.md`) and go through the `Cpu` struct only at calls and exits; `mem` is still loaded again after every guest store.
+By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the general and x87 registers live in host registers within a function (`RECOMPILER.md`) and go through the `Cpu` struct only at calls and exits; `mem` is a constant to it, and an indirect call finds its function in a hash table.
 
 ## How a frame's Locks work
 
@@ -120,7 +120,8 @@ A frame shows at the display refresh after its `Flip`: the game thread works, th
 - **The background's rows copied in one go** (a replace hook on the MMX copy `f_0041c3a0`: one memmove, the registers, mm0 and the x87 state set as the game's code leaves them, checked equal on every call of both scenes): 2.5% fewer instructions retired, but no faster, with the CPU time of the Trabant battle 0.2–0.5 s higher in each of three alternating pairs of 2000 frames. The rows are about a thousand calls a frame; the hook's cost per call (`rt_replaced`, the argument and thread-local work) takes what memmove saves, and memmove itself is about half the loop's time, as the copy waits on memory.
 - **Fewer shadow taps** (9 before 25): no measurable gain, since the early-out already skips most pixels, and it changed about 30 pixels a frame.
 - **A cheaper shrink shader:** about 0.2 ms of a read-back's cost; the rest is waiting (above).
-- **Compiler options:** `-O3` for the generated C, and fat LTO with one codegen unit for the runtime: no measurable change in the Trabant frame. Declaring `mem` constant to the generated C (it is set once before any game code runs) removes its reload before every guest access but measured no faster.
+- **Compiler options:** `-O3` for the generated C, and fat LTO with one codegen unit for the runtime: no measurable change in the Trabant frame.
+- **Inlining across the game's functions** (LTO on the generated C, which `ld -r` accepts: ThinLTO makes native code in about 10 s, full LTO stays bitcode until the program's link, 34 s longer): ThinLTO inlines about 2,300 calls and makes the code 10% larger. Neither is faster: the Trabant battle's CPU time was the same or 0.1–0.2 s higher in two alternating pairs of 2000 frames each, with the same instructions retired (ThinLTO) or 1–2% fewer (full LTO). The game code's time is in its loops and memory, not in its calls.
 
 ## Not measured
 

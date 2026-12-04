@@ -73,7 +73,7 @@ x86 instructions set flags (zero, sign, carry, overflow…), but most flags are 
 | indirect `call`/`jmp` (vtables, callbacks, imports, unresolved: Phase 1 step 13) | `dispatch(c, target)`: see 5.1 |
 
 ### 5.1 Dispatch table
-- **Implemented (M3):** the generated `dispatch.c` holds a sorted table of every function (8,439 entries since pointer-only code is added) and `dispatch(c, addr)`, a binary search that calls the C function.
+- **Implemented (M3):** the generated `dispatch.c` holds a table of every function (8,439 entries since pointer-only code is added) and `dispatch(c, addr)`, which finds and calls the C function (a hash table, `Docs/RECOMPILER.md`).
 - Any other address goes to the runtime's `rt_dispatch_external(c, addr)`: code the game copied into `.data` (7.1), import and COM-method placeholders (see 8), or **a clear fatal message** naming the address for an unknown one. That's the run-time safety net from Phase 1: we add the address and recompile.
 - Startup table entries, exception handler stubs and callbacks are all just entries in this table.
 
