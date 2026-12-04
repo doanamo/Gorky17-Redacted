@@ -7,7 +7,7 @@
 #          2000 frames: frame time, the CPU's wait for the GPU, the GPU's busy time and span.
 #          Log in Build/Logs/Profile/Trab-NAME.txt.
 #        Source/Verify/Measure/ProfileTrabant.sh sample [game options]
-#          a 10 s CPU sample (macOS `sample`) of the game thread from about frame 1200 on;
+#          a 10 s CPU sample (macOS `sample`) of the game thread from about 14 s in;
 #          Build/Logs/Profile/Trab-sample.txt (the game's own log Trab-sampled.txt) and the
 #          summary Trab-summary.txt (SummarizeSample.py). Pass --profile-shadows for the shadow
 #          stages (it waits for the GPU at each, so the sample then shows waits that a normal
@@ -50,7 +50,7 @@ print("  buffers  " + "  ".join(f"{n} {st.median(v):.2f}" for n, v in buffers.it
 PY
     ;;
 sample)
-    run "$L/Trab-sampled.txt" 6000 "$@" &
+    run "$L/Trab-sampled.txt" 20000 "$@" &
     pid=$!
     sleep 14
     game=$(pgrep -f "Build/gorky17 .*--saves Build/Repro/TrabantSaves" | tail -1)

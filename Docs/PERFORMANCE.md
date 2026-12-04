@@ -38,10 +38,10 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 
 | Share | What |
 |---|---|
-| ~51% | Inclusive, the game's own mesh drawing (`object_draw` `f_0044d310` → `mesh_part_draw` `f_004c65c0`): its mesh routines, its Direct3D calls and what they run in the runtime, of which the smooth models (`models::refine`) are ~11%, the shadow map's face hook (`mesh_faces`) ~2.5% and `Renderer::draw`'s own work ~1% |
-| ~20% | The Unlocks, inclusive: guest memory read (five 600 KB pictures a frame: the colour Locks, every Unlock; about 0.013 ms each), `paint_pixels` (~13% its own: the background's and the interface's paints), the comparisons with the depths' last picture (`memcmp`) and, row by row in 16 bits, with MetalFX's. Timed around each step: the background's Unlock 0.25 ms, the interface's 0.04 ms idle and up to 0.27 ms with the facing arrows, the Z-buffer's 0.02 ms, the Locks 0.05 ms in all |
-| ~11% | The game's MMX copy (`f_0041c3a0`) blitting the background row by row (`f_004308b0`, about a thousand calls a frame): 8 bytes an iteration, bound by memory more than by its instructions (below, "Tried, not worth it") |
-| ~4% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
+| ~43% | Inclusive, the game's own mesh drawing (`object_draw` `f_0044d310` → `mesh_part_draw` `f_004c65c0`): its mesh routines, its Direct3D calls and what they run in the runtime, of which the smooth models (`models::refine`, most of it `loop_subdivision::smooth`) are ~15%, the shadow map's face hook (`mesh_faces`, with the characters' facing) ~7.5%, `Renderer::draw` ~5% and the game's own recompiled code about 10% |
+| ~22% | The Unlocks, inclusive: guest memory read (five 600 KB pictures a frame: the colour Locks, every Unlock; about 0.013 ms each), `paint_pixels` (~14% its own: the background's and the interface's paints), the comparisons with the depths' last picture (`memcmp`) and, row by row in 16 bits, with MetalFX's. Timed around each step: the background's Unlock 0.25 ms, the interface's 0.04 ms idle and up to 0.27 ms with the facing arrows, the Z-buffer's 0.02 ms, the Locks 0.05 ms in all |
+| ~10% | The game's MMX copy (`f_0041c3a0`) blitting the background row by row (`f_004308b0`, about a thousand calls a frame): 8 bytes an iteration, bound by memory more than by its instructions (below, "Tried, not worth it") |
+| ~7% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
 
 By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the general and x87 registers live in host registers within a function (`RECOMPILER.md`) and go through the `Cpu` struct only at calls and exits; `mem` is a constant to it, and an indirect call finds its function in a hash table.
 
