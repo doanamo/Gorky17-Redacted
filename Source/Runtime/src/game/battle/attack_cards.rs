@@ -16,15 +16,23 @@
 //! them, and the museum terminal (`03mm_monitor`, a class of its own: `WorldObject::as_terminal`),
 //! which the enemies there attack; other scenery (obstacles) gets no card. The terminal's info
 //! methods are the heroes', so its card has a hero's green health bar.
-//! **How long:** from the first tick the attacker's current action is the wait to the hit (the
-//! attack is dropped if its queue empties before that) until the wait ends, then while no
-//! target's health has changed yet, for at most `FLIGHT_SECONDS` (a projectile on its way),
-//! and while a living target has an action queued or is busy (`Unit::busy`); then
-//! `HOLD_SECONDS` more so the hit can be read, and until no lost health is shrinking. What the attacker does afterwards does not count.
-//! At most `MAX_SECONDS` from the call. A target killed by the hit keeps its card (empty health
-//! bar) but does not hold the cards up with its death and fade-out. The game takes a dead
-//! fighter off the grid at once, so its card stays below the tiles it last stood on. A new
-//! attack replaces the cards.
+//! **How long:** from the first tick the attacker's current action is the attack's own wait to
+//! the hit (the first `ACTION_WAIT` among the steps `attack_start` queued; the attack is dropped
+//! once that step is no longer to come without having been seen: an enemy's undone plan, its
+//! death) until the attacker is past the attack's waits (some classes queue more after the hit:
+//! the spider's wind-down, the Invisible's poisoning), then while no target's health has changed
+//! yet, for at most `FLIGHT_SECONDS` (a projectile on its way), and while a living target has an
+//! action queued or is busy (`Unit::busy`); then `HOLD_SECONDS` more so the hit can be read, and
+//! until no lost health is shrinking. What the attacker does afterwards does not count. At most
+//! `MAX_SECONDS` from the animation's start, and `WAIT_SECONDS` from the call to it. A target
+//! killed by the hit keeps its card (empty health bar) but does not hold the cards up with its
+//! death and fade-out. The game takes a dead fighter off the grid at once, so its card stays
+//! below the tiles it last stood on.
+//! **Several attacks** are followed at once: an enemy's attack starts when its plan is committed,
+//! long before it plays, and with simultaneous enemies (enemy_moves.rs) the next enemies' plans
+//! are committed meanwhile, their steps held back in the queue (so an attacker may have no
+//! current action for a while before its attack plays). Each attack shows its targets' cards
+//! while it plays; a unit two of them show has one card, its health bar from the latest.
 //! **The lost health** (as in fighting games): when a target's health drops, the part of its
 //! health bar the hit took stays, in the attack preview's dim colour (unit_cards.rs, `trail_bar`), for
 //! `TRAIL_STAY`, then shrinks to the health left over `TRAIL_DRAIN`, quickly at first. Together
@@ -37,16 +45,19 @@
 use super::unit_cards;
 use bridge::Flow;
 use bridge::battle::{GRID, Unit, attack_start};
-use bridge::characters::ACTION_WAIT;
+use super::enemy_moves;
+use bridge::characters::{ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::items::Item;
 use bridge::location::location_mode_draw;
 use std::cell::{Cell, RefCell};
 
 /// How long the cards stay once the attack is over, the longest they wait for a projectile's
-/// hit after the attack's animation, and the longest an attack keeps them, in seconds.
+/// hit after the attack's animation, the longest an attack keeps them, and the longest an attack
+/// waits for its animation (an enemy's, committed long before it plays), in seconds.
 const HOLD_SECONDS: f64 = 1.0;
 const FLIGHT_SECONDS: f64 = 2.0;
 const MAX_SECONDS: f64 = 15.0;
+const WAIT_SECONDS: f64 = 60.0;
 /// How long the health a hit took stays on the health bar, then how long it takes to shrink away.
 const TRAIL_STAY: f64 = 0.35;
 const TRAIL_DRAIN: f64 = 0.35;
@@ -82,10 +93,15 @@ fn trail_after(trail: Option<Trail>, old: Option<i32>, new: Option<i32>, t: f64)
 /// An attack started.
 struct Attack {
     attacker: Unit,
+    /// The indexes in the attacker's action queue of its wait from the attack's animation to the
+    /// hit, and of the step after the attack's last.
+    wait: u32,
+    end: u32,
     targets: Vec<Unit>,
     /// The tiles each target last stood on (none if it never was on the grid).
     tiles: Vec<Option<unit_cards::Tiles>>,
-    /// The targets' health as last seen, and the health their last hits took, still shown.
+    /// The targets' health as last seen (from its animation's start), and the health their last
+    /// hits took, still shown.
     health: Vec<Option<i32>>,
     trails: Vec<Option<Trail>>,
     /// When `attack_start` started it, when its animation started (the cards shown from then)
@@ -99,7 +115,8 @@ struct Attack {
 }
 
 thread_local! {
-    static ATTACK: RefCell<Option<Attack>> = const { RefCell::new(None) };
+    /// The attacks started and not over, oldest first.
+    static ATTACKS: RefCell<Vec<Attack>> = const { RefCell::new(Vec::new()) };
     /// Set when the cards were drawn in this frame's mode draw.
     static DRAWN: Cell<bool> = const { Cell::new(false) };
 }
@@ -141,18 +158,48 @@ fn health(unit: Unit) -> Option<i32> {
     unit.character().health().get().map(|h| h.get())
 }
 
+/// The indexes of an action queue's steps from `first` to `end` (not included).
+fn steps(first: u32, end: u32) -> impl Iterator<Item = u32> {
+    let count = (end + ACTION_QUEUE_LENGTH - first) % ACTION_QUEUE_LENGTH;
+    (0..count).map(move |k| (first + k) % ACTION_QUEUE_LENGTH)
+}
+
+/// The first `ACTION_WAIT` among the steps queued from `first` to `end`: the wait from an
+/// attack's animation to its hit (some attacks queue more after it: the rest of the animation,
+/// the Invisible's poisoning).
+fn hit_wait(character: Character, first: u32, end: u32) -> Option<u32> {
+    steps(first, end).find(|&index| character.queued(index).kind().get() == ACTION_WAIT)
+}
+
+/// True while the attacker is on one of the attack's waits from the one to its hit on: its
+/// animation plays.
+fn playing(attack: &Attack) -> bool {
+    let character = attack.attacker.character();
+    character.action().get().is_some_and(|current| {
+        steps(attack.wait, attack.end).any(|index| character.queued(index) == current && current.kind().get() == ACTION_WAIT)
+    })
+}
+
 /// Hook on `attack_start`: the original, then, once the attack has started, its targets get
 /// cards when its animation starts.
 pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> Flow<u32> {
+    let first = attacker.map(|a| a.character().queue_write().get());
+    // Its steps are those attack_start queues; an enemy's plan queues them in their place in it.
     let result = attack_start::original(this, attacker, from_x, from_y, to_x, to_y, weapon, flag);
     if result == 0
         && unit_cards::enabled()
-        && let (Some(attacker), Some(weapon)) = (attacker, weapon)
+        && let (Some(attacker), Some(weapon), Some(first)) = (attacker, weapon, first)
     {
         let targets = covered(weapon, (from_x, from_y), (to_x, to_y));
         trace(format_args!("{} target(s) from {from_x},{from_y} at {to_x},{to_y}", targets.len()));
+        let end = attacker.character().queue_write().get();
+        let Some(wait) = hit_wait(attacker.character(), first, end).filter(|_| !targets.is_empty()) else {
+            return Flow::Done(result);
+        };
         let attack = Attack {
             attacker,
+            wait,
+            end,
             health: targets.iter().map(|&u| health(u)).collect(),
             tiles: targets.iter().map(|&u| unit_cards::footprint(u)).collect(),
             trails: vec![None; targets.len()],
@@ -163,7 +210,7 @@ pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: 
             hit: None,
             idle_since: None,
         };
-        ATTACK.with(|a| *a.borrow_mut() = (!attack.targets.is_empty()).then_some(attack));
+        ATTACKS.with(|a| a.borrow_mut().push(attack));
     }
     Flow::Done(result)
 }
@@ -183,19 +230,21 @@ enum Step {
 
 /// Moves an attack on to time `t`: its animation starting and ending, its hit, its end.
 fn step(attack: &mut Attack, t: f64) -> Step {
-    if t - attack.started > MAX_SECONDS {
+    if attack.shown.map_or(t - attack.started > WAIT_SECONDS, |shown| t - shown > MAX_SECONDS) {
         return Step::Over;
     }
-    // The wait from the attack's animation to its hit.
-    let animation = attack.attacker.action().get().map(|a| a.kind().get() == ACTION_WAIT);
+    let character = attack.attacker.character();
     if attack.shown.is_none() {
-        match animation {
-            Some(true) => {
-                attack.shown = Some(t);
-                trace(format_args!("shown after {:.2} s", t - attack.started));
-            }
-            Some(false) => return Step::Waiting,
-            None => return Step::Over,
+        if character.action().get().is_some_and(|current| current == character.queued(attack.wait)) {
+            attack.shown = Some(t);
+            // Its targets' health from now: an earlier attack may have hit them since it started.
+            attack.health = attack.targets.iter().map(|&u| health(u)).collect();
+            trace(format_args!("shown after {:.2} s", t - attack.started));
+        } else if enemy_moves::pending(character, attack.wait) {
+            return Step::Waiting;
+        } else {
+            trace(format_args!("dropped after {:.2} s", t - attack.started));
+            return Step::Over;
         }
     }
     let health: Vec<Option<i32>> = attack.targets.iter().map(|&u| health(u)).collect();
@@ -206,7 +255,7 @@ fn step(attack: &mut Attack, t: f64) -> Step {
         attack.health = health;
         attack.hit = Some(t);
     }
-    if attack.ended.is_none() && animation != Some(true) {
+    if attack.ended.is_none() && !playing(attack) {
         attack.ended = Some(t);
     }
     let draining = attack.trails.iter().flatten().any(|tr| trail_share(t - tr.since).is_some());
@@ -223,52 +272,65 @@ fn step(attack: &mut Attack, t: f64) -> Step {
     Step::Show
 }
 
-/// The units the attack under way shows cards on (none before its animation and once it is
-/// over, which ends it), without those whose fade-out has started.
+/// The units the attacks under way show cards on (none before an attack's animation, and none
+/// once it is over, which ends it), without those whose fade-out has started.
 fn targets() -> Vec<Unit> {
-    ATTACK.with(|a| {
-        let mut slot = a.borrow_mut();
-        let Some(attack) = slot.as_mut() else { return Vec::new() };
-        for (tiles, &unit) in attack.tiles.iter_mut().zip(&attack.targets) {
-            if let Some(standing) = unit_cards::footprint(unit) {
-                *tiles = Some(standing);
-            }
+    let t = now();
+    ATTACKS.with(|a| {
+        let mut attacks = a.borrow_mut();
+        if !unit_cards::enabled() {
+            attacks.clear();
         }
-        let step = if unit_cards::enabled() { step(attack, now()) } else { Step::Over };
-        match step {
-            Step::Waiting => Vec::new(),
-            Step::Show => attack.targets.iter().copied().filter(|u| u.character().fading().get() == 0).collect(),
-            Step::Over => {
-                *slot = None;
-                Vec::new()
+        let mut shown: Vec<Unit> = Vec::new();
+        attacks.retain_mut(|attack| {
+            for (tiles, &unit) in attack.tiles.iter_mut().zip(&attack.targets) {
+                if let Some(standing) = unit_cards::footprint(unit) {
+                    *tiles = Some(standing);
+                }
             }
-        }
+            match step(attack, t) {
+                Step::Waiting => true,
+                Step::Show => {
+                    for &unit in &attack.targets {
+                        if unit.character().fading().get() == 0 && !shown.contains(&unit) {
+                            shown.push(unit);
+                        }
+                    }
+                    true
+                }
+                Step::Over => false,
+            }
+        });
+        shown
     })
 }
 
-/// The tiles a target of the attack under way last stood on: a killed target's card stays there
+/// The latest attack under way showing `unit`'s card: what `get` gives for it there.
+fn latest<T>(unit: Unit, get: impl Fn(&Attack, usize) -> Option<T>) -> Option<T> {
+    ATTACKS.with(|a| {
+        let attacks = a.borrow();
+        let attack = attacks.iter().rev().find(|attack| attack.shown.is_some() && attack.targets.contains(&unit))?;
+        get(attack, attack.targets.iter().position(|&u| u == unit)?)
+    })
+}
+
+/// The tiles a target of an attack under way last stood on: a killed target's card stays there
 /// (unit_cards.rs, `feet`).
 pub fn last_tiles(unit: Unit) -> Option<unit_cards::Tiles> {
-    ATTACK.with(|a| {
-        let slot = a.borrow();
-        let attack = slot.as_ref()?;
-        attack.targets.iter().position(|&u| u == unit).and_then(|i| attack.tiles[i])
-    })
+    latest(unit, |attack, i| attack.tiles[i])
 }
 
-/// The health a hit took from a target of the attack under way that its health bar still shows:
+/// The health a hit took from a target of an attack under way that its health bar still shows:
 /// the health the bar showed before the hit, and the share of the part between that and the
 /// health left still shown (unit_cards.rs, `trail_bar`).
 pub fn trail(unit: Unit) -> Option<(i32, f64)> {
-    ATTACK.with(|a| {
-        let slot = a.borrow();
-        let attack = slot.as_ref()?;
-        let trail = attack.trails[attack.targets.iter().position(|&u| u == unit)?]?;
+    latest(unit, |attack, i| {
+        let trail = attack.trails[i]?;
         Some((trail.top, trail_share(now() - trail.since)?))
     })
 }
 
-/// Adds a plain card for each target of the attack under way that `cards` has none for
+/// Adds a plain card for each target of the attacks under way that `cards` has none for
 /// (unit_cards.rs, `draw_cards`).
 pub fn add_targets(cards: &mut Vec<(Unit, Vec<unit_cards::Row>, Option<i32>)>) {
     DRAWN.with(|d| d.set(true));
@@ -284,7 +346,7 @@ pub fn add_targets(cards: &mut Vec<(Unit, Vec<unit_cards::Row>, Option<i32>)>) {
 pub fn mode_draw() -> Flow {
     DRAWN.with(|d| d.set(false));
     location_mode_draw::original();
-    if !DRAWN.with(|d| d.get()) && ATTACK.with(|a| a.borrow().is_some()) {
+    if !DRAWN.with(|d| d.get()) && ATTACKS.with(|a| !a.borrow().is_empty()) {
         unit_cards::draw_cards(Vec::new());
     }
     Flow::Done(())

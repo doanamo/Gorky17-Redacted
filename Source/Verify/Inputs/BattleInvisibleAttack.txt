@@ -1,0 +1,9 @@
+# An unseen Invisible attacks a hero (attack_cards.rs, the aim group): run with --level
+# 05__lab_generatorentrance --skip-intro-videos --skip-dialogues (five Invisibles, all unseen).
+# The heroes end their first turn at once; in the enemies' turn the Invisible on 7,8 walks to
+# 5,8 (its steps held back while the others' plans are made, enemy_moves.rs) and attacks the
+# hero on 4,8.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+1050 move 588 445   # End turn (the panel's right part)
+1060 click left
+1080 move 600 60    # away from every unit

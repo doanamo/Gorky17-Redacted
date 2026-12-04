@@ -700,6 +700,14 @@ group_aim() {
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/CardsLoad"
     expect "aim: the targets' cards, both attacks" "$(grep -E '^gorky17: attack cards: ' "$d/cards.txt" | sed 's/^gorky17: attack cards: //' | paste -sd'|' -)" \
         "1 target(s) from 6,6 at 2,6|shown after 0.08 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.04 s|over after 2.98 s shown"
+    # attack_cards.rs: BattleInvisibleAttack.txt ends the heroes' turn in the Invisibles' lab; an
+    # Invisible's plan is made while others are planned, its walk's steps held back
+    # (enemy_moves.rs), and the hero it attacks gets a card from its animation on.
+    rm -rf "$d/InvisibleSaves"; mkdir -p "$d/InvisibleSaves"
+    run "$d/invisible.txt" --trace --deterministic --skip-intro-videos --skip-dialogues --level 05__lab_generatorentrance \
+        --input Source/Verify/Inputs/BattleInvisibleAttack.txt --quit-after-frames 1800 --saves "$d/InvisibleSaves"
+    expect "aim: an Invisible's target's card"    "$(grep -E '^gorky17: attack cards: ' "$d/invisible.txt" | sed 's/^gorky17: attack cards: //' | paste -sd'|' -)" \
+        "1 target(s) from 5,8 at 4,8|shown after 1.87 s|over after 6.25 s shown"
     # weapon_levels.rs: the same attack with Sullivan at level 12 with the rocket launcher and 44
     # hits landed. The rolled damage and the card's range are 110% of the original's; the hit is his 45th, which
     # raises him to level 13. With --no-higher-weapon-levels: no bonus, no level past 10.

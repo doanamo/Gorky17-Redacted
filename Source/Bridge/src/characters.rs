@@ -25,11 +25,11 @@ pub struct Character {
     /// name, `character_update` ticks them with the body).
     #[at(0x2e64, stride = 0x44)]
     attachment: [Attachment],
-    /// The index in its action queue of the step after the current one (`character_update`
-    /// runs the steps in order, see `action`).
     /// The index in its action queue where the next queued step goes.
     #[at(0x30c8)]
     queue_write: u32,
+    /// The index in its action queue of the step after the current one (`character_update`
+    /// runs the steps in order, see `action`).
     #[at(0x30cc)]
     queue_read: u32,
     /// Non-zero while a cutscene hides it ("away"), and for good once it has died
