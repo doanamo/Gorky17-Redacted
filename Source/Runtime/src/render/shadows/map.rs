@@ -457,6 +457,19 @@ struct Frame {
     nearest: std::collections::HashMap<Object, ([f32; 3], [f32; 3])>,
 }
 
+impl Frame {
+    /// Empty again, as a new frame's, keeping the vectors' memory.
+    fn clear(&mut self) {
+        self.casters.clear();
+        self.triangles.clear();
+        self.owners.clear();
+        self.facing.clear();
+        self.point = None;
+        self.offsets.clear();
+        self.nearest.clear();
+    }
+}
+
 thread_local! {
     static FRAME: std::cell::RefCell<Frame> = std::cell::RefCell::new(Frame::default());
     static GPU: std::cell::RefCell<Option<Gpu>> = const { std::cell::RefCell::new(None) };
@@ -580,10 +593,14 @@ fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
     let apply = |m: &[f32; 9], t: [f32; 3], p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r]) };
     let to_camera = |p: [f32; 3]| apply(&ma, ta, apply(&mb, tb, p));
     // This call's points, in vectors kept between calls (cleared here; an early return below
-    // just drops them).
-    let (mut culled, mut model) = SCRATCH.with_borrow_mut(std::mem::take);
+    // just drops them): camera space, model space (both wound outward), whether each face's
+    // corners were swapped for that, and the model positions as the mesh gives them (bits).
+    let Scratch { mut culled, mut model, mut swapped, mut raw, mut numbers, mut places } = SCRATCH.take();
     culled.clear();
     model.clear();
+    swapped.clear();
+    raw.clear();
+    numbers.clear();
     let mut culled_count = 0;
     let mut flipped = 0;
     for i in 0..count as u32 {
@@ -598,21 +615,24 @@ fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
         let mut t = [[0.0; 3]; 3];
         let mut pm = [[0.0; 3]; 3];
         for k in 0..3 {
-            let Some(position) = face.vertex(k).get_checked().and_then(|v| v.position().get_checked()) else {
-                return;
-            };
+            let Some(vertex) = face.vertex(k).get_checked() else { return };
+            let Some(position) = vertex.position().get_checked() else { return };
+            numbers.push(vertex.position_index().get());
             pm[k as usize] = point_values(position);
             t[k as usize] = to_camera(pm[k as usize]);
         }
+        raw.extend(pm.map(|p| p.map(f32::to_bits)));
         // Wound outward (counter-clockwise seen from outside), by the game's own test: a face it
         // draws faces the camera (`away_from_light` keeps the faces turned from the light).
         let w = cross(sub(t[1], t[0]), sub(t[2], t[0]));
         let toward_camera = if with_d { [-t[0][0], -t[0][1], -t[0][2]] } else { [0.0, 0.0, 1.0] };
-        if (dot(w, toward_camera) > 0.0) != (value <= 0.0) {
+        let swap = (dot(w, toward_camera) > 0.0) != (value <= 0.0);
+        if swap {
             t.swap(1, 2);
             pm.swap(1, 2);
             flipped += 1;
         }
+        swapped.push(swap);
         culled.extend(t);
         model.extend(pm);
     }
@@ -635,20 +655,135 @@ fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
             }
         });
     }
-    let facing = vertex_facing(&model, &ma, ta, &mb, tb, LAST_LIGHT.get());
-    FRAME.with_borrow_mut(|fr| {
-        fr.owners.extend(std::iter::repeat_n(object, culled.len()));
-        fr.triangles.extend(culled.drain(..));
-        fr.facing.extend(facing);
+    MESH_GROUPS.with_borrow_mut(|meshes| {
+        if meshes.len() > MESHES_KEPT && !meshes.contains_key(&faces) {
+            meshes.clear();
+        }
+        let groups = meshes.entry(faces).or_default();
+        if groups.numbers != numbers {
+            groups.number(&numbers);
+        }
+        groups.place(&raw, &mut places);
+        FRAME.with_borrow_mut(|fr| {
+            fr.owners.extend(std::iter::repeat_n(object, culled.len()));
+            fr.triangles.extend(culled.drain(..));
+            vertex_facing_into(&model, &swapped, groups, &ma, ta, &mb, tb, LAST_LIGHT.get(), &mut fr.facing);
+        });
     });
-    SCRATCH.set((culled, model));
+    SCRATCH.set(Scratch { culled, model, swapped, raw, numbers, places });
 }
 
+/// `mesh_faces_timed`'s work vectors, kept between calls.
+#[derive(Default)]
+struct Scratch {
+    culled: Vec<[f32; 3]>,
+    model: Vec<[f32; 3]>,
+    swapped: Vec<bool>,
+    raw: Vec<[u32; 3]>,
+    numbers: Vec<u32>,
+    places: Places,
+}
+
+/// `MeshGroups::place`'s work: each group's position, and the groups by position.
+#[derive(Default)]
+struct Places {
+    at: Vec<Option<[u32; 3]>>,
+    seen: crate::render::models::QuickMap<[u32; 3], u32>,
+    same: Vec<u32>,
+}
+
+/// A caster mesh's corners grouped by position (the same model position, to the bit, is one
+/// group: `vertex_facing_into` sums the faces' normals around each). The game writes each pose
+/// into the positions before the mesh is drawn, so they change from frame to frame, but the
+/// corners at one position share its number (`MeshVertex::position_index`), which doesn't: the
+/// corners are grouped by number once (kept by the face list, worked out again when the
+/// numbers differ: a face list's memory can hold another mesh later), and at each draw only the
+/// numbers' positions are checked and merged where two meet (`place`), so the groups are
+/// always those of the positions.
+#[derive(Default)]
+struct MeshGroups {
+    /// Its corners' position numbers, three a face, in the mesh's own order.
+    numbers: Vec<u32>,
+    /// Each corner's group by number (from 0), in the same order, and how many.
+    by_number: Vec<u32>,
+    numbered: usize,
+    /// This draw's groups by position (`place`), in the same order, below `count`.
+    groups: Vec<u32>,
+    count: usize,
+}
+
+impl MeshGroups {
+    /// The corners grouped by their position numbers.
+    fn number(&mut self, numbers: &[u32]) {
+        let mut ids = crate::render::models::QuickMap::<u32, u32>::default();
+        self.by_number.clear();
+        for &n in numbers {
+            let next = ids.len() as u32;
+            self.by_number.push(*ids.entry(n).or_insert(next));
+        }
+        self.numbered = ids.len();
+        self.numbers.clear();
+        self.numbers.extend_from_slice(numbers);
+    }
+
+    /// This draw's groups by position (`positions`: each corner's, bits, in the mesh's order):
+    /// the groups by number, merged where two numbers' corners are at one position. If one
+    /// number's corners are not all at one position, the corners are grouped by position alone.
+    fn place(&mut self, positions: &[[u32; 3]], work: &mut Places) {
+        work.at.clear();
+        work.at.resize(self.numbered, None);
+        for (&g, &p) in self.by_number.iter().zip(positions) {
+            match work.at[g as usize] {
+                None => work.at[g as usize] = Some(p),
+                Some(q) if q == p => {}
+                Some(_) => return self.group_by_position(positions, work),
+            }
+        }
+        // Two numbers at one position: the later group joins the first one.
+        work.seen.clear();
+        work.same.clear();
+        work.same.extend(0..self.numbered as u32);
+        let mut merged = false;
+        for (g, p) in work.at.iter().enumerate() {
+            let Some(p) = *p else { continue };
+            let first = *work.seen.entry(p).or_insert(g as u32);
+            if first != g as u32 {
+                work.same[g] = first;
+                merged = true;
+            }
+        }
+        self.groups.clear();
+        if merged {
+            self.groups.extend(self.by_number.iter().map(|&g| work.same[g as usize]));
+        } else {
+            self.groups.extend_from_slice(&self.by_number);
+        }
+        self.count = self.numbered;
+    }
+
+    /// The groups by position alone (each position's first corner's order).
+    fn group_by_position(&mut self, positions: &[[u32; 3]], work: &mut Places) {
+        work.seen.clear();
+        self.groups.clear();
+        for &p in positions {
+            let next = work.seen.len() as u32;
+            self.groups.push(*work.seen.entry(p).or_insert(next));
+        }
+        self.count = work.seen.len();
+    }
+}
+
+/// How many meshes `MESH_GROUPS` keeps before it starts again (a location has a few hundred
+/// caster parts at most).
+const MESHES_KEPT: usize = 4096;
+
 thread_local! {
-    /// `mesh_faces_timed`'s camera-space and model-space points.
-    static SCRATCH: std::cell::RefCell<(Vec<[f32; 3]>, Vec<[f32; 3]>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
-    /// `vertex_facing`'s sums of face normals by position.
-    static NORMAL_SUMS: std::cell::RefCell<crate::render::models::QuickMap<[u32; 3], [f32; 3]>> = std::cell::RefCell::new(Default::default());
+    /// `mesh_faces_timed`'s work vectors.
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
+    /// The casters' meshes' corner groups, by face list.
+    static MESH_GROUPS: std::cell::RefCell<crate::render::models::QuickMap<MeshFaces, MeshGroups>> = std::cell::RefCell::new(Default::default());
+    /// `vertex_facing_into`'s sums of face normals by group.
+    static NORMAL_SUMS: std::cell::RefCell<Vec<[f32; 3]>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn mul3(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
@@ -671,20 +806,32 @@ fn inverse3(m: &[f32; 9]) -> Option<([f32; 9], f32)> {
 /// the model's own space: the walk's model-to-world matrix is itself an isometric projection
 /// (height into screen y and depth), so camera space has no true angles there; the light goes
 /// into the model through the inverse of camera = A · (B · p + b) + a.
-fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9], tb: [f32; 3], light: Option<Light>) -> Vec<f32> {
+/// `swapped`: which faces' corners 1 and 2 `model` has swapped from the mesh's order (that of
+/// `groups`). Appended to `out`, one value a point of `model`.
+#[allow(clippy::too_many_arguments)]
+fn vertex_facing_into(model: &[[f32; 3]], swapped: &[bool], groups: &MeshGroups, ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9], tb: [f32; 3], light: Option<Light>, out: &mut Vec<f32>) {
     let m = mul3(ma, mb);
-    let (Some(light), Some((inv, det))) = (light, inverse3(&m)) else { return vec![1.0; model.len()] };
+    let (Some(light), Some((inv, det))) = (light, inverse3(&m)) else {
+        out.extend(std::iter::repeat_n(1.0, model.len()));
+        return;
+    };
     let apply = |m: &[f32; 9], p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2]) };
     // camera = m · p + t, with t = A · b + a.
     let t = { let q = apply(ma, tb); [q[0] + ta[0], q[1] + ta[1], q[2] + ta[2]] };
     let sign = det.signum();
-    let key = |p: [f32; 3]| p.map(f32::to_bits);
+    // The group of each corner of `model`'s face `i`, in `model`'s order.
+    let corner_groups = |i: usize| {
+        let g = &groups.groups[3 * i..3 * i + 3];
+        if swapped[i] { [g[0], g[2], g[1]] } else { [g[0], g[1], g[2]] }
+    };
     let mut sums = NORMAL_SUMS.take();
     sums.clear();
-    for tri in model.chunks_exact(3) {
+    sums.resize(groups.count, [0.0; 3]);
+    // Summed in the order of the faces and their corners, the same at every frame.
+    for (i, tri) in model.chunks_exact(3).enumerate() {
         let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0])).map(|x| x * sign);
-        for &p in tri {
-            let e = sums.entry(key(p)).or_insert([0.0; 3]);
+        for g in corner_groups(i) {
+            let e = &mut sums[g as usize];
             *e = [e[0] + n[0], e[1] + n[1], e[2] + n[2]];
         }
     }
@@ -693,19 +840,17 @@ fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9],
         Light::Point(l) => Err(apply(&inv, sub(l, t))),
         Light::Direction(d) => Ok(unit(apply(&inv, d))),
     };
-    let facing = model
-        .iter()
-        .map(|&p| {
-            let n = unit(sums[&key(p)]);
+    for (i, tri) in model.chunks_exact(3).enumerate() {
+        for (&p, g) in tri.iter().zip(corner_groups(i)) {
+            let n = unit(sums[g as usize]);
             let l = match toward {
                 Ok(d) => d,
                 Err(at) => unit(sub(at, p)),
             };
-            dot(n, l)
-        })
-        .collect();
+            out.push(dot(n, l));
+        }
+    }
     NORMAL_SUMS.set(sums);
-    facing
 }
 
 /// How dark a fully shadowed pixel gets (the twin times 1 − this), and how far nearer the light
@@ -928,19 +1073,26 @@ fn dump(g: &Gpu, frame: &Frame, light: Light) {
 
 /// The frame is finished (Flip, ddraw.rs). Without `--shadow-maps` the casters are drawn into
 /// the map here (for `--dump-shadow-map`); with it, at the shadow pass.
+/// The frame's vectors are emptied, keeping their memory for the next frame.
 pub fn end_frame() {
-    let frame = FRAME.with_borrow_mut(std::mem::take);
-    if !crate::state().direct3d || crate::state().shadow_maps {
-        return;
-    }
-    let Some(light) = frame_light(&frame) else { return };
+    FRAME.with_borrow_mut(|frame| {
+        if crate::state().direct3d && !crate::state().shadow_maps {
+            draw_unused_map(frame);
+        }
+        frame.clear();
+    });
+}
+
+/// Without `--shadow-maps`: the casters drawn into a map only for `--dump-shadow-map`.
+fn draw_unused_map(frame: &Frame) {
+    let Some(light) = frame_light(frame) else { return };
     LAST_LIGHT.set(Some(light));
     let Some(view) = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles)) else { return };
     GPU.with_borrow_mut(|gpu| {
         if let Some(g) = gpu_or_new(gpu) {
             g.draw(&frame.triangles, &frame.owners, light, &view);
             g.maps += 1;
-            dump(g, &frame, light);
+            dump(g, frame, light);
         }
     });
 }
@@ -1411,6 +1563,47 @@ mod tests {
         let depth = |p| view.clip(p)[2];
         assert!(depth([0.0, 0.5, -0.7]) < depth([0.0, 0.0, -0.7]));
         assert!(light_view(Light::Point([0.0, 0.0, 0.0]), &[], 0.0).is_none());
+    }
+
+    /// `vertex_facing_into` for unswapped faces, their corners grouped by position.
+    fn vertex_facing(model: &[[f32; 3]], ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9], tb: [f32; 3], light: Option<Light>) -> Vec<f32> {
+        let mut groups = MeshGroups::default();
+        // Every corner its own number: the positions alone group them.
+        groups.number(&(0..model.len() as u32).collect::<Vec<_>>());
+        groups.place(&model.iter().map(|p| p.map(f32::to_bits)).collect::<Vec<_>>(), &mut Places::default());
+        let mut out = Vec::new();
+        vertex_facing_into(model, &vec![false; model.len() / 3], &groups, ma, ta, mb, tb, light, &mut out);
+        out
+    }
+
+    #[test]
+    fn corners_at_one_position_share_their_normal() {
+        let id = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let h = 0.5f32.sqrt();
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        // Two faces folded along x = 0 (one facing +z, one −x), meeting at two corners: those
+        // add up both normals, as by position. The light comes from +x +z.
+        let model = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]];
+        let light = Some(Light::Direction([1.0, 0.0, 1.0]));
+        let f = vertex_facing(&model, &id, [0.0; 3], &id, [0.0; 3], light);
+        assert!(near(&f, &[0.0, h, 0.0, 0.0, 0.0, -h]), "{f:?}");
+        let bits: Vec<[u32; 3]> = model.iter().map(|p| p.map(f32::to_bits)).collect();
+        let mut groups = MeshGroups::default();
+        // By number (the shared corners numbered alike), by number with two numbers at one
+        // position, and with one number's corners apart (grouped by position alone): the same.
+        for numbers in [[0, 1, 2, 0, 2, 3], [0, 1, 2, 4, 2, 3], [0, 1, 2, 0, 2, 0]] {
+            groups.number(&numbers);
+            groups.place(&bits, &mut Places::default());
+            let shared = groups.groups[0] == groups.groups[3] && groups.groups[2] == groups.groups[4];
+            let apart = [0, 1, 2, 5].map(|c| groups.groups[c]);
+            assert!(shared && apart.iter().enumerate().all(|(i, a)| apart[i + 1..].iter().all(|b| a != b)), "{numbers:?}: {:?}", groups.groups);
+        }
+        // The second face's corners 1 and 2 swapped (wound the other way): it faces +x, and its
+        // corners keep their groups.
+        let swapped = [model[0], model[1], model[2], model[3], model[5], model[4]];
+        let mut out = Vec::new();
+        vertex_facing_into(&swapped, &[false, true], &groups, &id, [0.0; 3], &id, [0.0; 3], light, &mut out);
+        assert!(near(&out, &[1.0, h, 1.0, 1.0, h, 1.0]), "{out:?}");
     }
 
     #[test]
