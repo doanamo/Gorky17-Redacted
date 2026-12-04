@@ -33,6 +33,10 @@ const DEFAULTS: &str = include_str!("../../../Settings.ini");
 const ORIGINAL_VALUES: &[(&str, &str)] = &[
     // The original game deletes nothing: every replay kept.
     ("keep-replays", "0"),
+    // The battle's pace in percent of the original's: 100 is the original.
+    ("enemy-pauses", "100"),
+    ("enemy-gap", "100"),
+    ("turn-speed", "100"),
 ];
 
 /// The settings in a settings file's text: (name, value), and the lines that are no setting.
@@ -201,7 +205,7 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         let mut expected: Vec<String> =
             defaults().into_iter().filter(|&(n, d)| d == "true" && n != "blood-mist").map(|(n, _)| format!("--no-{n}")).collect();
-        expected.extend(["--keep-replays", "0"].map(String::from));
+        expected.extend(ORIGINAL_VALUES.iter().flat_map(|&(name, value)| [format!("--{name}"), value.to_string()]));
         assert_eq!(switches, expected, "every improvement but the one turned on, the empty one too; no opt-in; a left-out value only from ORIGINAL_VALUES");
         assert!(!super::switches("keep-replays = 5\n").0.iter().any(|s| s == "0"), "a file that gives the value keeps it");
         assert!(switches.contains(&"--no-stun-resistance".to_string()));

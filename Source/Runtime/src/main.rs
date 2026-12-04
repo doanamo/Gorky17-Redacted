@@ -172,16 +172,15 @@ pub struct State {
     /// the original, a sixth of the way each tick and a snap at the end (popup_slide.rs; by
     /// default a timed curve with a gentle start and no snap, drawn between ticks).
     pub original_popup_slide: bool,
-    /// `--enemy-pauses PERCENT`: the pauses in the enemies' turn (at its start, after an
-    /// attacking enemy, before an attack, after a turn effect) cut to that share of their length
-    /// (default 33; enemy_turn.rs). `--no-faster-battles` keeps them whole (100).
+    /// `--enemy-pauses PERCENT`: the pauses in the enemies' turn (at its start, before an
+    /// attack, after a turn effect, the Invisible's after it fades out) cut to that share of
+    /// their length (default 33; enemy_turn.rs); 100 is the original.
     pub enemy_pauses: u32,
     /// `--turn-speed PERCENT`: characters turn round at that share of their speed in a battle
-    /// (default 150; turn_speed.rs). 100 with `--no-faster-battles`.
+    /// (default 150; turn_speed.rs); 100 is the original.
     pub turn_speed: u32,
     /// `--enemy-gap PERCENT`: the pause after an attacking enemy, before the next one starts,
-    /// cut to that share of its 80 ticks (default 0: none; enemy_turn.rs). 100 with
-    /// `--no-faster-battles`.
+    /// cut to that share of its 80 ticks (default 0: none; enemy_turn.rs); 100 is the original.
     pub enemy_gap: u32,
     /// --no-aggressive-enemies: enemies plan as the original, often keeping out of the heroes' reach
     /// when they cannot attack (enemy_ai.rs; by default they close in and attack when they can).
@@ -841,7 +840,6 @@ fn game() {
     platform::mac::cursor::CHECK.store(flag("--check-cursor"), std::sync::atomic::Ordering::Relaxed);
     eprintln!("gorky17: loaded {exe} at {:#x}: entry {:#x}, {} Windows functions imported", image.base, image.entry, image.imports.len());
     let entry = image.entry;
-    let faster = on("--faster-battles");
     let tougher = on("--tougher-enemies");
     // Battle replays (testing/battle_replay): where they go, and a replay to play back.
     testing::battle_replay::configure(testing::battle_replay::Config {
@@ -871,9 +869,9 @@ fn game() {
         tick_status: !on("--smooth-status"),
         tick_effects: !on("--smooth-projectiles"),
         original_popup_slide: !on("--smooth-popups"),
-        enemy_pauses: if faster { setting("--enemy-pauses", |v| v.parse().ok().filter(|v: &u32| (1..=100).contains(v))) } else { 100 },
-        turn_speed: if faster { setting("--turn-speed", |v| v.parse().ok().filter(|v: &u32| (100..=400).contains(v))) } else { 100 },
-        enemy_gap: if faster { setting("--enemy-gap", |v| v.parse().ok().filter(|v: &u32| *v <= 100)) } else { 100 },
+        enemy_pauses: setting("--enemy-pauses", |v| v.parse().ok().filter(|v: &u32| (1..=100).contains(v))),
+        turn_speed: setting("--turn-speed", |v| v.parse().ok().filter(|v: &u32| (100..=400).contains(v))),
+        enemy_gap: setting("--enemy-gap", |v| v.parse().ok().filter(|v: &u32| *v <= 100)),
         aggressive_enemies: on("--aggressive-enemies"),
         short_stuns: on("--short-stuns"),
         stun_resistance: on("--stun-resistance"),

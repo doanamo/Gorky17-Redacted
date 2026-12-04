@@ -22,8 +22,8 @@
 //! one's while several enemies' plans play, enemy_moves.rs) is cut only while its current action
 //! is one of the two waits; the Invisible's wait after its fade-out ends once it has run the share
 //! and the body is unseen (opacity 0). `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
-//! share of the pause after an attacking enemy (before the next one starts);
-//! `--no-faster-battles` keeps the original lengths.
+//! share of the pause after an attacking enemy (before the next one starts); 100 keeps the
+//! original lengths.
 
 use bridge::battle::{self, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET};
 use bridge::characters::{ACTION_DRAW_STATE, ACTION_END_STATE, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
