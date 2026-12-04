@@ -28,7 +28,7 @@ use bridge::shadows::ShadowCasters;
 use bridge::software::set_stipple_opacity;
 use bridge::world::{Point, WorldObject};
 use bridge::{Flow, place};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 /// A caster: the object drawn (None when the game names none).
@@ -154,6 +154,9 @@ fn fit(samples: &[(f32, f32)]) -> Option<(Line, usize)> {
 
 struct State {
     calibration: Calibration,
+    /// Per caster, how far the scenery's Z under its feet lies off the line (`before_draw`;
+    /// `feet_offset`), eased over the frames it is measured.
+    feet_offsets: HashMap<Object, f32>,
     /// Feet waiting for their caster's first draw: (object, screen x, y, camera depth).
     pending: Vec<(Object, f32, f32, f32)>,
     /// Draws since the last log line (`--log-shadow`).
@@ -164,13 +167,14 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut s = STATE.lock().unwrap();
-    f(s.get_or_insert_with(|| State { calibration: Calibration::default(), pending: Vec::new(), logged: 0 }))
+    f(s.get_or_insert_with(|| State { calibration: Calibration::default(), feet_offsets: HashMap::new(), pending: Vec::new(), logged: 0 }))
 }
 
 /// A location is loading (`measure_zbuffer_depths`): its depth picture is a new one.
 pub fn new_location() {
     with(|s| {
         s.calibration = Calibration::default();
+        s.feet_offsets.clear();
         s.pending.clear();
     });
 }
@@ -204,6 +208,14 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
         let (px, py) = (x.round().min(w - 1.0) as u32, y.round().min(h - 1.0) as u32);
         let z = zbuffer.depth(px, py) as f32 / 65535.0;
         s.calibration.add(x, y, depth, z);
+        // The caster's own offset from the line, only where its feet stand on visible ground
+        // (feet behind scenery lie far off); eased so the Z-buffer's steps don't make a walking
+        // caster's shadow jitter.
+        let line = s.calibration.current();
+        let off = z - (line.slope * depth + line.offset);
+        if off.abs() < KEEP {
+            s.feet_offsets.entry(object).and_modify(|o| *o += FEET_EASE * (off - *o)).or_insert(off);
+        }
         if crate::state().log_shadow {
             s.logged += 1;
             if s.logged % 100 == 1 {
@@ -219,6 +231,23 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
 pub fn scenery_line() -> Line {
     with(|s| s.calibration.current())
 }
+
+/// How fast a caster's offset follows its new measurements (a share per draw).
+const FEET_EASE: f32 = 0.2;
+
+/// How far the scenery's Z under this caster's feet lies off the location's line (Z units), if
+/// its feet were seen on visible ground in this location. Each character stands at its own
+/// depth against the painted ground: in the museum's guard battle one 0.0062 deeper than the
+/// line, another 0.0052 nearer, each the same wherever it walks. With the line alone the
+/// ground rebuilt around such a caster lay above or below its feet, and its shadow started a
+/// dozen pixels off them; the shadow pass bends the ground's line to each caster's offset near
+/// its feet (`renderer.metal`, `fragment_shadow`).
+pub fn feet_offset(object: Object) -> Option<f32> {
+    with(|s| s.feet_offsets.get(&object).copied())
+}
+
+/// Marks a caster's offset as unknown for the shader (`feet_offset`).
+pub const NO_FEET_OFFSET: f32 = 1e9;
 
 // ---- Step 2: the casters drawn from the light into a depth map ----------------------------
 //

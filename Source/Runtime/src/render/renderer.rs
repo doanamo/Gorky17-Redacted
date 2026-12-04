@@ -1530,8 +1530,8 @@ impl Renderer {
     /// The shadow maps' pass (render/shadows/map.rs): `target`'s twin multiplied by the light at each
     /// pixel (`fragment_shadow`), from the depth twin, the shadow `map`, the scenery's depths
     /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480, from `scenery_values`), the parameters (the
-    /// shader's `ShadowParams`), the casters' feet (x, y, length, 0) and the map's minimum-depth
-    /// pyramid (`min_map`).
+    /// shader's `ShadowParams`), the casters' feet (x, y, length, offset from the scenery's line)
+    /// and the map's minimum-depth pyramid (`min_map`).
     pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &Buffer, smooth: &ProtocolObject<dyn MTLBuffer>, min_map: &ProtocolObject<dyn MTLTexture>, params: &[u8], feet: &[[f32; 4]]) {
         let Some(index) = self.target_index(target.surface) else { return };
         if !self.depth_ready {

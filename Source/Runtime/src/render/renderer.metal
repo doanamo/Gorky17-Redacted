@@ -255,8 +255,23 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
         else
             scenery_z = own;
     }
+    // The ground's line bent toward each caster's own offset near its feet (render/shadows/map.rs,
+    // feet_offset): weighted by 1 / distance², so at a caster's feet exactly its offset, and
+    // smoothly between casters. Casters whose offset is unknown (w 1e9) don't count.
+    float bend = 0.0;
+    if (!character) {
+        float wsum = 0.0, wbend = 0.0;
+        for (uint i = 0; i < s.feet; i++) {
+            if (abs(feet[i].w) >= 1.0) continue;
+            float2 to = feet[i].xy - (g - 0.5);
+            float w = 1.0 / (dot(to, to) + 1.0);
+            wsum += w;
+            wbend += w * feet[i].w;
+        }
+        if (wsum > 0.0) bend = wbend / wsum;
+    }
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
-    float camera_depth = character ? d / 0.998 : (scenery_z - s.offset) / s.slope;
+    float camera_depth = character ? d / 0.998 : (scenery_z - s.offset - bend) / s.slope;
     if (debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
     // On the characters only a share of the strength (`--shadow-body`): lit from behind, nearly
     // all of a body the camera sees is turned from the light (full strength is too dark).
