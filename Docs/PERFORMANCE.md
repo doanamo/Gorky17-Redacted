@@ -28,11 +28,11 @@ Deterministic runs are not paced (the virtual clock never waits), so their wall 
 
 The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idle battle, then a click that opens the facing arrows). Enemy attack turns (beams, lightning, tile effects) are not covered.
 
-- **Frame 2.11–2.38 ms unthrottled, of which the game thread waits 0.58–0.69 ms for the GPU.** At the default 3.5× the frame is GPU-bound: GPU savings shorten it, CPU savings don't. The game thread's own work is about 1.4–1.5 ms (the frame at 2.25× and below, where the GPU keeps up). `--msaa 1`: 1.56 ms, no wait. `--no-real-shadows`: 2.4–2.55 ms, no wait (CPU-bound). In a slower state of the Mac (other load) all times are longer; compare only within one session.
+- **Frame 2.03–2.07 ms unthrottled, of which the game thread waits 0.50–0.63 ms for the GPU.** At the default 3.5× the frame is GPU-bound: GPU savings shorten it, CPU savings don't. The game thread's own work is about 1.4–1.5 ms (the frame at 2.25× and below, where the GPU keeps up). `--msaa 1`: 1.56 ms, no wait. `--no-real-shadows`: 2.4–2.55 ms, no wait (CPU-bound). In a slower state of the Mac (other load) all times are longer; compare only within one session.
 - **A walk** (`03_museum`, edge-scrolling the camera; no profiling script yet; with `--log-bridge`, whose own work it includes): about 3 ms a frame unthrottled, the same scrolling as standing still, GPU busy about 4 ms. About 18 draws a frame against the battle's 76.
 - **Command buffers a frame:** the twin's pass (background, depths, 3D), the shadow map's (`shadow map`, `facing`, `smooth`), the shadow pass's light, the twin's next pass (the light applied, the interface), flip.
 - **Real time at 60 Hz** (`ProfilePower.sh`, battle repro): 31–32% of one core.
-- **Widescreen 854:** frame 2.67–2.68 ms against 2.09–2.10 at 4:3 (`--no-widescreen`), GPU-bound like it: the twin is a third wider. At 2× (CPU-bound) 2.3–3.4 against 1.4–1.6 ms, on the CPU: the game draws more of the scene in the wider view, the Unlock paints wider rows, and the battle panel is scaled to the frame's width (`widescreen.rs`, `draw_scaled`: about 0.2 ms each time the panel is drawn, most of it `scale_onto`). Full screen's cost over a window is this, not the resolution: the render scale keeps the twin's height near a large window's.
+- **Widescreen 854:** frame 2.62–2.63 ms against 2.05–2.06 at 4:3 (`--no-widescreen`), GPU-bound like it: the twin is a third wider. At 2× (CPU-bound) 2.3–3.4 against 1.4–1.6 ms, on the CPU: the game draws more of the scene in the wider view, the Unlock paints wider rows, and the battle panel is scaled to the frame's width (`widescreen.rs`, `draw_scaled`: about 0.2 ms each time the panel is drawn, most of it `scale_onto`). Full screen's cost over a window is this, not the resolution: the render scale keeps the twin's height near a large window's.
 
 **Where the game thread's time goes** (`ProfileTrabant.sh sample`):
 
@@ -62,7 +62,8 @@ The bridge between the game's CPU drawing and the GPU, and the usual place a fra
 ## The shadow pass
 
 - **The light goes into a texture of its own** (R32Float, one sample a twin pixel): the pass doesn't load, store and resolve the multisampled twin, which costs about as much as the shader where both run together. The twin's next pass, which loads and stores it anyway, multiplies it by the light as its first draw; the same blend on the same values, so the pictures are byte-identical to multiplying in the shadow pass (`CompareShadowFrames.sh`, with and without MSAA). `--shadow-debug` colours go straight into the twin as before.
-- **The shader's cost** at 4.5× (GPU-bound frame, the pass cut short at each stage): an empty pass 2.36–2.44 ms a frame, the depth read +0.1, the point's position, normal and light-space setup +0.35–0.45, the early-out test about +0.05, the rest (the owners' 5 × 5 search, the feet, the 25 taps, for the pixels the early-out doesn't skip) +0.55–0.8; in all 3.4–3.7 ms.
+- **The shader's cost** at 4.5× (GPU-bound frame, the pass cut short at each stage): an empty pass 2.36–2.44 ms a frame, the depth read +0.1, the point's position, normal and light-space setup +0.35–0.45, the early-out test about +0.05, the rest (the owners' 5 × 5 search, the feet, the 25 taps, for the pixels the early-out doesn't skip) +0.55–0.8; in all 3.4–3.7 ms, measured with the debug branches still compiled into the light shader (without them the full shader is 3.22–3.23).
+- **The shader is bound by its registers, not by its instructions:** the light shader is compiled with `--shadow-debug`'s branches taken out (a constant 0), which alone saved 0.15–0.25 ms at 4.5× though none of them runs; cutting the shader short with an extra early return made it slower, not faster. Its live values, not its instruction count, set its cost.
 - `fragment_shadow` returns early where the closed map's min-depth pyramid (`min_map`) has no texel within the taps' reach nearer than the point.
 - The map is 1024², fitted to the casters in the light's view.
 - The scenery's depths come from the renderer's depth cache. The map's triangles, facing points and feet go into pooled buffers.
@@ -82,12 +83,12 @@ The GPU's work a frame is the frame time where it is GPU-bound (`ProfileTrabant.
 
 | Option | 4.5× frame (CPU wait) | 3.5× frame (CPU wait) |
 |---|---|---|
-| defaults | 3.37, 3.47 (1.48, 1.80) | 2.15, 2.38 (0.58, 0.65) |
+| defaults | 3.22, 3.23 (1.44–1.47) | 2.03–2.07 (0.50–0.63) |
 | `--no-real-shadows` | 2.69, 2.84 (0); GPU busy 1.65–1.84 | 2.4–2.55 (0) |
 | `--msaa 2` | 2.79, 3.17 (1.24, 1.33) | 1.78, 2.01 (0.05, 0.19) |
 | `--msaa 1` | 2.31, 2.54 (0.85, 0.94) | 1.56 (0) |
 
-- **Real shadows are most of the GPU's work:** without them the GPU is busy under 2 ms at 4.5×, with them it limits the frame at about 3.4 ms ("The shadow pass").
+- **Real shadows are most of the GPU's work:** without them the GPU is busy under 2 ms at 4.5×, with them it limits the frame at about 3.2 ms ("The shadow pass").
 - **4× MSAA costs about 1 ms at 4.5× and 0.6–0.8 ms at 3.5×** against none: the twin's passes load, store and resolve four samples a pixel.
 - **Smooth models** (`--no-smooth-models`) make no measurable difference. The smooth status (`screen_rects.rs`) projects each character showing a state once more a frame: about 0.15 ms of the game thread a frame with one burning hero (`ProfileTrabant.sh bridge NAME --repair-items "1200;state Sullivan 1"`, against `--no-smooth-status`).
 
@@ -101,14 +102,14 @@ Up to 2.25× the GPU keeps up and the frame is the CPU's (1.3–1.5 ms); from 3�
 
 | Twin (`--metal-scale`) | Frame | CPU wait | GPU busy | GPU span |
 |---|---|---|---|---|
-| 4.5 (2880×2160) | 3.37, 3.47 | 1.48, 1.80 | | |
-| 3.5 (2240×1680) | 2.15, 2.38 | 0.58, 0.65 | | |
+| 4.5 (2880×2160) | 3.22, 3.23 | 1.44–1.47 | | |
+| 3.5 (2240×1680) | 2.03–2.07 | 0.50–0.63 | | |
 | 3 (1920×1440) | 1.65, 1.67 | 0.17, 0.14 | | |
 | 2.25 (1440×1080) | 1.37, 1.49 | 0 | 2.78, 2.76 | 1.11, 1.10 |
 | 2 (1280×960) | 1.36, 1.50 | 0 | 2.27, 2.37 | 0.88, 0.94 |
 | 1.5 (960×720) | 1.32, 1.44 | 0 | 2.11, 2.36 | 0.83, 0.93 |
 
-- **`--render-scale 0.667`** (1440 internal from a 4.5× output, the default `auto` there): frame 1.69–1.73 ms against 3.4–3.5 at full scale, no CPU wait.
+- **`--render-scale 0.667`** (1440 internal from a 4.5× output, the default `auto` there): frame 1.69–1.73 ms against 3.22–3.23 at full scale, no CPU wait.
 - **`--render-scale 0.5`:** frame 1.6–1.7 ms, the GPU keeping up (busy 2.85–2.90 ms, span 1.15–1.18, as the 2.25× twin).
 - **Not measured:** the window's present pass (bicubic upscale, estimated 0.1 ms) and the interface layer (estimated 0.1–0.2 ms GPU, 0.1 ms CPU). The twin still gets its own overlay paint, so the layer adds to the cost.
 - **Picture:** at 0.667 bicubic is hard to tell from native; 0.5 is a little softer; bilinear is softer than bicubic.

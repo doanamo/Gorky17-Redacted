@@ -220,17 +220,19 @@ float4 light_clip(constant ShadowParams &s, float3 p) {
 }
 float2 map_uv(float4 c) { return float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5); }
 // The light at a twin pixel (`fragment_shadow_light`), or with `--shadow-debug` a colour
-// (`fragment_shadow`): the twin is multiplied by it.
+// (`fragment_shadow`): the twin is multiplied by it. `debug` is `--shadow-debug`: a constant 0 in
+// `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
+// needs more registers and runs slower even where they aren't taken).
 static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map, const device float *scenery,
                            constant ShadowParams &s, constant float4 *feet, constant Fit &f,
                            const device float *smooth, texture2d<float> facing, texture2d<ushort> owners,
-                           texture2d<float> min_map) {
+                           texture2d<float> min_map, uint debug) {
     constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
     // Compares with the map and blends the 2 x 2 nearest texels' answers (hardware filtering):
     // 1 where the point is lit. Outside the map (and where no caster was drawn, depth 1) lit.
     constexpr sampler lit(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
     float d = DEPTH_READ(uint2(pixel), 0);
-    if (d >= 1.0 || s.debug == 3) return float4(1.0);
+    if (d >= 1.0 || debug == 3) return float4(1.0);
     float2 g = game_position(pixel, f);
     uint2 gp = game_pixel(g);
     // In front of the scenery's own depth: a character (its depth is the camera depth).
@@ -255,7 +257,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     }
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
     float camera_depth = character ? d / 0.998 : (scenery_z - s.offset) / s.slope;
-    if (s.debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
+    if (debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
     // On the characters only a share of the strength (`--shadow-body`): lit from behind, nearly
     // all of a body the camera sees is turned from the light (full strength is too dark).
     float strength = character ? s.strength * s.body : s.strength;
@@ -270,7 +272,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
         found = fl.y > 0.0 && abs(fl.y - camera_depth) < 0.01 * camera_depth;
         if (found) lit_by = smoothstep(-0.1, 0.5, fl.x);
     }
-    if (s.debug == 7) return !character ? float4(0.6, 0.6, 0.6, 1.0) : (found ? float4(float3(lit_by), 1.0) : float4(1.0, 0.2, 0.2, 1.0));
+    if (debug == 7) return !character ? float4(0.6, 0.6, 0.6, 1.0) : (found ? float4(float3(lit_by), 1.0) : float4(1.0, 0.2, 0.2, 1.0));
     float2 sc = g - 0.5;                   // Direct3D's pixel centres at whole coordinates
     float nx = 2.0 * sc.x / s.frame_w - 1.0, ny = 1.0 - 2.0 * sc.y / s.frame_h;
     float cz = -camera_depth;
@@ -283,7 +285,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     if (dot(n, -p) < 0.0 && s.perspective != 0) n = -n;
     if (dot(n, float3(0.0, 0.0, 1.0)) < 0.0 && s.perspective == 0) n = -n;
     float3 to_light = normalize(s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz);
-    if (s.debug == 4) {
+    if (debug == 4) {
         // How well a character's own surface finds itself in the map (no offset, no bias): within
         // a texel's depth green, behind red, in front (the map deeper: geometry missing or moved)
         // blue; scenery grey.
@@ -299,7 +301,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     // The map holds the casters' faces turned from the light (render/shadows/map.rs, away_from_light), so
     // a character's side turned from the light finds itself there, not its other side: it stays
     // the game's lighting's to darken, and what lies between it and the light still shades it.
-    if (s.debug == 6 && character && dot(n, to_light) < 0.1) return float4(1.0, 1.0, 0.3, 1.0);
+    if (debug == 6 && character && dot(n, to_light) < 0.1) return float4(1.0, 1.0, 0.3, 1.0);
     // Normal offset: the point moved by 1.5 map texels along its normal toward the light's side
     // before the lookup (on a side turned from the light into the body, in front of its own
     // face in the map), so a surface doesn't shade itself.
@@ -320,8 +322,8 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     float4 c = light_clip(s, p);
     if (c.w <= 0.0) return float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
     float2 uv = map_uv(c);
-    if (any(uv < 0.0) || any(uv > 1.0)) return s.debug == 2 ? float4(0.3, 0.3, 1.0, 1.0) : float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
-    if (s.debug == 5) {
+    if (any(uv < 0.0) || any(uv > 1.0)) return debug == 2 ? float4(0.3, 0.3, 1.0, 1.0) : float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
+    if (debug == 5) {
         // How far in front of the point (toward the light) the surface that shades it is: lit
         // green; shaded yellow when it is close (its own neighbouring faces), red when far.
         float m = map.sample(nearest, uv);
@@ -329,7 +331,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
         float t = clamp((c.z - m) / s.inv_range / 0.02, 0.0, 1.0);
         return float4(1.0, 1.0 - t, 0.2, 1.0);
     }
-    if (s.debug == 2 || s.debug == 6) {
+    if (debug == 2 || debug == 6) {
         float m = map.sample(nearest, uv);
         return m >= 1.0 ? float4(0.3, 0.3, 1.0, 1.0) : (c.z - s.bias > m ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0));
     }
@@ -338,7 +340,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     // closed map's minimum depths in a pyramid (`Gpu::close`: level l holds the minimum of
     // 2^(l+1) texels square) are read over the texels the taps can touch, at most 2 x 2 blocks
     // of one level. The same colour as the loop below returns with `shadowed` 0.
-    if (s.debug == 0) {
+    if (debug == 0) {
         float r_cam_max = character ? 0.0 : s.max_radius * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
         float4 c1 = light_clip(s, p + float3(r_cam_max, 0.0, 0.0));
         float4 c2 = light_clip(s, p + float3(0.0, r_cam_max, 0.0));
@@ -389,7 +391,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
         }
     float dist = min(sqrt(best), length_);
     // Whose shadow: green where the map named a caster, red where the nearest feet were taken.
-    if (s.debug == 10) return character ? float4(0.5, 0.5, 0.5, 1.0) : (owned ? float4(0.3, 1.0, 0.3, 1.0) : float4(1.0, 0.3, 0.3, 1.0));
+    if (debug == 10) return character ? float4(0.5, 0.5, 0.5, 1.0) : (owned ? float4(0.3, 1.0, 0.3, 1.0) : float4(1.0, 0.3, 0.3, 1.0));
     // Only on the scenery: a character's pixel is far from its feet on screen because it stands
     // higher, not because a long shadow reaches it, and what shades it (an arm, its own side)
     // is right beside it. Characters get the sharp test (one texel).
@@ -401,7 +403,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     float t = dist / max(length_, 1.0);
     float r = s.feet > 0 && !character ? min(s.factor * length_ * t * sqrt(t), s.max_radius) : 0.0;
     // The soft edge's radius: black 0, white max_radius (characters grey).
-    if (s.debug == 8) return character ? float4(0.5, 0.5, 0.5, 1.0) : float4(float3(r / s.max_radius), 1.0);
+    if (debug == 8) return character ? float4(0.5, 0.5, 0.5, 1.0) : float4(float3(r / s.max_radius), 1.0);
     float r_camera = r * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
     float2 u1 = map_uv(light_clip(s, p + float3(r_camera, 0.0, 0.0))) - uv;
     float2 u2 = map_uv(light_clip(s, p + float3(0.0, r_camera, 0.0))) - uv;
@@ -430,14 +432,14 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
 
 // `--shadow-debug`: drawn straight into the twin (its colours), the twin times the result.
 fragment float4 fragment_shadow(Plain in [[stage_in]], SHADOW_INPUTS) {
-    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map);
+    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map, s.debug);
 }
 
 // The light alone, into a one-sample texture the twin's size (`Renderer::shadow_pass`): the twin
 // itself is multiplied by it in its next pass (`fragment_apply_light`), which loads and stores the
 // multisampled twin anyway.
 fragment float fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
-    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map).x;
+    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map, 0).x;
 }
 
 // The light of `fragment_shadow_light` at this pixel, for the twin to be multiplied by.
