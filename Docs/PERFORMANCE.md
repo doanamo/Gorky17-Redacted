@@ -21,13 +21,14 @@ Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3
 | `--log-pacing` (game option) | Per frame, in a visible window: game thread work and wait for the refresh, refreshes counted, how late the main thread counted one, the presenter's drawing time and its longest wait for a drawable, frames the window server showed and replaced unseen, mouse moves; window sizes. `pacing.rs` |
 | `fps` console command / `--fps` | On-screen overlay: frames a second, longest frame, game thread CPU, GPU time |
 
-Deterministic runs are not paced (the virtual clock never waits), so their wall time is the work. Real-time runs are paced at 60 Hz and show utilisation, not cost. Real-time GPU utilisation is system-wide and follows the GPU's clock, so it does not tell settings apart.
+Deterministic runs are not paced (the virtual clock never waits), so their wall time is the work. On a busy Mac, `/usr/bin/time -l`'s instructions retired tell two builds apart more steadily than frame times; its system time is not the game's work: the faster the game thread runs ahead of the window, the more window copies are made (`--log-bridge`'s `copies made`). Real-time runs are paced at 60 Hz and show utilisation, not cost. Real-time GPU utilisation is system-wide and follows the GPU's clock, so it does not tell settings apart.
 
 ## The Trabant battle
 
 The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idle battle, then a click that opens the facing arrows). Enemy attack turns (beams, lightning, tile effects) are not covered.
 
-- **Frame 4.7–5.3 ms unthrottled, CPU wait 0, GPU busy 6.0–6.6 ms.** The frame is limited by the CPU side, not the GPU: GPU savings don't shorten it.
+- **Frame about 4.0 ms unthrottled, CPU wait 0, GPU busy 6.0–6.6 ms, span about 3 ms.** The frame is limited by the CPU side, not the GPU: GPU savings don't shorten it. Busy sums the command buffers, which overlap; the span (first start to last end) is the GPU's real time. In a slower state of the Mac (other load, all times about 1.6 times longer) the frame is 6.6 ms; compare only within one session.
+- **A walk** (`03_museum`, edge-scrolling the camera; no profiling script yet): about 3 ms a frame unthrottled, the same scrolling as standing still, GPU busy about 4 ms. About 18 draws a frame against the battle's 76.
 - **Command buffers a frame:** background pass, shadow, 3D pass, flip, plus the shadow map's own (`shadow map` 0.7, `facing` 0.08, `smooth` 0.06 ms). The shadow buffer is 2.3 ms, of which 1.7–1.9 ms is the pass's fixed cost (MSAA load, store, resolve).
 - **Real time at 60 Hz** (`ProfilePower.sh`, battle repro): 31–32% of one core.
 - **Widescreen 854:** frame 5.5–5.7 ms, about 0.9–1.0 ms over 4:3, on the CPU (the frame is CPU-bound; the twin's extra width only adds GPU busy time). The game draws more of the scene in the wider view, the Unlock paints wider rows, and the battle panel is scaled to the frame's width (`widescreen.rs`, `draw_scaled`: about 0.2 ms each time the panel is drawn, most of it `scale_onto`). Full screen's cost over a window is this, not the resolution: the render scale keeps the twin's height near a large window's.
@@ -36,12 +37,13 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 
 | Share | What |
 |---|---|
-| ~20% | The game's own mesh drawing (`object_draw` `f_0044d310` → `mesh_part_draw` `f_004c65c0`): its Direct3D calls and mesh routines |
-| ~20% | `shadow_texture_upload` (`f_0040d150`), inclusive: the game rewrites the shadow texture every frame and we convert and upload it |
-| 7% | The Unlock (`paint_pixels`, `paint_depths`) |
-| 6% | `Renderer::draw` |
-| 4–6% | `memmove`: the paints' copies of the values into a Metal buffer |
-| ~3% | `smooth_models` |
+| ~55% | Inclusive, the game's own mesh drawing (`object_draw` `f_0044d310` → `mesh_part_draw` `f_004c65c0`): its mesh routines, its Direct3D calls and what they run in the runtime, of which the smooth models (`models::refine`) are ~11% and `Renderer::draw`'s own work ~1% |
+| ~16% | The Unlocks, inclusive: guest memory read (six 600 KB pictures a frame, Lock and Unlock), `paint_pixels` (~9% its own) |
+| ~9% | The game's MMX copy (`f_0041c3a0`) blitting the background: emulated MMX, its registers kept in memory |
+| ~5% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
+| ~2% | `memmove`: the paints' copies of the values into a Metal buffer |
+
+By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller).
 
 ## How a frame's Locks work
 
@@ -53,7 +55,8 @@ The bridge between the game's CPU drawing and the GPU, and the usual place a fra
 
 - **A read-back costs about 3.4 ms**, mostly as a synchronisation point: its command buffer waits behind the 3D pass and the MSAA resolve. The shrink shader's own work is about 0.2 ms, so a cheaper shader doesn't help; only skipping the read-back does.
 - **The one known reader of the picture under the interface** is the carried item's soft shadow (`sprite_shadow_draw` `f_0041bdb0`). No read-back for it: the Unlock recognises its darkened pixels and darkens the twin by the same factor on the GPU (`render/renderer.rs`, `shadow_alpha`). A read-back on every frame with a carried item drops a 120 Hz frame rate to 60 (user report).
-- **`paint_pixels` repaints about 305,000 of 307,200 pixels every frame**, because the shadow pass ends with `drawn_over` of the whole twin (`TODO.md`).
+- **`paint_pixels` repaints about 305,000 of 307,200 pixels every frame**, because the shadow pass covers the whole twin. The background's paint costs about 0.25 ms on the CPU (Trabant battle, timers around its steps): the changed and needed masks 0.05, the growth by the filter's reach 0.02, the values 0.12, the copies for MetalFX and the pass 0.06. Its per-pixel loops must stay vectorised: zipped loops or `bool` logic (`&&`, `if` on a `bool` slice) keep them scalar and two to three times slower; selects by masks of 0 or all ones, over slices cut to one length, vectorise (check a loop on its own with `rustc -O --emit asm`).
+- **Coverage of the draws** (which game pixels the GPU drew over) is only queued at each draw and marked at the next paint; the shadow pass's whole-twin cover drops the queue, so in a location frame the triangles' coverage is never worked out (marking it costs about 3% of the battle's game thread in `memset` alone).
 - **Main menu:** no read-back at all. Empty Locks are skipped and the border isn't drawn; GPU 2.0 ms a frame.
 
 ## The shadow pass
@@ -115,6 +118,8 @@ A frame shows at the display refresh after its `Flip`: the game thread works, th
 - **Marking fewer pixels as drawn over** (a bound from the Z-buffer and the casters): 55% fewer painted pixels, but the frame got 0.5 ms slower, because `paint_pixels`' loops cover the whole picture anyway. MetalFX's output also depends on the whole picture. To pay, `paint_pixels` must skip unchanged rows.
 - **Fewer shadow taps** (9 before 25): no measurable gain, since the early-out already skips most pixels, and it changed about 30 pixels a frame.
 - **A cheaper shrink shader:** about 0.2 ms of a read-back's cost; the rest is waiting (above).
+- **Compiler options:** `-O3` for the generated C, and fat LTO with one codegen unit for the runtime: no measurable change in the Trabant frame. Declaring `mem` constant to the generated C (it is set once before any game code runs) removes its reload before every guest access but measured no faster.
+- **`restrict` on the generated functions' `Cpu *c`** (guest registers kept in host registers across guest memory stores; game code is about a third of the game thread, and its registers live in memory): the game's code shrinks by 4%, but the Trabant battle and the museum walk then ran for 15 minutes at half a core each without reaching frame 1000 (11 s in all without it), so it needs the recompiler's care (which registers a function may keep, where they must be written back), not a blanket qualifier.
 
 ## Not measured
 

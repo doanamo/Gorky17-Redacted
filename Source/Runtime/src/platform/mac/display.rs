@@ -714,9 +714,11 @@ pub fn read_picture_rows_into(pixels: u32, pitch: u32, width: usize, height: usi
     for (y, row) in out.chunks_exact_mut(width).enumerate() {
         // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
         let Some(src) = bridge::windows::Buffer::at(pixels + y as u32 * pitch, 2 * width as u32) else { break };
+        // Zipped, not indexed: without bounds checks the compiler makes it a plain vector copy
+        // (a location frame reads up to seven pictures).
         src.with(|src| {
-            for (x, p) in row.iter_mut().enumerate() {
-                *p = u16::from_le_bytes([src[2 * x], src[2 * x + 1]]);
+            for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
+                *p = u16::from_le_bytes([b[0], b[1]]);
             }
         });
     }
