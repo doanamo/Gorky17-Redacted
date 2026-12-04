@@ -112,9 +112,9 @@ pub fn draw_sprite_frame(this: SpriteSet, x: i32, y: i32, frame: u32, part: Opti
 #[game_function(0x0041_bdb0, thiscall, sure, hook = replace)]
 pub fn sprite_shadow_draw(sprites: SpriteSet, x: i32, y: i32, frame: u32);
 
-/// Copies 16-bit pixels with MMX (8 bytes at a time); draw_sprite_row_mmx's copy.
-#[game_function(0x0041_c3a0, untyped, sure)]
-pub fn copy_pixels_mmx();
+/// Copies count 16-bit pixels (none unless count > 0) from `from` to `to`, forwards: more than 7 a pixel at a time until `to` is 8-byte aligned, then 8 bytes at a time with MMX (mm0 keeps the last 8; emms leaves the x87 top 0, all empty), then the rest; the background's rows (f_004308b0) and draw_sprite_row_mmx's copy. Hand-written: the sprite rows' loops after it write only cx or ax and go on with the whole register, so eax, ecx and edx as it leaves them matter.
+#[game_function(0x0041_c3a0, fastcall, sure)]
+pub fn copy_pixels_mmx(to: Option<Var<u16>>, from: Option<Var<u16>>, count: i32);
 
 /// draw_sprite_row for CPUs with MMX (0x659114): the same pixels, copied by copy_pixels_mmx.
 #[game_function(0x0041_c5a0, untyped, sure)]
