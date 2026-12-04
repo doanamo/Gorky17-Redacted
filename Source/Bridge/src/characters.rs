@@ -264,6 +264,14 @@ pub fn character_turn_step(this: Character) -> u32;
 #[game_function(0x0042_5150, untyped, sure)]
 pub fn character_queue_turn();
 
+/// Thiscall on a character (state, name, value): queues `ACTION_DRAW_STATE`.
+#[game_function(0x0042_5200, untyped, sure)]
+pub fn character_queue_draw_state();
+
+/// Thiscall on a character: queues `ACTION_END_STATE`.
+#[game_function(0x0042_52b0, untyped, sure)]
+pub fn character_queue_end_state();
+
 /// A character's death: sets `away`, then queues the animation "death" (kind 0x13), a step
 /// that waits for its end (0x1b), an `ACTION_WAIT` of the tuning variable actor_fade_delay's
 /// ticks and `ACTION_START_FADE`; the party is rebuilt when it is a hero (f_00481ce0).
@@ -337,9 +345,9 @@ pub fn character_draw(this: Character);
 pub const DRAW_ELECTRIFIED: u32 = 2;
 
 /// A step in a character's action queue (0x108 bytes): its kind, then what the kind needs.
-/// A stun gun's hit (f_00491920, weapons 0x34, 0x37, 0x5c) queues on the target: draw state
-/// `DRAW_ELECTRIFIED` (0x2d), its hit animation (0x13), `ACTION_WAIT` for 0x6b6864 ticks, then
-/// `ACTION_END_STATE`.
+/// A stun gun's hit (f_00491920, weapons 0x34, 0x37, 0x5c) queues on the target:
+/// `ACTION_DRAW_STATE` `DRAW_ELECTRIFIED`, its hit animation (0x13), `ACTION_WAIT` for 0x6b6864
+/// ticks, then `ACTION_END_STATE`.
 #[game_struct]
 pub struct QueuedAction {
     #[at(0x0)]
@@ -399,6 +407,9 @@ pub const ACTION_EFFECT: u32 = 0x20;
 pub const ACTION_PLACE: u32 = 10;
 /// A queued step that starts the death's fade-out (`fading`); done at once.
 pub const ACTION_START_FADE: u32 = 0x2c;
+/// A queued step that sets the draw state (`DRAW_ELECTRIFIED` for a stun gun's hit; 6, a fade
+/// in or out by +0x3260, for the Invisible's attack); done at once.
+pub const ACTION_DRAW_STATE: u32 = 0x2d;
 /// A queued step that ends the draw state (back to 0).
 pub const ACTION_END_STATE: u32 = 0x2e;
 

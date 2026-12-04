@@ -1,7 +1,7 @@
 //! enemy_turn.rs: shorter pauses in the enemies' turn. The game waits on fixed countdowns
 //! between the enemies' actions; each one it sets is cut to a share of its length (a third by
-//! default; the pause before the next enemy removed). Walking, attacks and their animations keep
-//! their own timing.
+//! default; the pause before the next enemy removed), and so is the Invisible's wait once it has
+//! faded out after its attack. Walking, attacks and their animations keep their own timing.
 //!
 //! **The original** (`RUNTIME.md`, "Enemy turn pauses"): the enemy turn mode's update
 //! (`enemy_turn_mode_update` `f_00454c80`, once per tick) runs the turn's controller
@@ -11,17 +11,22 @@
 //! - after an enemy whose plan ends in an attack, before the next enemy: 80 ticks;
 //! - after each start- or end-of-turn effect shown on a unit: 60 ticks;
 //! - the acting enemy's own countdown, for its action queue's wait actions before an attack:
-//!   15 ticks, then 45 with the camera on the attacker and the target.
+//!   15 ticks, then 45 with the camera on the attacker and the target;
+//! - the Invisible's attack (`attack_queue_steps`, class 0x78) ends with its fade-out and a wait
+//!   of 80 ticks in its own queue, which the turn waits for: the fade is over in about 17 ticks,
+//!   and nothing shows for the rest.
 //!
 //! **The hook** (`replace` on `enemy_turn_mode_update`, the original always runs after it):
 //! each tick, a countdown that has gone up since the last tick was just set, and is cut to the
 //! share (at least 1 tick unless the share is 0). The acting enemy's counter (the attacking
 //! one's while several enemies' plans play, enemy_moves.rs) is cut only while its current action
-//! is one of the two waits. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
+//! is one of the two waits; the Invisible's wait after its fade-out ends once it has run the share
+//! and the body is unseen (opacity 0). `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
 //! share of the pause after an attacking enemy (before the next one starts);
 //! `--no-faster-battles` keeps the original lengths.
 
 use bridge::battle::{self, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET};
+use bridge::characters::{ACTION_DRAW_STATE, ACTION_END_STATE, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::{Flow, Var};
 use std::sync::Mutex;
 
@@ -30,6 +35,9 @@ type Seen = Option<(Var<i32>, i32)>;
 
 /// Per countdown: what it was after the last tick.
 static SEEN: Mutex<[Seen; 4]> = Mutex::new([None; 4]);
+
+/// The wait after a fade-out under way: its index in the queue and its ticks when it started.
+static FADED_WAIT: Mutex<Option<(Character, u32, i32)>> = Mutex::new(None);
 
 /// Hook on `enemy_turn_mode_update`: cuts the countdowns set since the last tick. Always lets
 /// the original run.
@@ -49,8 +57,39 @@ pub fn update() -> Flow<u32> {
         let waiting = kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET;
         let what = if kind == ACTION_WAIT_SHOWING_TARGET { "showing the target" } else { "before an attack" };
         shorten(&mut seen[3], enemy.action_wait(), share, waiting, what);
+        end_faded_wait(enemy.character(), share);
     }
     Flow::RunOriginal
+}
+
+/// Ends the wait after a fade-out (`ACTION_DRAW_STATE`, `ACTION_WAIT`, `ACTION_END_STATE` in the
+/// queue: the Invisible's attack) once `share` percent of it has run and the body is unseen.
+fn end_faded_wait(character: Character, share: u32) {
+    let mut faded = FADED_WAIT.lock().unwrap();
+    let next = character.queue_read().get() % ACTION_QUEUE_LENGTH;
+    let index = (next + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH;
+    let current = character.action().get().filter(|&current| {
+        current == character.queued(index)
+            && current.kind().get() == ACTION_WAIT
+            && character.queued(index + ACTION_QUEUE_LENGTH - 1).kind().get() == ACTION_DRAW_STATE
+            && next != character.queue_write().get() % ACTION_QUEUE_LENGTH
+            && character.queued(next).kind().get() == ACTION_END_STATE
+    });
+    let Some(current) = current else {
+        *faded = None;
+        return;
+    };
+    let count = current.count().get();
+    let start = match *faded {
+        Some((c, i, start)) if c == character && i == index => start,
+        _ => count,
+    };
+    *faded = Some((character, index, start));
+    let run = start - count;
+    if share < 100 && count > 1 && character.opacity().get() == 0 && run as i64 * 100 >= start as i64 * share as i64 {
+        current.count().set(1);
+        eprintln!("gorky17: enemy turn: pause after fading out {start} -> {} ticks", run + 1);
+    }
 }
 
 /// Cuts `countdown` to `share` percent when it has gone up since the last check (or is new) and
