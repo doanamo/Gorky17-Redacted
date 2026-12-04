@@ -278,13 +278,13 @@ struct PaintScratch {
     needed: Vec<u8>,
     painted: Vec<u8>,
     across: Vec<u8>,
+    /// One row of MetalFX's picture (`upscale_key`), before it is compared with the last one.
+    row: Vec<u16>,
 }
 
-/// The last picture MetalFX upscaled (opaque 0xAARRGGBB, 640×480, in the buffer its input
-/// texture was copied from) and its output: the same picture again needs no upscale
-/// (`Renderer::upscaled_from`).
+/// MetalFX's last output and the input texture it was made from: the same picture again
+/// (`Renderer::upscale_key`) needs no upscale (`Renderer::upscaled_key`).
 struct UpscaleCache {
-    opaque: Buffer,
     input: Texture,
     output: Texture,
     size: (usize, usize),
@@ -523,11 +523,13 @@ pub struct Renderer {
     value_buffers: std::cell::RefCell<Reuse<Buffer>>,
     /// MetalFX's input (640×480) and output (the twins' size) textures (`upscaled`), for reuse.
     upscale_textures: Reuse<(Texture, Texture)>,
-    /// MetalFX's input pictures (`upscale_input`): the ones copied into an input texture, for
-    /// reuse, and one the GPU never got (the same picture as the cache's).
+    /// MetalFX's input pictures (0xAARRGGBB, copied into an input texture), for reuse.
     upscale_inputs: Reuse<Buffer>,
-    upscale_spare: Option<Buffer>,
     upscale_cache: Option<UpscaleCache>,
+    /// The game's colours (RGB 565, cols() × 480) of the last picture given to MetalFX: the
+    /// cache's, if there is one. Half the bytes of its 0xAARRGGBB values, which are made from
+    /// it only when the picture changed.
+    upscale_key: Vec<u16>,
     /// The all-depths paints' values buffers (`depth_values`), for reuse.
     depth_buffers: Reuse<Buffer>,
     /// The depths of the last all-depths paint and their values buffer (`paint_depths`), and
@@ -707,7 +709,7 @@ impl Renderer {
             value_buffers: std::cell::RefCell::new(Reuse::new()),
             upscale_textures: Reuse::new(),
             upscale_inputs: Reuse::new(),
-            upscale_spare: None,
+            upscale_key: Vec::new(),
             upscale_cache: None,
             depth_buffers: Reuse::new(),
             depth_cache: None,
@@ -1045,13 +1047,20 @@ impl Renderer {
             out_all[y0.saturating_sub(OVERLAY_REACH) * cols()..y0 * cols()].fill(0);
             out_all[y1 * cols()..(y1 + OVERLAY_REACH).min(H) * cols()].fill(0);
         }
-        // MetalFX's input (the background's paint): the same values, all opaque, written row by
-        // row with them (`upscaled_from`).
-        let input = (!overlay && filter == Filter::MetalFx).then(|| self.upscale_input());
-        // SAFETY: as `values` (`upscale_input`).
-        let mut opaque_all = input.as_ref().map(|b| unsafe { contents_mut::<u32>(b, total) });
         let rows = if overlay { y0..y1 } else { 0..H };
         let end = active.min(cols());
+        // MetalFX's picture (the background's paint): the colours the twin shows, black right of
+        // the frame's width, compared row by row with the last one's (`upscale_key`), which they
+        // replace. `same`: no row differs, so the cached upscale serves (`upscaled_key`).
+        let upscale = !overlay && filter == Filter::MetalFx;
+        let mut key = std::mem::take(&mut self.upscale_key);
+        let mut same = upscale && key.len() == total;
+        if upscale && key.len() != total {
+            key.clear();
+            key.resize(total, 0);
+        }
+        s.row.clear();
+        s.row.resize(cols(), 0);
         let t = &mut self.targets[index];
         for y in rows {
             let o = y * cols();
@@ -1068,6 +1077,7 @@ impl Renderer {
             let keep = if overlay { 0 } else { u32::MAX };
             {
                 let (px, ch, pa, mk, pc, dr, out) = (&px[..end], &ch[..end], &pa[..end], &mut mk[..end], &mut pc[..end], &mut dr[..end], &mut out[..end]);
+                let kr = &mut s.row[..end];
                 for (i, &p) in px.iter().enumerate() {
                     let unwritten = 1 ^ ch[i];
                     let m = mk[i] as u8;
@@ -1079,6 +1089,7 @@ impl Renderer {
                     pc[i] = (r & a16) | (pc[i] & !a16);
                     dr[i] = dr[i] as u8 & (1 ^ a) != 0;
                     out[i] = ((0xff00_0000 | v) & a32) | (v & keep & !a32);
+                    kr[i] = r;
                 }
             }
             if let (true, Some(b)) = (overlay, before) {
@@ -1101,9 +1112,11 @@ impl Renderer {
                 }
                 out[x] = 0;
             }
-            if let Some(opaque) = opaque_all.as_deref_mut() {
-                for (o, &v) in opaque[o..o + cols()].iter_mut().zip(out.iter()) {
-                    *o = v | 0xff00_0000;
+            if upscale {
+                let k = &mut key[o..o + cols()];
+                if *k != s.row[..] {
+                    k.copy_from_slice(&s.row);
+                    same = false;
                 }
             }
             let lo = pa[..end].iter().position(|&v| v != 0).unwrap_or(cols());
@@ -1112,6 +1125,7 @@ impl Renderer {
                 bounds = [bounds[0].min(lo), bounds[1].min(y), bounds[2].max(hi), bounds[3].max(y + 1)];
             }
         }
+        self.upscale_key = key;
         // A shifted picture reaches the twin's pixels beside its painted rectangle too.
         if shift != [0.0; 2] {
             bounds = [bounds[0].saturating_sub(1), bounds[1].saturating_sub(1), (bounds[2] + 1).min(cols()), (bounds[3] + 1).min(H)];
@@ -1126,7 +1140,7 @@ impl Renderer {
         if overlay {
             self.encode_full(encoder, &self.paint_overlay, &values, &self.fit(), self.depth_state(8, false));
         } else {
-            match input.and_then(|i| self.upscaled_from(i)) {
+            match upscale.then(|| self.upscaled_key(same)).flatten() {
                 Some(upscaled) => {
                     // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
                     unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
@@ -1157,38 +1171,39 @@ impl Renderer {
         }
     }
 
-    /// --filter metalfx: the whole 640×480 picture (`values`, opaque 0xAARRGGBB: the zoom's)
-    /// upscaled by MetalFX (`upscaled_from`).
-    fn upscaled(&mut self, values: &[u32]) -> Option<Texture> {
+    /// --filter metalfx: the whole 640×480 picture (`key`, the game's colours: the zoom's)
+    /// upscaled by MetalFX (`upscaled_key`).
+    fn upscaled(&mut self, key: Vec<u16>) -> Option<Texture> {
         if self.filter != Filter::MetalFx {
             return None;
         }
-        let input = self.upscale_input();
-        // SAFETY: a buffer no command buffer uses (`upscale_input`), of cols() × 480 values.
-        unsafe { contents_mut::<u32>(&input, values.len()) }.copy_from_slice(values);
-        self.upscaled_from(input)
+        let same = key == self.upscale_key;
+        self.upscale_key = key;
+        self.upscaled_key(same)
     }
 
-    /// A buffer for MetalFX's input picture (cols() × 480 values), for the caller to fill: one
-    /// the GPU is done with, or a new one.
-    fn upscale_input(&mut self) -> Buffer {
-        let bytes = cols() * H * 4;
-        self.upscale_spare
-            .take()
-            .filter(|b| b.length() == bytes)
-            .or_else(|| self.upscale_inputs.take_fitting(|b| b.length() == bytes))
-            .unwrap_or_else(|| new_buffer(&self.device, bytes))
-    }
-
-    /// --filter metalfx: the whole 640×480 picture (`opaque`, from `upscale_input`: every value
-    /// 0xffRRGGBB) upscaled by MetalFX to the twins' size, in a command buffer committed now, so
-    /// before the open pass that reads it: the picture copied into MetalFX's input texture on
-    /// the GPU (no texture upload on the CPU), then upscaled. A new output each time (a pass may
-    /// paint more than once). None: other filters, or MetalFX can't (said once; then sharp
+    /// --filter metalfx: the whole 640×480 picture in `upscale_key` upscaled by MetalFX to the
+    /// twins' size, in a command buffer committed now, so before the open pass that reads it:
+    /// the picture's opaque 0xAARRGGBB values copied into MetalFX's input texture on the GPU (no
+    /// texture upload on the CPU), then upscaled. A new output each time (a pass may paint more
+    /// than once). `same`: the picture is the one of the cached output, if any (the background
+    /// of a camera standing still): MetalFX's spatial upscale is a function of its input, so
+    /// that output serves. None: other filters, or MetalFX can't (said once; then sharp
     /// bilinear).
-    fn upscaled_from(&mut self, opaque: Buffer) -> Option<Texture> {
+    fn upscaled_key(&mut self, same: bool) -> Option<Texture> {
         if self.filter != Filter::MetalFx {
             return None;
+        }
+        let size = (self.size.0 as usize, self.size.1 as usize);
+        if let Some(c) = self.upscale_cache.as_ref().filter(|c| same && c.size == size) {
+            return Some(c.output.clone());
+        }
+        // The cached output is another picture's now: its textures are free again when the open
+        // pass that may read it is done (it runs after the upscale).
+        if let Some(old) = self.upscale_cache.take() {
+            if let Some(p) = &self.pass {
+                self.upscale_textures.keep((old.input, old.output), p.commands.clone());
+            }
         }
         if self.upscaler.as_ref().is_none_or(|u| u.size != self.size || u.input != (cols() as u32, H as u32)) {
             match Upscaler::new(&self.device, (cols() as u32, H as u32), self.size) {
@@ -1200,19 +1215,13 @@ impl Renderer {
                 }
             }
         }
-        let u = self.upscaler.as_ref().expect("upscaler");
-        let size = (self.size.0 as usize, self.size.1 as usize);
-        // The same picture again (the background of a camera standing still): MetalFX's spatial
-        // upscale is a function of its input, so the last output serves.
         let n = cols() * H;
-        // SAFETY: the cache's buffer is only read by the GPU (its copy into the input texture),
-        // the new one not at all yet; both hold `n` values.
-        let same = |c: &UpscaleCache| c.size == size && c.opaque.length() == opaque.length() && unsafe { contents_mut::<u32>(&c.opaque, n) == contents_mut::<u32>(&opaque, n) };
-        if let Some(c) = self.upscale_cache.as_ref().filter(|c| same(c)) {
-            let output = c.output.clone();
-            self.upscale_spare = Some(opaque);
-            return Some(output);
+        let opaque = self.upscale_inputs.take_fitting(|b| b.length() == n * 4).unwrap_or_else(|| new_buffer(&self.device, n * 4));
+        // SAFETY: a buffer no command buffer uses (`take_fitting`), of `n` values.
+        for (o, &k) in unsafe { contents_mut::<u32>(&opaque, n) }.iter_mut().zip(&self.upscale_key) {
+            *o = 0xff00_0000 | widen565(k);
         }
+        let u = self.upscaler.as_ref().expect("upscaler");
         let (input, output) = match self.upscale_textures.take().filter(|(_, o)| (o.width(), o.height()) == size) {
             Some(pair) => pair,
             None => (
@@ -1233,15 +1242,8 @@ impl Renderer {
         u.encode_into(&commands, &input, &output);
         commands.commit();
         self.committed("upscale", &commands);
-        // This picture and its output are the cache now; the ones it replaces are free again when
-        // the open pass that may read the output is done (it runs after the upscale).
-        let new = UpscaleCache { opaque, input, output: output.clone(), size };
-        if let Some(old) = self.upscale_cache.replace(new) {
-            if let Some(p) = &self.pass {
-                self.upscale_textures.keep((old.input, old.output), p.commands.clone());
-                self.upscale_inputs.keep(old.opaque, p.commands.clone());
-            }
-        }
+        self.upscale_inputs.keep(opaque, commands.clone());
+        self.upscale_cache = Some(UpscaleCache { input, output: output.clone(), size });
         Some(output)
     }
 
@@ -1389,14 +1391,14 @@ impl Renderer {
         let cols = cols();
         let (x2, y2) = (x2.clamp(x1 + 1, cols), y2.clamp(y1 + 1, H));
         // Row by row: the pixels inside the bounds, their edge repeated beyond.
-        let mut values = Vec::with_capacity(cols * H);
+        let mut key = Vec::with_capacity(cols * H);
         for y in 0..H {
             let row = &picture[y.clamp(y1, y2 - 1) * cols..][..cols];
-            let (left, right) = (0xff00_0000 | widen565(row[x1]), 0xff00_0000 | widen565(row[x2 - 1]));
-            values.extend(std::iter::repeat_n(left, x1));
-            values.extend(row[x1..x2].iter().map(|&p| 0xff00_0000 | widen565(p)));
-            values.extend(std::iter::repeat_n(right, cols - x2));
+            key.extend(std::iter::repeat_n(row[x1], x1));
+            key.extend_from_slice(&row[x1..x2]);
+            key.extend(std::iter::repeat_n(row[x2 - 1], cols - x2));
         }
+        let values: Vec<u32> = key.iter().map(|&p| 0xff00_0000 | widen565(p)).collect();
         let encoder = self.encoder(target, depth);
         let mut fit = self.fit();
         // The stretch covers the frame's first `width` game pixels of the twin.
@@ -1404,7 +1406,7 @@ impl Renderer {
         let magnified = (fit[0] / (rect[2] - rect[0]).max(1.0)).min(fit[1] / (rect[3] - rect[1]).max(1.0));
         let params = [fit[0], fit[1], magnified.floor().max(1.0), fit[3], rect[0], rect[1], rect[2], rect[3]];
         let depth_state = self.depth_state(8, false);
-        match self.upscaled(&values) {
+        match self.upscaled(key) {
             Some(upscaled) => {
                 // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
                 unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
