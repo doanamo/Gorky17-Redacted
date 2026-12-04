@@ -38,7 +38,7 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 | Share | What |
 |---|---|
 | ~55% | Inclusive, the game's own mesh drawing (`object_draw` `f_0044d310` → `mesh_part_draw` `f_004c65c0`): its mesh routines, its Direct3D calls and what they run in the runtime, of which the smooth models (`models::refine`) are ~11% and `Renderer::draw`'s own work ~1% |
-| ~16% | The Unlocks, inclusive: guest memory read (six 600 KB pictures a frame, Lock and Unlock), `paint_pixels` (~9% its own) |
+| ~16% | The Unlocks, inclusive: guest memory read (five 600 KB pictures a frame: the colour Locks, every Unlock), `paint_pixels` (~9% its own) |
 | ~9% | The game's MMX copy (`f_0041c3a0`) blitting the background: emulated MMX, its registers kept in memory |
 | ~5% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
 | ~2% | `memmove`: the paints' copies of the values into a Metal buffer |
@@ -48,7 +48,7 @@ By kind, about a third of the game thread is the game's recompiled code and abou
 ## How a frame's Locks work
 
 The bridge between the game's CPU drawing and the GPU, and the usual place a frame's time goes. In a Trabant frame (`location_frame` `f_004205b0`):
-1. **Z-buffer Lock:** the game writes all 307,200 depths. No read-back; the Unlock repaints every depth, reusing last frame's values buffer when they are equal (`--no-skip-depth-lock` reads them back).
+1. **Z-buffer Lock:** the game writes all 307,200 depths. No read-back and no read of memory; the Unlock repaints every depth, reusing last frame's values buffer when they are equal, and the shadow pass takes that buffer (`--no-skip-depth-lock` reads them back).
 2. **Background colour Lock** (return address 0x420837): nothing drawn on the GPU yet, so no read-back. The game blits the whole background on the CPU, and the Unlock paints it onto the twin, moved by the camera's fraction while it is between pixels (`camera.rs`; bilinear when upscaled, every pixel repainted): during the opening cutscene's pan no cost shows against whole-pixel steps (`--log-bridge` with `--log-camera`, median GPU time of the frames where the camera moves, which varies by about 1 ms from run to run, and a single run now and then by 5), nor for a still camera holding a fraction (the first battle at 768 after an edge scroll against `--whole-pixel-camera`, frames at that camera position). MetalFX's upscale is reused while the picture stays the same.
 3. **About 76 GPU draws:** characters and shadows. Vertices and indices come from a 1 MB arena per pass, except the shadow pass's own buffers.
 4. **Interface Lock** (0x420a3a): no read-back. Memory keeps the background, flipped with `MARK`, and only the pixels the game writes (about 39,000, the bottom rows) are blended over the twin (`--no-skip-interface-lock` reads it back). The twin is then "lagging": any other Lock of it (save thumbnail, screen copy), `sync` (zoom, screenshots, hashes) or a resize reads it back first.

@@ -530,6 +530,10 @@ pub struct Renderer {
     upscale_cache: Option<UpscaleCache>,
     /// The depths of the last all-depths paint and their values buffer (`paint_depths`).
     depth_cache: Option<(Vec<u16>, Buffer)>,
+    /// The Z-buffer surface whose guest memory holds `depth_cache`'s depths: set by its
+    /// all-depths paint at the Unlock and by `scenery_values`, cleared by its next Lock or
+    /// shrink. The shadow pass then takes the cache without reading the Z-buffer again.
+    depth_cache_current: Option<u32>,
     /// The Z-buffer read for the shadow pass (`scenery_values`), kept between frames.
     scenery_scratch: Vec<u16>,
     vertex_arena: std::cell::RefCell<Arena>,
@@ -700,6 +704,7 @@ impl Renderer {
             upscale_textures: Reuse::new(),
             upscale_cache: None,
             depth_cache: None,
+            depth_cache_current: None,
             scenery_scratch: Vec::new(),
             vertex_arena: std::cell::RefCell::new(Arena { current: None, pool: Reuse::new() }),
         })
@@ -1366,6 +1371,10 @@ impl Renderer {
     /// these depths (the game writes the same ones every frame while the camera stands still),
     /// else a new one, which then stands in the depth cache. No allocation in steady state.
     pub fn scenery_values(&mut self, z: Mem) -> Buffer {
+        if let Some((_, b)) = self.depth_cache.as_ref().filter(|_| self.depth_cache_current == Some(z.surface)) {
+            return b.clone();
+        }
+        self.depth_cache_current = Some(z.surface);
         crate::platform::mac::display::read_picture_rows_into(z.pixels, z.pitch, cols(), H, &mut self.scenery_scratch);
         if let Some((_, b)) = self.depth_cache.as_ref().filter(|(d, _)| *d == self.scenery_scratch) {
             return b.clone();
@@ -2020,6 +2029,9 @@ impl Renderer {
         }
         self.overlay_locked.remove(&surface.surface);
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
+        if is_depth {
+            self.depth_cache_current = None;
+        }
         let index = self.target_index(surface.surface);
         if index.is_none() && !is_depth {
             return;
@@ -2078,7 +2090,15 @@ impl Renderer {
             write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
             self.studied.insert(surface.surface);
         }
-        let picture = self.read_pooled(surface);
+        // The Z-buffer's all-depths repaint doesn't compare with the picture at the Lock: it
+        // isn't read (an empty one), unless a log or study looks at it.
+        let picture = if is_depth && self.depth_repaint && !self.log && !self.studied.contains(&surface.surface) {
+            let mut p = self.pictures.pop().unwrap_or_default();
+            p.clear();
+            p
+        } else {
+            self.read_pooled(surface)
+        };
         self.locked.insert(surface.surface, picture);
     }
 
@@ -2171,17 +2191,22 @@ impl Renderer {
         if after == before && !repaint {
             return;
         }
+        // An empty picture at the Lock (not read, `lock`): every pixel counts as changed.
+        let before = Some(before).filter(|b| b.len() == after.len());
         // The world's shift applies to the render target's picture and depths; another surface
         // (the zoom's) is moved by its stretch.
         let shift = self.world().unwrap_or([0.0; 2]);
         if depth.is_some_and(|d| d.surface == surface.surface) {
             let encoder = self.encoder(target, depth);
-            self.paint_depths(&encoder, after, Some(before), repaint, shift);
+            self.paint_depths(&encoder, after, before, repaint, shift);
+            if repaint {
+                self.depth_cache_current = Some(surface.surface);
+            }
         } else if self.target_index(surface.surface).is_some() {
             let encoder = self.encoder(surface, depth);
             let index = self.target_index(surface.surface).expect("target");
             let shift = if surface.surface == target.surface && !overlay { shift } else { [0.0; 2] };
-            let needed = self.paint_pixels(&encoder, index, after, Some(before), overlay, shift);
+            let needed = self.paint_pixels(&encoder, index, after, before, overlay, shift);
             if self.log {
                 eprintln!("bridge: painted {needed} pixels the twin did not show yet");
             }
@@ -2220,6 +2245,7 @@ impl Renderer {
             }
             write_picture(d.pixels, d.pitch, &depths);
             self.depth_newer = false;
+            self.depth_cache_current = None;
         }
     }
 

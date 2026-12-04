@@ -169,8 +169,9 @@ pub struct DirectDraw {
     blocks: Vec<(&'static str, u32)>,
     /// Texture objects (IDirect3DTexture2) and the surface each belongs to.
     pub textures: std::collections::BTreeMap<u32, u32>,
-    /// On the Direct3D path: every method call counted ("Interface::Method", or a draw's details), printed
-    /// at the end (print_census): what the Direct3D path uses.
+    /// On the Direct3D path with --trace: every method call counted ("Interface::Method", or a draw's
+    /// details), printed at the end (print_census): what the Direct3D path uses. Only with --trace:
+    /// formatting its keys at every call cost about 1% of the game thread.
     pub census: std::collections::BTreeMap<String, u64>,
     /// The surface of the texture set on stage 0 (SetTexture), 0 for none.
     pub texture0: u32,
@@ -513,7 +514,8 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
     let s = crate::state();
     let (dd, heap) = (&mut s.ddraw, &mut s.k32.heap);
     let this = c.arg(0);
-    if s.direct3d {
+    let census = s.direct3d && s.trace;
+    if census {
         *dd.census.entry(format!("{interface}::{method}")).or_default() += 1;
     }
     let Some(obj) = dd.object(this) else {
@@ -1031,7 +1033,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             // (texture addressing, f_0040a400), which then draws with its own code.
             let (state, value) = (c.arg(1), c.arg(2));
             dd.render_states.insert(state, value);
-            if s.direct3d {
+            if census {
                 *dd.census.entry(format!("  SetRenderState {state} = {value:#x}")).or_default() += 1;
             }
             if s.trace {
@@ -1254,25 +1256,29 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                             }
                         }
                     }
-                    (None, _) => *dd.census.entry(format!("  {method}: vertex format {fvf:#x} not drawn")).or_default() += 1,
+                    (None, _) if census => *dd.census.entry(format!("  {method}: vertex format {fvf:#x} not drawn")).or_default() += 1,
                     _ => {}
                 }
             }
             if method.starts_with("Draw") {
-                // (this, primitive type, vertex format, ...): counted by type and format.
-                let (kind, fvf) = (c.arg(1), c.arg(2));
-                let vertices = if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" { c.arg(4) } else { 0 };
-                *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: calls")).or_default() += 1;
-                *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: vertices")).or_default() += vertices as u64;
-                if method == "DrawIndexedPrimitive" {
-                    *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: indices")).or_default() += c.arg(6) as u64;
+                if census {
+                    // (this, primitive type, vertex format, ...): counted by type and format.
+                    let (kind, fvf) = (c.arg(1), c.arg(2));
+                    let vertices = if method == "DrawPrimitive" || method == "DrawIndexedPrimitive" { c.arg(4) } else { 0 };
+                    *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: calls")).or_default() += 1;
+                    *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: vertices")).or_default() += vertices as u64;
+                    if method == "DrawIndexedPrimitive" {
+                        *dd.census.entry(format!("  {method} type {kind} fvf {fvf:#x}: indices")).or_default() += c.arg(6) as u64;
+                    }
                 }
             } else if method == "SetTextureStageState" {
                 // (this, stage, state, value): stage 0's coordinate set and addressing are kept
                 // (its addressing as the render states that are the same setting); the rest
                 // counted only.
                 let (stage, state, value) = (c.arg(1), c.arg(2), c.arg(3));
-                *dd.census.entry(format!("  SetTextureStageState stage {stage} state {state} = {value:#x}")).or_default() += 1;
+                if census {
+                    *dd.census.entry(format!("  SetTextureStageState stage {stage} state {state} = {value:#x}")).or_default() += 1;
+                }
                 if stage == 0 {
                     match state {
                         // The low word is the set; the high word's flags (generated
@@ -1292,8 +1298,10 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 if c.arg(1) == 0 {
                     dd.texture0 = dd.textures.get(&texture).copied().unwrap_or(0);
                 }
-                let size = dd.textures.get(&texture).copied().and_then(|t| dd.surface(t)).map(|t| format!("{}x{} format {:#x}/{:#x}", t.width, t.height, t.format[1], t.format[3]));
-                *dd.census.entry(format!("  SetTexture stage {} {}", c.arg(1), size.unwrap_or_else(|| if texture == 0 { "none".into() } else { "unknown".into() }))).or_default() += 1;
+                if census {
+                    let size = dd.textures.get(&texture).copied().and_then(|t| dd.surface(t)).map(|t| format!("{}x{} format {:#x}/{:#x}", t.width, t.height, t.format[1], t.format[3]));
+                    *dd.census.entry(format!("  SetTexture stage {} {}", c.arg(1), size.unwrap_or_else(|| if texture == 0 { "none".into() } else { "unknown".into() }))).or_default() += 1;
+                }
             }
             c.ret(n, DD_OK);
         }
@@ -1357,10 +1365,10 @@ fn read_vertices(fvf: u32, vertices: u32, count: u32, set: u32) -> Option<Vec<cr
     )
 }
 
-/// On the Direct3D path: the census of its calls, printed at the end of a run.
+/// On the Direct3D path with --trace: the census of its calls, printed at the end of a run.
 pub fn print_census() {
     let s = crate::state();
-    if !s.direct3d {
+    if !s.direct3d || !s.trace {
         return;
     }
     eprintln!("gorky17: Direct3D census ({} frames):", s.ddraw.frames);
