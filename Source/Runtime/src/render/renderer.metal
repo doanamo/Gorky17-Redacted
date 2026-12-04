@@ -442,6 +442,35 @@ fragment float fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
     return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map, 0).x;
 }
 
+// `--shadow-light-scale N`: the light at every Nth twin pixel (texel i: twin pixel N i + N / 2),
+// with that pixel's depth, for `fragment_light_upscale`.
+fragment float2 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
+    float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
+    float d = DEPTH_READ(uint2(pixel), 0);
+    return float2(shadow_light(pixel + 0.5, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map, 0).x, d);
+}
+
+// The low light scaled up to every twin pixel: the 2 x 2 nearest low texels, bilinear, each only
+// where its depth is this pixel's (the same surface: a character's light doesn't bleed onto the
+// ground beside it, nor the ground's onto it); none on this pixel's surface, the nearest in depth.
+fragment float fragment_light_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
+                                      texture2d<float> low [[texture(1)]], constant float &scale [[buffer(0)]]) {
+    float d = DEPTH_READ(uint2(in.position.xy), 0);
+    float2 t = (in.position.xy - floor(scale * 0.5) - 0.5) / scale;
+    float2 i0 = floor(t), w = t - i0;
+    int2 last = int2(low.get_width() - 1, low.get_height() - 1);
+    float sum = 0.0, weight = 0.0, nearest = 1.0, nearest_gap = 1e9;
+    for (int j = 0; j <= 1; j++)
+        for (int i = 0; i <= 1; i++) {
+            float2 v = low.read(uint2(clamp(int2(i0) + int2(i, j), int2(0), last))).xy;
+            float gap = abs(v.y - d);
+            float b = (i == 0 ? 1.0 - w.x : w.x) * (j == 0 ? 1.0 - w.y : w.y);
+            if (gap < 0.0005) { sum += b * v.x; weight += b; }
+            if (gap < nearest_gap) { nearest_gap = gap; nearest = v.x; }
+        }
+    return weight > 0.0 ? sum / weight : nearest;
+}
+
 // The light of `fragment_shadow_light` at this pixel, for the twin to be multiplied by.
 fragment float4 fragment_apply_light(Plain in [[stage_in]], texture2d<float> light [[texture(0)]]) {
     return float4(float3(light.read(uint2(in.position.xy)).x), 1.0);

@@ -482,6 +482,11 @@ pub struct Renderer {
     apply_light: Pipeline,
     /// The light of the last shadow pass, one sample a twin pixel (R32Float, the twin's size).
     light: Option<Texture>,
+    /// `--shadow-light-scale N`: the light at every Nth twin pixel (`fragment_shadow_light_low`),
+    /// and the upscale into `light`.
+    shadow_light_low: Pipeline,
+    light_upscale: Pipeline,
+    light_low: Option<Texture>,
     /// The twin whose next pass is to be multiplied by `light` first (`apply_light`).
     pending_light: Option<Mem>,
     stretch_upscaled: Pipeline,
@@ -663,6 +668,8 @@ impl Renderer {
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_shadow: {e}"))?
         };
         let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
+        let shadow_light_low = pipeline("vertex_full", "fragment_shadow_light_low", &[MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
         let apply_light = {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -727,6 +734,9 @@ impl Renderer {
             shadow_light,
             apply_light,
             light: None,
+            shadow_light_low,
+            light_upscale,
+            light_low: None,
             pending_light: None,
             pass: None,
             locked: HashMap::new(),
@@ -1539,11 +1549,18 @@ impl Renderer {
         if !debug && self.light.as_ref().is_none_or(|l| (l.width(), l.height()) != (w, h)) {
             self.light = Some(texture(&self.device, MTLPixelFormat::R32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
         }
+        // `--shadow-light-scale N`: the light at every Nth pixel first (`light_low`, with its
+        // depths), then scaled up into `light` by depth (`fragment_light_upscale`).
+        let scale = crate::state().shadow_light_scale.max(1) as usize;
+        let low = (!debug && scale > 1).then(|| (w.div_ceil(scale), h.div_ceil(scale)));
+        if let Some((lw, lh)) = low.filter(|&size| self.light_low.as_ref().is_none_or(|l| (l.width(), l.height()) != size)) {
+            self.light_low = Some(texture(&self.device, MTLPixelFormat::RG32Float, lw, lh, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
+        }
         // SAFETY: attachment 0 exists; the textures are live.
         unsafe {
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             let t = &self.targets[index];
-            match (&t.samples, &self.light) {
+            match (&t.samples, if low.is_some() { &self.light_low } else { &self.light }) {
                 (_, Some(l)) if !debug => {
                     // Every pixel is written (one triangle over the whole texture).
                     c.setTexture(Some(l));
@@ -1565,7 +1582,7 @@ impl Renderer {
         }
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
-        encoder.setRenderPipelineState(if debug { &self.shadow } else { &self.shadow_light });
+        encoder.setRenderPipelineState(if debug { &self.shadow } else if low.is_some() { &self.shadow_light_low } else { &self.shadow_light });
         let feet = if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet };
         let feet_bytes = std::mem::size_of_val(feet);
         let feet_buffer = (feet_bytes > 4096).then(|| buffer(&self.device, feet));
@@ -1587,9 +1604,29 @@ impl Renderer {
             }
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 3);
             encoder.setFragmentBuffer_offset_atIndex(Some(smooth), 0, 4);
+            let scale = scale as f32;
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 5);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         encoder.endEncoding();
+        if let (Some(_), Some(light), Some(light_low)) = (low, &self.light, &self.light_low) {
+            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+            // SAFETY: attachment 0 exists; the textures are live and as the shader declares them.
+            unsafe {
+                let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+                c.setTexture(Some(light));
+                c.setLoadAction(MTLLoadAction::DontCare);
+                c.setStoreAction(MTLStoreAction::Store);
+                let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+                encoder.setRenderPipelineState(&self.light_upscale);
+                encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
+                encoder.setFragmentTexture_atIndex(Some(light_low), 1);
+                let scale = scale as f32;
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 0);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+                encoder.endEncoding();
+            }
+        }
         commands.commit();
         self.committed("shadow", &commands);
         if !debug {
@@ -2641,6 +2678,7 @@ impl Renderer {
         self.end_pass();
         self.pending_light = None;
         self.light = None;
+        self.light_low = None;
         self.targets.clear();
         self.size = wanted;
         self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");

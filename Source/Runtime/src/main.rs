@@ -461,6 +461,9 @@ pub struct State {
     /// edge's radius on the scenery, black 0 to white the widest, characters grey; 10: green where
     /// the map named the caster whose feet the soft edge grows from, red where the nearest feet).
     pub shadow_debug: u32,
+    /// --shadow-light-scale N: the shadow pass's light at 1/N of the twin's size, scaled up by depth
+    /// (render/renderer.rs, `shadow_pass`): 2 by default, 1 the full size (for comparing).
+    pub shadow_light_scale: u32,
     /// `--dump-shadow-map DIR`: every 100th shadow map saved as a picture (render/shadows/map.rs).
     pub dump_shadow_map: Option<std::path::PathBuf>,
     /// --texture-scale <1|2|4>: the Direct3D textures upscaled by MetalFX that many times
@@ -561,7 +564,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -971,6 +974,7 @@ fn game() {
         shadow_strength: setting("--shadow-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         shadow_body: setting("--shadow-body", |v| v.parse().ok().filter(|v: &f32| (0.0..=1.0).contains(v))),
         shadow_debug: value("--shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
+        shadow_light_scale: value("--shadow-light-scale").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=4).contains(v)).unwrap_or(2),
         texture_scale: if on("--upscale-textures") { setting("--texture-scale", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4].contains(v))) } else { 1 },
         direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()).filter(|v: &f32| (1.0..=8.0).contains(v)),
         msaa: setting("--msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),

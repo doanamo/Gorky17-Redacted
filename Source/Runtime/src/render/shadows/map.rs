@@ -860,9 +860,10 @@ fn vertex_facing_into(model: &[[f32; 3]], swapped: &[bool], groups: &MeshGroups,
 /// both.
 const STRENGTH: f32 = 0.45;
 const BIAS: f32 = 0.003;
-/// The shadow maps' soft edge at a shadow's tip, times `--shadow-penumbra` (0.075): 0.15 of the
-/// shadow's length (the game's shadows' soft edge keeps 0.075 and its square growth).
-const TIP_SPREAD: f32 = 2.0;
+/// The shadow maps' soft edge at a shadow's tip, times `--shadow-penumbra` (0.075): 0.07 of the
+/// shadow's length (0.15 blurred the tips too much; the game's shadows' soft edge keeps 0.075
+/// and its square growth).
+const TIP_SPREAD: f32 = 0.07 / 0.075;
 
 /// The shader's `ShadowParams` (render/renderer.rs), 144 bytes.
 #[repr(C)]
