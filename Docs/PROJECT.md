@@ -122,7 +122,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - The runtime names no game address (game code, the C runtime, unknown code, globals) and no struct offset: each gets a declaration in the bridge, with a doc comment, even when only guessed. Pointers are fine, as the bridge's typed handles. Windows' and DirectX's own values (constants, GUIDs, structures) are declared in `bridge::windows` too, a module per API; the runtime keeps only its own choices. `CheckBoundary.sh` enforces it.
 - Code the game copies (20 routines) or generates at run time (pixel converters) runs as hand-written C that reads the patched values.
 - No re-implementation: the game stays recompiled C, and changes come by progressive hooking. A hooked function is declared with `hook = entry` or `hook = replace` in its bridge declaration (the recompiler writes the call from that), and has exactly one hook in `Source/Runtime/src/hooks.rs` (the bridge checks it at startup); `Source/Native/hooks.txt` has the `width` patches.
-- The recompiler is touched only when the game shows a mistake. No Unicorn; Rosetta stays removed.
+- The recompiler is touched when the game shows a mistake, or to make the generated code faster without changing what it does: the deterministic runs' logs and the runtime tests' pictures stay identical, and the recompiler's tests compare the faster form with the plain one. No Unicorn; Rosetta stays removed.
 - Builds are incremental, by contents: an object is recompiled only when its key (MD5 of compiler options, headers and C file) changes, and links rerun only when their inputs changed.
 
 **Battle replays**

@@ -42,7 +42,7 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 | ~13% | The game's MMX copy (`f_0041c3a0`) blitting the background: emulated MMX, its registers kept in memory |
 | ~4% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
 
-By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller).
+By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the x87 registers live in host registers within a function and `restrict` lets clang keep guest registers across guest memory stores (`RECOMPILER.md`), but the integer registers still go through the `Cpu` struct at every call, and `mem` is loaded again after every guest store.
 
 ## How a frame's Locks work
 
@@ -120,7 +120,6 @@ A frame shows at the display refresh after its `Flip`: the game thread works, th
 - **Fewer shadow taps** (9 before 25): no measurable gain, since the early-out already skips most pixels, and it changed about 30 pixels a frame.
 - **A cheaper shrink shader:** about 0.2 ms of a read-back's cost; the rest is waiting (above).
 - **Compiler options:** `-O3` for the generated C, and fat LTO with one codegen unit for the runtime: no measurable change in the Trabant frame. Declaring `mem` constant to the generated C (it is set once before any game code runs) removes its reload before every guest access but measured no faster.
-- **`restrict` on the generated functions' `Cpu *c`** (guest registers kept in host registers across guest memory stores; game code is about a third of the game thread, and its registers live in memory): the game's code shrinks by 4%, but the Trabant battle and the museum walk then ran for 15 minutes at half a core each without reaching frame 1000 (11 s in all without it), so it needs the recompiler's care (which registers a function may keep, where they must be written back), not a blanket qualifier.
 
 ## Not measured
 

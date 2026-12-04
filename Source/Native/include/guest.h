@@ -428,9 +428,42 @@ static inline void fpu_pop(Cpu *c) {
 static inline void fpu_cc(Cpu *c, uint16_t cc) { c->fpu.status = (uint16_t)((c->fpu.status & ~FPU_CC) | cc); }
 
 /* fnstsw: the status word with the current top in bits 11-13. */
-static inline uint16_t fpu_status(Cpu *c) {
-    return (uint16_t)((c->fpu.status & ~0x3800) | (c->fpu.top & 7) << 11);
+static inline uint16_t fpu_status_top(Cpu *c, uint32_t top) {
+    return (uint16_t)((c->fpu.status & ~0x3800) | (top & 7) << 11);
 }
+static inline uint16_t fpu_status(Cpu *c) { return fpu_status_top(c, c->fpu.top); }
+
+/* The x87 stack in local variables (RECOMPILER.md, "x87 stack in locals"). A function that uses
+ * the x87 copies the eight registers into x87_s[] at entry, numbered from the entry's top
+ * (x87_s[k] is st[(x87_t0 + k) & 7]), and counts its own pushes and pops in x87_d, so ST(i) is
+ * x87_s[(x87_d + i) & 7]. x87_d is a constant at every point of the function, so clang keeps
+ * the registers in host registers. x87_full is `full` in the same numbering. X87_OUT writes
+ * the state back to c->fpu (before calls, returns and helpers that read it); X87_IN reads it
+ * again afterwards, keeping x87_d and moving x87_t0 to the callee's new top. X87_IN_AFTER(n)
+ * first counts the n values the callee is known to leave (the recompiler's guess: right or
+ * wrong, the result is the same, but a right one keeps x87_d constant where paths meet). */
+static inline uint32_t x87_rotate(uint32_t bits, uint32_t by) {
+    by &= 7;
+    return ((bits << by) | (bits >> ((8 - by) & 7))) & 0xff;
+}
+#define X87_LOCALS \
+    uint32_t x87_t0 = 0, x87_d = 0, x87_full = 0; double x87_s[8]; X87_IN()
+#define X87_IN() do { \
+        x87_t0 = (c->fpu.top - x87_d) & 7; \
+        for (uint32_t k_ = 0; k_ < 8; k_++) x87_s[k_] = c->fpu.st[(x87_t0 + k_) & 7]; \
+        x87_full = x87_rotate(c->fpu.full, 8 - x87_t0); \
+    } while (0)
+#define X87_OUT() do { \
+        for (uint32_t k_ = 0; k_ < 8; k_++) c->fpu.st[(x87_t0 + k_) & 7] = x87_s[k_]; \
+        c->fpu.top = (x87_t0 + x87_d) & 7; c->fpu.full = x87_rotate(x87_full, x87_t0); \
+    } while (0)
+#define X87_IN_AFTER(n) do { x87_d = (x87_d - (n)) & 7; X87_IN(); } while (0)
+#define LST(i) (x87_s[(x87_d + (i)) & 7])
+#define LTOP ((x87_t0 + x87_d) & 7)
+#define LPUSH(v) do { \
+        double v_ = (v); x87_d = (x87_d - 1) & 7; x87_s[x87_d] = v_; x87_full |= 1u << x87_d; \
+    } while (0)
+#define LPOP() do { x87_full &= ~(1u << x87_d); x87_d = (x87_d + 1) & 7; } while (0)
 
 /* fcom/fcomp/fcompp/ftst: C3 C2 C0 = 000 greater, 001 less, 100 equal, 111 unordered (NaN). */
 static inline void fpu_compare(Cpu *c, double a, double b) {

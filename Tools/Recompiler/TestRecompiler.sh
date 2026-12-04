@@ -171,6 +171,24 @@ expect "known answers: bug caught: paddw subtracts" "$(known_mutation guest 's/u
 expect "known answers: bug caught: movd keeps the upper half" "$(known_mutation snippets '/snippet_movd_eax/,/^}/s/= (uint64_t)c->eax;/= (c->fpu.mm[0] \& 0xffffffff00000000ull) | c->eax;/')" movd_eax
 expect "known answers: bug caught: fldl2e as a float" "$(known_mutation snippets '/snippet_fldl2e/,/^}/s/fpu_push(c, 1.44269504088896340736);/fpu_push(c, 1.44269504088896340736f);/')" fldl2e
 
+echo "== x87 stack in locals: every x87 form and calls, against the stack in c->fpu (no Rosetta needed)"
+$CC -ISource/Native/tests Source/Native/tests/test_x87_locals.c "$out/fpu_snippets.c" -o "$out/test_x87_locals"
+"$out/test_x87_locals" > "$out/test_x87_locals.txt" || true
+expect "x87 locals: checks passed"        "$(grep -c '^  ok' "$out/test_x87_locals.txt" | tr -d ' ')" 88
+expect "x87 locals: checks failed"        "$(grep -c '^  FAIL' "$out/test_x87_locals.txt" | tr -d ' ')" 0
+x87_local_mutation() { # <sed edit of guest.h> -> names of the failing cases
+    mkdir -p "$out/x87_local_mutations"
+    cp Source/Native/include/guest.h "$out/x87_local_mutations/guest.h"
+    sed -i '' "$1" "$out/x87_local_mutations/guest.h"
+    if cmp -s "$out/x87_local_mutations/guest.h" Source/Native/include/guest.h; then echo "not applied"; return; fi
+    # The mutated guest.h first: $CC's own -I would find the original.
+    clang -std=c11 -O2 -Wall -Wextra -Werror -I"$out/x87_local_mutations" -ISource/Native/include -ISource/Native/tests Source/Native/tests/test_x87_locals.c "$out/fpu_snippets.c" -o "$out/x87_local_mutations/test"
+    "$out/x87_local_mutations/test" | grep '^  FAIL' | awk '{print $2}' | paste -sd, - || true
+}
+expect "x87 locals: bug caught: callee's top ignored" "$(x87_local_mutation 's/x87_t0 = (c->fpu.top - x87_d) \& 7;/x87_t0 = c->fpu.top;/')" calls_with_hints,calls_with_wrong_hints
+expect "x87 locals: bug caught: full not rotated back (cases)" "$(x87_local_mutation 's/c->fpu.full = x87_rotate(x87_full, x87_t0);/c->fpu.full = x87_full;/' | tr , '\n' | wc -l | tr -d ' ')" 85
+expect "x87 locals: bug caught: push leaves a register empty" "$(x87_local_mutation 's/x87_s\[x87_d\] = v_; x87_full |= 1u << x87_d;/x87_s[x87_d] = v_;/')" fld_m32,fld_m64,fld_m80,fld_st0,fld_sti,fild_m32,fild_m64,fldz,fld1,fldpi
+
 echo "== The whole game: BuildGame.sh into a build folder of this test run"
 rm -rf "$out/Build/Generated" "$out/Build/Objects"  # a fresh build (FFmpeg is kept): BuildGame.sh would otherwise reuse them
 Source/BuildGame.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
@@ -178,7 +196,9 @@ B=$out/Build
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 30
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0
 expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8439
-expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" _setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_frame_extra,rt_replaced,rt_resume_pop,rt_resume_push,sin,tan
+# __stack_chk_*: the C library's stack guard, for the few functions whose x87 locals stay an
+# array on the host stack (RECOMPILER.md, "x87 stack in locals").
+expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" __stack_chk_fail,__stack_chk_guard,_setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_frame_extra,rt_replaced,rt_resume_pop,rt_resume_push,sin,tan
 # Width patches (hooks.txt `width`, widescreen): each named immediate becomes
 # (value + rt_frame_extra()); a patch on an instruction without that immediate, or on an
 # address that is no instruction, stops the build.
@@ -213,7 +233,7 @@ expect "cpu detection: mismatches"        "$(grep -c '^  FAIL' "$out/test_cpu_de
 # Rebuild only the C file with the detection against a guest.h with that bug, and expect it.
 mkdir -p "$out/cpu_mutation"
 sed 's/    c->eflags_other = v \& (1u << 18 | 1u << 21);/    c->eflags_other = 0;/' Source/Native/include/guest.h > "$out/cpu_mutation/guest.h"
-detection_file=$(grep -l '^void f_00470750(Cpu \*c) {' "$B/Generated"/code_*.c)
+detection_file=$(grep -l '^void f_00470750(Cpu \*restrict c) {' "$B/Generated"/code_*.c)
 clang -std=c11 -O2 -I"$out/cpu_mutation" -I"$B/Generated" -c "$detection_file" -o "$out/cpu_mutation/detection.o"
 ld -r -o "$out/cpu_mutation/game.o" "$out/cpu_mutation/detection.o" $(ls "$B/Objects"/code_*.o "$B/Objects/dispatch.o" | grep -v "/$(basename "$detection_file" .c).o$")
 $CC Source/Native/tests/test_cpu_detection.c "$out/cpu_mutation/game.o" "$B/Objects/native.o" -o "$out/cpu_mutation/test"

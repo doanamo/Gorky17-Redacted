@@ -29,7 +29,7 @@ out = sys.argv[2] if len(sys.argv) > 2 else None
 STRONG = re.compile(r"\b(280h|27Fh|1E0h|1DFh|44200000h|43F00000h)\b", re.I)  # 640, 639, 480, 479, 640.0f, 480.0f
 WEAK = re.compile(r"\b(140h|0F0h|F0h|43A00000h|43700000h)\b", re.I)  # 320, 240, 320.0f, 240.0f
 GLOBALS = re.compile(r"\[(53D52Ch|53D530h|51CBC0h|51CBC4h|53D664h|53D668h)\]", re.I)
-FUNC = re.compile(r"^(?:static )?void (f_[0-9a-f]{8})\(Cpu \*c\)")
+FUNC = re.compile(r"^(?:static )?void (f_[0-9a-f]{8})\(Cpu \*(?:restrict )?c\)")
 INSN = re.compile(r"/\* ([0-9a-f]{8}): (.*?) \*/")
 
 names = {f"f_{a:08x}": n for a, n in FunctionNames.names().items()}

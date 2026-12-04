@@ -18,7 +18,7 @@ import FunctionNames  # noqa: E402
 fn = sys.argv[1].lower().replace("0x", "").rjust(8, "0")
 gen = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "Build", "Generated")
 names = FunctionNames.names()
-head = re.compile(r"^(?:static )?void f_" + fn + r"\(Cpu \*c\)")
+head = re.compile(r"^(?:static )?void f_" + fn + r"\(Cpu \*(?:restrict )?c\)")
 n = 0
 for path in sorted(glob.glob(os.path.join(gen, "code_*.c"))):
     inside = False

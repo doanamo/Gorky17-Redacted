@@ -161,6 +161,9 @@ pub struct Program {
     /// row's bytes, 960 for a 16-bit picture's, 1/2 for a centre) of `rt_frame_extra()`, the
     /// frame's width beyond 640 (widescreen), from the hooks file's `width` lines.
     pub width_patches: HashMap<u64, (u64, u64, u64)>,
+    /// How many values each function leaves on the x87 stack (1 for a function that returns a
+    /// float, -1 for `_ftol`, which pops its argument); functions not listed leave none.
+    pub x87_effects: HashMap<u64, i32>,
 }
 
 /// From Exceptions.json: functions with try blocks and their catch handlers ("funclets"),
@@ -305,9 +308,99 @@ impl Program {
             resume.insert(*entry, targets);
         }
         let continuation_jumps = exceptions.continuation_jumps.iter().copied().collect();
-        let mut p = Program { functions, added, from_pointers, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps, entry_hooks: HashSet::new(), replace_hooks: HashSet::new(), width_patches: HashMap::new() };
+        let mut p = Program { functions, added, from_pointers, decoded, entries, flags: FlagLinks::default(), resume, continuation_jumps, entry_hooks: HashSet::new(), replace_hooks: HashSet::new(), width_patches: HashMap::new(), x87_effects: HashMap::new() };
         p.flags = p.find_flag_links();
+        p.x87_effects = p.find_x87_effects();
         p
+    }
+
+    /// Each function's x87 stack effect (`x87_effects`), repeated until no function changes
+    /// (callees first). Only a hint for keeping the x87 stack in locals: after a call, the locals
+    /// count the callee's values, so the depth stays a constant where paths meet. Correctness
+    /// doesn't depend on it (`X87_IN` reads the real top), so anything unclear counts as 0.
+    fn find_x87_effects(&self) -> HashMap<u64, i32> {
+        let mut effects = HashMap::new();
+        for _ in 0..20 {
+            let mut changed = false;
+            for fi in 0..self.functions.len() {
+                let entry = self.functions[fi].entry;
+                let effect = self.x87_effect(fi, &effects).unwrap_or(0);
+                if effect != effects.get(&entry).copied().unwrap_or(0) {
+                    if effect == 0 {
+                        effects.remove(&entry);
+                    } else {
+                        effects.insert(entry, effect);
+                    }
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        effects
+    }
+
+    /// The x87 depth at every return of function `fi` (pushes minus pops since the entry), if all
+    /// paths agree and every instruction's effect is known; calls count the callees' `effects`.
+    fn x87_effect(&self, fi: usize, effects: &HashMap<u64, i32>) -> Option<i32> {
+        let d = &self.decoded[fi];
+        let callee = |t: u64| effects.get(&t).copied().unwrap_or(0);
+        let mut depth: HashMap<u64, i32> = HashMap::new();
+        let mut result: Option<i32> = None;
+        let mut work = vec![(self.functions[fi].entry, 0)];
+        while let Some((ip, at)) = work.pop() {
+            let Some(&i) = d.index.get(&ip) else { continue };
+            match depth.get(&ip) {
+                Some(&seen) if seen == at => continue,
+                Some(_) => return None,
+                None => depth.insert(ip, at),
+            };
+            let ins = &d.instrs[i];
+            let mut after = at;
+            if instruction::x87_form(ins).is_some() {
+                if instruction::is_mmx(ins) {
+                    return None;
+                }
+                let info = ins.fpu_stack_increment_info();
+                if info.conditional() || (info.writes_top() && info.increment() == 0) {
+                    return None;
+                }
+                after -= info.increment();
+            }
+            // Where the code goes on: (Some(address), depth) inside the function, (None, depth)
+            // when it leaves (`ret`, or a jump to another function's entry).
+            let mut next: Vec<(Option<u64>, i32)> = Vec::new();
+            let mut to = |target: u64, depth: i32| {
+                if d.index.contains_key(&target) {
+                    next.push((Some(target), depth));
+                } else if self.entries.contains(&target) {
+                    next.push((None, depth + callee(target)));
+                }
+            };
+            match ins.flow_control() {
+                FlowControl::Return => next.push((None, after)),
+                FlowControl::Call => to(ins.next_ip(), after + callee(ins.near_branch_target())),
+                FlowControl::UnconditionalBranch => to(ins.near_branch_target(), after),
+                FlowControl::ConditionalBranch => {
+                    to(ins.near_branch_target(), after);
+                    to(ins.next_ip(), after);
+                }
+                FlowControl::IndirectBranch => match d.switches.get(&ip) {
+                    Some(targets) => targets.iter().for_each(|&t| to(t, after)),
+                    None => next.push((None, after)),
+                },
+                _ => to(ins.next_ip(), after),
+            }
+            for (target, depth) in next {
+                match target {
+                    Some(t) => work.push((t, depth)),
+                    None if result.is_some_and(|r| r != depth) => return None,
+                    None => result = Some(depth),
+                }
+            }
+        }
+        result
     }
 
     /// Starting at instruction `start` of function `fi`, is a flag read before something sets it?
@@ -392,6 +485,9 @@ struct Context<'a> {
     calls: BTreeSet<u64>,
     /// This function has a resume point, which every exit must drop.
     resume: bool,
+    /// This function keeps the x87 stack in locals (guest.h `X87_LOCALS`): the state goes back to
+    /// `c->fpu` before every call and exit, and is read again after a call.
+    x87_local: bool,
 }
 
 impl Context<'_> {
@@ -413,12 +509,34 @@ impl Context<'_> {
         }
     }
 
+    /// Before a call or an exit: the x87 stack back into `c->fpu` (when it is in locals).
+    fn x87_out(&self) -> &'static str {
+        if self.x87_local {
+            "X87_OUT(); "
+        } else {
+            ""
+        }
+    }
+
+    /// After a call: the x87 stack read again from `c->fpu` (when it is in locals).
+    fn x87_in(&self) -> &'static str {
+        if self.x87_local {
+            " X87_IN();"
+        } else {
+            ""
+        }
+    }
+
     /// Calling a function directly: pass flags in / take flags back when linked.
     fn call(&mut self, target: u64) -> String {
         self.calls.insert(target);
         let before = if self.p.flags.takes.contains(&target) { "c->flags = f; " } else { "" };
         let after = if self.p.flags.returns.contains(&target) { " f = c->flags;" } else { "" };
-        format!("{before}f_{target:08x}(c);{after}")
+        let x87_in = match self.p.x87_effects.get(&target) {
+            Some(n) if self.x87_local => format!(" X87_IN_AFTER({n});"),
+            _ => self.x87_in().to_string(),
+        };
+        format!("{}{before}f_{target:08x}(c);{after}{x87_in}", self.x87_out())
     }
 
     /// `goto` for a target inside this function; a tail call for another function's entry.
@@ -439,10 +557,13 @@ impl Context<'_> {
     /// Instructions that change the flow of control; everything else goes to instruction.rs.
     fn translate(&mut self, ins: &Instruction) -> instruction::Rule {
         match ins.flow_control() {
+            FlowControl::Next if self.x87_local && instruction::x87_form(ins).is_some() => {
+                instruction::translate(ins).map(|code| instruction::x87_local(&code))
+            }
             FlowControl::Next => instruction::translate(ins),
             FlowControl::Return => {
                 let pop = 4 + if ins.op_count() == 1 { ins.immediate16() as u32 } else { 0 };
-                Ok(format!("{}c->esp += {pop}; {}", self.flags_out(), self.exit()))
+                Ok(format!("{}{}c->esp += {pop}; {}", self.x87_out(), self.flags_out(), self.exit()))
             }
             FlowControl::UnconditionalBranch => self.jump_to(ins.near_branch_target()),
             FlowControl::ConditionalBranch => {
@@ -464,9 +585,11 @@ impl Context<'_> {
             }
             // The target is read before the return address is pushed (`call [esp+8]`).
             FlowControl::IndirectCall => Ok(format!(
-                "{{ uint32_t t = {}; push32(c, 0x{:x}u); dispatch(c, t); }}",
+                "{{ uint32_t t = {}; push32(c, 0x{:x}u); {}dispatch(c, t);{} }}",
                 operand(ins, 0, 32)?,
-                ins.next_ip()
+                ins.next_ip(),
+                self.x87_out(),
+                self.x87_in()
             )),
             FlowControl::IndirectBranch => {
                 if ins.op_kind(0) == OpKind::Memory && ins.memory_index() != Register::None {
@@ -476,11 +599,11 @@ impl Context<'_> {
                 // The C runtime's jump to the continuation after a catch: back to the function
                 // that catches, leaving every newer C function at once (Design section 9).
                 if self.p.continuation_jumps.contains(&ins.ip()) {
-                    return Ok(format!("rt_continue(c, {});", operand(ins, 0, 32)?));
+                    return Ok(format!("{}rt_continue(c, {});", self.x87_out(), operand(ins, 0, 32)?));
                 }
                 // jmp [import] or jmp eax: a tail call to whatever is there.
                 let pop = if self.resume { "rt_resume_pop(c, &r); " } else { "" };
-                Ok(format!("{pop}dispatch(c, {}); return;", operand(ins, 0, 32)?))
+                Ok(format!("{pop}{}dispatch(c, {}); return;", self.x87_out(), operand(ins, 0, 32)?))
             }
             FlowControl::Interrupt if ins.mnemonic() == Mnemonic::Int3 => Ok(format!("rt_fatal(c, 0x{:x}u, \"int3\");", ins.ip())),
             other => Err(format!("flow control {other:?} ({})", format!("{:?}", ins.mnemonic()).to_lowercase())),
@@ -548,6 +671,12 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
         labels: BTreeSet::new(),
         calls: BTreeSet::new(),
         resume: continuations.is_some(),
+        // The x87 stack in locals: for functions that use the x87, but not MMX (MMX instructions
+        // reset the stack in c->fpu) and not with a resume point (a longjmp back into the
+        // function would find the locals as they were at setjmp).
+        x87_local: continuations.is_none()
+            && d.instrs.iter().any(|i| instruction::x87_form(i).is_some())
+            && !d.instrs.iter().any(instruction::is_mmx),
     };
     // The runtime finds a function's resume point by its frame: ebp = esp at entry - 4. That
     // holds for the standard prologue `push ebp; mov ebp, esp`, which every function with a
@@ -607,7 +736,9 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
 
     // Pass 2: write the function.
     let mut formatter = IntelFormatter::new();
-    let mut code = format!("void f_{:08x}(Cpu *c) {{\n    Flags f = {{0}};\n    (void)f;\n", f.entry);
+    // `restrict`: nothing but `c` and the functions called with it changes the Cpu while the
+    // function runs (RECOMPILER.md), so clang may keep its fields in registers across guest stores.
+    let mut code = format!("void f_{:08x}(Cpu *restrict c) {{\n    Flags f = {{0}};\n    (void)f;\n", f.entry);
     if p.flags.takes.contains(&f.entry) {
         code.push_str("    f = c->flags; /* this function reads flags its caller set */\n");
     }
@@ -616,6 +747,9 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
     }
     if p.replace_hooks.contains(&f.entry) {
         writeln!(code, "    if (rt_replaced(c, 0x{:x}u)) return; /* replacement hook (declared in the bridge) */", f.entry).unwrap();
+    }
+    if cx.x87_local {
+        code.push_str("    X87_LOCALS;\n");
     }
     if let Some(targets) = continuations {
         // Resume point (Design section 9): 0 when the function starts; after a catch in this

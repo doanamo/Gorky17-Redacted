@@ -11,6 +11,12 @@ How the x86 code of `gorky17.exe` becomes C, and the hand-written C it relies on
 ## Guest memory and CPU state (`Source/Native/include/guest.h`)
 - Guest memory accesses use types with clang's `aligned(1)` and `may_alias`: the game does unaligned reads and reads the same bytes as different types, which plain C pointer casts forbid.
 - Rust's copy of the CPU struct is checked at startup against the C compiler's layout.
+- **`Cpu *restrict c`** in every generated function: clang may keep guest registers in host registers across guest memory stores (guest memory never overlaps the `Cpu`). It relies on `*c` changing only through `c` and through the functions the code calls, which get `c`; the bridge reaches the Cpu through its thread-local only inside such calls.
+- **x87 stack in locals** (`X87_LOCALS` in guest.h), in every function that uses the x87 but not MMX and has no resume point:
+  - At entry the 8 registers are copied into locals numbered from the entry's top; pushes and pops move a local depth. clang folds the depth to a constant at each point and keeps the registers in host registers, so the recompiler needs no depth analysis for correctness.
+  - The state goes back to `c->fpu` before every call, exit and helper that reads it (`fxam`, the transcendental instructions, `fnstenv`/`fnsave`/`fldenv`/`frstor`), and is read again after; `fnstsw` gets the top from the locals. Compares, `fist` and the control word work on `c->fpu` directly.
+  - After a call the real top is read again, so a callee may push or pop any number of values. The recompiler's guess of each callee's effect (1 for a function returning a float, -1 for `_ftol`, which pops its argument) only keeps the depth constant where paths meet; a wrong guess costs speed, not correctness. Where the depth still varies (callees of unclear effect), clang keeps that function's x87 registers in a local array instead.
+  - Excluded: MMX instructions reset the x87 top in `c->fpu`; a `longjmp` back into a function with a resume point would find its locals as they were at `setjmp`.
 
 ## Instructions
 - **Flags:** computed per function; clang removes unused flag work (Design section 4).
@@ -51,6 +57,7 @@ The C runtime's startup runs from the entry point 0x4f6676, then the static init
 
 ## Tests
 - **`Tools/Recompiler/TestRecompiler.sh`:** generated code against the whole game with a minimal PE loader (switches, `strstr`, dispatch, stack pointer after calls); the game's library and memory functions vs. the Mac's; CPU detection; a throw through `Cache::get` 0x410bb0; known answers for MMX and `fldl2e` from Intel's manual; coverage, refusals, width patches, planted bugs in `exceptions.c`.
+  - **x87 stack in locals** (`test_x87_locals.c`, native): every x87 form of `fpu_cases.h` runs translated both ways, the stack in `c->fpu` and in locals, from the same random states; the whole Cpu and the memory must match bit for bit. Calls that push, pop and change registers below the top run with right and wrong effect guesses.
   - **Against real x86 under Rosetta:** flag helpers, string instructions, every x87/MMX form the game uses (translated by `snippets`). Rosetta is not installed on this Mac (removed by the macOS 27.2.1 update), so these are skipped and reported as skipped. Rosetta leaves the x87 top unchanged on MMX instructions (Intel says 0), so MMX cases don't compare the top.
 - **`Source/Native/TestCopiedCode.sh`:** for several sets of patch values a patched exe is translated by the recompiler as the reference, and the C must leave the same memory and kept registers; a changed copy and the 0x43d506 bug path stop.
 - Most test groups check themselves with planted bugs that must fail exactly the affected cases.

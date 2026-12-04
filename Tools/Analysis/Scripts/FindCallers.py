@@ -22,7 +22,7 @@ if "--dir" in args:
     gen = args[i + 1]
     del args[i:i + 2]
 names = FunctionNames.names()
-FUNC = re.compile(r"^(?:static )?void f_([0-9a-f]{8})\(Cpu \*c\)")
+FUNC = re.compile(r"^(?:static )?void f_([0-9a-f]{8})\(Cpu \*(?:restrict )?c\)")
 INSN = re.compile(r"/\* ([0-9a-f]{8}): (.*?) \*/")
 holder, calls = {}, []
 for path in sorted(glob.glob(os.path.join(gen, "code_*.c"))):

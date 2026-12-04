@@ -138,9 +138,7 @@ fn int_type(bits: u32) -> &'static str {
 /// instructions. Every form the game uses gets its own test case (Source/Native/tests/fpu_cases.h).
 pub fn x87_form(ins: &Instruction) -> Option<String> {
     let name = format!("{:?}", ins.mnemonic()).to_lowercase();
-    let mmx = |n: u32| ins.op_kind(n) == OpKind::Register && (Register::MM0..=Register::MM7).contains(&ins.op_register(n));
-    let is_mmx = ins.mnemonic() == Mnemonic::Emms || (0..ins.op_count()).any(mmx);
-    if !(name.starts_with('f') || name == "wait" || is_mmx) {
+    if !(name.starts_with('f') || name == "wait" || is_mmx(ins)) {
         return None;
     }
     let ops: Vec<String> = (0..ins.op_count())
@@ -156,6 +154,34 @@ pub fn x87_form(ins: &Instruction) -> Option<String> {
         })
         .collect();
     Some(if ops.is_empty() { name } else { format!("{name} {}", ops.join(",")) })
+}
+
+/// An MMX instruction (it has an MMX register operand, or is `emms`).
+pub fn is_mmx(ins: &Instruction) -> bool {
+    let mmx = |n: u32| ins.op_kind(n) == OpKind::Register && (Register::MM0..=Register::MM7).contains(&ins.op_register(n));
+    ins.mnemonic() == Mnemonic::Emms || (0..ins.op_count()).any(mmx)
+}
+
+/// An x87 instruction's C for a function that keeps the x87 stack in locals (guest.h,
+/// `X87_LOCALS`): the stack registers, pushes and pops work on the locals; a helper that reads
+/// or changes the stack in `c->fpu` gets the state written back before and read again after.
+/// Only the helpers below leave the stack alone (they use the status and control words).
+pub fn x87_local(code: &str) -> String {
+    let code = code
+        .replace("ST(", "LST(")
+        .replace("fpu_push(c, ", "LPUSH(")
+        .replace("fpu_pop(c)", "LPOP()")
+        .replace("fpu_status(c)", "fpu_status_top(c, LTOP)");
+    let keeps_stack = ["fpu_compare(", "fpu_fist32(", "fpu_fist64(", "fpu_status_top(", "fpu_load80(", "fpu_store80("];
+    let mut rest = code.as_str();
+    while let Some(at) = rest.find("fpu_") {
+        rest = &rest[at..];
+        if !keeps_stack.iter().any(|k| rest.starts_with(k)) {
+            return format!("X87_OUT(); {code} X87_IN();");
+        }
+        rest = &rest[4..];
+    }
+    code
 }
 
 /// C expression for x87 operand `n` as a double: a stack register `ST(i)`, or a memory value
