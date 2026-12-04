@@ -114,10 +114,10 @@ for n in 1 2 3 4 5; do
     # The reference really has the patched values in its code: once per surface routine; image
     # A's offset and the third channel's image-B shift for the cross-fade.
     awk '/^void f_/{on = ($2 ~ /^f_0040c/)} on' "$dir/ref.c" > "$dir/ref_surface.c"   # the three surface routines only
-    expect "set $n: reference uses the patches" "$(grep -c "c->ebp = $(printf '0x%x' "$steps")u;" "$dir/ref_surface.c" | tr -d ' '),$(grep -c "c->ebx = M32(c->esi + $(printf '0x%x' "$below_a")u);" "$dir/ref_surface.c" | tr -d ' '),$(grep -c "c->edx = M32(c->esi + $(printf '0x%x' "$below_b")u);" "$dir/ref_surface.c" | tr -d ' ')" 3,3,3
+    expect "set $n: reference uses the patches" "$(grep -c "r.ebp = $(printf '0x%x' "$steps")u;" "$dir/ref_surface.c" | tr -d ' '),$(grep -c "r.ebx = M32(r.esi + $(printf '0x%x' "$below_a")u);" "$dir/ref_surface.c" | tr -d ' '),$(grep -c "r.edx = M32(r.esi + $(printf '0x%x' "$below_b")u);" "$dir/ref_surface.c" | tr -d ' ')" 3,3,3
     ce=$(echo "$fade_csv" | cut -d, -f15); cf=$(echo "$fade_csv" | cut -d, -f16)
     [ "$ce" = f1 ] && op=psllw || op=psrlw
-    expect "set $n: cross-fade reference uses the patches" "$(grep -c "M64(c->esi + $(printf '0x%x' "$image_a")u)" "$dir/ref.c" | tr -d ' '),$(grep -c "c->fpu.mm\[1\] = mmx_$op(c->fpu.mm\[1\], $((16#$cf))u);" "$dir/ref.c" | tr -d ' ')" 1,1
+    expect "set $n: cross-fade reference uses the patches" "$(grep -c "M64(r.esi + $(printf '0x%x' "$image_a")u)" "$dir/ref.c" | tr -d ' '),$(grep -c "c->fpu.mm\[1\] = mmx_$op(c->fpu.mm\[1\], $((16#$cf))u);" "$dir/ref.c" | tr -d ' ')" 1,1
     # Every z-buffer spot (17 instructions in the 16 span routines) now holds the test's z-buffer.
     expect "set $n: span reference uses the patches" "$(grep -c '0x30000000u' "$dir/ref.c" | tr -d ' ')" 17
     # shellcheck disable=SC2086

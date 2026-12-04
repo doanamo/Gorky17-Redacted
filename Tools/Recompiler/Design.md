@@ -48,7 +48,7 @@ Because we ship prebuilt binaries (decided 2026-11-13), the recompiler runs only
 - **Arguments stay on the guest stack, exactly as on x86.** A `call` pushes a real return address onto the guest stack (`esp -= 4; M32(esp) = 0x401239;`) and calls the C function; `ret 8` pops it and adds 8 to `esp`.
   - This handles cdecl, stdcall, `this` in `ecx` and variable arguments without knowing any function's signature.
   - It matters because Ghidra's calling conventions are mostly "unknown" (Phase 1, step 2), and the C runtime's exception code reads return addresses from the stack.
-- Generated code keeps the x87 stack in local variables inside a function and writes it back around calls (`Docs/RECOMPILER.md`); the integer registers stay in the struct.
+- Generated code keeps the general registers and the x87 stack in local variables inside a function and writes them back around calls (`Docs/RECOMPILER.md`).
 
 ## 4. Flags
 x86 instructions set flags (zero, sign, carry, overflow…), but most flags are overwritten before anything reads them.
@@ -128,7 +128,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
   (`rt_resume_push` must be a macro around `_setjmp`: `setjmp` only works when called in the function itself.)
 - **The runtime** keeps the resume points as a per-thread stack. At a C runtime continuation site (`jmp eax` with a frame and a target), it finds the entry for that guest frame, drops every newer entry (those functions are being skipped), and calls `_longjmp(entry, target)`. `_setjmp`/`_longjmp` don't save the signal mask, which makes them faster on macOS.
 - **Why this is safe here:**
-  - C local variables changed after `setjmp` are unreliable after `longjmp`. Generated code keeps all CPU state in the `Cpu` struct and guest memory, never in locals across calls (the x87 locals are written back before every call, and functions with a resume point don't use them), and code after a continuation reloads everything from there.
+  - C local variables changed after `setjmp` are unreliable after `longjmp`. Generated code keeps all CPU state in the `Cpu` struct and guest memory, never in locals across calls (the register and x87 locals are written back before every call, and functions with a resume point don't use them), and code after a continuation reloads everything from there.
   - Cost: one `_setjmp` per call of those 25 functions (mostly WinMain and loaders), nothing elsewhere.
   - WebAssembly: Emscripten supports `setjmp`/`longjmp`.
 - **The catch: `longjmp` jumps over Rust functions** (`RaiseException`, and any Rust code that called back into generated code). See the rules in section 15.

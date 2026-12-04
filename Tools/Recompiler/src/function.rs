@@ -488,6 +488,9 @@ struct Context<'a> {
     /// This function keeps the x87 stack in locals (guest.h `X87_LOCALS`): the state goes back to
     /// `c->fpu` before every call and exit, and is read again after a call.
     x87_local: bool,
+    /// This function keeps the general registers in locals (guest.h `GPR_LOCALS`), written back
+    /// to the Cpu before every call and exit and read again after a call.
+    gpr_local: bool,
 }
 
 impl Context<'_> {
@@ -509,22 +512,20 @@ impl Context<'_> {
         }
     }
 
-    /// Before a call or an exit: the x87 stack back into `c->fpu` (when it is in locals).
-    fn x87_out(&self) -> &'static str {
-        if self.x87_local {
-            "X87_OUT(); "
-        } else {
-            ""
-        }
+    /// Before a call or an exit: what is in locals back into the Cpu.
+    fn out(&self) -> String {
+        format!("{}{}", if self.gpr_local { "GPR_OUT(); " } else { "" }, if self.x87_local { "X87_OUT(); " } else { "" })
     }
 
-    /// After a call: the x87 stack read again from `c->fpu` (when it is in locals).
-    fn x87_in(&self) -> &'static str {
-        if self.x87_local {
-            " X87_IN();"
-        } else {
-            ""
-        }
+    /// After calling `target` (None: through dispatch): what is in locals read again from the Cpu.
+    fn back_in(&self, target: Option<u64>) -> String {
+        let gpr = if self.gpr_local { " GPR_IN();" } else { "" };
+        let x87 = match target.and_then(|t| self.p.x87_effects.get(&t)) {
+            _ if !self.x87_local => String::new(),
+            Some(n) => format!(" X87_IN_AFTER({n});"),
+            None => " X87_IN();".to_string(),
+        };
+        format!("{gpr}{x87}")
     }
 
     /// Calling a function directly: pass flags in / take flags back when linked.
@@ -532,11 +533,7 @@ impl Context<'_> {
         self.calls.insert(target);
         let before = if self.p.flags.takes.contains(&target) { "c->flags = f; " } else { "" };
         let after = if self.p.flags.returns.contains(&target) { " f = c->flags;" } else { "" };
-        let x87_in = match self.p.x87_effects.get(&target) {
-            Some(n) if self.x87_local => format!(" X87_IN_AFTER({n});"),
-            _ => self.x87_in().to_string(),
-        };
-        format!("{}{before}f_{target:08x}(c);{after}{x87_in}", self.x87_out())
+        format!("{}{before}f_{target:08x}(c);{after}{}", self.out(), self.back_in(Some(target)))
     }
 
     /// `goto` for a target inside this function; a tail call for another function's entry.
@@ -563,7 +560,7 @@ impl Context<'_> {
             FlowControl::Next => instruction::translate(ins),
             FlowControl::Return => {
                 let pop = 4 + if ins.op_count() == 1 { ins.immediate16() as u32 } else { 0 };
-                Ok(format!("{}{}c->esp += {pop}; {}", self.x87_out(), self.flags_out(), self.exit()))
+                Ok(format!("{}c->esp += {pop}; {}{}", self.flags_out(), self.out(), self.exit()))
             }
             FlowControl::UnconditionalBranch => self.jump_to(ins.near_branch_target()),
             FlowControl::ConditionalBranch => {
@@ -588,8 +585,8 @@ impl Context<'_> {
                 "{{ uint32_t t = {}; push32(c, 0x{:x}u); {}dispatch(c, t);{} }}",
                 operand(ins, 0, 32)?,
                 ins.next_ip(),
-                self.x87_out(),
-                self.x87_in()
+                self.out(),
+                self.back_in(None)
             )),
             FlowControl::IndirectBranch => {
                 if ins.op_kind(0) == OpKind::Memory && ins.memory_index() != Register::None {
@@ -599,11 +596,11 @@ impl Context<'_> {
                 // The C runtime's jump to the continuation after a catch: back to the function
                 // that catches, leaving every newer C function at once (Design section 9).
                 if self.p.continuation_jumps.contains(&ins.ip()) {
-                    return Ok(format!("{}rt_continue(c, {});", self.x87_out(), operand(ins, 0, 32)?));
+                    return Ok(format!("{}rt_continue(c, {});", self.out(), operand(ins, 0, 32)?));
                 }
                 // jmp [import] or jmp eax: a tail call to whatever is there.
                 let pop = if self.resume { "rt_resume_pop(c, &r); " } else { "" };
-                Ok(format!("{pop}{}dispatch(c, {}); return;", self.x87_out(), operand(ins, 0, 32)?))
+                Ok(format!("{pop}{}dispatch(c, {}); return;", self.out(), operand(ins, 0, 32)?))
             }
             FlowControl::Interrupt if ins.mnemonic() == Mnemonic::Int3 => Ok(format!("rt_fatal(c, 0x{:x}u, \"int3\");", ins.ip())),
             other => Err(format!("flow control {other:?} ({})", format!("{:?}", ins.mnemonic()).to_lowercase())),
@@ -677,6 +674,8 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
         x87_local: continuations.is_none()
             && d.instrs.iter().any(|i| instruction::x87_form(i).is_some())
             && !d.instrs.iter().any(instruction::is_mmx),
+        // The general registers in locals: every function without a resume point.
+        gpr_local: continuations.is_none(),
     };
     // The runtime finds a function's resume point by its frame: ebp = esp at entry - 4. That
     // holds for the standard prologue `push ebp; mov ebp, esp`, which every function with a
@@ -712,6 +711,9 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
                 errors.push((ins.ip(), format!("width patch: no immediate {literal} here")));
             }
         }
+        if cx.gpr_local {
+            code = instruction::gpr_local(&code);
+        }
         // Falling into code that isn't emitted right after this instruction.
         let next = ins.next_ip();
         if falls_through(ins) && d.instrs.get(i + 1).map(|n| n.ip()) != Some(next) {
@@ -722,6 +724,7 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
             } else {
                 format!("rt_fatal(c, 0x{next:x}u, \"fell out of the function\");")
             };
+            let tail = if cx.gpr_local { instruction::gpr_local(&tail) } else { tail };
             code = format!("{code}\n    {tail}");
         }
         bodies.push(code);
@@ -747,6 +750,9 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
     }
     if p.replace_hooks.contains(&f.entry) {
         writeln!(code, "    if (rt_replaced(c, 0x{:x}u)) return; /* replacement hook (declared in the bridge) */", f.entry).unwrap();
+    }
+    if cx.gpr_local {
+        code.push_str("    GPR_LOCALS;\n");
     }
     if cx.x87_local {
         code.push_str("    X87_LOCALS;\n");

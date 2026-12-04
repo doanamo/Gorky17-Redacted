@@ -171,23 +171,32 @@ expect "known answers: bug caught: paddw subtracts" "$(known_mutation guest 's/u
 expect "known answers: bug caught: movd keeps the upper half" "$(known_mutation snippets '/snippet_movd_eax/,/^}/s/= (uint64_t)c->eax;/= (c->fpu.mm[0] \& 0xffffffff00000000ull) | c->eax;/')" movd_eax
 expect "known answers: bug caught: fldl2e as a float" "$(known_mutation snippets '/snippet_fldl2e/,/^}/s/fpu_push(c, 1.44269504088896340736);/fpu_push(c, 1.44269504088896340736f);/')" fldl2e
 
-echo "== x87 stack in locals: every x87 form and calls, against the stack in c->fpu (no Rosetta needed)"
-$CC -ISource/Native/tests Source/Native/tests/test_x87_locals.c "$out/fpu_snippets.c" -o "$out/test_x87_locals"
-"$out/test_x87_locals" > "$out/test_x87_locals.txt" || true
-expect "x87 locals: checks passed"        "$(grep -c '^  ok' "$out/test_x87_locals.txt" | tr -d ' ')" 88
-expect "x87 locals: checks failed"        "$(grep -c '^  FAIL' "$out/test_x87_locals.txt" | tr -d ' ')" 0
-x87_local_mutation() { # <sed edit of guest.h> -> names of the failing cases
-    mkdir -p "$out/x87_local_mutations"
-    cp Source/Native/include/guest.h "$out/x87_local_mutations/guest.h"
-    sed -i '' "$1" "$out/x87_local_mutations/guest.h"
-    if cmp -s "$out/x87_local_mutations/guest.h" Source/Native/include/guest.h; then echo "not applied"; return; fi
+echo "== Registers and x87 stack in locals: x87 forms, integer instructions, calls, against the code on the Cpu (no Rosetta needed)"
+$RC snippets Source/Native/tests/gpr_cases.h "$out/gpr_snippets.c" > "$out/gpr_forms.txt"
+expect "locals: integer test cases"       "$(wc -l < "$out/gpr_forms.txt" | tr -d ' ')" 34
+$CC -ISource/Native/tests Source/Native/tests/test_locals.c "$out/fpu_snippets.c" "$out/gpr_snippets.c" -o "$out/test_locals"
+"$out/test_locals" > "$out/test_locals.txt" || true
+expect "locals: checks passed"            "$(grep -c '^  ok' "$out/test_locals.txt" | tr -d ' ')" 122
+expect "locals: checks failed"            "$(grep -c '^  FAIL' "$out/test_locals.txt" | tr -d ' ')" 0
+locals_mutation() { # <guest|snippets> <sed edit> -> names of the failing cases
+    local d="$out/locals_mutations"
+    mkdir -p "$d"
+    cp Source/Native/include/guest.h "$d/guest.h"
+    cp "$out/gpr_snippets.c" "$d/gpr_snippets.c"
+    local f="$d/gpr_snippets.c" orig="$out/gpr_snippets.c"
+    if [ "$1" = guest ]; then f="$d/guest.h"; orig=Source/Native/include/guest.h; fi
+    sed -i '' "$2" "$f"
+    if cmp -s "$f" "$orig"; then echo "not applied"; return; fi
     # The mutated guest.h first: $CC's own -I would find the original.
-    clang -std=c11 -O2 -Wall -Wextra -Werror -I"$out/x87_local_mutations" -ISource/Native/include -ISource/Native/tests Source/Native/tests/test_x87_locals.c "$out/fpu_snippets.c" -o "$out/x87_local_mutations/test"
-    "$out/x87_local_mutations/test" | grep '^  FAIL' | awk '{print $2}' | paste -sd, - || true
+    clang -std=c11 -O2 -Wall -Wextra -Werror -I"$d" -ISource/Native/include -ISource/Native/tests Source/Native/tests/test_locals.c "$out/fpu_snippets.c" "$d/gpr_snippets.c" -o "$d/test"
+    "$d/test" | grep '^  FAIL' | awk '{print $2}' | paste -sd, - || true
 }
-expect "x87 locals: bug caught: callee's top ignored" "$(x87_local_mutation 's/x87_t0 = (c->fpu.top - x87_d) \& 7;/x87_t0 = c->fpu.top;/')" calls_with_hints,calls_with_wrong_hints
-expect "x87 locals: bug caught: full not rotated back (cases)" "$(x87_local_mutation 's/c->fpu.full = x87_rotate(x87_full, x87_t0);/c->fpu.full = x87_full;/' | tr , '\n' | wc -l | tr -d ' ')" 85
-expect "x87 locals: bug caught: push leaves a register empty" "$(x87_local_mutation 's/x87_s\[x87_d\] = v_; x87_full |= 1u << x87_d;/x87_s[x87_d] = v_;/')" fld_m32,fld_m64,fld_m80,fld_st0,fld_sti,fild_m32,fild_m64,fldz,fld1,fldpi
+expect "locals: bug caught: callee's x87 top ignored" "$(locals_mutation guest 's/x87_t0 = (c->fpu.top - x87_d) \& 7;/x87_t0 = c->fpu.top;/')" calls_with_hints,calls_with_wrong_hints
+expect "locals: bug caught: x87 full not rotated back (cases)" "$(locals_mutation guest 's/c->fpu.full = x87_rotate(x87_full, x87_t0);/c->fpu.full = x87_full;/' | tr , '\n' | wc -l | tr -d ' ')" 119
+expect "locals: bug caught: x87 push leaves a register empty" "$(locals_mutation guest 's/x87_s\[x87_d\] = v_; x87_full |= 1u << x87_d;/x87_s[x87_d] = v_;/')" fld_m32,fld_m64,fld_m80,fld_st0,fld_sti,fild_m32,fild_m64,fldz,fld1,fldpi
+# Division and cpuid work on the Cpu itself (between GPR_OUT and GPR_IN), so only the local forms miss edx.
+expect "locals: bug caught: edx not written back" "$(locals_mutation guest 's/c->eax = r.eax; c->ecx = r.ecx; c->edx = r.edx;/c->eax = r.eax; c->ecx = r.ecx;/')" mul_ecx,imul_ecx,cdq
+expect "locals: bug caught: registers not read after a helper" "$(locals_mutation snippets '/snippet_local_idiv_ecx/,/^}/s/ GPR_IN();//')" idiv_ecx
 
 echo "== The whole game: BuildGame.sh into a build folder of this test run"
 rm -rf "$out/Build/Generated" "$out/Build/Objects"  # a fresh build (FFmpeg is kept): BuildGame.sh would otherwise reuse them

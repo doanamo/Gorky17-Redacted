@@ -39,10 +39,10 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 |---|---|
 | ~51% | Inclusive, the game's own mesh drawing (`object_draw` `f_0044d310` → `mesh_part_draw` `f_004c65c0`): its mesh routines, its Direct3D calls and what they run in the runtime, of which the smooth models (`models::refine`) are ~11%, the shadow map's face hook (`mesh_faces`) ~2.5% and `Renderer::draw`'s own work ~1% |
 | ~20% | The Unlocks, inclusive: guest memory read (five 600 KB pictures a frame: the colour Locks, every Unlock), `paint_pixels` (~13% its own: the background's and the interface's paints), the comparisons with the depths' last picture (`memcmp`) and, row by row in 16 bits, with MetalFX's |
-| ~13% | The game's MMX copy (`f_0041c3a0`) blitting the background: emulated MMX, its registers kept in memory |
+| ~11% | The game's MMX copy (`f_0041c3a0`) blitting the background: 8 bytes an iteration, which clang can't widen (source and destination may overlap, the addresses wrap at 32 bits) |
 | ~4% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
 
-By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the x87 registers live in host registers within a function and `restrict` lets clang keep guest registers across guest memory stores (`RECOMPILER.md`), but the integer registers still go through the `Cpu` struct at every call, and `mem` is loaded again after every guest store.
+By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the general and x87 registers live in host registers within a function (`RECOMPILER.md`) and go through the `Cpu` struct only at calls and exits; `mem` is still loaded again after every guest store.
 
 ## How a frame's Locks work
 

@@ -184,6 +184,63 @@ pub fn x87_local(code: &str) -> String {
     code
 }
 
+/// An instruction's C for a function that keeps the general registers in locals (guest.h,
+/// `GPR_LOCALS`): `c->eax`, `c->al`... become `r.eax`, `r.al`..., and the stack and multiply
+/// helpers their `_r` forms. A statement that calls another helper on the Cpu (string
+/// instructions, division, `cpuid`, `rt_fatal`...) stays as it is, between `GPR_OUT()` and
+/// `GPR_IN()`. Calls of game functions and `dispatch` already have them (function.rs).
+pub fn gpr_local(code: &str) -> String {
+    const LOCAL_FORMS: [&str; 6] = ["push32", "pop32", "mul32", "mul8", "imul32_wide", "imul8_wide"];
+    const HANDLED: [&str; 3] = ["dispatch", "rt_continue", "rt_resume_pop"];
+    // Helpers called with the Cpu: `name(c,` or `name(c)`.
+    let mut on_cpu = Vec::new();
+    for (at, _) in code.match_indices("(c") {
+        if !matches!(code[at + 2..].chars().next(), Some(',' | ')')) {
+            continue;
+        }
+        let start = code[..at].rfind(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).map_or(0, |i| i + 1);
+        on_cpu.push(&code[start..at]);
+    }
+    let is_game_function = |name: &str| name.len() == 10 && name.starts_with("f_");
+    if on_cpu.iter().any(|name| {
+        !(LOCAL_FORMS.contains(name) || HANDLED.contains(name) || is_game_function(name) || name.starts_with("fpu_") || name.starts_with("mmx_"))
+    }) {
+        return format!("GPR_OUT(); {code} GPR_IN();");
+    }
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code;
+    while let Some(at) = rest.find("c->") {
+        let name_len = rest[at + 3..].find(|ch: char| !ch.is_ascii_alphanumeric()).unwrap_or(rest.len() - at - 3);
+        let name = &rest[at + 3..at + 3 + name_len];
+        let preceded = rest[..at].chars().last().is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        out.push_str(&rest[..at]);
+        out.push_str(if !preceded && register_name(name) { "r." } else { "c->" });
+        rest = &rest[at + 3..];
+    }
+    out.push_str(rest);
+    // `push32(c, v)` -> `push32_r(&r, v)`: the helper name ends right before "(c".
+    let mut renamed = String::with_capacity(out.len());
+    let mut done = 0;
+    for (at, _) in out.match_indices("(c") {
+        let start = out[..at].rfind(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).map_or(0, |i| i + 1);
+        if LOCAL_FORMS.contains(&&out[start..at]) && matches!(out[at + 2..].chars().next(), Some(',' | ')')) {
+            renamed.push_str(&out[done..at]);
+            renamed.push_str("_r(&r");
+            done = at + 2;
+        }
+    }
+    renamed.push_str(&out[done..]);
+    renamed
+}
+
+/// A general register's name in the Cpu (eax, ax, al, ah...).
+fn register_name(name: &str) -> bool {
+    matches!(
+        name,
+        "eax" | "ecx" | "edx" | "ebx" | "esp" | "ebp" | "esi" | "edi" | "ax" | "cx" | "dx" | "bx" | "sp" | "bp" | "si" | "di" | "al" | "cl" | "dl" | "bl" | "ah" | "ch" | "dh" | "bh"
+    )
+}
+
 /// C expression for x87 operand `n` as a double: a stack register `ST(i)`, or a memory value
 /// converted from its format (float, double, 80-bit, or a signed integer for fild/fiadd...).
 fn x87_value(ins: &Instruction, n: u32) -> Rule {

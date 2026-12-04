@@ -48,15 +48,23 @@ typedef struct Fpu {
 #define GUEST_REG(r32, r16, lo, hi) \
     union { uint32_t r32; uint16_t r16; struct { uint8_t lo, hi; }; }
 
+#define GUEST_GPRS                                                                          \
+    GUEST_REG(eax, ax, al, ah);                                                             \
+    GUEST_REG(ecx, cx, cl, ch);                                                             \
+    GUEST_REG(edx, dx, dl, dh);                                                             \
+    GUEST_REG(ebx, bx, bl, bh);                                                             \
+    union { uint32_t esp; uint16_t sp; }; /* these four have no 8-bit parts in 32-bit x86 */ \
+    union { uint32_t ebp; uint16_t bp; };                                                   \
+    union { uint32_t esi; uint16_t si; };                                                   \
+    union { uint32_t edi; uint16_t di; }
+
+/* The general registers alone: a generated function's local copy of them (GPR_LOCALS). */
+typedef struct Gpr {
+    GUEST_GPRS;
+} Gpr;
+
 typedef struct Cpu {
-    GUEST_REG(eax, ax, al, ah);
-    GUEST_REG(ecx, cx, cl, ch);
-    GUEST_REG(edx, dx, dl, dh);
-    GUEST_REG(ebx, bx, bl, bh);
-    union { uint32_t esp; uint16_t sp; }; /* these four have no 8-bit parts in 32-bit x86 */
-    union { uint32_t ebp; uint16_t bp; };
-    union { uint32_t esi; uint16_t si; };
-    union { uint32_t edi; uint16_t di; };
+    GUEST_GPRS;
     Flags flags;      /* flags passed between functions (see Flags) */
     uint32_t df;      /* direction flag (cld/std), used by string instructions */
     uint32_t eflags_other; /* EFLAGS bits 18 (AC) and 21 (ID) as last written by popfd: programs
@@ -181,9 +189,14 @@ void rt_nested_handler(Cpu *c);
 
 /* ---- Stack ----------------------------------------------------------------------------- */
 
-/* The value is computed before esp changes, so `push esp` and `push [esp+4]` work like on x86. */
-static inline void push32(Cpu *c, uint32_t v) { c->esp -= 4; M32(c->esp) = v; }
-static inline uint32_t pop32(Cpu *c) { uint32_t v = M32(c->esp); c->esp += 4; return v; }
+/* The value is computed before esp changes, so `push esp` and `push [esp+4]` work like on x86.
+ * Each helper on the general registers exists twice: on the Cpu, and with the suffix _r on a
+ * generated function's local copy of the registers (Gpr, GPR_LOCALS below); the code is the same. */
+#define GUEST_STACK_HELPERS(S, T)                                                               \
+    static inline void push32##S(T *c, uint32_t v) { c->esp -= 4; M32(c->esp) = v; }           \
+    static inline uint32_t pop32##S(T *c) { uint32_t v = M32(c->esp); c->esp += 4; return v; }
+GUEST_STACK_HELPERS(, Cpu)
+GUEST_STACK_HELPERS(_r, Gpr)
 
 /* ---- Flags ----------------------------------------------------------------------------- */
 
@@ -281,26 +294,30 @@ static inline uint32_t shld32(Flags *f, uint32_t a, uint32_t b, uint32_t n) {
     f->af = 0; szp32(f, r); return r;
 }
 
-/* Multiplication: carry and overflow say "the result did not fit in the lower half". */
-static inline void mul32(Cpu *c, Flags *f, uint32_t b) {        /* edx:eax = eax * b */
-    uint64_t r = (uint64_t)c->eax * b;
-    c->eax = (uint32_t)r; c->edx = (uint32_t)(r >> 32);
-    f->cf = f->of = c->edx != 0; szp32(f, c->eax); f->af = 0;
-}
-static inline void mul8(Cpu *c, Flags *f, uint8_t b) {          /* ax = al * b */
-    c->ax = (uint16_t)(c->al * b);
-    f->cf = f->of = c->ah != 0; szp8(f, c->al); f->af = 0;
-}
-static inline void imul32_wide(Cpu *c, Flags *f, uint32_t b) {  /* edx:eax = eax * b, signed */
-    int64_t r = (int64_t)(int32_t)c->eax * (int32_t)b;
-    c->eax = (uint32_t)r; c->edx = (uint32_t)((uint64_t)r >> 32);
-    f->cf = f->of = r != (int32_t)r; szp32(f, c->eax); f->af = 0;
-}
-static inline void imul8_wide(Cpu *c, Flags *f, uint8_t b) {     /* ax = al * b, signed */
-    int16_t r = (int16_t)((int8_t)c->al * (int8_t)b);
-    c->ax = (uint16_t)r;
-    f->cf = f->of = r != (int8_t)r; szp8(f, c->al); f->af = 0;
-}
+/* Multiplication: carry and overflow say "the result did not fit in the lower half". On the Cpu
+ * and, with the suffix _r, on a function's local copy of the registers (like push32). */
+#define GUEST_MUL_HELPERS(S, T)                                                                 \
+    static inline void mul32##S(T *c, Flags *f, uint32_t b) {       /* edx:eax = eax * b */    \
+        uint64_t r = (uint64_t)c->eax * b;                                                      \
+        c->eax = (uint32_t)r; c->edx = (uint32_t)(r >> 32);                                     \
+        f->cf = f->of = c->edx != 0; szp32(f, c->eax); f->af = 0;                               \
+    }                                                                                           \
+    static inline void mul8##S(T *c, Flags *f, uint8_t b) {         /* ax = al * b */          \
+        c->ax = (uint16_t)(c->al * b);                                                          \
+        f->cf = f->of = c->ah != 0; szp8(f, c->al); f->af = 0;                                  \
+    }                                                                                           \
+    static inline void imul32_wide##S(T *c, Flags *f, uint32_t b) { /* edx:eax, signed */     \
+        int64_t r = (int64_t)(int32_t)c->eax * (int32_t)b;                                      \
+        c->eax = (uint32_t)r; c->edx = (uint32_t)((uint64_t)r >> 32);                           \
+        f->cf = f->of = r != (int32_t)r; szp32(f, c->eax); f->af = 0;                           \
+    }                                                                                           \
+    static inline void imul8_wide##S(T *c, Flags *f, uint8_t b) {    /* ax = al * b, signed */ \
+        int16_t r = (int16_t)((int8_t)c->al * (int8_t)b);                                      \
+        c->ax = (uint16_t)r;                                                                    \
+        f->cf = f->of = r != (int8_t)r; szp8(f, c->al); f->af = 0;                              \
+    }
+GUEST_MUL_HELPERS(, Cpu)
+GUEST_MUL_HELPERS(_r, Gpr)
 static inline uint32_t imul32(Flags *f, uint32_t a, uint32_t b) { /* 2- and 3-operand forms */
     int64_t r = (int64_t)(int32_t)a * (int32_t)b;
     f->cf = f->of = r != (int32_t)r; szp32(f, (uint32_t)r); f->af = 0;
@@ -432,6 +449,21 @@ static inline uint16_t fpu_status_top(Cpu *c, uint32_t top) {
     return (uint16_t)((c->fpu.status & ~0x3800) | (top & 7) << 11);
 }
 static inline uint16_t fpu_status(Cpu *c) { return fpu_status_top(c, c->fpu.top); }
+
+/* The general registers in local variables (RECOMPILER.md, "Registers in locals"): a generated
+ * function copies them into `r` at entry and works on r.eax, r.al... and the _r helpers. GPR_OUT
+ * writes them back to the Cpu before calls, exits and helpers that work on the Cpu; GPR_IN reads
+ * them again afterwards. clang keeps the copy in host registers and drops the stores of values
+ * that didn't change. */
+#define GPR_LOCALS Gpr r; GPR_IN()
+#define GPR_IN() do { \
+        r.eax = c->eax; r.ecx = c->ecx; r.edx = c->edx; r.ebx = c->ebx; \
+        r.esp = c->esp; r.ebp = c->ebp; r.esi = c->esi; r.edi = c->edi; \
+    } while (0)
+#define GPR_OUT() do { \
+        c->eax = r.eax; c->ecx = r.ecx; c->edx = r.edx; c->ebx = r.ebx; \
+        c->esp = r.esp; c->ebp = r.ebp; c->esi = r.esi; c->edi = r.edi; \
+    } while (0)
 
 /* The x87 stack in local variables (RECOMPILER.md, "x87 stack in locals"). A function that uses
  * the x87 copies the eight registers into x87_s[] at entry, numbered from the entry's top

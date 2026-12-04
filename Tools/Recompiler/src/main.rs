@@ -24,7 +24,8 @@
 //!   recompiler snippets <Cases.h> <Out.c>
 //!       For tests: translates short machine-code snippets listed in a test file as
 //!       `CASE(name, "form", ..., 0xd8, 0x00)` into C functions `snippet_<name>(Cpu *c)`, and
-//!       `snippet_local_<name>(Cpu *c)` with the x87 stack in locals (MMX cases: the same code).
+//!       `snippet_local_<name>(Cpu *c)` with the general registers and the x87 stack in locals,
+//!       as in a generated function (MMX cases: the general registers only).
 //!       The bytes are decoded as 32-bit code; one of the instructions must have the named form.
 //!       Prints "form <form>" for each case. Exit code 1 on any mismatch or untranslatable code.
 
@@ -277,30 +278,37 @@ fn snippets(cases_path: &str, out_path: &str) -> bool {
         let bytes: Vec<u8> = fields.iter().filter(|f| f.starts_with("0x")).map(|f| u8::from_str_radix(&f[2..], 16).unwrap()).collect();
         let mut decoder = Decoder::with_ip(32, &bytes, 0x1000, DecoderOptions::NONE);
         let mut found = Vec::new();
-        let (mut body, mut local, mut mmx) = (String::new(), String::new(), false);
+        let (mut codes, mut mmx) = (Vec::new(), false);
         while decoder.can_decode() {
             let ins = decoder.decode();
             found.push(instruction::x87_form(&ins).unwrap_or_else(|| format!("{:?}", ins.mnemonic()).to_lowercase()));
             mmx |= instruction::is_mmx(&ins);
             match instruction::translate(&ins) {
-                Ok(code) => {
-                    body.push_str(&format!("    {code}\n"));
-                    let code = if instruction::x87_form(&ins).is_some() { instruction::x87_local(&code) } else { code };
-                    local.push_str(&format!("    {code}\n"));
-                }
+                Ok(code) => codes.push((code, instruction::x87_form(&ins).is_some())),
                 Err(e) => {
                     eprintln!("{name}: unsupported {e}");
                     ok = false;
                 }
             }
         }
-        out.push_str(&format!("\nvoid snippet_{name}(Cpu *c) {{\n    (void)c;\n{body}}}\n"));
-        // The same with the x87 stack in locals, as in functions that use the x87 but not MMX.
-        if mmx {
-            out.push_str(&format!("void snippet_local_{name}(Cpu *c) {{ snippet_{name}(c); }}\n"));
-        } else {
-            out.push_str(&format!("void snippet_local_{name}(Cpu *c) {{\n    X87_LOCALS;\n{local}    X87_OUT();\n}}\n"));
-        }
+        // Flags come from and go back to c->flags, so the tests see them.
+        let (head, tail) = ("    Flags f = c->flags;\n", "    c->flags = f;\n");
+        let body: String = codes.iter().map(|(code, _)| format!("    {code}\n")).collect();
+        out.push_str(&format!("\nvoid snippet_{name}(Cpu *c) {{\n{head}{body}{tail}}}\n"));
+        // The same as in a generated function without a resume point: the general registers in
+        // locals, and the x87 stack too unless the snippet uses MMX.
+        let x87 = !mmx;
+        let local: String = codes
+            .iter()
+            .map(|(code, is_x87)| {
+                let code = if x87 && *is_x87 { instruction::x87_local(code) } else { code.clone() };
+                format!("    {}\n", instruction::gpr_local(&code))
+            })
+            .collect();
+        let (x87_in, x87_out) = if x87 { ("    X87_LOCALS;\n", "    X87_OUT();\n") } else { ("", "") };
+        out.push_str(&format!(
+            "void snippet_local_{name}(Cpu *c) {{\n{head}    GPR_LOCALS;\n{x87_in}{local}    GPR_OUT();\n{x87_out}{tail}}}\n"
+        ));
         if !found.iter().any(|f| f == form) {
             eprintln!("{name}: the bytes decode to {found:?}, without \"{form}\"");
             ok = false;
