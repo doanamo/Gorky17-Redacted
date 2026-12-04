@@ -11,11 +11,13 @@
 //! ticks, then the muzzle flash (`ACTION_EFFECT`) and the hit (`ACTION_CALL`). The hit is timed by
 //! that wait, counted from the animation's start, and lands on the gunshot in the animation.
 //! Garcia's and the Fang's attacks have two waits in a row; the Fang's has no flash, and its hit
-//! launches its rocket.
+//! launches its rocket. The Invisible's has two steps done at once between the animation and the
+//! wait: one makes it opaque (`fighter_set_opacity`), one starts its fade-in (`ACTION_DRAW_STATE`).
 //!
 //! **Here** (`begin`, from enemy_moves at an attack's first wait): its turn and its animation
-//! step are moved ahead of the waits, so they play now, and the ticks the animation runs are
-//! counted. The waits to the hit are then cut to the ticks the animation has still to run, so the
+//! step (with the Invisible's fade-in after it) are moved ahead of the waits, so they play now,
+//! and the ticks the animation runs are counted: the Invisible appears and attacks while its
+//! target shows. The waits to the hit are then cut to the ticks the animation has still to run, so the
 //! flash and the hit come on the same frame as in the original, and the attack's reach and hit
 //! area show until the hit (`winding_up`).
 //! - An attack whose turn has come winds up during its waits, which end by the hit (cut each
@@ -33,7 +35,7 @@
 use super::enemy_moves::pending;
 use bridge::Flow;
 use bridge::battle::{ACTION_TURN, ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, Unit};
-use bridge::characters::{ACTION_ATTACK_BEGIN, ACTION_CALL, ACTION_PLAY, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
+use bridge::characters::{ACTION_ATTACK_BEGIN, ACTION_CALL, ACTION_DRAW_STATE, ACTION_PLAY, ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::models::{Animation, AnimationPlayer};
 use std::sync::Mutex;
 
@@ -79,14 +81,22 @@ fn after(index: u32, steps: u32) -> u32 {
     (index + steps) % ACTION_QUEUE_LENGTH
 }
 
+/// Whether the step at `index` comes with the animation step: done at once, it makes the
+/// Invisible opaque or starts its fade-in.
+fn with_play(character: Character, index: u32) -> bool {
+    let step = character.queued(index);
+    step.sets_opacity() || step.kind().get() == ACTION_DRAW_STATE
+}
+
 /// The places of an attack's turn (if any), animation step and first wait to the hit, and the
 /// number of waits in a row, from its first wait (`start`), when its steps are the usual ones: the
-/// waits, the attack's begin and the turn, the animation, one or more waits, then the hit within
-/// three steps (after the muzzle flash's effect).
+/// waits, the attack's begin and the turn, the animation (and the Invisible's fade-in), one or
+/// more waits, then the hit within three steps (after the muzzle flash's effect).
 fn usual_steps(character: Character, start: u32) -> Option<(Option<u32>, u32, u32, u32)> {
     let kind = |index: u32| character.queued(index).kind().get();
     let play = (1..=STEPS_TO_PLAY).map(|k| after(start, k)).find(|&index| kind(index) == ACTION_PLAY)?;
-    let wait = after(play, 1);
+    let extra = (1..=2).take_while(|&k| with_play(character, after(play, k))).count() as u32;
+    let wait = after(play, 1 + extra);
     let waits = (0..STEPS_TO_PLAY).take_while(|&k| kind(after(wait, k)) == ACTION_WAIT).count() as u32;
     if waits == 0 || (0..waits).any(|k| character.queued(after(wait, k)).count().get() < 1) {
         return None;
@@ -104,16 +114,18 @@ fn usual_steps(character: Character, start: u32) -> Option<(Option<u32>, u32, u3
     Some((turn, play, wait, waits))
 }
 
-/// At an attack's first wait (`start`): moves its turn and animation step ahead of the waits so
-/// the enemy winds up now, `held` while the turn holds the attack for an earlier one (a gun
+/// At an attack's first wait (`start`): moves its turn and animation step (and the steps that come
+/// with it) ahead of the waits so the enemy winds up now, `held` while the turn holds the attack for an earlier one (a gun
 /// attack: it aims ahead). Returns where the first wait is then, or None when the steps are not
 /// the usual ones (the attack then plays as the original).
 pub fn begin(unit: Unit, start: u32, held: bool) -> Option<u32> {
     let character = unit.character();
     let (turn, play, wait, waits) = usual_steps(character, start)?;
-    // Move the turn (if any), then the animation step, to the front, keeping the others' order.
+    // Move the turn (if any), then the animation step and the steps that come with it, to the
+    // front, keeping the others' order.
+    let extra = (1..=2).map(|k| after(play, k)).take_while(|&index| index != wait);
     let mut front = start;
-    for step in turn.into_iter().chain([play]) {
+    for step in turn.into_iter().chain([play]).chain(extra) {
         let mut at = step;
         while at != front {
             let previous = (at + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH;

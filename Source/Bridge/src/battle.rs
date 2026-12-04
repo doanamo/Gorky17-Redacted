@@ -961,9 +961,14 @@ pub fn battle_push(grid: Var<Option<BattleGrid>>, from_x: i32, from_y: i32, x: i
 #[game_function(0x0047_c120, thiscall, sure, hook = replace)]
 pub fn attack_start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> u32;
 
-/// Queues an attack's steps on the attacker (attacker, weapon, from x, y, to x, y), by the weapon's class: `ACTION_ATTACK_BEGIN`, a turn to the target, the animation (`ACTION_PLAY`, such as the soldiers' "attack_sniper"), an `ACTION_WAIT` of a tuning variable's ticks, the hit (`ACTION_CALL` of attack_effect_start with the attack kind, the squares and the weapon), the effects (`ACTION_EFFECT`, the muzzle flash) and waits around it, `ACTION_ATTACK_END`. The Invisible's (class 0x78): "short_attack", a call that makes it opaque (f_0048d810, 255), `ACTION_DRAW_STATE` 6 (its fade-in), the wait to the hit (tuning variable at 0x6b5cd4), the hit, a wait of 40 ticks, `ACTION_DRAW_STATE` 6 (its fade-out, over in about 17 ticks), a wait of 80 ticks, `ACTION_END_STATE`, a call that makes it unseen (f_0048d810, 0).
+/// Queues an attack's steps on the attacker (attacker, weapon, from x, y, to x, y), by the weapon's class: `ACTION_ATTACK_BEGIN`, a turn to the target, the animation (`ACTION_PLAY`, such as the soldiers' "attack_sniper"), an `ACTION_WAIT` of a tuning variable's ticks, the hit (`ACTION_CALL` of attack_effect_start with the attack kind, the squares and the weapon), the effects (`ACTION_EFFECT`, the muzzle flash) and waits around it, `ACTION_ATTACK_END`. The Invisible's (class 0x78): "short_attack", a call that makes it opaque (`fighter_set_opacity`, 255), `ACTION_DRAW_STATE` 6 (its fade-in), the wait to the hit (tuning variable at 0x6b5cd4), the hit, a wait of 40 ticks, `ACTION_DRAW_STATE` 6 (its fade-out, over in about 17 ticks), a wait of 80 ticks, `ACTION_END_STATE`, a call that makes it unseen (`fighter_set_opacity`, 0).
 #[game_function(0x0048_96b0, untyped, sure)]
 pub fn attack_queue_steps();
+
+/// Cdecl (character, opacity): sets the character's `opacity`; the Invisible's attack steps call
+/// it (`ACTION_CALL`, `QueuedAction::sets_opacity`).
+#[game_function(0x0048_d810, untyped, sure)]
+pub fn fighter_set_opacity();
 
 /// A fighter's start when it is put in the object list (vtable +0x20 of every fighter class): the base object's start, a few fields cleared, then heading_to_points set (`RUNTIME.md`, "The Decoy stops attacks").
 #[game_function(0x0048_e840, untyped, sure)]

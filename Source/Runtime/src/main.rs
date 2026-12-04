@@ -173,14 +173,15 @@ pub struct State {
     /// default a timed curve with a gentle start and no snap, drawn between ticks).
     pub original_popup_slide: bool,
     /// `--enemy-pauses PERCENT`: the pauses in the enemies' turn (at its start, before an
-    /// attack, after a turn effect, the Invisible's after it fades out) cut to that share of
-    /// their length (default 33; enemy_turn.rs); 100 is the original.
+    /// attack, after a turn effect) cut to that share of their length (default 33;
+    /// enemy_turn.rs); 100 is the original.
     pub enemy_pauses: u32,
     /// `--turn-speed PERCENT`: characters turn round at that share of their speed in a battle
     /// (default 150; turn_speed.rs); 100 is the original.
     pub turn_speed: u32,
     /// `--enemy-gap PERCENT`: the pause after an attacking enemy, before the next one starts,
-    /// cut to that share of its 80 ticks (default 0: none; enemy_turn.rs); 100 is the original.
+    /// cut to that share of its 80 ticks, and the Invisible's wait once it has faded out
+    /// (default 0: none; enemy_turn.rs); 100 is the original.
     pub enemy_gap: u32,
     /// --no-aggressive-enemies: enemies plan as the original, often keeping out of the heroes' reach
     /// when they cannot attack (enemy_ai.rs; by default they close in and attack when they can).

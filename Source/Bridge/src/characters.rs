@@ -368,6 +368,11 @@ impl QueuedAction {
         let at = self.0.get();
         [4, 8, 0xc].map(|offset| f32::from_bits(crate::machine::rd32(at + offset)))
     }
+    /// True for an `ACTION_CALL` of `fighter_set_opacity` (the Invisible's attack: 255 before its
+    /// fade-in, 0 at its end).
+    pub fn sets_opacity(self) -> bool {
+        self.kind().get() == ACTION_CALL && crate::machine::rd32(self.0.get() + 4) == FIGHTER_SET_OPACITY
+    }
     /// Makes it a turn on the spot (`ACTION_TURN`) to `angle` (radians, the float at +4): a walk
     /// step faces atan2(y, x) of the world difference to its point, so a turn to a point is
     /// that angle.
@@ -407,6 +412,9 @@ pub const ACTION_EFFECT: u32 = 0x20;
 pub const ACTION_PLACE: u32 = 10;
 /// A queued step that starts the death's fade-out (`fading`); done at once.
 pub const ACTION_START_FADE: u32 = 0x2c;
+/// Where `fighter_set_opacity` is, as an `ACTION_CALL` step names it.
+const FIGHTER_SET_OPACITY: u32 = 0x0048_d810;
+
 /// A queued step that sets the draw state (`DRAW_ELECTRIFIED` for a stun gun's hit; 6, a fade
 /// in or out by +0x3260, for the Invisible's attack); done at once.
 pub const ACTION_DRAW_STATE: u32 = 0x2d;

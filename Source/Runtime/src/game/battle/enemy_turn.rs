@@ -1,7 +1,7 @@
 //! enemy_turn.rs: shorter pauses in the enemies' turn. The game waits on fixed countdowns
 //! between the enemies' actions; each one it sets is cut to a share of its length (a third by
-//! default; the pause before the next enemy removed), and so is the Invisible's wait once it has
-//! faded out after its attack. Walking, attacks and their animations keep their own timing.
+//! default; the pause before the next enemy removed, and so is the Invisible's wait once it has
+//! faded out after its attack). Walking, attacks and their animations keep their own timing.
 //!
 //! **The original** (`RUNTIME.md`, "Enemy turn pauses"): the enemy turn mode's update
 //! (`enemy_turn_mode_update` `f_00454c80`, once per tick) runs the turn's controller
@@ -20,8 +20,9 @@
 //! each tick, a countdown that has gone up since the last tick was just set, and is cut to the
 //! share (at least 1 tick unless the share is 0). The acting enemy's counter (the attacking
 //! one's while several enemies' plans play, enemy_moves.rs) is cut only while its current action
-//! is one of the two waits; the Invisible's wait after its fade-out ends once it has run the share
-//! and the body is unseen (opacity 0). `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
+//! is one of the two waits. The Invisible's wait after its fade-out is a pause after an attacking
+//! enemy: it ends once it has run the gap's share and the body is unseen (opacity 0), at once by
+//! default. `--enemy-pauses PERCENT` sets the share, `--enemy-gap PERCENT` the
 //! share of the pause after an attacking enemy (before the next one starts); 100 keeps the
 //! original lengths.
 
@@ -57,13 +58,14 @@ pub fn update() -> Flow<u32> {
         let waiting = kind == ACTION_WAIT_BEFORE_ATTACK || kind == ACTION_WAIT_SHOWING_TARGET;
         let what = if kind == ACTION_WAIT_SHOWING_TARGET { "showing the target" } else { "before an attack" };
         shorten(&mut seen[3], enemy.action_wait(), share, waiting, what);
-        end_faded_wait(enemy.character(), share);
+        end_faded_wait(enemy.character(), gap);
     }
     Flow::RunOriginal
 }
 
 /// Ends the wait after a fade-out (`ACTION_DRAW_STATE`, `ACTION_WAIT`, `ACTION_END_STATE` in the
-/// queue: the Invisible's attack) once `share` percent of it has run and the body is unseen.
+/// queue: the Invisible's attack) once `share` percent of it (the gap after an attack) has run
+/// and the body is unseen.
 fn end_faded_wait(character: Character, share: u32) {
     let mut faded = FADED_WAIT.lock().unwrap();
     let next = character.queue_read().get() % ACTION_QUEUE_LENGTH;

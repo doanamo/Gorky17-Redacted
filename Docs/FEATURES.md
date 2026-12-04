@@ -112,7 +112,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Battle
 - **Simultaneous enemy moves**: enemies plan as others move, walk together if ways don't cross, wind up early, guns aim ahead; attacks one by one (risky last, Incubus throws free); effects, arrivals together, blasts 0.3 s apart; fallen not awaited. `enemy_moves.rs`. Off: `--no-simultaneous-enemies`.
-- **Shorter enemy-turn pauses**: the waits at the enemy turn's start, before an attack, after turn effects and the Invisible's after it fades out cut to a third, none before the next enemy; walking and attacks keep their timing. `enemy_turn.rs`. Off: `--enemy-pauses 100`, `--enemy-gap 100`.
+- **Shorter enemy-turn pauses**: the waits at the enemy turn's start, before an attack and after turn effects cut to a third, none before the next enemy (nor once the Invisible has faded out); walking and attacks keep their timing. `enemy_turn.rs`. Off: `--enemy-pauses 100`, `--enemy-gap 100`.
 - **Faster turning in battles**: heroes and enemies turn round half as fast again, before attacks and while walking; out of battle the original speed stays. `turn_speed.rs`. Off: `--turn-speed 100`.
 - **No wait for fading bodies**: in the enemies' turn, a unit killed by a poison or fire effect holds the turn only for its death animation; the next effect starts while the body fades. `death_wait.rs`. Off: `--no-skip-death-wait`.
 

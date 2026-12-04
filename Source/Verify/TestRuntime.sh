@@ -702,13 +702,14 @@ group_aim() {
         "1 target(s) from 6,6 at 2,6|shown after 0.08 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.04 s|over after 2.98 s shown"
     # attack_cards.rs: BattleInvisibleAttack.txt ends the heroes' turn in the Invisibles' lab; an
     # Invisible's plan is made while others are planned, its walk's steps held back
-    # (enemy_moves.rs), and the hero it attacks gets a card from its animation on. Its attack's
-    # wait after its fade-out is cut to a third once it is unseen (enemy_turn.rs).
+    # (enemy_moves.rs), and the hero it attacks gets a card from its wait to the hit on. It fades
+    # in and winds up while its target shows (aim_ahead.rs), and its wait after its fade-out ends
+    # once it is unseen (enemy_turn.rs, enemy-gap 0).
     rm -rf "$d/InvisibleSaves"; mkdir -p "$d/InvisibleSaves"
     run "$d/invisible.txt" --trace --deterministic --skip-intro-videos --skip-dialogues --level 05__lab_generatorentrance \
         --input Source/Verify/Inputs/BattleInvisibleAttack.txt --quit-after-frames 1800 --saves "$d/InvisibleSaves"
-    expect "aim: an Invisible's target's card"    "$(grep -E '^gorky17: (attack cards|enemy turn: pause after fading out)' "$d/invisible.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
-        "attack cards: 1 target(s) from 5,8 at 4,8|attack cards: shown after 1.87 s|enemy turn: pause after fading out 79 -> 28 ticks|attack cards: over after 4.55 s shown"
+    expect "aim: an Invisible's target's card"    "$(grep -E '^gorky17: (attack cards|aim ahead|enemy turn: pause after fading out)' "$d/invisible.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
+        "attack cards: 1 target(s) from 5,8 at 4,8|aim ahead: 05ge_invisible3 winds up during its waits, its hit at 40|aim ahead: 05ge_invisible3 attacks, 19 ticks to the hit instead of 40|attack cards: shown after 1.87 s|enemy turn: pause after fading out 79 -> 18 ticks|attack cards: over after 3.52 s shown"
     # weapon_levels.rs: the same attack with Sullivan at level 12 with the rocket launcher and 44
     # hits landed. The rolled damage and the card's range are 110% of the original's; the hit is his 45th, which
     # raises him to level 13. With --no-higher-weapon-levels: no bonus, no level past 10.
