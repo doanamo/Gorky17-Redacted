@@ -173,8 +173,8 @@ pub struct State {
     /// default a timed curve with a gentle start and no snap, drawn between ticks).
     pub original_popup_slide: bool,
     /// `--enemy-pauses PERCENT`: the pauses in the enemies' turn (at its start, before an
-    /// attack, after a turn effect) cut to that share of their length (default 33;
-    /// enemy_turn.rs); 100 is the original.
+    /// attack, after a turn effect, the Invisible's after its hit) cut to that share of their
+    /// length (default 33; enemy_turn.rs); 100 is the original.
     pub enemy_pauses: u32,
     /// `--turn-speed PERCENT`: characters turn round at that share of their speed in a battle
     /// (default 150; turn_speed.rs); 100 is the original.
