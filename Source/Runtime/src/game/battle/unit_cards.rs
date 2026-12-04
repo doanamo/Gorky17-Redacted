@@ -32,7 +32,11 @@
 //! that fails), the widescreen zoom undone and put back around it. Cards stay within the screen and above the battle panel;
 //! one that would overlap a card placed before it (they are placed top to bottom) is moved the
 //! least it takes to clear it. While an attack plays, its targets' cards join the others
-//! (attack_cards.rs). `--no-unit-cards` turns the cards off (with the attack preview).
+//! (attack_cards.rs).
+//! **Unseen units** get no card: the Invisible is not drawn (its `opacity` is 0) except while it
+//! fades in for a hit, its death or a walk and out again, so hovering it, aiming at it or an
+//! attack that does it no harm shows nothing, and a hit shows its card while it can be seen.
+//! `--no-unit-cards` turns the cards off (with the attack preview).
 
 use crate::game::items::item_tooltip::color;
 use bridge::battle::{
@@ -446,9 +450,18 @@ fn draw_card(card: &Card, at: Box) {
 
 /// Draws cards for the units with their rows and the most damage a hit could do (shown on the
 /// health bar), and plain ones for the targets of the attack under way (attack_cards.rs), each
-/// below its unit, clear of each other. The mouse and TOOLTIP_TEXT are as before afterwards.
+/// below its unit, clear of each other; none for a unit the game does not draw (`opacity` 0).
+/// The mouse and TOOLTIP_TEXT are as before afterwards.
 pub fn draw_cards(mut units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
     super::attack_cards::add_targets(&mut units);
+    // An unseen unit (the Invisible between its appearances) gets no card, so aiming at it, or
+    // an attack that leaves it unseen, does not give it away.
+    let unseen: Vec<Unit> = units.iter().map(|u| u.0).filter(|u| u.character().opacity().get() == 0).collect();
+    units.retain(|u| !unseen.contains(&u.0));
+    if crate::state().trace && UNSEEN.with(|s| s.replace(unseen.clone())) != unseen {
+        let tiles: Vec<String> = unseen.iter().map(|u| format!(" {},{}", u.grid_x().get(), u.grid_y().get())).collect();
+        eprintln!("gorky17: unit cards: left out unseen:{}", if tiles.is_empty() { " none".to_string() } else { tiles.concat() });
+    }
     if units.is_empty() {
         return;
     }
@@ -466,6 +479,8 @@ pub fn draw_cards(mut units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
 }
 
 thread_local! {
+    /// The unseen units the last cards left out (--trace prints each new set once).
+    static UNSEEN: std::cell::RefCell<Vec<Unit>> = const { std::cell::RefCell::new(Vec::new()) };
     /// While a caller collects the hovered unit (`capture_hover_info`): Some, with the unit
     /// `cursor_text_draw` was asked to show once it is.
     static CAPTURED: Cell<Option<Option<Unit>>> = const { Cell::new(None) };

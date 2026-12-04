@@ -1,0 +1,12 @@
+# An attack at an unseen Invisible (unit_cards.rs, ReproInvisibleCards.sh): run with --level
+# 05__lab_generatorentrance --skip-intro-videos --skip-dialogues (five Invisibles, all unseen;
+# one on tile 7,8). Sullivan (active, on 6,11, with the weapon --repair-items gives him at frame
+# 1000) steps east to 7,11, so 7,8 is on his weapon's reach, aims at the Invisible and fires.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+1050 move 385 350   # the tile east of Sullivan (7,11)
+1060 click left     # he walks there
+1250 move 125 445   # the attack box
+1260 click left     # attack mode
+1300 move 335 245   # on the Invisible's tile (7,8)
+1400 click left     # fires
+1410 move 600 60    # away from every unit

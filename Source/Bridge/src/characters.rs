@@ -37,11 +37,17 @@ pub struct Character {
     #[at(0x3114)]
     away: u32,
     /// Non-zero once its death's fade-out has started (`ACTION_START_FADE`): `character_update`
-    /// then takes the tuning variable fighter_fade_speed from the fade counter +0x311c (255,
-    /// drawn as the body's alpha) each tick, and at 0 sets the object's +0x60, which takes it out
-    /// of the location.
+    /// then takes the tuning variable fighter_fade_speed from `opacity` each tick, and at 0 sets
+    /// the object's +0x60, which takes it out of the location.
     #[at(0x3118)]
     fading: u32,
+    /// How opaque its body is drawn, 0-255 (`character_draw` draws it only at 255, the late
+    /// pass translucent between): 255 normally, counted down by the death's fade-out, and 0
+    /// while the Invisible (kind 0x78) is unseen: placing it sets 0, and `character_play_animation`
+    /// fades it in (255, draw state 6) for its hit, death and walk animations and out (0 at the
+    /// fade's end) for any other but its idle and attack.
+    #[at(0x311c)]
+    opacity: i32,
     /// Its drawing state (`character_draw`): 0 plain, `DRAW_ELECTRIFIED`, 3 and 4 with an
     /// attachment placed, 6 fading by +0x3260; set by its queued actions.
     #[at(0x3120)]
