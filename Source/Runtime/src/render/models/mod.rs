@@ -406,11 +406,17 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     if !on() {
         return None;
     }
-    let draw = same_draw(kind, vertices, indices);
+    // The draw's hash only where it is needed: a part's draw (kept for a repeat) and the draw
+    // after one (compared), not every other draw.
     let repeat = REPEAT.take();
-    let part = match PART.take() {
-        Some(part) => part,
-        None => repeat.filter(|r| r.draw == draw)?.part,
+    let (part, mut draw) = match PART.take() {
+        Some(part) => (part, None),
+        None => {
+            let repeat = repeat?;
+            let draw = same_draw(kind, vertices, indices);
+            (repeat.draw == draw).then_some(())?;
+            (repeat.part, Some(draw))
+        }
     };
     // A facing arrow's quad is never a part, though a part noted but not drawn as expected may
     // still be waiting: its clipped-draw path would take the quad as the part and curve it.
@@ -499,6 +505,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     count(4, out.1.len() as u64 / 3);
     count(5, started.elapsed().as_nanos() as u64);
     count(0, 1);
+    let draw = *draw.get_or_insert_with(|| same_draw(kind, vertices, indices));
     REPEAT.set(Some(Repeat { part, draw }));
     Some(out)
 }
@@ -793,10 +800,10 @@ impl Projection {
                 Some((c[0] as f64, c[1] as f64))
             }
         };
-        let mut xs = Vec::new();
-        let mut ys = Vec::new();
-        let mut zs = Vec::new();
-        let mut ws = Vec::new();
+        let mut xs = Vec::with_capacity(pairs.len());
+        let mut ys = Vec::with_capacity(pairs.len());
+        let mut zs = Vec::with_capacity(pairs.len());
+        let mut ws = Vec::with_capacity(pairs.len());
         for (c, v) in pairs {
             let (x, y) = input(*c)?;
             xs.push((x, v.x as f64));
@@ -1481,10 +1488,39 @@ pub struct Shade<'a> {
     mean: [[f32; 4]; 2],
 }
 
+/// A dropped `Shade`'s vectors and its sums, for the next part's (`Shade::new`).
+#[derive(Default)]
+struct ShadeVectors {
+    group_sums: Vec<([[f32; 4]; 2], f32)>,
+    position_sums: Vec<([[f32; 4]; 2], f32)>,
+    group: Vec<[[f32; 4]; 2]>,
+    position: Vec<[[f32; 4]; 2]>,
+    seen_group: Vec<bool>,
+    seen_position: Vec<bool>,
+}
+
+thread_local! {
+    static SHADE_VECTORS: RefCell<ShadeVectors> = RefCell::new(ShadeVectors::default());
+}
+
+impl Drop for Shade<'_> {
+    fn drop(&mut self) {
+        SHADE_VECTORS.with_borrow_mut(|v| {
+            v.group = std::mem::take(&mut self.group);
+            v.position = std::mem::take(&mut self.position);
+            v.seen_group = std::mem::take(&mut self.seen_group);
+            v.seen_position = std::mem::take(&mut self.seen_position);
+        });
+    }
+}
+
 impl<'a> Shade<'a> {
     pub fn new(layout: &'a ShadeLayout, drawn: &[[u16; 3]], visible: &[usize], vertices: &[Vertex]) -> Shade<'a> {
-        let mut group = vec![([[0.0f32; 4]; 2], 0.0f32); layout.groups];
-        let mut position = vec![([[0.0f32; 4]; 2], 0.0f32); layout.positions];
+        let ShadeVectors { group_sums: mut group, position_sums: mut position, group: mut group_out, position: mut position_out, seen_group: mut seen_group_out, seen_position: mut seen_position_out } = SHADE_VECTORS.take();
+        group.clear();
+        group.resize(layout.groups, ([[0.0f32; 4]; 2], 0.0f32));
+        position.clear();
+        position.resize(layout.positions, ([[0.0f32; 4]; 2], 0.0f32));
         for (t, &f) in drawn.iter().zip(visible) {
             for k in 0..3 {
                 let v = vertices[t[k] as usize];
@@ -1499,14 +1535,19 @@ impl<'a> Shade<'a> {
         }
         let average = |x: &([[f32; 4]; 2], f32)| x.0.map(|c| c.map(|v| v / x.1.max(1.0)));
         let total = position.iter().fold(([[0.0f32; 4]; 2], 0.0f32), |s, x| (std::array::from_fn(|i| std::array::from_fn(|j| s.0[i][j] + x.0[i][j])), s.1 + x.1));
-        Shade {
-            layout,
-            seen_group: group.iter().map(|x| x.1 > 0.0).collect(),
-            seen_position: position.iter().map(|x| x.1 > 0.0).collect(),
-            mean: average(&total),
-            group: group.iter().map(average).collect(),
-            position: position.iter().map(average).collect(),
-        }
+        seen_group_out.clear();
+        seen_group_out.extend(group.iter().map(|x| x.1 > 0.0));
+        seen_position_out.clear();
+        seen_position_out.extend(position.iter().map(|x| x.1 > 0.0));
+        group_out.clear();
+        group_out.extend(group.iter().map(average));
+        position_out.clear();
+        position_out.extend(position.iter().map(average));
+        SHADE_VECTORS.with_borrow_mut(|v| {
+            v.group_sums = group;
+            v.position_sums = position;
+        });
+        Shade { layout, seen_group: seen_group_out, seen_position: seen_position_out, mean: average(&total), group: group_out, position: position_out }
     }
 
     /// The colours at weights `w` of face `f`.
@@ -1557,18 +1598,25 @@ impl<'a> Shade<'a> {
 
 /// The draw's projection, fitted to its vertices and the visible faces' corners.
 fn fit_draw(faces: &[Face], visible: &[usize], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool) -> Option<Projection> {
-    let mut pairs = Vec::with_capacity(3 * drawn.len());
-    let mut seen = vec![false; vertices.len()];
-    for (t, &f) in drawn.iter().zip(visible) {
-        for k in 0..3 {
-            let i = t[k] as usize;
-            if !seen[i] {
-                seen[i] = true;
-                pairs.push((transform.apply(faces[f].at[k]), vertices[i]));
+    thread_local! {
+        /// The pairs and which vertices are in them, kept from one part to the next.
+        static FIT: RefCell<(Vec<([f32; 3], Vertex)>, Vec<bool>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    }
+    FIT.with_borrow_mut(|(pairs, seen)| {
+        pairs.clear();
+        seen.clear();
+        seen.resize(vertices.len(), false);
+        for (t, &f) in drawn.iter().zip(visible) {
+            for k in 0..3 {
+                let i = t[k] as usize;
+                if !seen[i] {
+                    seen[i] = true;
+                    pairs.push((transform.apply(faces[f].at[k]), vertices[i]));
+                }
             }
         }
-    }
-    Projection::fit(&pairs, perspective)
+        Projection::fit(pairs, perspective)
+    })
 }
 
 /// A rounded layout for a part's draw, its edges' steps measured on the draw's screen.

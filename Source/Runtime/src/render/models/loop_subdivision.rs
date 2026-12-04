@@ -48,7 +48,27 @@ pub struct LoopLayout {
     weight: Vec<f32>,
     /// Per original face: its triangles, each corner a point and its weights in the face.
     tris: Vec<Vec<[(u32, [f32; 3]); 3]>>,
+    /// Per original face drawn: its points once each, in the order its triangles first reach
+    /// them (one vertex each), and its triangles' corners as numbers among them.
+    points: Vec<Vec<(u32, [f32; 3])>>,
+    corners: Vec<Vec<u16>>,
     shade: ShadeLayout,
+}
+
+/// `smooth`'s work vectors, kept from one part to the next.
+#[derive(Default)]
+struct Scratch {
+    visible: Vec<usize>,
+    place: Vec<[f32; 4]>,
+    original: Vec<[f32; 4]>,
+    short: Vec<[f32; 4]>,
+    screen: Vec<Option<Vertex>>,
+    near_drawn: Vec<bool>,
+    here: Vec<(u32, u16)>,
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
 }
 
 /// Adds `w` times stencil `s` to `out`.
@@ -191,22 +211,57 @@ pub fn build(faces: &[Face], crease_cos: f32, steps: u32) -> LoopLayout {
     for (f, v, w) in tris {
         per_face[f].push([(v[0], w[0]), (v[1], w[1]), (v[2], w[2])]);
     }
-    LoopLayout { faces: faces.len(), ids: ids_hash(faces), steps, slots, start, slot, weight, tris: per_face, shade }
+    // Each face's points in the order its triangles first reach them: a point is one vertex of
+    // the face's draw (its weights are its first triangle's: the same, a point lies at one place
+    // in the face).
+    let (mut points, mut corners) = (Vec::with_capacity(faces.len()), Vec::with_capacity(faces.len()));
+    for tris in &per_face {
+        let (mut p, mut c): (Vec<(u32, [f32; 3])>, Vec<u16>) = (Vec::new(), Vec::new());
+        for &(point, w) in tris.iter().flatten() {
+            let at = p.iter().position(|x| x.0 == point).unwrap_or_else(|| {
+                p.push((point, w));
+                p.len() - 1
+            });
+            c.push(at as u16);
+        }
+        points.push(p);
+        corners.push(c);
+    }
+    LoopLayout { faces: faces.len(), ids: ids_hash(faces), steps, slots, start, slot, weight, tris: per_face, points, corners, shade }
 }
 
 /// The part's drawn triangles subdivided (`drawn[t]` is visible face t's corners), or None to
 /// draw as given.
 /// `keep`: how much of the shrinking is made up (`--smooth-keep`; 0: plain Loop).
 pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32) -> Option<(Vec<Vertex>, Vec<u16>)> {
-    let visible: Vec<usize> = (0..faces.len()).filter(|&i| faces[i].visible).collect();
+    let mut scratch = SCRATCH.take();
+    let out = smooth_with(&mut scratch, faces, drawn, vertices, transform, perspective, layout, shading, keep);
+    SCRATCH.set(scratch);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32) -> Option<(Vec<Vertex>, Vec<u16>)> {
+    let Scratch { visible, place, original, short, screen, near_drawn, here } = s;
+    visible.clear();
+    visible.extend((0..faces.len()).filter(|&i| faces[i].visible));
+    let visible = &visible[..];
     if visible.len() != drawn.len() {
         return None;
     }
-    let projection = fit_draw(faces, &visible, drawn, vertices, transform, perspective)?;
-    let mut place: Vec<[f32; 3]> = layout.slots.iter().map(|&(f, k)| faces[f as usize].at[k as usize]).collect();
-    let sum = |p: usize, place: &[[f32; 3]]| -> [f32; 3] {
+    let projection = fit_draw(faces, visible, drawn, vertices, transform, perspective)?;
+    // The points with a fourth coordinate of 0, so that each step of the sums is one vector
+    // operation (the same operations on each coordinate as with three).
+    place.clear();
+    place.extend(layout.slots.iter().map(|&(f, k)| {
+        let [x, y, z] = faces[f as usize].at[k as usize];
+        [x, y, z, 0.0]
+    }));
+    let add4 = |a: [f32; 4], b: [f32; 4]| -> [f32; 4] { std::array::from_fn(|i| a[i] + b[i]) };
+    let scale4 = |a: [f32; 4], s: f32| -> [f32; 4] { a.map(|v| v * s) };
+    let sum = |p: usize, place: &[[f32; 4]]| -> [f32; 4] {
         let (a, b) = (layout.start[p] as usize, layout.start[p + 1] as usize);
-        (a..b).fold([0.0f32; 3], |s, i| add(s, scale(place[layout.slot[i] as usize], layout.weight[i])))
+        (a..b).fold([0.0f32; 4], |s, i| add4(s, scale4(place[layout.slot[i] as usize], layout.weight[i])))
     };
     if keep > 0.0 {
         // Each original point's image (the final point it became: the even points keep their
@@ -214,67 +269,70 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
         // (`keep` rounds; a fraction for the last), so the surface comes to pass through the
         // original points: no gaps open between overlapping shells (an arm and the body, a
         // helmet and the head).
-        let original = place.clone();
+        original.clear();
+        original.extend_from_slice(place);
         let mut left = keep;
         while left > 0.0 {
             let k = left.min(1.0);
-            let short: Vec<[f32; 3]> = (0..place.len()).map(|i| sub(original[i], sum(i, &place))).collect();
-            for (p, d) in place.iter_mut().zip(&short) {
-                *p = add(*p, scale(*d, k));
+            short.clear();
+            short.extend((0..place.len()).map(|i| {
+                let s = sum(i, place);
+                std::array::from_fn(|c| original[i][c] - s[c])
+            }));
+            for (p, d) in place.iter_mut().zip(short.iter()) {
+                *p = add4(*p, scale4(*d, k));
             }
             left -= 1.0;
         }
     }
-    let mut screen: Vec<Option<Vertex>> = vec![None; layout.start.len() - 1];
-    let shade = shading.then(|| Shade::new(&layout.shade, drawn, &visible, vertices));
+    let place = &place[..];
+    screen.clear();
+    screen.resize(layout.start.len() - 1, None);
+    let mut at_screen = |p: u32| -> Option<Vertex> {
+        match screen[p as usize] {
+            Some(v) => Some(v),
+            None => {
+                let [x, y, z, _] = sum(p as usize, place);
+                let v = projection.apply(transform.apply([x, y, z]))?;
+                screen[p as usize] = Some(v);
+                Some(v)
+            }
+        }
+    };
+    let shade = shading.then(|| Shade::new(&layout.shade, drawn, visible, vertices));
     let count: usize = visible.iter().map(|&f| layout.tris[f].len()).sum();
     let mut out_v: Vec<Vertex> = Vec::with_capacity(2 * count);
     let mut out_i: Vec<u16> = Vec::with_capacity(3 * count);
-    let mut here: Vec<(u32, u16)> = Vec::new();
-    for (t, &f) in drawn.iter().zip(&visible) {
+    // Each face's points once (`LoopLayout::points`), then its triangles by them.
+    for (t, &f) in drawn.iter().zip(visible) {
         let corners = t.map(|i| vertices[i as usize]);
-        here.clear();
-        for tri in &layout.tris[f] {
-            for &(p, w) in tri {
-                if let Some(&(_, at)) = here.iter().find(|x| x.0 == p) {
-                    out_i.push(at);
-                    continue;
-                }
-                let base = match screen[p as usize] {
-                    Some(v) => v,
-                    None => {
-                        let v = projection.apply(transform.apply(sum(p as usize, &place)))?;
-                        screen[p as usize] = Some(v);
-                        v
-                    }
-                };
-                let mut v = base;
-                if let Some(shade) = &shade {
-                    (v.diffuse, v.specular) = shade.colour(f, w);
-                } else {
-                    v.diffuse = blend_colour(corners.map(|c| c.diffuse), w);
-                    v.specular = blend_colour(corners.map(|c| c.specular), w);
-                }
-                v.u = (0..3).map(|k| corners[k].u * w[k]).sum();
-                v.v = (0..3).map(|k| corners[k].v * w[k]).sum();
-                if out_v.len() >= u16::MAX as usize {
-                    return None;
-                }
-                let at = out_v.len() as u16;
-                out_v.push(v);
-                here.push((p, at));
-                out_i.push(at);
-            }
+        let first = out_v.len();
+        if first + layout.points[f].len() > u16::MAX as usize {
+            return None;
         }
+        for &(p, w) in &layout.points[f] {
+            let mut v = at_screen(p)?;
+            if let Some(shade) = &shade {
+                (v.diffuse, v.specular) = shade.colour(f, w);
+            } else {
+                v.diffuse = blend_colour(corners.map(|c| c.diffuse), w);
+                v.specular = blend_colour(corners.map(|c| c.specular), w);
+            }
+            v.u = (0..3).map(|k| corners[k].u * w[k]).sum();
+            v.v = (0..3).map(|k| corners[k].v * w[k]).sum();
+            out_v.push(v);
+        }
+        out_i.extend(layout.corners[f].iter().map(|&c| first as u16 + c));
     }
     // The faces the game culled next to a drawn one (sharing a position): the curved surface
     // can turn them toward the camera along the outline, where they would leave holes (at
     // Trantigne's helmet and chest, Sullivan's armpits). Their texture
     // coordinates come from the model, their colours from the shading's averages (the game lights
     // only the faces it draws). Faces turned fully away are left out.
-    let shade = shade.unwrap_or_else(|| Shade::new(&layout.shade, drawn, &visible, vertices));
-    let mut near_drawn = vec![false; layout.shade.positions];
-    for &f in &visible {
+    let shade = shade.unwrap_or_else(|| Shade::new(&layout.shade, drawn, visible, vertices));
+    near_drawn.clear();
+    near_drawn.resize(layout.shade.positions, false);
+    for &f in visible {
         for k in 0..3 {
             near_drawn[layout.shade.pos[f][k] as usize] = true;
         }
@@ -289,14 +347,7 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
         for tri in &layout.tris[f] {
             let mut at = [Vertex { x: 0.0, y: 0.0, z: 0.0, rhw: 0.0, diffuse: 0, specular: 0, u: 0.0, v: 0.0 }; 3];
             for (k, &(p, _)) in tri.iter().enumerate() {
-                at[k] = match screen[p as usize] {
-                    Some(v) => v,
-                    None => {
-                        let v = projection.apply(transform.apply(sum(p as usize, &place)))?;
-                        screen[p as usize] = Some(v);
-                        v
-                    }
-                };
+                at[k] = at_screen(p)?;
             }
             if area(&at[0], &at[1], &at[2]) * facing <= 0.0 {
                 continue;
