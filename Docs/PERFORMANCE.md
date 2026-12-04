@@ -22,17 +22,17 @@ Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3
 | `--log-pacing` (game option) | Per frame, in a visible window: game thread work and wait for the refresh, refreshes counted, how late the main thread counted one, the presenter's drawing time and its longest wait for a drawable, frames the window server showed and replaced unseen, mouse moves; window sizes. `pacing.rs` |
 | `fps` console command / `--fps` | On-screen overlay: frames a second, longest frame, game thread CPU, GPU time |
 
-Deterministic runs are not paced (the virtual clock never waits), so their wall time is the work. The CPU wait counts the read-backs and the time the game thread blocks for a new command buffer: Metal holds it there while the queue is full of command buffers the GPU hasn't finished, which is how a GPU-bound frame shows. In such a frame the command buffers run side by side, so their GPU times and the busy time and span grow to several frames' worth and say nothing about cost: the frame time and the wait do. Each buffer's own GPU time shows where the GPU keeps up (a smaller `TRAB_SCALE`, `--log-bridge`). On a busy Mac, `/usr/bin/time -l`'s instructions retired tell two builds apart more steadily than frame times; its system time is not the game's work: the faster the game thread runs ahead of the window, the more window copies are made (`--log-bridge`'s `copies made`). Real-time runs are paced at 60 Hz and show utilisation, not cost. Real-time GPU utilisation is system-wide and follows the GPU's clock, so it does not tell settings apart.
+Deterministic runs are not paced (the virtual clock never waits), so their wall time is the work. The CPU wait counts the read-backs and the time the game thread blocks for a new command buffer: Metal holds it there while the queue is full of command buffers the GPU hasn't finished, which is how a GPU-bound frame shows. In such a frame the command buffers run side by side, so their GPU times and the busy time and span grow to several frames' worth and say nothing about cost: the frame time and the wait do. Even where the GPU keeps up, a command buffer's GPU time (start to end) overlaps the one before it, and the span holds the GPU's idle gaps while the CPU catches up: an empty full-screen pass after the 3D pass shows as 1.2 ms. **A GPU stage's cost** is the GPU-bound frame time (4.5×) with and without it. On a busy Mac, `/usr/bin/time -l`'s instructions retired tell two builds apart more steadily than frame times; its system time is not the game's work: the faster the game thread runs ahead of the window, the more window copies are made (`--log-bridge`'s `copies made`). Real-time runs are paced at 60 Hz and show utilisation, not cost. Real-time GPU utilisation is system-wide and follows the GPU's clock, so it does not tell settings apart.
 
 ## The Trabant battle
 
 The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idle battle, then a click that opens the facing arrows). Enemy attack turns (beams, lightning, tile effects) are not covered.
 
-- **Frame 2.34 ms unthrottled, of which the game thread waits 0.83 ms for the GPU.** At the default 3.5× the frame is GPU-bound: GPU savings shorten it, CPU savings don't. The game thread's own work is about 1.4–1.5 ms (the frame at 2.25× and below, where the GPU keeps up). `--msaa 1`: 1.45 ms, no wait. `--no-real-shadows`: 2.4–2.55 ms, no wait (CPU-bound). In a slower state of the Mac (other load) all times are longer; compare only within one session.
+- **Frame 2.11–2.38 ms unthrottled, of which the game thread waits 0.58–0.69 ms for the GPU.** At the default 3.5× the frame is GPU-bound: GPU savings shorten it, CPU savings don't. The game thread's own work is about 1.4–1.5 ms (the frame at 2.25× and below, where the GPU keeps up). `--msaa 1`: 1.56 ms, no wait. `--no-real-shadows`: 2.4–2.55 ms, no wait (CPU-bound). In a slower state of the Mac (other load) all times are longer; compare only within one session.
 - **A walk** (`03_museum`, edge-scrolling the camera; no profiling script yet; with `--log-bridge`, whose own work it includes): about 3 ms a frame unthrottled, the same scrolling as standing still, GPU busy about 4 ms. About 18 draws a frame against the battle's 76.
-- **Command buffers a frame:** background pass, shadow, 3D pass, flip, plus the shadow map's own (`shadow map` 0.4–0.85, `facing` 0.05, `smooth` 0.06 ms, each alone with `--log-bridge`). The shadow buffer is about 1.8 ms, of which 1.7–1.9 ms was measured as the pass's fixed cost (MSAA load, store, resolve).
+- **Command buffers a frame:** the twin's pass (background, depths, 3D), the shadow map's (`shadow map`, `facing`, `smooth`), the shadow pass's light, the twin's next pass (the light applied, the interface), flip.
 - **Real time at 60 Hz** (`ProfilePower.sh`, battle repro): 31–32% of one core.
-- **Widescreen 854:** frame 3.05–3.25 ms against 2.45 at 4:3 (`--no-widescreen`), GPU-bound like it: the twin is a third wider. At 2× (CPU-bound) 2.3–3.4 against 1.4–1.6 ms, on the CPU: the game draws more of the scene in the wider view, the Unlock paints wider rows, and the battle panel is scaled to the frame's width (`widescreen.rs`, `draw_scaled`: about 0.2 ms each time the panel is drawn, most of it `scale_onto`). Full screen's cost over a window is this, not the resolution: the render scale keeps the twin's height near a large window's.
+- **Widescreen 854:** frame 2.67–2.68 ms against 2.09–2.10 at 4:3 (`--no-widescreen`), GPU-bound like it: the twin is a third wider. At 2× (CPU-bound) 2.3–3.4 against 1.4–1.6 ms, on the CPU: the game draws more of the scene in the wider view, the Unlock paints wider rows, and the battle panel is scaled to the frame's width (`widescreen.rs`, `draw_scaled`: about 0.2 ms each time the panel is drawn, most of it `scale_onto`). Full screen's cost over a window is this, not the resolution: the render scale keeps the twin's height near a large window's.
 
 **Where the game thread's time goes** (`ProfileTrabant.sh sample`):
 
@@ -61,10 +61,12 @@ The bridge between the game's CPU drawing and the GPU, and the usual place a fra
 
 ## The shadow pass
 
+- **The light goes into a texture of its own** (R32Float, one sample a twin pixel): the pass doesn't load, store and resolve the multisampled twin, which costs about as much as the shader where both run together. The twin's next pass, which loads and stores it anyway, multiplies it by the light as its first draw; the same blend on the same values, so the pictures are byte-identical to multiplying in the shadow pass (`CompareShadowFrames.sh`, with and without MSAA). `--shadow-debug` colours go straight into the twin as before.
+- **The shader's cost** at 4.5× (GPU-bound frame, the pass cut short at each stage): an empty pass 2.36–2.44 ms a frame, the depth read +0.1, the point's position, normal and light-space setup +0.35–0.45, the early-out test about +0.05, the rest (the owners' 5 × 5 search, the feet, the 25 taps, for the pixels the early-out doesn't skip) +0.55–0.8; in all 3.4–3.7 ms.
 - `fragment_shadow` returns early where the closed map's min-depth pyramid (`min_map`) has no texel within the taps' reach nearer than the point.
 - The map is 1024², fitted to the casters in the light's view.
 - The scenery's depths come from the renderer's depth cache. The map's triangles, facing points and feet go into pooled buffers.
-- What is left: the pass's fixed cost (above), and the shadow texture upload on the CPU.
+- What is left: the shader's per-pixel work (above), and the shadow texture upload on the CPU.
 
 ## Cinematics
 
@@ -80,15 +82,14 @@ The GPU's work a frame is the frame time where it is GPU-bound (`ProfileTrabant.
 
 | Option | 4.5× frame (CPU wait) | 3.5× frame (CPU wait) |
 |---|---|---|
-| defaults | 3.83, 3.96 (1.75, 1.89) | 2.34 (0.83) |
+| defaults | 3.37, 3.47 (1.48, 1.80) | 2.15, 2.38 (0.58, 0.65) |
 | `--no-real-shadows` | 2.69, 2.84 (0); GPU busy 1.65–1.84 | 2.4–2.55 (0) |
-| `--msaa 2` | 2.98, 3.01 (1.43–1.47) | 1.89, 1.90 (0.28–0.38) |
-| `--msaa 1` | 2.29, 2.30 (0.82–0.85) | 1.45 (0–0.10) |
-| `--no-smooth-models` | 3.84, 3.88 (1.88) | 2.39–2.53 (1.0) |
+| `--msaa 2` | 2.79, 3.17 (1.24, 1.33) | 1.78, 2.01 (0.05, 0.19) |
+| `--msaa 1` | 2.31, 2.54 (0.85, 0.94) | 1.56 (0) |
 
-- **Real shadows are most of the GPU's work:** without them the GPU is busy under 2 ms at 4.5×, with them it limits the frame at about 3.9 ms.
-- **4× MSAA costs about 1.6 ms at 4.5× and 0.9 ms at 3.5×** against none, most of it the shadow pass's load, store and resolve of the multisampled twin ("The Trabant battle").
-- **Smooth models** make no measurable difference. The smooth status (`screen_rects.rs`) projects each character showing a state once more a frame: about 0.15 ms of the game thread a frame with one burning hero (`ProfileTrabant.sh bridge NAME --repair-items "1200;state Sullivan 1"`, against `--no-smooth-status`).
+- **Real shadows are most of the GPU's work:** without them the GPU is busy under 2 ms at 4.5×, with them it limits the frame at about 3.4 ms ("The shadow pass").
+- **4× MSAA costs about 1 ms at 4.5× and 0.6–0.8 ms at 3.5×** against none: the twin's passes load, store and resolve four samples a pixel.
+- **Smooth models** (`--no-smooth-models`) make no measurable difference. The smooth status (`screen_rects.rs`) projects each character showing a state once more a frame: about 0.15 ms of the game thread a frame with one burning hero (`ProfileTrabant.sh bridge NAME --repair-items "1200;state Sullivan 1"`, against `--no-smooth-status`).
 
 **Battle recording** (`record-battles`, on by default) costs a snapshot at each turn boundary: in the hotel entrance (9 units, 64 items) capturing the state and writing what differs from the base takes 1.0 ms on the game thread (a turn file of about 1 KB), and 2.2 ms at the start, which also writes the base (60 KB, three quarters of it items), well inside one refresh, so it stays there. Between boundaries the `rand` hook and the per-tick turn check cost nothing measurable: the hotel entrance with `BattleSqueaker.txt` (11000 deterministic frames) ran 39.5–39.7 s recording and 40.0–40.8 s with `--no-record-battles`. Measure: each `replay: turn` line gives its turn file's size and the time; time the same deterministic run with and without `--no-record-battles`.
 
@@ -100,14 +101,14 @@ Up to 2.25× the GPU keeps up and the frame is the CPU's (1.3–1.5 ms); from 3�
 
 | Twin (`--metal-scale`) | Frame | CPU wait | GPU busy | GPU span |
 |---|---|---|---|---|
-| 4.5 (2880×2160) | 3.72, 3.73 | 1.46, 1.45 | | |
-| 3.5 (2240×1680) | 2.34, 2.34 | 0.83, 0.83 | | |
-| 3 (1920×1440) | 1.79, 1.83 | 0.42, 0.24 | | |
+| 4.5 (2880×2160) | 3.37, 3.47 | 1.48, 1.80 | | |
+| 3.5 (2240×1680) | 2.15, 2.38 | 0.58, 0.65 | | |
+| 3 (1920×1440) | 1.65, 1.67 | 0.17, 0.14 | | |
 | 2.25 (1440×1080) | 1.37, 1.49 | 0 | 2.78, 2.76 | 1.11, 1.10 |
 | 2 (1280×960) | 1.36, 1.50 | 0 | 2.27, 2.37 | 0.88, 0.94 |
 | 1.5 (960×720) | 1.32, 1.44 | 0 | 2.11, 2.36 | 0.83, 0.93 |
 
-- **`--render-scale 0.667`** (1440 internal from a 4.5× output, the default `auto` there): frame 1.9–2.5 ms against 3.8–3.9 at full scale, CPU wait 0.02–0.28 ms.
+- **`--render-scale 0.667`** (1440 internal from a 4.5× output, the default `auto` there): frame 1.69–1.73 ms against 3.4–3.5 at full scale, no CPU wait.
 - **`--render-scale 0.5`:** frame 1.6–1.7 ms, the GPU keeping up (busy 2.85–2.90 ms, span 1.15–1.18, as the 2.25× twin).
 - **Not measured:** the window's present pass (bicubic upscale, estimated 0.1 ms) and the interface layer (estimated 0.1–0.2 ms GPU, 0.1 ms CPU). The twin still gets its own overlay paint, so the layer adds to the cost.
 - **Picture:** at 0.667 bicubic is hard to tell from native; 0.5 is a little softer; bilinear is softer than bicubic.

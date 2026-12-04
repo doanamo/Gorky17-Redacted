@@ -473,8 +473,17 @@ pub struct Renderer {
     shrink_color: Pipeline,
     /// The hardware zoom's stretch (`stretch`), and the same from MetalFX's picture.
     stretch: Pipeline,
-    /// The shadow maps' pass (`shadow_pass`): multiplies the twin by the light.
+    /// The shadow maps' pass with `--shadow-debug` (`shadow_pass`): multiplies the twin by the
+    /// shader's colours.
     shadow: Pipeline,
+    /// The shadow maps' pass (`shadow_pass`): the light into `light`.
+    shadow_light: Pipeline,
+    /// The twin times `light`, the first draw of its next pass (`apply_light`).
+    apply_light: Pipeline,
+    /// The light of the last shadow pass, one sample a twin pixel (R32Float, the twin's size).
+    light: Option<Texture>,
+    /// The twin whose next pass is to be multiplied by `light` first (`apply_light`).
+    pending_light: Option<Mem>,
     stretch_upscaled: Pipeline,
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
@@ -653,6 +662,24 @@ impl Renderer {
             a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_shadow: {e}"))?
         };
+        let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
+        let apply_light = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setRasterSampleCount(samples);
+            d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
+            d.setFragmentFunction(Some(&*function(&library, "fragment_apply_light")?));
+            // SAFETY: attachment 0 exists.
+            let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+            a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            // The twin times the light, as `shadow` blends.
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::DestinationColor);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::Zero);
+            a.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
+            a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
+            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_apply_light: {e}"))?
+        };
         let [a, b, c] = clear_pipelines;
         let clear_pipelines = [a?, b?, c?];
         let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
@@ -697,6 +724,10 @@ impl Renderer {
             stretch,
             stretch_upscaled,
             shadow,
+            shadow_light,
+            apply_light,
+            light: None,
+            pending_light: None,
             pass: None,
             locked: HashMap::new(),
             pictures: Vec::new(),
@@ -825,6 +856,10 @@ impl Renderer {
         // Pretransformed vertices aren't clipped in depth by Direct3D: clamp instead.
         encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
         self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone() });
+        if self.pending_light.is_some_and(|m| m.surface == target.surface) {
+            self.pending_light = None;
+            self.apply_light(&encoder);
+        }
         if new {
             let all = read_surface(target.pixels, target.pitch);
             self.paint_pixels(&encoder, index, &all, None, false, [0.0; 2]);
@@ -1492,28 +1527,45 @@ impl Renderer {
         if !self.depth_ready {
             return;
         }
+        // The last pass's light first, and the pass ends: the shader reads the depth twin.
+        self.settle_light();
         self.end_pass();
+        // With `--shadow-debug` straight into the twin (the shader's colours). Otherwise only the
+        // light, into a one-sample texture: the multisampled twin isn't loaded, stored and resolved
+        // once more for it (most of this pass's cost), its next pass multiplies it (`apply_light`).
+        let debug = crate::state().shadow_debug != 0;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        let (w, h) = (self.targets[index].color.width(), self.targets[index].color.height());
+        if !debug && self.light.as_ref().is_none_or(|l| (l.width(), l.height()) != (w, h)) {
+            self.light = Some(texture(&self.device, MTLPixelFormat::R32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
+        }
         // SAFETY: attachment 0 exists; the textures are live.
         unsafe {
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             let t = &self.targets[index];
-            match &t.samples {
-                Some(m) => {
+            match (&t.samples, &self.light) {
+                (_, Some(l)) if !debug => {
+                    // Every pixel is written (one triangle over the whole texture).
+                    c.setTexture(Some(l));
+                    c.setLoadAction(MTLLoadAction::DontCare);
+                    c.setStoreAction(MTLStoreAction::Store);
+                }
+                (Some(m), _) => {
                     c.setTexture(Some(m));
                     c.setResolveTexture(Some(&t.color));
+                    c.setLoadAction(MTLLoadAction::Load);
                     c.setStoreAction(MTLStoreAction::StoreAndMultisampleResolve);
                 }
-                None => {
+                (None, _) => {
                     c.setTexture(Some(&t.color));
+                    c.setLoadAction(MTLLoadAction::Load);
                     c.setStoreAction(MTLStoreAction::Store);
                 }
             }
-            c.setLoadAction(MTLLoadAction::Load);
         }
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
-        encoder.setRenderPipelineState(&self.shadow);
+        encoder.setRenderPipelineState(if debug { &self.shadow } else { &self.shadow_light });
         let feet = if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet };
         let feet_bytes = std::mem::size_of_val(feet);
         let feet_buffer = (feet_bytes > 4096).then(|| buffer(&self.device, feet));
@@ -1540,8 +1592,32 @@ impl Renderer {
         encoder.endEncoding();
         commands.commit();
         self.committed("shadow", &commands);
+        if !debug {
+            self.pending_light = Some(target);
+        }
         self.mark_newer(target.surface);
         self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);
+    }
+
+    /// The open pass's twin times `light` (its pass's first draw, `pending_light`): what the
+    /// shadow pass used to blend into it, sample by sample the same.
+    fn apply_light(&self, encoder: &Encoder) {
+        let Some(light) = &self.light else { return };
+        encoder.setRenderPipelineState(&self.apply_light);
+        encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
+        // SAFETY: texture 0 as the shader declares it, the twin's size.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(light), 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+    }
+
+    /// A light still waiting for its twin's next pass is applied now (that pass opened), before
+    /// the twin is read (a Flip, a shrink, a saved picture) or another shadow pass.
+    fn settle_light(&mut self) {
+        if let Some(m) = self.pending_light {
+            let _ = self.encoder(m, None);
+        }
     }
 
     /// Clear2: fills rectangles (game pixels) of the target's twin with a colour (flags 1)
@@ -2308,6 +2384,7 @@ impl Renderer {
     /// given) and the depths (into `depth`, if the GPU drew depths since). Waits for the GPU.
     fn shrink_into_memory(&mut self, index: Option<(usize, Option<Mem>)>, depth: Option<Mem>) {
         let Some((index, color)) = index else { return };
+        self.settle_light();
         self.end_pass();
         let want_depth = depth.is_some() && self.depth_newer;
         let commands = self.encode_shrink(index, want_depth);
@@ -2381,6 +2458,7 @@ impl Renderer {
 
     /// Saves `surface`'s twin, at full resolution, as a 24-bit BMP (`--save-screens`).
     pub fn save_twin(&mut self, surface: u32, path: &std::path::Path) -> std::io::Result<()> {
+        self.settle_light();
         self.end_pass();
         let Some(i) = self.target_index(surface) else { return Ok(()) };
         let source = self.targets[i].color.clone();
@@ -2439,6 +2517,7 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: flip front {:#x} back {:#x}", front.surface, back.surface);
         }
+        self.settle_light();
         self.end_pass();
         let (f, b) = (self.target_index(front.surface), self.target_index(back.surface));
         match (f, b) {
@@ -2522,6 +2601,7 @@ impl Renderer {
                 return;
             }
         };
+        self.settle_light();
         self.shrink_twins(front, back, depth);
         next.asked = self.asked;
         next.low_power = low;
@@ -2557,6 +2637,10 @@ impl Renderer {
             return;
         }
         self.shrink_twins(front, back, depth);
+        self.settle_light();
+        self.end_pass();
+        self.pending_light = None;
+        self.light = None;
         self.targets.clear();
         self.size = wanted;
         self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");

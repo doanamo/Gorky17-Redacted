@@ -219,19 +219,19 @@ float4 light_clip(constant ShadowParams &s, float3 p) {
                   dot(s.light[2].xyz, p) + s.light[2].w, dot(s.light[3].xyz, p) + s.light[3].w);
 }
 float2 map_uv(float4 c) { return float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5); }
-fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
-                                depth2d<float> map [[texture(1)]], const device float *scenery [[buffer(0)]],
-                                constant ShadowParams &s [[buffer(1)]], constant float4 *feet [[buffer(2)]],
-                                constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]],
-                                texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]],
-                                texture2d<float> min_map [[texture(4)]]) {
+// The light at a twin pixel (`fragment_shadow_light`), or with `--shadow-debug` a colour
+// (`fragment_shadow`): the twin is multiplied by it.
+static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map, const device float *scenery,
+                           constant ShadowParams &s, constant float4 *feet, constant Fit &f,
+                           const device float *smooth, texture2d<float> facing, texture2d<ushort> owners,
+                           texture2d<float> min_map) {
     constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
     // Compares with the map and blends the 2 x 2 nearest texels' answers (hardware filtering):
     // 1 where the point is lit. Outside the map (and where no caster was drawn, depth 1) lit.
     constexpr sampler lit(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
-    float d = DEPTH_READ(uint2(in.position.xy), 0);
+    float d = DEPTH_READ(uint2(pixel), 0);
     if (d >= 1.0 || s.debug == 3) return float4(1.0);
-    float2 g = game_position(in.position.xy, f);
+    float2 g = game_position(pixel, f);
     uint2 gp = game_pixel(g);
     // In front of the scenery's own depth: a character (its depth is the camera depth).
     float zs = scenery[gp.y * GAME_COLS + gp.x];
@@ -421,6 +421,28 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], DEPTH_TEXTURE depth [[tex
         for (int i = -2; i <= 2; i++)
             shadowed += 1.0 - map.sample_compare(lit, uv + float2(i, j) * 0.5 * radius, min(c.z - bias, 1.0));
     return float4(float3(1.0 - strength * (1.0 - min(1.0 - shadowed / 25.0, lit_by))), 1.0);
+}
+
+#define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
+    const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], \
+    constant float4 *feet [[buffer(2)]], constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]], \
+    texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]], texture2d<float> min_map [[texture(4)]]
+
+// `--shadow-debug`: drawn straight into the twin (its colours), the twin times the result.
+fragment float4 fragment_shadow(Plain in [[stage_in]], SHADOW_INPUTS) {
+    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map);
+}
+
+// The light alone, into a one-sample texture the twin's size (`Renderer::shadow_pass`): the twin
+// itself is multiplied by it in its next pass (`fragment_apply_light`), which loads and stores the
+// multisampled twin anyway.
+fragment float fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
+    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map).x;
+}
+
+// The light of `fragment_shadow_light` at this pixel, for the twin to be multiplied by.
+fragment float4 fragment_apply_light(Plain in [[stage_in]], texture2d<float> light [[texture(0)]]) {
+    return float4(float3(light.read(uint2(in.position.xy)).x), 1.0);
 }
 
 // The twins shrunk to 640x480 for guest memory: the average colour of the twin pixels each game
