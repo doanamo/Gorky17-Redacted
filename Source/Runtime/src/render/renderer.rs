@@ -150,6 +150,12 @@ impl<T> Reuse<T> {
         Some(self.items.swap_remove(i).0)
     }
 
+    /// One the GPU no longer uses that `fits`, if any (the others stay).
+    pub(crate) fn take_fitting(&mut self, fits: impl Fn(&T) -> bool) -> Option<T> {
+        let i = self.items.iter().position(|(t, c)| fits(t) && matches!(c.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))?;
+        Some(self.items.swap_remove(i).0)
+    }
+
     /// `item` is used by `commands` (committed, or to be).
     pub(crate) fn keep(&mut self, item: T, commands: CommandBuffer) {
         if self.items.len() >= Self::KEPT {
@@ -264,20 +270,21 @@ enum Covered {
 
 /// The work buffers of `Renderer::paint_pixels`, kept between calls: per game pixel the masks
 /// of what the game wrote (`changed`), what the twin lacks (`needed`), what is painted with the
-/// neighbours (`painted`, `across`: `grow_into`'s middle step), and the values the pass reads.
+/// neighbours (`painted`, `across`: `grow_into`'s middle step). The values the pass reads are
+/// written straight into its buffer (`Renderer::values_buffer`).
 #[derive(Default)]
 struct PaintScratch {
     changed: Vec<u8>,
     needed: Vec<u8>,
     painted: Vec<u8>,
     across: Vec<u8>,
-    values: Vec<u32>,
 }
 
-/// The last picture MetalFX upscaled (opaque 0xAARRGGBB, 640×480) and its output: the same
-/// picture again needs no upscale (`Renderer::upscaled`).
+/// The last picture MetalFX upscaled (opaque 0xAARRGGBB, 640×480, in the buffer its input
+/// texture was copied from) and its output: the same picture again needs no upscale
+/// (`Renderer::upscaled_from`).
 struct UpscaleCache {
-    opaque: Vec<u32>,
+    opaque: Buffer,
     input: Texture,
     output: Texture,
     size: (usize, usize),
@@ -367,15 +374,6 @@ impl Upscaler {
             let output_usage: MTLTextureUsage = msg_send![&scaler, outputTextureUsage];
             Ok(Upscaler { scaler, input, size, input_usage, output_usage })
         }
-    }
-
-    /// Commits a command buffer that upscales `input` (the scaler's input size) into `output`
-    /// (its output size).
-    fn encode(&self, queue: &ProtocolObject<dyn MTLCommandQueue>, input: &Texture, output: &Texture) -> CommandBuffer {
-        let commands = queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
-        self.encode_into(&commands, input, output);
-        commands.commit();
-        commands
     }
 
     /// Records the upscale of `input` into `output` in `commands` (not committed).
@@ -497,10 +495,8 @@ pub struct Renderer {
     world_paused: bool,
     /// The shift the depth twin was last painted with (another one paints every depth).
     depth_shift: [f32; 2],
-    /// `paint_pixels`' work buffers, and the opaque copy of its values that MetalFX reads
-    /// (`upscaled`).
+    /// `paint_pixels`' work buffers (its masks).
     paint_scratch: PaintScratch,
-    opaque_scratch: Vec<u32>,
     /// `--study-lock-fill`: the surfaces locked with the study's fill, until their Unlock.
     studied: std::collections::HashSet<u32>,
     /// The pictures handed to the window, copies of the front twin, each with the frame it last
@@ -527,9 +523,18 @@ pub struct Renderer {
     value_buffers: std::cell::RefCell<Reuse<Buffer>>,
     /// MetalFX's input (640×480) and output (the twins' size) textures (`upscaled`), for reuse.
     upscale_textures: Reuse<(Texture, Texture)>,
+    /// MetalFX's input pictures (`upscale_input`): the ones copied into an input texture, for
+    /// reuse, and one the GPU never got (the same picture as the cache's).
+    upscale_inputs: Reuse<Buffer>,
+    upscale_spare: Option<Buffer>,
     upscale_cache: Option<UpscaleCache>,
-    /// The depths of the last all-depths paint and their values buffer (`paint_depths`).
+    /// The all-depths paints' values buffers (`depth_values`), for reuse.
+    depth_buffers: Reuse<Buffer>,
+    /// The depths of the last all-depths paint and their values buffer (`paint_depths`), and
+    /// how many times it was filled (its version: the buffers are reused, so a buffer doesn't
+    /// tell its contents).
     depth_cache: Option<(Vec<u16>, Buffer)>,
+    depth_cache_fills: u64,
     /// The Z-buffer surface whose guest memory holds `depth_cache`'s depths: set by its
     /// all-depths paint at the Unlock and by `scenery_values`, cleared by its next Lock or
     /// shrink. The shadow pass then takes the cache without reading the Z-buffer again.
@@ -688,7 +693,6 @@ impl Renderer {
             world_paused: false,
             depth_shift: [0.0; 2],
             paint_scratch: PaintScratch::default(),
-            opaque_scratch: Vec::new(),
             studied: std::collections::HashSet::new(),
             shown: Vec::new(),
             frames: 0,
@@ -702,8 +706,12 @@ impl Renderer {
             timing: (Vec::new(), None, std::time::Duration::ZERO),
             value_buffers: std::cell::RefCell::new(Reuse::new()),
             upscale_textures: Reuse::new(),
+            upscale_inputs: Reuse::new(),
+            upscale_spare: None,
             upscale_cache: None,
+            depth_buffers: Reuse::new(),
             depth_cache: None,
+            depth_cache_fills: 0,
             depth_cache_current: None,
             scenery_scratch: Vec::new(),
             vertex_arena: std::cell::RefCell::new(Arena { current: None, pool: Reuse::new() }),
@@ -946,11 +954,13 @@ impl Renderer {
     fn paint_pixels_with(&mut self, s: &mut PaintScratch, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, (y0, y1): (usize, usize), shift: [f32; 2]) -> usize {
         let total = cols() * H;
         // `changed`: the game wrote the pixel; `needed`: and the twin doesn't show that colour
-        // already (painted with it and not drawn over since).
-        s.changed.clear();
+        // already (painted with it and not drawn over since). An overlay reads only its rows
+        // y0..y1, so only those are cleared.
         s.changed.resize(total, 0);
-        s.needed.clear();
         s.needed.resize(total, 0);
+        let used = if overlay { y0 * cols()..y1 * cols() } else { 0..total };
+        s.changed[used.clone()].fill(0);
+        s.needed[used].fill(0);
         let mut n = 0;
         // A twin painted with another world shift shows each colour somewhere else: every pixel
         // the game wrote is painted again. For the location's background that is all of them:
@@ -1013,7 +1023,6 @@ impl Renderer {
             grow_into(&s.needed, reach(filter), (y0, y1), &mut s.across, &mut s.painted);
             &s.painted
         };
-        let t = &mut self.targets[index];
         let mut bounds = [cols(), H, 0, 0];
         // Right of the frame's width (a 640 screen such as the menu over a wide location), the
         // game's pixels are not part of the picture: neither painted (their bookkeeping stays, so
@@ -1023,25 +1032,32 @@ impl Renderer {
         // both showed as a thin light line at the menu's right edge. `--no-clean-edges`
         // keeps them.
         let active = if crate::state().original_picture_edges { cols() } else { (crate::game::widescreen::active() as usize).min(cols()) };
-        // One 0xAARRGGBB value per game pixel: alpha 0xff where painted. An overlay's shader
-        // reads only the alpha of the pixels it doesn't paint, so those stay 0 and only the
+        // One 0xAARRGGBB value per game pixel, written straight into the pass's values buffer
+        // (stale contents: one the GPU is done with): alpha 0xff where painted. An overlay's
+        // shader reads only the alpha of the pixels it doesn't paint, so those are 0 and only the
         // changed rows are visited; the shadow's darkened pixels are black with less alpha.
+        // Its pass reads no row more than OVERLAY_REACH from them (its scissor and filter),
+        // so only those rows around them are cleared.
+        let values = self.values_buffer(total * 4);
+        // SAFETY: a buffer no command buffer uses (`values_buffer`), of `total` values.
+        let out_all = unsafe { contents_mut::<u32>(&values, total) };
         if overlay {
-            s.values.clear();
-            s.values.resize(total, 0);
-        } else if s.values.len() != total {
-            s.values.resize(total, 0);
+            out_all[y0.saturating_sub(OVERLAY_REACH) * cols()..y0 * cols()].fill(0);
+            out_all[y1 * cols()..(y1 + OVERLAY_REACH).min(H) * cols()].fill(0);
         }
+        // MetalFX's input (the background's paint): the same values, all opaque, written row by
+        // row with them (`upscaled_from`).
+        let input = (!overlay && filter == Filter::MetalFx).then(|| self.upscale_input());
+        // SAFETY: as `values` (`upscale_input`).
+        let mut opaque_all = input.as_ref().map(|b| unsafe { contents_mut::<u32>(b, total) });
         let rows = if overlay { y0..y1 } else { 0..H };
         let end = active.min(cols());
-        // Whether every value is opaque (all painted, the whole width active): MetalFX then
-        // reads the values as they are (`upscaled`).
-        let mut opaque = end == cols();
+        let t = &mut self.targets[index];
         for y in rows {
             let o = y * cols();
             let (px, ch, pa) = (&pixels[o..o + cols()], &s.changed[o..o + cols()], &painted[o..o + cols()]);
             let (mk, pc, dr) = (&mut t.marked[o..o + cols()], &mut t.painted[o..o + cols()], &mut t.drawn[o..o + cols()]);
-            let out = &mut s.values[o..o + cols()];
+            let out = &mut out_all[o..o + cols()];
             // Per pixel: the colour the game sees (its own where it wrote, else the shrunk colour
             // with the mark taken off; a written pixel is no longer marked), its value (alpha
             // 0xff where painted; an overlay leaves the others 0, its shader reads only their
@@ -1050,7 +1066,6 @@ impl Renderer {
             // so that the compiler turns it into vector operations (`changed` and `painted` are
             // 0 or 1; zipped loops or bool logic stay scalar, several times slower).
             let keep = if overlay { 0 } else { u32::MAX };
-            let mut all_painted = 1u8;
             {
                 let (px, ch, pa, mk, pc, dr, out) = (&px[..end], &ch[..end], &pa[..end], &mut mk[..end], &mut pc[..end], &mut dr[..end], &mut out[..end]);
                 for (i, &p) in px.iter().enumerate() {
@@ -1064,10 +1079,8 @@ impl Renderer {
                     pc[i] = (r & a16) | (pc[i] & !a16);
                     dr[i] = dr[i] as u8 & (1 ^ a) != 0;
                     out[i] = ((0xff00_0000 | v) & a32) | (v & keep & !a32);
-                    all_painted &= a;
                 }
             }
-            opaque &= all_painted != 0;
             if let (true, Some(b)) = (overlay, before) {
                 // The carried item's shadow, darkening what the twin shows (the GPU's picture,
                 // not guest memory's background): drawn over again at the next paint.
@@ -1088,6 +1101,11 @@ impl Renderer {
                 }
                 out[x] = 0;
             }
+            if let Some(opaque) = opaque_all.as_deref_mut() {
+                for (o, &v) in opaque[o..o + cols()].iter_mut().zip(out.iter()) {
+                    *o = v | 0xff00_0000;
+                }
+            }
             let lo = pa[..end].iter().position(|&v| v != 0).unwrap_or(cols());
             let hi = pa[..end].iter().rposition(|&v| v != 0).map_or(0, |x| x + 1);
             if hi > lo {
@@ -1098,20 +1116,26 @@ impl Renderer {
         if shift != [0.0; 2] {
             bounds = [bounds[0].saturating_sub(1), bounds[1].saturating_sub(1), (bounds[2] + 1).min(cols()), (bounds[3] + 1).min(H)];
         }
+        // An overlay painting nothing inside the frame's width (its scissor would be empty,
+        // and the pass without one would read rows not written) has nothing to show.
+        if overlay && (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) {
+            return n;
+        }
         self.scissor.set(Some(bounds));
         let fit = self.shifted_fit(shift);
         if overlay {
-            self.full_pass(encoder, &self.paint_overlay, &s.values, self.depth_state(8, false));
+            self.encode_full(encoder, &self.paint_overlay, &values, &self.fit(), self.depth_state(8, false));
         } else {
-            match if filter == Filter::MetalFx { self.upscaled(&s.values, opaque) } else { None } {
+            match input.and_then(|i| self.upscaled_from(i)) {
                 Some(upscaled) => {
                     // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
                     unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
-                    self.full_pass_with(encoder, &self.paint_upscaled, &s.values, &fit, self.depth_state(8, false));
+                    self.encode_full(encoder, &self.paint_upscaled, &values, &fit, self.depth_state(8, false));
                 }
-                None => self.full_pass_with(encoder, &self.paint, &s.values, &fit, self.depth_state(8, false)),
+                None => self.encode_full(encoder, &self.paint, &values, &fit, self.depth_state(8, false)),
             }
         }
+        self.keep_values(&values);
         self.scissor.set(None);
         n
     }
@@ -1133,12 +1157,36 @@ impl Renderer {
         }
     }
 
-    /// --filter metalfx: the whole 640×480 picture (`values`, 0xAARRGGBB) upscaled by MetalFX
-    /// to the twins' size, in a command buffer committed now, so before the open pass that reads
-    /// it. A new output each time (a pass may paint more than once). None: other filters, or
-    /// MetalFX can't (said once; then sharp bilinear). `opaque`: every value already has alpha
-    /// 0xff (a whole repaint), so no opaque copy of them is made.
-    fn upscaled(&mut self, values: &[u32], opaque: bool) -> Option<Texture> {
+    /// --filter metalfx: the whole 640×480 picture (`values`, opaque 0xAARRGGBB: the zoom's)
+    /// upscaled by MetalFX (`upscaled_from`).
+    fn upscaled(&mut self, values: &[u32]) -> Option<Texture> {
+        if self.filter != Filter::MetalFx {
+            return None;
+        }
+        let input = self.upscale_input();
+        // SAFETY: a buffer no command buffer uses (`upscale_input`), of cols() × 480 values.
+        unsafe { contents_mut::<u32>(&input, values.len()) }.copy_from_slice(values);
+        self.upscaled_from(input)
+    }
+
+    /// A buffer for MetalFX's input picture (cols() × 480 values), for the caller to fill: one
+    /// the GPU is done with, or a new one.
+    fn upscale_input(&mut self) -> Buffer {
+        let bytes = cols() * H * 4;
+        self.upscale_spare
+            .take()
+            .filter(|b| b.length() == bytes)
+            .or_else(|| self.upscale_inputs.take_fitting(|b| b.length() == bytes))
+            .unwrap_or_else(|| new_buffer(&self.device, bytes))
+    }
+
+    /// --filter metalfx: the whole 640×480 picture (`opaque`, from `upscale_input`: every value
+    /// 0xffRRGGBB) upscaled by MetalFX to the twins' size, in a command buffer committed now, so
+    /// before the open pass that reads it: the picture copied into MetalFX's input texture on
+    /// the GPU (no texture upload on the CPU), then upscaled. A new output each time (a pass may
+    /// paint more than once). None: other filters, or MetalFX can't (said once; then sharp
+    /// bilinear).
+    fn upscaled_from(&mut self, opaque: Buffer) -> Option<Texture> {
         if self.filter != Filter::MetalFx {
             return None;
         }
@@ -1156,35 +1204,42 @@ impl Renderer {
         let size = (self.size.0 as usize, self.size.1 as usize);
         // The same picture again (the background of a camera standing still): MetalFX's spatial
         // upscale is a function of its input, so the last output serves.
-        let same = |c: &UpscaleCache| c.size == size && c.opaque.len() == values.len() && if opaque { c.opaque == values } else { c.opaque.iter().zip(values).all(|(&c, &v)| c == v | 0xff00_0000) };
+        let n = cols() * H;
+        // SAFETY: the cache's buffer is only read by the GPU (its copy into the input texture),
+        // the new one not at all yet; both hold `n` values.
+        let same = |c: &UpscaleCache| c.size == size && c.opaque.length() == opaque.length() && unsafe { contents_mut::<u32>(&c.opaque, n) == contents_mut::<u32>(&opaque, n) };
         if let Some(c) = self.upscale_cache.as_ref().filter(|c| same(c)) {
-            return Some(c.output.clone());
+            let output = c.output.clone();
+            self.upscale_spare = Some(opaque);
+            return Some(output);
         }
-        let mut opaque_values = std::mem::take(&mut self.opaque_scratch);
-        opaque_values.clear();
-        if opaque {
-            opaque_values.extend_from_slice(values);
-        } else {
-            opaque_values.extend(values.iter().map(|v| v | 0xff00_0000));
-        }
-        let opaque = opaque_values;
         let (input, output) = match self.upscale_textures.take().filter(|(_, o)| (o.width(), o.height()) == size) {
             Some(pair) => pair,
             None => (
-                texture(&self.device, MTLPixelFormat::BGRA8Unorm, cols(), H, u.input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?,
+                texture(&self.device, MTLPixelFormat::BGRA8Unorm, cols(), H, u.input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?,
                 texture(&self.device, MTLPixelFormat::BGRA8Unorm, size.0, size.1, u.output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?,
             ),
         };
-        replace(&input, cols(), H, &opaque);
-        let commands = u.encode(&self.queue, &input, &output);
+        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
+        // SAFETY: the buffer holds cols() × 480 values, rows of cols() × 4 bytes; the texture is
+        // that size, BGRA 8 (the values' byte order).
+        unsafe {
+            blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                &opaque, 0, cols() * 4, n * 4, MTLSize { width: cols(), height: H, depth: 1 }, &input, 0, 0, MTLOrigin { x: 0, y: 0, z: 0 },
+            );
+        }
+        blit.endEncoding();
+        u.encode_into(&commands, &input, &output);
+        commands.commit();
         self.committed("upscale", &commands);
-        // This picture and its output are the cache now; the pair it replaces is free again when
-        // the open pass that may read it is done (it runs after the upscale).
+        // This picture and its output are the cache now; the ones it replaces are free again when
+        // the open pass that may read the output is done (it runs after the upscale).
         let new = UpscaleCache { opaque, input, output: output.clone(), size };
         if let Some(old) = self.upscale_cache.replace(new) {
-            self.opaque_scratch = old.opaque;
             if let Some(p) = &self.pass {
                 self.upscale_textures.keep((old.input, old.output), p.commands.clone());
+                self.upscale_inputs.keep(old.opaque, p.commands.clone());
             }
         }
         Some(output)
@@ -1209,59 +1264,79 @@ impl Renderer {
             self.depth_mixed.fill(false);
             let buffer = match self.depth_cache.as_ref().filter(|(d, _)| d.as_slice() == depths) {
                 Some((_, b)) => b.clone(),
-                None => {
-                    let values: Vec<f32> = depths.iter().map(|&z| z as f32 / 65535.0).collect();
-                    let b = buffer(&self.device, &values);
-                    self.depth_cache = Some((depths.to_vec(), b.clone()));
-                    b
-                }
+                None => self.cache_depths(depths),
             };
             self.encode_full(encoder, &self.paint_depth, &buffer, &fit, self.depth_state(8, true));
             return depths.len();
         }
         let mut n = 0;
-        let mixed = &mut self.depth_mixed;
-        let values: Vec<f32> = depths
-            .iter()
-            .enumerate()
-            .map(|(i, &z)| {
-                if before.is_some_and(|b| b[i] == z) && !mixed[i] {
-                    -1.0
-                } else {
-                    n += 1;
-                    mixed[i] = false;
-                    z as f32 / 65535.0
-                }
-            })
-            .collect();
+        let values = self.values_buffer(depths.len() * 4);
+        // SAFETY: a buffer no command buffer uses (`values_buffer`), of that many values.
+        let out = unsafe { contents_mut::<f32>(&values, depths.len()) };
+        for (i, (v, &z)) in out.iter_mut().zip(depths).enumerate() {
+            *v = if before.is_some_and(|b| b[i] == z) && !self.depth_mixed[i] {
+                -1.0
+            } else {
+                n += 1;
+                self.depth_mixed[i] = false;
+                z as f32 / 65535.0
+            };
+        }
         if n > 0 {
-            self.full_pass_with(encoder, &self.paint_depth, &values, &fit, self.depth_state(8, true));
+            self.encode_full(encoder, &self.paint_depth, &values, &fit, self.depth_state(8, true));
+            self.keep_values(&values);
         }
         n
     }
 
-    fn full_pass<T>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
-        self.full_pass_with(encoder, pipeline, values, &self.fit(), depth);
+    /// `depths` (cols() × 480) into the depth cache, with their values buffer (0..1 floats)
+    /// filled into one the GPU is done with. The one it replaces is reused once the open pass,
+    /// committed after every earlier reader of it, is done.
+    fn cache_depths(&mut self, depths: &[u16]) -> Buffer {
+        self.depth_cache_fills += 1;
+        let bytes = depths.len() * 4;
+        let b = self.depth_buffers.take_fitting(|b| b.length() == bytes).unwrap_or_else(|| new_buffer(&self.device, bytes));
+        // SAFETY: a buffer no command buffer uses (new, or taken from `depth_buffers`).
+        for (v, &z) in unsafe { contents_mut::<f32>(&b, depths.len()) }.iter_mut().zip(depths) {
+            *v = z as f32 / 65535.0;
+        }
+        match self.depth_cache.as_mut() {
+            Some((d, old)) => {
+                d.clear();
+                d.extend_from_slice(depths);
+                let old = std::mem::replace(old, b.clone());
+                if let Some(p) = &self.pass {
+                    self.depth_buffers.keep(old, p.commands.clone());
+                }
+            }
+            None => self.depth_cache = Some((depths.to_vec(), b.clone())),
+        }
+        b
     }
 
     /// A pass over the whole twin: `values` (640×480) as buffer 0, `params` (the shader's
     /// `Fit` or `Stretch`) as buffer 1.
-    fn full_pass_with<T, P>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
-        let bytes = std::mem::size_of_val(values);
-        let commands = self.pass.as_ref().map(|p| p.commands.clone());
-        let reused = commands.as_ref().and_then(|_| self.value_buffers.borrow_mut().take()).filter(|b| b.length() == bytes);
-        let buffer = match reused {
-            Some(b) => {
-                // SAFETY: the buffer has `bytes` bytes (checked) and the GPU is done with it.
-                unsafe { std::ptr::copy_nonoverlapping(values.as_ptr() as *const u8, b.contents().as_ptr() as *mut u8, bytes) };
-                b
-            }
-            None => buffer(&self.device, values),
-        };
-        if let Some(c) = commands {
-            self.value_buffers.borrow_mut().keep(buffer.clone(), c);
-        }
+    fn full_pass_with<T: Copy, P>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
+        let buffer = self.values_buffer(std::mem::size_of_val(values));
+        // SAFETY: a buffer no command buffer uses (`values_buffer`), of that many values.
+        unsafe { contents_mut::<T>(&buffer, values.len()) }.copy_from_slice(values);
         self.encode_full(encoder, pipeline, &buffer, params, depth);
+        self.keep_values(&buffer);
+    }
+
+    /// A values buffer of `bytes` bytes for a pass in the open command buffer, its contents
+    /// stale, for the caller to fill: one the GPU is done with (`value_buffers`), or a new one.
+    /// Handed back with `keep_values` once encoded.
+    fn values_buffer(&self, bytes: usize) -> Buffer {
+        let reused = self.pass.as_ref().and_then(|_| self.value_buffers.borrow_mut().take_fitting(|b| b.length() == bytes));
+        reused.unwrap_or_else(|| new_buffer(&self.device, bytes))
+    }
+
+    /// A values buffer the open pass reads, for reuse once it is done.
+    fn keep_values(&self, buffer: &Buffer) {
+        if let Some(p) = &self.pass {
+            self.value_buffers.borrow_mut().keep(buffer.clone(), p.commands.clone());
+        }
     }
 
     /// The pass over the whole twin with `buffer` (640×480 values) as buffer 0 and `params` as
@@ -1329,7 +1404,7 @@ impl Renderer {
         let magnified = (fit[0] / (rect[2] - rect[0]).max(1.0)).min(fit[1] / (rect[3] - rect[1]).max(1.0));
         let params = [fit[0], fit[1], magnified.floor().max(1.0), fit[3], rect[0], rect[1], rect[2], rect[3]];
         let depth_state = self.depth_state(8, false);
-        match self.upscaled(&values, true) {
+        match self.upscaled(&values) {
             Some(upscaled) => {
                 // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
                 unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
@@ -1369,26 +1444,21 @@ impl Renderer {
     /// The scenery's depths for the shadow pass (0..1 as floats, `cols()` × 480) from the Z-buffer
     /// `z` in guest memory, as a values buffer: the one the last depth paint made, when it held
     /// these depths (the game writes the same ones every frame while the camera stands still),
-    /// else a new one, which then stands in the depth cache. No allocation in steady state.
-    pub fn scenery_values(&mut self, z: Mem) -> Buffer {
+    /// else one filled now, which then stands in the depth cache. With the cache's version: the
+    /// same version, the same depths (its buffers are reused, so their identity says nothing).
+    pub fn scenery_values(&mut self, z: Mem) -> (Buffer, u64) {
         if let Some((_, b)) = self.depth_cache.as_ref().filter(|_| self.depth_cache_current == Some(z.surface)) {
-            return b.clone();
+            return (b.clone(), self.depth_cache_fills);
         }
         self.depth_cache_current = Some(z.surface);
-        crate::platform::mac::display::read_picture_rows_into(z.pixels, z.pitch, cols(), H, &mut self.scenery_scratch);
-        if let Some((_, b)) = self.depth_cache.as_ref().filter(|(d, _)| *d == self.scenery_scratch) {
-            return b.clone();
-        }
-        let values: Vec<f32> = self.scenery_scratch.iter().map(|&v| v as f32 / 65535.0).collect();
-        let b = buffer(&self.device, &values);
-        match self.depth_cache.as_mut() {
-            Some((d, old)) => {
-                std::mem::swap(d, &mut self.scenery_scratch);
-                *old = b.clone();
-            }
-            None => self.depth_cache = Some((std::mem::take(&mut self.scenery_scratch), b.clone())),
-        }
-        b
+        let mut depths = std::mem::take(&mut self.scenery_scratch);
+        crate::platform::mac::display::read_picture_rows_into(z.pixels, z.pitch, cols(), H, &mut depths);
+        let b = match self.depth_cache.as_ref().filter(|(d, _)| *d == depths) {
+            Some((_, b)) => b.clone(),
+            None => self.cache_depths(&depths),
+        };
+        self.scenery_scratch = depths;
+        (b, self.depth_cache_fills)
     }
 
     /// The shadow maps' pass (render/shadows/map.rs): `target`'s twin multiplied by the light at each
@@ -2894,6 +2964,27 @@ fn buffer<T>(device: &ProtocolObject<dyn MTLDevice>, values: &[T]) -> Retained<P
     // SAFETY: `bytes` readable bytes at `pointer`; shared storage.
     unsafe { device.newBufferWithBytes_length_options(pointer, bytes, MTLResourceOptions::MTLResourceStorageModeShared) }.expect("Direct3D on Metal: no buffer")
 }
+
+/// A GPU buffer of `bytes` bytes (at least 4) shared with the CPU, its contents undefined.
+fn new_buffer(device: &ProtocolObject<dyn MTLDevice>, bytes: usize) -> Buffer {
+    device.newBufferWithLength_options(bytes.max(4), MTLResourceOptions::MTLResourceStorageModeShared).expect("Direct3D on Metal: no buffer")
+}
+
+/// `buffer`'s contents as `n` values of `T`, for the CPU to read or write.
+///
+/// # Safety
+/// No command buffer may write the buffer while the slice lives, nor read it if the slice is
+/// written, and no other slice of it may be alive (a new buffer, or one taken from a `Reuse`).
+unsafe fn contents_mut<'a, T: Copy>(buffer: &'a Buffer, n: usize) -> &'a mut [T] {
+    assert!(buffer.length() >= n * std::mem::size_of::<T>(), "a buffer too small for its values");
+    // SAFETY: shared storage of at least that many values, page-aligned; exclusive (above).
+    unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<T>(), n) }
+}
+
+/// The interface pass's filter and scissor read no game row more than this many rows above or
+/// below the rows it paints (`paint_pixels_with`): the scissor reaches one game pixel past them
+/// (and a fraction of another), the bicubic filter's taps two more.
+const OVERLAY_REACH: usize = 4;
 
 /// A finished shrink's colours (a 640×480 BGRA 8 texture shared with the CPU) as the game's
 /// RGB 565, each value with its lowest red, green and blue bits flipped (MARK), so that any

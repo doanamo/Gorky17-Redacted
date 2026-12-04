@@ -180,6 +180,7 @@ The game's Direct3D 6 drawing runs on Metal (`render/renderer.rs`) at the window
 ### The game's own pixels: filters
 - **No hidden detail:** a location's scenery is a single 640×480 picture (no high-resolution backgrounds in the data), reaching the screen 1:1; drawing it ourselves could smooth scrolling but adds no detail.
 - **MetalFX spatial** (macOS 13+, FSR-1-like) is the default upscaler of the game's pixels, called through the Objective-C runtime; sharp bilinear if unavailable. The temporal scaler and frame interpolation need motion vectors and depth: useless for a 2D picture.
+- **MetalFX's input goes through a buffer:** the paint writes it (its values, made opaque) into a shared buffer, and a blit copies that into the private input texture on the GPU. Filling a texture from the CPU (`replaceRegion`) rearranges the pixels into the GPU's tiled layout on the CPU: about 2% of a walk's game thread. The renderer's values buffers are reused once the GPU is done with them, so a buffer's identity never stands for its contents (the shadow pass's smoothed depths are keyed on the depth cache's version).
 - Compare: `CompareFilters.sh`.
 
 ### Textures through MetalFX

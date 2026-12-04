@@ -783,7 +783,7 @@ pub fn shadow_pass_instead() -> Flow {
         let Some(m) = s.ddraw.metal.as_mut() else {
             return Flow::Done(());
         };
-        let scenery = timed("Z-buffer values (CPU)", || m.scenery_values(z));
+        let (scenery, version) = timed("Z-buffer values (CPU)", || m.scenery_values(z));
         let line = scenery_line();
         let feet = crate::render::shadows::penumbra::feet();
         if s.log_shadow {
@@ -838,7 +838,7 @@ pub fn shadow_pass_instead() -> Flow {
                 if let Some(commands) = &facing_commands {
                     m.note_committed("facing", commands);
                 }
-                let smooth = timed("Z-buffer smoothed (GPU, waited)", || g.smooth(&scenery, cols, crate::platform::mac::display::HEIGHT));
+                let smooth = timed("Z-buffer smoothed (GPU, waited)", || g.smooth(&scenery, version, cols, crate::platform::mac::display::HEIGHT));
                 let smooth = smooth.map(|(buffer, commands)| {
                     if let Some(commands) = &commands {
                         m.note_committed("smooth", commands);
@@ -970,8 +970,9 @@ struct Gpu {
     /// (made for the frame's width).
     smooth_pipeline: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
     smoothed: Option<[Buffer; 2]>,
-    /// The input `smoothed`'s result was made from: the same buffer again needs no new work.
-    smoothed_from: Option<Buffer>,
+    /// The version of the input `smoothed`'s result was made from (`Renderer::scenery_values`):
+    /// the same depths again need no new work. Not the buffer itself: its buffers are reused.
+    smoothed_from: Option<u64>,
     /// Vertex buffers for the map's triangles and the facing points, given out again once the
     /// GPU has finished the command buffer that used them (`vertex_buffer`).
     vertices: crate::render::renderer::Reuse<Buffer>,
@@ -1142,9 +1143,9 @@ impl Gpu {
     /// The scenery's depths (`from`, `w` × `h` floats: the Z-buffer, `Renderer::scenery_values`)
     /// smoothed on the GPU (the `smooth_depths` kernel, across then down), for the shadow pass.
     /// Committed before the frame's command buffer on the same queue, so done before the pass
-    /// reads it; the command buffer is returned (none when `from` is the buffer the last result
+    /// reads it; the command buffer is returned (none when `version` is the one the last result
     /// was made from: the Z-buffer did not change).
-    fn smooth(&mut self, from: &Buffer, w: usize, h: usize) -> Option<(Buffer, Option<crate::render::renderer::CommandBuffer>)> {
+    fn smooth(&mut self, from: &Buffer, version: u64, w: usize, h: usize) -> Option<(Buffer, Option<crate::render::renderer::CommandBuffer>)> {
         use objc2_metal::*;
         use std::ptr::NonNull;
         let bytes = w * h * 4;
@@ -1152,7 +1153,7 @@ impl Gpu {
             return None;
         }
         if let (Some(previous), Some([_, result])) = (&self.smoothed_from, &self.smoothed) {
-            if objc2::rc::Retained::as_ptr(previous) == objc2::rc::Retained::as_ptr(from) && result.length() == bytes {
+            if *previous == version && result.length() == bytes {
                 return Some((result.clone(), None));
             }
         }
@@ -1179,7 +1180,7 @@ impl Gpu {
                 commands.waitUntilCompleted();
             }
             let result = result.clone();
-            self.smoothed_from = Some(from.clone());
+            self.smoothed_from = Some(version);
             Some((result, Some(commands)))
         }
     }

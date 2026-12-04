@@ -41,7 +41,6 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 | ~16% | The Unlocks, inclusive: guest memory read (five 600 KB pictures a frame: the colour Locks, every Unlock), `paint_pixels` (~9% its own) |
 | ~9% | The game's MMX copy (`f_0041c3a0`) blitting the background: emulated MMX, its registers kept in memory |
 | ~5% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
-| ~2% | `memmove`: the paints' copies of the values into a Metal buffer |
 
 By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller).
 
@@ -55,7 +54,7 @@ The bridge between the game's CPU drawing and the GPU, and the usual place a fra
 
 - **A read-back costs about 3.4 ms**, mostly as a synchronisation point: its command buffer waits behind the 3D pass and the MSAA resolve. The shrink shader's own work is about 0.2 ms, so a cheaper shader doesn't help; only skipping the read-back does.
 - **The one known reader of the picture under the interface** is the carried item's soft shadow (`sprite_shadow_draw` `f_0041bdb0`). No read-back for it: the Unlock recognises its darkened pixels and darkens the twin by the same factor on the GPU (`render/renderer.rs`, `shadow_alpha`). A read-back on every frame with a carried item drops a 120 Hz frame rate to 60 (user report).
-- **`paint_pixels` repaints about 305,000 of 307,200 pixels every frame**, because the shadow pass covers the whole twin. The background's paint costs about 0.25 ms on the CPU (Trabant battle, timers around its steps): the changed and needed masks 0.05, the growth by the filter's reach 0.02, the values 0.12, the copies for MetalFX and the pass 0.06. Its per-pixel loops must stay vectorised: zipped loops or `bool` logic (`&&`, `if` on a `bool` slice) keep them scalar and two to three times slower; selects by masks of 0 or all ones, over slices cut to one length, vectorise (check a loop on its own with `rustc -O --emit asm`).
+- **`paint_pixels` repaints about 305,000 of 307,200 pixels every frame**, because the shadow pass covers the whole twin. The background's paint costs about 0.2 ms on the CPU (Trabant battle, timers around its steps): the changed and needed masks 0.05, the growth by the filter's reach 0.02, the values 0.12, written straight into the pass's values buffer and MetalFX's input (no copies; the GPU copies the input into MetalFX's texture). Its per-pixel loops must stay vectorised: zipped loops or `bool` logic (`&&`, `if` on a `bool` slice) keep them scalar and two to three times slower; selects by masks of 0 or all ones, over slices cut to one length, vectorise (check a loop on its own with `rustc -O --emit asm`).
 - **Coverage of the draws** (which game pixels the GPU drew over) is only queued at each draw and marked at the next paint; the shadow pass's whole-twin cover drops the queue, so in a location frame the triangles' coverage is never worked out (marking it costs about 3% of the battle's game thread in `memset` alone).
 - **Main menu:** no read-back at all. Empty Locks are skipped and the border isn't drawn; GPU 2.0 ms a frame.
 
