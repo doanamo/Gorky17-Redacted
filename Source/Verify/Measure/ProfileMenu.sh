@@ -2,11 +2,11 @@
 # What the main menu costs: the game sits in the main menu (start-up videos skipped, no input)
 # in the background, in real time (60 frames a second by the timer). Measures from 6 s in for
 # 6 s: the game's CPU time (ps), the GPU's utilisation (ioreg, no root), a CPU sample, and
-# the bridge's per-frame timing (--log-bridge: frame, CPU wait, GPU busy and its command buffers).
+# the bridge's per-frame timing (--log-frame-timing: frame, CPU wait, GPU busy and its command buffers).
 # Saves are a fresh copy of Saves/ in Build/Repro/MenuSaves (so "continue" shows as for the user).
 #
 # Usage: Source/Verify/Measure/ProfileMenu.sh NAME [game options]   e.g. ProfileMenu.sh 3x5 --metal-scale 3.5
-# BRIDGE=0: without --log-bridge (its stderr lines cost the game thread about 13%), for honest CPU numbers.
+# BRIDGE=0: without the timing line, for honest CPU numbers.
 # Output: a summary; logs in Build/Logs/Profile/Menu-NAME.txt and Menu-NAME-sample.txt.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -21,7 +21,7 @@ fi
 rm -rf Build/Repro/MenuSaves
 mkdir -p Build/Repro/MenuSaves
 [ ! -d Saves ] || cp -R Saves/. Build/Repro/MenuSaves/
-log=(--log-bridge)
+log=(--log-frame-timing)
 [ "${BRIDGE:-1}" = 1 ] || log=()
 Build/gorky17 --background --skip-intro-videos ${log[@]+"${log[@]}"} --saves Build/Repro/MenuSaves "$@" \
     Game/gorky17.exe > "$L/Menu-$name.txt" 2>&1 &

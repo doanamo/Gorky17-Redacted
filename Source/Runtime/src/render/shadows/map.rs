@@ -1273,7 +1273,7 @@ impl Gpu {
             d.setLoadAction(MTLLoadAction::Clear);
             d.setClearDepth(1.0);
             d.setStoreAction(MTLStoreAction::Store);
-            let commands = self.queue.commandBuffer()?;
+            let commands = crate::render::renderer::command_buffer(&self.queue)?;
             let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
             encoder.setRenderPipelineState(&self.pipeline);
             encoder.setDepthStencilState(Some(&self.depth_state));
@@ -1316,7 +1316,7 @@ impl Gpu {
         let [between, result] = self.smoothed.as_ref()?;
         // SAFETY: the kernel reads and writes w × h floats and a uint3.
         unsafe {
-            let commands = self.queue.commandBuffer()?;
+            let commands = crate::render::renderer::command_buffer(&self.queue)?;
             for (input, output, across) in [(&**from, &**between, 1u32), (&**between, &**result, 0u32)] {
                 let encoder = commands.computeCommandEncoder()?;
                 encoder.setComputePipelineState(&self.smooth_pipeline);
@@ -1435,7 +1435,7 @@ impl Gpu {
             d.setLoadAction(MTLLoadAction::Clear);
             d.setClearDepth(1.0);
             d.setStoreAction(MTLStoreAction::DontCare);
-            let Some(commands) = self.queue.commandBuffer() else { return None };
+            let Some(commands) = crate::render::renderer::command_buffer(&self.queue) else { return None };
             let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return None };
             encoder.setRenderPipelineState(&self.facing_pipeline);
             encoder.setDepthStencilState(Some(&self.depth_state));
@@ -1466,7 +1466,7 @@ impl Gpu {
         use objc2_metal::*;
         let bytes = MAP_SIZE * MAP_SIZE * 4;
         let buffer = self.device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModeShared).ok_or_else(|| std::io::Error::other("no buffer"))?;
-        let commands = self.queue.commandBuffer().ok_or_else(|| std::io::Error::other("no command buffer"))?;
+        let commands = crate::render::renderer::command_buffer(&self.queue).ok_or_else(|| std::io::Error::other("no command buffer"))?;
         let blit = commands.blitCommandEncoder().ok_or_else(|| std::io::Error::other("no blit encoder"))?;
         let mut depths = vec![0f32; MAP_SIZE * MAP_SIZE];
         // SAFETY: the map is MAP_SIZE² 32-bit floats; the buffer holds them all; read after the

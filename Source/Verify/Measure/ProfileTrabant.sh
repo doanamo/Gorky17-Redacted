@@ -3,7 +3,7 @@
 # with the facing arrows), deterministic and in the background, so the wall time is the work.
 #
 # Usage: Source/Verify/Measure/ProfileTrabant.sh bridge NAME [game options]
-#          per-frame timing of the Direct3D bridge (--log-bridge): medians over the last 300 of
+#          per-frame timing of the Direct3D bridge (--log-frame-timing): medians over the last 300 of
 #          2000 frames: frame time, the CPU's wait for the GPU, the GPU's busy time and span.
 #          Log in Build/Logs/Profile/Trab-NAME.txt.
 #        Source/Verify/Measure/ProfileTrabant.sh sample [game options]
@@ -31,7 +31,7 @@ run() { # logfile frames options...
 case $mode in
 bridge)
     name=${1:?NAME}; shift
-    run "$L/Trab-$name.txt" 2000 --log-bridge "$@" || true
+    run "$L/Trab-$name.txt" 2000 --log-frame-timing "$@" || true
     python3 -I - "$L/Trab-$name.txt" "$name" <<'PY'
 import re, sys, statistics as st
 lines = [l for l in open(sys.argv[1]) if l.startswith("bridge: timing")][-300:]

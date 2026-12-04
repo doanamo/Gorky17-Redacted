@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 mkdir -p Build/Logs/Hitch
-INPUT=Source/Verify/Inputs/BattleFire.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 1800 --log-bridge "$@" > Build/Logs/Hitch/Sample-game.txt 2>&1 &
+INPUT=Source/Verify/Inputs/BattleFire.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 1800 --log-frame-timing "$@" > Build/Logs/Hitch/Sample-game.txt 2>&1 &
 pid=$!
 until [ "$(grep -ac 'bridge: timing' Build/Logs/Hitch/Sample-game.txt)" -ge "${START:-1325}" ]; do sleep 0.02; done
 sample $pid 2 1 -file Build/Logs/Hitch/Sample.txt > /dev/null 2>&1 || true

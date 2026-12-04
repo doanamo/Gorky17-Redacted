@@ -129,6 +129,20 @@ pub(crate) type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 type Encoder = Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>;
 pub(crate) type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
 
+/// Nanoseconds the game thread waited in `command_buffer` since the last Flip.
+static QUEUE_WAIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A new command buffer of the game's queue (the renderer's and the shadow map's). Metal blocks
+/// here while the queue already holds as many command buffers as it allows that the GPU hasn't
+/// finished: the game thread waiting for the GPU, counted with the read-backs' waits
+/// (`--log-bridge`'s `cpu waited`, the fps overlay).
+pub(crate) fn command_buffer(queue: &ProtocolObject<dyn MTLCommandQueue>) -> Option<CommandBuffer> {
+    let start = std::time::Instant::now();
+    let commands = queue.commandBuffer();
+    QUEUE_WAIT.fetch_add(start.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    commands
+}
+
 /// Metal objects made again and again for a frame (the paints' 640×480 values, MetalFX's input
 /// and output): each is kept with the command buffer that last used it and given out again
 /// once the GPU has finished that command buffer, instead of being made new (making them costs
@@ -511,6 +525,8 @@ pub struct Renderer {
     white: Texture,
     /// `--log-bridge`: a study, a line per Lock, Unlock, draw and Flip of the twins.
     log: bool,
+    /// `--log-bridge` or `--log-frame-timing`: the timing line at each Flip (`log_timing`).
+    log_timing: bool,
     /// `--no-paint-changes-only`: no skipping of pixels the twin already shows (`Target::painted`).
     paint_all: bool,
     /// The game pixels a full pass may touch (x1, y1, x2, y2; the right and bottom excluded):
@@ -703,6 +719,7 @@ impl Renderer {
             shrunk_depth,
             white,
             log: crate::state().log_bridge,
+            log_timing: crate::state().log_bridge || crate::state().log_frame_timing,
             paint_all: crate::state().paint_all,
             scissor: std::cell::Cell::new(None),
             timing: (Vec::new(), None, std::time::Duration::ZERO),
@@ -802,7 +819,7 @@ impl Renderer {
             d.setClearDepth(1.0);
             d.setStoreAction(MTLStoreAction::Store);
         }
-        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: self.size.0 as f64, height: self.size.1 as f64, znear: 0.0, zfar: 1.0 });
         // Pretransformed vertices aren't clipped in depth by Direct3D: clamp instead.
@@ -828,20 +845,22 @@ impl Renderer {
         self.committed(what, commands);
     }
 
-    /// `--log-bridge`: `commands` was committed; its GPU time is counted at a Flip once done.
+    /// `--log-bridge`, `--log-frame-timing`, the fps overlay: `commands` was committed; its GPU
+    /// time is counted at a Flip once done.
     fn committed(&mut self, what: &'static str, commands: &CommandBuffer) {
-        if self.log || crate::testing::fps_overlay::enabled() {
+        if self.log_timing || crate::testing::fps_overlay::enabled() {
             self.timing.0.push((what, commands.clone()));
         }
     }
 
-    /// `--log-bridge`, at a Flip: the time since the last Flip, the time the CPU waited for the
+    /// `--log-bridge` and `--log-frame-timing`, at a Flip: the time since the last Flip, the time the CPU waited for the
     /// GPU in it, and the GPU's busy time of the command buffers finished since (summed, and
     /// from the first one's start to the last one's end).
     /// The fps overlay (fps_overlay.rs) gets the same GPU and waiting times.
     fn log_timing(&mut self) {
+        self.timing.2 += std::time::Duration::from_nanos(QUEUE_WAIT.swap(0, std::sync::atomic::Ordering::Relaxed));
         let overlay = crate::testing::fps_overlay::enabled();
-        if !self.log && !overlay {
+        if !self.log_timing && !overlay {
             self.timing.0.clear();
             self.timing.2 = std::time::Duration::ZERO;
             return;
@@ -859,7 +878,7 @@ impl Renderer {
         if overlay {
             crate::testing::fps_overlay::game_gpu(&spans, self.timing.2);
         }
-        if !self.log {
+        if !self.log_timing {
             self.timing.1 = Some(now);
             self.timing.2 = std::time::Duration::ZERO;
             return;
@@ -1229,7 +1248,7 @@ impl Renderer {
                 texture(&self.device, MTLPixelFormat::BGRA8Unorm, size.0, size.1, u.output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?,
             ),
         };
-        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
         // SAFETY: the buffer holds cols() × 480 values, rows of cols() × 4 bytes; the texture is
         // that size, BGRA 8 (the values' byte order).
@@ -1492,7 +1511,7 @@ impl Renderer {
             }
             c.setLoadAction(MTLLoadAction::Load);
         }
-        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setRenderPipelineState(&self.shadow);
         let feet = if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet };
@@ -2335,7 +2354,7 @@ impl Renderer {
                 a.setStoreAction(MTLStoreAction::Store);
             }
         }
-        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setRenderPipelineState(if depths { &self.shrink } else { &self.shrink_color });
         // SAFETY: textures 0 and 1 and buffer 0 as the shader declares them.
@@ -2367,7 +2386,7 @@ impl Renderer {
         let source = self.targets[i].color.clone();
         let (w, h) = (source.width(), source.height());
         let copy = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).map_err(std::io::Error::other)?;
-        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
         // SAFETY: same size and format; then wait and read the shared copy (rows of w*4 bytes).
         let mut bgra = vec![0u8; w * h * 4];
@@ -2463,7 +2482,7 @@ impl Renderer {
         self.frames += 1;
         let frame = self.frames;
         self.shown.push((shown.clone(), frame));
-        let commands = self.queue.commandBuffer().expect("Direct3D on Metal: no command buffer");
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
         // SAFETY: same size and format.
         unsafe { blit.copyFromTexture_toTexture(&source, &shown) };

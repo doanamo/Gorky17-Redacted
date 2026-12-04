@@ -315,6 +315,9 @@ pub struct State {
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
     /// (render/renderer.rs; `RUNTIME.md`, "The window's own command queue").
     pub log_bridge: bool,
+    /// --log-frame-timing: `--log-bridge`'s timing line at each Flip alone, without the per-Lock
+    /// lines and the counting they do (about a millisecond a frame in a battle), for profiling.
+    pub log_frame_timing: bool,
     /// --log-slivers: a study (render/renderer.rs): every Direct3D draw less than 2 pixels wide or tall.
     pub log_slivers: bool,
     /// --dump-textures FOLDER: a study (texture_study.rs): the Direct3D textures as drawn, and
@@ -921,6 +924,7 @@ fn game() {
         smooth_corner: value("--smooth-corner").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=3.0).contains(v)).unwrap_or(2.0),
         smooth_crease: value("--smooth-crease").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=180.0).contains(v)).unwrap_or(150.0),
         log_bridge: flag("--log-bridge"),
+        log_frame_timing: flag("--log-frame-timing"),
         log_slivers: flag("--log-slivers"),
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
         original_picture_edges: !on("--clean-edges"),
