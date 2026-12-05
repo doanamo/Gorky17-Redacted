@@ -20,7 +20,8 @@ pub struct Setting {
     pub default: &'static str,
     /// What it accepts.
     pub kind: Kind,
-    /// What it does, for players: a sentence starting with a verb ("Makes ...", "Sets ..."), then
+    /// What it does, for players: a sentence starting with a verb ("Makes ...", "Sets ...") or, for a
+    /// value, "How much ...", "How ..." or "Location of ...", then
     /// for an on-or-off setting what off gives ("Off: as the original, ...").
     pub description: &'static str,
 }
@@ -56,7 +57,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "game-folder",
         default: "Game",
         kind: Kind::Folder,
-        description: "Sets where the game's files are (the folder with gorky17.exe): from the project's folder or a full path.",
+        description: "Location of the game's files (the folder with gorky17.exe): from the project's folder or a full path.",
     },
     Setting {
         section: "Display",
@@ -154,7 +155,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "msaa",
         default: "4",
         kind: Kind::Choice(&["1", "2", "4", "8"]),
-        description: "Sets how much 3D edges are smoothed (multisampling): 1 (off), 2, 4 or 8.",
+        description: "How much 3D edges are smoothed (multisampling): 1 (off), 2, 4 or 8.",
     },
     Setting {
         section: "Picture",
@@ -168,7 +169,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "filter",
         default: "metalfx",
         kind: Kind::Choice(&["metalfx", "smooth", "sharp"]),
-        description: "Sets how the backgrounds and the main menu are enlarged: metalfx (sharpest), smooth or sharp (pixels).",
+        description: "How the backgrounds and the main menu are enlarged: metalfx (sharpest), smooth or sharp (pixels).",
     },
     Setting {
         section: "Picture",
@@ -182,7 +183,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "upscale-filter",
         default: "bicubic",
         kind: Kind::Choice(&["bicubic", "bilinear"]),
-        description: "Sets how the 3D is enlarged to the window: bicubic (sharper) or bilinear (softer).",
+        description: "How the 3D is enlarged to the window: bicubic (sharper) or bilinear (softer).",
     },
     Setting {
         section: "Picture",
@@ -224,7 +225,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "texture-scale",
         default: "4",
         kind: Kind::Choice(&["1", "2", "4"]),
-        description: "Sets how much 3D textures are enlarged: 2 or 4.",
+        description: "How much 3D textures are enlarged: 2 or 4.",
     },
     Setting {
         section: "Textures",
@@ -273,14 +274,14 @@ pub const SETTINGS: &[Setting] = &[
         name: "shadow-strength",
         default: "1",
         kind: Kind::Number { min: 0.0, max: 2.0 },
-        description: "Sets how dark real shadows are, 0-2.",
+        description: "How dark real shadows are, 0-2.",
     },
     Setting {
         section: "Shadows",
         name: "shadow-body",
         default: "0.75",
         kind: Kind::Number { min: 0.0, max: 1.0 },
-        description: "Sets how dark characters' real shadows on their own bodies are, 0-1.",
+        description: "How dark characters' real shadows on their own bodies are, 0-1.",
     },
     Setting {
         section: "Shadows",
@@ -301,7 +302,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "shadow-penumbra",
         default: "0.075",
         kind: Kind::Number { min: 0.0, max: 1.0 },
-        description: "Sets how soft the soft shadows' edges get away from the feet, 0-1 (0: hard).",
+        description: "How soft the soft shadows' edges get away from the feet, 0-1 (0: hard).",
     },
     Setting {
         section: "Widescreen",
@@ -406,28 +407,28 @@ pub const SETTINGS: &[Setting] = &[
         name: "video-filter",
         default: "metalfx",
         kind: Kind::Choice(&["metalfx", "metalfx-direct", "bilinear"]),
-        description: "Sets how videos are enlarged: metalfx (sharpest), metalfx-direct or bilinear (softer).",
+        description: "How videos are enlarged: metalfx (sharpest), metalfx-direct or bilinear (softer).",
     },
     Setting {
         section: "Video",
         name: "video-deblock",
         default: "8",
         kind: Kind::Integer { min: 0, max: 32 },
-        description: "Sets how much videos' blocky artifacts are smoothed, 0-32 (0: off).",
+        description: "How much videos' blocky artifacts are smoothed, 0-32 (0: off).",
     },
     Setting {
         section: "Video",
         name: "video-nlmeans",
         default: "0.7",
         kind: Kind::Number { min: 0.0, max: 10.0 },
-        description: "Sets how much videos are denoised (0: off).",
+        description: "How much videos are denoised (0: off).",
     },
     Setting {
         section: "Video",
         name: "video-grain",
         default: "6",
         kind: Kind::Integer { min: 0, max: 32 },
-        description: "Sets how much fine film grain is laid over videos, 0-32 (0: none).",
+        description: "How much fine film grain is laid over videos, 0-32 (0: none).",
     },
     Setting {
         section: "Video",
@@ -455,7 +456,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "soundtrack-folder",
         default: "Soundtrack",
         kind: Kind::Folder,
-        description: "Sets where GOG's soundtrack is: from the project's folder or a full path.",
+        description: "Location of GOG's soundtrack: from the project's folder or a full path.",
     },
     Setting {
         section: "Audio",
@@ -798,7 +799,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "turn-speed",
         default: "150",
         kind: Kind::Integer { min: 100, max: 400 },
-        description: "Sets how fast characters turn round in battles, in percent of the original's speed, 100-400 (100: as the original).",
+        description: "How fast characters turn round in battles, in percent of the original's speed, 100-400 (100: as the original).",
     },
     Setting {
         section: "Battle pace",
@@ -854,6 +855,6 @@ pub const SETTINGS: &[Setting] = &[
         name: "keep-replays",
         default: "10",
         kind: Kind::Integer { min: 0, max: 100_000 },
-        description: "Sets how many of the newest replays are kept. When a battle starts, older ones are deleted before its replay is written, except one written to in the last hour (another game may still be recording it). 0 keeps every replay, as when this setting is left out.",
+        description: "How many of the newest replays are kept. When a battle starts, older ones are deleted before its replay is written, except one written to in the last hour (another game may still be recording it). 0 keeps every replay, as when this setting is left out.",
     },
 ];
