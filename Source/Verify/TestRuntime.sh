@@ -148,7 +148,7 @@ group_smoke() {
     cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
     expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "9 passed"
-    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "6 passed"
+    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "7 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
     Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1
@@ -249,11 +249,22 @@ group_start() {
     expect "messages sent to the window procedure" "$(messages "$R" | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
     expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' "$R" | tr -d ' ')" 1
     # A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
+    rm -rf "$d/PanicSaves" "$d/FaultSaves"
     set +e
     "$P" --background --no-metal --quit-after 60 --saves "$d/PanicSaves" Source/Verify/Inputs/BattleCursors.txt > "$d/panic.txt" 2>&1
     code=$?
     set -e
     expect "a panic ends the program"          "$code $(grep -c "^thread 'game' .* panicked at " "$d/panic.txt" | tr -d ' ')" "101 1"
+    # Its crash report (crash_report.rs): the panic, the stack and the output's last lines.
+    report="$(ls "$d"/PanicSaves/Crashes/*.txt 2>/dev/null | head -1)"
+    expect "a panic leaves a crash report"     "$(grep -c -e '^panic on the game thread' -e '^## Stack' -e "^thread 'game' .* panicked at " "$report" 2>/dev/null | tr -d ' ')" 3
+    # A guest null pointer read: its line, the recompiled functions in the stack, exit code 2.
+    set +e
+    "$P" --background --no-metal --skip-intro-videos --crash-test fault --quit-after-frames 200 --saves "$d/FaultSaves" Game/gorky17.exe > "$d/fault.txt" 2>&1
+    code=$?
+    set -e
+    report="$(ls "$d"/FaultSaves/Crashes/*.txt 2>/dev/null | head -1)"
+    expect "a guest fault leaves a crash report" "$code $(grep -c -e '^guest memory fault' -e '_f_004012a0$' "$report" 2>/dev/null | tr -d ' ')" "2 2"
 }
 
 group_golden() {

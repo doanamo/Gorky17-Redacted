@@ -18,6 +18,9 @@ pub mod audio;
 // Unsafe: FFmpeg's C API.
 #[allow(unsafe_code)]
 pub mod ffmpeg;
+// Unsafe: file descriptors (stderr through a pipe) and the guest fault handler's C string.
+#[allow(unsafe_code)]
+pub mod crash_report;
 // Unsafe: FFmpeg's C declarations (bindgen).
 #[allow(unsafe_code, non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, clippy::all)]
 pub mod ffmpeg_bindings;

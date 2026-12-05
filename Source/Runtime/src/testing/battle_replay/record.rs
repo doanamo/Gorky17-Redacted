@@ -59,6 +59,11 @@ pub fn current_dir() -> Option<PathBuf> {
     RECORDER.lock().unwrap().as_ref().map(|r| r.dir.clone())
 }
 
+/// The folder of the replay being written, without waiting for the recorder (a crash report).
+pub fn crash_dir() -> Option<PathBuf> {
+    RECORDER.try_lock().ok()?.as_ref().map(|r| r.dir.clone())
+}
+
 /// Starts a replay of the battle `level` that just started; `saved`: the game saved
 /// `battle.sav` as it was entered (else it began as a new game, `--level`).
 pub fn begin(level: &str, saved: bool) {

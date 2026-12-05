@@ -1172,6 +1172,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}, refresh {refresh}", dd.frames);
             }
             crate::platform::miles::frame_flipped();
+            if dd.frames == 30 {
+                match s.crash_test.as_deref() {
+                    Some("panic") => panic!("--crash-test panic"),
+                    Some("fault") => eprintln!("gorky17: read {}", bridge::windows::read_null()),
+                    Some("fatal") => bridge::windows::fatal(0, "--crash-test fatal"),
+                    _ => {}
+                }
+            }
             if s.quit_after_frames == Some(dd.frames) {
                 eprintln!("gorky17: quitting after {} frames (--quit-after-frames)", dd.frames);
                 print_census();

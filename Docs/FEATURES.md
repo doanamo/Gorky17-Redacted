@@ -11,6 +11,7 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 - **Settings file**: `Saves/Settings.ini`, written by the game and the launcher with every setting below explained for players, keeps the player's values; `--no-settings` is the original game; the command line wins. Options and window: `Saves/Registry.ini`. `settings.rs`, `registry.rs`. Off: none.
 - **Launcher**: `Build/Launcher` checks the game and soundtrack folders, shows the settings in tabs, marks those changed with a Revert button each, starts the game (full screen or a window) and plays a battle replay from any turn. `Source/Launcher`. Off: none.
 - **Game and soundtrack folders**: the game's files and GOG's soundtrack may lie anywhere, named in the settings (from the project's folder or a full path); the saves and settings stay put. `main.rs`. Off: none (`--game-folder`, `--soundtrack-folder`).
+- **Crash reports**: a game that stops on an error of its own writes `Saves/Crashes/<date>_<time>.txt` (what happened, the stack, the build, the battle, its last output); the launcher keeps the game's output in `Saves/Logs/Game.txt`. `crash_report.rs`. Off: none.
 - **Saves in one folder**: the saves lie directly in `Saves/`, not in a `SaveGame` folder inside it (older ones are moved up at start). `files.rs`. Off: none.
 
 ## Display

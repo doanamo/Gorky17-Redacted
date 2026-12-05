@@ -361,15 +361,34 @@ pub fn fatal(addr: u32, what: &str) -> ! {
     fatal_at(unsafe { &*machine::current() }, addr, what)
 }
 
+/// Reads guest address 0x10, which faults as a game's null pointer would (`--crash-test fault`,
+/// the runtime's crash report test).
+pub fn read_null() -> u32 {
+    rd32(0x10)
+}
+
+/// What the runtime does with a fatal stop's lines before the program ends (its crash report).
+pub static FATAL_REPORT: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
 fn fatal_at(c: &Cpu, addr: u32, what: &str) -> ! {
-    eprintln!("gorky17: fatal at {addr:#x}: {what}");
-    eprintln!(
-        "  eax={:08x} ecx={:08x} edx={:08x} ebx={:08x} esp={:08x} ebp={:08x} esi={:08x} edi={:08x}",
-        c.eax, c.ecx, c.edx, c.ebx, c.esp, c.ebp, c.esi, c.edi
-    );
     // The top of the stack: for a bad call, the first word is the caller's return address.
     let words: Vec<String> = (0..8).map(|i| format!("{:08x}", rd32(c.esp.wrapping_add(4 * i)))).collect();
-    eprintln!("  stack: {}", words.join(" "));
+    let text = format!(
+        "gorky17: fatal at {addr:#x}: {what}\n  eax={:08x} ecx={:08x} edx={:08x} ebx={:08x} esp={:08x} ebp={:08x} esi={:08x} edi={:08x}\n  stack: {}",
+        c.eax,
+        c.ecx,
+        c.edx,
+        c.ebx,
+        c.esp,
+        c.ebp,
+        c.esi,
+        c.edi,
+        words.join(" ")
+    );
+    eprintln!("{text}");
+    if let Some(report) = FATAL_REPORT.get() {
+        report(&text);
+    }
     std::process::exit(2);
 }
 

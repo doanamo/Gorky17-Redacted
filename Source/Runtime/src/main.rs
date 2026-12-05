@@ -73,6 +73,9 @@
 //!                      exact end for deterministic runs
 //!   --input <file>     scripted mouse and keyboard, by frame (input.rs, parse_script); with
 //!                      --deterministic the only input (the Mac's is ignored)
+//!   --crash-test <panic|fault|fatal>  stop at the 30th flipped frame with a panic, a guest
+//!                      null pointer read or a fatal stop: tests the crash report (Crashes/ in
+//!                      the saves folder)
 //!   --save-sound <file.wav>  record the game's sound (the mix, 44.1 kHz stereo, following the
 //!                      clock) and save it when --quit-after-frames ends the run: for listening
 //!                      to a deterministic run
@@ -513,6 +516,9 @@ pub struct State {
     pub screens_from: u32,
     /// --quit-after-frames <n>: exit (code 4) at the n-th flipped frame (ddraw.rs, Flip).
     pub quit_after_frames: Option<u32>,
+    /// --crash-test <panic|fault|fatal>: stops the program that way at the 30th flipped frame
+    /// (ddraw.rs, Flip), to test the crash report (crash_report.rs).
+    pub crash_test: Option<String>,
     /// --save-sound <file>: the game's sound, mixed, saved as WAV at the end (miles.rs).
     pub save_sound: Option<std::path::PathBuf>,
     /// --skip-videos-after <seconds>: every video ends after that long (amstream.rs).
@@ -572,7 +578,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -681,6 +687,8 @@ fn main() {
     // A video dump (a study without the game) reads only the command line.
     let mut given: Vec<String> = std::env::args().skip(1).collect();
     let (exe, root, saves, settings) = paths(&given);
+    // First: whatever goes wrong from here on is reported (its output kept from here).
+    platform::mac::crash_report::start(&saves);
     platform::registry::start(saves.join("Registry.ini"), platform::files::INSTALL_FOLDER);
     if !given.iter().any(|a| a == "--dump-video") {
         // The player's file (written from the settings' definitions, with the player's values, by
@@ -1015,6 +1023,7 @@ fn game() {
         screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
         screens_from: value("--screens-from").and_then(|v| v.parse().ok()).unwrap_or(0),
         quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
+        crash_test: value("--crash-test").filter(|k| ["panic", "fault", "fatal"].contains(&k.as_str())),
         save_sound: value("--save-sound").map(std::path::PathBuf::from),
         skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
         stop_at_winmain: flag("--stop-at-winmain"),

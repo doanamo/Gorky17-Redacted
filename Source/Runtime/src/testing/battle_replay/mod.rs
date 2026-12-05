@@ -94,6 +94,20 @@ static TRACKER: Mutex<Tracker> = Mutex::new(Tracker { in_battle: false, over: fa
 /// the game first (`battle.sav`).
 static ENTERING: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
+/// For a crash report (crash_report.rs): the battle and its replay folder, as far as they can be
+/// read without waiting for a lock (the crash may have happened while one was held).
+pub fn crash_context() -> String {
+    let entering = ENTERING.try_lock().ok().and_then(|e| e.clone());
+    let battle = match TRACKER.try_lock() {
+        Ok(t) if t.in_battle => format!("in a battle, at turn {}{}", t.point, if t.over { " (over)" } else { "" }),
+        Ok(_) => "not in a battle".into(),
+        Err(_) => "unknown (its tracker was held)".into(),
+    };
+    let entering = entering.map_or_else(String::new, |(level, saved)| format!("battle being entered: {level} ({})\n", if saved { "saved first" } else { "not saved" }));
+    let replay = record::crash_dir().map_or_else(|| "none (or its recorder was held)".into(), |d| d.display().to_string());
+    format!("battle: {battle}\n{entering}replay being recorded: {replay}\n")
+}
+
 fn tracker() -> Tracker {
     *TRACKER.lock().unwrap()
 }

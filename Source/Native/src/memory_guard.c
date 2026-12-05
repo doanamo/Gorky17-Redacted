@@ -13,7 +13,9 @@
  *
  * The handler runs on its own stack (sigaltstack), so it still works when the fault is a native
  * stack overflow. It formats with snprintf and writes with write(2), and never returns into the
- * faulting code. */
+ * faulting code. Before exiting it hands the line to the runtime's crash report
+ * (rt_set_fault_report), which is not async-signal-safe: the fault is synchronous, on the thread
+ * that touched the address, and the program ends right after. */
 #include "guest.h"
 
 #include <dlfcn.h>
@@ -25,6 +27,12 @@
 #include <unistd.h>
 
 #define GUARD_END 0x10000u /* first guest address the program may touch (Windows: 64 KB) */
+
+static void (*fault_report)(const char *line) = NULL;
+
+void rt_set_fault_report(void (*report)(const char *line)) {
+    fault_report = report;
+}
 
 static void fault(int sig, siginfo_t *info, void *context) {
     uint8_t *host = (uint8_t *)info->si_addr;
@@ -54,6 +62,7 @@ static void fault(int sig, siginfo_t *info, void *context) {
                      access, guest, guest < GUARD_END ? "null pointer" : "protected memory",
                      function, (unsigned long long)pc);
     if (n > 0) write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+    if (fault_report) fault_report(line);
     _exit(2);
 }
 

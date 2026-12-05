@@ -236,10 +236,11 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
     PROXY.set(event_loop.create_proxy()).ok();
     // A panic on any thread ends the program (exit code 101, as Rust's own): otherwise a panic
     // on the game thread leaves the window's event loop running with nothing behind it, and an
-    // unattended run hangs.
+    // unattended run hangs. Its crash report first (crash_report.rs).
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         report(info);
+        super::crash_report::panic(info);
         std::process::exit(101);
     }));
     std::thread::Builder::new()
