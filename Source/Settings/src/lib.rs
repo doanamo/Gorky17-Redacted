@@ -1,44 +1,41 @@
-//! The port's settings: `Settings.ini` at the project's root, a tracked file that lists every
-//! setting the player may want (the features in FEATURES.md and their tuning) with a comment
-//! for players and its default value. The game only reads it; players and the launcher edit it.
-//! What the game remembers itself (window, options menu) is in `Saves/Registry.ini`
-//! (the runtime's platform/registry.rs). This crate is shared: the runtime reads the file through
-//! it (`read`, `on`, `value`), the launcher shows and edits it (`kind`, `Document`).
+//! The port's settings, defined in code (`table.rs`): every setting's section, default, kind and
+//! description for players, the one place for the runtime, the launcher and the player's
+//! settings file alike.
 //!
-//! The file is plain INI; sections only group the settings. A setting is on or off (`true` or
-//! `false`: each improvement of the port is on with `true`, the original game's behaviour comes
-//! back with `false`) or has a value (`enemy-health = 1.3`). Each is also a command-line
-//! switch: `--name` (true), `--no-name` (false), `--name VALUE`.
+//! **The player's file** is `Settings.ini` in the saves folder (`Saves/Settings.ini`). Nothing
+//! tracks it: the game (in a run that isn't in the background) and the launcher write it from
+//! the table (`file_text`), every setting with its description, keeping the player's values
+//! (`Document`). A setting it leaves out or empty takes its default, so a file written by an
+//! older version gets each newer setting at its default; a setting this version doesn't know is
+//! kept at the end (a newer version's, such as a worktree's sharing `Saves/`) and warned of.
+//! Without the file, the game starts with the defaults and writes it.
 //!
-//! The defaults are the tracked file as built (`DEFAULTS`): the code keeps no default of its
-//! own. The runtime's main.rs reads every setting through `on` and `value`: the command line
-//! first, then the settings file's switches (`read`), then the default, so the command line wins.
-//! What a value setting accepts is `kind`'s, for the runtime (`value` refuses what its kind
-//! refuses before the setting's own parser sees it) and the launcher's inputs alike.
+//! **Any other file** (`--settings FILE`: a battle replay's `Settings.ini`, which lists every
+//! setting in force when it was recorded) is only read, and there a feature is on only where the
+//! file says so: an on-or-off setting left out or empty is off, the original game's behaviour,
+//! so a replay recorded before a feature existed plays without it. A value setting left out or
+//! empty takes its default, except one whose own value is a feature (`ORIGINAL_VALUES`), which
+//! takes the original game's value. `--no-settings` reads no file: the original game.
 //!
-//! Which file (main.rs, `paths`): `--settings FILE`, else the root's, whatever the saves folder;
-//! `--no-settings` reads none. A feature is on only where a file says so: an on-or-off setting
-//! left out or empty is off, the original game's behaviour, so a battle replay recorded before
-//! a feature existed (its `Settings.ini` lists every setting then in force) plays without it,
-//! and a missing file is the original game. A value setting left out or empty takes its
-//! default, the tracked file's value: most only tune a feature that is off without its
-//! on-or-off setting. One whose own value is a feature (`ORIGINAL_VALUES`) takes the original
-//! game's value instead, as an on-or-off setting is off.
+//! A setting is on or off (`true` or `false`: each improvement of the port is on with `true`,
+//! the original game's behaviour comes back with `false`) or has a value (`enemy-health = 1.3`).
+//! Each is also a command-line switch: `--name` (true), `--no-name` (false), `--name VALUE`. The
+//! runtime's main.rs reads every setting through `on` and `value`: the command line first, then
+//! the file's switches, then the default, so the command line wins.
 
 mod document;
 mod kinds;
+mod table;
 
-pub use document::{Document, Entry, entries};
+pub use document::Document;
 pub use kinds::{Kind, MAC_ONLY, kind};
+pub use table::{SECTIONS, SETTINGS, Section, Setting};
 
 use std::path::Path;
 
-/// The tracked Settings.ini as built: every setting and its default.
-pub const DEFAULTS: &str = include_str!("../../../Settings.ini");
-
-/// Value settings whose own value is a feature: (name, the original game's value). A settings
-/// file that leaves one out or empty, or no file, gives the original's value, as it leaves an
-/// on-or-off setting off: no settings is the original game.
+/// Value settings whose own value is a feature: (name, the original game's value). A file read
+/// as a replay's that leaves one out or empty, or no file, gives the original's value, as it
+/// leaves an on-or-off setting off: no settings is the original game.
 pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     // The original game deletes nothing: every replay kept.
     ("keep-replays", "0"),
@@ -48,9 +45,55 @@ pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     ("turn-speed", "100"),
 ];
 
+/// The player's file's opening comment.
+const HEADER: &str = "\
+; Gorky 17 for macOS: your settings
+;
+; The game and the launcher write this file: every setting, with what it does and its
+; value. Change a value here or in the launcher, then start the game. true turns an
+; improvement of the port on; false brings back the original game's behaviour. A setting
+; left out or empty takes its default; a changed one shows its default above it. Comments
+; of your own are not kept. Each setting is also a command-line switch, which wins over
+; this file: --name (true), --no-name (false) or --name VALUE. What the game remembers
+; itself (window, options menu) is in Registry.ini.
+";
+
+impl Setting {
+    /// Its name for people: `smooth-camera` becomes "Smooth camera".
+    pub fn label(&self) -> String {
+        let words: Vec<String> = self
+            .name
+            .split('-')
+            .map(|w| match w {
+                "msaa" | "fps" | "ai" => w.to_ascii_uppercase(),
+                "vsync" => "VSync".into(),
+                _ => w.into(),
+            })
+            .collect();
+        let text = words.join(" ");
+        let mut chars = text.chars();
+        chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    }
+}
+
 /// Whether a value is an on-or-off setting's.
 pub fn is_switch(value: &str) -> bool {
     matches!(value, "true" | "false")
+}
+
+/// The setting `name` (without dashes).
+pub fn setting(name: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|s| s.name == name)
+}
+
+/// The default of the setting `name` (without dashes).
+pub fn default(name: &str) -> Option<&'static str> {
+    setting(name).map(|s| s.default)
+}
+
+/// Every setting and its default, in the table's order.
+pub fn defaults() -> Vec<(&'static str, &'static str)> {
+    SETTINGS.iter().map(|s| (s.name, s.default)).collect()
 }
 
 /// The settings in a settings file's text: (name, value), and the lines that are no setting.
@@ -60,33 +103,81 @@ pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
         if line.is_empty() || line.starts_with(';') || line.starts_with('#') || (line.starts_with('[') && line.ends_with(']')) {
             continue;
         }
-        match setting_line(line) {
-            Some(setting) => settings.push(setting),
-            None => problems.push(format!("expected name = value: {line:?}")),
+        match line.split_once('=').map(|(n, v)| (n.trim(), v.trim())) {
+            Some((name, value)) if !name.is_empty() && !name.starts_with('-') && !name.contains(char::is_whitespace) => settings.push((name, value)),
+            _ => problems.push(format!("expected name = value: {line:?}")),
         }
     }
     (settings, problems)
 }
 
-/// A setting's line split into (name, value), or None for a line that is no setting.
-fn setting_line(line: &str) -> Option<(&str, &str)> {
-    line.split_once('=')
-        .map(|(n, v)| (n.trim(), v.trim()))
-        .filter(|(name, _)| !name.is_empty() && !name.starts_with('-') && !name.contains(char::is_whitespace))
+/// A settings file's text written from the table: each section with its description, each
+/// setting with its description (and its default, when `value` differs from it) and the value
+/// `value` gives it; then `others`, the settings this version doesn't know, as they were.
+pub fn file_text(value: impl Fn(&str) -> String, others: &[(String, String)]) -> String {
+    let mut out = String::from(HEADER);
+    let comment = |out: &mut String, text: &str| {
+        for line in text.lines() {
+            out.push_str(if line.is_empty() { ";\n" } else { "; " });
+            if !line.is_empty() {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    };
+    for section in SECTIONS {
+        out.push_str(&format!("\n\n[{}]\n", section.name));
+        if !section.description.is_empty() {
+            comment(&mut out, section.description);
+        }
+        for s in SETTINGS.iter().filter(|s| s.section == section.name) {
+            let v = value(s.name);
+            out.push('\n');
+            comment(&mut out, s.description);
+            if v != s.default {
+                out.push_str(&format!("; (default: {})\n", s.default));
+            }
+            out.push_str(&format!("{} = {v}\n", s.name));
+        }
+    }
+    if !others.is_empty() {
+        out.push_str("\n\n[Other]\n; Settings this version of the game doesn't know (a newer version's?), kept as they were.\n");
+        for (name, v) in others {
+            out.push_str(&format!("{name} = {v}\n"));
+        }
+    }
+    out
 }
 
-/// The default of the setting `name` (without dashes), as the tracked file writes it.
-pub fn default(name: &str) -> Option<&'static str> {
-    parse(DEFAULTS).0.into_iter().find(|s| s.0 == name).map(|s| s.1)
+/// The player's settings file at `path`: the switches it gives (the settings that differ from
+/// their defaults) and a warning for each line the game cannot use. Without it, the values of
+/// `legacy` (the settings file of older versions, in the project's root), if there is one. With
+/// `write`, the file is written from the table with those values when it differs (or is missing).
+pub fn player(path: &Path, legacy: &Path, write: bool) -> (Vec<String>, Vec<String>) {
+    let document = Document::open(path, legacy);
+    let mut out = Vec::new();
+    let mut problems = document.problems();
+    for s in SETTINGS {
+        let v = document.get(s.name);
+        if v == s.default {
+            continue;
+        }
+        match v.as_str() {
+            "true" => out.push(format!("--{}", s.name)),
+            "false" => out.push(format!("--no-{}", s.name)),
+            _ => out.extend([format!("--{}", s.name), v]),
+        }
+    }
+    if write && document.is_stale() {
+        if let Err(e) = document.save() {
+            problems.push(format!("could not write it: {e}"));
+        }
+    }
+    (out, problems)
 }
 
-/// Every setting and its default, in the tracked file's order.
-pub fn defaults() -> Vec<(&'static str, &'static str)> {
-    parse(DEFAULTS).0
-}
-
-/// The switches the settings file at `file` gives, and a warning for each line it cannot use;
-/// without the file, every feature off.
+/// The switches the settings file at `file` gives, read as a replay's (`--settings FILE`): a
+/// feature it leaves out is off. Without the file, every feature off.
 pub fn read(file: &Path) -> (Vec<String>, Vec<String>) {
     match std::fs::read_to_string(file) {
         Ok(text) => switches(&text),
@@ -94,15 +185,14 @@ pub fn read(file: &Path) -> (Vec<String>, Vec<String>) {
     }
 }
 
-/// The switches of no settings file (`--no-settings`, or a missing file): every feature off.
+/// The switches of no settings file (`--no-settings`): every feature off.
 pub fn original() -> (Vec<String>, Vec<String>) {
     switches("")
 }
 
-/// The switches a settings file's text gives: only the settings that differ from the defaults
-/// (the others change nothing), each checked against its default's kind, `--no-name` for each
-/// on-or-off setting the file leaves out or empty (a feature is on only where the file turns it
-/// on, so an older file, a battle replay's, leaves a newer feature off) and `--name VALUE` for
+/// The switches a settings file's text gives, read as a replay's: only the settings that differ
+/// from the defaults (the others change nothing), each checked against its default's kind,
+/// `--no-name` for each on-or-off setting the file leaves out or empty and `--name VALUE` for
 /// each `ORIGINAL_VALUES` setting it leaves out or empty.
 pub fn switches(text: &str) -> (Vec<String>, Vec<String>) {
     let (settings, mut problems) = parse(text);
@@ -137,7 +227,7 @@ pub fn on(args: &[String], switch: &str) -> bool {
     let off = format!("--no-{name}");
     match args.iter().find(|a| *a == switch || **a == off) {
         Some(a) => a == switch,
-        None => default(name).unwrap_or_else(|| panic!("{switch}: no such setting in Settings.ini")) == "true",
+        None => default(name).unwrap_or_else(|| panic!("{switch}: no such setting")) == "true",
     }
 }
 
@@ -145,7 +235,7 @@ pub fn on(args: &[String], switch: &str) -> bool {
 /// the default; a value its kind or `parse` refuses is reported and the default taken instead.
 pub fn value<T>(args: &[String], switch: &str, parse: impl Fn(&str) -> Option<T>) -> T {
     let name = switch.trim_start_matches("--");
-    let default = default(name).unwrap_or_else(|| panic!("{switch}: no such setting in Settings.ini"));
+    let default = default(name).unwrap_or_else(|| panic!("{switch}: no such setting"));
     let accepts = |v: &str| kind(name).accepts(v);
     if let Some(given) = args.iter().position(|a| a == switch).and_then(|i| args.get(i + 1)) {
         match parse(given).filter(|_| accepts(given)) {
@@ -153,7 +243,7 @@ pub fn value<T>(args: &[String], switch: &str, parse: impl Fn(&str) -> Option<T>
             None => eprintln!("gorky17: warning: {switch} {given}: not a valid value; using {default}"),
         }
     }
-    parse(default).filter(|_| accepts(default)).unwrap_or_else(|| panic!("Settings.ini: {name} = {default} is not a valid value"))
+    parse(default).filter(|_| accepts(default)).unwrap_or_else(|| panic!("settings: {name} = {default} is not a valid value"))
 }
 
 /// Every setting with its value in force in `args` (the command line and the settings file's
@@ -173,20 +263,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_settings_file_is_whole() {
-        let (all, problems) = parse(DEFAULTS);
-        assert!(problems.is_empty(), "{problems:?}");
-        for (name, value) in &all {
-            assert!(!value.is_empty(), "{name}: the tracked file writes every default");
+    fn the_table_is_whole() {
+        let mut names: Vec<_> = SETTINGS.iter().map(|s| s.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), SETTINGS.len(), "a setting is listed twice");
+        for s in SETTINGS {
+            assert!(!s.default.is_empty() && !s.description.trim().is_empty(), "{}: a default and a description", s.name);
+            assert!(SECTIONS.iter().any(|x| x.name == s.section), "{}: no section {}", s.name, s.section);
         }
         for (name, _) in ORIGINAL_VALUES {
             assert!(default(name).is_some_and(|d| !is_switch(d)), "ORIGINAL_VALUES: {name} is no value setting");
         }
-        let mut names: Vec<_> = all.iter().map(|s| s.0).collect();
-        names.sort();
-        names.dedup();
-        assert_eq!(names.len(), all.len(), "a setting is listed twice");
-        assert_eq!(switches(DEFAULTS), (Vec::new(), Vec::new()), "the defaults give no switches");
+        assert_eq!(setting("smooth-camera").unwrap().label(), "Smooth camera");
+        assert_eq!(setting("msaa").unwrap().label(), "MSAA");
+        let text = file_text(|n| default(n).unwrap().to_string(), &[]);
+        assert_eq!(parse(&text).0, defaults(), "the file lists every setting, in order");
+        assert_eq!(switches(&text), (Vec::new(), Vec::new()), "the defaults give no switches");
     }
 
     #[test]
@@ -211,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn features_left_out_are_off() {
+    fn features_left_out_of_a_replays_file_are_off() {
         let (switches, problems) = switches("blood-mist = true\nstun-resistance =\n");
         assert!(problems.is_empty(), "{problems:?}");
         let mut expected: Vec<String> =
@@ -219,7 +312,30 @@ mod tests {
         expected.extend(ORIGINAL_VALUES.iter().flat_map(|&(name, value)| [format!("--{name}"), value.to_string()]));
         assert_eq!(switches, expected, "every improvement but the one turned on, the empty one too; no opt-in; a left-out value only from ORIGINAL_VALUES");
         assert!(!super::switches("keep-replays = 5\n").0.iter().any(|s| s == "0"), "a file that gives the value keeps it");
-        assert!(switches.contains(&"--no-stun-resistance".to_string()));
+    }
+
+    #[test]
+    fn the_players_file_is_written_with_its_values() {
+        let folder = std::env::temp_dir().join(format!("settings-player-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (path, legacy) = (folder.join("Saves.ini"), folder.join("Root.ini"));
+        // No file: the defaults, and the file written.
+        assert_eq!(player(&path, &legacy, true), (Vec::new(), Vec::new()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file_text(|n| default(n).unwrap().to_string(), &[]));
+        // An older file: its values kept, the settings it lacks at their defaults, others kept.
+        std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nfuture-thing = 3\n").unwrap();
+        let (switches, problems) = player(&path, &legacy, false);
+        assert_eq!(switches, ["--msaa", "8", "--fps"].map(String::from), "left out or empty: the default, not off");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(std::fs::read_to_string(&path).unwrap().starts_with("msaa = 8"), "not written without write");
+        player(&path, &legacy, true);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("; (default: 4)\nmsaa = 8\n") && text.contains("\nfuture-thing = 3\n"), "{text}");
+        // The legacy file is read only while the player's is missing.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&legacy, "turn-speed = 200\n").unwrap();
+        assert_eq!(player(&path, &legacy, false).0, ["--turn-speed", "200"].map(String::from));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

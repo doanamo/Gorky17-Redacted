@@ -17,8 +17,8 @@
 //! (CreateThread) get host threads of their own, but run one at a time (threads.rs).
 //!
 //! Usage: gorky17 [switches] [path/to/gorky17.exe]
-//! Every setting in Settings.ini (settings.rs, which also says which file is read) is a switch
-//! too, and the command line wins over the file: --name turns it on, --no-name off (an
+//! Every setting (defined in Source/Settings, which also says which file is read) is a switch
+//! too, and the command line wins over the settings file: --name turns it on, --no-name off (an
 //! improvement's way back to the original game), --name VALUE gives a value. The other switches,
 //! for running, tests, studies and comparing with the original (their defaults are the code's):
 //!   --metal-scale <n>  Direct3D drawn at a fixed 640×480 times n (1-8), not at the window's size
@@ -43,9 +43,9 @@
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
-//!   --settings <file>  the settings file (default: Settings.ini next to the game folder, the
-//!                      project's root, also with --saves). A feature is on only where the
-//!                      file says so; without the file, the original game
+//!   --settings <file>  read this settings file (a battle replay's) instead of the player's
+//!                      Settings.ini in the saves folder; it is only read, and a feature is on
+//!                      only where it says so
 //!   --no-settings      read no settings file: the original game, every feature off (value
 //!                      settings at their defaults); switches on the command line still apply
 //!   --fullscreen       start in full screen (Ctrl+Cmd+F or the green button toggle it);
@@ -128,7 +128,7 @@ mod hooks;
 mod platform;
 /// Rendering: the game's 3D drawn by Metal, and what improves it.
 mod render;
-/// The settings file's feature settings (Settings.ini), as switches.
+/// The settings (Source/Settings) as switches, and the checks that main.rs and the documents agree with them.
 mod settings;
 /// Studies of the running game, and test tools.
 mod testing;
@@ -565,9 +565,9 @@ fn set_state(state: State) {
 
 /// The exe given on the command line (if any), the port's root folder, the saves folder and the
 /// settings file, from the command line `args`. The root holds the given exe's folder, else it
-/// is the current folder (RunGame.sh runs from the project's root). The settings file is
-/// `--settings FILE`, else Settings.ini in the root (tracked), whatever the saves folder; without
-/// it, the original game. The game folder comes once the settings are read (`game_folder`).
+/// is the current folder (RunGame.sh and the launcher run from the project's root). The settings
+/// file is `--settings FILE` (read as a replay's), else the player's Settings.ini in the saves
+/// folder. The game folder comes once the settings are read (`game_folder`).
 fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
@@ -581,8 +581,8 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
         }
         None => std::env::current_dir().and_then(std::fs::canonicalize).unwrap_or_default(),
     };
-    let settings = value("--settings").map(std::path::PathBuf::from).unwrap_or_else(|| root.join("Settings.ini"));
     let saves = value("--saves").map(std::path::PathBuf::from).unwrap_or_else(|| root.join("Saves"));
+    let settings = value("--settings").map(std::path::PathBuf::from).unwrap_or_else(|| saves.join("Settings.ini"));
     (exe, root, saves, settings)
 }
 
@@ -638,8 +638,7 @@ fn startup_args() -> &'static [String] {
     &STARTUP.get().expect("started in main").args
 }
 
-/// The port's root folder (`paths`): the checkout, with `Settings.ini`, `Saves/` and the port's
-/// scripts.
+/// The port's root folder (`paths`): the checkout, with `Saves/` and the port's scripts.
 pub fn port_folder() -> std::path::PathBuf {
     STARTUP.get().expect("started in main").root.clone()
 }
@@ -684,9 +683,17 @@ fn main() {
     let (exe, root, saves, settings) = paths(&given);
     platform::registry::start(saves.join("Registry.ini"), platform::files::INSTALL_FOLDER);
     if !given.iter().any(|a| a == "--dump-video") {
-        // Without the file, or with --no-settings, the original game (settings.rs).
+        // The player's file (written from the settings' definitions, with the player's values, by
+        // a run in a window: background runs, the tests', never write it); a file given with
+        // --settings, read as a replay's; or with --no-settings none: the original game.
         let has = |switch: &str| given.iter().any(|a| a == switch);
-        let (from_file, problems) = if has("--no-settings") { settings::original() } else { settings::read(&settings) };
+        let (from_file, problems) = if has("--no-settings") {
+            settings::original()
+        } else if has("--settings") {
+            settings::read(&settings)
+        } else {
+            settings::player(&settings, &root.join("Settings.ini"), !has("--background"))
+        };
         for problem in problems {
             eprintln!("gorky17: warning: {}: {problem}", settings.display());
         }

@@ -1,10 +1,10 @@
-//! The port's settings (`Settings.ini`): read through the shared crate (Source/Settings), which
-//! holds the file's parsing, the defaults (the tracked file as built), what each setting accepts
+//! The port's settings: defined and read through the shared crate (Source/Settings), which holds
+//! every setting with its default, kind and description, the player's file (`Saves/Settings.ini`)
 //! and how the command line, the file and the defaults combine. This module checks that the
 //! runtime and the documents agree with the file: main.rs reads every setting with its kind,
 //! and FEATURES.md names the same switches.
 
-pub use ::settings::{effective, on, original, read, value};
+pub use ::settings::{effective, on, original, player, read, value};
 
 #[cfg(test)]
 mod tests {
@@ -36,7 +36,7 @@ mod tests {
             }
         }
         for name in ons.iter().chain(&read) {
-            assert!(default(name).is_some(), "main.rs reads --{name}, which has no setting in Settings.ini");
+            assert!(default(name).is_some(), "main.rs reads --{name}, which is no setting (Source/Settings)");
         }
         assert!(!MAIN.contains("\"--original-"), "an improvement's switch is named after it: true is ours, --no-… the original");
     }
@@ -68,11 +68,11 @@ mod tests {
         // A switch that is no setting is for development (main.rs reads it with flag or value).
         for f in &features {
             let known = names.contains(&setting(f).as_str()) || MAIN.contains(&format!("\"--{f}\""));
-            assert!(known, "FEATURES.md names --{f}, which is neither a setting in Settings.ini nor a switch main.rs reads");
+            assert!(known, "FEATURES.md names --{f}, which is neither a setting (Source/Settings) nor a switch main.rs reads");
         }
         for &name in &names {
             let named = features.iter().any(|f| setting(f) == name) || prefixes.iter().any(|p| name.starts_with(p.as_str()));
-            assert!(named, "{name} is in Settings.ini but FEATURES.md names no --{name} or --no-{name}");
+            assert!(named, "{name} is a setting but FEATURES.md names no --{name} or --no-{name}");
         }
     }
 }

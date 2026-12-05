@@ -1,21 +1,21 @@
 //! Where the launcher finds things and how it starts the game. The launcher runs from the
 //! project's folders: the program it starts is the `gorky17` beside it (`Build/`, where
-//! BuildGame.sh puts both), the root is the folder holding `Settings.ini`, `Saves/` and
-//! `Replays/`, and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
+//! BuildGame.sh puts both), the root is the folder holding `Game/`, `Saves/` and `Replays/`
+//! (the project's), and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
 //! current folder as its root when no exe is given).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The project's root: the current folder when it has `Settings.ini` (started from there), else
+/// The project's root: the current folder when it is the project's (it has `RunGame.sh`), else
 /// the parent of the launcher's own folder (`Build/..`), else the current folder.
 pub fn root() -> PathBuf {
     let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    if current.join("Settings.ini").exists() {
+    if current.join("RunGame.sh").exists() {
         return current;
     }
     let beside = std::env::current_exe().ok().and_then(|exe| exe.parent()?.parent().map(Path::to_path_buf));
-    beside.filter(|p| p.join("Settings.ini").exists()).unwrap_or(current)
+    beside.filter(|p| p.join("RunGame.sh").exists()).unwrap_or(current)
 }
 
 /// The game's program: `gorky17` beside the launcher.

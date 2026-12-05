@@ -8,7 +8,7 @@
 #   5. FFmpeg, for the videos (below: downloads and builds it once)  -> <BuildDir>/FFmpeg/
 #   6. the Rust runtime (Source/Runtime) links them all into the program  -> <BuildDir>/gorky17
 #      (FFmpeg's libraries stay separate files, found next to the program: <BuildDir>/FFmpeg/lib)
-#   7. the launcher (Source/Launcher), which edits Settings.ini and starts the program  -> <BuildDir>/Launcher
+#   7. the launcher (Source/Launcher), which edits the settings and starts the program  -> <BuildDir>/Launcher
 # Run it from the project folder: <BuildDir>/gorky17 [--trace] [--stop-at-winmain]
 # Each step skips what is up to date (by contents, see "Compile"): with nothing changed, a run
 # takes a second or two. To build everything again from nothing, delete <BuildDir>/Objects.

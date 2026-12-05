@@ -9,7 +9,7 @@ mod game;
 mod replays;
 
 use eframe::egui;
-use settings::{Document, Entry, Kind};
+use settings::{Document, Kind, Setting};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -53,7 +53,7 @@ struct Launcher {
     root: PathBuf,
     program: PathBuf,
     document: Document,
-    entries: Vec<Entry>,
+    entries: Vec<&'static Setting>,
     /// What is typed into each text field, while it differs from the setting (being typed).
     typing: HashMap<&'static str, String>,
     tab: usize,
@@ -70,11 +70,10 @@ struct Launcher {
 impl Launcher {
     fn new(ctx: &egui::Context) -> Launcher {
         let root = game::root();
-        let path = root.join("Settings.ini");
-        let (document, status) = match Document::open(&path) {
-            Ok(d) => (d, None),
-            Err(e) => (Document::open(std::path::Path::new("")).expect("the defaults"), Some((format!("{}: {e}", path.display()), true))),
-        };
+        // The player's file, as the game reads it (Source/Settings); written from the settings'
+        // definitions at once, so it lists every setting even before the first change.
+        let document = Document::open(&root.join("Saves/Settings.ini"), &root.join("Settings.ini"));
+        let status = document.save().err().map(|e| (format!("Saving {}: {e}", document.path().display()), true));
         ctx.set_visuals(egui::Visuals::dark());
         ctx.global_style_mut(|style| {
             use egui::{FontId, TextStyle};
@@ -90,7 +89,7 @@ impl Launcher {
             replays: replays::list(&root.join("Replays")),
             root,
             document,
-            entries: settings::entries().into_iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
+            entries: settings::SETTINGS.iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
             typing: HashMap::new(),
             tab: 0,
             keep_open: false,
@@ -114,7 +113,7 @@ impl Launcher {
         self.status = self.document.save().err().map(|e| (format!("Saving {}: {e}", self.document.path().display()), true));
     }
 
-    fn modified(&self, entry: &Entry) -> bool {
+    fn modified(&self, entry: &Setting) -> bool {
         self.document.get(entry.name) != entry.default
     }
 
@@ -162,7 +161,7 @@ impl Launcher {
 
     /// One setting: its input, its name (marked when it differs from the default, with a button
     /// that reverts it) and its comment.
-    fn setting_ui(&mut self, ui: &mut egui::Ui, entry: &Entry) {
+    fn setting_ui(&mut self, ui: &mut egui::Ui, entry: &Setting) {
         let value = self.document.get(entry.name);
         let modified = value != entry.default;
         let kind = settings::kind(entry.name);
@@ -225,7 +224,7 @@ impl Launcher {
                 });
             }
         });
-        ui.label(egui::RichText::new(&entry.comment).weak());
+        ui.label(egui::RichText::new(entry.description.replace('\n', " ")).weak());
         ui.add_space(8.0);
         if let Some(v) = new_value {
             let typed_now = self.typing.get(entry.name).cloned();
@@ -239,7 +238,7 @@ impl Launcher {
 
     fn settings_ui(&mut self, ui: &mut egui::Ui, sections: &[&str]) {
         for &section in sections {
-            let entries: Vec<Entry> = self.entries.iter().filter(|e| e.section == section).cloned().collect();
+            let entries: Vec<&'static Setting> = self.entries.iter().filter(|e| e.section == section).copied().collect();
             if entries.is_empty() {
                 continue;
             }
@@ -266,7 +265,7 @@ impl Launcher {
         ui.add_space(8.0);
         ui.heading("Your game files");
         ui.separator();
-        let folders: Vec<Entry> = self.entries.iter().filter(|e| FOLDERS.contains(&e.name)).cloned().collect();
+        let folders: Vec<&'static Setting> = self.entries.iter().filter(|e| FOLDERS.contains(&e.name)).copied().collect();
         for entry in &folders {
             self.setting_ui(ui, entry);
             let check = match entry.name {
@@ -285,7 +284,7 @@ impl Launcher {
         ui.checkbox(&mut self.fullscreen, egui::RichText::new("Full screen").strong());
         ui.label(egui::RichText::new("Start the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak());
         ui.add_space(8.0);
-        let start: Vec<Entry> = self.entries.iter().filter(|e| START.contains(&e.name)).cloned().collect();
+        let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
         for entry in &start {
             self.setting_ui(ui, entry);
         }

@@ -17,6 +17,8 @@
 
 # What the running game writes (saves, settings): the player's, never tracked
 /Saves
+# The settings file of older versions (the player's settings are in Saves/Settings.ini now)
+/Settings.ini
 # Battle replays the running game records (testing/battle_replay): the player's, never tracked
 /Replays
 

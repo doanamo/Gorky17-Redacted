@@ -215,7 +215,7 @@ impl Registry {
             "; Gorky 17 for macOS: what the game remembers (its registry) and the port's window\n\
              ;\n\
              ; The game writes this file whenever these change; edit it only while the game is\n\
-             ; closed (comments of your own are not kept). The port's settings are in Settings.ini.\n",
+             ; closed (comments of your own are not kept). The port's settings are in Settings.ini beside it.\n",
         );
         let mut order: Vec<usize> = SECTIONS.iter().filter_map(|s| self.keys.iter().position(|k| k.name.eq_ignore_ascii_case(s.1))).collect();
         let rest: Vec<usize> = (0..self.keys.len()).filter(|i| !order.contains(i)).collect();

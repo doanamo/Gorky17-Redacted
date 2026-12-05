@@ -1,6 +1,6 @@
 # Features
 
-What the port adds to or changes in the original game, and the switch that brings the original back. Read and edit this file only when work adds, changes or removes a feature (`AGENTS.md`). How a feature works goes in `RUNTIME.md` (grep the module's name); what it costs goes in `PERFORMANCE.md`. Every switch is parsed in `Source/Runtime/src/main.rs`, and every one listed here is also a setting in the root's `Settings.ini`, which explains each for players and holds its default (a `--no-…` switch is its setting set to `false`; a switch with no setting is for development only, for comparing with the original; `settings.rs`' tests check that the two files and `main.rs` agree).
+What the port adds to or changes in the original game, and the switch that brings the original back. Read and edit this file only when work adds, changes or removes a feature (`AGENTS.md`). How a feature works goes in `RUNTIME.md` (grep the module's name); what it costs goes in `PERFORMANCE.md`. Every switch is parsed in `Source/Runtime/src/main.rs`, and every one listed here is also a setting, defined in `Source/Settings/src/table.rs` with its default and a description for players (shown in `Saves/Settings.ini` and the launcher) (a `--no-…` switch is its setting set to `false`; a switch with no setting is for development only, for comparing with the original; `settings.rs`' tests check that the two files and `main.rs` agree).
 
 **Entry format:** one line of at most 300 characters, with no dates and no history (git keeps those):
 `- **Name**: what the player gets. `module.rs`. Off: `--no-…` (tuning switches).`
@@ -8,9 +8,9 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 
 ## Mac port
 - **Mac window**: any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.ini`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).
-- **Settings file**: `Settings.ini` in the root folder turns on the features below, each explained for players; any it leaves out are off, and no file (or `--no-settings`) is the original game; the command line wins. Options and window: `Saves/Registry.ini`. `settings.rs`, `registry.rs`. Off: none.
+- **Settings file**: `Saves/Settings.ini`, written by the game and the launcher with every setting below explained for players, keeps the player's values; `--no-settings` is the original game; the command line wins. Options and window: `Saves/Registry.ini`. `settings.rs`, `registry.rs`. Off: none.
 - **Launcher**: `Build/Launcher` checks the game and soundtrack folders, shows the settings in tabs, marks those changed with a Revert button each, starts the game (full screen or a window) and plays a battle replay from any turn. `Source/Launcher`. Off: none.
-- **Game and soundtrack folders**: the game's files and GOG's soundtrack may lie anywhere, named in `Settings.ini` (from its folder or a full path); the saves and settings stay put. `main.rs`. Off: none (`--game-folder`, `--soundtrack-folder`).
+- **Game and soundtrack folders**: the game's files and GOG's soundtrack may lie anywhere, named in the settings (from the project's folder or a full path); the saves and settings stay put. `main.rs`. Off: none (`--game-folder`, `--soundtrack-folder`).
 - **Saves in one folder**: the saves lie directly in `Saves/`, not in a `SaveGame` folder inside it (older ones are moved up at start). `files.rs`. Off: none.
 
 ## Display
