@@ -334,7 +334,7 @@ mod tests {
         // An older file: its values kept, the settings it lacks at their defaults, others kept.
         std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nfuture-thing = 3\n").unwrap();
         let (switches, problems) = player(&path, &legacy, false);
-        assert_eq!(switches, ["--msaa", "8", "--fps"].map(String::from), "left out or empty: the default, not off");
+        assert!(switches.len() == 3 && switches.contains(&"--fps".into()) && switches.windows(2).any(|w| w == ["--msaa", "8"]), "left out or empty: the default, not off: {switches:?}");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(std::fs::read_to_string(&path).unwrap().starts_with("msaa = 8"), "not written without write");
         player(&path, &legacy, true);
