@@ -529,7 +529,7 @@ pub struct State {
     pub ole32: platform::ole32::Ole32,
     pub amstream: platform::amstream::AmStream,
     pub miles: platform::miles::Miles,
-    /// GOG's soundtrack instead of the game's music (soundtrack.rs; --soundtrack, --no-soundtrack).
+    /// GOG's soundtrack instead of the game's music (soundtrack.rs; --high-quality-soundtrack, --no-high-quality-soundtrack).
     pub soundtrack: game::menus::soundtrack::Soundtrack,
     /// The port's own texts in the release's language, and its corrections of the game's
     /// (texts.rs; --no-fixed-texts: the game's texts as they are, typos included).
@@ -783,7 +783,7 @@ fn main() {
     game::menus::video_skip::ORIGINAL_VIDEO_SKIP.store(!on("--easy-video-skip"), Relaxed);
     game::widescreen::ORIGINAL_TURN_TEXT.store(!on("--centred-turn-text"), Relaxed);
     game::widescreen::CENTRED_HUD.store(!on("--wide-battle-panel"), Relaxed);
-    platform::mac::vsync::NO_BACKGROUND_SLOWDOWN.store(!on("--background-slowdown"), Relaxed);
+    platform::mac::vsync::NO_BACKGROUND_SLOWDOWN.store(!on("--background-limit"), Relaxed);
     if on("--fps") {
         testing::fps_overlay::set_enabled(true);
     }
@@ -817,7 +817,7 @@ fn game() {
     let (exe, game) = GAME.get().expect("found in main").clone();
     let (root, saves) = (root.clone(), saves.clone());
     let soundtrack = game::menus::soundtrack::Soundtrack::new(
-        !on("--soundtrack"),
+        !on("--high-quality-soundtrack"),
         &root.join(setting("--soundtrack-folder", |v| Some(v.to_string()))),
         !on("--match-soundtrack-volume"),
     );

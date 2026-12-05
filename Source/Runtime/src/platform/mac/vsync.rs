@@ -214,7 +214,7 @@ fn low_power() -> bool {
 static ASKED: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Frames a second while the window is visible but not the active one.
 const BACKGROUND_FPS: u32 = 10;
-/// `--no-background-slowdown`: no slowing down in the background (the sound still fades).
+/// `--no-background-limit`: no slowing down in the background (the sound still fades).
 pub static NO_BACKGROUND_SLOWDOWN: AtomicBool = AtomicBool::new(false);
 
 fn slow_background() -> bool {

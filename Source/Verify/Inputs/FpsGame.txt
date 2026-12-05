@@ -1,5 +1,5 @@
 # The fps console commands (fps_overlay.rs) in a new game: run with
-#   Build/gorky17 --background --skip-intro-videos --skip-videos-after 3 --no-background-slowdown
+#   Build/gorky17 --background --skip-intro-videos --skip-videos-after 3 --no-background-limit
 #     --saves Build/Repro/Fps/Saves --input Source/Verify/Inputs/FpsGame.txt --quit-after 30
 #     --save-screens Build/Repro/Fps/Screens --screens-every 100 --screens-from 800
 # "fps" turns our overlay on in the main menu (drawn by the window, not in the saved pictures);

@@ -20,7 +20,7 @@
 //! **Which file:** in the folder, a file named like the game's track (`menu.mp3`: anyone's own
 //! replacement) or GOG's name for it (`01 Start Menu Theme.mp3`: the number and the separators
 //! before the title are ignored, as is case). The folder is the setting `soundtrack-folder`;
-//! `--no-soundtrack` plays the game's own music (the tests do, so a soundtrack present doesn't
+//! `--no-high-quality-soundtrack` plays the game's own music (the tests do, so a soundtrack present doesn't
 //! change their sound).
 //!
 //! **Music marked as music:** whatever Miles loads while the original runs is a music track, so

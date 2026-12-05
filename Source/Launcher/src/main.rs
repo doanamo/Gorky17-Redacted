@@ -19,8 +19,8 @@ const TABS: &[(&str, &[&str])] = &[
     ("Display", &["Display"]),
     ("Graphics", &["Picture", "Textures", "Effects", "Models", "Shadows", "Motion"]),
     ("Widescreen", &["Widescreen"]),
-    ("Audio", &["Music"]),
-    ("Video", &["Videos"]),
+    ("Audio", &["Audio"]),
+    ("Video", &["Video"]),
     ("Interface", &["Interface"]),
     ("Input", &["Input"]),
     ("Gameplay", &["Gameplay", "Battle", "Fixes"]),
@@ -32,9 +32,6 @@ const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
 /// The settings the Start tab shows after them, besides the window's full screen.
 const START: &[&str] = &["skip-intro-videos"];
-
-/// Names for people where the setting's own name says too little.
-const LABELS: &[(&str, &str)] = &[("background-slowdown", "Background limit"), ("soundtrack", "High quality soundtrack")];
 
 /// The Start tab's introduction for players.
 const INTRO: &str = include_str!("intro.txt");
@@ -169,8 +166,7 @@ impl Launcher {
         let mut new_value: Option<String> = None;
         let root = self.root.clone();
         ui.horizontal(|ui| {
-            let name = LABELS.iter().find(|l| l.0 == entry.name).map_or_else(|| entry.label(), |l| l.1.to_string());
-            let mut label = egui::RichText::new(name).strong();
+            let mut label = egui::RichText::new(entry.label()).strong();
             if modified {
                 label = label.color(ui.visuals().warn_fg_color);
             }
@@ -285,7 +281,7 @@ impl Launcher {
             self.setting_ui(ui, entry);
             let check = match entry.name {
                 "game-folder" => game::check_game(&self.game_folder()),
-                _ if self.document.get("soundtrack") != "true" => Ok("High quality soundtrack is off (Audio tab): the game plays its own music.".into()),
+                _ if self.document.get("high-quality-soundtrack") != "true" => Ok("High quality soundtrack is off (Audio tab): the game plays its own music.".into()),
                 _ => game::check_soundtrack(&self.soundtrack_folder()),
             };
             match check {

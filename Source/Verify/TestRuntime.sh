@@ -99,7 +99,7 @@ run() {
     # TEST_OPTIONS="...": more options for every run (e.g. --no-smooth-models, to see a change's
     # old values come back).
     # shellcheck disable=SC2086
-    "$P" --background --no-soundtrack $renderer "$@" ${TEST_OPTIONS:-} Game/gorky17.exe > "$log" 2>&1
+    "$P" --background --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} Game/gorky17.exe > "$log" 2>&1
     code=$?
     set -e
 }

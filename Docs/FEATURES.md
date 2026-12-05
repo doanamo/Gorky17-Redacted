@@ -15,7 +15,7 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 
 ## Display
 - **Display-paced frames**: frames follow the display's refreshes, at most 120 a second on AC power, 60 on battery (with 2x multisampling at most), 30 in Low Power Mode (which also drops multisampling), 60 at most in the menus. `vsync.rs`. Off: `--no-vsync` (`--low-power`, `--battery-msaa`).
-- **Background window**: a visible window that is not active runs at 10 frames a second with the sound faded out; a hidden window pauses the game. `vsync.rs`. Off: `--no-background-slowdown` (rate only).
+- **Background window**: a visible window that is not active runs at 10 frames a second with the sound faded out; a hidden window pauses the game. `vsync.rs`. Off: `--no-background-limit` (rate only).
 - **Mac cursor**: the Mac's own cursor shows the game's cursor frames, without lag. `cursor.rs`. Off: `--no-mac-cursor`.
 - **Cursor held in the window** while playing, free in the menus. `trap.rs`. Off: `--no-confine-cursor`.
 
@@ -69,7 +69,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Video layer**: cinematics and start-up videos at their own shape, as wide as the screen, upscaled by MetalFX, deblocked, denoised, with fine grain. `display.rs`. Off: `--no-enhanced-videos` (`--video-filter`, `--video-deblock`, `--video-lookahead`, `--video-nlmeans`, `--video-grain`).
 - **Video skip**: one key or click skips all the start-up videos; cinematics skip with Escape only. `video_skip.rs`. Off: `--no-easy-video-skip` (`--skip-intro-videos` shows none).
 - **Video volume** follows the effects volume. `amstream.rs`. Off: `--no-videos-follow-volume`.
-- **GOG soundtrack** plays instead of the game's music when present, at the game's loudness. `soundtrack.rs`. Off: `--no-soundtrack` (`--soundtrack-folder`, `--no-match-soundtrack-volume`).
+- **GOG soundtrack** plays instead of the game's music when present, at the game's loudness. `soundtrack.rs`. Off: `--no-high-quality-soundtrack` (`--soundtrack-folder`, `--no-match-soundtrack-volume`).
 
 ## Input
 - **Music off and on**: Cmd+M fades the music out or back in over a quarter of a second; effects, speech and videos keep playing. `audio.rs`. Off: `--no-music-toggle`.
