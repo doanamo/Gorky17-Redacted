@@ -96,13 +96,6 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
-        name: "smooth-mouse",
-        default: "true",
-        kind: Kind::Switch,
-        description: "The interface follows the mouse at every frame, not just at the game's 30 ticks a second.",
-    },
-    Setting {
-        section: "Motion",
         name: "smooth-camera",
         default: "true",
         kind: Kind::Switch,
@@ -471,6 +464,13 @@ pub const SETTINGS: &[Setting] = &[
         default: "true",
         kind: Kind::Switch,
         description: "Places sounds by where they are across the whole wide screen. Off: sounds on the right are quieter, as on a 640 screen.",
+    },
+    Setting {
+        section: "General",
+        name: "smooth-mouse",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The interface follows the mouse at every frame, not just at the game's 30 ticks a second.",
     },
     Setting {
         section: "General",
