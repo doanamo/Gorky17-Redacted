@@ -49,7 +49,7 @@ const BODY: f32 = 15.0;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_icon(icon::icon()).with_inner_size([710.0, 860.0]).with_min_inner_size([520.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native("Gorky 17 Launcher", options, Box::new(|cc| Ok(Box::new(Launcher::new(&cc.egui_ctx)))))
@@ -73,6 +73,8 @@ struct Launcher {
     picked_turns: HashMap<PathBuf, usize>,
     /// "GORKY 17" in our steel letters (lettering.rs).
     title: egui::TextureHandle,
+    /// The tab row's width as last drawn, to centre it (egui lays a row out left to right).
+    tabs_width: f32,
 }
 
 impl Launcher {
@@ -104,6 +106,7 @@ impl Launcher {
             status,
             pictures: HashMap::new(),
             picked_turns: HashMap::new(),
+            tabs_width: 0.0,
             title: {
                 // Drawn at twice the size shown, for sharp letters on high-resolution screens.
                 let (width, height, rgba) = lettering::text_picture("GORKY 17", (TITLE_HEIGHT * 2.0) as usize);
@@ -433,13 +436,22 @@ impl eframe::App for Launcher {
             ui.add_space(12.0);
             self.title_ui(ui);
             ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
+            // The tabs centred: the row starts half the room it left last frame further right.
+            let margin = ((ui.available_width() - self.tabs_width) / 2.0).max(0.0);
+            let row = ui.horizontal_wrapped(|ui| {
+                ui.add_space(margin);
+                let start = ui.cursor().left();
                 for (i, (name, sections)) in TABS.iter().enumerate() {
                     let changed = self.entries.iter().filter(|e| sections.contains(&e.section) && self.modified(e)).count();
                     let text = if changed > 0 { format!("{name} •") } else { name.to_string() };
                     ui.selectable_value(&mut self.tab, i, text);
                 }
+                ui.min_rect().right() - start
             });
+            if (row.inner - self.tabs_width).abs() > 0.5 {
+                self.tabs_width = row.inner;
+                ctx.request_repaint();
+            }
             ui.add_space(4.0);
         });
         egui::Panel::bottom("play").show(ui, |ui| {
