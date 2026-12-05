@@ -454,6 +454,12 @@ impl eframe::App for Launcher {
                     self.play(&ctx);
                 }
                 ui.checkbox(&mut self.keep_open, "Keep the launcher open");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let close = egui::Button::new(egui::RichText::new("Close").size(18.0)).min_size(egui::vec2(100.0, 40.0));
+                    if ui.add(close).clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
             });
             ui.add_space(8.0);
         });
