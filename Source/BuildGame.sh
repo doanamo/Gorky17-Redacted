@@ -73,7 +73,9 @@ RC=Tools/Recompiler/target/release/recompiler
 CC="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include -I$build/Generated"
 
 echo "== Build the recompiler"
-cargo build --release --offline --quiet --manifest-path Tools/Recompiler/Cargo.toml
+# Cargo is not --quiet: a step that compiles and links shows "Compiling <crate>" while it works and
+# "Finished ... in <time>" after (the same line, in a fraction of a second, when nothing changed).
+cargo build --release --offline --manifest-path Tools/Recompiler/Cargo.toml
 
 echo "== Translate gorky17.exe into C"
 # Always regenerated (under a second); what changed is found below by each file's contents.
@@ -237,7 +239,8 @@ echo "== FFmpeg (for the videos)"
 build_ffmpeg "$build"
 
 echo "== The program: the Rust runtime linked with game.o, native.o and FFmpeg"
-GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml
+# "Compiling runtime" covers both compiling the changed Rust code and linking the program.
+GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --manifest-path Source/Runtime/Cargo.toml
 # Never overwrite the file of a running program in place: macOS kills it. Copy to a new file and
 # rename it over the old one: the rename is atomic (a relaunch at any moment finds a whole program),
 # the old file stays with the running game until it quits, and the next start gets the new one.

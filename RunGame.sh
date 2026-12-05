@@ -12,8 +12,10 @@ cd "$root"
 mkdir -p Build/Logs
 log=Build/Logs/BuildGame.txt
 echo "RunGame: building (skips up-to-date steps)..."
+SECONDS=0
 if ! Source/BuildGame.sh 2>&1 | tee "$log"; then
     echo "RunGame: the build failed (log: $log)" >&2
     exit 1
 fi
+echo "RunGame: built in ${SECONDS}s, starting Build/gorky17"
 exec Build/gorky17 "$@"
