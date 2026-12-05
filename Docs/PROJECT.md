@@ -43,7 +43,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Source/Bridge/` | The bridge (Rust): the guest CPU and memory, and the game's functions, globals and objects as named, typed items (`src/lib.rs`; the game's function names live here); `macros/`: its declaration attributes (syn, quote) | Yes |
 | `Source/Runtime/` | The Rust runtime (builds `gorky17`; every switch in `src/main.rs`, every hook in `src/hooks.rs`). `src/`: `platform/` the Windows stand-ins and, under `platform/mac/`, the window, display, cursor, sound and FFmpeg; `render/` the Direct3D path on Metal (`renderer.rs`) and its improvements, with `models/`, `shadows/` and `textures/`; `game/` the game's fixes and improvements by area (`battle`, `items`, `menus`, `motion`, `widescreen`); `testing/` studies and test tools. Metal shaders are `.metal` files next to their module | Yes |
 | `Source/Settings/` | The settings file's crate, shared by the runtime and the launcher: parsing, the defaults (the tracked `Settings.ini` built in), each setting's kind, an editor that keeps the file's comments | Yes |
-| `Source/Launcher/` | The launcher (Rust, egui): `Settings.ini` in tabs with a revert per setting, Play, the battle replays; the logo from the game files (`RUNTIME.md`, "The launcher") | Yes |
+| `Source/Launcher/` | The launcher (Rust, egui): `Settings.ini` in tabs with a revert per setting, the game and soundtrack folders checked, Play, the battle replays (`RUNTIME.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
 | `Source/BuildGame.sh` | Builds the game: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
 | `RunGame.sh` | Builds when anything changed, then runs `Build/gorky17` with the given options | Yes |
@@ -113,7 +113,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - Static recompilation, not Wine or a new engine.
 - One language, no switching: `ExtractGame.sh` extracts one GOG release of any language (the one named when `Installer/` holds several).
 - Release prebuilt binaries that run on the user's own copy of the game, taken as it is: no checksum check (releases differ by store and language). The launcher (`Source/Launcher`) is egui on OpenGL (eframe): one Rust UI for every system, its look egui's own. It reads and writes `Settings.ini` and starts the built game from the project's folders; where a release keeps the settings, saves and replays is decided with the packaging.
-- The game's logo in the launcher is read from the player's own game files at run time; no game file or picture taken from one is shipped.
+- The launcher's title is our own text, not the game's logo (too low-resolution). Its player-facing texts, such as the Start tab's introduction (`Source/Launcher/src/intro.txt`), are written by the user.
 - Open source, probably MIT, our code only. LGPL code only as unmodified, dynamically linked libraries.
 
 **Code and tools**

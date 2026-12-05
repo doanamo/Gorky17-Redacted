@@ -29,6 +29,31 @@ pub fn folder(root: &Path, value: &str) -> PathBuf {
     root.join(value)
 }
 
+/// Whether `folder` holds the game: its `gorky17.exe` (no more is checked; releases differ by
+/// store and language). Ok: a note for the player; Err: what is wrong.
+pub fn check_game(folder: &Path) -> Result<String, String> {
+    if !folder.is_dir() {
+        return Err(format!("Choose the game's folder: {} is not a folder.", folder.display()));
+    }
+    if !folder.join("gorky17.exe").is_file() {
+        return Err(format!("No gorky17.exe in {}: choose the folder of the installed game.", folder.display()));
+    }
+    Ok(format!("Found the game in {}.", folder.display()))
+}
+
+/// Whether `folder` holds GOG's soundtrack: at least one `.mp3` (the runtime takes GOG's names
+/// and players' own, soundtrack.rs; the game plays its own music for any it lacks).
+pub fn check_soundtrack(folder: &Path) -> Result<String, String> {
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return Err(format!("Choose the soundtrack's folder: {} is not a folder. Without it the game plays its own music.", folder.display()));
+    };
+    let count = files.flatten().filter(|f| f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"))).count();
+    match count {
+        0 => Err(format!("No music files (.mp3) in {}. Without them the game plays its own music.", folder.display())),
+        n => Ok(format!("Found {n} music files in {}.", folder.display())),
+    }
+}
+
 /// Starts the game from `root`, in full screen or a window.
 pub fn start(program: &Path, root: &Path, fullscreen: bool) -> Result<(), String> {
     if !program.exists() {
@@ -91,6 +116,20 @@ fn set_fullscreen(root: &Path, on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_the_folders() {
+        let folder = std::env::temp_dir().join(format!("launcher-folders-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(check_game(&folder.join("missing")).is_err() && check_game(&folder).is_err());
+        assert!(check_soundtrack(&folder).is_err());
+        std::fs::write(folder.join("gorky17.exe"), b"").unwrap();
+        std::fs::write(folder.join("01 Start Menu Theme.MP3"), b"").unwrap();
+        let (game, music) = (check_game(&folder), check_soundtrack(&folder));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(game.is_ok());
+        assert!(music.unwrap().starts_with("Found 1 music files"));
+    }
 
     #[test]
     fn finds_the_window_line() {

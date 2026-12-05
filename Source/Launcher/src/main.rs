@@ -1,12 +1,11 @@
 //! Gorky 17 Launcher: shows the port's settings (`Settings.ini`) grouped in tabs, marks those
 //! that differ from their defaults with a button that reverts each, starts the game, and lists
-//! the battle replays to start one at a turn. The game's logo comes from the player's own game
-//! files (`logo.rs`). It runs from the project's folders and expects the game already built
-//! (`game.rs`). The settings, their defaults and what each accepts come from the shared
+//! the battle replays to start one at a turn. The Start tab asks first for the game's and the
+//! soundtrack's folders and checks them. It runs from the project's folders and expects the game
+//! already built (`game.rs`). The settings, their defaults and what each accepts come from the shared
 //! settings crate (Source/Settings), as the runtime reads them.
 
 mod game;
-mod logo;
 mod replays;
 
 use eframe::egui;
@@ -20,21 +19,31 @@ const TABS: &[(&str, &[&str])] = &[
     ("Display", &["Display"]),
     ("Graphics", &["Picture", "Models", "Shadows", "Motion"]),
     ("Widescreen", &["Widescreen"]),
-    ("Audio and video", &["Videos", "Music"]),
+    ("Audio", &["Music"]),
+    ("Video", &["Videos"]),
     ("Interface and input", &["Interface", "Input"]),
     ("Gameplay", &["Gameplay", "Battle", "Fixes"]),
     ("Replays", &["Replays"]),
 ];
 
-/// The settings the Start tab shows, besides the window's full screen.
-const START: &[&str] = &["game-folder", "widescreen", "skip-intro-videos"];
+/// The folders the Start tab asks for first, each checked (`game.rs`).
+const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
-/// The logo's size as the game's menu draws it (400 × 132 at 640 × 480).
-const LOGO_SIZE: egui::Vec2 = egui::vec2(400.0, 132.0);
+/// The settings the Start tab shows after them, besides the window's full screen.
+const START: &[&str] = &["skip-intro-videos"];
+
+/// Names for people where the setting's own name says too little.
+const LABELS: &[(&str, &str)] = &[("background-slowdown", "Background limit"), ("soundtrack", "High quality soundtrack")];
+
+/// The Start tab's introduction for players.
+const INTRO: &str = include_str!("intro.txt");
+
+/// The text sizes, in points: descriptions are body text, not egui's small text.
+const BODY: f32 = 15.0;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_inner_size([760.0, 720.0]).with_min_inner_size([560.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_inner_size([860.0, 760.0]).with_min_inner_size([560.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native("Gorky 17 Launcher", options, Box::new(|cc| Ok(Box::new(Launcher::new(&cc.egui_ctx)))))
@@ -52,9 +61,6 @@ struct Launcher {
     keep_open: bool,
     /// The last error or note, shown above the Play button.
     status: Option<(String, bool)>,
-    logo: Option<(egui::TextureHandle, egui::TextureHandle)>,
-    /// The game folder the logo was read from.
-    logo_folder: Option<PathBuf>,
     replays: Vec<replays::Replay>,
     /// Each replay's picture (by folder) and the turn picked to start at.
     pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
@@ -70,7 +76,15 @@ impl Launcher {
             Err(e) => (Document::open(std::path::Path::new("")).expect("the defaults"), Some((format!("{}: {e}", path.display()), true))),
         };
         ctx.set_visuals(egui::Visuals::dark());
-        let mut launcher = Launcher {
+        ctx.global_style_mut(|style| {
+            use egui::{FontId, TextStyle};
+            style.text_styles.insert(TextStyle::Body, FontId::proportional(BODY));
+            style.text_styles.insert(TextStyle::Button, FontId::proportional(BODY));
+            style.text_styles.insert(TextStyle::Monospace, FontId::monospace(BODY - 1.0));
+            style.text_styles.insert(TextStyle::Small, FontId::proportional(BODY - 2.0));
+            style.text_styles.insert(TextStyle::Heading, FontId::proportional(22.0));
+        });
+        Launcher {
             program: game::program(),
             fullscreen: game::fullscreen(&root),
             replays: replays::list(&root.join("Replays")),
@@ -81,30 +95,17 @@ impl Launcher {
             tab: 0,
             keep_open: false,
             status,
-            logo: None,
-            logo_folder: None,
             pictures: HashMap::new(),
             picked_turns: HashMap::new(),
-        };
-        launcher.load_logo(ctx);
-        launcher
+        }
     }
 
     fn game_folder(&self) -> PathBuf {
         game::folder(&self.root, &self.document.get("game-folder"))
     }
 
-    /// Reads the logo from the game folder again when that folder changed.
-    fn load_logo(&mut self, ctx: &egui::Context) {
-        let folder = self.game_folder();
-        if self.logo_folder.as_ref() == Some(&folder) {
-            return;
-        }
-        let texture = |name: &str, p: &logo::Picture| {
-            ctx.load_texture(name, egui::ColorImage::from_rgba_premultiplied([p.width, p.height], &p.rgba), egui::TextureOptions::LINEAR)
-        };
-        self.logo = logo::read(&folder).map(|(logo, glow)| (texture("logo", &logo), texture("glow", &glow)));
-        self.logo_folder = Some(folder);
+    fn soundtrack_folder(&self) -> PathBuf {
+        game::folder(&self.root, &self.document.get("soundtrack-folder"))
     }
 
     fn set(&mut self, name: &str, value: &str) {
@@ -140,6 +141,10 @@ impl Launcher {
     }
 
     fn play(&mut self, ctx: &egui::Context) {
+        if let Err(e) = game::check_game(&self.game_folder()) {
+            self.status = Some((e, true));
+            return;
+        }
         match game::start(&self.program, &self.root, self.fullscreen) {
             Ok(()) if !self.keep_open => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Ok(()) => self.status = Some(("The game started.".into(), false)),
@@ -147,21 +152,11 @@ impl Launcher {
         }
     }
 
-    fn logo_ui(&self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| match &self.logo {
-            Some((logo, glow)) => {
-                let (rect, _) = ui.allocate_exact_size(LOGO_SIZE, egui::Sense::hover());
-                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                // The glow, a little larger, under the logo, as the menu draws them.
-                ui.painter().image(glow.id(), rect.expand2(egui::vec2(12.0, 8.0)), uv, egui::Color32::WHITE);
-                ui.painter().image(logo.id(), rect, uv, egui::Color32::WHITE);
-            }
-            None => {
-                ui.add_space(24.0);
-                ui.label(egui::RichText::new("GORKY 17").size(56.0).strong());
-                ui.label(egui::RichText::new(format!("No game files in {}: choose the game folder below.", self.game_folder().display())).weak());
-                ui.add_space(12.0);
-            }
+    /// The title: our own, in large letters (the game's logo is too small a picture).
+    fn title_ui(ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new("GORKY 17").size(64.0).strong().extra_letter_spacing(6.0));
+            ui.label(egui::RichText::new("Launcher").size(BODY + 1.0).weak().extra_letter_spacing(4.0));
         });
     }
 
@@ -173,7 +168,8 @@ impl Launcher {
         let kind = settings::kind(entry.name);
         let mut new_value: Option<String> = None;
         ui.horizontal(|ui| {
-            let mut label = egui::RichText::new(entry.label()).strong();
+            let name = LABELS.iter().find(|l| l.0 == entry.name).map_or_else(|| entry.label(), |l| l.1.to_string());
+            let mut label = egui::RichText::new(name).strong();
             if modified {
                 label = label.color(ui.visuals().warn_fg_color);
             }
@@ -229,8 +225,8 @@ impl Launcher {
                 });
             }
         });
-        ui.label(egui::RichText::new(&entry.comment).weak().small());
-        ui.add_space(6.0);
+        ui.label(egui::RichText::new(&entry.comment).weak());
+        ui.add_space(8.0);
         if let Some(v) = new_value {
             let typed_now = self.typing.get(entry.name).cloned();
             self.set(entry.name, &v);
@@ -266,15 +262,32 @@ impl Launcher {
     }
 
     fn start_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new(INTRO.trim()).italics());
+        ui.add_space(8.0);
+        ui.heading("Your game files");
+        ui.separator();
+        let folders: Vec<Entry> = self.entries.iter().filter(|e| FOLDERS.contains(&e.name)).cloned().collect();
+        for entry in &folders {
+            self.setting_ui(ui, entry);
+            let check = match entry.name {
+                "game-folder" => game::check_game(&self.game_folder()),
+                _ if self.document.get("soundtrack") != "true" => Ok("High quality soundtrack is off (Audio tab): the game plays its own music.".into()),
+                _ => game::check_soundtrack(&self.soundtrack_folder()),
+            };
+            match check {
+                Ok(note) => ui.colored_label(egui::Color32::from_rgb(120, 200, 120), note),
+                Err(e) => ui.colored_label(ui.visuals().error_fg_color, e),
+            };
+            ui.add_space(8.0);
+        }
+        ui.heading("Starting");
+        ui.separator();
         ui.checkbox(&mut self.fullscreen, egui::RichText::new("Full screen").strong());
-        ui.label(egui::RichText::new("Start the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak().small());
-        ui.add_space(6.0);
+        ui.label(egui::RichText::new("Start the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak());
+        ui.add_space(8.0);
         let start: Vec<Entry> = self.entries.iter().filter(|e| START.contains(&e.name)).cloned().collect();
         for entry in &start {
             self.setting_ui(ui, entry);
-        }
-        if !self.game_folder().join("gorky17.exe").exists() {
-            ui.colored_label(ui.visuals().error_fg_color, format!("No gorky17.exe in {}", self.game_folder().display()));
         }
         ui.separator();
         let changed = self.entries.iter().filter(|e| self.modified(e)).count();
@@ -369,10 +382,9 @@ fn range_hint(kind: Kind) -> String {
 impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.load_logo(&ctx);
-        egui::Panel::top("logo").show(ui, |ui| {
+        egui::Panel::top("title").show(ui, |ui| {
             ui.add_space(12.0);
-            self.logo_ui(ui);
+            Self::title_ui(ui);
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 for (i, (name, sections)) in TABS.iter().enumerate() {

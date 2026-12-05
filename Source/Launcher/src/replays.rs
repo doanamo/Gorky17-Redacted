@@ -72,6 +72,13 @@ fn turn(line: &str) -> Option<Turn> {
     Some(Turn { point: format!("{n}{code}"), label: format!("Turn {n}, {side}") })
 }
 
+/// A replay's picture: width, height and RGBA pixels.
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
 /// How to go on from the turn.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
@@ -83,7 +90,7 @@ pub enum Mode {
 
 /// The `picture.bmp` the game saved with the replay (the battle at a glance: 24-bit, rows
 /// bottom-up), as RGBA.
-pub fn picture(replay: &Replay) -> Option<crate::logo::Picture> {
+pub fn picture(replay: &Replay) -> Option<Picture> {
     let data = std::fs::read(replay.folder.join("picture.bmp")).ok()?;
     let u32_at = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
     if data.get(..2)? != b"BM" || u16::from_le_bytes(data.get(28..30)?.try_into().ok()?) != 24 {
@@ -101,7 +108,7 @@ pub fn picture(replay: &Replay) -> Option<crate::logo::Picture> {
             rgba.extend([p[2], p[1], p[0], 255]);
         }
     }
-    Some(crate::logo::Picture { width, height, rgba })
+    Some(Picture { width, height, rgba })
 }
 
 /// Starts the game `program` at `turn` of `replay`, from the project's `root`, with the game's

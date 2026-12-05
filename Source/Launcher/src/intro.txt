@@ -1,0 +1,1 @@
+[Introduction for players: to be written by the project's author. It explains what this port is, how it runs (the recompiled game from your own copy) and what it needs (the GOG release's files, optionally GOG's soundtrack).]
