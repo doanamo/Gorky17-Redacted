@@ -21,8 +21,7 @@ const TABS: &[(&str, &[&str])] = &[
     ("Widescreen", &["Widescreen"]),
     ("Audio", &["Audio"]),
     ("Video", &["Video"]),
-    ("Interface", &["Interface"]),
-    ("Input", &["Input"]),
+    ("Interface", &["Interface", "Battle interface", "Inventory", "Input", "Developer"]),
     ("Gameplay", &["Gameplay", "AI", "Difficulty", "Battle", "Fixes"]),
     ("Replays", &["Replays"]),
 ];
@@ -35,6 +34,10 @@ const START: &[&str] = &["skip-intro-videos"];
 
 /// The Start tab's introduction for players.
 const INTRO: &str = include_str!("intro.txt");
+
+/// The height of a replay's picture in the list, in points (a blank one is as wide as a widescreen
+/// picture, 764 x 480).
+const PICTURE_HEIGHT: f32 = 120.0;
 
 /// The text sizes, in points: descriptions are body text, not egui's small text.
 const BODY: f32 = 15.0;
@@ -339,9 +342,18 @@ impl Launcher {
             });
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if let Some(texture) = picture {
-                        let size = texture.resolution_vec2();
-                        ui.add(egui::Image::new((texture.id(), size * (120.0 / size.y))));
+                    match picture {
+                        Some(texture) => {
+                            let size = texture.resolution_vec2();
+                            ui.add(egui::Image::new((texture.id(), size * (PICTURE_HEIGHT / size.y))));
+                        }
+                        // No picture.bmp (a replay recorded before pictures, or one cut short):
+                        // a blank of the same size, so the list stays aligned.
+                        None => {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(PICTURE_HEIGHT * 764.0 / 480.0, PICTURE_HEIGHT), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No picture", egui::FontId::proportional(BODY), ui.visuals().weak_text_color());
+                        }
                     }
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new(&replay.level).strong());

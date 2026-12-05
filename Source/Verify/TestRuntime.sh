@@ -659,7 +659,7 @@ group_aim() {
     # The Decoy (weapon class 0x12) is placed only on a free tile and used up anyway: BattleDecoy.txt
     # walks Sullivan next to Ovitz (7,4), aims the Decoy at Ovitz's tile (7,3): ignored, also with
     # --no-refuse-empty-attacks (the Decoy has its own switch). Then at the free tile he came from
-    # (6,4): placed (attack_cards.rs traces the use, no target). With --no-better-decoy the first
+    # (6,4): placed (attack_cards.rs traces the use, no target). With --no-weaker-decoy the first
     # click uses the Decoy up on Ovitz's tile (his card shows), as the original does.
     use_battle_save "$d/DecoyLoad"
     run "$d/decoy.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-frames 1400 \
@@ -668,7 +668,7 @@ group_aim() {
         "empty attack: no room for the decoy at 7,3 (weapon class 0x12), the click ignored|attack cards: 0 target(s) from 7,4 at 6,4"
     use_battle_save "$d/DecoyOriginalLoad"
     run "$d/decoy_original.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-frames 1400 \
-        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyOriginalLoad" --no-better-decoy
+        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyOriginalLoad" --no-weaker-decoy
     expect "aim: the Decoy wasted as the original" "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/decoy_original.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "attack cards: 1 target(s) from 7,4 at 7,3"
     # enemy_ai.rs: the Decoy lures for one enemies' turn. BattleDecoyPull.txt places one at 8,16 in
@@ -679,7 +679,7 @@ group_aim() {
     # battle, so it would attack in the third's turn), garcia1 (whose class scores with its own
     # copy, which ignores the Decoy) comes near without attacking, and each plan ends turning to
     # the Decoy; at each turn's end the Decoy fades out and its rings die out, and in the fourth
-    # they fight (hornet02 and garcia1 attack). With --no-better-decoy the first stands on:
+    # they fight (hornet02 and garcia1 attack). With --no-weaker-decoy the first stands on:
     # hornet04 walks away (a square with no way to it counts 100, which with the Hornet's
     # aicPlayerDist 3000 overflows into the best score), garcia1 attacks from the second turn
     # and hornet02 from the third.
@@ -688,7 +688,7 @@ group_aim() {
         run "$d/$v.txt" --trace --deterministic --skip-intro-videos --level 01__port_park --input Source/Verify/Inputs/BattleDecoyPull.txt \
             --quit-after-frames 8000 --saves "$d/${v}_saves" \
             --repair-items "1000;equip cw_actracting_device.s Sullivan;equip cw_actracting_device.s Trantigne;equip cw_actracting_device.s Ovitz" \
-            $([ "$v" = pull_original ] && echo --no-better-decoy)
+            $([ "$v" = pull_original ] && echo --no-weaker-decoy)
     done
     decoy_plans() {
         grep -E '^gorky17: (attack cards: [0-9]|enemy moves: plan [0-9]+ 01pr_(hornet04|hornet02|garcia1): [0-9]|enemy ai: the Decoy)' "$1" \

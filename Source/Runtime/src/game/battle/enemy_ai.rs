@@ -61,7 +61,7 @@
 //! that did follows no later Decoy: a lured enemy stays lured after its plan, and the Decoy
 //! expires at the end of the enemies' turn after it is placed, so it costs each lured enemy that
 //! one turn, every Decoy anew. The threat
-//! cap and the attack boost only with the change above. Off: `--no-better-decoy`, with the
+//! cap and the attack boost only with the change above. Off: `--no-weaker-decoy`, with the
 //! Decoy's other changes (empty_attack.rs).
 
 use bridge::battle::{self, ACTION_WALK, BattleGrid, Unit};

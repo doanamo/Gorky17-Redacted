@@ -215,7 +215,7 @@ pub struct State {
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
     pub double_hits: bool,
-    /// --no-shots-from-the-gun: the heroes' flamethrower and Ion Rifle shots start at a fixed
+    /// --no-fix-weapon-effects: the heroes' flamethrower and Ion Rifle shots start at a fixed
     /// height above the shooter's feet, as the original, not at the gun (gun_height.rs).
     pub shots_from_the_gun: bool,
     /// --no-flammable-combo: enemies plan as the original, a flammable hero counting as any
@@ -383,7 +383,7 @@ pub struct State {
     /// --no-keep-item-picked: out of battle the use mode (a bandage on a hero) ends after one
     /// use, as in the original, instead of picking the next item of the same kind (item_reuse.rs).
     pub original_item_use: bool,
-    /// --no-push-button-heals: out of battle the panel's push button stays shut, as in the
+    /// --no-auto-heal-button: out of battle the panel's push button stays shut, as in the
     /// original, instead of healing the party (walk_heal.rs).
     pub original_push_button: bool,
     /// --no-blood-mist: a hit's blood as the original's few large drops, not blood.rs's spray.
@@ -409,7 +409,7 @@ pub struct State {
     /// --no-refuse-empty-attacks: a click while aiming attacks the tile even when the hit would
     /// reach no enemy or obstacle, as in the original (empty_attack.rs).
     pub original_empty_attacks: bool,
-    /// --no-better-decoy: the Decoy as the original: a click on a tile it cannot be placed on uses
+    /// --no-weaker-decoy: the Decoy as the original: a click on a tile it cannot be placed on uses
     /// it up for nothing (empty_attack.rs); it stands to the battle's end, luring each enemy until
     /// it walks beside it, an enemy with no free way to it counts every square alike (the pull is
     /// lost), a lured Garcia scores attacks, and a lured plan ends facing its last step, not the
@@ -901,7 +901,7 @@ fn game() {
         gas_antidote: on("--working-gas-antidote"),
         stun_guns: on("--stun-gun-darts"),
         double_hits: on("--split-double-hits"),
-        shots_from_the_gun: on("--shots-from-the-gun"),
+        shots_from_the_gun: on("--fix-weapon-effects"),
         fire_combo: on("--flammable-combo"),
         soldier_gun_falloff: on("--soldier-gun-falloff"),
         soldier_best_shots: on("--soldier-best-shots"),
@@ -967,13 +967,13 @@ fn game() {
         original_item_order: !on("--sorted-items"),
         original_hud: !on("--panel-returns"),
         original_item_use: !on("--keep-item-picked"),
-        original_push_button: !on("--push-button-heals"),
+        original_push_button: !on("--auto-heal-button"),
         original_blood: !on("--blood-mist"),
         original_text_edges: !on("--crisp-text"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),
-        original_decoy: !on("--better-decoy"),
+        original_decoy: !on("--weaker-decoy"),
         incubus_self_immunity: on("--incubus-self-immunity"),
         original_shock_end: !on("--fading-shock"),
         original_depth_lock: flag("--no-skip-depth-lock"),

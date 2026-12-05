@@ -7,7 +7,7 @@
 //! push (4), defend (5) or end of turn (12), whose shutters stay shut. Healing out of battle is
 //! one item at a time: picked from the item list, then clicked on a hero (`item_reuse.rs`).
 //!
-//! **Here** (`--no-push-button-heals` turns it off), out of battle only:
+//! **Here** (`--no-auto-heal-button` turns it off), out of battle only:
 //! - **Offered** when the inventory button is (an active hero, no mode holding the panel, no item
 //!   waiting for its target) and the plan below heals anyone; the shutter opens and closes by it.
 //! - **The plan:** the items are the healing items that only heal (`HEALS`) in the bags of the
