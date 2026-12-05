@@ -113,7 +113,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - Static recompilation, not Wine or a new engine.
 - One language, no switching: `ExtractGame.sh` extracts one GOG release of any language (the one named when `Installer/` holds several).
 - Release prebuilt binaries that run on the user's own copy of the game, taken as it is: no checksum check (releases differ by store and language). The launcher (`Source/Launcher`) is egui on OpenGL (eframe): one Rust UI for every system, its look egui's own. It reads and writes `Settings.ini` and starts the built game from the project's folders; where a release keeps the settings, saves and replays is decided with the packaging.
-- The launcher's title is our own text, not the game's logo (too low-resolution). Its player-facing texts, such as the Start tab's introduction (`Source/Launcher/src/intro.txt`), are written by the user.
+- The launcher's title is our own lettering, a redesign of the game's logo and not a copy of it (the game's picture is too low-resolution). Its player-facing texts, such as the Start tab's introduction (`Source/Launcher/src/intro.txt`), are written by the user.
 - Open source, probably MIT, our code only. LGPL code only as unmodified, dynamically linked libraries.
 
 **Code and tools**

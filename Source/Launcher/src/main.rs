@@ -43,17 +43,52 @@ const INTRO: &str = include_str!("intro.txt");
 const PICTURE_HEIGHT: f32 = 120.0;
 
 /// The title's height, in points (its letters and the room for the glow around them).
-const TITLE_HEIGHT: f32 = 74.0;
+const TITLE_HEIGHT: f32 = 160.0;
+
+/// The title's text, and its height in pixels when exported without one.
+const TITLE: &str = "GOЯKY 17";
+const EXPORT_HEIGHT: usize = 512;
 
 /// The text sizes, in points: descriptions are body text, not egui's small text.
 const BODY: f32 = 15.0;
 
 fn main() -> eframe::Result {
+    // `--export-title FILE [HEIGHT]` and `--export-icon FILE` write the title or the icon as a PNG
+    // (for a web page or a store listing) and open no window.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [option, file, rest @ ..] = arguments.as_slice()
+        && let Some(picture) = export_picture(option, rest.first())
+    {
+        let (width, height, rgba) = picture;
+        if let Err(error) = lettering::write_png(std::path::Path::new(file), width, height, &rgba) {
+            eprintln!("launcher: cannot write {file}: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native("Gorky 17 Launcher", options, Box::new(|cc| Ok(Box::new(Launcher::new(&cc.egui_ctx)))))
+}
+
+/// The picture `option` asks to export (none when it is no export option), as straight-alpha
+/// RGBA: the title `height` pixels high (`EXPORT_HEIGHT` unless given) or the icon.
+fn export_picture(option: &str, height: Option<&String>) -> Option<(usize, usize, Vec<u8>)> {
+    match option {
+        "--export-title" => {
+            let height = height.and_then(|height| height.parse().ok()).filter(|&height| height > 0).unwrap_or(EXPORT_HEIGHT);
+            let (width, height, mut rgba) = lettering::text_picture(TITLE, height);
+            lettering::unpremultiply(&mut rgba);
+            Some((width, height, rgba))
+        }
+        "--export-icon" => {
+            let icon = icon::icon();
+            Some((icon.width as usize, icon.height as usize, icon.rgba))
+        }
+        _ => None,
+    }
 }
 
 struct Launcher {
@@ -80,7 +115,7 @@ struct Launcher {
     /// Each replay's or save's row height as last laid out (by its picture's path or folder),
     /// which its picture is scaled to.
     row_heights: HashMap<PathBuf, f32>,
-    /// "GORKY 17" in our steel letters (lettering.rs).
+    /// "GOЯKY 17" in our steel letters (lettering.rs).
     title: egui::TextureHandle,
     /// The tab row's width as last drawn, to centre it (egui lays a row out left to right).
     tabs_width: f32,
@@ -122,7 +157,7 @@ impl Launcher {
             tabs_width: 0.0,
             title: {
                 // Drawn at twice the size shown, for sharp letters on high-resolution screens.
-                let (width, height, rgba) = lettering::text_picture("GORKY 17", (TITLE_HEIGHT * 2.0) as usize);
+                let (width, height, rgba) = lettering::text_picture(TITLE, (TITLE_HEIGHT * 2.0) as usize);
                 ctx.load_texture("title", egui::ColorImage::from_rgba_premultiplied([width, height], &rgba), egui::TextureOptions::LINEAR)
             },
         }
@@ -181,7 +216,7 @@ impl Launcher {
         }
     }
 
-    /// The title: "GORKY 17" in our steel letters (the game's logo is too small a picture).
+    /// The title: "GOЯKY 17" in our steel letters (the game's logo is too small a picture).
     fn title_ui(&self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             let size = self.title.resolution_vec2() * (TITLE_HEIGHT / self.title.resolution_vec2().y);
