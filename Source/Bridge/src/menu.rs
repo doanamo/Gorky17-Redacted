@@ -205,8 +205,8 @@ pub fn draw_main_menu();
 #[game_function(0x0045_bf90, cdecl, guess)]
 pub fn game_state_blocks_save() -> bool;
 
-/// Writes a save: (path, name) to SaveGame\<n>.sav and its .dat.
-#[game_function(0x0047_2020, cdecl, sure)]
+/// Writes a save: (path, name) to SaveGame\<n>.sav and its .dat; hooked (save_info.rs).
+#[game_function(0x0047_2020, cdecl, sure, hook = replace)]
 pub fn save_game(path: GameStr, name: GameStr);
 
 /// Loads the save at the path (the load slot's click, continue_game.rs, quick_save.rs); fades and changes location. It rebuilds every location of the save before it returns, compiling each object's script again (script_preprocess_file); hooked (stun_guns.rs).

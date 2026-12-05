@@ -1,0 +1,45 @@
+//! save_info.rs: a file `NAME.sav.txt` beside each save the game writes (`SaveGame\NAME.sav`),
+//! so the launcher's Saves tab can show what the save itself doesn't tell it.
+//!
+//! **The original** writes a save with `save_game(path, name)` (`f_00472020`): the save menu's
+//! slots, the quick save (quick_save.rs) and the battle autosave (`battle.sav`, as a battle is
+//! entered). The name the player typed goes into the save's encoded data only, and nothing says
+//! which build wrote it.
+//!
+//! **Here** `save_game` is hooked: after the original, `NAME.sav.txt` gets the typed name, the
+//! local time it was saved and the build (`built` and `commit` from `Build.txt` beside the
+//! program, as battle replays record it). The game never reads it: it only probes its saves by
+//! name. Written whole (a temporary file renamed).
+
+use bridge::menu::save_game;
+use bridge::{Flow, GameStr};
+
+/// Hook on `save_game`: the original, then the save's `.sav.txt`.
+pub fn save(path: GameStr, name: GameStr) -> Flow {
+    save_game::original(path, name);
+    let windows_path = path.to_string_lossy();
+    let Some(file) = crate::state().files.host_path(&windows_path) else {
+        eprintln!("gorky17: save info: no {windows_path} after saving");
+        return Flow::Done(());
+    };
+    let date = crate::platform::clock::mac_local_time();
+    let saved = format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute, date.second);
+    let (built, commit) = build();
+    // The typed name on one line (the game's text field has no line breaks, but a name is data).
+    let typed: String = name.to_string_lossy().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let text = format!("# Gorky 17 save information (the launcher's Saves tab shows it)\nname {}\nsaved {saved}\nbuilt {built}\ncommit {commit}\n", typed.trim());
+    let info = file.with_extension("sav.txt");
+    let temporary = file.with_extension("sav.txt.tmp");
+    if std::fs::write(&temporary, text).and_then(|_| std::fs::rename(&temporary, &info)).is_err() {
+        eprintln!("gorky17: save info: cannot write {}", info.display());
+    }
+    Flow::Done(())
+}
+
+/// The program's build: when it was built and from which commit (`Build.txt` beside the program,
+/// written by BuildGame.sh; "unknown" when missing).
+pub fn build() -> (String, String) {
+    let info = std::env::current_exe().ok().and_then(|e| std::fs::read_to_string(e.with_file_name("Build.txt")).ok()).unwrap_or_default();
+    let field = |key: &str| info.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).filter(|v| !v.is_empty()).unwrap_or("unknown").to_string();
+    (field("built "), field("commit "))
+}

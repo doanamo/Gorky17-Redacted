@@ -70,6 +70,8 @@ struct Launcher {
     status: Option<(String, bool)>,
     replays: Vec<replays::Replay>,
     saves: Vec<saves::Save>,
+    /// The save whose Delete was clicked, asking to confirm.
+    deleting: Option<String>,
     /// Each replay's picture (by folder) and the turn picked to start at.
     pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     picked_turns: HashMap<PathBuf, usize>,
@@ -103,6 +105,7 @@ impl Launcher {
             fullscreen: game::fullscreen(&root),
             replays: replays::list(&root.join("Replays")),
             saves: saves::list(&root.join("Saves")),
+            deleting: None,
             root,
             document,
             entries: settings::SETTINGS.iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
@@ -357,7 +360,7 @@ impl Launcher {
             ui.label(egui::RichText::new("No saves yet: the game's saves appear here, newest first.").weak());
         }
         let now = std::time::SystemTime::now();
-        let mut load = None;
+        let (mut load, mut delete, mut ask, mut cancel) = (None, None, None, false);
         for (index, save) in self.saves.iter().enumerate() {
             let picture = self.pictures.entry(save.picture.clone()).or_insert_with(|| {
                 replays::bmp(&save.picture).map(|p| {
@@ -386,11 +389,38 @@ impl Launcher {
                         }
                     }
                     let column = ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(&save.label).strong());
-                        ui.label(egui::RichText::new(format!("Saved {}", saves::age(save.written, now))).weak());
-                        if ui.button("Load").on_hover_text("Starts the game in this save, without the intro videos and the main menu").clicked() {
-                            load = Some(index);
+                        if save.typed.is_empty() {
+                            ui.label(egui::RichText::new(&save.label).strong());
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(&save.typed).strong());
+                                ui.label(egui::RichText::new(&save.label).weak());
+                            });
                         }
+                        let saved = if save.saved.is_empty() { saves::age(save.written, now) } else { save.saved.clone() };
+                        ui.label(egui::RichText::new(format!("Saved {saved}")).weak());
+                        if !save.built.is_empty() || !save.commit.is_empty() {
+                            ui.label(egui::RichText::new(format!("Game built {}", save.built)).weak());
+                            ui.label(egui::RichText::new(format!("Commit {}", save.commit)).weak());
+                        }
+                        ui.horizontal(|ui| {
+                            if self.deleting.as_ref() == Some(&save.name) {
+                                ui.label("Delete this save for good?");
+                                if ui.button(egui::RichText::new("Delete").color(egui::Color32::from_rgb(230, 90, 80))).clicked() {
+                                    delete = Some(index);
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    cancel = true;
+                                }
+                            } else {
+                                if ui.button("Load").on_hover_text("Starts the game in this save, without the intro videos and the main menu").clicked() {
+                                    load = Some(index);
+                                }
+                                if ui.button("Delete").on_hover_text("Deletes the save's files (asks first)").clicked() {
+                                    ask = Some(save.name.clone());
+                                }
+                            }
+                        });
                     });
                     let measured = column.response.rect.height();
                     if (measured - height).abs() > 0.5 {
@@ -399,6 +429,22 @@ impl Launcher {
                     }
                 });
             });
+        }
+        if cancel {
+            self.deleting = None;
+        }
+        if ask.is_some() {
+            self.deleting = ask;
+        }
+        if let Some(index) = delete {
+            let folder = self.root.join("Saves");
+            let save = &self.saves[index];
+            self.status = Some(match saves::delete(&folder, save) {
+                Ok(()) => (format!("Deleted {}.", if save.typed.is_empty() { &save.label } else { &save.typed }), false),
+                Err(e) => (e, true),
+            });
+            self.deleting = None;
+            self.saves = saves::list(&folder);
         }
         if let Some(index) = load {
             let name = self.saves[index].name.clone();

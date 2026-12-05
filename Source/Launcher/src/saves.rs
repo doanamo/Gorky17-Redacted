@@ -5,7 +5,9 @@
 //! The game names its saves by slot only (`N.sav` and `N.sav.dat`, with the load menu's picture
 //! `N.bmp`): slots 1 to 30 are the save menu's, 31 the quick save (F5), and `battle.sav` the
 //! autosave the game writes as a battle is entered. The name the player typed is inside the
-//! save's encoded data, so the list shows the slot and how long ago it was saved.
+//! save's encoded data; the game writes it, the time and its build into `N.sav.txt` beside the
+//! save (save_info.rs), which the list shows. A save without one (written by an older build)
+//! shows its slot and how long ago it was written.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -23,6 +25,31 @@ pub struct Save {
     pub written: SystemTime,
     /// Its picture (`N.bmp`, 213×160), when it has one.
     pub picture: PathBuf,
+    /// From its `N.sav.txt`: the name typed for it, when it was saved (local time), the build
+    /// that wrote it and its commit; empty without one.
+    pub typed: String,
+    pub saved: String,
+    pub built: String,
+    pub commit: String,
+}
+
+impl Save {
+    /// The save's files: the save, its `.dat`, its picture and its information.
+    pub fn files(&self, folder: &Path) -> [PathBuf; 4] {
+        let name = &self.name;
+        [format!("{name}.sav"), format!("{name}.sav.dat"), format!("{name}.bmp"), format!("{name}.sav.txt")].map(|f| folder.join(f))
+    }
+}
+
+/// Deletes `save`'s files from `folder` (those it has).
+pub fn delete(folder: &Path, save: &Save) -> Result<(), String> {
+    for file in save.files(folder) {
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", file.display())),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The saves in `folder`, newest first.
@@ -40,7 +67,18 @@ pub fn list(folder: &Path) -> Vec<Save> {
                 _ => return None,
             };
             let written = entry.metadata().and_then(|m| m.modified()).ok()?;
-            Some(Save { name: name.to_string(), label, written, picture: folder.join(format!("{name}.bmp")) })
+            let info = std::fs::read_to_string(folder.join(format!("{name}.sav.txt"))).unwrap_or_default();
+            let field = |key: &str| info.lines().find_map(|l| l.strip_prefix(key)).map(|v| v.trim().to_string()).unwrap_or_default();
+            Some(Save {
+                name: name.to_string(),
+                label,
+                written,
+                picture: folder.join(format!("{name}.bmp")),
+                typed: field("name "),
+                saved: field("saved "),
+                built: field("built "),
+                commit: field("commit "),
+            })
         })
         .collect();
     saves.sort_by(|a, b| b.written.cmp(&a.written));
@@ -84,6 +122,15 @@ mod tests {
         assert_eq!(labels, ["Quick save", "Battle autosave", "Slot 2"]);
         assert_eq!(saves[2].name, "2");
         assert_eq!(saves[2].picture, folder.join("2.bmp"));
+        assert_eq!(saves[2].typed, "");
+        std::fs::write(folder.join("31.sav.txt"), "# comment\nname Before the port\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
+        let quick = &list(&folder)[0];
+        assert_eq!((quick.typed.as_str(), quick.saved.as_str(), quick.built.as_str(), quick.commit.as_str()), ("Before the port", "2026-12-05 21-30-19", "2026-12-05 21-29-52", "e9c52c0d00"));
+        // Deleting takes every file of the save and leaves the others.
+        delete(&folder, &list(&folder)[2]).unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["31.sav", "31.sav.txt", "40.sav", "battle.sav", "replay.sav"]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

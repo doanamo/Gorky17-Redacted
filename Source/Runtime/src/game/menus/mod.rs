@@ -3,6 +3,7 @@
 
 pub mod continue_game;
 pub mod quick_save;
+pub mod save_info;
 pub mod loading;
 pub mod console;
 pub mod video_skip;
