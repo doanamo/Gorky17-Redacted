@@ -99,7 +99,7 @@ impl Calibration {
                 self.seen.remove(&k);
             }
         }
-        self.line = fit(self.samples.make_contiguous());
+        self.line = fit(self.samples.make_contiguous(), self.line.map(|(l, _)| l));
     }
 
     /// The line to use: the fit, or the game's until there is one.
@@ -112,8 +112,12 @@ impl Calibration {
 /// common offset (the middle of the 2 × `KEEP` window holding the most samples: feet on visible
 /// ground agree, feet behind scenery scatter), keep the samples within `KEEP`, fit again (least
 /// squares) and repeat. With too little depth spread among those kept, only the offset (slope 1:
-/// the walk's orthographic camera puts all feet at about one depth).
-fn fit(samples: &[(f32, f32)]) -> Option<(Line, usize)> {
+/// the walk's orthographic camera puts all feet at about one depth). The `previous` line is
+/// refined the same way and wins unless the fresh start keeps more samples: where the true slope
+/// is far from 1, the slope-1 start can settle on the feet at two near depths, find too little
+/// spread and stay at slope 1 (the lab's generator entrance: slope 1.32, the heroes' feet 0.05
+/// apart in depth), which would move every shadow off the ground as soon as one hero walks.
+fn fit(samples: &[(f32, f32)], previous: Option<Line>) -> Option<(Line, usize)> {
     if samples.is_empty() {
         return None;
     }
@@ -129,7 +133,15 @@ fn fit(samples: &[(f32, f32)]) -> Option<(Line, usize)> {
         }
     }
     let window = &offsets[best.0..best.1];
-    let mut line = Line { slope: 1.0, offset: window.iter().sum::<f32>() / window.len() as f32 };
+    let fresh = refine(samples, Line { slope: 1.0, offset: window.iter().sum::<f32>() / window.len() as f32 });
+    match previous.map(|l| refine(samples, l)) {
+        Some(kept) if kept.1 >= fresh.1 => Some(kept),
+        _ => Some(fresh),
+    }
+}
+
+/// `fit`'s rounds from a starting line: the line and how many samples lie within `KEEP` of it.
+fn refine(samples: &[(f32, f32)], mut line: Line) -> (Line, usize) {
     let mut kept = 0;
     for _ in 0..4 {
         let near: Vec<(f32, f32)> = samples.iter().copied().filter(|&(d, z)| (z - (line.slope * d + line.offset)).abs() < KEEP).collect();
@@ -149,7 +161,7 @@ fn fit(samples: &[(f32, f32)]) -> Option<(Line, usize)> {
         let slope = sdz / sdd;
         line = Line { slope: slope as f32, offset: (mz - slope * md) as f32 };
     }
-    Some((line, kept))
+    (line, kept)
 }
 
 struct State {
@@ -1575,6 +1587,26 @@ mod tests {
         let (l, _) = c.line.unwrap();
         assert_eq!(l.slope, 1.0);
         assert!((l.offset - 0.02525).abs() < 1e-3, "{l:?}");
+    }
+
+    #[test]
+    fn calibration_keeps_a_steep_line_when_one_hero_walks() {
+        // The lab's generator entrance: three heroes on a line of slope 1.32, then the two
+        // nearer ones walk a little (many samples at about their depths). Refitted from slope 1
+        // alone, the two would settle at slope 1 and leave the third out.
+        let z = |d: f32| 1.32 * d + 0.0074;
+        let mut c = Calibration::default();
+        for (x, d) in [(256.0, 0.533), (190.0, 0.501), (334.0, 0.4805), (378.0, 0.5345)] {
+            c.add(x, 100.0, d, z(d));
+        }
+        for i in 0..40 {
+            let (d1, d2) = (0.501 - 0.00003 * i as f32, 0.4805 + 0.00003 * i as f32);
+            c.add(190.0, 110.0 + i as f32, d1, z(d1));
+            c.add(334.0, 110.0 + i as f32, d2, z(d2));
+        }
+        let (l, kept) = c.line.unwrap();
+        assert!((l.slope - 1.32).abs() < 1e-3, "{l:?}");
+        assert_eq!(kept, 84);
     }
 
     #[test]
