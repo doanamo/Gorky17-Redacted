@@ -94,10 +94,14 @@ pub enum Mode {
     Watch,
 }
 
-/// The `picture.bmp` the game saved with the replay (the battle at a glance: 24-bit, rows
-/// bottom-up), as RGBA.
+/// The `picture.bmp` the game saved with the replay (the battle at a glance), as RGBA.
 pub fn picture(replay: &Replay) -> Option<Picture> {
-    let data = std::fs::read(replay.folder.join("picture.bmp")).ok()?;
+    bmp(&replay.folder.join("picture.bmp"))
+}
+
+/// A 24-bit BMP file (rows bottom-up or top-down: the replays' pictures, the saves'), as RGBA.
+pub fn bmp(path: &Path) -> Option<Picture> {
+    let data = std::fs::read(path).ok()?;
     let u32_at = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
     if data.get(..2)? != b"BM" || u16::from_le_bytes(data.get(28..30)?.try_into().ok()?) != 24 {
         return None;

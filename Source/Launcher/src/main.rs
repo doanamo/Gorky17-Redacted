@@ -9,6 +9,7 @@ mod game;
 mod icon;
 mod lettering;
 mod replays;
+mod saves;
 
 use eframe::egui;
 use settings::{Document, Kind, Setting};
@@ -24,6 +25,7 @@ const TABS: &[(&str, &[&str])] = &[
     ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
     ("Audio", &["Audio"]),
     ("Video", &["Video"]),
+    ("Saves", &[]),
     ("Replays", &["Replays"]),
 ];
 
@@ -67,10 +69,12 @@ struct Launcher {
     /// The last error or note, shown above the Play button.
     status: Option<(String, bool)>,
     replays: Vec<replays::Replay>,
+    saves: Vec<saves::Save>,
     /// Each replay's picture (by folder) and the turn picked to start at.
     pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     picked_turns: HashMap<PathBuf, usize>,
-    /// Each replay row's height as last laid out, which its picture is scaled to.
+    /// Each replay's or save's row height as last laid out (by its picture's path or folder),
+    /// which its picture is scaled to.
     row_heights: HashMap<PathBuf, f32>,
     /// "GORKY 17" in our steel letters (lettering.rs).
     title: egui::TextureHandle,
@@ -98,6 +102,7 @@ impl Launcher {
             program: game::program(),
             fullscreen: game::fullscreen(&root),
             replays: replays::list(&root.join("Replays")),
+            saves: saves::list(&root.join("Saves")),
             root,
             document,
             entries: settings::SETTINGS.iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
@@ -157,12 +162,13 @@ impl Launcher {
         }
     }
 
-    fn play(&mut self, ctx: &egui::Context) {
+    /// Starts the game with `options` (none: its main menu).
+    fn play(&mut self, ctx: &egui::Context, options: &[&str]) {
         if let Err(e) = game::check_game(&self.game_folder()) {
             self.status = Some((e, true));
             return;
         }
-        match game::start(&self.program, &self.root, self.fullscreen) {
+        match game::start(&self.program, &self.root, self.fullscreen, options) {
             Ok(()) if !self.keep_open => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Ok(()) => self.status = Some(("The game started.".into(), false)),
             Err(e) => self.status = Some((e, true)),
@@ -340,6 +346,66 @@ impl Launcher {
         });
     }
 
+    fn saves_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Your saves");
+            if ui.button("Refresh").clicked() {
+                self.saves = saves::list(&self.root.join("Saves"));
+            }
+        });
+        if self.saves.is_empty() {
+            ui.label(egui::RichText::new("No saves yet: the game's saves appear here, newest first.").weak());
+        }
+        let now = std::time::SystemTime::now();
+        let mut load = None;
+        for (index, save) in self.saves.iter().enumerate() {
+            let picture = self.pictures.entry(save.picture.clone()).or_insert_with(|| {
+                replays::bmp(&save.picture).map(|p| {
+                    ui.ctx().load_texture(
+                        save.picture.to_string_lossy(),
+                        egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba),
+                        egui::TextureOptions::LINEAR,
+                    )
+                })
+            });
+            // As in the replays' list: the picture as high as the row beside it.
+            let height = *self.row_heights.get(&save.picture).unwrap_or(&PICTURE_HEIGHT);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    match picture {
+                        Some(texture) => {
+                            let size = texture.resolution_vec2();
+                            ui.add(egui::Image::new((texture.id(), size * (height / size.y))));
+                        }
+                        // No N.bmp: a blank of the load menu's picture size (213 x 160).
+                        None => {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 213.0 / 160.0, height), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No screenshot", egui::FontId::proportional(BODY.min(height * 0.12)), ui.visuals().weak_text_color());
+                        }
+                    }
+                    let column = ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(&save.label).strong());
+                        ui.label(egui::RichText::new(format!("Saved {}", saves::age(save.written, now))).weak());
+                        if ui.button("Load").on_hover_text("Starts the game in this save, without the intro videos and the main menu").clicked() {
+                            load = Some(index);
+                        }
+                    });
+                    let measured = column.response.rect.height();
+                    if (measured - height).abs() > 0.5 {
+                        self.row_heights.insert(save.picture.clone(), measured);
+                        ui.ctx().request_discard("a save row's height changed");
+                    }
+                });
+            });
+        }
+        if let Some(index) = load {
+            let name = self.saves[index].name.clone();
+            self.play(&ui.ctx().clone(), &["--skip-intro-videos", "--load", &name]);
+        }
+    }
+
     fn replays_ui(&mut self, ui: &mut egui::Ui) {
         self.settings_ui(ui, &["Replays"]);
         ui.separator();
@@ -379,7 +445,7 @@ impl Launcher {
                         None => {
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 764.0 / 480.0, height), egui::Sense::hover());
                             ui.painter().rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
-                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No screenshot", egui::FontId::proportional(BODY), ui.visuals().weak_text_color());
+                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No screenshot", egui::FontId::proportional(BODY.min(height * 0.12)), ui.visuals().weak_text_color());
                         }
                     }
                     let column = ui.vertical(|ui| {
@@ -490,7 +556,7 @@ impl eframe::App for Launcher {
                     Err(e) => response.on_hover_text(e),
                 };
                 if response.clicked() {
-                    self.play(&ctx);
+                    self.play(&ctx, &[]);
                 }
                 ui.checkbox(&mut self.keep_open, "Keep the launcher open");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -505,6 +571,7 @@ impl eframe::App for Launcher {
         egui::CentralPanel::default_margins().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match TABS[self.tab] {
                 ("Start", _) => self.start_ui(ui),
+                ("Saves", _) => self.saves_ui(ui),
                 ("Replays", _) => self.replays_ui(ui),
                 (_, sections) => self.settings_ui(ui, sections),
             });

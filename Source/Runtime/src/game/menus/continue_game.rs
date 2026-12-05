@@ -70,7 +70,12 @@ fn add_button() {
 
 /// Whether the slot's save file exists (as the load menu checks: it opens).
 pub fn slot_exists(slot: u32) -> bool {
-    crate::state().files.host_path(&format!("SaveGame\\{slot}.sav")).is_some_and(|p| p.is_file())
+    save_exists(&slot.to_string())
+}
+
+/// Whether the save `SaveGame\<name>.sav` exists.
+pub fn save_exists(name: &str) -> bool {
+    crate::state().files.host_path(&format!("SaveGame\\{name}.sav")).is_some_and(|p| p.is_file())
 }
 
 /// Does what a click on the slot in the load menu does (`f_00415470`): sound, fade, load, and

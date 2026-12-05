@@ -62,13 +62,13 @@ pub fn check_soundtrack(folder: &Path) -> Result<String, String> {
     }
 }
 
-/// Starts the game from `root`, in full screen or a window.
-pub fn start(program: &Path, root: &Path, fullscreen: bool) -> Result<(), String> {
+/// Starts the game from `root`, in full screen or a window, with `options` (a save to load).
+pub fn start(program: &Path, root: &Path, fullscreen: bool, options: &[&str]) -> Result<(), String> {
     if !program.exists() {
         return Err(format!("{} is missing: build the game first (Source/BuildGame.sh)", program.display()));
     }
     let mut command = Command::new(program);
-    command.current_dir(root);
+    command.current_dir(root).args(options);
     // The window remembers whether it was in full screen (Registry.ini); the launcher's choice
     // goes there, or on the command line before the game has written the file.
     if !set_fullscreen(root, fullscreen) && fullscreen {

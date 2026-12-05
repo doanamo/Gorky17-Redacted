@@ -18,6 +18,10 @@
 //! then `menu_to_game` (`f_00416100`) leaves the menu for the game's screen, as the menu's "new
 //! game" does.
 //! For repros and checks that need a place straight away (with `--skip-intro-videos`).
+//! **`--load NAME`** (the same hook, when there is no `--level`): on the main menu's first tick
+//! the save `SaveGame\NAME.sav` is loaded as a click on its slot in the load menu does
+//! (`continue_game::load_save`), and the menu is left; the launcher's Saves tab starts the game
+//! with it. A save that cannot be opened leaves the main menu up.
 //! The hook on `console_keys_update`, on its first call, also registers our own commands (`fps`:
 //! fps_overlay.rs; `weaken`: weaken.rs; `hurt`: hurt.rs) with `add_command`, through the game's own
 //! `console_command_register` (the node and its name from the game's heap: the list keeps both).
@@ -46,16 +50,26 @@ pub fn keys_update(this: Console) -> Flow {
     Flow::Done(())
 }
 
-/// `--level` is used once, on the main menu's first tick.
+/// `--level` or `--load` is used once, on the main menu's first tick.
 static LEVEL_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Hook on `main_menu_update` (before the menu's own): with `--level NAME`, the first tick runs
-/// `console_level` with NAME instead of the menu.
+/// `console_level` with NAME instead of the menu; with `--load NAME`, it loads that save.
 pub fn start_level() -> Flow {
-    let Some(name) = crate::state().level.as_ref() else { return Flow::RunOriginal };
-    if LEVEL_STARTED.swap(true, Ordering::Relaxed) {
+    let state = crate::state();
+    if state.level.is_none() && state.load.is_none() || LEVEL_STARTED.swap(true, Ordering::Relaxed) {
         return Flow::RunOriginal;
     }
+    let Some(name) = state.level.as_ref() else {
+        let save = state.load.as_deref().unwrap_or_default();
+        if !crate::game::menus::continue_game::save_exists(save) {
+            eprintln!("gorky17: --load {save}: no such save, the main menu instead");
+            return Flow::RunOriginal;
+        }
+        eprintln!("gorky17: --load {save}: loading it");
+        crate::game::menus::continue_game::load_save(save, true);
+        return Flow::Done(());
+    };
     eprintln!("gorky17: --level {name}: a new game, then {name}");
     // console_level copies the name into its own buffer of 200 bytes.
     let bytes: Vec<u8> = name.bytes().take(190).collect();
