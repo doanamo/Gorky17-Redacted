@@ -39,7 +39,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Sharp 3D text**: turn texts, floating battle texts and status labels with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall; the pixel fonts stay. `text_edges.rs`. Off: `--no-crisp-text`.
 - **New facing-arrow texture**: smooth and symmetrical, in the game's style. `render/textures/arrow.rs`. Off: `--no-smooth-arrows`.
 - **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `render/renderer.rs`. Off: `--no-clean-edges`.
-- **Blood spray**: many small drops, a mist and heavy drops; splats fade over ten seconds, under the texts and effects that come after them. `blood.rs`. Off: `--no-blood-mist`.
+- **Blood spray**: many small drops, a mist and heavy drops; solid splats (no rim) fade over ten seconds, under the texts and effects that come after them. `blood.rs`. Off: `--no-blood-mist`.
 - **Electrified fade-out**: the current over a stunned character fades out over its last 0.4 s, still moving, and is gone when the original cuts it, instead of vanishing in one frame (Metal). `shock_fade.rs`. Off: `--no-fading-shock`.
 
 ## Models

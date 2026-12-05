@@ -390,10 +390,17 @@ fn blend_call(point: Option<Point>, kinds: &[Value], name: &str, args: &[f32]) -
 }
 
 /// Hook on `sprite_draw_world`: the point, size and alpha blended.
+/// A hit's landed drops take another frame (blood.rs, `drop_frame`).
 pub fn sprite(this: SpriteSet, point: Option<Point>, frame: u32, size: f32, alpha: f32, red: u32, green: u32, blue: u32) -> Flow {
+    let drop_frame = super::blood::drop_frame(frame, point);
     let Some(v) = blend_call(point, &[Value::Point, Value::Scalar, Value::Scalar], "sprite", &[size, alpha]) else {
+        if drop_frame != frame {
+            sprite_draw_world::original(this, point, drop_frame, size, alpha, red, green, blue);
+            return Flow::Done(());
+        }
         return Flow::RunOriginal;
     };
+    let frame = drop_frame;
     sprite_draw_world::original(this, point, frame, v[0], v[1], red, green, blue);
     Flow::Done(())
 }

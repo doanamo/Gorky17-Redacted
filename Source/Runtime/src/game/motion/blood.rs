@@ -28,7 +28,8 @@
 //! shared by every particle system, are set to 330 and 30 and put back after).
 //!
 //! Every drop has its own size, speed, angle and start point, so no two hits look the same. The
-//! game's tick and draw are the original's, so this changes only the seeding, nothing per frame.
+//! game's tick and draw are the original's; besides the seeding, only a landed drop's sprite
+//! frame changes (`drop_frame`: a solid blob, not the splat with a rim that rang each small drop).
 //!
 //! **Draw order:** the location's late pass draws its objects from the list's head, where every
 //! new object goes, so a hit's blood drew over whatever came after it (a later hit's damage
@@ -58,9 +59,14 @@ const SLOW_FADE_FROM: i32 = 30;
 const MULTIPLY: u32 = 7;
 const MAX: u32 = 200;
 
+/// The sprite frame `particles_draw` gives a landed drop (a splat with a rim).
+const LANDED_FRAME: u32 = 3;
+
 thread_local! {
     /// The generator's state; seeded once, it goes on from hit to hit.
     static SEED: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
+    /// A hit's drops are being drawn (`draw`).
+    static DRAWING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A small random generator (xorshift64*), ours, so the game's rand() is left alone.
@@ -156,11 +162,30 @@ pub fn tick(this: Particles) -> Flow<u32> {
 /// Hook on `particles_draw`; a hit's last drop is drawn at once rather than left queued in the
 /// sprite batch, where it would be drawn over the next object.
 pub fn draw(this: Particles) -> Flow<u32> {
-    let flow = tick_or_draw(this, particles_draw::original);
+    let flow = tick_or_draw(this, |p| {
+        DRAWING.with(|d| d.set(true));
+        let result = particles_draw::original(p);
+        DRAWING.with(|d| d.set(false));
+        result
+    });
     if matches!(flow, Flow::Done(_)) {
         sprite_batch_flush();
     }
     flow
+}
+
+/// The frame a hit's drop is drawn with (from the hook on `sprite_draw_world`). The game draws a
+/// drop in flight with "RedCircle"'s frame 1 or 2 (solid blobs) and a landed one with frame 3,
+/// a splat whose alpha thins halfway out and thickens again at its edge, a rim meant for the
+/// original's few large splats: on our small drops it shows as a ring around each, like an
+/// outline. A landed drop takes a blob frame instead, chosen by where it lies (it stays put).
+pub fn drop_frame(frame: u32, point: Option<Point>) -> u32 {
+    if frame != LANDED_FRAME || !DRAWING.with(|d| d.get()) {
+        return frame;
+    }
+    let Some(p) = point else { return frame };
+    let bits = p.x().get().to_bits() ^ p.y().get().to_bits().rotate_left(16);
+    1 + (bits.wrapping_mul(0x9e37_79b9) >> 31)
 }
 
 /// Before each frame's draw (`draw_screen`, outside every walk of the object list): the hits'
