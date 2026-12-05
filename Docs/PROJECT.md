@@ -49,7 +49,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `RunLauncher.sh` | Builds when anything changed, then runs `Build/Launcher` | Yes |
 | `README.md` | The project's introduction (the user writes it; leave it to them) | Yes |
 | `Docs/` | The project documents | Yes |
-| `Build/` | Generated C (`Generated/`), objects, `gorky17` and its `Commit.txt` (the commit it was built from), `Launcher`, FFmpeg, downloads, test outputs, logs | Never |
+| `Build/` | Generated C (`Generated/`), objects, `gorky17` and its `Build.txt` (when and from which commit it was built: replays record it, the launcher shows it), `Launcher`, FFmpeg, downloads, test outputs, logs | Never |
 
 **Commands:**
 ```bash

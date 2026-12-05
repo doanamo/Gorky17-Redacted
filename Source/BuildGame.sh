@@ -245,24 +245,28 @@ GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --
 # Never overwrite the file of a running program in place: macOS kills it. Copy to a new file and
 # rename it over the old one: the rename is atomic (a relaunch at any moment finds a whole program),
 # the old file stays with the running game until it quits, and the next start gets the new one.
-# An unchanged program is left alone. Beside it, Commit.txt names the commit it was built from
-# ("+changes": the checkout had uncommitted changes to tracked files), which battle replays record
-# with the program file's date; kept in a file so a new commit doesn't recompile the runtime. An
-# unchanged program keeps its commit, unless that one was "+changes".
+# An unchanged program is left alone. Beside it, Build.txt says when it was built and from which
+# commit ("+changes": the checkout had uncommitted changes to tracked files), which battle replays
+# record and the launcher shows; kept in a file so a new commit doesn't recompile the runtime. An
+# unchanged program keeps its date and commit, unless the commit was "+changes" (the changes now
+# committed: the same program from that commit).
 commit="$(git rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
 git diff --quiet HEAD 2>/dev/null || commit="$commit+changes"
+info="$build/Build.txt"
 if cmp -s Source/Runtime/target/release/gorky17 "$build/gorky17"; then
     echo "program: $build/gorky17 (unchanged)"
-    # The same program from a clean checkout (the changes committed): name that commit instead.
-    case "$(cat "$build/Commit.txt" 2>/dev/null)" in
-        ""|*+changes) echo "$commit" > "$build/Commit.txt" ;;
+    old_commit="$(sed -n 's/^commit //p' "$info" 2>/dev/null)"
+    old_built="$(sed -n 's/^built //p' "$info" 2>/dev/null)"
+    case "$old_commit" in
+        ""|*+changes) printf 'built %s\ncommit %s\n' "${old_built:-$(date '+%Y-%m-%d %H-%M-%S')}" "$commit" > "$info" ;;
     esac
 else
     cp Source/Runtime/target/release/gorky17 "$build/gorky17.new"
-    echo "$commit" > "$build/Commit.txt"
+    printf 'built %s\ncommit %s\n' "$(date '+%Y-%m-%d %H-%M-%S')" "$commit" > "$info"
     mv -f "$build/gorky17.new" "$build/gorky17"
     echo "program: $build/gorky17 (updated, commit $commit)"
 fi
+rm -f "$build/Commit.txt"
 
 echo "== The launcher (Source/Launcher)"
 cargo build --release --offline --manifest-path Source/Launcher/Cargo.toml

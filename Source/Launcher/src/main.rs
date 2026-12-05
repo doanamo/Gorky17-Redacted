@@ -311,6 +311,9 @@ impl Launcher {
         }
         ui.heading("Starting");
         ui.separator();
+        if let Some(build) = game::build(&self.program) {
+            ui.label(egui::RichText::new(format!("Game built {build}")).weak());
+        }
         self.fullscreen_ui(ui);
         let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
         for entry in &start {
@@ -374,6 +377,9 @@ impl Launcher {
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new(&replay.level).strong());
                         ui.label(egui::RichText::new(format!("Recorded {}", replay.recorded)).weak());
+                        if !replay.built.is_empty() || !replay.commit.is_empty() {
+                            ui.label(egui::RichText::new(format!("Game built {}, commit {}", replay.built, replay.commit)).weak());
+                        }
                         if replay.turns.is_empty() {
                             return;
                         }

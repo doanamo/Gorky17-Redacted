@@ -66,19 +66,13 @@ pub fn begin(level: &str, saved: bool) {
     let date = crate::platform::clock::mac_local_time();
     let text = |d: &crate::platform::clock::Date| format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", d.year, d.month, d.day, d.hour, d.minute, d.second);
     let stamp = text(&date);
-    // The build: the program file's date (the build renames a new program into place) and the
-    // commit it was built from (Commit.txt beside it, written by BuildGame.sh).
-    let exe = std::env::current_exe().ok();
-    let built = exe
-        .as_ref()
-        .and_then(|e| std::fs::metadata(e).and_then(|m| m.modified()).ok())
-        .map(|t| text(&crate::platform::clock::local_time_of(t)))
-        .unwrap_or_else(|| "unknown".into());
-    let commit = exe
-        .and_then(|e| std::fs::read_to_string(e.with_file_name("Commit.txt")).ok())
-        .map(|c| c.trim().to_string())
-        .filter(|c| !c.is_empty() && !c.contains(char::is_whitespace))
-        .unwrap_or_else(|| "unknown".into());
+    // The build: when it was built and from which commit (Build.txt beside the program, written
+    // by BuildGame.sh).
+    let info = std::env::current_exe().ok().and_then(|e| std::fs::read_to_string(e.with_file_name("Build.txt")).ok()).unwrap_or_default();
+    let field = |key: &str| {
+        info.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).filter(|v| !v.is_empty()).unwrap_or("unknown").to_string()
+    };
+    let (built, commit) = (field("built "), field("commit "));
     let minute = format!("{:04}-{:02}-{:02}_{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute);
     let made = claim(&config.folder, &minute, &mut random_tag).and_then(|dir| {
         std::fs::create_dir(dir.join("turns"))?;

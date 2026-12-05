@@ -24,6 +24,14 @@ pub fn program() -> PathBuf {
     std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(&name))).unwrap_or_else(|| PathBuf::from(name))
 }
 
+/// The game program's build, from `Build.txt` beside it (Source/BuildGame.sh writes it): when it
+/// was built and from which commit, for people ("2026-12-05 18-00-46, commit ec91529b5e").
+pub fn build(program: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(program.with_file_name("Build.txt")).ok()?;
+    let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).filter(|v| !v.is_empty());
+    Some(format!("{}, commit {}", field("built ")?, field("commit ")?))
+}
+
 /// A folder setting's value as the runtime takes it: from the root, or a full path.
 pub fn folder(root: &Path, value: &str) -> PathBuf {
     root.join(value)
