@@ -15,3 +15,6 @@ settings = { path = "../Settings" }
 # The window and its widgets: egui, drawn with OpenGL (glow; lighter to build than wgpu).
 # wayland and x11 are for Linux only.
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+# The system's own folder picker (NSOpenPanel on the Mac; Windows' dialog; the desktop portal on
+# Linux), for the folder settings. On the Mac it adds only a few crates beside eframe's.
+rfd = "0.18"

@@ -166,6 +166,7 @@ impl Launcher {
         let modified = value != entry.default;
         let kind = settings::kind(entry.name);
         let mut new_value: Option<String> = None;
+        let root = self.root.clone();
         ui.horizontal(|ui| {
             let name = LABELS.iter().find(|l| l.0 == entry.name).map_or_else(|| entry.label(), |l| l.1.to_string());
             let mut label = egui::RichText::new(name).strong();
@@ -200,6 +201,9 @@ impl Launcher {
                     }
                     if ui.add(edit).changed() && kind.accepts(text.trim()) {
                         new_value = Some(text.trim().to_string());
+                    }
+                    if matches!(kind, Kind::Folder) && ui.button("Browse…").on_hover_text("Choose the folder").clicked() {
+                        new_value = pick_folder(&root, &value);
                     }
                     if let Kind::Text { presets, .. } = kind {
                         egui::ComboBox::from_id_salt(entry.name).selected_text("").width(24.0).show_ui(ui, |ui| {
@@ -292,6 +296,7 @@ impl Launcher {
         let changed = self.entries.iter().filter(|e| self.modified(e)).count();
         ui.label(match changed {
             0 => "Every setting is at its default: all of the port's improvements.".to_string(),
+            1 => "1 setting differs from its default (marked in its tab).".to_string(),
             n => format!("{n} settings differ from their defaults (marked in their tabs)."),
         });
         ui.horizontal(|ui| {
@@ -365,6 +370,18 @@ impl Launcher {
             });
         }
     }
+}
+
+/// The system's folder picker, opened at the folder setting's `value` (from the project's `root`);
+/// the folder chosen, from the root when it is inside it (as the defaults are), else in full.
+fn pick_folder(root: &std::path::Path, value: &str) -> Option<String> {
+    let start = game::folder(root, value);
+    let dialog = rfd::FileDialog::new().set_title("Choose the folder");
+    let dialog = if start.is_dir() { dialog.set_directory(&start) } else { dialog.set_directory(root) };
+    let chosen = dialog.pick_folder()?;
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let shown = chosen.strip_prefix(&root).ok().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| chosen.clone(), |p| p.to_path_buf());
+    Some(shown.to_string_lossy().into_owned())
 }
 
 /// What a value field takes, shown while what is typed doesn't fit.
