@@ -24,10 +24,10 @@
 //! The plan keeps only the tile's x, y and nothing but the score reads `secondary`. The commit
 //! rolls the attack's damage (`attack_start`) inside `enemy_plan`, and its efficiency comes
 //! through `weapon_reach` as well, so the changes end with the search (`end_search`, before the
-//! commit) and only the choice changes. Off: `--no-garcia-flammable-ai`.
+//! commit) and only the choice changes. Off: `--no-flammable-combo`.
 //!
 //! Prints `gorky17: fire combo: NAME …` for each enemy planned while a flammable hero stands
-//! (also with `--no-garcia-flammable-ai`).
+//! (also with `--no-flammable-combo`).
 
 use bridge::battle::{self, ReachList, Unit};
 use bridge::items::{IGNITING_ATTACK_KINDS, Item, SECONDARY_ATTACK_HEALTH};

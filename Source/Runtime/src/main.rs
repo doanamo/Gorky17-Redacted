@@ -218,7 +218,7 @@ pub struct State {
     /// --no-shots-from-the-gun: the heroes' flamethrower and Ion Rifle shots start at a fixed
     /// height above the shooter's feet, as the original, not at the gun (gun_height.rs).
     pub shots_from_the_gun: bool,
-    /// --no-garcia-flammable-ai: enemies plan as the original, a flammable hero counting as any
+    /// --no-flammable-combo: enemies plan as the original, a flammable hero counting as any
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
     pub fire_combo: bool,
@@ -902,7 +902,7 @@ fn game() {
         stun_guns: on("--stun-gun-darts"),
         double_hits: on("--split-double-hits"),
         shots_from_the_gun: on("--shots-from-the-gun"),
-        fire_combo: on("--garcia-flammable-ai"),
+        fire_combo: on("--flammable-combo"),
         soldier_gun_falloff: on("--soldier-gun-falloff"),
         soldier_best_shots: on("--soldier-best-shots"),
         soldier_max_distance: setting("--soldier-max-distance", |v| v.parse().ok().filter(|v: &i32| (1..=10).contains(v))),
