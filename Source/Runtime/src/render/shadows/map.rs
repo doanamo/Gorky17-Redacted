@@ -221,10 +221,12 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
         let z = zbuffer.depth(px, py) as f32 / 65535.0;
         s.calibration.add(x, y, depth, z);
         // The caster's own offset from the line, only where its feet stand on visible ground
-        // (feet behind scenery lie far off); eased so the Z-buffer's steps don't make a walking
-        // caster's shadow jitter.
+        // (feet behind scenery lie far off), against the smoothed ground the shadow pass rebuilds:
+        // the raw Z-buffer's steps (0.002-0.004) would make the offset flip whenever an idle
+        // caster's feet sway across one, and its shadow slide back and forth. Eased as well, for
+        // what is left of the steps while walking.
         let line = s.calibration.current();
-        let off = z - (line.slope * depth + line.offset);
+        let off = smoothed_depth(zbuffer, x, y, w as i32, h as i32) - (line.slope * depth + line.offset);
         if off.abs() < KEEP {
             s.feet_offsets.entry(object).and_modify(|o| *o += FEET_EASE * (off - *o)).or_insert(off);
         }
@@ -238,6 +240,62 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
         }
     });
 }
+
+/// The scenery's depth at screen point (`x`, `y`) of `zbuffer` (`w` × `h` game pixels) as the
+/// shadow pass sees it: smoothed as the `smooth_depths` kernel smooths the whole picture (the mean
+/// of the depths within `SMOOTH_REACH` pixels across, then down, that lie within two steps), then
+/// bilinear between the four nearest pixels unless one lies across an edge (`fragment_shadow`).
+fn smoothed_depth(zbuffer: &crate::render::renderer::Mem, x: f32, y: f32, w: i32, h: i32) -> f32 {
+    const R: i32 = SMOOTH_REACH;
+    const NEAR: f32 = 2.0 * 220.0 / 65535.0;
+    const SIDE: usize = (2 * R + 2) as usize;
+    let (qx, qy) = (x.clamp(0.0, (w - 1) as f32), y.clamp(0.0, (h - 1) as f32));
+    let (ax, ay) = (qx as i32, qy as i32);
+    // The raw depths around the four pixels (None outside the picture).
+    let mut raw = [[None; SIDE]; SIDE];
+    for (j, row) in raw.iter_mut().enumerate() {
+        for (i, v) in row.iter_mut().enumerate() {
+            let (px, py) = (ax - R + i as i32, ay - R + j as i32);
+            if (0..w).contains(&px) && (0..h).contains(&py) {
+                *v = Some(zbuffer.depth(px as u32, py as u32) as f32 / 65535.0);
+            }
+        }
+    }
+    let at = |px: i32, py: i32| raw[(py - ay + R) as usize][(px - ax + R) as usize];
+    let mean = |v: f32, around: &mut dyn Iterator<Item = f32>| {
+        let (sum, n) = around.filter(|u| (u - v).abs() <= NEAR).fold((0.0, 0.0), |(s, n), u| (s + u, n + 1.0));
+        sum / n
+    };
+    // Only for the pixels (ax..=ax + 1, ay..=ay + 1) and the rows the second pass reads: all
+    // inside `raw`.
+    let across = |px: i32, py: i32| -> Option<f32> {
+        let v = at(px, py)?;
+        if v >= 1.0 {
+            return Some(v);
+        }
+        Some(mean(v, &mut (-R..=R).filter_map(|k| at(px + k, py))))
+    };
+    let smooth = |px: i32, py: i32| -> Option<f32> {
+        let v = across(px, py)?;
+        if v >= 1.0 {
+            return Some(v);
+        }
+        Some(mean(v, &mut (-R..=R).filter_map(|k| across(px, py + k))))
+    };
+    let (bx, by) = ((ax + 1).min(w - 1), (ay + 1).min(h - 1));
+    let own = smooth(qx.round() as i32, qy.round() as i32).unwrap_or(0.0);
+    let (tx, ty) = (qx - ax as f32, qy - ay as f32);
+    match (smooth(ax, ay), smooth(bx, ay), smooth(ax, by), smooth(bx, by)) {
+        (Some(z00), Some(z10), Some(z01), Some(z11)) if [z00, z10, z01, z11].iter().all(|z| (z - own).abs() < NEAR) => {
+            let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+            lerp(lerp(z00, z10, tx), lerp(z01, z11, tx), ty)
+        }
+        _ => own,
+    }
+}
+
+/// How far `smooth_depths` (shadows/map.metal) reaches each way, in game pixels.
+const SMOOTH_REACH: i32 = 4;
 
 /// The scenery's line for this location (the shadow pass).
 pub fn scenery_line() -> Line {

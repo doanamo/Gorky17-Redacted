@@ -38,7 +38,7 @@ kernel void min_next(texture2d<float, access::read> from [[texture(0)]], texture
 // frame on one core, 0.9 on all: `--profile-shadows`.)
 kernel void smooth_depths(const device float *from [[buffer(0)]], device float *to [[buffer(1)]],
                           constant uint3 &s [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
-    const int REACH = 4;
+    const int REACH = 4;  // SMOOTH_REACH in map.rs
     const float NEAR = 2.0 * 220.0 / 65535.0;
     if (at.x >= s.x || at.y >= s.y) return;
     uint i = at.y * s.x + at.x;
