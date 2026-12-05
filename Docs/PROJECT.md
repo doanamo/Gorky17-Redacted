@@ -104,7 +104,7 @@ P="$(cd Tools/Analysis/Output/GhidraProject && pwd -P)"
 
 ## Decisions in force
 
-Only decisions that constrain future work. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here. Older decisions and their reasons are in git (the removed `Docs/DECISIONS.md`).
+Only decisions that constrain future work. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here; the reasons behind gameplay changes are in their `RUNTIME.md` sections. Older decisions and their reasons are in git (the removed `Docs/DECISIONS.md`).
 
 **Product and licensing**
 - Static recompilation, not Wine or a new engine.
@@ -128,11 +128,6 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 **Battle replays**
 - Every battle is recorded to `Replays/` by default (`record-battles`), to gather reports from players. A replay holds actions as the game carried them out (the functions they end in), never mouse or key input, and a snapshot of the whole combat state at each turn boundary.
 - Replay files are plain text that people and agents read directly (no compression): the battle's start in `base/`, one file per kind of object so a reader takes only what it needs, and each turn as only the properties that changed since then.
-- In a battle, the game's rand calls that only decide looks (animations, smoke trails) take numbers of their own while recording is on, so that a turn plays the same from the same state and seed; a new such call found (the replay's `rand` lines) joins them.
-
-**Gameplay**
-- Weapon levels scale damage linearly with the weapon's own damage, 5% a level to 150% at level 20 (`weapon_levels.rs`), not by flat amounts: a well-used weak weapon must not outclass a newer stronger one. A weapon type new to a hero starts at level 1; no inherited levels.
-- Stuns are limited by count, not length: an enemy can be frozen once and tranquilized once a battle (`stun_resistance.rs`), each for the original's two turns; one-turn stuns are only an opt-in. Why: stun-lock trivialised boss fights, and a resistance shown as the game's own immunity is a rule players read at once.
 
 **Runtime**
 - Files: `Game/` is opened read-only. Reads look in `Saves/` first, and writes copy into `Saves/` on write. The game's saves folder `SaveGame\` is `Saves/` itself. The registry is `Saves/Registry.ini` (readable INI), seeded with the installer's values.
