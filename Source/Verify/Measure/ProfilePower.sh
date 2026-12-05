@@ -3,8 +3,9 @@
 # utilisation, and a CPU sample. No root needed (powermetrics would need it). Runs with
 # --background (60 frames a second by the timer, no window): a visible game pauses while its
 # window is not the active one, so it would stop whenever the user works elsewhere.
-# Plays the battle repro (ReproBattle.sh), measures from 8 s in (the battle) for 6 s, then stops
-# the game (also if anything fails, so no game is left running).
+# Plays the battle repro (ReproBattle.sh), measures from 25 s in for 6 s (the battle: its input
+# script walks into it about 17 s in, after loading the location and the battle), then stops the
+# game (also if anything fails, so no game is left running).
 #
 # Usage: Source/Verify/Measure/ProfilePower.sh NAME [game options]   e.g. ProfilePower.sh low --low-power
 # Output: a summary; the sample in Build/Logs/Profile/Power-NAME-sample.txt.
@@ -19,7 +20,7 @@ if pgrep -f "Build/gorky17 .*--saves Build/Repro/Saves" > /dev/null; then
 fi
 Source/Verify/Repro/ReproBattle.sh --background "$@" > "$L/Power-$name.txt" 2>&1 &
 trap 'pkill -f "Build/gorky17 .*--saves Build/Repro/Saves" || true' EXIT
-sleep 8
+sleep 25
 pid=$(pgrep -n -f "Build/gorky17 .*--saves Build/Repro/Saves" || true)
 [ -n "$pid" ] || { echo "ProfilePower: the game is not running" >&2; exit 1; }
 # CPU seconds per thread now and 6 s later (ps -M: user and system time per thread).

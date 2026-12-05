@@ -35,6 +35,7 @@
 //!   --no-span-patch    the Software Renderer's span fault as the original has it (span_patch.rs)
 //!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock,
 //!   --no-skip-interface-lock  the original's extra work for the picture, for comparing (empty_locks.rs)
+//!   --no-repeat-paint  an unchanged background painted anew each frame, for comparing (render/renderer.rs)
 //!   --no-plan-cache    the enemies' planner measures every distance anew, for comparing;
 //!   --check-plan-cache  measures each kept one again and reports a difference (enemy_ai.rs)
 //!   --trace            print every Windows call with its caller and result
@@ -251,6 +252,9 @@ pub struct State {
     /// --no-paint-changes-only: every pixel the game writes is painted into the twin again, even when the
     /// twin already shows its colour (render/renderer.rs, `Target::painted`).
     pub paint_all: bool,
+    /// --no-repeat-paint: a whole paint of the same picture as the last fills its values anew
+    /// instead of reusing the last one's (render/renderer.rs, `repeat_paint`).
+    pub original_paint_repeat: bool,
     /// --no-vsync: `Flip` waits for a 60 Hz timer instead of the
     /// display's own refreshes (vsync.rs).
     pub timer_flip: bool,
@@ -907,6 +911,7 @@ fn game() {
         frame_shake: !on("--steady-shakes"),
         timer_flip: !on("--vsync"),
         paint_all: flag("--no-paint-changes-only"),
+        original_paint_repeat: flag("--no-repeat-paint"),
         log_camera: flag("--log-camera"),
         trace_sprites: flag("--trace-sprites"),
         log_shadow: flag("--log-shadow"),

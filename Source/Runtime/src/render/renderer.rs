@@ -294,6 +294,28 @@ struct PaintScratch {
     across: Vec<u8>,
     /// One row of MetalFX's picture (`upscale_key`), before it is compared with the last one.
     row: Vec<u16>,
+    /// A whole paint's colours, all rows of `row` (`WholePaint::colours`).
+    colours: Vec<u16>,
+}
+
+/// A paint of a picture the game wrote all over (`Renderer::repeat_paint`).
+struct WholePaint {
+    index: usize,
+    /// Its masks: the pixels the game wrote, those it needed to paint and those it painted
+    /// (`needed` grown by the filter's reach); and the colours (cols() × 480, black right of
+    /// the frame's width): the game's where it wrote, the shrunk ones under the mark elsewhere.
+    changed: Vec<u8>,
+    needed: Vec<u8>,
+    painted: Vec<u8>,
+    colours: Vec<u16>,
+    /// Every pixel within the frame's width painted.
+    all_painted: bool,
+    values: Buffer,
+    shift: [f32; 2],
+    filter: Filter,
+    /// The frame's width it painted up to, and its scissor.
+    end: usize,
+    bounds: [usize; 4],
 }
 
 /// MetalFX's last output and the input texture it was made from: the same picture again
@@ -560,6 +582,12 @@ pub struct Renderer {
     /// cache's, if there is one. Half the bytes of its 0xAARRGGBB values, which are made from
     /// it only when the picture changed.
     upscale_key: Vec<u16>,
+    /// Each twin's last whole paint of a picture (`repeat_paint`): what it painted and its
+    /// values buffer, never written again, so the same picture painted into that twin again
+    /// paints from it. Dropped by the twin's next paint that isn't an overlay.
+    whole_paints: Vec<WholePaint>,
+    /// `--no-repeat-paint`: every whole paint fills its values anew (`repeat_paint`).
+    repeat_paints: bool,
     /// The all-depths paints' values buffers (`depth_values`), for reuse.
     depth_buffers: Reuse<Buffer>,
     /// The depths of the last all-depths paint and their values buffer (`paint_depths`), and
@@ -768,6 +796,8 @@ impl Renderer {
             upscale_textures: Reuse::new(),
             upscale_inputs: Reuse::new(),
             upscale_key: Vec::new(),
+            whole_paints: Vec::new(),
+            repeat_paints: !crate::state().original_paint_repeat,
             upscale_cache: None,
             depth_buffers: Reuse::new(),
             depth_cache: None,
@@ -1034,8 +1064,48 @@ impl Renderer {
         let moved = self.targets[index].painted_shift != shift;
         self.targets[index].painted_shift = shift;
         self.mark_drawn(index);
+        // A paint over all the rows (the location's background, which the game draws whole) is
+        // kept for the next (`WholePaint`), and repeats the last one when it would be the same:
+        // compared while the masks are made.
+        let filter = self.paint_filter(index);
+        let active = if crate::state().original_picture_edges { cols() } else { (crate::game::widescreen::active() as usize).min(cols()) };
+        let whole = !overlay && before.is_some() && (y0, y1) == (0, H) && self.repeat_paints;
+        let kept = self.whole_paints.iter().position(|w| w.index == index).filter(|&i| {
+            let w = &self.whole_paints[i];
+            whole && w.changed.len() == total && w.shift == shift && w.filter == filter && w.end == active
+        });
+        let mut differ = 0u16;
         let t = &self.targets[index];
         match before {
+            Some(b) if kept.is_some() => {
+                let w = &self.whole_paints[kept.expect("kept")];
+                let all = (self.paint_all || moved) as u8;
+                for y in 0..H {
+                    let row = y * cols()..(y + 1) * cols();
+                    let (px, bf, pc, dr, mk) = (&pixels[row.clone()], &b[row.clone()], &t.painted[row.clone()], &t.drawn[row.clone()], &t.marked[row.clone()]);
+                    let (ch, nd) = (&mut s.changed[row.clone()], &mut s.needed[row.clone()]);
+                    let (wc, wn, co) = (&w.changed[row.clone()], &w.needed[row.clone()], &w.colours[row.clone()]);
+                    // The masks as below, each compared with the kept paint's; then the colours
+                    // (`paint_pixels_with`'s `r`) within the frame's width. Without short-circuits,
+                    // over slices of one length: vector operations.
+                    let (mut count, mut masks) = (0u32, 0u8);
+                    for (i, &p) in px.iter().enumerate() {
+                        let written = (p != bf[i]) as u8;
+                        let need = written & (all | (p != pc[i]) as u8 | dr[i] as u8);
+                        ch[i] = written;
+                        nd[i] = need;
+                        count += need as u32;
+                        masks |= (written ^ wc[i]) | (need ^ wn[i]);
+                    }
+                    let mut colours = 0u16;
+                    for (i, &p) in px[..active].iter().enumerate() {
+                        let unwritten = 1 ^ ch[i];
+                        colours |= p ^ (MARK & 0u16.wrapping_sub((unwritten & mk[i] as u8) as u16)) ^ co[i];
+                    }
+                    differ |= colours | masks as u16;
+                    n += count as usize;
+                }
+            }
             Some(b) => {
                 for y in y0..y1 {
                     let row = y * cols()..(y + 1) * cols();
@@ -1080,7 +1150,10 @@ impl Renderer {
             }
             return 0;
         }
-        let filter = self.paint_filter(index);
+        if let (Some(k), 0) = (kept, differ) {
+            self.repeat_paint(encoder, index, k, &s.changed, shift);
+            return n;
+        }
         // An overlay (the write-only Lock) paints only what the game wrote: the neighbours' own
         // colours in guest memory are the background's, not the GPU's picture.
         let painted: &[u8] = if overlay || before.is_none() {
@@ -1097,7 +1170,6 @@ impl Renderer {
         // (clipped to the surface, not the screen), and the location stays in those columns:
         // both showed as a thin light line at the menu's right edge. `--no-clean-edges`
         // keeps them.
-        let active = if crate::state().original_picture_edges { cols() } else { (crate::game::widescreen::active() as usize).min(cols()) };
         // One 0xAARRGGBB value per game pixel, written straight into the pass's values buffer
         // (stale contents: one the GPU is done with): alpha 0xff where painted. An overlay's
         // shader reads only the alpha of the pixels it doesn't paint, so those are 0 and only the
@@ -1183,6 +1255,10 @@ impl Renderer {
                     same = false;
                 }
             }
+            if whole {
+                s.colours.resize(total, 0);
+                s.colours[o..o + cols()].copy_from_slice(&s.row);
+            }
             let lo = pa[..end].iter().position(|&v| v != 0).unwrap_or(cols());
             let hi = pa[..end].iter().rposition(|&v| v != 0).map_or(0, |x| x + 1);
             if hi > lo {
@@ -1200,22 +1276,90 @@ impl Renderer {
             return n;
         }
         self.scissor.set(Some(bounds));
-        let fit = self.shifted_fit(shift);
         if overlay {
             self.encode_full(encoder, &self.paint_overlay, &values, &self.fit(), self.depth_state(8, false));
+            self.keep_values(&values);
         } else {
-            match upscale.then(|| self.upscaled_key(same)).flatten() {
-                Some(upscaled) => {
-                    // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
-                    unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
-                    self.encode_full(encoder, &self.paint_upscaled, &values, &fit, self.depth_state(8, false));
+            self.encode_picture(encoder, &values, upscale, same, shift);
+            // A whole paint is kept for `repeat_paint`; the one it replaces, or any other, goes
+            // back for reuse (its vectors kept for the next, without new memory every frame).
+            let old = self.whole_paints.iter().position(|w| w.index == index).map(|i| self.whole_paints.swap_remove(i));
+            if let Some(o) = &old {
+                self.keep_values(&o.values);
+            }
+            if whole {
+                let (mut ch, mut nd, mut pa, mut co) = old.map(|o| (o.changed, o.needed, o.painted, o.colours)).unwrap_or_default();
+                for (to, from) in [(&mut ch, &s.changed[..]), (&mut nd, &s.needed[..]), (&mut pa, painted)] {
+                    to.clear();
+                    to.extend_from_slice(from);
                 }
-                None => self.encode_full(encoder, &self.paint, &values, &fit, self.depth_state(8, false)),
+                std::mem::swap(&mut co, &mut s.colours);
+                let all_painted = (0..H).all(|y| pa[y * cols()..y * cols() + end].iter().all(|&a| a != 0));
+                self.whole_paints.push(WholePaint { index, changed: ch, needed: nd, painted: pa, colours: co, all_painted, values, shift, filter, end, bounds });
+            } else {
+                self.keep_values(&values);
             }
         }
-        self.keep_values(&values);
         self.scissor.set(None);
         n
+    }
+
+    /// The location's picture painted from `values`: through MetalFX's upscale of `upscale_key`
+    /// (`same`: unchanged since the last, whose upscale serves) or the paint's own filter.
+    fn encode_picture(&mut self, encoder: &Encoder, values: &Buffer, upscale: bool, same: bool, shift: [f32; 2]) {
+        let fit = self.shifted_fit(shift);
+        match upscale.then(|| self.upscaled_key(same)).flatten() {
+            Some(upscaled) => {
+                // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
+                unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };
+                self.encode_full(encoder, &self.paint_upscaled, values, &fit, self.depth_state(8, false));
+            }
+            None => self.encode_full(encoder, &self.paint, values, &fit, self.depth_state(8, false)),
+        }
+    }
+
+    /// The kept whole paint `kept` (`whole_paints`) again, for a paint found the same while its
+    /// masks were made (`paint_pixels_with`): the same pixels written and needed, the same
+    /// colours, shift, filter and frame width. Its values, scissor and MetalFX picture then come
+    /// out the same, so the kept values buffer serves, and only the twin's bookkeeping is set as
+    /// the paint would leave it (the filter's growth and the values loop are most of the paint's
+    /// cost). With the camera still, this is nearly every frame of a location: the game redraws
+    /// the same background each time, and the twin needs it all again after the 3D drawing.
+    fn repeat_paint(&mut self, encoder: &Encoder, index: usize, kept: usize, changed: &[u8], shift: [f32; 2]) {
+        let w = &self.whole_paints[kept];
+        let (end, bounds, values, filter) = (w.end, w.bounds, w.values.clone(), w.filter);
+        // As `paint_pixels_with` leaves it: written pixels no longer marked; where painted, the
+        // colour painted and not drawn over since (within the frame's width).
+        let t = &mut self.targets[index];
+        let changed = &changed[..t.marked.len()];
+        let mk = &mut t.marked[..changed.len()];
+        for (i, &c) in changed.iter().enumerate() {
+            mk[i] = mk[i] as u8 & (1 ^ c) != 0;
+        }
+        for y in 0..H {
+            let o = y * cols();
+            let (co, pa) = (&w.colours[o..o + end], &w.painted[o..o + end]);
+            let (pc, dr) = (&mut t.painted[o..o + end], &mut t.drawn[o..o + end]);
+            if w.all_painted {
+                pc.copy_from_slice(co);
+                dr.fill(false);
+                continue;
+            }
+            for (i, &a) in pa.iter().enumerate() {
+                let a16 = 0u16.wrapping_sub(a as u16);
+                pc[i] = (co[i] & a16) | (pc[i] & !a16);
+                dr[i] = dr[i] as u8 & (1 ^ a) != 0;
+            }
+        }
+        // MetalFX's picture is these colours; the other twin's paint may have given it others.
+        let upscale = filter == Filter::MetalFx;
+        let same = upscale && self.upscale_key == w.colours;
+        if upscale && !same {
+            self.upscale_key.clone_from(&w.colours);
+        }
+        self.scissor.set(Some(bounds));
+        self.encode_picture(encoder, &values, upscale, same, shift);
+        self.scissor.set(None);
     }
 
     /// The filter a paint into target `index` uses. With `--filter metalfx` (the default) MetalFX

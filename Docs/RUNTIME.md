@@ -128,6 +128,7 @@ Costs: `PERFORMANCE.md`.
 - **Why:** the game redraws its whole background on the CPU every frame, and guest memory holds colours with the mark bit flipped, so nearly every pixel looks changed.
 - **MetalFX differs slightly** from a full repaint (its output depends a little on the whole picture); the sharp filter is identical. `ComparePaint.sh`.
 - **Battles** repaint about half the screen (GPU-blended grid tiles).
+- **The same background again:** with the camera still the game writes the same colours every frame, and the twin needs them all again after the last frame's 3D drawing and shadow pass. A paint over all the rows whose masks and colours equal its twin's last one (each twin keeps its own: the two alternate) draws from that paint's values buffer instead of filling one, its bookkeeping set as the paint would leave it. Not every pixel counts as written: about 90 a frame hold the colour memory had under the mark, and the interface's paint changes which pixels the twin already shows, so the masks are made every time and only the filter's growth and the values are saved. `--no-repeat-paint` fills them anew; the pictures are byte-identical either way.
 - **What the GPU drew over** is queued per twin and marked only when a paint needs it; anything that covers the whole twin (the shadow pass, every location frame) drops the queue. A screen drawn only on the GPU (the main menu) never paints, so a long queue is marked at once.
 
 ### The window's own command queue
