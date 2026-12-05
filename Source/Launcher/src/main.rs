@@ -355,6 +355,11 @@ impl Launcher {
             if ui.button("Refresh").clicked() {
                 self.saves = saves::list(&self.root.join("Saves"));
             }
+            if ui.button("Open folder").on_hover_text("Shows the Saves folder in the system's file manager").clicked() {
+                if let Err(e) = game::open_folder(&self.root.join("Saves")) {
+                    self.status = Some((e, true));
+                }
+            }
         });
         if self.saves.is_empty() {
             ui.label(egui::RichText::new("No saves yet: the game's saves appear here, newest first.").weak());
@@ -459,6 +464,11 @@ impl Launcher {
             ui.heading("Recent battles");
             if ui.button("Refresh").clicked() {
                 self.replays = replays::list(&self.root.join("Replays"));
+            }
+            if ui.button("Open folder").on_hover_text("Shows the Replays folder in the system's file manager").clicked() {
+                if let Err(e) = game::open_folder(&self.root.join("Replays")) {
+                    self.status = Some((e, true));
+                }
             }
         });
         if self.replays.is_empty() {

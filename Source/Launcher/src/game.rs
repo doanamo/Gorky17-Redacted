@@ -62,6 +62,19 @@ pub fn check_soundtrack(folder: &Path) -> Result<String, String> {
     }
 }
 
+/// Opens `folder` in the system's file manager (Finder, Explorer, the desktop's own on Linux).
+pub fn open_folder(folder: &Path) -> Result<(), String> {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    Command::new(program).arg(folder).spawn().map(|_| ()).map_err(|e| format!("Cannot open {}: {e}", folder.display()))
+}
+
 /// Starts the game from `root`, in full screen or a window, with `options` (a save to load).
 pub fn start(program: &Path, root: &Path, fullscreen: bool, options: &[&str]) -> Result<(), String> {
     if !program.exists() {
