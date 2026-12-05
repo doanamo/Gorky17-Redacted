@@ -402,6 +402,9 @@ impl Launcher {
                                 ui.label(egui::RichText::new(&save.label).weak());
                             });
                         }
+                        if !save.chapter.is_empty() {
+                            ui.label(egui::RichText::new(&save.chapter).weak());
+                        }
                         let saved = if save.saved.is_empty() { saves::age(save.written, now) } else { save.saved.clone() };
                         ui.label(egui::RichText::new(format!("Saved {saved}")).weak());
                         if !save.built.is_empty() || !save.commit.is_empty() {

@@ -5,9 +5,11 @@
 //! The game names its saves by slot only (`N.sav` and `N.sav.dat`, with the load menu's picture
 //! `N.bmp`): slots 1 to 30 are the save menu's, 31 the quick save (F5). The battle autosave
 //! (`battle.sav`, written as a battle is entered) is left out: the game's load menu never shows
-//! it. The name the player typed is inside the save's encoded data; the game writes it, the
-//! time and its build into `N.sav.txt` beside the save (save_info.rs), which the list shows. A
-//! save without one (written by an older build) shows its slot and how long ago it was written.
+//! it. A save is text, each byte XORed with its offset times 0x65 (the low 8 bits; the game's
+//! save stream, f_00471e50); its first line is the name typed for it, its second the chapter
+//! (`04_city`), as the load menu reads them. When and by which build it was saved the save
+//! doesn't say: the game writes that into `N.sav.txt` beside it (save_info.rs). A save without
+//! one (written by an older build) shows how long ago its file was written.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -25,9 +27,12 @@ pub struct Save {
     pub written: SystemTime,
     /// Its picture (`N.bmp`, 213×160), when it has one.
     pub picture: PathBuf,
-    /// From its `N.sav.txt`: the name typed for it, when it was saved (local time), the build
-    /// that wrote it and its commit; empty without one.
+    /// The name typed for it (empty for the quick save, whose name is the game's own text) and
+    /// its chapter, from the save's first two lines.
     pub typed: String,
+    pub chapter: String,
+    /// From its `N.sav.txt`: when it was saved (local time), the build that wrote it and its
+    /// commit; empty without one.
     pub saved: String,
     pub built: String,
     pub commit: String,
@@ -68,6 +73,7 @@ pub fn list(folder: &Path) -> Vec<Save> {
             let written = entry.metadata().and_then(|m| m.modified()).ok()?;
             let info = std::fs::read_to_string(folder.join(format!("{name}.sav.txt"))).unwrap_or_default();
             let field = |key: &str| info.lines().find_map(|l| l.strip_prefix(key)).map(|v| v.trim().to_string()).unwrap_or_default();
+            let (typed, chapter) = header(&folder.join(&file));
             Some(Save {
                 name: name.to_string(),
                 label,
@@ -75,7 +81,8 @@ pub fn list(folder: &Path) -> Vec<Save> {
                 picture: folder.join(format!("{name}.bmp")),
                 // The quick save's name is the game's own text for it ("quick save" in the
                 // release's language), not the player's: the list calls it Quick save alone.
-                typed: if name == QUICK_SLOT.to_string() { String::new() } else { field("name ") },
+                typed: if name == QUICK_SLOT.to_string() { String::new() } else { typed },
+                chapter,
                 saved: field("saved "),
                 built: field("built "),
                 commit: field("commit "),
@@ -86,6 +93,24 @@ pub fn list(folder: &Path) -> Vec<Save> {
     let quick = QUICK_SLOT.to_string();
     saves.sort_by(|a, b| (b.name == quick).cmp(&(a.name == quick)).then(b.written.cmp(&a.written)));
     saves
+}
+
+/// A save's first two lines, decoded: the name typed for it and its chapter (empty when the
+/// file can't be read).
+fn header(path: &Path) -> (String, String) {
+    use std::io::Read;
+    let mut start = [0u8; 256];
+    let Ok(read) = std::fs::File::open(path).and_then(|mut f| f.read(&mut start)) else { return Default::default() };
+    let text: Vec<u8> = start[..read].iter().enumerate().map(|(i, b)| b ^ (i as u8).wrapping_mul(0x65)).collect();
+    let mut lines = text.split(|&b| b == b'\n').map(|l| windows_1250(l.strip_suffix(b"\r").unwrap_or(l)).trim().to_string());
+    (lines.next().unwrap_or_default(), lines.next().unwrap_or_default())
+}
+
+/// Text in Windows-1250, the code page of the game's Polish release and its fonts (other
+/// releases' letters beyond ASCII may show wrong).
+fn windows_1250(bytes: &[u8]) -> String {
+    const HIGH: &str = "€?‚?„…†‡?‰Š‹ŚŤŽŹ?‘’“”•–—?™š›śťžź\u{a0}ˇ˘Ł¤Ą¦§¨©Ş«¬\u{ad}®Ż°±˛ł´µ¶·¸ąş»Ľ˝ľżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙";
+    bytes.iter().map(|&b| if b < 0x80 { b as char } else { HIGH.chars().nth(b as usize - 0x80).unwrap_or('?') }).collect()
 }
 
 /// How long ago `time` was, in words: "just now", "5 minutes ago", "3 hours ago", "2 days ago".
@@ -113,6 +138,10 @@ mod tests {
         for name in ["2.sav", "31.sav", "battle.sav", "replay.sav", "40.sav", "2.sav.dat", "2.bmp"] {
             std::fs::write(folder.join(name), b"").unwrap();
         }
+        // A save's start as the game encodes it: "Łódź\r\n04_city\r\n" (Windows-1250).
+        let plain = b"\xa3\xf3d\x9f\r\n04_city\r\n[04_city_tenement]\r\n";
+        let encoded: Vec<u8> = plain.iter().enumerate().map(|(i, b)| b ^ (i as u8).wrapping_mul(0x65)).collect();
+        std::fs::write(folder.join("2.sav"), &encoded).unwrap();
         let set = |name: &str, ago: u64| {
             let file = std::fs::File::options().write(true).open(folder.join(name)).unwrap();
             file.set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
@@ -125,8 +154,8 @@ mod tests {
         assert_eq!(labels, ["Quick save", "Slot 2"]);
         assert_eq!(saves[1].name, "2");
         assert_eq!(saves[1].picture, folder.join("2.bmp"));
-        assert_eq!(saves[1].typed, "");
-        std::fs::write(folder.join("31.sav.txt"), "# comment\nname szybki zapis\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
+        assert_eq!((saves[1].typed.as_str(), saves[1].chapter.as_str()), ("Łódź", "04_city"));
+        std::fs::write(folder.join("31.sav.txt"), "# comment\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
         let quick = &list(&folder)[0];
         assert_eq!((quick.label.as_str(), quick.typed.as_str(), quick.saved.as_str(), quick.built.as_str(), quick.commit.as_str()), ("Quick save", "", "2026-12-05 21-30-19", "2026-12-05 21-29-52", "e9c52c0d00"));
         // Deleting takes every file of the save and leaves the others.

@@ -4,11 +4,11 @@
 //!
 //! **The original** writes a save with `save_game(path, name)` (`f_00472020`): the save menu's
 //! slots, the quick save (quick_save.rs) and the battle autosave (`battle.sav`, as a battle is
-//! entered). The name the player typed goes into the save's encoded data only, and nothing says
-//! which build wrote it.
+//! entered). The save holds the name typed for it (its first line), but not when or by which
+//! build it was written (the file's time changes when it is copied).
 //!
 //! **Here** `save_game` is hooked: after the original, a numbered slot's `N.sav.txt` gets the
-//! typed name, the local time it was saved and the build (`built` and `commit` from `Build.txt`
+//! local time it was saved and the build (`built` and `commit` from `Build.txt`
 //! beside the program, as battle replays record it). The game never reads it: it only probes
 //! its saves by name. Written whole (a temporary file renamed).
 
@@ -31,9 +31,7 @@ pub fn save(path: GameStr, name: GameStr) -> Flow {
     let date = crate::platform::clock::mac_local_time();
     let saved = format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute, date.second);
     let (built, commit) = build();
-    // The typed name on one line (the game's text field has no line breaks, but a name is data).
-    let typed: String = name.to_string_lossy().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let text = format!("# Gorky 17 save information (the launcher's Saves tab shows it)\nname {}\nsaved {saved}\nbuilt {built}\ncommit {commit}\n", typed.trim());
+    let text = format!("# Gorky 17 save information (the launcher's Saves tab shows it)\nsaved {saved}\nbuilt {built}\ncommit {commit}\n");
     let info = file.with_extension("sav.txt");
     let temporary = file.with_extension("sav.txt.tmp");
     if std::fs::write(&temporary, text).and_then(|_| std::fs::rename(&temporary, &info)).is_err() {
