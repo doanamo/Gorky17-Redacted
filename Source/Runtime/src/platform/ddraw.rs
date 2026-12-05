@@ -1177,6 +1177,8 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     Some("panic") => panic!("--crash-test panic"),
                     Some("fault") => eprintln!("gorky17: read {}", bridge::windows::read_null()),
                     Some("fatal") => bridge::windows::fatal(0, "--crash-test fatal"),
+                    Some("native") => eprintln!("gorky17: read {}", crate::platform::mac::crash_report::read_host_null()),
+                    Some("abort") => std::process::abort(),
                     _ => {}
                 }
             }

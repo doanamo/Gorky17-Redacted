@@ -141,8 +141,10 @@ _Noreturn void rt_fatal(Cpu *c, uint32_t addr, const char *what);
  * 0x0-0xffff inaccessible, like Windows, and reports a touch there (guest address, read or
  * write, native function) before exiting with code 2. Call once, right after mem is reserved. */
 void rt_guard_low_memory(void);
-/* What the fault handler calls with its line before exiting (the runtime's crash report). */
-void rt_set_fault_report(void (*report)(const char *line));
+/* What the fault handler calls with its line before the program ends (the runtime's crash
+ * report): guest 1 for a guest memory fault (exit code 2), 0 for a crash of our own native code
+ * (then the system's handling). */
+void rt_set_fault_report(void (*report)(int guest, const char *line));
 
 /* Code the game copies into .data, patches and calls there, as hand-written C
  * (Source/Native/src/copied_code.c): if addr is one of the buffers, runs the routine copied

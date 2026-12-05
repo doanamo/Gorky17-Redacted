@@ -39,13 +39,13 @@ unsafe extern "C" {
     /// native.o (memory_guard.c): guest addresses 0x0-0xffff become inaccessible, and a touch
     /// there is reported with the guest address and the function.
     fn rt_guard_low_memory();
-    /// native.o (memory_guard.c): what the fault handler calls with its line before exiting.
-    fn rt_set_fault_report(report: extern "C" fn(*const std::ffi::c_char));
+    /// native.o (memory_guard.c): what the fault handler calls before the program ends.
+    fn rt_set_fault_report(report: extern "C" fn(i32, *const std::ffi::c_char));
 }
 
-/// Gives the guest memory fault handler `report`, called with its line (a C string) before the
-/// program exits: the runtime's crash report.
-pub fn set_fault_report(report: extern "C" fn(*const std::ffi::c_char)) {
+/// Gives the fault handler `report`, called before the program ends with 1 for a guest memory
+/// fault or 0 for a crash of native code, and its line (a C string): the runtime's crash report.
+pub fn set_fault_report(report: extern "C" fn(i32, *const std::ffi::c_char)) {
     // SAFETY: stores a function pointer; the handler only calls it.
     unsafe { rt_set_fault_report(report) }
 }

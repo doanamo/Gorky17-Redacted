@@ -1,8 +1,9 @@
 //! Crash reports: when the program stops on an error of its own (a panic, a guest memory fault,
 //! a fatal stop of the recompiled code), it writes `Crashes/<date>_<time>.txt` in the saves
 //! folder: what happened, the native stack, the build, the command line, the battle (and its
-//! replay) and the last lines it printed. A crash of our own native code that the system catches
-//! (a signal) gets macOS' own report instead, in ~/Library/Logs/DiagnosticReports.
+//! replay) and the last lines it printed. So does a crash of our own native code (a bad host
+//! pointer, an illegal instruction, an abort: memory_guard.c), which then ends as usual, with
+//! macOS' own report in ~/Library/Logs/DiagnosticReports too.
 //!
 //! The last lines: stderr is a pipe whose reader thread passes every byte on to the real stderr
 //! and keeps the last `TAIL` bytes. Before a report and at exit, stderr is put back, so the
@@ -140,11 +141,23 @@ pub fn panic(info: &std::panic::PanicHookInfo) {
     report(&what);
 }
 
-/// The guest memory fault handler's report (memory_guard.c), with its line.
-extern "C" fn fault(line: *const c_char) {
+/// The fault handler's report (memory_guard.c), with its line: a guest memory fault, or a crash
+/// of our own native code (a bad host pointer, an illegal instruction, an abort).
+extern "C" fn fault(guest: i32, line: *const c_char) {
     // SAFETY: the handler passes its zero-terminated line.
     let line = unsafe { CStr::from_ptr(line) }.to_string_lossy();
-    report(&format!("guest memory fault (the program exits with code 2):\n{}", line.trim_end()));
+    let what = if guest != 0 {
+        "guest memory fault (the program exits with code 2)"
+    } else {
+        "crash of native code (the system ends the program, and macOS writes its own report too)"
+    };
+    report(&format!("{what}:\n{}", line.trim_end()));
+}
+
+/// Reads native address 0, outside guest memory (`--crash-test native`): a crash of our own code.
+pub fn read_host_null() -> u32 {
+    // SAFETY: none: it crashes on purpose.
+    unsafe { std::ptr::read_volatile(std::hint::black_box(std::ptr::null::<u32>())) }
 }
 
 /// A fatal stop's report (bridge rt_fatal), with its lines.

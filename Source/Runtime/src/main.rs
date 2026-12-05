@@ -73,9 +73,9 @@
 //!                      exact end for deterministic runs
 //!   --input <file>     scripted mouse and keyboard, by frame (input.rs, parse_script); with
 //!                      --deterministic the only input (the Mac's is ignored)
-//!   --crash-test <panic|fault|fatal>  stop at the 30th flipped frame with a panic, a guest
-//!                      null pointer read or a fatal stop: tests the crash report (Crashes/ in
-//!                      the saves folder)
+//!   --crash-test <panic|fault|fatal|native|abort>  stop at the 30th flipped frame with a panic,
+//!                      a guest null pointer read, a fatal stop, a host null pointer read or an
+//!                      abort: tests the crash report (Crashes/ in the saves folder)
 //!   --save-sound <file.wav>  record the game's sound (the mix, 44.1 kHz stereo, following the
 //!                      clock) and save it when --quit-after-frames ends the run: for listening
 //!                      to a deterministic run
@@ -516,7 +516,7 @@ pub struct State {
     pub screens_from: u32,
     /// --quit-after-frames <n>: exit (code 4) at the n-th flipped frame (ddraw.rs, Flip).
     pub quit_after_frames: Option<u32>,
-    /// --crash-test <panic|fault|fatal>: stops the program that way at the 30th flipped frame
+    /// --crash-test <panic|fault|fatal|native|abort>: stops the program that way at the 30th flipped frame
     /// (ddraw.rs, Flip), to test the crash report (crash_report.rs).
     pub crash_test: Option<String>,
     /// --save-sound <file>: the game's sound, mixed, saved as WAV at the end (miles.rs).
@@ -1023,7 +1023,7 @@ fn game() {
         screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
         screens_from: value("--screens-from").and_then(|v| v.parse().ok()).unwrap_or(0),
         quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
-        crash_test: value("--crash-test").filter(|k| ["panic", "fault", "fatal"].contains(&k.as_str())),
+        crash_test: value("--crash-test").filter(|k| ["panic", "fault", "fatal", "native", "abort"].contains(&k.as_str())),
         save_sound: value("--save-sound").map(std::path::PathBuf::from),
         skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
         stop_at_winmain: flag("--stop-at-winmain"),

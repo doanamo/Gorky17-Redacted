@@ -129,7 +129,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "229 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "230 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -249,7 +249,7 @@ group_start() {
     expect "messages sent to the window procedure" "$(messages "$R" | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
     expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' "$R" | tr -d ' ')" 1
     # A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
-    rm -rf "$d/PanicSaves" "$d/FaultSaves"
+    rm -rf "$d/PanicSaves" "$d/FaultSaves" "$d/NativeSaves"
     set +e
     "$P" --background --no-metal --quit-after 60 --saves "$d/PanicSaves" Source/Verify/Inputs/BattleCursors.txt > "$d/panic.txt" 2>&1
     code=$?
@@ -265,6 +265,13 @@ group_start() {
     set -e
     report="$(ls "$d"/FaultSaves/Crashes/*.txt 2>/dev/null | head -1)"
     expect "a guest fault leaves a crash report" "$code $(grep -c -e '^guest memory fault' -e '_f_004012a0$' "$report" 2>/dev/null | tr -d ' ')" "2 2"
+    # A crash of our own native code: the report, then the system's own end (SIGSEGV, 139).
+    set +e
+    "$P" --background --no-metal --skip-intro-videos --crash-test native --quit-after-frames 200 --saves "$d/NativeSaves" Game/gorky17.exe > "$d/native.txt" 2>&1
+    code=$?
+    set -e
+    report="$(ls "$d"/NativeSaves/Crashes/*.txt 2>/dev/null | head -1)"
+    expect "a native crash leaves a crash report" "$code $(grep -c -e '^crash of native code' -e '_f_004012a0$' "$report" 2>/dev/null | tr -d ' ')" "139 2"
 }
 
 group_golden() {
@@ -887,6 +894,8 @@ group_native() {
         '2|gorky17: fatal: guest write at guest address 0x0000ffff (null pointer) in guard_write+'
     expect "first address past the guard works" "$(guard first_free)" '0|ok 0'
     expect "crash outside guest memory is the system's (SIGSEGV)" "$(guard host_crash | cut -d'|' -f1)" 139
+    expect "crash outside guest memory is named first" "$(guard host_crash | grep -oE 'gorky17: crash: Segmentation fault: 11 at native address 0x0 in host_crash\+')" \
+        "gorky17: crash: Segmentation fault: 11 at native address 0x0 in host_crash+"
 }
 
 # Builds Build/gorky17 (BuildGame.sh), unless a group is only `build`/`native` or `all` built it.
