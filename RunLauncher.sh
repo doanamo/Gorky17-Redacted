@@ -1,0 +1,21 @@
+#!/bin/bash
+# Runs the launcher, building first when anything changed: BuildGame.sh skips every step that is
+# up to date (under a second when nothing changed) and builds the game and the launcher, so both
+# are the current code. The build's output is shown here as it happens and also saved to
+# Build/Logs/BuildGame.txt. The launcher runs from the project folder.
+#
+# Usage (from anywhere): ./RunLauncher.sh
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")" && pwd)"
+cd "$root"
+mkdir -p Build/Logs
+log=Build/Logs/BuildGame.txt
+echo "RunLauncher: building (skips up-to-date steps)..."
+SECONDS=0
+if ! Source/BuildGame.sh 2>&1 | tee "$log"; then
+    echo "RunLauncher: the build failed (log: $log)" >&2
+    exit 1
+fi
+echo "RunLauncher: built in ${SECONDS}s, starting Build/Launcher"
+exec Build/Launcher "$@"
