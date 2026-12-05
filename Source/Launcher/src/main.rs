@@ -461,8 +461,16 @@ impl eframe::App for Launcher {
                 ui.colored_label(color, text);
             }
             ui.horizontal(|ui| {
-                let play = egui::Button::new(egui::RichText::new("Play").size(22.0).strong()).min_size(egui::vec2(140.0, 40.0));
-                if ui.add(play).clicked() {
+                // Green while the game folder holds the game, red (with what is wrong) while not.
+                let check = game::check_game(&self.game_folder());
+                let fill = if check.is_ok() { egui::Color32::from_rgb(40, 120, 50) } else { egui::Color32::from_rgb(150, 35, 35) };
+                let play = egui::Button::new(egui::RichText::new("Play").size(22.0).strong().color(egui::Color32::WHITE)).fill(fill).min_size(egui::vec2(140.0, 40.0));
+                let response = ui.add(play);
+                let response = match &check {
+                    Ok(_) => response,
+                    Err(e) => response.on_hover_text(e),
+                };
+                if response.clicked() {
                     self.play(&ctx);
                 }
                 ui.checkbox(&mut self.keep_open, "Keep the launcher open");
