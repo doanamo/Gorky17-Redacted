@@ -17,7 +17,7 @@ use std::path::PathBuf;
 const TABS: &[(&str, &[&str])] = &[
     ("Start", &[]),
     ("Display", &["Display"]),
-    ("Graphics", &["Picture", "Textures", "Models", "Shadows", "Motion"]),
+    ("Graphics", &["Picture", "Textures", "Effects", "Models", "Shadows", "Motion"]),
     ("Widescreen", &["Widescreen"]),
     ("Audio", &["Music"]),
     ("Video", &["Videos"]),
