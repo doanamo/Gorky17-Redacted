@@ -72,6 +72,8 @@ struct Launcher {
     saves: Vec<saves::Save>,
     /// The save whose Delete was clicked, asking to confirm.
     deleting: Option<String>,
+    /// Delete all was clicked in the Replays tab, asking to confirm.
+    deleting_replays: bool,
     /// Each replay's picture (by folder) and the turn picked to start at.
     pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     picked_turns: HashMap<PathBuf, usize>,
@@ -106,6 +108,7 @@ impl Launcher {
             replays: replays::list(&root.join("Replays")),
             saves: saves::list(&root.join("Saves")),
             deleting: None,
+            deleting_replays: false,
             root,
             document,
             entries: settings::SETTINGS.iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
@@ -472,6 +475,23 @@ impl Launcher {
                 if let Err(e) = game::open_folder(&self.root.join("Replays")) {
                     self.status = Some((e, true));
                 }
+            }
+            if self.deleting_replays {
+                ui.label(format!("Delete all {} replays for good?", self.replays.len()));
+                if ui.button(egui::RichText::new("Delete all").color(egui::Color32::from_rgb(230, 90, 80))).clicked() {
+                    let failed: Vec<String> = self.replays.iter().filter_map(|r| std::fs::remove_dir_all(&r.folder).err().map(|e| format!("{}: {e}", r.folder.display()))).collect();
+                    self.status = Some(match failed.first() {
+                        None => ("Deleted every replay.".into(), false),
+                        Some(e) => (format!("Not every replay was deleted: {e}"), true),
+                    });
+                    self.replays = replays::list(&self.root.join("Replays"));
+                    self.deleting_replays = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.deleting_replays = false;
+                }
+            } else if ui.add_enabled(!self.replays.is_empty(), egui::Button::new("Delete all")).on_hover_text("Deletes every replay listed (asks first)").clicked() {
+                self.deleting_replays = true;
             }
         });
         if self.replays.is_empty() {
