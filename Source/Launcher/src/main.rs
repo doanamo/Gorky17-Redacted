@@ -241,7 +241,17 @@ impl Launcher {
         }
     }
 
+    /// The window's full screen (kept in Registry.ini, not a setting): on the Start and Display tabs.
+    fn fullscreen_ui(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.fullscreen, egui::RichText::new("Full screen").strong());
+        ui.label(egui::RichText::new("Start the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak());
+        ui.add_space(8.0);
+    }
+
     fn settings_ui(&mut self, ui: &mut egui::Ui, sections: &[&str]) {
+        if sections.contains(&"Display") {
+            self.fullscreen_ui(ui);
+        }
         for &section in sections {
             let entries: Vec<&'static Setting> = self.entries.iter().filter(|e| e.section == section).copied().collect();
             if entries.is_empty() {
@@ -286,9 +296,7 @@ impl Launcher {
         }
         ui.heading("Starting");
         ui.separator();
-        ui.checkbox(&mut self.fullscreen, egui::RichText::new("Full screen").strong());
-        ui.label(egui::RichText::new("Start the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak());
-        ui.add_space(8.0);
+        self.fullscreen_ui(ui);
         let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
         for entry in &start {
             self.setting_ui(ui, entry);
