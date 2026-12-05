@@ -341,7 +341,7 @@ impl Launcher {
     fn start_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(INTRO.trim()).italics());
         ui.add_space(8.0);
-        ui.heading("Your game files");
+        ui.heading("Game Files");
         ui.separator();
         let folders: Vec<&'static Setting> = self.entries.iter().filter(|e| FOLDERS.contains(&e.name)).copied().collect();
         for entry in &folders {
@@ -357,7 +357,7 @@ impl Launcher {
             };
             ui.add_space(8.0);
         }
-        ui.heading("Starting");
+        ui.heading("Startup");
         ui.separator();
         self.fullscreen_ui(ui);
         let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
