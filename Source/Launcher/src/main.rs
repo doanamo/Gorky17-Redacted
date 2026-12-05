@@ -359,10 +359,6 @@ impl Launcher {
         }
         ui.heading("Starting");
         ui.separator();
-        if let Some((built, commit)) = game::build(&self.program) {
-            ui.label(egui::RichText::new(format!("Build {built}")).weak());
-            ui.label(egui::RichText::new(format!("Commit {commit}")).weak());
-        }
         self.fullscreen_ui(ui);
         let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
         for entry in &start {
@@ -675,6 +671,16 @@ impl eframe::App for Launcher {
                     let close = egui::Button::new(egui::RichText::new("Close").size(18.0)).min_size(egui::vec2(100.0, 40.0));
                     if ui.add(close).clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    // The game's build, centred in the room between the checkbox and Close.
+                    if let Some((built, commit)) = game::build(&self.program) {
+                        ui.vertical_centered(|ui| {
+                            // The two lines centred on the buttons' height (40) too.
+                            let lines = 2.0 * ui.text_style_height(&egui::TextStyle::Small) + ui.spacing().item_spacing.y;
+                            ui.add_space(((40.0 - lines) / 2.0).max(0.0));
+                            ui.label(egui::RichText::new(format!("Build {built}")).small().weak());
+                            ui.label(egui::RichText::new(format!("Commit {commit}")).small().weak());
+                        });
                     }
                 });
             });
