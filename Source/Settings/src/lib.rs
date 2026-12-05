@@ -116,13 +116,22 @@ pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
 /// `value` gives it; then `others`, the settings this version doesn't know, as they were.
 pub fn file_text(value: impl Fn(&str) -> String, others: &[(String, String)]) -> String {
     let mut out = String::from(HEADER);
+    // A description as comment lines, its words wrapped at `WIDTH` columns.
+    const WIDTH: usize = 96;
     let comment = |out: &mut String, text: &str| {
-        for line in text.lines() {
-            out.push_str(if line.is_empty() { ";\n" } else { "; " });
-            if !line.is_empty() {
-                out.push_str(line);
-                out.push('\n');
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            if !line.is_empty() && line.len() + 1 + word.len() > WIDTH {
+                out.push_str(&format!("; {line}\n"));
+                line.clear();
             }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            out.push_str(&format!("; {line}\n"));
         }
     };
     for section in SECTIONS {

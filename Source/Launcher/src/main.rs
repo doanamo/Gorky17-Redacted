@@ -245,7 +245,7 @@ impl Launcher {
                 });
             }
         });
-        ui.label(egui::RichText::new(entry.description.replace('\n', " ")).weak());
+        ui.label(egui::RichText::new(entry.description).weak());
         ui.add_space(8.0);
         if let Some(v) = new_value {
             let typed_now = self.typing.get(entry.name).cloned();
@@ -260,7 +260,7 @@ impl Launcher {
     /// The window's full screen (kept in Registry.ini, not a setting): on the Start and Display tabs.
     fn fullscreen_ui(&mut self, ui: &mut egui::Ui) {
         ui.checkbox(&mut self.fullscreen, egui::RichText::new("Full screen").strong());
-        ui.label(egui::RichText::new("Start the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak());
+        ui.label(egui::RichText::new("Starts the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak());
         ui.add_space(8.0);
     }
 
