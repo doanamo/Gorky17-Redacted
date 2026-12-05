@@ -1,0 +1,101 @@
+//! Where the launcher finds things and how it starts the game. The launcher runs from the
+//! project's folders: the program it starts is the `gorky17` beside it (`Build/`, where
+//! BuildGame.sh puts both), the root is the folder holding `Settings.ini`, `Saves/` and
+//! `Replays/`, and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
+//! current folder as its root when no exe is given).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The project's root: the current folder when it has `Settings.ini` (started from there), else
+/// the parent of the launcher's own folder (`Build/..`), else the current folder.
+pub fn root() -> PathBuf {
+    let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if current.join("Settings.ini").exists() {
+        return current;
+    }
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent()?.parent().map(Path::to_path_buf));
+    beside.filter(|p| p.join("Settings.ini").exists()).unwrap_or(current)
+}
+
+/// The game's program: `gorky17` beside the launcher.
+pub fn program() -> PathBuf {
+    let name = format!("gorky17{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(&name))).unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// A folder setting's value as the runtime takes it: from the root, or a full path.
+pub fn folder(root: &Path, value: &str) -> PathBuf {
+    root.join(value)
+}
+
+/// Starts the game from `root`, in full screen or a window.
+pub fn start(program: &Path, root: &Path, fullscreen: bool) -> Result<(), String> {
+    if !program.exists() {
+        return Err(format!("{} is missing: build the game first (Source/BuildGame.sh)", program.display()));
+    }
+    let mut command = Command::new(program);
+    command.current_dir(root);
+    // The window remembers whether it was in full screen (Registry.ini); the launcher's choice
+    // goes there, or on the command line before the game has written the file.
+    if !set_fullscreen(root, fullscreen) && fullscreen {
+        command.arg("--fullscreen");
+    }
+    command.spawn().map(|_| ()).map_err(|e| format!("{}: {e}", program.display()))
+}
+
+/// The game's `Saves/Registry.ini`, where the window's state is (the runtime's platform/registry.rs).
+fn registry(root: &Path) -> PathBuf {
+    root.join("Saves/Registry.ini")
+}
+
+/// Whether the last run ended in full screen (`[Window]`'s `fullscreen = 1`).
+pub fn fullscreen(root: &Path) -> bool {
+    std::fs::read_to_string(registry(root)).is_ok_and(|text| window_value(&text).is_some_and(|(_, v)| v == "1"))
+}
+
+/// The `[Window]` section's `fullscreen` line: (its index, its value).
+fn window_value(text: &str) -> Option<(usize, String)> {
+    let mut in_window = false;
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_window = line == "[Window]";
+        } else if in_window && let Some((name, value)) = line.split_once('=') {
+            if name.trim() == "fullscreen" {
+                return Some((i, value.trim().to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// Writes the window's full screen state into Registry.ini, changing only its line; false when
+/// the file or the line isn't there yet.
+fn set_fullscreen(root: &Path, on: bool) -> bool {
+    let path = registry(root);
+    let Ok(text) = std::fs::read_to_string(&path) else { return false };
+    let Some((index, value)) = window_value(&text) else { return false };
+    let wanted = if on { "1" } else { "0" };
+    if value == wanted {
+        return true;
+    }
+    let mut lines: Vec<&str> = text.lines().collect();
+    let line = format!("fullscreen = {wanted}");
+    lines[index] = &line;
+    let mut out = lines.join("\n");
+    out.push('\n');
+    std::fs::write(&path, out).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_window_line() {
+        let text = "[Game]\nfullscreen = 0\n\n[Window]\n; a comment\nwidth = 1132\nfullscreen = 1\n";
+        assert_eq!(window_value(text), Some((6, "1".into())));
+        assert_eq!(window_value("[Window]\nwidth = 3\n"), None);
+    }
+}

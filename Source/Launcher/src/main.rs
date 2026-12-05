@@ -1,0 +1,409 @@
+//! Gorky 17 Launcher: shows the port's settings (`Settings.ini`) grouped in tabs, marks those
+//! that differ from their defaults with a button that reverts each, starts the game, and lists
+//! the battle replays to start one at a turn. The game's logo comes from the player's own game
+//! files (`logo.rs`). It runs from the project's folders and expects the game already built
+//! (`game.rs`). The settings, their defaults and what each accepts come from the shared
+//! settings crate (Source/Settings), as the runtime reads them.
+
+mod game;
+mod logo;
+mod replays;
+
+use eframe::egui;
+use settings::{Document, Entry, Kind};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// The tabs and the sections of Settings.ini each shows.
+const TABS: &[(&str, &[&str])] = &[
+    ("Start", &[]),
+    ("Display", &["Display"]),
+    ("Graphics", &["Picture", "Models", "Shadows", "Motion"]),
+    ("Widescreen", &["Widescreen"]),
+    ("Audio and video", &["Videos", "Music"]),
+    ("Interface and input", &["Interface", "Input"]),
+    ("Gameplay", &["Gameplay", "Battle", "Fixes"]),
+    ("Replays", &["Replays"]),
+];
+
+/// The settings the Start tab shows, besides the window's full screen.
+const START: &[&str] = &["game-folder", "widescreen", "skip-intro-videos"];
+
+/// The logo's size as the game's menu draws it (400 × 132 at 640 × 480).
+const LOGO_SIZE: egui::Vec2 = egui::vec2(400.0, 132.0);
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_inner_size([760.0, 720.0]).with_min_inner_size([560.0, 480.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Gorky 17 Launcher", options, Box::new(|cc| Ok(Box::new(Launcher::new(&cc.egui_ctx)))))
+}
+
+struct Launcher {
+    root: PathBuf,
+    program: PathBuf,
+    document: Document,
+    entries: Vec<Entry>,
+    /// What is typed into each text field, while it differs from the setting (being typed).
+    typing: HashMap<&'static str, String>,
+    tab: usize,
+    fullscreen: bool,
+    keep_open: bool,
+    /// The last error or note, shown above the Play button.
+    status: Option<(String, bool)>,
+    logo: Option<(egui::TextureHandle, egui::TextureHandle)>,
+    /// The game folder the logo was read from.
+    logo_folder: Option<PathBuf>,
+    replays: Vec<replays::Replay>,
+    /// Each replay's picture (by folder) and the turn picked to start at.
+    pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
+    picked_turns: HashMap<PathBuf, usize>,
+}
+
+impl Launcher {
+    fn new(ctx: &egui::Context) -> Launcher {
+        let root = game::root();
+        let path = root.join("Settings.ini");
+        let (document, status) = match Document::open(&path) {
+            Ok(d) => (d, None),
+            Err(e) => (Document::open(std::path::Path::new("")).expect("the defaults"), Some((format!("{}: {e}", path.display()), true))),
+        };
+        ctx.set_visuals(egui::Visuals::dark());
+        let mut launcher = Launcher {
+            program: game::program(),
+            fullscreen: game::fullscreen(&root),
+            replays: replays::list(&root.join("Replays")),
+            root,
+            document,
+            entries: settings::entries().into_iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
+            typing: HashMap::new(),
+            tab: 0,
+            keep_open: false,
+            status,
+            logo: None,
+            logo_folder: None,
+            pictures: HashMap::new(),
+            picked_turns: HashMap::new(),
+        };
+        launcher.load_logo(ctx);
+        launcher
+    }
+
+    fn game_folder(&self) -> PathBuf {
+        game::folder(&self.root, &self.document.get("game-folder"))
+    }
+
+    /// Reads the logo from the game folder again when that folder changed.
+    fn load_logo(&mut self, ctx: &egui::Context) {
+        let folder = self.game_folder();
+        if self.logo_folder.as_ref() == Some(&folder) {
+            return;
+        }
+        let texture = |name: &str, p: &logo::Picture| {
+            ctx.load_texture(name, egui::ColorImage::from_rgba_premultiplied([p.width, p.height], &p.rgba), egui::TextureOptions::LINEAR)
+        };
+        self.logo = logo::read(&folder).map(|(logo, glow)| (texture("logo", &logo), texture("glow", &glow)));
+        self.logo_folder = Some(folder);
+    }
+
+    fn set(&mut self, name: &str, value: &str) {
+        self.document.set(name, value);
+        self.typing.remove(name);
+        self.status = self.document.save().err().map(|e| (format!("Saving {}: {e}", self.document.path().display()), true));
+    }
+
+    fn modified(&self, entry: &Entry) -> bool {
+        self.document.get(entry.name) != entry.default
+    }
+
+    fn reset(&mut self, sections: Option<&[&str]>) {
+        let names: Vec<_> = self.entries.iter().filter(|e| sections.is_none_or(|s| s.contains(&e.section)) && self.modified(e)).map(|e| (e.name, e.default)).collect();
+        for (name, default) in names {
+            self.set(name, default);
+        }
+    }
+
+    /// Every improvement off and the values of the original game: as no settings file.
+    fn original_game(&mut self) {
+        let values: Vec<_> = self
+            .entries
+            .iter()
+            .map(|e| {
+                let original = settings::ORIGINAL_VALUES.iter().find(|o| o.0 == e.name).map(|o| o.1);
+                (e.name, if settings::is_switch(e.default) { "false" } else { original.unwrap_or(e.default) })
+            })
+            .collect();
+        for (name, value) in values {
+            self.set(name, value);
+        }
+    }
+
+    fn play(&mut self, ctx: &egui::Context) {
+        match game::start(&self.program, &self.root, self.fullscreen) {
+            Ok(()) if !self.keep_open => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Ok(()) => self.status = Some(("The game started.".into(), false)),
+            Err(e) => self.status = Some((e, true)),
+        }
+    }
+
+    fn logo_ui(&self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| match &self.logo {
+            Some((logo, glow)) => {
+                let (rect, _) = ui.allocate_exact_size(LOGO_SIZE, egui::Sense::hover());
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                // The glow, a little larger, under the logo, as the menu draws them.
+                ui.painter().image(glow.id(), rect.expand2(egui::vec2(12.0, 8.0)), uv, egui::Color32::WHITE);
+                ui.painter().image(logo.id(), rect, uv, egui::Color32::WHITE);
+            }
+            None => {
+                ui.add_space(24.0);
+                ui.label(egui::RichText::new("GORKY 17").size(56.0).strong());
+                ui.label(egui::RichText::new(format!("No game files in {}: choose the game folder below.", self.game_folder().display())).weak());
+                ui.add_space(12.0);
+            }
+        });
+    }
+
+    /// One setting: its input, its name (marked when it differs from the default, with a button
+    /// that reverts it) and its comment.
+    fn setting_ui(&mut self, ui: &mut egui::Ui, entry: &Entry) {
+        let value = self.document.get(entry.name);
+        let modified = value != entry.default;
+        let kind = settings::kind(entry.name);
+        let mut new_value: Option<String> = None;
+        ui.horizontal(|ui| {
+            let mut label = egui::RichText::new(entry.label()).strong();
+            if modified {
+                label = label.color(ui.visuals().warn_fg_color);
+            }
+            match kind {
+                Kind::Switch => {
+                    let mut on = value == "true";
+                    if ui.checkbox(&mut on, label).changed() {
+                        new_value = Some(on.to_string());
+                    }
+                }
+                Kind::Choice(choices) => {
+                    ui.label(label);
+                    egui::ComboBox::from_id_salt(entry.name).selected_text(&value).show_ui(ui, |ui| {
+                        for &choice in choices {
+                            if ui.selectable_label(value == choice, choice).clicked() && value != choice {
+                                new_value = Some(choice.into());
+                            }
+                        }
+                    });
+                }
+                Kind::Integer { .. } | Kind::Number { .. } | Kind::Folder | Kind::Text { .. } => {
+                    ui.label(label);
+                    let text = self.typing.entry(entry.name).or_insert_with(|| value.clone());
+                    let width = if matches!(kind, Kind::Folder | Kind::Text { .. }) { 220.0 } else { 70.0 };
+                    let valid = kind.accepts(text.trim());
+                    let mut edit = egui::TextEdit::singleline(text).desired_width(width);
+                    if !valid {
+                        edit = edit.text_color(ui.visuals().error_fg_color);
+                    }
+                    if ui.add(edit).changed() && kind.accepts(text.trim()) {
+                        new_value = Some(text.trim().to_string());
+                    }
+                    if let Kind::Text { presets, .. } = kind {
+                        egui::ComboBox::from_id_salt(entry.name).selected_text("").width(24.0).show_ui(ui, |ui| {
+                            for &preset in presets {
+                                if ui.selectable_label(value == preset, preset).clicked() {
+                                    new_value = Some(preset.into());
+                                }
+                            }
+                        });
+                    }
+                    if !valid {
+                        ui.colored_label(ui.visuals().error_fg_color, range_hint(kind));
+                    }
+                }
+            }
+            if modified {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Revert").on_hover_text(format!("Back to the default: {}", entry.default)).clicked() {
+                        new_value = Some(entry.default.into());
+                    }
+                    ui.label(egui::RichText::new(format!("default: {}", entry.default)).weak());
+                });
+            }
+        });
+        ui.label(egui::RichText::new(&entry.comment).weak().small());
+        ui.add_space(6.0);
+        if let Some(v) = new_value {
+            let typed_now = self.typing.get(entry.name).cloned();
+            self.set(entry.name, &v);
+            // Keep what is being typed (it may say 1.50 for 1.5) unless a button changed it.
+            if let Some(t) = typed_now.filter(|t| t.trim() == v) {
+                self.typing.insert(entry.name, t);
+            }
+        }
+    }
+
+    fn settings_ui(&mut self, ui: &mut egui::Ui, sections: &[&str]) {
+        for &section in sections {
+            let entries: Vec<Entry> = self.entries.iter().filter(|e| e.section == section).cloned().collect();
+            if entries.is_empty() {
+                continue;
+            }
+            if sections.len() > 1 {
+                ui.add_space(4.0);
+                ui.heading(section);
+                ui.separator();
+            }
+            for entry in &entries {
+                self.setting_ui(ui, entry);
+            }
+        }
+        let changed = self.entries.iter().filter(|e| sections.contains(&e.section) && self.modified(e)).count();
+        if changed > 0 {
+            ui.separator();
+            if ui.button(format!("Revert this tab ({changed} changed)")).clicked() {
+                self.reset(Some(sections));
+            }
+        }
+    }
+
+    fn start_ui(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.fullscreen, egui::RichText::new("Full screen").strong());
+        ui.label(egui::RichText::new("Start the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak().small());
+        ui.add_space(6.0);
+        let start: Vec<Entry> = self.entries.iter().filter(|e| START.contains(&e.name)).cloned().collect();
+        for entry in &start {
+            self.setting_ui(ui, entry);
+        }
+        if !self.game_folder().join("gorky17.exe").exists() {
+            ui.colored_label(ui.visuals().error_fg_color, format!("No gorky17.exe in {}", self.game_folder().display()));
+        }
+        ui.separator();
+        let changed = self.entries.iter().filter(|e| self.modified(e)).count();
+        ui.label(match changed {
+            0 => "Every setting is at its default: all of the port's improvements.".to_string(),
+            n => format!("{n} settings differ from their defaults (marked in their tabs)."),
+        });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(changed > 0, egui::Button::new("Revert all to defaults")).clicked() {
+                self.reset(None);
+            }
+            if ui.button("Original game").on_hover_text("Turn every improvement off: the game as it was released").clicked() {
+                self.original_game();
+            }
+        });
+    }
+
+    fn replays_ui(&mut self, ui: &mut egui::Ui) {
+        self.settings_ui(ui, &["Replays"]);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.heading("Recent battles");
+            if ui.button("Refresh").clicked() {
+                self.replays = replays::list(&self.root.join("Replays"));
+            }
+        });
+        if self.replays.is_empty() {
+            ui.label(egui::RichText::new("No replays yet: every battle is recorded while Record battles is on.").weak());
+        }
+        let mut start = None;
+        for (index, replay) in self.replays.iter().enumerate() {
+            let picture = self.pictures.entry(replay.folder.clone()).or_insert_with(|| {
+                replays::picture(replay).map(|p| {
+                    ui.ctx().load_texture(
+                        replay.folder.to_string_lossy(),
+                        egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba),
+                        egui::TextureOptions::LINEAR,
+                    )
+                })
+            });
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(texture) = picture {
+                        let size = texture.resolution_vec2();
+                        ui.add(egui::Image::new((texture.id(), size * (120.0 / size.y))));
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(&replay.level).strong());
+                        ui.label(egui::RichText::new(format!("Recorded {}", replay.recorded)).weak());
+                        if replay.turns.is_empty() {
+                            return;
+                        }
+                        let picked = self.picked_turns.entry(replay.folder.clone()).or_insert(replay.turns.len() - 1);
+                        egui::ComboBox::from_id_salt(&replay.folder).selected_text(&replay.turns[*picked].label).show_ui(ui, |ui| {
+                            for (i, turn) in replay.turns.iter().enumerate() {
+                                ui.selectable_value(picked, i, &turn.label);
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("Play from here").on_hover_text("The battle as it was at this turn, yours to play").clicked() {
+                                start = Some((index, *picked, replays::Mode::Play));
+                            }
+                            if ui.button("Watch from here").on_hover_text("The battle plays itself on as recorded; a battle still going on is then yours").clicked() {
+                                start = Some((index, *picked, replays::Mode::Watch));
+                            }
+                        });
+                    });
+                });
+            });
+        }
+        if let Some((index, turn, mode)) = start {
+            let replay = &self.replays[index];
+            self.status = Some(match replays::start(&self.program, &self.root, &self.game_folder(), replay, &replay.turns[turn], mode) {
+                Ok(()) => (format!("Started {} at {}.", replay.level, replay.turns[turn].label), false),
+                Err(e) => (e, true),
+            });
+        }
+    }
+}
+
+/// What a value field takes, shown while what is typed doesn't fit.
+fn range_hint(kind: Kind) -> String {
+    match kind {
+        Kind::Integer { min, max } => format!("a whole number, {min}-{max}"),
+        Kind::Number { min, max } => format!("a number, {min}-{max}"),
+        Kind::Folder => "a folder".into(),
+        Kind::Text { presets, .. } => format!("e.g. {}", presets.join(", ")),
+        Kind::Switch | Kind::Choice(_) => String::new(),
+    }
+}
+
+impl eframe::App for Launcher {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.load_logo(&ctx);
+        egui::Panel::top("logo").show(ui, |ui| {
+            ui.add_space(12.0);
+            self.logo_ui(ui);
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                for (i, (name, sections)) in TABS.iter().enumerate() {
+                    let changed = self.entries.iter().filter(|e| sections.contains(&e.section) && self.modified(e)).count();
+                    let text = if changed > 0 { format!("{name} •") } else { name.to_string() };
+                    ui.selectable_value(&mut self.tab, i, text);
+                }
+            });
+            ui.add_space(4.0);
+        });
+        egui::Panel::bottom("play").show(ui, |ui| {
+            ui.add_space(8.0);
+            if let Some((text, error)) = &self.status {
+                let color = if *error { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
+                ui.colored_label(color, text);
+            }
+            ui.horizontal(|ui| {
+                let play = egui::Button::new(egui::RichText::new("Play").size(22.0).strong()).min_size(egui::vec2(140.0, 40.0));
+                if ui.add(play).clicked() {
+                    self.play(&ctx);
+                }
+                ui.checkbox(&mut self.keep_open, "Keep the launcher open");
+            });
+            ui.add_space(8.0);
+        });
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match TABS[self.tab] {
+                ("Start", _) => self.start_ui(ui),
+                ("Replays", _) => self.replays_ui(ui),
+                (_, sections) => self.settings_ui(ui, sections),
+            });
+        });
+    }
+}

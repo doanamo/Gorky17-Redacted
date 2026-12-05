@@ -1049,6 +1049,7 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "raw-window-handle",
+ "settings",
  "winit",
 ]
 
@@ -1136,6 +1137,10 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "settings"
+version = "0.1.0"
 
 [[package]]
 name = "shlex"

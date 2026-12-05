@@ -8,6 +8,7 @@
 #   5. FFmpeg, for the videos (below: downloads and builds it once)  -> <BuildDir>/FFmpeg/
 #   6. the Rust runtime (Source/Runtime) links them all into the program  -> <BuildDir>/gorky17
 #      (FFmpeg's libraries stay separate files, found next to the program: <BuildDir>/FFmpeg/lib)
+#   7. the launcher (Source/Launcher), which edits Settings.ini and starts the program  -> <BuildDir>/Launcher
 # Run it from the project folder: <BuildDir>/gorky17 [--trace] [--stop-at-winmain]
 # Each step skips what is up to date (by contents, see "Compile"): with nothing changed, a run
 # takes a second or two. To build everything again from nothing, delete <BuildDir>/Objects.
@@ -251,4 +252,14 @@ else
     cp Source/Runtime/target/release/gorky17 "$build/gorky17.new"
     mv -f "$build/gorky17.new" "$build/gorky17"
     echo "program: $build/gorky17 (updated)"
+fi
+
+echo "== The launcher (Source/Launcher)"
+cargo build --release --offline --manifest-path Source/Launcher/Cargo.toml
+if cmp -s Source/Launcher/target/release/launcher "$build/Launcher"; then
+    echo "launcher: $build/Launcher (unchanged)"
+else
+    cp Source/Launcher/target/release/launcher "$build/Launcher.new"
+    mv -f "$build/Launcher.new" "$build/Launcher"
+    echo "launcher: $build/Launcher (updated)"
 fi

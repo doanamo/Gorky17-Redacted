@@ -3,7 +3,7 @@
 # differs.
 #
 # Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
-#   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime and bridge), the bridge's
+#   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime, bridge, settings, launcher), the bridge's
 #                     boundary (CheckBoundary.sh), start to WinMain, the main menu, a save loaded
 #                     into the first location
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
@@ -129,7 +129,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "232 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "227 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -141,6 +141,14 @@ group_smoke() {
     cargo test --offline --quiet --manifest-path Source/Bridge/macros/Cargo.toml > "$d/macro_tests.txt" 2>&1
     set -e
     expect "bridge macro tests passed"         "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/macro_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "1 passed"
+    # The settings file's shared crate (parsing, kinds, the launcher's editor) and the launcher's
+    # own tests (the logo from the game files, replays, the window's full screen).
+    set +e
+    cargo test --offline --quiet --manifest-path Source/Settings/Cargo.toml > "$d/settings_tests.txt" 2>&1
+    cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
+    set -e
+    expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "10 passed"
+    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "4 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
     Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1
