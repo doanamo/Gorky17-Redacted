@@ -45,6 +45,19 @@ pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     ("turn-speed", "100"),
 ];
 
+/// Settings that were renamed: (old name, new name). A file that gives an old name (an older
+/// player's file, a replay recorded before the rename) is read as if it gave the new one, unless
+/// it also gives the new one; the player's file is then written with the new name.
+pub const RENAMED: &[(&str, &str)] = &[
+    ("background-slowdown", "background-limit"),
+    ("soundtrack", "high-quality-soundtrack"),
+    ("garcia-flammable-ai", "flammable-combo"),
+    ("push-button-heals", "auto-heal-button"),
+    ("shots-from-the-gun", "fix-weapon-effects"),
+    ("wide-sound", "fix-positional-audio"),
+    ("better-decoy", "weaker-decoy"),
+];
+
 /// The player's file's opening comment.
 const HEADER: &str = "\
 ; Gorky 17 for macOS: your settings
@@ -96,8 +109,25 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
     SETTINGS.iter().map(|s| (s.name, s.default)).collect()
 }
 
-/// The settings in a settings file's text: (name, value), and the lines that are no setting.
+/// The settings in a settings file's text: (name, value), an old name as its new one
+/// (`RENAMED`), and the lines that are no setting.
 pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
+    let (settings, problems) = parse_lines(text);
+    let given = |name: &str| settings.iter().any(|&(n, _)| n == name);
+    let renamed = settings
+        .iter()
+        .filter_map(|&(name, value)| match RENAMED.iter().find(|r| r.0 == name) {
+            Some(&(_, new)) if given(new) => None,
+            Some(&(_, new)) => Some((new, value)),
+            None => Some((name, value)),
+        })
+        .collect();
+    (renamed, problems)
+}
+
+/// The settings in a settings file's text as written: (name, value), and the lines that are no
+/// setting.
+fn parse_lines(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
     let (mut settings, mut problems) = (Vec::new(), Vec::new());
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with(';') || line.starts_with('#') || (line.starts_with('[') && line.ends_with(']')) {
@@ -321,6 +351,17 @@ mod tests {
         expected.extend(ORIGINAL_VALUES.iter().flat_map(|&(name, value)| [format!("--{name}"), value.to_string()]));
         assert_eq!(switches, expected, "every improvement but the one turned on, the empty one too; no opt-in; a left-out value only from ORIGINAL_VALUES");
         assert!(!super::switches("keep-replays = 5\n").0.iter().any(|s| s == "0"), "a file that gives the value keeps it");
+    }
+
+    #[test]
+    fn old_names_are_read_as_the_new_ones() {
+        for (old, new) in RENAMED {
+            assert!(setting(old).is_none() && setting(new).is_some(), "RENAMED: {old} -> {new}");
+        }
+        let (settings, problems) = parse("soundtrack = false\nbetter-decoy = false\nweaker-decoy = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(settings, [("high-quality-soundtrack", "false"), ("weaker-decoy", "true")], "the new name wins when both are given");
+        assert!(switches("soundtrack = true\n").0.iter().all(|s| s != "--no-high-quality-soundtrack"), "a replay's old name keeps its feature");
     }
 
     #[test]
