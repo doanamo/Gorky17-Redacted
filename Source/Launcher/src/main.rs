@@ -24,10 +24,14 @@ const TABS: &[(&str, &[&str])] = &[
     ("Graphics", &["Picture", "Textures", "Effects", "Models", "Shadows", "Motion"]),
     ("Gameplay", &["Gameplay", "AI", "Difficulty", "Battle pace", "Fixes"]),
     ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
-    ("Audio", &["Audio"]),
-    ("Video", &["Video"]),
+    ("Audio", &["Audio", "Soundtrack"]),
+    ("Video", &["Video", "Enhanced video"]),
     ("Replays", &["Replays"]),
 ];
+
+/// The headings of sections whose name in Settings.ini isn't the one the tab shows: a tab's
+/// first section, named as the tab, is its General one.
+const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), ("Enhanced video", "Enhanced")];
 
 /// The folders the Start tab asks for first, each checked (`game.rs`).
 const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
@@ -323,7 +327,7 @@ impl Launcher {
             }
             if sections.len() > 1 {
                 ui.add_space(4.0);
-                ui.heading(section);
+                ui.heading(HEADINGS.iter().find(|h| h.0 == section).map_or(section, |h| h.1));
                 ui.separator();
             }
             if section == "Display" {
