@@ -104,7 +104,7 @@ P="$(cd Tools/Analysis/Output/GhidraProject && pwd -P)"
 
 ## Decisions in force
 
-Only decisions that constrain future work. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here; the reasons behind gameplay changes are in their `RUNTIME.md` sections. Older decisions and their reasons are in git (the removed `Docs/DECISIONS.md`).
+Only decisions that constrain future work. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here; the reasons behind gameplay changes are in their `RUNTIME.md` sections.
 
 **Product and licensing**
 - Static recompilation, not Wine or a new engine.
