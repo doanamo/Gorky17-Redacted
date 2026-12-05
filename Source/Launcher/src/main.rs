@@ -221,8 +221,6 @@ impl Launcher {
         ui.vertical_centered(|ui| {
             let size = self.title.resolution_vec2() * (TITLE_HEIGHT / self.title.resolution_vec2().y);
             ui.add(egui::Image::new((self.title.id(), size)));
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new("Launcher").size(BODY + 1.0).weak().extra_letter_spacing(4.0));
         });
     }
 
