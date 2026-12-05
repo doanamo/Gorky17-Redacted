@@ -417,6 +417,13 @@ false: 640x480 with black bars, as the original.",
     },
     Setting {
         section: "Video",
+        name: "skip-intro-videos",
+        default: "false",
+        kind: Kind::Switch,
+        description: "true: the start-up videos are not shown.",
+    },
+    Setting {
+        section: "Video",
         name: "enhanced-videos",
         default: "true",
         kind: Kind::Switch,
@@ -458,13 +465,6 @@ false: as the original, with black lines between the picture's lines.",
         kind: Kind::Switch,
         description: "Any key or click skips all the start-up videos; the story's videos skip with Escape only.
 false: the game's own keys (Escape, Space), and skipping one start-up video skips the rest.",
-    },
-    Setting {
-        section: "Video",
-        name: "skip-intro-videos",
-        default: "false",
-        kind: Kind::Switch,
-        description: "true: the start-up videos are not shown.",
     },
     Setting {
         section: "Video",
