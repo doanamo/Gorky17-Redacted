@@ -7,6 +7,7 @@
 
 mod game;
 mod icon;
+mod lettering;
 mod replays;
 
 use eframe::egui;
@@ -40,6 +41,9 @@ const INTRO: &str = include_str!("intro.txt");
 /// picture, 764 x 480).
 const PICTURE_HEIGHT: f32 = 120.0;
 
+/// The title's height, in points.
+const TITLE_HEIGHT: f32 = 64.0;
+
 /// The text sizes, in points: descriptions are body text, not egui's small text.
 const BODY: f32 = 15.0;
 
@@ -67,6 +71,8 @@ struct Launcher {
     /// Each replay's picture (by folder) and the turn picked to start at.
     pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     picked_turns: HashMap<PathBuf, usize>,
+    /// "GORKY 17" in our block letters (lettering.rs).
+    title: egui::TextureHandle,
 }
 
 impl Launcher {
@@ -98,6 +104,11 @@ impl Launcher {
             status,
             pictures: HashMap::new(),
             picked_turns: HashMap::new(),
+            title: {
+                // Drawn at twice the size shown, for sharp letters on high-resolution screens.
+                let (width, height, rgba) = lettering::text_picture("GORKY 17", (TITLE_HEIGHT * 2.0) as usize);
+                ctx.load_texture("title", egui::ColorImage::from_rgba_premultiplied([width, height], &rgba), egui::TextureOptions::LINEAR)
+            },
         }
     }
 
@@ -153,10 +164,12 @@ impl Launcher {
         }
     }
 
-    /// The title: our own, in large letters (the game's logo is too small a picture).
-    fn title_ui(ui: &mut egui::Ui) {
+    /// The title: "GORKY 17" in our block letters (the game's logo is too small a picture).
+    fn title_ui(&self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
-            ui.label(egui::RichText::new("GORKY 17").size(64.0).strong().extra_letter_spacing(6.0));
+            let size = self.title.resolution_vec2() * (TITLE_HEIGHT / self.title.resolution_vec2().y);
+            ui.add(egui::Image::new((self.title.id(), size)));
+            ui.add_space(6.0);
             ui.label(egui::RichText::new("Launcher").size(BODY + 1.0).weak().extra_letter_spacing(4.0));
         });
     }
@@ -418,7 +431,7 @@ impl eframe::App for Launcher {
         let ctx = ui.ctx().clone();
         egui::Panel::top("title").show(ui, |ui| {
             ui.add_space(12.0);
-            Self::title_ui(ui);
+            self.title_ui(ui);
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 for (i, (name, sections)) in TABS.iter().enumerate() {
