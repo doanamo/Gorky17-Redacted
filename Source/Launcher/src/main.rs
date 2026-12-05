@@ -353,7 +353,7 @@ impl Launcher {
                         None => {
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(PICTURE_HEIGHT * 764.0 / 480.0, PICTURE_HEIGHT), egui::Sense::hover());
                             ui.painter().rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
-                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No picture", egui::FontId::proportional(BODY), ui.visuals().weak_text_color());
+                            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No screenshot", egui::FontId::proportional(BODY), ui.visuals().weak_text_color());
                         }
                     }
                     ui.vertical(|ui| {
