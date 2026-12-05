@@ -10,7 +10,7 @@ pub const MMX_ON: Var<bool> = Var::at(0x0065_9114);
 #[game_function(0x0041_ef60, untyped, guess)]
 pub fn fade_out_location();
 
-/// Starts the location's fade from FADE_LEVEL toward `target` (0 black, 1 the picture) by `step` a tick; the load slot's click fades to black with -0.05 from 1.
+/// Starts the location's fade from FADE_LEVEL toward `target` (0 the picture, 1 black) by `step` a tick; the load slot's click sets the level to 1 and fades in to 0 by -0.05, so the loaded location appears out of black.
 #[game_function(0x0042_00b0, cdecl, guess)]
 pub fn fade_to(target: f32, step: f32);
 
@@ -42,5 +42,8 @@ pub fn screen_copy_for_fade_2(first: u32) -> u32;
 #[game_function(0x0048_1810, cdecl, guess, hook = replace)]
 pub fn fade_draw(level: u32, second: u32) -> u32;
 
-/// The location fade's level (1 the picture, 0 black).
+/// The location fade's level: how dark the screen is drawn (0 the picture, 1 black).
 pub const FADE_LEVEL: Var<f32> = Var::at(0x0059_2850);
+
+/// The level the location fade moves toward (f_00420110 steps FADE_LEVEL by the step at 0x592858 each tick until it gets there).
+pub const FADE_TARGET: Var<f32> = Var::at(0x0059_2854);

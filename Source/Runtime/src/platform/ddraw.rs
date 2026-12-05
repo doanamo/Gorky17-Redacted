@@ -1092,6 +1092,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             };
             dd.surface(this).expect("front").pixels = back_pixels;
             dd.frames += 1;
+            let frame = dd.frames;
             let wanted = PICTURE_WANTED.lock().unwrap().take();
             if dd.metal.is_some() {
                 // Direct3D on Metal: the GPU's pictures swap too; the front one is shown.
@@ -1149,11 +1150,16 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             let layer = (saving || wanted.is_some()).then(crate::platform::mac::display::layer_copy).flatten();
             let front = dd.surface(this).expect("front");
             if let Some(path) = wanted {
-                if (front.width, front.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
-                    save_shown(&path, front.pixels, front.pitch, layer.as_ref());
-                } else {
+                if (front.width, front.height) != (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
                     // Not a screen frame (a video's, a menu's of another size): the next one.
                     *PICTURE_WANTED.lock().unwrap() = Some(path);
+                } else if bridge::fades::FADE_LEVEL.get() > 0.0 {
+                    // The location still fading in (a battle entered from a save starts during
+                    // it, the frame a third as bright in a window): the first frame after it.
+                    *PICTURE_WANTED.lock().unwrap() = Some(path);
+                } else {
+                    save_shown(&path, front.pixels, front.pitch, layer.as_ref());
+                    eprintln!("gorky17: picture saved at frame {frame}: {}", path.display());
                 }
             }
             if (front.width, front.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) && software {
@@ -1392,7 +1398,7 @@ static PICTURE_WANTED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync:
 
 /// Saves the next frame flipped onto the screen as `path` (a 24-bit BMP), as the window shows it:
 /// the game's picture (640×480, wider in widescreen) with the panel's layer over it (battle
-/// replays' `picture.bmp`).
+/// replays' `picture.bmp`); while the location is fading in, the first frame after the fade.
 pub fn save_next_frame(path: std::path::PathBuf) {
     *PICTURE_WANTED.lock().unwrap() = Some(path);
 }

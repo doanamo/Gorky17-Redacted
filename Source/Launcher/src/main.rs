@@ -36,8 +36,8 @@ const START: &[&str] = &["skip-intro-videos"];
 /// The Start tab's introduction for players.
 const INTRO: &str = include_str!("intro.txt");
 
-/// The height of a replay's picture in the list, in points (a blank one is as wide as a widescreen
-/// picture, 764 x 480).
+/// A replay picture's height in points until its row has been laid out (a blank one is as wide as
+/// a widescreen picture, 764 x 480).
 const PICTURE_HEIGHT: f32 = 120.0;
 
 /// The title's height, in points (its letters and the room for the glow around them).
@@ -70,6 +70,8 @@ struct Launcher {
     /// Each replay's picture (by folder) and the turn picked to start at.
     pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     picked_turns: HashMap<PathBuf, usize>,
+    /// Each replay row's height as last laid out, which its picture is scaled to.
+    row_heights: HashMap<PathBuf, f32>,
     /// "GORKY 17" in our steel letters (lettering.rs).
     title: egui::TextureHandle,
     /// The tab row's width as last drawn, to centre it (egui lays a row out left to right).
@@ -105,6 +107,7 @@ impl Launcher {
             status,
             pictures: HashMap::new(),
             picked_turns: HashMap::new(),
+            row_heights: HashMap::new(),
             tabs_width: 0.0,
             title: {
                 // Drawn at twice the size shown, for sharp letters on high-resolution screens.
@@ -360,22 +363,26 @@ impl Launcher {
                     )
                 })
             });
+            // The picture is as high as the row's text and buttons beside it: the height they took
+            // when last laid out (a frame is laid out again when it changes).
+            let height = *self.row_heights.get(&replay.folder).unwrap_or(&PICTURE_HEIGHT);
             egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
                     match picture {
                         Some(texture) => {
                             let size = texture.resolution_vec2();
-                            ui.add(egui::Image::new((texture.id(), size * (PICTURE_HEIGHT / size.y))));
+                            ui.add(egui::Image::new((texture.id(), size * (height / size.y))));
                         }
                         // No picture.bmp (a replay recorded before pictures, or one cut short):
                         // a blank of the same size, so the list stays aligned.
                         None => {
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(PICTURE_HEIGHT * 764.0 / 480.0, PICTURE_HEIGHT), egui::Sense::hover());
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 764.0 / 480.0, height), egui::Sense::hover());
                             ui.painter().rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
                             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No screenshot", egui::FontId::proportional(BODY), ui.visuals().weak_text_color());
                         }
                     }
-                    ui.vertical(|ui| {
+                    let column = ui.vertical(|ui| {
                         ui.label(egui::RichText::new(&replay.level).strong());
                         ui.label(egui::RichText::new(format!("Recorded {}", replay.recorded)).weak());
                         if !replay.built.is_empty() || !replay.commit.is_empty() {
@@ -400,6 +407,11 @@ impl Launcher {
                             }
                         });
                     });
+                    let measured = column.response.rect.height();
+                    if (measured - height).abs() > 0.5 {
+                        self.row_heights.insert(replay.folder.clone(), measured);
+                        ui.ctx().request_discard("a replay row's height changed");
+                    }
                 });
             });
         }

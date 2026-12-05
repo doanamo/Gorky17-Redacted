@@ -30,7 +30,7 @@ pub const CALLBACK: &str = "GORKY17!continue_game";
 const TEXT: &[u8] = b"continue";
 /// `game_file_path`'s kind for a save (`SaveGame\<name>.sav`).
 pub const SAVE_PATH: u32 = 9;
-/// The load slot's fade to black: 0.05 a tick.
+/// The load slot's fade in from black: 0.05 a tick.
 const FADE_STEP: f32 = -0.05;
 
 /// The newest numbered save slot (1-30), by last-write time; None without saves.

@@ -2,9 +2,10 @@
 //! `replay.txt` (the header, each turn's line, the actions), `base/` (the state at the battle's
 //! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
 //! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
-//! `battle.sav`, saved as the battle was entered), `picture.bmp` (the frame shown at the first heroes'
-//! turn), `Settings.ini` (every setting in force) and `RunReplay.sh` (starts the game at a turn the
-//! player picks, to play on from there or watch the replay play on to its end).
+//! `battle.sav`, saved as the battle was entered), `picture.bmp` (the first frame shown in the
+//! first heroes' turn once the location has faded in), `Settings.ini` (every setting in force)
+//! and `RunReplay.sh` (starts the game at a turn the player picks, to play on from there or
+//! watch the replay play on to its end).
 //!
 //! Every line is written and flushed at once, and each snapshot is written whole (a temporary
 //! file renamed), so a replay is complete up to the moment the game stopped, even after a crash.
@@ -40,8 +41,9 @@ struct Recorder {
     pictured: bool,
 }
 
-/// The battle's picture in a replay folder: the frame shown at the first heroes' turn, at the
-/// game's size (640×480, wider in widescreen), to tell the battle at a glance.
+/// The battle's picture in a replay folder: the first frame shown in the first heroes' turn once
+/// the location has faded in, at the game's size (640×480, wider in widescreen), to tell the
+/// battle at a glance.
 const PICTURE: &str = "picture.bmp";
 
 #[derive(Clone, PartialEq)]
