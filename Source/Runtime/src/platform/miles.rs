@@ -122,6 +122,34 @@ pub fn audio() -> &'static mut crate::platform::mac::audio::Audio {
     s.miles.audio.get_or_insert_with(|| crate::platform::mac::audio::Audio::new(device, record.then_some(now)))
 }
 
+/// The game pauses (it waits in `WaitMessage`, user32.rs): with the setting `pause-sound`, the
+/// mixer keeps its sounds where they are (audio.rs).
+pub fn game_paused() {
+    if let Some(a) = crate::state().miles.audio.as_mut() {
+        a.set_paused(true);
+    }
+}
+
+/// The game goes on after a pause of `paused` (`game_paused`): with the setting `pause-sound`,
+/// its sounds go on from where they were, and what it sees of them (`AIL_quick_status`, a
+/// video's time, amstream.rs) moves on by the pause, so a sound ends as long after its start as
+/// the game has run.
+pub fn game_resumed(paused: Duration) {
+    if !crate::platform::mac::audio::PAUSE_SOUND.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let s = crate::state();
+    for snd in s.miles.sounds.iter_mut().flatten() {
+        if let Some((t, _)) = snd.started.as_mut() {
+            *t += paused;
+        }
+    }
+    s.amstream.paused_for(paused);
+    if let Some(a) = s.miles.audio.as_mut() {
+        a.set_paused(false);
+    }
+}
+
 /// At every flipped frame (ddraw.rs): --save-sound records what plays up to now.
 pub fn frame_flipped() {
     let s = crate::state();

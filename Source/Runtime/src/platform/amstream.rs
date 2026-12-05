@@ -104,6 +104,14 @@ pub struct AmStream {
 }
 
 impl AmStream {
+    /// The game was paused for `paused` (miles.rs, `game_resumed`): running videos go on from
+    /// where they were, as their sound does.
+    pub fn paused_for(&mut self, paused: std::time::Duration) {
+        for t in self.streams.iter_mut().filter_map(|st| st.started.as_mut()) {
+            *t += paused.as_micros() as u64;
+        }
+    }
+
     /// When the newest playing video started (a stream set to run; the runtime clock's
     /// counter), or None: for scripted input (`video`).
     pub fn playing_since(&self) -> Option<u64> {

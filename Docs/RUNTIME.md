@@ -144,7 +144,8 @@ Costs: `PERFORMANCE.md`.
 
 ### Background: 10 frames a second and the sound fade
 - **Visibility is winit's `Occluded`** (minimised, hidden, covered), not focus. A hidden window is told inactive, so the game waits in `WaitMessage` and pauses; visible but unfocused draws 10 fps while logic stays at 30 ticks.
-- **Sound** fades to silence but voices keep playing, so music resumes where it was.
+- **Sound** fades to silence over 0.6 s whenever the window is not the active one. While the game runs (visible, unfocused) its voices play on, so music resumes where it has got to.
+- **Paused sound** (`pause-sound`): a hidden window pauses the game in `WaitMessage`, where nothing of it runs, the dialogue's timer included (it counts ticks, "Tests and repros"). The game never stops its sounds there, so they play on (silently in the port) and a line's speech can be over before the player returns while the dialogue still waits for its time. The port pauses the mixer there: it notes every voice's place, fades out over 0.1 s, puts the voices back and stays silent until `WaitMessage` returns, then fades in from there; `AIL_quick_status` and a running video's time move on by the pause. A `WaitMessage` that finds a message already waiting is no pause. Check: the mixer's unit test; hearing it needs a real run (a background run never waits).
 - **Not checked on screen.**
 
 ### Menus at 60 frames a second

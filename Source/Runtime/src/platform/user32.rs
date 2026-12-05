@@ -361,14 +361,23 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             // event, and returns once one became a message, or once the close button set the
             // quit state (which posts no message), so the game's message pump ends the game.
             // Deterministic runs are always active and never wait (the clock moves only by the
-            // game's own calls).
+            // game's own calls). While it sleeps, the game is paused, and so are its sounds
+            // (miles.rs).
             if !crate::state().clock.is_deterministic() {
+                let mut paused_at = None;
                 loop {
                     u.collect_events();
                     if !u.queue.is_empty() || bridge::program::QUIT.get() != 0 {
                         break;
                     }
+                    if paused_at.is_none() {
+                        paused_at = Some(crate::state().clock.now());
+                        crate::platform::miles::game_paused();
+                    }
                     window::wait_events();
+                }
+                if let Some(t) = paused_at {
+                    crate::platform::miles::game_resumed(crate::state().clock.now().saturating_sub(t));
                 }
             }
             c.ret(0, 1);

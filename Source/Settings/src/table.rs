@@ -768,6 +768,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Audio",
+        name: "pause-sound",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Pauses speech, music and sounds while the game is paused with its window hidden, so they go on where they stopped. Off: as the original, they play on silently and a line of speech can be over by the time you return.",
+    },
+    Setting {
+        section: "Audio",
         name: "soundtrack-folder",
         default: "Soundtrack",
         kind: Kind::Folder,

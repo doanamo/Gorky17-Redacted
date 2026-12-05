@@ -794,6 +794,7 @@ fn main() {
     platform::mac::vsync::FORCE_BATTERY.store(flag("--on-battery"), Relaxed);
     platform::mac::trap::DISABLED.store(!on("--confine-cursor"), Relaxed);
     platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
+    platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
     // The game draws the cursor into the picture with --deterministic or --background, so their
     // pictures hold it; --hardware-cursor forces the Mac's even then (tests).

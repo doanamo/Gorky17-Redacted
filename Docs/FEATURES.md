@@ -68,6 +68,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Video layer**: cinematics and start-up videos at their own shape, as wide as the screen, upscaled by MetalFX, deblocked, denoised, with fine grain. `display.rs`. Off: `--no-enhanced-videos` (`--video-filter`, `--video-deblock`, `--video-lookahead`, `--video-nlmeans`, `--video-grain`).
 - **Video skip**: one key or click skips all the start-up videos; cinematics skip with Escape only. `video_skip.rs`. Off: `--no-easy-video-skip` (`--skip-intro-videos` shows none).
 - **Video volume** follows the effects volume. `amstream.rs`. Off: `--no-videos-follow-volume`.
+- **Sound paused with the game**: while a hidden window pauses the game, speech, music and sounds stop where they are and fade back in from there, so a dialogue line isn't over before you see it. `audio.rs`. Off: `--no-pause-sound`.
 - **GOG soundtrack** plays instead of the game's music when present, at the game's loudness. `soundtrack.rs`. Off: `--no-high-quality-soundtrack` (`--soundtrack-folder`, `--no-match-soundtrack-volume`).
 
 ## Input
