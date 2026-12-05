@@ -21,7 +21,8 @@ const TABS: &[(&str, &[&str])] = &[
     ("Widescreen", &["Widescreen"]),
     ("Audio", &["Music"]),
     ("Video", &["Videos"]),
-    ("Interface and input", &["Interface", "Input"]),
+    ("Interface", &["Interface"]),
+    ("Input", &["Input"]),
     ("Gameplay", &["Gameplay", "Battle", "Fixes"]),
     ("Replays", &["Replays"]),
 ];
