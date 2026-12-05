@@ -1503,6 +1503,9 @@ impl Display {
             layer.setDevice(Some(&device));
             layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
             layer.setFramebufferOnly(true);
+            // Every pixel we draw is opaque: the window server need not blend the layer with
+            // what lies behind it, and in full screen it can show the frames directly.
+            layer.setOpaque(true);
             let _: () = msg_send![view, setLayer: &*layer];
             let _: () = msg_send![view, setWantsLayer: true];
         }

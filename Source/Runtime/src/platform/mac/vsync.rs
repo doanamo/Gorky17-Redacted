@@ -144,6 +144,15 @@ const MAX_FPS: u32 = 120;
 
 /// Whether the Mac runs on AC power (as last looked at; a Mac without a battery always does).
 static ON_AC: AtomicBool = AtomicBool::new(true);
+/// `--on-battery` (main.rs): the renderer draws as on battery whatever the power source
+/// (`on_battery`), for testing; the frame rate still follows the real one.
+pub static FORCE_BATTERY: AtomicBool = AtomicBool::new(false);
+
+/// Whether the game runs on battery (as last looked at, or `--on-battery`): render/renderer.rs
+/// then multisamples at most `battery-msaa` times.
+pub fn on_battery() -> bool {
+    FORCE_BATTERY.load(Ordering::Relaxed) || !ON_AC.load(Ordering::Relaxed)
+}
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {

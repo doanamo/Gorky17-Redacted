@@ -121,7 +121,8 @@ Costs: `PERFORMANCE.md`.
 - **Run loop mode:** add the link with Foundation's `NSRunLoopCommonModes` object; a `"kCFRunLoopCommonModes"` string is a separate mode that never runs (no refreshes).
 
 ### Low Power Mode
-- **Caps at 30 fps** and drops to no multisampling plus the sharp filter. Standard mode caps at 60 fps on battery and 120 fps on AC power (IOKit power source, looked at about once a second).
+- **Caps at 30 fps** and drops to no multisampling plus the sharp filter. Standard mode caps at 60 fps on battery and 120 fps on AC power (IOKit power source, looked at about once a second), and on battery multisamples at most `battery-msaa` times (2 by default). Each change of power makes the renderer again (multisampling is part of its pipelines), so a game started on battery makes it twice at its first frame. `--on-battery` draws as on battery whatever the power source (the frame rate still follows the real one).
+- **The window's Metal layer is opaque:** every pixel the presenter draws has alpha 1, so the window server need not blend it, and in full screen it may show the frames without compositing. Not measurable in background runs: check the window server's CPU in Activity Monitor with a visible window.
 - **Not checked:** toggling the Mac's own setting while playing.
 
 ### Painting only what changed

@@ -47,6 +47,7 @@ pub fn kind(name: &str) -> Kind {
 const VALUES: &[(&str, Kind)] = &[
     ("game-folder", Kind::Folder),
     ("msaa", Kind::Choice(&["1", "2", "4", "8"])),
+    ("battery-msaa", Kind::Choice(&["1", "2", "4", "8"])),
     ("filter", Kind::Choice(&["metalfx", "smooth", "sharp"])),
     ("render-scale", Kind::Text { presets: &["auto", "off", "0.5", "720p", "1080p", "1440p", "2160p"], accepts: render_scale }),
     ("upscale-filter", Kind::Choice(&["bicubic", "bilinear"])),

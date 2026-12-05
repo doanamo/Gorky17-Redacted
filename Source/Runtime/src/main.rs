@@ -22,6 +22,7 @@
 //! improvement's way back to the original game), --name VALUE gives a value. The other switches,
 //! for running, tests, studies and comparing with the original (their defaults are the code's):
 //!   --metal-scale <n>  Direct3D drawn at a fixed 640×480 times n (1-8), not at the window's size
+//!   --on-battery       the picture drawn as on battery (battery-msaa), whatever the power source
 //!   --smooth-steps <n>  Loop subdivision's steps for smooth models, 1-3 (default 1)
 //!   --no-smooth-shading  smooth models keep the game's colours on each face
 //!   --smooth-method loop|pn  how models are rounded (default loop; pn: PN triangles, tuned by
@@ -478,6 +479,9 @@ pub struct State {
     pub direct3d_scale: Option<f32>,
     /// --msaa <1|2|4|8>: multisampling of Direct3D's drawing (default 4; 1 = off).
     pub msaa: u32,
+    /// --battery-msaa <1|2|4|8>: at most this multisampling on battery outside Low Power Mode
+    /// (default 2; render/renderer.rs, `follow_power`).
+    pub battery_msaa: u32,
     /// --filter metalfx|sharp|smooth: how the game's own 2D picture is scaled on the Direct3D
     /// path (render/renderer.rs); default MetalFX (sharp bilinear where MetalFX can't).
     pub filter: render::renderer::Filter,
@@ -568,7 +572,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -781,6 +785,7 @@ fn main() {
     }
     testing::dialogue_skip::SKIP_DIALOGUES.store(flag("--skip-dialogues"), Relaxed);
     platform::mac::vsync::FORCE_LOW_POWER.store(on("--low-power"), Relaxed);
+    platform::mac::vsync::FORCE_BATTERY.store(flag("--on-battery"), Relaxed);
     platform::mac::trap::DISABLED.store(!on("--confine-cursor"), Relaxed);
     platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
@@ -983,6 +988,7 @@ fn game() {
         texture_scale: if on("--upscale-textures") { setting("--texture-scale", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4].contains(v))) } else { 1 },
         direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()).filter(|v: &f32| (1.0..=8.0).contains(v)),
         msaa: setting("--msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),
+        battery_msaa: setting("--battery-msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),
         filter: setting("--filter", |v| match v {
             "metalfx" => Some(render::renderer::Filter::MetalFx),
             "smooth" => Some(render::renderer::Filter::Smooth),

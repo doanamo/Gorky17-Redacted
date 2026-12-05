@@ -298,6 +298,14 @@ struct PaintScratch {
     colours: Vec<u16>,
 }
 
+/// The power a renderer is made for (`Renderer::follow_power`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Power {
+    Standard,
+    Battery,
+    Low,
+}
+
 /// A paint of a picture the game wrote all over (`Renderer::repeat_paint`).
 struct WholePaint {
     index: usize,
@@ -445,10 +453,11 @@ pub struct Renderer {
     fixed_scale: Option<f32>,
     /// Samples per pixel (multisampling, `--msaa`); 1 = off.
     samples: usize,
-    /// What `new` was asked for (`--no-perspective-textures`, `--msaa`, `--filter`), and whether the
-    /// renderer was made for Low Power Mode (no multisampling, sharp filter: `low_power`).
+    /// What `new` was asked for (`--no-perspective-textures`, `--msaa`, `--filter`), and the power
+    /// the renderer was made for (`follow_power`): Low Power Mode (no multisampling, sharp
+    /// filter), on battery (multisampling at most `battery-msaa`).
     asked: (bool, u32, Filter),
-    low_power: bool,
+    power: Power,
     /// How the game's own pixels are scaled into the twins (`--filter`).
     filter: Filter,
     /// --filter metalfx: the scaler for the twins' size (made when first needed).
@@ -730,7 +739,7 @@ impl Renderer {
             fixed_scale,
             samples,
             asked: (affine, samples_asked, filter),
-            low_power: false,
+            power: Power::Standard,
             filter,
             upscaler: None,
             paint_upscaled,
@@ -2761,31 +2770,45 @@ impl Renderer {
         self.follow_power(front, back, depth);
     }
 
-    /// Low Power Mode (vsync.rs) turned on or off: the renderer is made again, without
-    /// multisampling and with the sharp filter while it is on (about half the GPU's work at
-    /// 60 Hz), as asked otherwise.
+    /// The power changed (vsync.rs): the renderer is made again for it. In Low Power Mode
+    /// without multisampling and with the sharp filter (about half the GPU's work at 60 Hz), on
+    /// battery with at most `battery-msaa` samples (2: about a fifth less GPU time than 4), as
+    /// asked otherwise.
     /// Multisampling is part of the pipelines, so everything is made again; the twins are shrunk
     /// into guest memory first and made again from it, as for a new window size. The frame
     /// count and the window's copies carry over (the window's events count on them).
     fn follow_power(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
-        let low = crate::platform::mac::vsync::low_power_active();
-        if low == self.low_power {
+        let power = if crate::platform::mac::vsync::low_power_active() {
+            Power::Low
+        } else if crate::platform::mac::vsync::on_battery() {
+            Power::Battery
+        } else {
+            Power::Standard
+        };
+        let (affine, samples, filter) = self.asked;
+        let (samples, filter) = match power {
+            Power::Low => (1, Filter::Sharp),
+            Power::Battery => (samples.min(crate::state().battery_msaa), filter),
+            Power::Standard => (samples, filter),
+        };
+        // Nothing to make again when the renderer has these already (a battery limit at or
+        // above the multisampling asked).
+        if power == self.power || (samples as usize == self.samples && filter == self.filter) {
+            self.power = power;
             return;
         }
-        let (affine, samples, filter) = self.asked;
-        let (samples, filter) = if low { (1, Filter::Sharp) } else { (samples, filter) };
         let mut next = match Renderer::new(affine, self.fixed_scale, samples, filter) {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("gorky17: warning: Direct3D on Metal for Low Power Mode: {e}; unchanged");
-                self.low_power = low;
+                eprintln!("gorky17: warning: Direct3D on Metal for {power:?}: {e}; unchanged");
+                self.power = power;
                 return;
             }
         };
         self.settle_light();
         self.shrink_twins(front, back, depth);
         next.asked = self.asked;
-        next.low_power = low;
+        next.power = power;
         next.size = self.size;
         next.depth = depth_texture(&next.device, next.size, next.samples).expect("Direct3D on Metal: no depth texture");
         next.frames = self.frames;
@@ -2794,7 +2817,11 @@ impl Renderer {
         next.timing = std::mem::replace(&mut self.timing, (Vec::new(), None, std::time::Duration::ZERO));
         next.exact_depth = self.exact_depth.take();
         *self = next;
-        eprintln!("gorky17: Direct3D on Metal: {}", if low { "Low Power Mode: no multisampling, sharp filter" } else { "Low Power Mode off: settings as asked" });
+        match power {
+            Power::Low => eprintln!("gorky17: Direct3D on Metal: Low Power Mode: no multisampling, sharp filter"),
+            Power::Battery => eprintln!("gorky17: Direct3D on Metal: on battery: {samples}x multisampling"),
+            Power::Standard => eprintln!("gorky17: Direct3D on Metal: settings as asked"),
+        }
     }
 
     /// Shrinks the front and back twins (and the depths) into guest memory where the GPU drew,
