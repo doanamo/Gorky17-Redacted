@@ -148,7 +148,7 @@ group_smoke() {
     cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
     expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "8 passed"
-    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "5 passed"
+    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "6 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
     Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1

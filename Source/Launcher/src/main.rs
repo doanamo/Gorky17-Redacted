@@ -41,8 +41,8 @@ const INTRO: &str = include_str!("intro.txt");
 /// picture, 764 x 480).
 const PICTURE_HEIGHT: f32 = 120.0;
 
-/// The title's height, in points.
-const TITLE_HEIGHT: f32 = 64.0;
+/// The title's height, in points (its letters and the room for the glow around them).
+const TITLE_HEIGHT: f32 = 74.0;
 
 /// The text sizes, in points: descriptions are body text, not egui's small text.
 const BODY: f32 = 15.0;
@@ -71,7 +71,7 @@ struct Launcher {
     /// Each replay's picture (by folder) and the turn picked to start at.
     pictures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     picked_turns: HashMap<PathBuf, usize>,
-    /// "GORKY 17" in our block letters (lettering.rs).
+    /// "GORKY 17" in our steel letters (lettering.rs).
     title: egui::TextureHandle,
 }
 
@@ -164,7 +164,7 @@ impl Launcher {
         }
     }
 
-    /// The title: "GORKY 17" in our block letters (the game's logo is too small a picture).
+    /// The title: "GORKY 17" in our steel letters (the game's logo is too small a picture).
     fn title_ui(&self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             let size = self.title.resolution_vec2() * (TITLE_HEIGHT / self.title.resolution_vec2().y);
