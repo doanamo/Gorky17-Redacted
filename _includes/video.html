@@ -1,0 +1,13 @@
+{%- comment -%}
+A clip played by the browser (MP4, H.264, for every browser). Short clips only: keep each under a few tens of MB.
+  src       file name (joined to site.media_url) or full address
+  poster    picture shown before it plays
+  caption   optional line under it (Markdown)
+  loop      "true" for a silent looping clip that starts by itself (motion demos)
+{%- endcomment -%}
+<figure class="clip">
+<video {% if include.loop == "true" %}autoplay muted loop playsinline{% else %}controls{% endif %} preload="metadata"{% if include.poster %} poster="{% include media-url.html file=include.poster %}"{% endif %}>
+<source src="{% include media-url.html file=include.src %}" type="video/mp4">
+</video>
+  {% if include.caption %}<figcaption>{{ include.caption | markdownify | remove: '<p>' | remove: '</p>' }}</figcaption>{% endif %}
+</figure>

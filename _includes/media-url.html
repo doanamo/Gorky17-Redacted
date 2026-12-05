@@ -1,0 +1,4 @@
+{%- comment -%} Turns a file name into its address: kept as is when it is a full address or starts with "/" (a file in this site), else joined to site.media_url. Usage: include media-url.html file="x.png" {%- endcomment -%}
+{%- assign f = include.file -%}
+{%- assign first = f | slice: 0 -%}
+{%- if f contains '://' -%}{{ f }}{%- elsif first == '/' -%}{{ f | relative_url }}{%- else -%}{{ site.media_url }}/{{ f }}{%- endif -%}
