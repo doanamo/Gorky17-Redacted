@@ -1,5 +1,5 @@
-//! The Saves tab's list: the game's saves in `Saves/` (`RUNTIME.md`, "The launcher"), newest
-//! first (the load menu's slots and the quick save), each with its picture; Load starts the
+//! The Saves tab's list: the game's saves in `Saves/` (`RUNTIME.md`, "The launcher"), the quick
+//! save on top and the load menu's slots newest first, each with its picture; Load starts the
 //! game straight into one (`--load`, with the intro videos skipped).
 //!
 //! The game names its saves by slot only (`N.sav` and `N.sav.dat`, with the load menu's picture
@@ -52,7 +52,7 @@ pub fn delete(folder: &Path, save: &Save) -> Result<(), String> {
     Ok(())
 }
 
-/// The saves in `folder`, newest first.
+/// The saves in `folder`: the quick save, then the others newest first.
 pub fn list(folder: &Path) -> Vec<Save> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
     let mut saves: Vec<Save> = entries
@@ -82,7 +82,9 @@ pub fn list(folder: &Path) -> Vec<Save> {
             })
         })
         .collect();
-    saves.sort_by(|a, b| b.written.cmp(&a.written));
+    // The quick save first, as the port's load menu shows it on top, then the newest first.
+    let quick = QUICK_SLOT.to_string();
+    saves.sort_by(|a, b| (b.name == quick).cmp(&(a.name == quick)).then(b.written.cmp(&a.written)));
     saves
 }
 
@@ -115,8 +117,8 @@ mod tests {
             let file = std::fs::File::options().write(true).open(folder.join(name)).unwrap();
             file.set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
         };
-        set("2.sav", 30);
-        set("31.sav", 10);
+        set("2.sav", 10);
+        set("31.sav", 30);
         set("battle.sav", 20);
         let saves = list(&folder);
         let labels: Vec<&str> = saves.iter().map(|s| s.label.as_str()).collect();
