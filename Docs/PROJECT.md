@@ -16,7 +16,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 1. **Static recompilation:** `gorky17.exe`'s x86 code is translated to C and built with clang. The Windows parts (Win32, DirectDraw, Miles, video) are replaced by our **runtime in Rust**.
 2. **Get the game fully working** this way (done: Phases 0–4).
 3. **Improve it, fix it and add features by progressive hooking:** free-form tasks from `TODO.md`.
-4. **Release** (`TODO.md`, Release).
+4. **Release:** packaged for Mac with prebuilt binaries, never the game's files.
 
 ## Known facts
 
