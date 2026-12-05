@@ -1,15 +1,16 @@
-//! save_info.rs: a file `NAME.sav.txt` beside each save the game writes (`SaveGame\NAME.sav`),
-//! so the launcher's Saves tab can show what the save itself doesn't tell it.
+//! save_info.rs: a file `N.sav.txt` beside each save the game writes to a slot
+//! (`SaveGame\N.sav`), so the launcher's Saves tab can show what the save itself doesn't tell
+//! it.
 //!
 //! **The original** writes a save with `save_game(path, name)` (`f_00472020`): the save menu's
 //! slots, the quick save (quick_save.rs) and the battle autosave (`battle.sav`, as a battle is
 //! entered). The name the player typed goes into the save's encoded data only, and nothing says
 //! which build wrote it.
 //!
-//! **Here** `save_game` is hooked: after the original, `NAME.sav.txt` gets the typed name, the
-//! local time it was saved and the build (`built` and `commit` from `Build.txt` beside the
-//! program, as battle replays record it). The game never reads it: it only probes its saves by
-//! name. Written whole (a temporary file renamed).
+//! **Here** `save_game` is hooked: after the original, a numbered slot's `N.sav.txt` gets the
+//! typed name, the local time it was saved and the build (`built` and `commit` from `Build.txt`
+//! beside the program, as battle replays record it). The game never reads it: it only probes
+//! its saves by name. Written whole (a temporary file renamed).
 
 use bridge::menu::save_game;
 use bridge::{Flow, GameStr};
@@ -18,6 +19,11 @@ use bridge::{Flow, GameStr};
 pub fn save(path: GameStr, name: GameStr) -> Flow {
     save_game::original(path, name);
     let windows_path = path.to_string_lossy();
+    // Only the slots the load menu shows (not the battle autosave, battle.sav).
+    let slot = windows_path.rsplit('\\').next().and_then(|f| f.strip_suffix(".sav")).is_some_and(|n| n.parse::<u32>().is_ok());
+    if !slot {
+        return Flow::Done(());
+    }
     let Some(file) = crate::state().files.host_path(&windows_path) else {
         eprintln!("gorky17: save info: no {windows_path} after saving");
         return Flow::Done(());

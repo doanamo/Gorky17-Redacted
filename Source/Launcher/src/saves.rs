@@ -1,13 +1,13 @@
 //! The Saves tab's list: the game's saves in `Saves/` (`RUNTIME.md`, "The launcher"), newest
-//! first, each with its picture; Load starts the game straight into one (`--load`, with the intro
-//! videos skipped).
+//! first (the load menu's slots and the quick save), each with its picture; Load starts the
+//! game straight into one (`--load`, with the intro videos skipped).
 //!
 //! The game names its saves by slot only (`N.sav` and `N.sav.dat`, with the load menu's picture
-//! `N.bmp`): slots 1 to 30 are the save menu's, 31 the quick save (F5), and `battle.sav` the
-//! autosave the game writes as a battle is entered. The name the player typed is inside the
-//! save's encoded data; the game writes it, the time and its build into `N.sav.txt` beside the
-//! save (save_info.rs), which the list shows. A save without one (written by an older build)
-//! shows its slot and how long ago it was written.
+//! `N.bmp`): slots 1 to 30 are the save menu's, 31 the quick save (F5). The battle autosave
+//! (`battle.sav`, written as a battle is entered) is left out: the game's load menu never shows
+//! it. The name the player typed is inside the save's encoded data; the game writes it, the
+//! time and its build into `N.sav.txt` beside the save (save_info.rs), which the list shows. A
+//! save without one (written by an older build) shows its slot and how long ago it was written.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -17,9 +17,9 @@ const QUICK_SLOT: u32 = 31;
 
 /// A save of the list.
 pub struct Save {
-    /// The save's name for `--load`: the slot's number, or `battle`.
+    /// The save's name for `--load`: the slot's number.
     pub name: String,
-    /// What the list calls it: "Slot 3", "Quick save", "Battle autosave".
+    /// What the list calls it: "Slot 3", "Quick save".
     pub label: String,
     /// When it was written (its `.sav`).
     pub written: SystemTime,
@@ -63,7 +63,6 @@ pub fn list(folder: &Path) -> Vec<Save> {
             let label = match name.parse::<u32>() {
                 Ok(QUICK_SLOT) => "Quick save".to_string(),
                 Ok(n) if (1..QUICK_SLOT).contains(&n) => format!("Slot {n}"),
-                _ if name == "battle" => "Battle autosave".to_string(),
                 _ => return None,
             };
             let written = entry.metadata().and_then(|m| m.modified()).ok()?;
@@ -121,15 +120,15 @@ mod tests {
         set("battle.sav", 20);
         let saves = list(&folder);
         let labels: Vec<&str> = saves.iter().map(|s| s.label.as_str()).collect();
-        assert_eq!(labels, ["Quick save", "Battle autosave", "Slot 2"]);
-        assert_eq!(saves[2].name, "2");
-        assert_eq!(saves[2].picture, folder.join("2.bmp"));
-        assert_eq!(saves[2].typed, "");
+        assert_eq!(labels, ["Quick save", "Slot 2"]);
+        assert_eq!(saves[1].name, "2");
+        assert_eq!(saves[1].picture, folder.join("2.bmp"));
+        assert_eq!(saves[1].typed, "");
         std::fs::write(folder.join("31.sav.txt"), "# comment\nname szybki zapis\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
         let quick = &list(&folder)[0];
         assert_eq!((quick.label.as_str(), quick.typed.as_str(), quick.saved.as_str(), quick.built.as_str(), quick.commit.as_str()), ("Quick save", "", "2026-12-05 21-30-19", "2026-12-05 21-29-52", "e9c52c0d00"));
         // Deleting takes every file of the save and leaves the others.
-        delete(&folder, &list(&folder)[2]).unwrap();
+        delete(&folder, &list(&folder)[1]).unwrap();
         let mut left: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["31.sav", "31.sav.txt", "40.sav", "battle.sav", "replay.sav"]);

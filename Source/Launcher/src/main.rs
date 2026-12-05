@@ -381,7 +381,7 @@ impl Launcher {
                             let size = texture.resolution_vec2();
                             ui.add(egui::Image::new((texture.id(), size * (height / size.y))));
                         }
-                        // No N.bmp: a blank of the load menu's picture size (213 x 160).
+                        // No N.bmp (a save cut short): a blank of the load menu's picture size (213 x 160).
                         None => {
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 213.0 / 160.0, height), egui::Sense::hover());
                             ui.painter().rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
