@@ -1,7 +1,7 @@
 //! Our block letters for the launcher's title and icon: tall, condensed and square-cut (a heavy
 //! industrial style in the spirit of the game's title, drawn by us). Each letter is a set of
 //! shapes, each shape one or more rings (an outline and its holes, even-odd), in letter units:
-//! 40 wide (a space 20), 100 high, y down, 12 between letters. A pixel's coverage is the share of
+//! 40 wide (the G 48, a space 20), 100 high, y down, 12 between letters. A pixel's coverage is the share of
 //! its 4 × 4 samples inside a shape, which gives smooth edges at any size.
 
 type Ring = Vec<(f32, f32)>;
@@ -16,7 +16,8 @@ const SPACE: f32 = 20.0;
 fn letter(letter: char) -> (Vec<Shape>, f32) {
     let ring = |points: &[(f32, f32)]| points.to_vec();
     let shapes: Vec<Shape> = match letter {
-        'G' => vec![vec![ring(&[(8.0, 0.0), (40.0, 0.0), (40.0, 26.0), (26.0, 26.0), (26.0, 14.0), (14.0, 14.0), (14.0, 86.0), (26.0, 86.0), (26.0, 62.0), (20.0, 62.0), (20.0, 48.0), (40.0, 48.0), (40.0, 100.0), (8.0, 100.0), (0.0, 92.0), (0.0, 8.0)])]],
+        // The G is wider (48), so its inside and its spur have room.
+        'G' => return (vec![vec![ring(&[(8.0, 0.0), (48.0, 0.0), (48.0, 26.0), (34.0, 26.0), (34.0, 14.0), (14.0, 14.0), (14.0, 86.0), (34.0, 86.0), (34.0, 62.0), (26.0, 62.0), (26.0, 48.0), (48.0, 48.0), (48.0, 100.0), (8.0, 100.0), (0.0, 92.0), (0.0, 8.0)])]], 48.0),
         'O' => vec![vec![
             ring(&[(8.0, 0.0), (32.0, 0.0), (40.0, 8.0), (40.0, 92.0), (32.0, 100.0), (8.0, 100.0), (0.0, 92.0), (0.0, 8.0)]),
             ring(&[(14.0, 14.0), (26.0, 14.0), (26.0, 86.0), (14.0, 86.0)]),
@@ -154,9 +155,9 @@ mod tests {
         let (width, height, rgba) = text_picture("GORKY 17", 50);
         assert_eq!(height, 50);
         assert!(width > 180 && rgba.chunks(4).any(|p| p[3] == 255) && rgba.chunks(4).any(|p| p[3] == 0));
-        // O's hole is open: the middle of the O (letter 2: x 52..92) is transparent.
+        // O's hole is open: the middle of the O (letter 2: x 60..100) is transparent.
         let scale = 0.5;
-        let (x, y) = ((72.0 * scale) as usize, 25);
+        let (x, y) = ((80.0 * scale) as usize, 25);
         assert_eq!(rgba[(y * width + x) * 4 + 3], 0);
     }
 }
