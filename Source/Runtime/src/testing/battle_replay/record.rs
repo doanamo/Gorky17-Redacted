@@ -64,7 +64,21 @@ pub fn current_dir() -> Option<PathBuf> {
 pub fn begin(level: &str, saved: bool) {
     let Some(config) = super::config() else { return };
     let date = crate::platform::clock::mac_local_time();
-    let stamp = format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute, date.second);
+    let text = |d: &crate::platform::clock::Date| format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", d.year, d.month, d.day, d.hour, d.minute, d.second);
+    let stamp = text(&date);
+    // The build: the program file's date (the build renames a new program into place) and the
+    // commit it was built from (Commit.txt beside it, written by BuildGame.sh).
+    let exe = std::env::current_exe().ok();
+    let built = exe
+        .as_ref()
+        .and_then(|e| std::fs::metadata(e).and_then(|m| m.modified()).ok())
+        .map(|t| text(&crate::platform::clock::local_time_of(t)))
+        .unwrap_or_else(|| "unknown".into());
+    let commit = exe
+        .and_then(|e| std::fs::read_to_string(e.with_file_name("Commit.txt")).ok())
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty() && !c.contains(char::is_whitespace))
+        .unwrap_or_else(|| "unknown".into());
     let minute = format!("{:04}-{:02}-{:02}_{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute);
     let made = claim(&config.folder, &minute, &mut random_tag).and_then(|dir| {
         std::fs::create_dir(dir.join("turns"))?;
@@ -98,7 +112,7 @@ pub fn begin(level: &str, saved: bool) {
     eprintln!("gorky17: replay: recording {}", dir.display());
     *RECORDER.lock().unwrap() = Some(Recorder { dir, file, items: BTreeMap::new(), holding: BTreeMap::new(), base: None, pictured: false });
     write("# Gorky 17 battle replay (RUNTIME.md, \"Battle replays\"; Source/Verify/Repro/ReplayBattle.sh plays it)");
-    for (key, value) in [("version", "1".to_string()), ("level", word(level)), ("entered", entered.into()), ("recorded", stamp)] {
+    for (key, value) in [("version", "1".to_string()), ("level", word(level)), ("entered", entered.into()), ("recorded", stamp), ("built", built), ("commit", commit)] {
         write(&Line::Header(key.into(), value).to_string());
     }
 }

@@ -521,7 +521,7 @@ group_replay() {
     local rec; rec="$(find "$d/saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "first battle recorded: entered from its save, start save copied" "$(grep '^entered ' "$rec/replay.txt") $(ls "$rec" | grep -c '^start\.')" "entered save 2"
     expect "first battle recorded: turns" "$(grep '^turn ' "$rec/replay.txt" | cut -d' ' -f2-3 | paste -sd, -)" "start seed,1 heroes,1 enemies,2 heroes,2 enemies,3 heroes"
-    expect "first battle recorded: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded) ' | cut -d' ' -f1-2 | paste -sd, -)" \
+    expect "first battle recorded: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded|built|commit) ' | cut -d' ' -f1-2 | paste -sd, -)" \
         "walk sullivan,attack sullivan,end seed,defend sullivan,end seed"
     expect "first battle recorded: a snapshot a turn" "$(ls "$rec/turns" | paste -sd, -)" \
         "000-start.txt,001-enemies.txt,001-heroes.txt,002-enemies.txt,002-heroes.txt,003-heroes.txt"
@@ -597,7 +597,7 @@ group_replay() {
     expect "level-up: its line, Sullivan's level, luck and accuracy" \
         "$(grep '^levelup ' "$rec/replay.txt" | sed 's/ seed .*//') $(awk '/^hero sullivan/{p=1; next} /^[a-z]/{p=0} p && /var (level|luck|accuracy) /{print $3}' "$rec/turns/001-enemies.txt" | paste -sd' ' -)" \
         "levelup sullivan 0 0 2 1 0 0 f91 f32 2"
-    expect "level-up: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded) ' | cut -d' ' -f1-2 | paste -sd, -)" \
+    expect "level-up: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded|built|commit) ' | cut -d' ' -f1-2 | paste -sd, -)" \
         "walk sullivan,attack sullivan,levelup sullivan,select ovitz,end seed,defend ovitz,end seed"
     expect "level-up: played" "$(play "$d/levelup_play.txt" - --deterministic)" "code 0: 6 turn boundaries compared, 0 differed"
     expect "level-up: its own replay the same" "$(same_replay "$rec" "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)")" yes
