@@ -45,8 +45,10 @@ const MAX_SAMPLES: usize = 2048;
 /// scenery lie far off, 0.02–0.3).
 const KEEP: f32 = 0.01;
 /// The fewest samples for a fit, and the depth spread a slope needs; with less, the slope stays 1
-/// and only the offset is measured.
-const MIN_SAMPLES: usize = 4;
+/// and only the offset is measured. Three, so that a battle's first frame (three heroes' feet)
+/// already gives the slope: with a fourth needed, the shadows moved once a fraction of a second
+/// into the battle, when it came.
+const MIN_SAMPLES: usize = 3;
 const MIN_SPREAD: f32 = 0.03;
 
 /// Scenery Z = `slope` · camera depth + `offset` (camera depth = −camera z, as the characters'
@@ -166,9 +168,9 @@ fn refine(samples: &[(f32, f32)], mut line: Line) -> (Line, usize) {
 
 struct State {
     calibration: Calibration,
-    /// Per caster, how far the scenery's Z under its feet lies off the line (`before_draw`;
-    /// `feet_offset`), eased over the frames it is measured.
-    feet_offsets: HashMap<Object, f32>,
+    /// Per caster, its feet's camera depth and the scenery's Z under them (`before_draw`;
+    /// `feet_offset`), eased over the frames they are measured.
+    feet_offsets: HashMap<Object, (f32, f32)>,
     /// Feet waiting for their caster's first draw: (object, screen x, y, camera depth).
     pending: Vec<(Object, f32, f32, f32)>,
     /// Draws since the last log line (`--log-shadow`).
@@ -224,11 +226,18 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
         // (feet behind scenery lie far off), against the smoothed ground the shadow pass rebuilds:
         // the raw Z-buffer's steps (0.002-0.004) would make the offset flip whenever an idle
         // caster's feet sway across one, and its shadow slide back and forth. Eased as well, for
-        // what is left of the steps while walking.
+        // what is left of the steps while walking. Kept as the depths themselves, so that the
+        // offset follows a refitted line at once (`feet_offset`).
         let line = s.calibration.current();
-        let off = smoothed_depth(zbuffer, x, y, w as i32, h as i32) - (line.slope * depth + line.offset);
-        if off.abs() < KEEP {
-            s.feet_offsets.entry(object).and_modify(|o| *o += FEET_EASE * (off - *o)).or_insert(off);
+        let ground = smoothed_depth(zbuffer, x, y, w as i32, h as i32);
+        if (ground - (line.slope * depth + line.offset)).abs() < KEEP {
+            s.feet_offsets
+                .entry(object)
+                .and_modify(|(d, z)| {
+                    *d += FEET_EASE * (depth - *d);
+                    *z += FEET_EASE * (ground - *z);
+                })
+                .or_insert((depth, ground));
         }
         if crate::state().log_shadow {
             s.logged += 1;
@@ -302,7 +311,7 @@ pub fn scenery_line() -> Line {
     with(|s| s.calibration.current())
 }
 
-/// How fast a caster's offset follows its new measurements (a share per draw).
+/// How fast a caster's feet depths follow their new measurements (a share per draw).
 const FEET_EASE: f32 = 0.2;
 
 /// How far the scenery's Z under this caster's feet lies off the location's line (Z units), if
@@ -313,7 +322,10 @@ const FEET_EASE: f32 = 0.2;
 /// dozen pixels off them; the shadow pass bends the ground's line to each caster's offset near
 /// its feet (`renderer.metal`, `fragment_shadow`).
 pub fn feet_offset(object: Object) -> Option<f32> {
-    with(|s| s.feet_offsets.get(&object).copied())
+    with(|s| {
+        let line = s.calibration.current();
+        s.feet_offsets.get(&object).map(|&(d, z)| z - (line.slope * d + line.offset))
+    })
 }
 
 /// Marks a caster's offset as unknown for the shader (`feet_offset`).
