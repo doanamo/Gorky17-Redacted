@@ -18,10 +18,22 @@
 //! of more than JUMP units or a turn of more than TURN radians in one tick (a character placed
 //! somewhere), values changed outside a tick. Several ticks between drawings (a slow frame, up
 //! to MAX_GAP): the move over them is spread evenly (`after_gap`), so the blend goes on.
+//!
+//! **A character another one holds** (the Cutter Pill lifts its target on its claw): the holder's
+//! draw state `DRAW_HOLDING` moves the held one to an attachment of its model over 10 ticks
+//! (`hold_weight` rising by 0.1 a tick), keeps it there, and `DRAW_RELEASING` lets it go back the
+//! same way. The holder's drawing works out the attachment in the pose it has just drawn and sets
+//! the held one's draw offset to (attachment − its place) × the weight; the held one, drawn after
+//! it in the object list, is drawn there. Held, it follows the blended hand already, but the
+//! weight steps once a tick: lifted and put down in 10 steps of a few units. So the weight is
+//! blended too, and on the tick the release ends (the game clears the state, the weight and the
+//! offset at once) the last offset is drawn shrinking to nothing, as the next step would have.
+//!
 //! `--no-smooth-characters` turns this off (the original). With `--log-camera` (a study) a line per
-//! character and drawing: the tick's values and the ones shown.
+//! character and drawing: the tick's values and the ones shown, and one per hold.
 
 use bridge::Var;
+use bridge::characters::{Character, DRAW_HOLDING, DRAW_RELEASING};
 use bridge::world::{Point, WorldObject, objects};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,8 +53,24 @@ struct Track {
     current: [f32; 4],
 }
 
+/// A holder's hold (`DRAW_HOLDING`, `DRAW_RELEASING`) over the ticks.
+#[derive(Clone, Copy)]
+struct Hold {
+    tick: u32,
+    held: Character,
+    previous: f32,
+    current: f32,
+    /// The weight this drawing shows.
+    shown: f32,
+    /// The held one's draw offset per unit of weight, as the holder's last drawing set it.
+    per_weight: Option<[f32; 3]>,
+    /// The game has ended the release on `tick`: the last offset is drawn shrinking.
+    ended: bool,
+}
+
 thread_local! {
     static TRACKS: RefCell<HashMap<WorldObject, Track>> = RefCell::new(HashMap::new());
+    static HOLDS: RefCell<HashMap<WorldObject, Hold>> = RefCell::new(HashMap::new());
     /// Values written for the drawing in progress: (where, shown, the tick's).
     static WRITTEN: RefCell<Vec<(Var<f32>, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
@@ -108,10 +136,10 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 if here.enabled().get() == 0 {
                     continue;
                 }
-                let Some(at) = here.as_character().and_then(|c| c.placement()) else {
-                    continue;
-                };
+                let Some(character) = here.as_character() else { continue };
+                let Some(at) = character.placement() else { continue };
                 seen.push(here);
+                hold_before_draw(here, character, tick, fraction, blend_now, &mut written);
                 let now = at.map(|v| v.get());
                 let t = tracks.entry(here).or_insert(Track { tick, previous: now, current: now });
                 let gap = tick.wrapping_sub(t.tick);
@@ -147,6 +175,91 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
         });
         tracks.retain(|k, _| seen.contains(k));
     });
+    HOLDS.with(|holds| holds.borrow_mut().retain(|k, _| seen.contains(k)));
+}
+
+/// The scalar `previous` to `current` at `fraction`.
+fn mix(previous: f32, current: f32, fraction: f32) -> f32 {
+    let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 1.0 };
+    if f >= 1.0 { current } else { previous + (current - previous) * f }
+}
+
+/// A holder's part of `before_draw`: its hold weight blended between ticks, or, on the tick its
+/// release has ended, the held one's last offset drawn shrinking.
+fn hold_before_draw(
+    here: WorldObject,
+    holder: Character,
+    tick: u32,
+    fraction: f32,
+    blend_now: bool,
+    written: &mut Vec<(Var<f32>, f32, f32)>,
+) {
+    HOLDS.with(|holds| {
+        let mut holds = holds.borrow_mut();
+        let state = holder.draw_state().get();
+        let held = holder.held().get_checked();
+        let holding = state == DRAW_HOLDING || state == DRAW_RELEASING;
+        match held.filter(|_| holding && holder.hold_attachment().get() >= 0) {
+            Some(held) => {
+                let w = holder.hold_weight().get();
+                let fresh = Hold { tick, held, previous: w, current: w, shown: w, per_weight: None, ended: false };
+                let h = holds.entry(here).or_insert(fresh);
+                if h.ended || h.held != held {
+                    *h = fresh;
+                }
+                let gap = tick.wrapping_sub(h.tick);
+                if gap == 1 {
+                    h.previous = h.current;
+                    h.current = w;
+                } else if (2..=MAX_GAP).contains(&gap) {
+                    h.previous = w - (w - h.current) / gap as f32;
+                    h.current = w;
+                } else if !(gap == 0 && w == h.current) {
+                    *h = Hold { per_weight: h.per_weight, ..fresh };
+                }
+                h.tick = tick;
+                h.shown = if blend_now { mix(h.previous, h.current, fraction) } else { w };
+                if h.shown != w {
+                    holder.hold_weight().set(h.shown);
+                    written.push((holder.hold_weight(), h.shown, w));
+                }
+            }
+            None => {
+                let Some(h) = holds.get_mut(&here) else { return };
+                if !h.ended {
+                    // The release ended on this tick if the last tick still showed some weight.
+                    if !blend_now || tick.wrapping_sub(h.tick) != 1 || h.current <= 0.0 || h.per_weight.is_none() {
+                        holds.remove(&here);
+                        return;
+                    }
+                    *h = Hold { tick, previous: h.current, current: 0.0, ended: true, ..*h };
+                }
+                if tick != h.tick {
+                    holds.remove(&here);
+                    return;
+                }
+                let Some(per_weight) = h.per_weight else { return };
+                h.shown = mix(h.previous, 0.0, fraction);
+                let offsets = [h.held.draw_offset_x(), h.held.draw_offset_y(), h.held.draw_offset_z()];
+                for i in 0..3 {
+                    let (var, shown) = (offsets[i], per_weight[i] * h.shown);
+                    let game = var.get();
+                    var.set(shown);
+                    written.push((var, shown, game));
+                }
+            }
+        }
+        if crate::state().log_camera
+            && let Some(h) = holds.get(&here)
+        {
+            eprintln!(
+                "gorky17: characters: tick {tick} hold weight {} shown {}{}",
+                holder.hold_weight().get(),
+                h.shown,
+                if h.ended { " (released)" } else { "" }
+            );
+        }
+    });
 }
 
 /// True if this drawing has set one of a point's coordinates (effects.rs leaves them alone).
@@ -155,8 +268,17 @@ pub fn written(point: Point) -> bool {
     WRITTEN.with(|w| w.borrow().iter().any(|e| coordinates.contains(&e.0)))
 }
 
-/// After the drawing: the tick's values back, where the drawing left ours.
+/// After the drawing: the tick's values back, where the drawing left ours. Each hold's offset per
+/// unit of weight is kept from the drawing, for the end of a release.
 pub fn after_draw() {
+    HOLDS.with(|holds| {
+        for h in holds.borrow_mut().values_mut() {
+            if !h.ended && h.shown > 0.01 {
+                let offset = [h.held.draw_offset_x().get(), h.held.draw_offset_y().get(), h.held.draw_offset_z().get()];
+                h.per_weight = Some(offset.map(|v| v / h.shown));
+            }
+        }
+    });
     WRITTEN.with(|written| {
         for (at, shown, tick) in written.borrow_mut().drain(..).rev() {
             if at.get().to_bits() == shown.to_bits() {
@@ -168,7 +290,15 @@ pub fn after_draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{after_gap, blend, jumped, turn};
+    use super::{after_gap, blend, jumped, mix, turn};
+
+    #[test]
+    fn mixes_the_hold_weight() {
+        assert!((mix(0.3, 0.4, 0.5) - 0.35).abs() < 1e-6);
+        assert_eq!(mix(0.3, 0.4, 1.0), 0.4);
+        assert_eq!(mix(0.1, 0.0, 0.0), 0.1);
+        assert_eq!(mix(0.1, 0.0, f32::NAN), 0.0);
+    }
 
     #[test]
     fn gap_spreads_the_move() {

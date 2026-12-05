@@ -24,7 +24,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Interface at the mouse**: drawn where the mouse is now. `ui_mouse.rs`. Off: `--no-smooth-mouse`.
 - **Frames timed by the display**: everything between ticks is blended at the time of the refresh each frame waits for, not when its drawing starts, so steady moves step evenly. `frame_time.rs`. Off: `--fraction-at-draw`.
 - **Camera**: smooth between whole pixels on Direct3D, scripted pans (DOLLY, glides) and the follow included, its speed changing smoothly across ticks; cuts are not blended. `camera.rs`. Off: `--no-smooth-camera` (`--whole-pixel-camera`).
-- **Characters**: position and angle. `characters.rs`. Off: `--no-smooth-characters`.
+- **Characters**: position and angle, and a character lifted by another (the Cutter Pill's claw). `characters.rs`. Off: `--no-smooth-characters`.
 - **Selection brackets** around the active hero follow the hero as drawn. `screen_rects.rs`. Off: `--no-smooth-brackets`.
 - **Flames and state labels** over characters (burning, poisoned, ...) follow them as drawn, also while the camera moves. `screen_rects.rs`. Off: `--no-smooth-status`.
 - **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--no-smooth-projectiles`.

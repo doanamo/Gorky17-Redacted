@@ -48,10 +48,18 @@ pub struct Character {
     /// fade's end) for any other but its idle and attack.
     #[at(0x311c)]
     opacity: i32,
-    /// Its drawing state (`character_draw`): 0 plain, `DRAW_ELECTRIFIED`, 3 and 4 with an
-    /// attachment placed, 6 fading by +0x3260; set by its queued actions.
+    /// Its drawing state (`character_draw`): 0 plain, `DRAW_ELECTRIFIED`, `DRAW_HOLDING`,
+    /// `DRAW_RELEASING`, 6 fading by +0x3260; set by its queued actions.
     #[at(0x3120)]
     draw_state: u32,
+    /// In `DRAW_HOLDING` and `DRAW_RELEASING`: the attachment of its model that holds `held`
+    /// (-1 when none; the Cutter Pill's lift).
+    #[at(0x3128)]
+    hold_attachment: i32,
+    /// How far `held` is drawn moved to the attachment, 0 to 1: the draw state's tick
+    /// (`f_00497150`) adds 0.1 a tick while holding and takes 0.1 while releasing.
+    #[at(0x312c)]
+    hold_weight: f32,
     /// The angle (radians) its turn goes to: set when a turn (action 0x12) or a walk step (0x11)
     /// starts, from the step or the direction of the next square.
     #[at(0x31d4)]
@@ -60,6 +68,23 @@ pub struct Character {
     /// its script's rotSpeed, set with turn_target; `character_turn_step` reads it.
     #[at(0x31d8)]
     turn_speed: f32,
+    /// What its drawing adds to x, y, z and the angle (`character_draw_model`): 0 but while
+    /// another character holds it, whose drawing sets x, y and z to
+    /// (the holder's attachment − its place) × the holder's `hold_weight`, z lifted by the
+    /// holder's `hold_lift`.
+    #[at(0x31f4)]
+    draw_offset_x: f32,
+    #[at(0x31f8)]
+    draw_offset_y: f32,
+    #[at(0x31fc)]
+    draw_offset_z: f32,
+    /// In `DRAW_HOLDING` and `DRAW_RELEASING`: the height added to the attachment's point.
+    #[at(0x3210)]
+    hold_lift: f32,
+    /// In `DRAW_HOLDING` and `DRAW_RELEASING`: the character it holds (`f_00496d10` finds it by
+    /// name when the draw state starts).
+    #[at(0x3248)]
+    held: Option<Character>,
     /// The nearest depth of its model on screen (`character_screen_rect` sets it with the
     /// rectangle; the status draw puts the "Flame" sprite at it).
     #[at(0x325c)]
@@ -343,6 +368,13 @@ pub fn character_draw(this: Character);
 
 /// The draw state of an electrified character (a stun gun's hit): `current.3df` moving over it.
 pub const DRAW_ELECTRIFIED: u32 = 2;
+/// Draw state: it holds `held` at an attachment, moving it there over 10 ticks
+/// (`hold_weight` rising); set when the step that starts it begins (`f_00496d10`).
+pub const DRAW_HOLDING: u32 = 3;
+/// Draw state: it lets `held` go back to its place over 10 ticks (`hold_weight` falling), then
+/// clears the draw state, the hold and `held`'s draw offset; the step that ends `DRAW_HOLDING`
+/// sets it (`f_00497100`).
+pub const DRAW_RELEASING: u32 = 4;
 
 /// A step in a character's action queue (0x108 bytes): its kind, then what the kind needs.
 /// A stun gun's hit (f_00491920, weapons 0x34, 0x37, 0x5c) queues on the target:
