@@ -74,7 +74,9 @@ pub fn list(folder: &Path) -> Vec<Save> {
                 label,
                 written,
                 picture: folder.join(format!("{name}.bmp")),
-                typed: field("name "),
+                // The quick save's name is the game's own text for it ("quick save" in the
+                // release's language), not the player's: the list calls it Quick save alone.
+                typed: if name == QUICK_SLOT.to_string() { String::new() } else { field("name ") },
                 saved: field("saved "),
                 built: field("built "),
                 commit: field("commit "),
@@ -123,9 +125,9 @@ mod tests {
         assert_eq!(saves[2].name, "2");
         assert_eq!(saves[2].picture, folder.join("2.bmp"));
         assert_eq!(saves[2].typed, "");
-        std::fs::write(folder.join("31.sav.txt"), "# comment\nname Before the port\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
+        std::fs::write(folder.join("31.sav.txt"), "# comment\nname szybki zapis\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
         let quick = &list(&folder)[0];
-        assert_eq!((quick.typed.as_str(), quick.saved.as_str(), quick.built.as_str(), quick.commit.as_str()), ("Before the port", "2026-12-05 21-30-19", "2026-12-05 21-29-52", "e9c52c0d00"));
+        assert_eq!((quick.label.as_str(), quick.typed.as_str(), quick.saved.as_str(), quick.built.as_str(), quick.commit.as_str()), ("Quick save", "", "2026-12-05 21-30-19", "2026-12-05 21-29-52", "e9c52c0d00"));
         // Deleting takes every file of the save and leaves the others.
         delete(&folder, &list(&folder)[2]).unwrap();
         let mut left: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
