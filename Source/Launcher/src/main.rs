@@ -362,7 +362,7 @@ impl Launcher {
         ui.heading("Starting");
         ui.separator();
         if let Some((built, commit)) = game::build(&self.program) {
-            ui.label(egui::RichText::new(format!("Game built {built}")).weak());
+            ui.label(egui::RichText::new(format!("Build {built}")).weak());
             ui.label(egui::RichText::new(format!("Commit {commit}")).weak());
         }
         self.fullscreen_ui(ui);
@@ -446,7 +446,7 @@ impl Launcher {
                         let saved = if save.saved.is_empty() { saves::age(save.written, now) } else { save.saved.clone() };
                         ui.label(egui::RichText::new(format!("Saved {saved}")).weak());
                         if !save.built.is_empty() || !save.commit.is_empty() {
-                            ui.label(egui::RichText::new(format!("Game built {}", save.built)).weak());
+                            ui.label(egui::RichText::new(format!("Build {}", save.built)).weak());
                             ui.label(egui::RichText::new(format!("Commit {}", save.commit)).weak());
                         }
                         ui.horizontal(|ui| {
@@ -566,7 +566,7 @@ impl Launcher {
                         ui.label(egui::RichText::new(&replay.level).strong());
                         ui.label(egui::RichText::new(format!("Recorded {}", replay.recorded)).weak());
                         if !replay.built.is_empty() || !replay.commit.is_empty() {
-                            ui.label(egui::RichText::new(format!("Game built {}", replay.built)).weak());
+                            ui.label(egui::RichText::new(format!("Build {}", replay.built)).weak());
                             ui.label(egui::RichText::new(format!("Commit {}", replay.commit)).weak());
                         }
                         if replay.turns.is_empty() {
