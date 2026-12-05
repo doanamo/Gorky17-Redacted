@@ -19,13 +19,13 @@ use std::path::PathBuf;
 /// The tabs and the sections of Settings.ini each shows.
 const TABS: &[(&str, &[&str])] = &[
     ("Start", &[]),
+    ("Saves", &[]),
     ("Display", &["Display", "Widescreen"]),
     ("Graphics", &["Picture", "Textures", "Effects", "Models", "Shadows", "Motion"]),
     ("Gameplay", &["Gameplay", "AI", "Difficulty", "Battle pace", "Fixes"]),
     ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
     ("Audio", &["Audio"]),
     ("Video", &["Video"]),
-    ("Saves", &[]),
     ("Replays", &["Replays"]),
 ];
 
