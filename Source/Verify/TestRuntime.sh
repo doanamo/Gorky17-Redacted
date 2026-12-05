@@ -67,7 +67,7 @@ mkdir -p "$out"
 export LC_COLLATE=C
 source Tools/Analysis/Scripts/Expect.sh
 
-P=Build/gorky17
+P=Build/Game
 KEPT_SAVE=Build/Repro/Battle/SaveGame
 SAVE_FILES="1.sav 1.sav.dat 1.bmp"
 
@@ -173,7 +173,7 @@ group_smoke() {
 
 group_build() {
     local d="$out/build"; mkdir -p "$d"
-    local B="$d/Build" PB="$d/Build/gorky17"
+    local B="$d/Build" PB="$d/Build/Game"
     rm -rf "$B/Generated" "$B/Objects"  # a fresh build (FFmpeg is kept): BuildGame.sh would otherwise reuse them
     Source/BuildGame.sh "$B" > "$d/build_game.txt" 2>&1 || true
     expect "fresh build in its own folder"     "$(test -x "$PB" && echo yes)" yes
@@ -898,7 +898,7 @@ group_native() {
         "gorky17: crash: Segmentation fault: 11 at native address 0x0 in host_crash+"
 }
 
-# Builds Build/gorky17 (BuildGame.sh), unless a group is only `build`/`native` or `all` built it.
+# Builds Build/Game (BuildGame.sh), unless a group is only `build`/`native` or `all` built it.
 build_program() {
     [ $no_build = yes ] && return 0
     echo "== Build the game (BuildGame.sh, Build/)"

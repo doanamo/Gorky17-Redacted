@@ -16,7 +16,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 saves="${1:?usage: Tools/RepairSaveHealth.sh SAVES_FOLDER}"
 [ -d "$saves" ] || { echo "no saves folder $saves"; exit 1; }
-if pgrep -f "gorky17.*--saves $saves( |$)" > /dev/null || { [ "$saves" = Saves ] && pgrep -x gorky17 > /dev/null; }; then
+if pgrep -f "Build/Game.*--saves $saves( |$)" > /dev/null || { [ "$saves" = Saves ] && pgrep -x Game > /dev/null; }; then
     echo "a game is running: close it first"; exit 1
 fi
 

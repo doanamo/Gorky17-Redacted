@@ -6,10 +6,10 @@
 #   3. the objects are combined into one                    -> <BuildDir>/Objects/game.o
 #   4. our own C (Source/Native/src: exceptions...) is compiled    -> <BuildDir>/Objects/native.o
 #   5. FFmpeg, for the videos (below: downloads and builds it once)  -> <BuildDir>/FFmpeg/
-#   6. the Rust runtime (Source/Runtime) links them all into the program  -> <BuildDir>/gorky17
+#   6. the Rust runtime (Source/Runtime) links them all into the program  -> <BuildDir>/Game
 #      (FFmpeg's libraries stay separate files, found next to the program: <BuildDir>/FFmpeg/lib)
 #   7. the launcher (Source/Launcher), which edits the settings and starts the program  -> <BuildDir>/Launcher
-# Run it from the project folder: <BuildDir>/gorky17 [--trace] [--stop-at-winmain]
+# Run it from the project folder: <BuildDir>/Game [--trace] [--stop-at-winmain]
 # Each step skips what is up to date (by contents, see "Compile"): with nothing changed, a run
 # takes a second or two. To build everything again from nothing, delete <BuildDir>/Objects.
 # Nothing in <BuildDir> is ever committed: it is the game's code in another form.
@@ -253,18 +253,18 @@ GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --
 commit="$(git rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
 git diff --quiet HEAD 2>/dev/null || commit="$commit+changes"
 info="$build/Build.txt"
-if cmp -s Source/Runtime/target/release/gorky17 "$build/gorky17"; then
-    echo "program: $build/gorky17 (unchanged)"
+if cmp -s Source/Runtime/target/release/gorky17 "$build/Game"; then
+    echo "program: $build/Game (unchanged)"
     old_commit="$(sed -n 's/^commit //p' "$info" 2>/dev/null)"
     old_built="$(sed -n 's/^built //p' "$info" 2>/dev/null)"
     case "$old_commit" in
         ""|*+changes) printf 'built %s\ncommit %s\n' "${old_built:-$(date '+%Y-%m-%d %H-%M-%S')}" "$commit" > "$info" ;;
     esac
 else
-    cp Source/Runtime/target/release/gorky17 "$build/gorky17.new"
+    cp Source/Runtime/target/release/gorky17 "$build/Game.new"
     printf 'built %s\ncommit %s\n' "$(date '+%Y-%m-%d %H-%M-%S')" "$commit" > "$info"
-    mv -f "$build/gorky17.new" "$build/gorky17"
-    echo "program: $build/gorky17 (updated, commit $commit)"
+    mv -f "$build/Game.new" "$build/Game"
+    echo "program: $build/Game (updated, commit $commit)"
 fi
 rm -f "$build/Commit.txt"
 

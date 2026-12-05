@@ -14,12 +14,12 @@ cd "$root"
 name=$1; shift
 L=Build/Logs/Profile
 mkdir -p "$L"
-if pgrep -f "Build/gorky17 .*--saves Build/Repro/ProfileVideoSaves" > /dev/null; then
+if pgrep -f "Build/Game .*--saves Build/Repro/ProfileVideoSaves" > /dev/null; then
     echo "ProfileVideo: a profile game is already running; stop it first" >&2; exit 1
 fi
 rm -rf Build/Repro/ProfileVideoSaves
 mkdir -p Build/Repro/ProfileVideoSaves
-Build/gorky17 --background --skip-intro-videos --saves Build/Repro/ProfileVideoSaves \
+Build/Game --background --skip-intro-videos --saves Build/Repro/ProfileVideoSaves \
     --input Source/Verify/Inputs/NewGame.txt --skip-videos-after 40 --quit-after 55 --log-video-waits \
     "$@" Game/gorky17.exe > "$L/Video-$name.txt" 2>&1 &
 game=$!

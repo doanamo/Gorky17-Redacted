@@ -1,5 +1,5 @@
 //! Where the launcher finds things and how it starts the game. The launcher runs from the
-//! project's folders: the program it starts is the `gorky17` beside it (`Build/`, where
+//! project's folders: the program it starts is the `Game` beside it (`Build/`, where
 //! BuildGame.sh puts both), the root is the folder holding `Game/`, `Saves/` and `Replays/`
 //! (the project's), and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
 //! current folder as its root when no exe is given).
@@ -18,9 +18,9 @@ pub fn root() -> PathBuf {
     beside.filter(|p| p.join("RunGame.sh").exists()).unwrap_or(current)
 }
 
-/// The game's program: `gorky17` beside the launcher.
+/// The game's program: `Game` beside the launcher.
 pub fn program() -> PathBuf {
-    let name = format!("gorky17{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("Game{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(&name))).unwrap_or_else(|| PathBuf::from(name))
 }
 

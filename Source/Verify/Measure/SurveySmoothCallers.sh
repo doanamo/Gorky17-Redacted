@@ -6,7 +6,7 @@
 # Usage: Source/Verify/Measure/SurveySmoothCallers.sh [BINARY] [FRAMES]   Output: Build/Logs/SmoothCallers/
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
-BIN=${1:-Build/gorky17}
+BIN=${1:-Build/Game}
 FRAMES=${2:-400}
 OUT=Build/Logs/SmoothCallers
 mkdir -p "$OUT/Saves"

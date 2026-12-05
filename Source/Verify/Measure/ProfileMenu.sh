@@ -14,7 +14,7 @@ cd "$root"
 name=$1; shift
 L=Build/Logs/Profile
 mkdir -p "$L"
-pattern="Build/gorky17 .*--saves Build/Repro/MenuSaves"
+pattern="Build/Game .*--saves Build/Repro/MenuSaves"
 if pgrep -f "$pattern" > /dev/null; then
     echo "ProfileMenu: a menu profile game is already running; stop it first" >&2; exit 1
 fi
@@ -23,7 +23,7 @@ mkdir -p Build/Repro/MenuSaves
 [ ! -d Saves ] || cp -R Saves/. Build/Repro/MenuSaves/
 log=(--log-frame-timing)
 [ "${BRIDGE:-1}" = 1 ] || log=()
-Build/gorky17 --background --skip-intro-videos ${log[@]+"${log[@]}"} --saves Build/Repro/MenuSaves "$@" \
+Build/Game --background --skip-intro-videos ${log[@]+"${log[@]}"} --saves Build/Repro/MenuSaves "$@" \
     Game/gorky17.exe > "$L/Menu-$name.txt" 2>&1 &
 trap 'pkill -f "$pattern" || true' EXIT
 sleep 6

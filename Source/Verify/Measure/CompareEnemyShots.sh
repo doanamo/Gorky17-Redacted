@@ -2,7 +2,7 @@
 # Shows what the soldiers' gun falloff (gun_falloff.rs, `soldier-gun-falloff`) and the enemies'
 # best shot (enemy_ai.rs, `soldier-best-shots`) do in the battles with soldiers: the crossing
 # (Specnaz ×7, Kozov), the lab's group 3 (Nato ×5) and Lamare's (Lamare, Nato ×3). Each battle plays
-# deterministically in the background, the heroes only ending their turns, with Build/gorky17 as
+# deterministically in the background, the heroes only ending their turns, with Build/Game as
 # built: "new" (both on), "falloff" (--no-soldier-best-shots) and "original" (both off). Prints for
 # each run the soldiers' attacking plans by the range distance (the larger of the x and y steps) to
 # the attacked tile, from the square the shot is fired from and from the square the walk ends on
@@ -20,7 +20,7 @@ rm -rf "$S"
 run() { # battle side level options...
     local d="$S/$1/$2" level="$3"; shift 3
     mkdir -p "$d/Saves" "$d/Replays"
-    Build/gorky17 --background --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
+    Build/Game --background --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
         --level "$level" --input Source/Verify/Inputs/BattleSqueaker.txt --quit-after-frames 11500 "$@" \
         Game/gorky17.exe > "$d/Log.txt" 2>&1
 }

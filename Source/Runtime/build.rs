@@ -3,7 +3,7 @@
 //! The folder is GORKY_OBJECTS, or Build/Objects at the project root.
 //! FFmpeg's libraries (also BuildGame.sh) are next to it, in <Build>/FFmpeg/lib, and are linked
 //! dynamically (the LGPL: they stay separate, replaceable files). The program finds them through
-//! two search paths: @executable_path/FFmpeg/lib (<Build>/gorky17) and, for the unit tests run
+//! two search paths: @executable_path/FFmpeg/lib (<Build>/Game) and, for the unit tests run
 //! from Cargo's target folder, the folder's full path. The release (Phase 6) will carry them in
 //! the app bundle instead.
 

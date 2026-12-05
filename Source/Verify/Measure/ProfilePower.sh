@@ -15,13 +15,13 @@ cd "$root"
 name=$1; shift
 L=Build/Logs/Profile
 mkdir -p "$L"
-if pgrep -f "Build/gorky17 .*--saves Build/Repro/Saves" > /dev/null; then
+if pgrep -f "Build/Game .*--saves Build/Repro/Saves" > /dev/null; then
     echo "ProfilePower: a repro game is already running; stop it first" >&2; exit 1
 fi
 Source/Verify/Repro/ReproBattle.sh --background "$@" > "$L/Power-$name.txt" 2>&1 &
-trap 'pkill -f "Build/gorky17 .*--saves Build/Repro/Saves" || true' EXIT
+trap 'pkill -f "Build/Game .*--saves Build/Repro/Saves" || true' EXIT
 sleep 25
-pid=$(pgrep -n -f "Build/gorky17 .*--saves Build/Repro/Saves" || true)
+pid=$(pgrep -n -f "Build/Game .*--saves Build/Repro/Saves" || true)
 [ -n "$pid" ] || { echo "ProfilePower: the game is not running" >&2; exit 1; }
 # CPU seconds per thread now and 6 s later (ps -M: user and system time per thread).
 threads() { ps -M -p "$pid" -o utime=,stime= | python3 -I -c '

@@ -24,7 +24,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-P=Build/gorky17
+P=Build/Game
 test -x "$P" || { echo "ReplayBattle: $P missing: run Source/BuildGame.sh first" >&2; exit 1; }
 test $# -ge 1 || { sed -n '9,20p' "$0" >&2; exit 1; }
 

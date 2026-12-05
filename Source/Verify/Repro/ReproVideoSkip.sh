@@ -9,7 +9,7 @@
 #             click skip nothing, Space skips the intro (the last one)
 #   space     a new game: Space during its cutscene does not skip it (VideoSkipInGame.txt)
 #   escape    a new game: Escape skips the cutscene (VideoSkipEscape.txt)
-# Prints each run's video lines; logs in Build/Repro/VideoSkip/. Needs Build/gorky17 (BuildGame.sh).
+# Prints each run's video lines; logs in Build/Repro/VideoSkip/. Needs Build/Game (BuildGame.sh).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
@@ -21,7 +21,7 @@ run() {
     shift 3
     mkdir -p "$out/$name.saves"
     set +e
-    Build/gorky17 --background --no-metal --deterministic --saves "$out/$name.saves" \
+    Build/Game --background --no-metal --deterministic --saves "$out/$name.saves" \
         --input "Source/Verify/Inputs/$input" --quit-after-frames "$frames" "$@" Game/gorky17.exe \
         > "$out/$name.txt" 2>&1
     local status=$?

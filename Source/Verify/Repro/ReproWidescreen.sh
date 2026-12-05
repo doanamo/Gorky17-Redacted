@@ -20,7 +20,7 @@ cp "Saves/$save.sav" Build/Repro/WidescreenSaves/1.sav
 cp "Saves/$save.sav.dat" Build/Repro/WidescreenSaves/1.sav.dat
 if [ -f "Saves/$save.bmp" ]; then cp "Saves/$save.bmp" Build/Repro/WidescreenSaves/1.bmp; else cp Saves/1.bmp Build/Repro/WidescreenSaves/1.bmp; fi
 set +e
-Build/gorky17 --background ${RENDERER:---no-metal} --deterministic --skip-intro-videos --saves Build/Repro/WidescreenSaves \
+Build/Game --background ${RENDERER:---no-metal} --deterministic --skip-intro-videos --saves Build/Repro/WidescreenSaves \
     --input "${INPUT:-Source/Verify/Inputs/Continue.txt}" --quit-after-frames "$frames" --widescreen-width "$width" --log-camera \
     --save-screens Build/Repro/WidescreenScreens --screens-every "${SCREENS_EVERY:-100}" "$@" Game/gorky17.exe > Build/Repro/Widescreen.txt 2>&1
 echo "exit code $?"

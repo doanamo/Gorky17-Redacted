@@ -16,7 +16,7 @@ run() { # setting mode options...
     local d="$S/$1/$2"; shift 2
     mkdir -p "$d/Saves"
     printf '%s\n' "100 move 320 300" "250 move 320 250" "300 click left" "380 move 320 300" > "$d/Input.txt"
-    Build/gorky17 --background --metal --deterministic --skip-intro-videos --saves "$d/Saves" \
+    Build/Game --background --metal --deterministic --skip-intro-videos --saves "$d/Saves" \
         --input "$d/Input.txt" --quit-after-frames 401 --save-screens "$d" --screens-every 200 \
         "$@" Game/gorky17.exe > "$d/Log.txt" 2>&1
 }

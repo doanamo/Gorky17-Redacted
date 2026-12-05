@@ -24,7 +24,7 @@ mode=${1:?mode: bridge or sample}; shift
 run() { # logfile frames options...
     local log=$1 frames=$2; shift 2
     rm -rf Build/Repro/TrabantSaves; mkdir -p Build/Repro/TrabantSaves
-    Build/gorky17 --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
+    Build/Game --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
         --level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt --metal-scale "${TRAB_SCALE:-3.5}" \
         --quit-after-frames "$frames" "$@" Game/gorky17.exe > "$log" 2>&1
 }
@@ -53,7 +53,7 @@ sample)
     run "$L/Trab-sampled.txt" 20000 "$@" &
     pid=$!
     sleep 14
-    game=$(pgrep -f "Build/gorky17 .*--saves Build/Repro/TrabantSaves" | tail -1)
+    game=$(pgrep -f "Build/Game .*--saves Build/Repro/TrabantSaves" | tail -1)
     [ -n "$game" ] || { echo "ProfileTrabant: the game is not running" >&2; exit 1; }
     sample "$game" 10 1 -file "$L/Trab-sample.txt" > /dev/null 2>&1 || true
     wait "$pid" || true

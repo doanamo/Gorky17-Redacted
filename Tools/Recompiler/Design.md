@@ -170,7 +170,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 | M4 ✓ | **x87 FPU**, MMX, string instructions, `cpuid` | done 2026-11-14: every instruction of all 8,353 functions translates; every x87/MMX form and string instruction matches the real CPU under Rosetta (`TestRecompiler.sh`, 56 checks) |
 | M5 ✓ | **Exception prototype**: one `throw`/`catch` path works end to end with a minimal runtime | done 2026-11-14: the resource cache's catch (0x410bb0) cleans up and continues; `Source/Native/tests/test_exceptions.c` (`TestRecompiler.sh`, 64 checks) |
 | ~~M6~~ | ~~Instruction tests against Unicorn for all 128 mnemonics~~ | **dropped 2026-11-14**: the Rosetta tests (flags, strings, x87/MMX) and the whole-game tests cover it; the game itself finds the rest |
-| M7 ✓ | **Link with a stub runtime** (every import logs "not implemented") | done 2026-11-14: `Build/gorky17` starts, runs the C runtime's startup and the static initializers, and enters `WinMain` (`Source/Verify/TestRuntime.sh`) |
+| M7 ✓ | **Link with a stub runtime** (every import logs "not implemented") | done 2026-11-14: `Build/Game` starts, runs the C runtime's startup and the static initializers, and enters `WinMain` (`Source/Verify/TestRuntime.sh`) |
 | + ✓ | **Pointer-only code and copied code** (after M7: the first exception reached 0x406250, in no function) | done 2026-11-14: 86 functions added, 0 instructions untranslated; the 20 copied routines run as hand-written C (`TestCopiedCode.sh`, 59 checks) |
 
 Phase 3 (the real runtime) then makes `WinMain` run further, one Windows function at a time.

@@ -1,7 +1,7 @@
 # The facing arrows in the Trabant battle (a top-down camera; facing_arrows.rs, render/textures/arrow.rs):
 # run with --level 01__port_trabant; clicks the tile of the hero in front of the car, which
 # enters the step mode and its arrows. Frames are deterministic-run frames.
-# Usage: Build/gorky17 --background --deterministic --skip-intro-videos --saves DIR
+# Usage: Build/Game --background --deterministic --skip-intro-videos --saves DIR
 #   --level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt --metal-scale 4
 #   --save-screens DIR --screens-every 10 --screens-from 1330 --quit-after-frames 1331 Game/gorky17.exe
 1250 move 230 295   # the hero's tile

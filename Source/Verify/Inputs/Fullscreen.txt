@@ -1,7 +1,7 @@
 # Full screen in, out, in again and out in a location (window.rs, as Ctrl+Cmd+F), for the
 # presenter's drawable waits (PERFORMANCE.md, "Frame pacing"). Needs a shown window, so not
 # --background: ask before running it. Run with
-#   Build/gorky17 --windowed --skip-intro-videos --skip-videos-after 3 --level 03_museum
+#   Build/Game --windowed --skip-intro-videos --skip-videos-after 3 --level 03_museum
 #     --saves Build/Repro/Pacing/Saves --log-pacing --input Source/Verify/Inputs/Fullscreen.txt
 #     --quit-after-frames 6000 > Build/Logs/Pacing.txt 2>&1
 # Each stretch is 1200 frames (10 s at 120 Hz); compare the `drawable`, `shown` and `dropped`

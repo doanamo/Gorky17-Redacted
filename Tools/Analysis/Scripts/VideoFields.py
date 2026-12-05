@@ -1,5 +1,5 @@
 """Were the cinematics' 180-row pictures made from interlaced fields? Reads a luma dump made
-by `Build/gorky17 --dump-video FILE OUT` (testing/studies.rs: a line `width height count`, then per
+by `Build/Game --dump-video FILE OUT` (testing/studies.rs: a line `width height count`, then per
 picture an 8-byte little-endian f64 time and width x height luma bytes) and measures:
 
   - the picture rate (pictures per second, from the times);

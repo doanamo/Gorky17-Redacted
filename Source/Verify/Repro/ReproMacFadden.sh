@@ -14,7 +14,7 @@ cd "$root"
 frames="${1:-1500}"; shift || true
 mkdir -p Build/Repro/MacFaddenSaves
 set +e
-Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/MacFaddenSaves \
+Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/MacFaddenSaves \
     --level 02_serwers --quit-after-frames "$frames" \
     --repair-items "1200;enable MacFadden;join MacFadden;delete MacFadden" --dump-items 1100,1300 \
     Game/gorky17.exe "$@" > Build/Repro/MacFadden.txt 2>&1

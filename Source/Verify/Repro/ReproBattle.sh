@@ -10,14 +10,14 @@
 # Game options go to the program (main.rs). Input frames are deterministic-run frames; without
 # --deterministic the game runs in real time in its window, where you can play on.
 # INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
-# Needs the built program (BuildGame.sh: Build/gorky17) and the game in Game/.
+# Needs the built program (BuildGame.sh: Build/Game) and the game in Game/.
 # The save is kept in Build/Repro/Battle (each checkout makes its own; never in Saves/, the player's); every
 # run starts from a fresh copy in Build/Repro/Saves, so the kept save never changes.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-P=Build/gorky17
+P=Build/Game
 KEPT=Build/Repro/Battle/SaveGame
 FILES="1.sav 1.sav.dat 1.bmp"
 test -x "$P" || { echo "ReproBattle: $P missing: run Source/BuildGame.sh first" >&2; exit 1; }

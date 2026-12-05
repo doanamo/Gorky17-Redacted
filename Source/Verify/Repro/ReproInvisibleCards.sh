@@ -19,7 +19,7 @@ run() {
     rm -rf "$d"
     mkdir -p "$d/Saves" "$d/Shots"
     set +e
-    Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --skip-dialogues --trace --saves "$d/Saves" \
+    Build/Game --background --no-metal --deterministic --skip-intro-videos --skip-dialogues --trace --saves "$d/Saves" \
         --level 05__lab_generatorentrance --repair-items "$items" --input Source/Verify/Inputs/BattleInvisible.txt \
         --quit-after-frames 1800 --save-screens "$d/Shots" --screens-every 25 --screens-from 1350 \
         Game/gorky17.exe "$@" > "$d/Run.txt" 2>&1

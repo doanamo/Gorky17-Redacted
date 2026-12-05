@@ -17,7 +17,7 @@ rm -rf "Build/Repro/SaveSaves-$name" "Build/Repro/Save-$name"
 mkdir -p "Build/Repro/SaveSaves-$name" "Build/Repro/Save-$name"
 for f in "$slot.sav" "$slot.sav.dat" "$slot.bmp"; do cp "Saves/$f" "Build/Repro/SaveSaves-$name/"; done
 set +e
-Build/gorky17 --background --deterministic --skip-intro-videos --saves "Build/Repro/SaveSaves-$name" \
+Build/Game --background --deterministic --skip-intro-videos --saves "Build/Repro/SaveSaves-$name" \
     --input "${SAVE_INPUT:-Source/Verify/Inputs/Continue.txt}" --quit-after-frames "$frames" \
     --save-screens "Build/Repro/Save-$name" --screens-every "${SAVE_EVERY:-50}" Game/gorky17.exe "$@" > "Build/Repro/Save-$name.txt" 2>&1
 echo "exit code $?"

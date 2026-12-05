@@ -40,16 +40,16 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Tools/LinkWorktree.sh` | Prepares a git worktree to build and run the game (what it links and clones: its header) | Yes |
 | `Source/Native/` | Hand-written C: `include/guest.h`, exceptions, copied and generated code, memory guard, `hooks.txt` (width patches); tests in `tests/` | Yes |
 | `Source/Bridge/` | The bridge (Rust): the guest CPU and memory, and the game's functions, globals and objects as named, typed items (`src/lib.rs`; the game's function names live here); `macros/`: its declaration attributes (syn, quote) | Yes |
-| `Source/Runtime/` | The Rust runtime (builds `gorky17`; every switch in `src/main.rs`, every hook in `src/hooks.rs`). `src/`: `platform/` the Windows stand-ins and, under `platform/mac/`, the window, display, cursor, sound and FFmpeg; `render/` the Direct3D path on Metal (`renderer.rs`) and its improvements, with `models/`, `shadows/` and `textures/`; `game/` the game's fixes and improvements by area (`battle`, `items`, `menus`, `motion`, `widescreen`); `testing/` studies and test tools. Metal shaders are `.metal` files next to their module | Yes |
+| `Source/Runtime/` | The Rust runtime (builds `Game`; every switch in `src/main.rs`, every hook in `src/hooks.rs`). `src/`: `platform/` the Windows stand-ins and, under `platform/mac/`, the window, display, cursor, sound and FFmpeg; `render/` the Direct3D path on Metal (`renderer.rs`) and its improvements, with `models/`, `shadows/` and `textures/`; `game/` the game's fixes and improvements by area (`battle`, `items`, `menus`, `motion`, `widescreen`); `testing/` studies and test tools. Metal shaders are `.metal` files next to their module | Yes |
 | `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini` | Yes |
 | `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs with a revert per setting, the game and soundtrack folders checked, Play, the battle replays (`RUNTIME.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
 | `Source/BuildGame.sh` | Builds the game: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
-| `RunGame.sh` | Builds when anything changed, then runs `Build/gorky17` with the given options | Yes |
+| `RunGame.sh` | Builds when anything changed, then runs `Build/Game` with the given options | Yes |
 | `RunLauncher.sh` | Builds when anything changed, then runs `Build/Launcher` | Yes |
 | `README.md` | The project's introduction (the user writes it; leave it to them) | Yes |
 | `Docs/` | The project documents | Yes |
-| `Build/` | Generated C (`Generated/`), objects, `gorky17` and its `Build.txt` (when and from which commit it was built: replays record it, the launcher shows it), `Launcher`, FFmpeg, downloads, test outputs, logs | Never |
+| `Build/` | Generated C (`Generated/`), objects, `Game` and its `Build.txt` (when and from which commit it was built: replays record it, the launcher shows it), `Launcher`, FFmpeg, downloads, test outputs, logs | Never |
 
 **Commands:**
 ```bash
@@ -58,7 +58,7 @@ Installer/ExtractGame.sh                      # one GOG installer (any language)
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
 Source/BuildGame.sh                           # the game, incremental (cargo --offline)
-./RunGame.sh [options]                        # builds when anything changed, then runs Build/gorky17 (build log: Build/Logs/BuildGame.txt)
+./RunGame.sh [options]                        # builds when anything changed, then runs Build/Game (build log: Build/Logs/BuildGame.txt)
 ./RunLauncher.sh                              # builds when anything changed, then runs Build/Launcher
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
@@ -68,7 +68,7 @@ Tools/RepairSaveHealth.sh SAVES              # one-off: puts back character heal
 Tools/RepairSaveStunGun.sh SAVES             # one-off: the observatory's Stun Gun out of the newest save, 5 darts to its owner, quick-saves slot 31
 ```
 All checking scripts print `ok`/`DIFF` (or `skip`) for each documented number (helper `Expect.sh`) and exit 1 on any difference.
-**Building while playing:** `Source/BuildGame.sh` may run while a game is open. It writes `Build/gorky17.new` and renames it over `Build/gorky17`. Never overwrite the program in place: macOS kills the running game.
+**Building while playing:** `Source/BuildGame.sh` may run while a game is open. It writes `Build/Game.new` and renames it over `Build/Game`. Never overwrite the program in place: macOS kills the running game.
 In a worktree, analysis scripts write into the main checkout's `Tools/Analysis/Output` (a link).
 
 ## Conventions

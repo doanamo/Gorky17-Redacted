@@ -12,7 +12,7 @@ rm -rf Build/Repro/ContinueSaves Build/Repro/ContinueScreens
 mkdir -p Build/Repro/ContinueSaves Build/Repro/ContinueScreens
 cp Saves/1.sav Saves/1.sav.dat Saves/1.bmp Build/Repro/ContinueSaves/
 set +e
-Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ContinueSaves \
+Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ContinueSaves \
     --input Source/Verify/Inputs/Continue.txt --quit-after-frames "$frames" \
     --save-screens Build/Repro/ContinueScreens --screens-every 100 Game/gorky17.exe "$@" > Build/Repro/Continue.txt 2>&1
 echo "exit code $?"

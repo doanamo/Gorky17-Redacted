@@ -1,7 +1,7 @@
 #!/bin/bash
 # Saves and compares pictures of the shadow pass, to prove a change leaves them byte-identical.
 # Usage: Source/Verify/Measure/CompareShadowFrames.sh save DIR [game options]
-#          two deterministic background runs of Build/gorky17: the Trabant battle (as
+#          two deterministic background runs of Build/Game: the Trabant battle (as
 #          ProfileTrabant.sh: 3.5x, every 100th frame to 2000, DIR/trabant) and the walk and the
 #          first battle (ReproBattle.sh: 3x, every 20th frame to 1000, DIR/battle); logs DIR/*.txt.
 #        Source/Verify/Measure/CompareShadowFrames.sh compare BASE DIR
@@ -17,7 +17,7 @@ save)
     D=${1:?DIR}; shift
     rm -rf "$D"; mkdir -p "$D/trabant" "$D/battle"
     rm -rf Build/Repro/TrabantSaves; mkdir -p Build/Repro/TrabantSaves
-    Build/gorky17 --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
+    Build/Game --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
         --level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt --metal-scale 3.5 \
         --quit-after-frames 2000 --save-screens "$D/trabant" --screens-every 100 "$@" Game/gorky17.exe > "$D/trabant.txt" 2>&1 || true
     Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 3 --quit-after-frames 1000 \

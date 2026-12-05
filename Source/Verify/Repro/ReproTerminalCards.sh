@@ -16,7 +16,7 @@ rm -rf Build/Repro/TerminalShots
 mkdir -p Build/Repro/TerminalShots
 log=Build/Repro/TerminalCards.txt
 set +e
-Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --trace --saves Build/Repro/TerminalSaves \
+Build/Game --background --no-metal --deterministic --skip-intro-videos --trace --saves Build/Repro/TerminalSaves \
     --level 03__museum_monitor --input Source/Verify/Inputs/BattleSqueaker.txt --quit-after-frames 3300 \
     --save-screens Build/Repro/TerminalShots --screens-every 25 --screens-from 2575 Game/gorky17.exe > "$log" 2>&1
 code=$?

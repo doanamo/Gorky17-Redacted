@@ -14,7 +14,7 @@ for w in "${widths[@]}"; do
     rm -rf "$d"; mkdir -p "$d/Saves"
     x=$((w / 2))
     printf '%s\n' "100 move $x 300" "250 move $x 250" "300 click left" "380 move $x 300" > "$d/Input.txt"
-    Build/gorky17 --background ${RENDERER:---metal} --deterministic --skip-intro-videos --saves "$d/Saves" \
+    Build/Game --background ${RENDERER:---metal} --deterministic --skip-intro-videos --saves "$d/Saves" \
         --input "$d/Input.txt" --quit-after-frames 401 --widescreen-width "$w" \
         --save-screens "$d" --screens-every 200 Game/gorky17.exe > "$d/Log.txt" 2>&1
     echo "width $w: exit code $? $(grep -cE 'fatal|panic' "$d/Log.txt") errors"

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Checks that the enemy planner's speed-ups (enemy_ai.rs: the plan cache, the units lifted off
 # the grid for a way through them) change no plan, and measures the planner's time. Plays
-# battles deterministically in the background with Build/gorky17 and with a baseline: another
-# build of the game (BASELINE, e.g. the main checkout's Build/gorky17 before the change), or by
+# battles deterministically in the background with Build/Game and with a baseline: another
+# build of the game (BASELINE, e.g. the main checkout's Build/Game before the change), or by
 # default this build with --no-plan-cache. Each battle compares every plan line (`enemy moves:
 # plan …`, `enemy ai: …`) and the battle replay's turn files, printing ok or DIFF, then each
 # side's searches (`enemy ai: search took …`): their count, total and longest time, and the
@@ -38,11 +38,11 @@ searches() { # log
 
 battle() { # name options...
     local name="$1"; shift
-    run "$name" new Build/gorky17 "$@"
+    run "$name" new Build/Game "$@"
     if [ -n "$baseline" ]; then
         run "$name" baseline "$baseline" "$@"
     else
-        run "$name" baseline Build/gorky17 --no-plan-cache "$@"
+        run "$name" baseline Build/Game --no-plan-cache "$@"
     fi
     local d="$S/$name" count
     count=$(plans "$d/new/Log.txt" | wc -l | tr -d ' ')

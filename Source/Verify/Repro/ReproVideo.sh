@@ -13,7 +13,7 @@ cd "$root"
 rm -rf Build/Repro/VideoSaves Build/Repro/VideoScreens
 mkdir -p Build/Repro/VideoSaves Build/Repro/VideoScreens
 set +e
-Build/gorky17 --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/VideoSaves \
+Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/VideoSaves \
     --input Source/Verify/Inputs/NewGame.txt --quit-after-frames 260 --trace \
     --save-screens Build/Repro/VideoScreens --screens-every "${SCREENS_EVERY:-400}" "$@" Game/gorky17.exe 2>&1 \
     | grep -E "^gorky17:|video layer" > Build/Repro/Video.txt
