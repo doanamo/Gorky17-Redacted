@@ -57,8 +57,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Mouse over the whole width**: edge scrolling and ground clicks right of x 640. `widescreen.rs`. Off: `--no-wide-mouse`.
 - **Camera centred** on the character in a wide frame, also in scripted moves. `widescreen.rs`. Off: `--no-centred-camera`.
 - **Tile picking under the cursor** in a battle zoomed to fit. `widescreen.rs`. Off: `--no-exact-tile-picking`.
-- **Sounds centred** on the wide frame. `widescreen.rs`. Off: `--no-wide-sound`.
-- **Loading screen** without the previous picture's sprite beside the spinner, and no blank screen between the squeeze and the loading screen. `widescreen.rs`. Off: `--no-clean-loading-screen`.
+- **Sounds centred** on the wide frame. `widescreen.rs`. Off: `--no-fix-positional-audio`.
 - **Centred dialogue box**, following a change of width mid-dialogue. `widescreen.rs`. Off: `--no-centred-dialogue-box`.
 - **Centred turn texts**. `widescreen.rs`. Off: `--no-centred-turn-text`.
 - **Centred battle summary**. `widescreen.rs`. Off: `--no-centred-battle-summary`.

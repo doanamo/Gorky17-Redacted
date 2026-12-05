@@ -731,8 +731,7 @@ fn main() {
     game::widescreen::ORIGINAL_MOUSE_BOUNDS.store(!on("--wide-mouse"), Relaxed);
     game::items::item_tooltip::ORIGINAL_TOOLTIP_EDGE.store(!on("--tooltip-left-at-edge"), Relaxed);
     game::items::item_badges::ORIGINAL_ITEM_BADGES.store(!on("--item-badges"), Relaxed);
-    game::widescreen::ORIGINAL_LOADING_SPINNER.store(!on("--clean-loading-screen"), Relaxed);
-    game::widescreen::ORIGINAL_SOUND_CENTRE.store(!on("--wide-sound"), Relaxed);
+    game::widescreen::ORIGINAL_SOUND_CENTRE.store(!on("--fix-positional-audio"), Relaxed);
     render::empty_locks::ORIGINAL_LOCKS.store(flag("--no-skip-empty-locks"), Relaxed);
     render::empty_locks::ORIGINAL_BORDER.store(flag("--no-skip-menu-border"), Relaxed);
     game::battle::enemy_ai::set_cache_mode(match (flag("--no-plan-cache"), flag("--check-plan-cache")) {

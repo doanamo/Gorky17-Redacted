@@ -370,9 +370,6 @@ pub fn location_frame_outside() -> Flow {
     Flow::RunOriginal
 }
 
-/// `--no-clean-loading-screen`: the squeeze's sprite stays on the screen under the loading
-/// screen (its right part shows beside the loading spinner in a wide frame).
-pub static ORIGINAL_LOADING_SPINNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The sprite's box centred in a frame `frame` wide: (x, y, width, height), inside the screen.
 fn centred_box(frame: u32, info: u32) -> (u32, u32, u32, u32) {
     let (w, h) = ((info & 0x7fff).min(frame), (info >> 16).min(HEIGHT));
@@ -394,7 +391,7 @@ fn centred_box(frame: u32, info: u32) -> (u32, u32, u32, u32) {
 /// 640 frame's centre); the window shows it where the squeeze's sprite was.
 pub fn before_loading() {
     let w = active();
-    if !enabled() || w <= NARROW || ORIGINAL_LOADING_SPINNER.load(Ordering::Relaxed) {
+    if !enabled() || w <= NARROW {
         return;
     }
     let frames = LOADING_FRAMES.get();
@@ -1341,7 +1338,7 @@ pub fn game_over_picture(this: TextCanvas, x: i32, y: i32, picture: ScreenPictur
     Flow::Done(())
 }
 
-/// `--no-wide-sound`: sounds keep the 640 screen's centre and half width.
+/// `--no-fix-positional-audio`: sounds keep the 640 screen's centre and half width.
 pub static ORIGINAL_SOUND_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The sound centre's x and the near distance and dead zone for a frame `extra` pixels wider than

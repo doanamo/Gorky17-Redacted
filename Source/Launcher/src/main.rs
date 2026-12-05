@@ -23,8 +23,8 @@ const TABS: &[(&str, &[&str])] = &[
     ("Widescreen", &["Widescreen"]),
     ("Audio", &["Audio"]),
     ("Video", &["Video"]),
-    ("Interface", &["Interface", "Battle interface", "Inventory", "Input", "Developer"]),
-    ("Gameplay", &["Gameplay", "AI", "Difficulty", "Battle", "Fixes"]),
+    ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
+    ("Gameplay", &["Gameplay", "AI", "Difficulty", "Battle pace", "Fixes"]),
     ("Replays", &["Replays"]),
 ];
 
