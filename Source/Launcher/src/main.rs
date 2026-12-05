@@ -49,7 +49,7 @@ const BODY: f32 = 15.0;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_icon(icon::icon()).with_inner_size([640.0, 860.0]).with_min_inner_size([520.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_icon(icon::icon()).with_inner_size([720.0, 860.0]).with_min_inner_size([520.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native("Gorky 17 Launcher", options, Box::new(|cc| Ok(Box::new(Launcher::new(&cc.egui_ctx)))))
