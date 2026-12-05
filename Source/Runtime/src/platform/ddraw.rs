@@ -1148,6 +1148,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             // The panel layer (widescreen.rs), taken with the picture: a copy for the saved one.
             let saving = s.save_screens.is_some() && crate::save_now(s.screens_every, s.screens_from, dd.frames);
             let layer = (saving || wanted.is_some()).then(crate::platform::mac::display::layer_copy).flatten();
+            SHOWN_WIDTH.store(crate::game::widescreen::active(), std::sync::atomic::Ordering::Relaxed);
             let front = dd.surface(this).expect("front");
             if let Some(path) = wanted {
                 if (front.width, front.height) != (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
@@ -1401,6 +1402,24 @@ static PICTURE_WANTED: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync:
 /// replays' `picture.bmp`); while the location is fading in, the first frame after the fade.
 pub fn save_next_frame(path: std::path::PathBuf) {
     *PICTURE_WANTED.lock().unwrap() = Some(path);
+}
+
+/// The width of the frame last flipped onto the screen (`widescreen::active` is the frame being
+/// drawn's, which a frame sets only once it starts drawing).
+static SHOWN_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The picture on the screen now (the front buffer, synced back from Metal), at the game's
+/// size: 640×480, wider in widescreen. Without the panel's layer, which belongs to the frame
+/// being drawn. None before the screen is set up or while it is not a screen-sized frame.
+pub fn shown_picture() -> Option<(Vec<u16>, usize)> {
+    let dd = &mut crate::state().ddraw;
+    let front = dd.surfaces.iter().find(|s| s.caps & DDSCAPS_FRONTBUFFER != 0)?.addr;
+    let mem = dd.mem(front)?;
+    if let Some(r) = dd.metal.as_mut() {
+        r.sync(mem);
+    }
+    let w = (SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed) as usize).min(mem.pitch as usize / 2);
+    (w > 0).then(|| (crate::platform::mac::display::read_picture_sized(mem.pixels, mem.pitch, w), w))
 }
 
 /// Saves a frame as the window shows it: the game's picture and, when given, the panel's layer

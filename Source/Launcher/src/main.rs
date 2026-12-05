@@ -42,6 +42,10 @@ const INTRO: &str = include_str!("intro.txt");
 /// a widescreen picture, 764 x 480).
 const PICTURE_HEIGHT: f32 = 120.0;
 
+/// A save's picture's least height, in points: the screen as it was saved, large enough to
+/// recognise the place.
+const SAVE_PICTURE_HEIGHT: f32 = 150.0;
+
 /// The title's height, in points (its letters and the room for the glow around them).
 const TITLE_HEIGHT: f32 = 160.0;
 
@@ -408,8 +412,10 @@ impl Launcher {
                     )
                 })
             });
-            // As in the replays' list: the picture as high as the row beside it.
-            let height = *self.row_heights.get(&save.picture).unwrap_or(&PICTURE_HEIGHT);
+            // As in the replays' list: the picture as high as the row beside it, but no lower
+            // than SAVE_PICTURE_HEIGHT.
+            let row = *self.row_heights.get(&save.picture).unwrap_or(&PICTURE_HEIGHT);
+            let height = row.max(SAVE_PICTURE_HEIGHT);
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -418,9 +424,9 @@ impl Launcher {
                             let size = texture.resolution_vec2();
                             ui.add(egui::Image::new((texture.id(), size * (height / size.y))));
                         }
-                        // No N.bmp (a save cut short): a blank of the load menu's picture size (213 x 160).
+                        // No picture (a save cut short): a blank as wide as a widescreen one (764 x 480).
                         None => {
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 213.0 / 160.0, height), egui::Sense::hover());
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 764.0 / 480.0, height), egui::Sense::hover());
                             ui.painter().rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
                             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No screenshot", egui::FontId::proportional(BODY.min(height * 0.12)), ui.visuals().weak_text_color());
                         }
@@ -463,7 +469,7 @@ impl Launcher {
                         });
                     });
                     let measured = column.response.rect.height();
-                    if (measured - height).abs() > 0.5 {
+                    if (measured - row).abs() > 0.5 {
                         self.row_heights.insert(save.picture.clone(), measured);
                         ui.ctx().request_discard("a save row's height changed");
                     }

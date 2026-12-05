@@ -7,15 +7,31 @@
 //! entered). The save holds the name typed for it (its first line), but not when or by which
 //! build it was written (the file's time changes when it is copied).
 //!
+//! The save's picture, `N.bmp`, is the screen shrunk to 213×160 (4:3: the middle of a widescreen
+//! picture) by `capture_menu_thumbnail` (`f_004133c0`), as the menu is entered in a running game
+//! and before a quick save; the load menu draws it at that size.
+//!
 //! **Here** `save_game` is hooked: after the original, a numbered slot's `N.sav.txt` gets the
 //! local time it was saved and the build (`built` and `commit` from `Build.txt`
-//! beside the program, as battle replays record it). The game never reads it: it only probes
-//! its saves by name. Written whole (a temporary file renamed).
+//! beside the program, as battle replays record it), and `N.wide.bmp` the screen as it was when
+//! the picture was taken, at the game's size (640×480, wider in widescreen; without the panel's
+//! layer), kept by a hook on `capture_menu_thumbnail` before the original shrinks it. The game
+//! never reads either: it only probes its saves by name. Both are written whole (a temporary
+//! file renamed).
 
 use bridge::menu::save_game;
 use bridge::{Flow, GameStr};
 
-/// Hook on `save_game`: the original, then the save's `.sav.txt`.
+/// The screen as `capture_menu_thumbnail` last found it, and its width.
+static SCREEN: std::sync::Mutex<Option<(Vec<u16>, usize)>> = std::sync::Mutex::new(None);
+
+/// Hook on `capture_menu_thumbnail`: keeps the screen at its full size, then the original.
+pub fn capture() -> Flow {
+    *SCREEN.lock().unwrap() = crate::platform::ddraw::shown_picture();
+    Flow::RunOriginal
+}
+
+/// Hook on `save_game`: the original, then the save's `.sav.txt` and `.wide.bmp`.
 pub fn save(path: GameStr, name: GameStr) -> Flow {
     save_game::original(path, name);
     let windows_path = path.to_string_lossy();
@@ -36,6 +52,13 @@ pub fn save(path: GameStr, name: GameStr) -> Flow {
     let temporary = file.with_extension("sav.txt.tmp");
     if std::fs::write(&temporary, text).and_then(|_| std::fs::rename(&temporary, &info)).is_err() {
         eprintln!("gorky17: save info: cannot write {}", info.display());
+    }
+    if let Some((picture, width)) = SCREEN.lock().unwrap().as_ref() {
+        let wide = file.with_extension("wide.bmp");
+        let temporary = file.with_extension("wide.bmp.tmp");
+        if crate::platform::mac::display::save_bmp_sized(&temporary, picture, *width).and_then(|_| std::fs::rename(&temporary, &wide)).is_err() {
+            eprintln!("gorky17: save info: cannot write {}", wide.display());
+        }
     }
     Flow::Done(())
 }

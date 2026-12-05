@@ -25,7 +25,9 @@ pub struct Save {
     pub label: String,
     /// When it was written (its `.sav`).
     pub written: SystemTime,
-    /// Its picture (`N.bmp`, 213×160), when it has one.
+    /// Its picture: the screen as it was saved (`N.wide.bmp`, the game's size, wider in
+    /// widescreen), or for a save from before the port wrote that, the load menu's (`N.bmp`,
+    /// 213×160). It may have neither.
     pub picture: PathBuf,
     /// The name typed for it (empty for the quick save, whose name is the game's own text) and
     /// its chapter, from the save's first two lines.
@@ -39,10 +41,10 @@ pub struct Save {
 }
 
 impl Save {
-    /// The save's files: the save, its `.dat`, its picture and its information.
-    pub fn files(&self, folder: &Path) -> [PathBuf; 4] {
+    /// The save's files: the save, its `.dat`, its pictures and its information.
+    pub fn files(&self, folder: &Path) -> [PathBuf; 5] {
         let name = &self.name;
-        [format!("{name}.sav"), format!("{name}.sav.dat"), format!("{name}.bmp"), format!("{name}.sav.txt")].map(|f| folder.join(f))
+        [format!("{name}.sav"), format!("{name}.sav.dat"), format!("{name}.bmp"), format!("{name}.wide.bmp"), format!("{name}.sav.txt")].map(|f| folder.join(f))
     }
 }
 
@@ -78,7 +80,7 @@ pub fn list(folder: &Path) -> Vec<Save> {
                 name: name.to_string(),
                 label,
                 written,
-                picture: folder.join(format!("{name}.bmp")),
+                picture: Some(folder.join(format!("{name}.wide.bmp"))).filter(|wide| wide.exists()).unwrap_or_else(|| folder.join(format!("{name}.bmp"))),
                 // The quick save's name is the game's own text for it ("quick save" in the
                 // release's language), not the player's: the list calls it Quick save alone.
                 typed: if name == QUICK_SLOT.to_string() { String::new() } else { typed },
@@ -135,7 +137,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("launcher_saves_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        for name in ["2.sav", "31.sav", "battle.sav", "replay.sav", "40.sav", "2.sav.dat", "2.bmp"] {
+        for name in ["2.sav", "31.sav", "battle.sav", "replay.sav", "40.sav", "2.sav.dat", "2.bmp", "2.wide.bmp", "31.bmp"] {
             std::fs::write(folder.join(name), b"").unwrap();
         }
         // A save's start as the game encodes it: "Łódź\r\n04_city\r\n" (Windows-1250).
@@ -153,7 +155,8 @@ mod tests {
         let labels: Vec<&str> = saves.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, ["Quick save", "Slot 2"]);
         assert_eq!(saves[1].name, "2");
-        assert_eq!(saves[1].picture, folder.join("2.bmp"));
+        // The wide picture when there is one, else the load menu's.
+        assert_eq!((saves[0].picture.clone(), saves[1].picture.clone()), (folder.join("31.bmp"), folder.join("2.wide.bmp")));
         assert_eq!((saves[1].typed.as_str(), saves[1].chapter.as_str()), ("Łódź", "04_city"));
         std::fs::write(folder.join("31.sav.txt"), "# comment\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
         let quick = &list(&folder)[0];
@@ -162,7 +165,7 @@ mod tests {
         delete(&folder, &list(&folder)[1]).unwrap();
         let mut left: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, ["31.sav", "31.sav.txt", "40.sav", "battle.sav", "replay.sav"]);
+        assert_eq!(left, ["31.bmp", "31.sav", "31.sav.txt", "40.sav", "battle.sav", "replay.sav"]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

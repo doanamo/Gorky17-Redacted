@@ -145,8 +145,8 @@ pub fn menu_refresh(this: Menu);
 #[game_function(0x0041_3380, untyped, sure)]
 pub fn menu_new_game();
 
-/// Entering the menu in a running game: shrinks the screen into a 213x160 buffer (0x55d3a0) and wraps it as the surface 0x54c880, the picture a save writes.
-#[game_function(0x0041_33c0, cdecl, sure)]
+/// Entering the menu in a running game: shrinks the screen into a 213x160 buffer (0x55d3a0) and wraps it as the surface 0x54c880, the picture a save writes; hooked (save_info.rs).
+#[game_function(0x0041_33c0, cdecl, sure, hook = replace)]
 pub fn capture_menu_thumbnail();
 
 /// Builds the menu screen's root menu (0x56e204) and its submenus (load 0x56e20c, save 0x56e208, options 0x56e210); items: text, callback or submenu.

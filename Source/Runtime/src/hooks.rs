@@ -150,6 +150,7 @@ pub fn install() {
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         menu::load_game::replace(stun_guns::load),
         menu::save_game::replace(save_info::save),
+        menu::capture_menu_thumbnail::replace(save_info::capture),
         script::script_preprocess_file::replace(|file, found| match stun_guns::preprocess(file, found) {
             Flow::RunOriginal => enemy_damage::preprocess(file, found),
             done => done,
