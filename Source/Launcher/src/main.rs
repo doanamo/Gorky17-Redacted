@@ -264,9 +264,6 @@ impl Launcher {
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui, sections: &[&str]) {
-        if sections.contains(&"Display") {
-            self.fullscreen_ui(ui);
-        }
         for &section in sections {
             let entries: Vec<&'static Setting> = self.entries.iter().filter(|e| e.section == section).copied().collect();
             if entries.is_empty() {
@@ -276,6 +273,9 @@ impl Launcher {
                 ui.add_space(4.0);
                 ui.heading(section);
                 ui.separator();
+            }
+            if section == "Display" {
+                self.fullscreen_ui(ui);
             }
             for entry in &entries {
                 self.setting_ui(ui, entry);
