@@ -20,8 +20,8 @@ pub struct Setting {
     pub default: &'static str,
     /// What it accepts.
     pub kind: Kind,
-    /// What it does, for players: a sentence starting with a verb ("Makes ...", "Sets ...") or, for a
-    /// value, "How much ...", "How ..." or "Location of ...", then
+    /// What it does, for players: a sentence, usually starting with a verb ("Makes ...") or, for a
+    /// value, "How much ..." or "Location of ...", then
     /// for an on-or-off setting what off gives ("Off: as the original, ...").
     pub description: &'static str,
 }
