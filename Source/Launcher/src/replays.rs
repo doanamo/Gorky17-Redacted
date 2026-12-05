@@ -140,7 +140,7 @@ pub fn start(program: &Path, root: &Path, game: &Path, replay: &Replay, turn: &T
         command.args(["--replay-to", &turn.point]);
     }
     command.args(["--replay-then", "play"]);
-    command.spawn().map(|_| ()).map_err(|e| format!("{}: {e}", program.display()))
+    crate::game::spawn_logged(command, program, &work.join("Saves/Logs"))
 }
 
 /// Copies the folder `from` (files and folders in it) to `to`.

@@ -74,7 +74,54 @@ pub fn start(program: &Path, root: &Path, fullscreen: bool) -> Result<(), String
     if !set_fullscreen(root, fullscreen) && fullscreen {
         command.arg("--fullscreen");
     }
-    command.spawn().map(|_| ()).map_err(|e| format!("{}: {e}", program.display()))
+    spawn_logged(command, program, &root.join("Saves/Logs"))
+}
+
+/// Starts `command` with its output (stdout and stderr: every `gorky17:` line, a panic's message,
+/// a guest fault's) written to `Game.txt` in `logs`, the last run's kept as `Game-previous.txt`,
+/// and a last line saying how the game ended (its exit code or signal), so a game that stops
+/// leaves its reason behind even when the launcher has no terminal or has closed. Without the
+/// folder the output goes where the launcher's does.
+pub fn spawn_logged(mut command: Command, program: &Path, logs: &Path) -> Result<(), String> {
+    let path = logs.join("Game.txt");
+    let log = std::fs::create_dir_all(logs).ok().and_then(|_| {
+        if path.exists() {
+            let _ = std::fs::rename(&path, logs.join("Game-previous.txt"));
+        }
+        std::fs::File::create(&path).ok()
+    });
+    if let Some(out) = log.as_ref().and_then(|l| l.try_clone().ok()) {
+        command.stdout(out);
+    }
+    if let Some(err) = log.as_ref().and_then(|l| l.try_clone().ok()) {
+        command.stderr(err);
+    }
+    let mut child = command.spawn().map_err(|e| format!("{}: {e}", program.display()))?;
+    // The waiting thread ends with the game; it doesn't keep the launcher open (the launcher
+    // closing ends it, and the game goes on).
+    std::thread::spawn(move || {
+        let ended = match child.wait() {
+            Ok(status) => ended_text(status),
+            Err(e) => format!("cannot wait for the game: {e}"),
+        };
+        if let Some(mut log) = log {
+            use std::io::Write;
+            let _ = writeln!(log, "launcher: the game ended: {ended}");
+        }
+    });
+    Ok(())
+}
+
+/// How a game process ended, for its log: its exit code, or the signal that stopped it.
+fn ended_text(status: std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return format!("signal {signal}");
+        }
+    }
+    status.code().map_or_else(|| status.to_string(), |c| format!("exit code {c}"))
 }
 
 /// The game's `Saves/Registry.ini`, where the window's state is (the runtime's platform/registry.rs).
@@ -144,5 +191,33 @@ mod tests {
         let text = "[Game]\nfullscreen = 0\n\n[Window]\n; a comment\nwidth = 1132\nfullscreen = 1\n";
         assert_eq!(window_value(text), Some((6, "1".into())));
         assert_eq!(window_value("[Window]\nwidth = 3\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logs_the_game_and_how_it_ended() {
+        let logs = std::env::temp_dir().join(format!("launcher-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&logs);
+        let run = |script: &str| {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            spawn_logged(command, Path::new("/bin/sh"), &logs).unwrap();
+            // The waiting thread writes the last line once the process has ended.
+            for _ in 0..500 {
+                let text = std::fs::read_to_string(logs.join("Game.txt")).unwrap_or_default();
+                if text.contains("launcher: the game ended") {
+                    return text;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("no end line in the log");
+        };
+        let first = run("echo out; echo err >&2; exit 101");
+        let second = run("kill -SEGV $$");
+        let previous = std::fs::read_to_string(logs.join("Game-previous.txt")).unwrap();
+        std::fs::remove_dir_all(&logs).unwrap();
+        assert_eq!(first, "out\nerr\nlauncher: the game ended: exit code 101\n");
+        assert_eq!(previous, first);
+        assert_eq!(second, "launcher: the game ended: signal 11\n");
     }
 }

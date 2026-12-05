@@ -49,3 +49,7 @@ A category gets a section only while it has an entry: add the section (in the or
 - **Low**: a later idea, or only worth doing once everything else is done
 
 Priorities are my best estimate from the task itself. Change any tag if you disagree.
+
+## Bugs
+
+- The game stopped as the Lamar battle (`05__lab_lamare`) started, entered from the lab's work station cutscene (`lab-meet_lamare`, which ends in `LOADLEVEL`), launched from the launcher on battery in full screen widescreen: no macOS crash report (so a panic, a guest fault or an exit, not a signal), its replay stops after its header, in the battle's start snapshot or just before it. Playing the replay from its `start.sav` (also `--on-battery`, a wide width, `--save-sound`) and loading that save run cleanly, so the cutscene's state is the likely difference; the next stop's message is in `Saves/Logs/Game.txt` [Runtime · High]
