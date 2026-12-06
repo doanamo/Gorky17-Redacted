@@ -41,8 +41,8 @@ p, li { max-width: 68ch; }
 /* Header */
 .top { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between;
   padding: 12px max(5vw, 16px, (100% - var(--max)) / 2); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
-.brand { font: 600 24px/1 var(--head); text-decoration: none; }
-.nav { display: flex; flex-wrap: wrap; gap: 4px 20px; font: 500 18px/1 var(--head); }
+.brand { font: 600 26px/1 var(--head); text-decoration: none; }
+.nav { display: flex; flex-wrap: wrap; gap: 4px 26px; font: 500 22px/1 var(--head); letter-spacing: .02em; }
 .nav a { text-decoration: none; color: var(--muted); padding: 10px 0; }
 .nav a:hover { color: var(--ink); }
 
