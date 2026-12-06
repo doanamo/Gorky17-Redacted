@@ -222,7 +222,7 @@ const APP_NAME: &str = "Gorky 17";
 
 /// The window's title, whatever title the game asks for (it differs between releases).
 fn window_title() -> String {
-    format!("Gorky 17 Unofficial Remaster v{}", settings::VERSION)
+    format!("Gorky 17 Revisited Unofficial v{}", settings::VERSION)
 }
 
 /// Starts the event loop on this (the main) thread and `game` on the game thread. The game
