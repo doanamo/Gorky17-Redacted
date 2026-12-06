@@ -7,6 +7,7 @@
 
 mod game;
 mod icon;
+mod installer;
 mod lettering;
 mod replays;
 mod saves;
@@ -138,6 +139,10 @@ struct Launcher {
     title: egui::TextureHandle,
     /// The tab row's width as last drawn, to centre it (egui lays a row out left to right).
     tabs_width: f32,
+    /// The extraction from GOG's installer while it runs: its result comes here (installer.rs).
+    extracting: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// The folder it extracts into, which becomes the game folder once it is done.
+    extracted: Option<PathBuf>,
 }
 
 impl Launcher {
@@ -174,6 +179,8 @@ impl Launcher {
             picked_turns: HashMap::new(),
             row_heights: HashMap::new(),
             tabs_width: 0.0,
+            extracting: None,
+            extracted: None,
             title: {
                 // Drawn at twice the size shown, for sharp letters on high-resolution screens.
                 let (width, height, rgba) = lettering::text_picture(TITLE, (TITLE_HEIGHT * 2.0) as usize);
@@ -374,6 +381,9 @@ impl Launcher {
                 Ok(note) => ui.colored_label(egui::Color32::from_rgb(120, 200, 120), note),
                 Err(e) => ui.colored_label(ui.visuals().error_fg_color, e),
             };
+            if entry.name == "game-folder" {
+                self.installer_ui(ui);
+            }
             ui.add_space(8.0);
         }
         ui.heading("Startup");
@@ -398,6 +408,48 @@ impl Launcher {
                 self.original_game();
             }
         });
+    }
+
+    /// Extracting the game from GOG's installer: asks for the installer, then for a folder to put
+    /// the game in, and on success makes it the game folder.
+    fn installer_ui(&mut self, ui: &mut egui::Ui) {
+        if let Some(receiver) = &self.extracting {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.extracting = None;
+                    if let (Ok(_), Some(folder)) = (&result, self.extracted.take()) {
+                        self.set("game-folder", &relative(&self.root, &folder));
+                    }
+                    self.status = Some(match result {
+                        Ok(note) => (note, false),
+                        Err(e) => (e, true),
+                    });
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Extracting the game from the installer…");
+                    });
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.extracting = None,
+            }
+        }
+        let button = ui.button("Extract from GOG installer…").on_hover_text("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extract the game from it, without running it. Needs innoextract.");
+        if !button.clicked() {
+            return;
+        }
+        let Some(setup) = rfd::FileDialog::new().set_title("Choose GOG's installer (setup_gorky_17_….exe)").add_filter("GOG installer", &["exe"]).pick_file() else { return };
+        let Some(chosen) = rfd::FileDialog::new().set_title("Choose a folder for the game").pick_folder() else { return };
+        match installer::target(&chosen) {
+            Ok(target) => {
+                self.extracted = Some(target.clone());
+                self.extracting = Some(installer::start(setup, target));
+                self.status = None;
+            }
+            Err(e) => self.status = Some((e, true)),
+        }
     }
 
     fn saves_ui(&mut self, ui: &mut egui::Ui) {
@@ -626,10 +678,14 @@ fn pick_folder(root: &std::path::Path, value: &str) -> Option<String> {
     let start = game::folder(root, value);
     let dialog = rfd::FileDialog::new().set_title("Choose the folder");
     let dialog = if start.is_dir() { dialog.set_directory(&start) } else { dialog.set_directory(root) };
-    let chosen = dialog.pick_folder()?;
+    Some(relative(root, &dialog.pick_folder()?))
+}
+
+/// A folder setting's value for `folder`: from the project's `root` when it is inside it, else in full.
+fn relative(root: &std::path::Path, folder: &std::path::Path) -> String {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let shown = chosen.strip_prefix(&root).ok().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| chosen.clone(), |p| p.to_path_buf());
-    Some(shown.to_string_lossy().into_owned())
+    let shown = folder.strip_prefix(&root).ok().filter(|p| !p.as_os_str().is_empty()).unwrap_or(folder);
+    shown.to_string_lossy().into_owned()
 }
 
 /// What a value field takes, shown while what is typed doesn't fit.

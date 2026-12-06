@@ -1,13 +1,8 @@
-# Game files the user owns. Never tracked or published.
-# Only the placeholders and the extraction script are tracked.
-/Game/*
-!/Game/PutGameFilesHere.txt
-/Installer/*
-!/Installer/PutGogInstallerHere.txt
-!/Installer/ExtractGame.sh
-# GOG's soundtrack release (the user's, optional): only the placeholder is tracked
-/Soundtrack/*
-!/Soundtrack/PutMusicFilesHere.txt
+# Game files the user owns, if kept in the project's folder (the launcher's folder settings may
+# name them anywhere): the game, GOG's installer, GOG's soundtrack. Never tracked or published.
+/Game/
+/Installer/
+/Soundtrack/
 
 # Analysis: our scripts (Tools/Analysis/Scripts, Tools/Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
 # Everything generated from the copyrighted exe (Ghidra project, logs, exports) goes to

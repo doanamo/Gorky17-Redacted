@@ -29,7 +29,6 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 
 | Path | What | Published? |
 |---|---|---|
-| `Installer/` | The user's GOG installer; `ExtractGame.sh` and the placeholder are tracked | Never (except those two) |
 | `Game/` | The extracted game, read-only (the setting `game-folder` may name another for running) | Never |
 | `Saves/` | Everything the running game writes, read before `Game/`: the saves directly in it (the game's `SaveGame\` is `Saves/` itself), `Registry.ini` (the game's registry and the window), `Settings.ini` (the player's settings, written from `Source/Settings`), `Logs/` (the output of a game the launcher started), `Crashes/` (crash reports) | Never |
 | `Replays/` | The battle replays the running game records (one folder per battle, its `RunReplay.sh` starts the game at a turn, to play on or watch; `RUNTIME.md`, "Battle replays") | Never |
@@ -55,7 +54,6 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 **Commands:**
 ```bash
 Tools/LinkWorktree.sh                         # in a new worktree: links the main checkout's Game/, Soundtrack/, analysis output and Saves/, clones its build results
-Installer/ExtractGame.sh                      # one GOG installer (any language) in Installer/ → Game/ (needs innoextract)
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
 Source/BuildGame.sh                           # the game, incremental (cargo --offline)
@@ -113,7 +111,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 **Product and licensing**
 - **The version lives only in `Source/Version.txt`**; anything that shows it reads it from there (`settings::VERSION`), never a copy. The crates' Cargo versions are not it.
 - Static recompilation, not Wine or a new engine.
-- One language, no switching: `ExtractGame.sh` extracts one GOG release of any language (the one named when `Installer/` holds several).
+- One language, no switching: the launcher's "Extract from GOG installer" extracts one GOG release of any language (through innoextract, which the player installs).
 - Release prebuilt binaries that run on the user's own copy of the game, taken as it is: no checksum check (releases differ by store and language). The launcher (`Source/Launcher`) is egui on OpenGL (eframe): one Rust UI for every system, its look egui's own. It reads and writes `Settings.ini` and starts the built game from the project's folders; where a release keeps the settings, saves and replays is decided with the packaging.
 - The launcher's title is our own lettering, a redesign of the game's logo and not a copy of it (the game's picture is too low-resolution). Its player-facing texts, such as the Start tab's introduction (`Source/Launcher/src/intro.txt`), are written by the user.
 - Open source, probably MIT, our code only. LGPL code only as unmodified, dynamically linked libraries.

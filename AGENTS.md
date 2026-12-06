@@ -5,7 +5,7 @@
 Then read `Docs/PROJECT.md`. It has the project's facts, conventions, test and run rules, layout, commands and decisions in force, and it says which other document holds what. Read those only when the task needs them.
 
 ## Never
-- **Modify `Game/` or `Installer/`** (read-only input, also for the running game). Everything the game writes goes to `Saves/`. Exceptions: the tracked placeholders and `Installer/ExtractGame.sh`.
+- **Modify the user's game files** (`Game/`, `Installer/`, `Soundtrack/` or wherever the folder settings point: read-only input, also for the running game). Everything the game writes goes to `Saves/`.
 - **Install or download anything without asking** (Homebrew, pip, crates). `cargo generate-lockfile` and `cargo tree` download too. Look at a crate's dependencies through `https://crates.io/api/v1/crates/<name>/<version>/dependencies`; builds run `--offline`.
 - **Commit or publish game files, generated C (`Build/Generated/`) or generated analysis data** (`Tools/Analysis/Output/`, `Tools/Analysis/Backup/`, `Build/`). Generated C is the game's code in another form. Our changes live in committed files the build combines with it (recompiler rules, hooks, replacement code), never in generated files. Recompiled binaries are published only at release.
 - **Touch a game process (`Build/Game`) you didn't start** (it may be the user's game), or write to the user's `Saves/` from an automated run.
