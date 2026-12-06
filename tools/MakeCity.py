@@ -350,7 +350,7 @@ def nearer_top(i, x1, x2):
 # The lamps stand only in the streets deeper in the town, smaller with distance but tall, set up only
 # where the rows in front leave their heads in sight; their light ends at the roofs in front of them,
 # so that lit streets seem to run between the blocks.
-for i, s, h, gap in ((2, .55, 140, 60), (1, .42, 165, 55)):
+for i, s, h, gap in ((2, .55, 140, 140), (1, .42, 165, 130)):
     last = -1e9
     for x in range(0, W, 4):
         hx, hy = x + 38 * s, H - h + 6 * s
