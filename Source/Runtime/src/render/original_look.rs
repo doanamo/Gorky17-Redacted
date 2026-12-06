@@ -141,7 +141,10 @@ fn draw_twin(twin: Twin) -> bool {
     crate::game::widescreen::as_original(|| {
         with_original_look(|| {
             let states = bridge::software::draw_with_software(true);
+            prepare_depths();
+            REMAP_DUE.store(true, Relaxed);
             game_draw_screen::original();
+            REMAP_DUE.store(false, Relaxed);
             bridge::software::draw_with_software(false);
             bridge::software::restore_states(&states);
         })
@@ -154,6 +157,68 @@ fn draw_twin(twin: Twin) -> bool {
     }
     s.clock.rewind(clock);
     drawn
+}
+
+/// The location's depths in the original's look. The game measures a depth → Z table for the
+/// renderer it draws with when a location loads (bridge::renderer::measure_zbuffer_depths), and
+/// the background's and objects' depth pictures it writes every frame were made with it: with
+/// the Direct3D table, written into the Software Renderer's depth copy, characters showed in front
+/// of scenery. So the table is measured once more with the Software Renderer, and the depth copy
+/// is turned from the one table's values into the other's (`remap`) once the frame's depths are
+/// written (`unlock_depths`). Held: the measurement's arguments and the remap (None until the
+/// original's look first draws on the location).
+static DEPTHS: std::sync::Mutex<(Option<[u32; 6]>, Option<std::sync::Arc<Vec<u16>>>)> = std::sync::Mutex::new((None, None));
+
+/// A location measured its depth table with these arguments (depth_calibration.rs): the original's
+/// look measures its own the next time it draws.
+pub fn new_depth_table(arguments: [u32; 6]) {
+    *DEPTHS.lock().unwrap() = (Some(arguments), None);
+}
+
+/// For each value of the game's table (`own`), the Software Renderer's (`software`) at the same
+/// depth: the tables go up with the depth, so a value maps to the software value of the first
+/// depth that reaches it.
+fn remap(own: &[u16], software: &[u16]) -> Vec<u16> {
+    let mut out = vec![0u16; 0x1_0000];
+    let mut depth = 0usize;
+    for (z, value) in out.iter_mut().enumerate() {
+        while depth + 1 < own.len() && (own[depth] as usize) < z {
+            depth += 1;
+        }
+        *value = software[depth];
+    }
+    out
+}
+
+/// Called while the Software Renderer draws, before the frame: measures the Software Renderer's
+/// table for the location if not yet done (the game's own is put back after).
+fn prepare_depths() {
+    let (arguments, made) = DEPTHS.lock().unwrap().clone();
+    let (Some([at, scale_low, scale_high, offset_low, offset_high, last]), None) = (arguments, made) else { return };
+    let bytes = bridge::renderer::DEPTH_TABLE_BYTES;
+    let own = bridge::software::keep(at, bytes);
+    bridge::renderer::measure_zbuffer_depths::original(at, scale_low, scale_high, offset_low, offset_high, last);
+    let software = bridge::software::keep(at, bytes);
+    bridge::software::put_back(at, &own);
+    let words = |b: &[u8]| b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<u16>>();
+    DEPTHS.lock().unwrap().1 = Some(std::sync::Arc::new(remap(&words(&own), &words(&software))));
+}
+
+/// Set for the drawing in the original's look (after `prepare_depths`), until the first
+/// `unlock_depths` of the frame: the location's scenery has then written its depths (seen: the
+/// frame unlocks twice, with the same depths).
+static REMAP_DUE: AtomicBool = AtomicBool::new(false);
+
+/// Entry hook on `unlock_depths`: in the original's look, once the location's scenery wrote its
+/// depths, they are turned into the Software Renderer's units, once a frame.
+pub fn depths_written() {
+    if !REMAP_DUE.swap(false, Relaxed) {
+        return;
+    }
+    if let Some(remap) = DEPTHS.lock().unwrap().1.clone() {
+        bridge::software::remap_depth_copy(&remap);
+    }
+
 }
 
 /// How long the switch between the looks fades.
@@ -220,7 +285,10 @@ pub fn live_frame() -> bool {
     let metal = crate::state().ddraw.metal.take();
     with_original_look(|| {
         let states = bridge::software::draw_with_software(true);
+        prepare_depths();
+        REMAP_DUE.store(true, Relaxed);
         game_draw_screen::original();
+        REMAP_DUE.store(false, Relaxed);
         bridge::software::draw_with_software(false);
         bridge::software::restore_states(&states);
     });

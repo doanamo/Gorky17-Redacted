@@ -172,3 +172,21 @@ pub fn keep(pixels: u32, bytes: u32) -> Vec<u8> {
 pub fn put_back(pixels: u32, kept: &[u8]) {
     crate::machine::write_bytes(pixels, kept);
 }
+
+/// Every value of the depth copy through `remap` (65536 entries): the location's depths, written
+/// in another renderer's units, turned into the Software Renderer's.
+pub fn remap_depth_copy(remap: &[u16]) {
+    let (at, rows, pitch) = (DEPTH_COPY.get(), DEPTH_COPY_ROWS.get(), DEPTH_COPY_PITCH.get());
+    if at == 0 || remap.len() != 0x1_0000 {
+        return;
+    }
+    for row in 0..rows {
+        let start = at + row * pitch;
+        for x in 0..pitch / 2 {
+            let a = start + x * 2;
+            crate::machine::wr16(a, remap[crate::machine::rd16(a) as usize]);
+        }
+    }
+}
+
+

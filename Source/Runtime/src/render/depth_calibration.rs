@@ -16,6 +16,8 @@ use bridge::renderer::measure_zbuffer_depths;
 
 /// Hook on `measure_zbuffer_depths`: the original, with the exact Z-buffer on (render/renderer.rs).
 pub fn measure(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, offset_high: u32, last: u32) -> Flow<u32> {
+    // The original's look measures its own table for this location when it next draws.
+    crate::render::original_look::new_depth_table([table, scale_low, scale_high, offset_low, offset_high, last]);
     if crate::state().ddraw.metal.is_none() {
         return Flow::RunOriginal;
     }

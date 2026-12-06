@@ -295,8 +295,20 @@ pub fn view_setup_b();
 /// Direct3D only: draws 256x256 one-pixel triangles at known depths with the Z-buffer on, reads the Z-buffer back into the table 0x571764 (65536 16-bit values) that turns background depths into Z values; callers retry 10 times, then "DirectX initialization failure"; hooked (depth_calibration.rs) to answer as a 640x480 Z-buffer.
 ///
 /// Its arguments: the table (0x571764), the doubles A and B of Z = A · value / 65536 + B (each as its low and high word), and 0.
+/// With the Software Renderer it draws them with the game's own rasterizer into its depth copy
+/// instead, so the table differs: render/original_look.rs measures both.
 #[game_function(0x0040_bba0, cdecl, sure, hook = replace)]
 pub fn measure_zbuffer_depths(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, offset_high: u32, last: u32) -> u32;
+
+/// Ends the drawing of depths: Unlock of the Z-buffer (Direct3D), nothing with the Software
+/// Renderer, whose depth copy the game wrote straight into. Called after the location's
+/// background and objects wrote their depths, from measure_zbuffer_depths' converted pictures;
+/// entry hooked (render/original_look.rs).
+#[game_function(0x0040_8470, cdecl, sure, hook = entry)]
+pub fn unlock_depths();
+
+/// The bytes of measure_zbuffer_depths' table (65536 16-bit values).
+pub const DEPTH_TABLE_BYTES: u32 = 0x2_0000;
 
 /// Clips a horizontal run (start, length) to the renderer's width (+8).
 #[game_function(0x0040_be60, untyped, guess)]

@@ -381,6 +381,8 @@ pub fn install() {
         models::set_view_frustum::replace(wide_menu::set_view_frustum),
         renderer::lock_render_target::replace(empty_locks::lock),
         renderer::measure_zbuffer_depths::replace(depth_calibration::measure),
+        // The original's look turns the frame's depths into the Software Renderer's (original_look.rs).
+        renderer::unlock_depths::entry(crate::render::original_look::depths_written),
         shadows::shadow_project_caster::replace(|this, ground, first, second, min, max, object, model| {
             studies::log_shadow_caster(ground, min, max, object);
             render::shadows::penumbra::caster(this, ground, first, second, min, max, object, model)
