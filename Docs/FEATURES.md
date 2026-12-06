@@ -46,7 +46,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Electrified fade-out**: the current over a stunned character fades out over its last 0.4 s, still moving, and is gone when the original cuts it, instead of vanishing in one frame (Metal). `shock_fade.rs`. Off: `--no-fading-shock`.
 
 ## Models
-- **Smooth models**: characters and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly, the barrel's bands unbroken. `render/models/mod.rs`, `loop_subdivision.rs`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
+- **Smooth models**: characters and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly, the barrel's label unbroken. `render/models/mod.rs`, `loop_subdivision.rs`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
 
 ## Shadows
 - **Shadow maps** (default): characters shade themselves, each other and the scenery, with a soft edge. `render/shadows/map.rs`. Off: `--no-real-shadows` (`--shadow-strength`, `--shadow-body`).

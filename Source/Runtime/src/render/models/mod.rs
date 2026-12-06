@@ -475,7 +475,23 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     let welded;
     let (faces, vertices) = match part.weld {
         Some(tolerance) => {
-            welded = weld_uv(faces, &drawn, vertices, tolerance);
+            // The label's turn is chosen at the part's first drawing in each placement (barrels
+            // sharing a model stand turned their own ways), so it never moves while it stands.
+            thread_local! {
+                /// Per part (its face list) and placement (its model-to-world turn): the sides its
+                /// label is turned by.
+                static TURNS: RefCell<QuickMap<(Place, [u32; 9]), usize>> = RefCell::new(QuickMap::default());
+            }
+            let key = (part.list, part.transform.b.map(f32::to_bits));
+            welded = weld_uv(faces, &drawn, vertices, tolerance, |joined| {
+                TURNS.with_borrow_mut(|t| {
+                    // Kept small should a part move (each placement a new entry).
+                    if t.len() >= 256 && !t.contains_key(&key) {
+                        t.clear();
+                    }
+                    *t.entry(key).or_insert_with(|| label_turn(joined))
+                })
+            });
             (&welded.0[..], &welded.1[..])
         }
         None => (faces, vertices),
@@ -527,10 +543,12 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
 /// coordinate; a model named in `SMOOTH_MODELS`): every corner on one position whose model
 /// coordinates lie that close to the first of a group takes the group's average, so a curved
 /// surface's texture has no jumps across the old edges. Real seams (another part of the texture)
-/// stay. The faces get the joined model coordinates (for the faces drawn though culled), and the
-/// draw's corners (the game's coordinates, maybe another set: an effect pass) each the same point
-/// of its face: the joined corner's weights in the face's model coordinates.
-fn weld_uv(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tolerance: f32) -> (Vec<Face>, Vec<Vertex>) {
+/// stay, but a prism's label is turned by whole sides so that they lie on the outline
+/// (`turn_label` by `turn`'s answer for the joined faces). The faces get the new model coordinates
+/// (for the faces drawn though culled), and so do the draw's corners where the game draws the
+/// model's own; other coordinates (an effect pass) are not turned, each corner taking the same
+/// point of its face: the joined corner's weights in the face's model coordinates.
+fn weld_uv(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tolerance: f32, turn: impl FnOnce(&[Face]) -> usize) -> (Vec<Face>, Vec<Vertex>) {
     // Per position its groups: the first member's coordinates, the sum, the count.
     let mut groups: QuickMap<u32, Vec<([f32; 2], [f32; 2], f32)>> = QuickMap::default();
     let mut member = vec![[0usize; 3]; faces.len()];
@@ -555,9 +573,22 @@ fn weld_uv(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tolerance: f
             face.uv[k] = [g.1[0] / g.2, g.1[1] / g.2];
         }
     }
+    let turn = turn(&out);
+    let turned = (turn != 0).then(|| turn_label(&out, turn)).flatten();
     let mut corners = vertices.to_vec();
     let visible = faces.iter().enumerate().filter(|f| f.1.visible).map(|f| f.0);
     for (t, f) in drawn.iter().zip(visible) {
+        let own = (0..3).all(|k| {
+            let v = &vertices[t[k] as usize];
+            (v.u - faces[f].uv[k][0]).abs() < 1e-4 && (v.v - faces[f].uv[k][1]).abs() < 1e-4
+        });
+        if let (true, Some(turned)) = (own, &turned) {
+            for k in 0..3 {
+                let v = &mut corners[t[k] as usize];
+                [v.u, v.v] = turned[f].uv[k];
+            }
+            continue;
+        }
         let [a, b, c] = faces[f].uv;
         let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         if area.abs() < 1e-9 {
@@ -574,7 +605,124 @@ fn weld_uv(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tolerance: f
             v.v = (0..3).map(|j| vertices[t[j] as usize].v * w[j]).sum();
         }
     }
-    (out, corners)
+    (turned.unwrap_or(out), corners)
+}
+
+/// A prism standing on y (the barrel): its side count `n`, its axis (centre) and side 0's angle
+/// around it, and each position's side (side i at that angle plus i/n of a turn) and end (0
+/// bottom, 1 top); None for another shape.
+struct Prism {
+    n: usize,
+    centre: [f32; 3],
+    base: f32,
+    sides: QuickMap<u32, (usize, usize)>,
+}
+
+fn prism_sides(faces: &[Face]) -> Option<Prism> {
+    let mut at: QuickMap<u32, [f32; 3]> = QuickMap::default();
+    for face in faces {
+        for k in 0..3 {
+            at.insert(face.position[k], face.at[k]);
+        }
+    }
+    let n = at.len() / 2;
+    if n < 3 || at.len() != 2 * n {
+        return None;
+    }
+    let count = at.len() as f32;
+    let centre = at.values().fold([0.0f32; 3], |s, p| add(s, scale(*p, 1.0 / count)));
+    let angle = |p: [f32; 3]| (p[2] - centre[2]).atan2(p[0] - centre[0]);
+    let first = angle(*at.values().next()?);
+    let step = std::f32::consts::TAU / n as f32;
+    let mut sides = QuickMap::default();
+    let mut seen = vec![[false; 2]; n];
+    for (&position, &p) in &at {
+        let x = (angle(p) - first).rem_euclid(std::f32::consts::TAU) / step;
+        let side = x.round() as usize % n;
+        let end = (p[1] > centre[1]) as usize;
+        if (x - x.round()).abs() > 0.05 || std::mem::replace(&mut seen[side][end], true) {
+            return None;
+        }
+        sides.insert(position, (side, end));
+    }
+    Some(Prism { n, centre, base: first, sides })
+}
+
+/// How many sides to turn a prism's label by so that its seams (the side edges where the
+/// faces' coordinates differ) lie nearest the outline as the camera sees the part, its drawn
+/// faces being the half toward the camera; 0 for another shape or no seam.
+/// The barrel's two strips of texture meet on opposite edges, the one seen as a break down its
+/// side.
+fn label_turn(faces: &[Face]) -> usize {
+    let Some(Prism { n, centre, base, sides }) = prism_sides(faces) else { return 0 };
+    let is_side = |f: &Face| f.at.iter().any(|p| p[1] != f.at[0][1]);
+    let mut uvs: QuickMap<u32, Vec<[f32; 2]>> = QuickMap::default();
+    for face in faces.iter().filter(|f| is_side(f)) {
+        for k in 0..3 {
+            let list = uvs.entry(face.position[k]).or_default();
+            if !list.contains(&face.uv[k]) {
+                list.push(face.uv[k]);
+            }
+        }
+    }
+    let mut seams: Vec<usize> = uvs.iter().filter(|x| x.1.len() > 1).map(|x| sides[x.0].0).collect();
+    seams.sort_unstable();
+    seams.dedup();
+    // Toward the camera: from the axis to the middle of the drawn sides.
+    let drawn: Vec<&Face> = faces.iter().filter(|f| f.visible && is_side(f)).collect();
+    if seams.is_empty() || drawn.is_empty() {
+        return 0;
+    }
+    let toward = drawn.iter().fold([0.0f32; 3], |s, f| add(s, sub(scale(add(add(f.at[0], f.at[1]), f.at[2]), 1.0 / 3.0), centre)));
+    let camera = toward[2].atan2(toward[0]);
+    let step = std::f32::consts::TAU / n as f32;
+    // The seam nearest the camera as far from it as can be: one seam goes to the back, two opposite
+    // ones (the barrel's) onto the outline, across the view.
+    let cost = |turn: usize| seams.iter().map(|&s| (base + ((s + turn) % n) as f32 * step - camera).cos()).fold(f32::MIN, f32::max);
+    (0..n).min_by(|&a, &b| cost(a).total_cmp(&cost(b))).unwrap_or(0)
+}
+
+/// The prism's label turned by `turn` sides: each side face takes the coordinates of the face
+/// `turn` sides back (the sides split alike), each end face those of the position `turn` sides
+/// back (an end's coordinates are one per position, however it is split). None if a face has
+/// no counterpart.
+fn turn_label(faces: &[Face], turn: usize) -> Option<Vec<Face>> {
+    let Prism { n, sides, .. } = prism_sides(faces)?;
+    let back = |p: u32| -> (usize, usize) {
+        let (side, end) = sides[&p];
+        ((side + n - turn % n) % n, end)
+    };
+    let mut side_faces: QuickMap<[(usize, usize); 3], usize> = QuickMap::default();
+    let mut end_uv: QuickMap<(usize, usize), [f32; 2]> = QuickMap::default();
+    for (f, face) in faces.iter().enumerate() {
+        let mut key = face.position.map(|p| sides[&p]);
+        if key.iter().all(|x| x.1 == key[0].1) {
+            for k in 0..3 {
+                end_uv.insert(key[k], face.uv[k]);
+            }
+        } else {
+            key.sort_unstable();
+            side_faces.insert(key, f);
+        }
+    }
+    let mut out = faces.to_vec();
+    for face in &mut out {
+        let from = face.position.map(back);
+        if from.iter().all(|x| x.1 == from[0].1) {
+            for k in 0..3 {
+                face.uv[k] = *end_uv.get(&from[k])?;
+            }
+        } else {
+            let mut key = from;
+            key.sort_unstable();
+            let source = &faces[*side_faces.get(&key)?];
+            for k in 0..3 {
+                let j = (0..3).find(|&j| sides[&source.position[j]] == from[k])?;
+                face.uv[k] = source.uv[j];
+            }
+        }
+    }
+    Some(out)
 }
 
 /// What tells a draw of the same triangles at the same places: a hash of its kind, its indices and

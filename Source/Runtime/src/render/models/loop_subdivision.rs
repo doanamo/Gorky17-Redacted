@@ -495,7 +495,7 @@ mod tests {
             }
             (jump, du)
         };
-        let (welded_faces, welded_vertices) = weld_uv(&faces, &drawn, &vertices, 0.02);
+        let (welded_faces, welded_vertices) = weld_uv(&faces, &drawn, &vertices, 0.02, |_| 0);
         for (steps, keep) in [(1, 0.0), (2, 0.0), (2, 3.0)] {
             let layout = build(&faces, 60f32.to_radians().cos(), steps);
             let (plain, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
@@ -504,6 +504,40 @@ mod tests {
             eprintln!("label steps {steps} keep {keep}: jumps up to {plain_jump:.4}, welded {jump:.6} (u off the angle {du:.6})");
             assert!(plain_jump > 0.005, "steps {steps} keep {keep}: the slips show without the weld");
             assert!(jump < 1e-5 && du < 1e-4, "steps {steps} keep {keep}: welded jumps {jump}, u off {du}");
+        }
+    }
+
+    /// The label's seam (u 1 meeting 0, at angle 0) turned away from the camera: seen from +x
+    /// (the faces drawn those toward +x) or +z, to the back. (The barrel's two opposite seams go
+    /// onto the outline.) Turned, every point the side faces share still has one texture
+    /// coordinate but at the seam.
+    #[test]
+    fn a_barrel_label_turns_its_seam_away() {
+        let (faces, vertices, drawn) = labelled_barrel();
+        let (faces, _) = weld_uv(&faces, &drawn, &vertices, 0.02, |_| 0);
+        for (axis, back) in [(0, [-1, 0]), (2, [0, -1])] {
+            let seen: Vec<Face> = faces.iter().map(|f| Face { visible: f.at.iter().map(|p| p[axis]).sum::<f32>() > 0.0, ..*f }).collect();
+            let turned = turn_label(&faces, label_turn(&seen)).expect("a prism");
+            let mut uv: std::collections::HashMap<u32, Vec<[f32; 2]>> = std::collections::HashMap::new();
+            for f in turned.iter().filter(|f| f.at.iter().any(|p| p[1] != f.at[0][1])) {
+                for k in 0..3 {
+                    let list = uv.entry(f.position[k]).or_default();
+                    if !list.contains(&f.uv[k]) {
+                        list.push(f.uv[k]);
+                    }
+                }
+            }
+            let mut seams: Vec<[i32; 2]> = uv
+                .iter()
+                .filter(|x| x.1.len() > 1)
+                .map(|x| {
+                    let p = turned.iter().flat_map(|f| (0..3).filter(|&k| f.position[k] == *x.0).map(move |k| f.at[k])).next().unwrap();
+                    [p[0].round() as i32, p[2].round() as i32]
+                })
+                .collect();
+            seams.sort_unstable();
+            seams.dedup();
+            assert_eq!(seams, [back], "seen along axis {axis}");
         }
     }
 
