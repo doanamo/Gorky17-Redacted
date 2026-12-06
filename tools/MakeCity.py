@@ -337,8 +337,9 @@ for a in range(len(pole_x) - 1):
     for y in pole_heights[a]:
         for dx in (-10, 12):
             span(pole_x[a] + dx, pole_x[a + 1] + dx, y, rng.randint(14, 24))
-lamp_heads = [street_lamp(street, lx + rng.randint(-30, 30), 135) for lx in range(170, W, 360)]
-lamps = [(hx, hy, 1.0, H) for hx, hy in lamp_heads]   # (head x, head y, size, where its light pool ends)
+lamp_x = [lx + rng.randint(-30, 30) for lx in range(170, W, 360)]
+lamps = [(*street_lamp(street, x, 135), 1.0, H) for x in (lamp_x[1], lamp_x[5])]   # only two left in front
+# (head x, head y, size, where its light ends)
 
 
 def nearer_top(i, x1, x2):
@@ -346,9 +347,10 @@ def nearer_top(i, x1, x2):
     return min([top for L in layers[i + 1:] for a, b, top in L.extents if a < x2 and b > x1], default=H)
 
 
-# Lamps of the streets deeper in the town, smaller with distance, set up only where the gaps of the
-# rows in front show their heads, so that lit streets seem to run between the blocks.
-for i, s, h, gap in ((3, .7, 104, 150), (2, .5, 92, 200), (1, .36, 80, 240)):
+# Most lamps stand in the streets deeper in the town, smaller with distance but tall, set up only
+# where the rows in front leave their heads in sight; their light ends at the roofs in front of them,
+# so that lit streets seem to run between the blocks.
+for i, s, h, gap in ((3, .7, 128, 220), (2, .55, 132, 150), (1, .42, 150, 150)):
     last = -1e9
     for x in sorted(lamp_rng.uniform(0, W) for _ in range(140)):
         hx, hy = x + 38 * s, H - h + 6 * s
