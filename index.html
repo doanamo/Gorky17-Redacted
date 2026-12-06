@@ -25,8 +25,9 @@ off). Preview by opening this file in a browser.
 </head>
 <body>
 <!-- The title screen, as tall as the window: the logo and one line over the town (a night sky with a
-     veiled moon and drifting clouds, ash in the air, and the town along its bottom: assets/img/city.svg, still, and city-live.svg laid over
-     it with the few things that move, both drawn by tools/MakeCity.py). The rest of the page follows
+     veiled moon and drifting clouds, ash in the air, and the town along its bottom: assets/img/city.svg and
+     city-front.svg, still, with a fire between them, and city-live.svg laid over them with the few
+     things that move, all drawn by tools/MakeCity.py). The rest of the page follows
      when the visitor scrolls down. -->
 <section class="title" id="top">
   <div class="backdrop" aria-hidden="true">
@@ -35,6 +36,8 @@ off). Preview by opening this file in a browser.
     <div class="backdrop-clouds"><i></i><i></i></div>
     <div class="backdrop-smoke"><i></i><i></i><i></i><i></i><i></i></div>
     <img class="backdrop-city" src="assets/img/city.svg" alt="">
+    <div class="backdrop-fire"></div>
+    <img class="backdrop-city" src="assets/img/city-front.svg" alt="">
     <img class="backdrop-city" src="assets/img/city-live.svg" alt="">
     <div class="backdrop-plume"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <canvas class="backdrop-embers"></canvas>

@@ -114,14 +114,17 @@ p, li { max-width: 68ch; }
    then leans away to the left with the wind, widening and thinning. A chain of soft puffs follows one
    path one after another; they move only by transform and opacity. The fire's place is given in the
    town picture's own units (--u is one of them on screen, as the picture is fitted). */
-.backdrop-plume { --u: max(48vh / 700, 100vw / 2400); position: absolute; left: calc(50% - 545 * var(--u)); bottom: calc(62 * var(--u)); }
-/* The fire itself, as a lens would catch it: a hot core in a warm halo and a thin streak of flare to
+.backdrop { --u: max(48vh / 700, 100vw / 2400); }
+.backdrop-plume, .backdrop-fire { position: absolute; left: calc(50% - 490 * var(--u)); bottom: calc(80 * var(--u)); }
+.backdrop-plume { bottom: calc(96 * var(--u)); }
+/* The fire itself, between the far rows of the town and the nearer ones (city-front.svg), whose houses
+   stand dark against it, as a lens would catch it: a hot core in a warm halo and a thin streak of flare to
    both sides. Halo and streak flicker at paces of their own, by opacity and size only. */
-.backdrop-plume::before, .backdrop-plume::after { content: ""; position: absolute; left: 0; bottom: 0; will-change: transform, opacity; }
-.backdrop-plume::before { width: 20vh; height: 14vh; margin: 0 0 -7vh -10vh; border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(255 230 180 / 1), rgb(255 192 108 / .92) 9%, rgb(248 144 64 / .56) 24%, rgb(224 108 48 / .26) 46%, rgb(200 88 42 / .09) 72%, rgb(196 84 40 / 0));
+.backdrop-fire::before, .backdrop-fire::after { content: ""; position: absolute; left: 0; bottom: 0; will-change: transform, opacity; }
+.backdrop-fire::before { width: 24vh; height: 17vh; margin: 0 0 -8.5vh -12vh; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 236 196 / 1), rgb(255 204 124 / .97) 9%, rgb(250 156 72 / .72) 23%, rgb(228 114 50 / .38) 45%, rgb(204 90 42 / .13) 72%, rgb(196 84 40 / 0));
   animation: flare 1.7s linear infinite; }
-.backdrop-plume::after { width: 44vh; height: 1.1vh; margin: 0 0 -.55vh -22vh; border-radius: 50%;
+.backdrop-fire::after { width: 44vh; height: 1.1vh; margin: 0 0 -.55vh -22vh; border-radius: 50%;
   background: radial-gradient(closest-side, rgb(255 214 150 / .95), rgb(255 168 90 / .5) 16%, rgb(236 128 60 / .2) 44%, rgb(214 104 48 / .06) 72%, rgb(214 104 48 / 0));
   animation: flare 2.3s linear infinite reverse; }
 @keyframes flare {
@@ -176,7 +179,7 @@ p, li { max-width: 68ch; }
 .backdrop-city { position: absolute; left: 0; bottom: 0; width: 100%; height: 48vh; object-fit: cover; object-position: 50% 100%; }
 /* Paused while the title screen is out of view or the tab hidden (assets/js/title.js) */
 .title.paused *, .title.paused *::before, .title.paused *::after { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .backdrop-glow::before, .backdrop-clouds i, .backdrop-smoke i, .backdrop-plume i, .backdrop-plume::before, .backdrop-plume::after, .backdrop-fog i, .scroll-cue { animation: none; } .backdrop-smoke i { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .backdrop-glow::before, .backdrop-clouds i, .backdrop-smoke i, .backdrop-plume i, .backdrop-fire::before, .backdrop-fire::after, .backdrop-fog i, .scroll-cue { animation: none; } .backdrop-smoke i { opacity: .6; } }
 /* About follows the header straight away, so it needs less room above its heading */
 #about { padding-top: clamp(24px, 2.5vw, 36px); }
 .about-text { margin: 0 0 32px; text-align: justify; hyphens: auto; }
