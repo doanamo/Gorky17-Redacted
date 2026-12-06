@@ -1,0 +1,95 @@
+// Embers rising from the burning town behind the page (the .backdrop-embers canvas, fixed to the
+// window). Each ember has a depth: near ones are bigger, brighter and faster, far ones small and
+// dim, and a few hot sparks leave a short trail. They are drawn from three small pre-rendered
+// sprites (no per-ember gradients or shadows), capped in number, at most 1.5 canvas pixels per
+// CSS pixel. Size, speed and number follow the window's height, not CSS pixels, so zooming the
+// page leaves them as they are. They run only while the tab is visible, and not at all for
+// visitors who ask for reduced motion.
+{
+  const canvas = document.querySelector('.backdrop-embers');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  if (canvas && !reduce.matches) {
+    const context = canvas.getContext('2d');
+    const sprite = (core, mid, edge) => {
+      const s = document.createElement('canvas');
+      s.width = s.height = 32;
+      const c = s.getContext('2d');
+      const g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+      g.addColorStop(0, core); g.addColorStop(0.18, mid); g.addColorStop(0.45, edge); g.addColorStop(1, 'rgba(255,80,20,0)');
+      c.fillStyle = g; c.fillRect(0, 0, 32, 32);
+      return s;
+    };
+    const sprites = {
+      hot: sprite('rgba(255,250,220,1)', 'rgba(255,200,110,.9)', 'rgba(255,110,30,.25)'),
+      warm: sprite('rgba(255,210,130,1)', 'rgba(255,140,50,.8)', 'rgba(230,80,20,.2)'),
+      dim: sprite('rgba(255,150,70,.9)', 'rgba(220,80,30,.55)', 'rgba(180,50,20,.12)'),
+    };
+    const embers = [];
+    let width = 0, height = 0, unit = 1, frame = 0, last = 0, time = 0;
+
+    const resize = () => {
+      const scale = Math.min(devicePixelRatio || 1, 1.5);
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      unit = height / 900;                      // one "pixel" of a 900-pixel-high window
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+    };
+    const count = () => Math.round(Math.min(220, 120 * width / height));
+    const spawn = (anywhere) => {
+      const depth = 0.3 + Math.random() * 0.7;
+      const hot = Math.random() < 0.08;
+      return {
+        x: Math.random() * width,
+        y: anywhere ? height * (0.25 + Math.random() * 0.75) : height + 20 * unit,
+        depth, hot,
+        image: hot ? sprites.hot : depth > 0.65 ? sprites.warm : sprites.dim,
+        size: (hot ? 9 : 6) * depth * (0.7 + Math.random() * 0.6),
+        speed: (hot ? 110 : 40) * depth * (0.7 + Math.random() * 0.6),
+        drift: (Math.random() - 0.5) * 20,
+        phase: Math.random() * Math.PI * 2,
+        wobble: 0.8 + Math.random() * 1.6,
+        reach: 0.4 + Math.random() * 0.55,      // fades out by this share of the window's height
+        trail: [],
+      };
+    };
+
+    const step = (now) => {
+      const dt = Math.min((now - (last || now)) / 1000, 0.05);
+      last = now;
+      time += dt;
+      const wind = Math.sin(time * 0.13) * 14 + Math.sin(time * 0.31) * 6;   // a slow gusting breeze
+      while (embers.length < count()) embers.push(spawn(true));
+      context.clearRect(0, 0, width, height);
+      context.globalCompositeOperation = 'lighter';
+      for (const e of embers) {
+        if (e.hot) { e.trail.push(e.x, e.y); if (e.trail.length > 8) e.trail.splice(0, 2); }
+        e.y -= e.speed * unit * dt;
+        e.x += (e.drift + wind * e.depth + Math.sin(time * e.wobble + e.phase) * 18) * unit * dt;
+        const risen = 1 - e.y / height;
+        if (risen > e.reach || e.x < -30 || e.x > width + 30) { Object.assign(e, spawn(false)); continue; }
+        // fade in near the bottom, out towards its reach, and twinkle
+        const fade = Math.min(1, risen * 8, (1 - risen / e.reach) * 1.8) * (0.75 + 0.25 * Math.sin(time * 9 + e.phase));
+        const size = e.size * unit * 2;
+        context.globalAlpha = Math.max(0, fade) * (0.35 + 0.65 * e.depth);
+        context.drawImage(e.image, e.x - size / 2, e.y - size / 2, size, size);
+        for (let i = 0; i < e.trail.length; i += 2) {
+          const k = (i + 2) / (e.trail.length + 2);
+          const s = size * k * 0.8;
+          context.globalAlpha = Math.max(0, fade) * k * 0.5;
+          context.drawImage(e.image, e.trail[i] - s / 2, e.trail[i + 1] - s / 2, s, s);
+        }
+      }
+      context.globalAlpha = 1;
+      frame = requestAnimationFrame(step);
+    };
+    const run = () => {
+      if (!document.hidden && !frame) { last = 0; frame = requestAnimationFrame(step); }
+      if (document.hidden && frame) { cancelAnimationFrame(frame); frame = 0; }
+    };
+
+    new ResizeObserver(() => { resize(); run(); }).observe(canvas);
+    document.addEventListener('visibilitychange', run);
+  }
+}

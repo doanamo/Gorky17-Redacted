@@ -15,7 +15,8 @@ LAYOUT: title band, wide exhibit, card grids, alternating bands, one column unde
 }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; scroll-padding-top: 72px; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 var(--body); overflow-x: clip; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 17px/1.6 var(--body); overflow-x: clip; }
 a { color: var(--ink); text-decoration-color: var(--accent); text-underline-offset: 3px; }
 a:hover { color: #fff; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -23,8 +24,8 @@ img, video { display: block; max-width: 100%; height: auto; }
 
 /* Bands: full-width stripes, content held to a centred column of --max (by the band's padding,
    so a child's own margins can't pull it off centre) */
-.band { padding: clamp(36px, 5vw, 80px) max(5vw, 16px, (100% - var(--max)) / 2); }
-.band-alt { background: var(--panel); border-block: 1px solid var(--line); }
+.band { background: rgb(18 20 17 / .78); padding: clamp(36px, 5vw, 80px) max(5vw, 16px, (100% - var(--max)) / 2); }
+.band-alt { background: rgb(28 32 26 / .86); border-block: 1px solid var(--line); }
 
 h1, h2, h3, h4 { margin: 0 0 .5em; line-height: 1.05; text-wrap: balance; }
 h1.logo { margin: 0 0 16px; line-height: 0; }
@@ -46,7 +47,33 @@ p, li { max-width: 68ch; }
 .nav a:hover { color: var(--ink); }
 
 /* Hero */
-.hero { padding-top: clamp(28px, 4vw, 56px); }
+.hero { padding-top: clamp(28px, 4vw, 56px); background: transparent; }
+
+/* The burning town behind the page, fixed to the window so it stays put while the page scrolls.
+   Its sizes follow the window (vh, %), not CSS pixels, so zooming the page doesn't change it. */
+.backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.backdrop-glow { position: absolute; inset: 0; background:
+  radial-gradient(70% 45% at 50% 100%, rgb(255 120 40 / .55), transparent 70%),
+  linear-gradient(to top, rgb(196 67 43 / .5), rgb(120 40 25 / .25) 30%, transparent 70%);
+  animation: glow 6s ease-in-out infinite alternate; }
+@keyframes glow { 0% { opacity: .75; } 40% { opacity: 1; } 70% { opacity: .85; } 100% { opacity: .95; } }
+/* Smoke: a few large soft plumes that rise and swell slowly. They move only by transform and
+   opacity, which the browser composites without repainting. */
+.backdrop-smoke i { position: absolute; bottom: 10vh; width: 70vh; height: 70vh; margin-left: -35vh; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(30 22 20 / .55), rgb(30 22 20 / .25) 55%, transparent);
+  opacity: 0; animation: smoke 46s linear infinite; will-change: transform, opacity; }
+.backdrop-smoke i:nth-child(1) { left: 12%; animation-delay: 0s; }
+.backdrop-smoke i:nth-child(2) { left: 38%; animation-delay: -9s; animation-duration: 52s; }
+.backdrop-smoke i:nth-child(3) { left: 61%; animation-delay: -21s; }
+.backdrop-smoke i:nth-child(4) { left: 84%; animation-delay: -33s; animation-duration: 58s; }
+.backdrop-smoke i:nth-child(5) { left: 50%; animation-delay: -40s; animation-duration: 64s; }
+@keyframes smoke {
+  0% { transform: translate(0, 10vh) scale(.5); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translate(8vh, -75vh) scale(1.6); opacity: 0; } }
+.backdrop-embers { position: absolute; inset: 0; width: 100%; height: 100%; }
+.backdrop-city { position: absolute; left: 0; bottom: 0; width: 100%; height: 48vh; object-fit: cover; object-position: 50% 100%; }
+@media (prefers-reduced-motion: reduce) { .backdrop-glow, .backdrop-smoke i { animation: none; } .backdrop-smoke i { opacity: .6; } }
 .hero-text { display: grid; gap: 4px; margin-bottom: 28px; justify-items: center; text-align: center; }
 .about-text { margin: 0 0 32px; text-align: justify; hyphens: auto; }
 .about-text p { max-width: none; margin: 0 0 1em; }

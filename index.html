@@ -24,6 +24,15 @@ off). Preview by opening this file in a browser.
 <link rel="icon" type="image/png" href="assets/logo/icon.png">
 </head>
 <body>
+<!-- Background behind the whole page, fixed to the window: the glow of a burning town, embers
+     rising, and the town itself along the window's bottom (assets/img/city.svg, drawn by
+     tools/MakeCity.py). -->
+<div class="backdrop" aria-hidden="true">
+  <div class="backdrop-glow"></div>
+  <div class="backdrop-smoke"><i></i><i></i><i></i><i></i><i></i></div>
+  <canvas class="backdrop-embers"></canvas>
+  <img class="backdrop-city" src="assets/img/city.svg" alt="">
+</div>
 <header class="top">
   <a class="brand" href="#about">GORKY 17 Revisited Unofficial</a>
   <nav class="nav">
@@ -181,5 +190,6 @@ off). Preview by opening this file in a browser.
   <p class="ph">Placeholder: the legal line (trademarks belong to their owners, the game's files are not included, the licence of this project).</p>
 </footer>
 <script src="assets/js/compare.js" defer></script>
+<script src="assets/js/embers.js" defer></script>
 </body>
 </html>
