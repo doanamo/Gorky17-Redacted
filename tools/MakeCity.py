@@ -7,9 +7,10 @@ perspective), lit from below by the fire. The buildings are of the kinds a post-
 European town has: prefab blocks of flats with balcony bands, tenements with pitched roofs, towers
 with stepped tops, a church with an onion dome and a bell tower, a factory with a sawtooth roof
 and chimneys, a water tower, power pylons with sagging wires and a crane. The near layer is
-ruined: broken tops, holes, rubble. Fires burn in some windows and at the foot of some buildings,
-and the middle layers have an orange rim where the glow catches their roofs. Everything is static
-except a slow flicker of the lit windows and fires, which stops for reduced motion.
+ruined: broken tops, holes, rubble. The town is deserted, so no window or street lamp is lit; the
+only light is fire, burning in some windows and at the foot of some buildings, and the orange rim
+where its glow catches the roofs. Everything is static except a slow flicker of the fires, which
+stops for reduced motion.
 
 Usage: python3 -I tools/MakeCity.py [seed]   (run from the site folder)"""
 import math, random, sys
@@ -271,8 +272,8 @@ for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
         parts.append(f'<path class="rim" d="{"".join(L.rim)}"/>')
     if L.dark:
         parts.append(f'<path fill="{dark}" opacity=".55" d="{"".join(L.dark)}"/>')
-    if L.lit:
-        parts.append(f'<path class="lit{" b" if i % 2 else ""}" d="{"".join(L.lit)}"/>')
+    if L.lit:   # the town is deserted: no lights, these windows are just dark
+        parts.append(f'<path fill="{dark}" opacity=".55" d="{"".join(L.lit)}"/>')
     if L.fire:
         parts.append(f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>')
     if i == 1:
@@ -293,8 +294,7 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserve
   <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".8"/><stop offset=".4" stop-color="#ff6a20" stop-opacity=".45"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>
 </defs>
 <style>
-  .glow-lamps {{ fill: #ffd27a; opacity: .9; }}
-  .lit {{ fill: #ffc06a; animation: flicker 3.7s steps(2) infinite; }}
+  .glow-lamps {{ fill: #1a1a16; }}
   .fire {{ fill: #ff8a2e; animation: flicker 1.9s steps(3) infinite; }}
   .b {{ animation-duration: 5.3s; animation-delay: -2s; }}
   .fire.b {{ animation-duration: 2.6s; }}
@@ -304,7 +304,7 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserve
   .blaze.b {{ animation-duration: 3.1s; }}
   @keyframes flicker {{ 0%, 100% {{ opacity: .9; }} 40% {{ opacity: .5; }} 70% {{ opacity: 1; }} }}
   @keyframes blaze {{ from {{ opacity: .65; }} to {{ opacity: 1; }} }}
-  @media (prefers-reduced-motion: reduce) {{ .lit, .fire, .blaze {{ animation: none; }} }}
+  @media (prefers-reduced-motion: reduce) {{ .fire, .blaze {{ animation: none; }} }}
 </style>
 {chr(10).join(parts)}
 </svg>
