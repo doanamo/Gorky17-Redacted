@@ -60,7 +60,7 @@ const TOAST_FADE: u32 = 1000;
 static TOAST: Mutex<Option<(Vec<u8>, Duration)>> = Mutex::new(None);
 
 /// Shows the text of `key` (texts.txt).
-fn toast(key: &str) {
+pub fn toast(key: &str) {
     let state = crate::state();
     *TOAST.lock().unwrap() = Some((state.texts.get(key).to_vec(), state.clock.now()));
 }

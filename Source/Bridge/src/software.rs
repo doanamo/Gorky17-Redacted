@@ -90,3 +90,85 @@ pub fn copy_pixels_32();
 /// Copies 16-bit pixels except those of the key color (plain sprite frames with a transparent color).
 #[game_function(0x0044_048c, untyped, sure)]
 pub fn copy_pixels_keyed();
+
+/// The Software Renderer flag (apply_device sets it from the chosen device; is_software_renderer
+/// reads it): every drawing helper that branches between Direct3D and the game's own span code
+/// reads it at the time it draws, so a game set up for Direct3D can draw one frame with it.
+const SOFTWARE_RENDERER: crate::Var<u32> = crate::Var::at(0x0054_b150);
+/// The Software Renderer's depth copy (rows of DEPTH_COPY_PITCH bytes, DEPTH_COPY_ROWS of them),
+/// which apply_device makes only for the Software Renderer.
+const DEPTH_COPY: crate::Var<u32> = crate::Var::at(0x0054_b154);
+const DEPTH_COPY_PITCH: crate::Var<u32> = crate::Var::at(0x0054_b158);
+const DEPTH_COPY_ROWS: crate::Var<u32> = crate::Var::at(0x0054_b15c);
+/// The screen's red, green and blue masks, which the rasterizer's pixel routines are patched with.
+const PIXEL_MASKS: [crate::Var<u32>; 3] = [crate::Var::at(0x0054_b0b0), crate::Var::at(0x0054_b0c0), crate::Var::at(0x0054_b0d0)];
+/// What lock_render_target sets: the pointer, the pitch, the width and the rows.
+const LOCKED_POINTER: u32 = 0x0053_d668;
+const LOCKED_PITCH: u32 = 0x0053_d664;
+const LOCKED_WIDTH: crate::Var<u32> = crate::Var::at(0x0053_d52c);
+const LOCKED_ROWS: crate::Var<u32> = crate::Var::at(0x0053_d530);
+const LOCKED_ROW_BYTES: crate::Var<u32> = crate::Var::at(0x0053_d534);
+/// The render states the drawing helpers remember (current texture 0x51c9d4, texture addressing
+/// 0x51c9a4, the depth settings apply_device sets to 1 for the Software Renderer, ...): a drawing
+/// with the Software Renderer changes them without telling Direct3D, so they are put back after.
+const REMEMBERED_STATES: (u32, u32) = (0x0051_c990, 0x0051_c9e0);
+
+/// Patches the rasterizer's three pixel routines (copies at 0x63e0d8..0x63e0e0) with the screen's
+/// colour masks; apply_device calls it only for the Software Renderer.
+#[game_function(0x0043_c8d0, cdecl, guess)]
+fn software_pixel_format_setup(red: u32, green: u32, blue: u32);
+
+/// Readies the Software Renderer in a game set up for Direct3D, as apply_device does when the
+/// Software Renderer is chosen: the pixel routines patched for the screen and the depth copy made
+/// (every row 0xff). Once; false when the render target could not be locked.
+pub fn prepare_alongside() -> bool {
+    if DEPTH_COPY.get() != 0 {
+        return true;
+    }
+    software_pixel_format_setup(PIXEL_MASKS[0].get(), PIXEL_MASKS[1].get(), PIXEL_MASKS[2].get());
+    if !crate::renderer::lock_render_target(LOCKED_POINTER, LOCKED_PITCH, 1, 0) {
+        return false;
+    }
+    let (rows, row_bytes, width) = (LOCKED_ROWS.get(), LOCKED_ROW_BYTES.get(), LOCKED_WIDTH.get());
+    let Some(block) = crate::crt::allocate(rows * row_bytes + 0x40) else {
+        crate::renderer::unlock_render_target();
+        return false;
+    };
+    // Aligned to 32 bytes past the block's start, as the game does (it keeps the block before it).
+    let at = (block.get() + 0x23) & !0x1f;
+    crate::machine::wr32(at - 4, block.get());
+    for row in 0..rows {
+        crate::machine::fill(at + row * row_bytes, width * 2, 0xff);
+    }
+    DEPTH_COPY.set(at);
+    DEPTH_COPY_ROWS.set(rows);
+    DEPTH_COPY_PITCH.set(row_bytes);
+    crate::renderer::unlock_render_target();
+    true
+}
+
+/// The game's drawing helpers draw with the Software Renderer (true) or Direct3D (false) from now
+/// on. Returns the remembered render states to put back with `restore_states` once the drawing
+/// with the Software Renderer is over.
+pub fn draw_with_software(on: bool) -> Vec<u8> {
+    let (from, to) = REMEMBERED_STATES;
+    let states = (from..to).map(crate::machine::rd8).collect();
+    SOFTWARE_RENDERER.set(on as u32);
+    states
+}
+
+/// Puts back the render states `draw_with_software` returned.
+pub fn restore_states(states: &[u8]) {
+    crate::machine::write_bytes(REMEMBERED_STATES.0, states);
+}
+
+/// A copy of `bytes` bytes of a picture in guest memory (a surface's pixels), to put back with
+/// `put_back`.
+pub fn keep(pixels: u32, bytes: u32) -> Vec<u8> {
+    (pixels..pixels + bytes).map(crate::machine::rd8).collect()
+}
+
+/// Puts back what `keep` copied.
+pub fn put_back(pixels: u32, kept: &[u8]) {
+    crate::machine::write_bytes(pixels, kept);
+}

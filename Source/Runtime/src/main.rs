@@ -54,6 +54,7 @@
 //!   --widescreen-surfaces <w>  surfaces that wide but frames 640, as in a window (tests)
 //!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
 //!   --log-meshes       a study: every mesh part the game draws, whole, once per shape (testing/studies.rs)
+//!   --study-draw-twice  a study: every frame drawn twice (ui_mouse.rs): drawing must decide nothing
 //!   --log-smooth       a study: what the smoothing of models does (render/models)
 //!   --wireframe-characters  Metal (a study): the characters drawn as lines, their triangles' edges
 //!                      (the smoothed triangles; with --no-smooth-models, the game's own)
@@ -448,6 +449,9 @@ pub struct State {
     /// (render/renderer.rs, `study`; `StudyLockReads.sh`). For finding out whether the game reads the
     /// pixels it draws over; the picture is wrong meanwhile.
     pub study_lock_fill: Option<u16>,
+    /// `--study-draw-twice`: every frame drawn twice, the same moment (game/motion/ui_mouse.rs):
+    /// does drawing change anything the game decides or draws next?
+    pub study_draw_twice: bool,
     /// `--study-lock-dump DIR`: with `--study-lock-fill`, every 100th frame's studied Unlocks also
     /// save the picture the game left (raw 16-bit, little-endian, `cols` × 480) into DIR.
     pub study_lock_dump: Option<std::path::PathBuf>,
@@ -813,6 +817,7 @@ fn main() {
     platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
     platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
+    game::menus::comparison_shots::ENABLED.store(on("--comparison-shots"), Relaxed);
     // The game draws the cursor into the picture with --deterministic or --background, so their
     // pictures hold it; --hardware-cursor forces the Mac's even then (tests).
     let hardware_cursor = flag("--hardware-cursor") || (on("--mac-cursor") && !flag("--deterministic") && !flag("--background"));
@@ -1005,6 +1010,7 @@ fn game() {
         shadow_all_faces: flag("--shadow-all-faces"),
         game_shadow_fill: flag("--game-shadow-fill"),
         study_lock_fill: value("--study-lock-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
+        study_draw_twice: flag("--study-draw-twice"),
         study_lock_dump: value("--study-lock-dump").map(std::path::PathBuf::from),
         study_depth_fill: value("--study-depth-fill").and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
         profile_shadows: flag("--profile-shadows"),

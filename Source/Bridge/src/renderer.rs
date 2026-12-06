@@ -167,7 +167,7 @@ pub fn lock_screen(pixels: Var<Option<Pixels>>, pitch: Var<u32>, wait: u32) -> b
 pub fn unlock_screen();
 
 /// Unlock and Release of the render target locked by lock_render_target.
-#[game_function(0x0040_81e0, untyped, sure)]
+#[game_function(0x0040_81e0, cdecl, sure)]
 pub fn unlock_render_target();
 
 /// The hardware zoom: if the driver can stretch-blit (0x54b17c, DDCAPS_BLTSTRETCH, set in apply_device unless "Disable hardware zoom") creates a 640x480 video-memory surface (0x54b1a0) that location_frame draws into while zoomed.

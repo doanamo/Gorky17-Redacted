@@ -842,6 +842,16 @@ group_direct3d() {
     expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
     same "direct3d: picture at 1200" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
     expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' "$R" | tr -d ' ')" 0
+    # F12 (comparison_shots.rs) at 1140, as Cole Sullivan walks: the frame shown, at the GPU's
+    # size, and the same moment drawn again by the game's Software Renderer in the original's look
+    # (original_look.rs), 640x480. Drawing it again leaves nothing behind: the full-size frame at
+    # 1200 differs from the one above only where the toast ("screenshots saved") fades, its top 60
+    # rows (DiffBmp.py's boxes: x0,y0-x1,y1).
+    use_battle_save "$d/BattleComparison"; mkdir -p "$d/ComparisonScreens"
+    run "$d/comparison.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleComparison.txt --quit-after-frames 1200 --save-screens "$d/ComparisonScreens" --screens-every 1200 --saves "$d/BattleComparison"
+    expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "original.bmp,revisited.bmp"
+    expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{revisited,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
+    expect "comparison shots: no trace but the toast" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d/Screens/frame_001200_full.bmp" "$d/ComparisonScreens/frame_001200_full.bmp" /dev/null 0 2>&1 | grep -oE 'box [0-9]+,[0-9]+-[0-9]+,[0-9]+|RESULT' | awk -F'[,-]' '/RESULT/ { done = 1 } /box/ { if ($4 > 60) bad = 1 } END { print !done ? "not compared" : bad ? "elsewhere" : "only the toast" }')" "only the toast"
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"

@@ -609,6 +609,9 @@ impl ApplicationHandler<Request> for App {
                     if crate::game::menus::quick_save::key(code, event.state == ElementState::Pressed, event.repeat, self.modifiers.super_key()) {
                         return;
                     }
+                    if crate::game::menus::comparison_shots::key(code, event.state == ElementState::Pressed, event.repeat) {
+                        return;
+                    }
                     let text = event.text.as_ref().and_then(|t| {
                         let mut chars = t.chars();
                         match (chars.next(), chars.next()) {

@@ -60,6 +60,19 @@ impl Clock {
         self.deterministic
     }
 
+    /// Deterministic: the virtual time now, to `rewind` to (None in real time).
+    pub fn mark(&self) -> Option<Duration> {
+        self.deterministic.then_some(self.now)
+    }
+
+    /// Deterministic: back to a time `mark` gave, as if the readings since had not been made
+    /// (a picture drawn twice reads the clock as often as the first drawing did).
+    pub fn rewind(&mut self, to: Option<Duration>) {
+        if let (true, Some(t)) = (self.deterministic, to) {
+            self.now = t;
+        }
+    }
+
     /// Time since the runtime started; in deterministic mode, moves the clock on by STEP.
     fn elapsed(&mut self) -> Duration {
         if self.deterministic {

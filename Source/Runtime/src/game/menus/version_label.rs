@@ -131,8 +131,12 @@ fn draw_label(font: MenuFont, text: &str, left: f32, right: bool) {
     }
 }
 
-/// Draws the two labels (after the logo, each frame of the menu screen).
+/// Draws the two labels (after the logo, each frame of the menu screen; not in a picture in the
+/// original's look, render/original_look.rs).
 pub fn draw() {
+    if crate::render::original_look::drawing() {
+        return;
+    }
     let Some(font) = super::quick_save::font() else { return };
     let frame_width = crate::game::widescreen::wide_menu::frame_width();
     push_blend_mode();

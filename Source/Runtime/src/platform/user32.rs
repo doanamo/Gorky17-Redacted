@@ -164,6 +164,7 @@ impl User32 {
                 Action::Move(x, y) => Some(self.input.mouse_move(x, y)),
                 Action::Button(b, pressed) => Some(self.input.mouse_button(b, pressed, crate::state().clock.ticks())),
                 Action::Key(code, pressed) if crate::game::menus::quick_save::key(code, pressed, false, false) => None,
+                Action::Key(code, pressed) if crate::game::menus::comparison_shots::key(code, pressed, false) => None,
                 Action::Key(code, pressed) => self.input.key(code, pressed, script_char(code)),
                 Action::Char(ch, pressed) => {
                     self.input.key(crate::platform::input::char_key(ch), pressed, pressed.then_some(ch))

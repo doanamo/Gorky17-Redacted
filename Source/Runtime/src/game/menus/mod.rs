@@ -4,6 +4,7 @@
 
 pub mod continue_game;
 pub mod quick_save;
+pub mod comparison_shots;
 pub mod save_info;
 pub mod loading;
 pub mod console;

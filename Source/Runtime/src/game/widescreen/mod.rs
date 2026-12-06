@@ -201,6 +201,31 @@ pub fn sync_zoom() {
     BASE.store(wanted.to_bits(), Ordering::Relaxed);
 }
 
+/// For a drawing in the original's look (render/original_look.rs): the location as the original
+/// shows the moment just drawn wide, a 640 frame around the same middle (the camera moved right by
+/// half the extra width, unless `--no-centred-camera` already kept the character at 320) and
+/// without the fit's zoom; camera and zoom are put back afterwards.
+pub fn as_original(draw: impl FnOnce()) {
+    use bridge::camera::{camera_build_projection, camera_move_to, camera_set_scale};
+    let extra = crate::platform::mac::display::shown_width().saturating_sub(NARROW);
+    let shift = if ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) { 0 } else { extra / 2 };
+    if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION || (shift == 0 && base() == 1.0) {
+        draw();
+        return;
+    }
+    let (x, y, zoom) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get());
+    let unzoomed = zoom / base();
+    ZOOM.set(unzoomed);
+    camera_set_scale(CAMERA, unzoomed, 0);
+    camera_move_to(CAMERA, x + shift as i32, y);
+    draw();
+    ZOOM.set(zoom);
+    camera_set_scale(CAMERA, zoom, 0);
+    CAMERA.x().set(x);
+    CAMERA.y().set(y);
+    camera_build_projection();
+}
+
 /// `zoom_to` (cdecl, a target and a step) replaced: the original (it clamps the target to
 /// 1.0–2.0), then the target times the base zoom.
 pub fn zoom_to(target: f32, step: f32) -> Flow {

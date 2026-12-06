@@ -1062,6 +1062,16 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 c.ret(3, DDERR_NOTFOUND);
                 return true;
             };
+            // A second drawing of the same moment (render/original_look.rs): saved, not shown, nothing swapped.
+            if let Some(path) = TWIN_PICTURE.lock().unwrap().take() {
+                if let Some(b) = dd.surface(back) {
+                    let (pixels, pitch) = (b.pixels, b.pitch);
+                    save_shown(&path, pixels, pitch, None);
+                    eprintln!("gorky17: software twin saved at frame {}: {}", dd.frames, path.display());
+                }
+                c.ret(3, DD_OK);
+                return true;
+            }
             // DDFLIP_WAIT (1, which the game always passes): Windows shows the new picture at the
             // screen's next refresh, so the game draws one frame per refresh. Here the display's
             // own next refresh (vsync.rs), or where it isn't pacing us, deterministic runs and
@@ -1404,6 +1414,9 @@ pub fn save_next_frame(path: std::path::PathBuf) {
     *PICTURE_WANTED.lock().unwrap() = Some(path);
 }
 
+/// Where the next Flip saves its picture instead of showing it (render/original_look.rs).
+pub static TWIN_PICTURE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
 /// The width of the frame last flipped onto the screen (`widescreen::active` is the frame being
 /// drawn's, which a frame sets only once it starts drawing).
 static SHOWN_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1422,11 +1435,38 @@ pub fn shown_picture() -> Option<(Vec<u16>, usize)> {
     (w > 0).then(|| (crate::platform::mac::display::read_picture_sized(mem.pixels, mem.pitch, w), w))
 }
 
+/// Saves the frame last flipped onto the screen as `path`: with Direct3D on Metal the GPU's
+/// picture at its full resolution (as `--save-screens`' `_full` pictures), else the game's picture
+/// with the panel's layer as the window shows it. False when there is no such frame yet.
+pub fn save_shown_frame(path: &std::path::Path) -> bool {
+    let dd = &mut crate::state().ddraw;
+    let Some(front) = dd.surfaces.iter().find(|s| s.caps & DDSCAPS_FRONTBUFFER != 0).map(|s| (s.addr, s.pixels, s.pitch)) else {
+        return false;
+    };
+    let result = match (dd.mem(front.0), dd.metal.as_mut()) {
+        (Some(mem), Some(r)) => {
+            r.sync(mem);
+            r.save_twin(front.0, path)
+        }
+        _ => {
+            let layer = crate::platform::mac::display::layer_copy();
+            save_shown_width(path, front.1, front.2, layer.as_ref(), SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed));
+            Ok(())
+        }
+    };
+    result.inspect_err(|e| eprintln!("gorky17: warning: {}: {e}", path.display())).is_ok()
+}
+
 /// Saves a frame as the window shows it: the game's picture and, when given, the panel's layer
 /// over it. Written whole (a temporary file renamed).
 fn save_shown(path: &std::path::Path, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>) {
+    save_shown_width(path, pixels, pitch, layer, crate::game::widescreen::active());
+}
+
+/// `save_shown` for a frame `width` wide.
+fn save_shown_width(path: &std::path::Path, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>, width: u32) {
     use crate::platform::mac::display::{read_picture_sized, save_bmp_sized, with_layer};
-    let w = (crate::game::widescreen::active() as usize).min(pitch as usize / 2);
+    let w = (width as usize).min(pitch as usize / 2);
     let picture = read_picture_sized(pixels, pitch, w);
     let shown = match layer {
         Some(layer) => with_layer(&picture, w, layer),
