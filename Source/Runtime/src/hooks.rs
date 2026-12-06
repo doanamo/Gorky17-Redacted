@@ -92,6 +92,9 @@ pub fn install() {
         bridge::effects::disturb_update::replace(enemy_ai::rings_update),
         battle::enemy_turn_camera::replace(enemy_moves::camera),
         battle::battle_overlays_draw::replace(enemy_moves::overlays_draw),
+        // In the original's look, the battle's squares in one steady pattern (original_look.rs).
+        battle::battle_square_draw::replace(crate::render::original_look::square_draw),
+        bridge::software::set_stipple_opacity::replace(crate::render::original_look::stipple_opacity),
         battle::unit_busy::replace(enemy_moves::busy),
         battle::unit_action_start::replace(enemy_moves::action_start),
         // An enemy winding up its attack: its waits end by its hit, an enemy aiming ahead holds

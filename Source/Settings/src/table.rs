@@ -745,7 +745,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "comparison-shots",
         default: "true",
         kind: Kind::Switch,
-        description: "F12 saves two screenshots of the same moment into the Screenshots folder beside your saves: the game as you see it, and as the original game draws it (its own software renderer, 640×480, without the port's improvements). Off: F12 goes to the game.",
+        description: "F12 saves two screenshots of the same moment into the Screenshots folder beside your saves: the game as you see it, and as the original game draws it (its own software renderer, 640×480, without the port's improvements). F10 switches the screen between the two looks. Off: F12 and F10 go to the game.",
     },
     Setting {
         section: "Input",

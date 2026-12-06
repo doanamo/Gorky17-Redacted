@@ -852,6 +852,13 @@ group_direct3d() {
     expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "original.bmp,revisited.bmp"
     expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{revisited,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
     expect "comparison shots: no trace but the toast" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d/Screens/frame_001200_full.bmp" "$d/ComparisonScreens/frame_001200_full.bmp" /dev/null 0 2>&1 | grep -oE 'box [0-9]+,[0-9]+-[0-9]+,[0-9]+|RESULT' | awk -F'[,-]' '/RESULT/ { done = 1 } /box/ { if ($4 > 60) bad = 1 } END { print !done ? "not compared" : bad ? "elsewhere" : "only the toast" }')" "only the toast"
+    # F10 at 1140 and 1170 (BattleLookSwitch.txt): the window shows the original's look in
+    # between (frames flipped as with the Software Renderer: no full-size GPU picture saved with
+    # them), the port's again after.
+    use_battle_save "$d/BattleLookSwitch"; mkdir -p "$d/LookSwitchScreens"
+    run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1190 --save-screens "$d/LookSwitchScreens" --screens-from 1160 --screens-every 20 --saves "$d/BattleLookSwitch"
+    expect "look switch: original's, then port's" "$(grep -oE 'the window shows the [a-z]+.s look' "$d/look_switch.txt" | paste -sd, -)" "the window shows the original's look,the window shows the port's look"
+    expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001160.bmp,frame_001180.bmp,frame_001180_full.bmp"
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"

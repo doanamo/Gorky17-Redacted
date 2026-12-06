@@ -1062,6 +1062,13 @@ pub fn screen_to_world(x: Var<f32>, y: Var<f32>, z: Var<f32>, ground: f32);
 #[game_function(0x0049_7b90, cdecl, guess, hook = replace)]
 pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> u32;
 
+/// Draws one battle square see-through in a colour (x, y; red, green and blue 0-1; raised by
+/// `height`; a flag): the move range, the overlays and the battle modes' squares all go through
+/// it; with the Software Renderer its translucency is a stipple pattern (`set_stipple_opacity`).
+/// Hooked (original_look.rs).
+#[game_function(0x0047_d0e0, cdecl, guess, hook = replace)]
+pub fn battle_square_draw(x: i32, y: i32, red: f32, green: f32, blue: f32, height: f32, flag: u32);
+
 /// Draws the battle's square overlays switched on (SHOW_REACH, SHOW_AREA, SHOW_MOVE_RANGE) from
 /// their lists (`Overlay`), each in its own colour, raised by `height`; called by the battle's
 /// draw. Hooked (enemy_moves.rs: the lists of the enemies moving at the same time).

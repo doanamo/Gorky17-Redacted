@@ -7,8 +7,8 @@ pub const SPAN_PATCH_SLIP: crate::Caller = crate::Caller(0x0043_d50b);
 /// The two right calls of patch_span_lit_ztest_stipple (0x43cfc3 and 0x43d453, in draw_triangle_spans): they patch the copy of its own routine, 0x43bd00.
 pub const SPAN_PATCH_RIGHT: [crate::Caller; 2] = [crate::Caller(0x0043_cfc8), crate::Caller(0x0043_d458)];
 
-/// The Software Renderer's translucency: an opacity (float) picks the stipple pattern at 0x51fdf4: below 0 nothing (0x63e064), above 11 opaque (0x51fdd4), else one of the patterns at 0x51fe00.
-#[game_function(0x0043_8d50, cdecl, sure)]
+/// The Software Renderer's translucency: an opacity (float) picks the stipple pattern at 0x51fdf4: below 0 nothing (0x63e064), above 11 opaque (0x51fdd4), else one of the patterns at 0x51fe00 (12, of 8 rows of 32 bits; the sixth a checkerboard); hooked (original_look.rs).
+#[game_function(0x0043_8d50, cdecl, sure, hook = replace)]
 pub fn set_stipple_opacity(opacity: f32);
 
 /// The Software Renderer's depth test on or off (byte 0x51fdf9; set_depth_test, pop_depth_test).

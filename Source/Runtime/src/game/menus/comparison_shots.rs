@@ -5,9 +5,13 @@
 //! drawing features off). Into `Screenshots/` in the saves folder, as `<date>_<time>_revisited.bmp`
 //! and `_original.bmp`, with a short message on screen (quick_save.rs' toast).
 //!
-//! The key comes from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
-//! swallows it; the pictures are taken in the game thread right after the next frame is drawn
-//! (ui_mouse.rs' hook on `draw_screen`, `after_draw`), so both show the moment that frame shows.
+//! F10 switches the window between the port's look and the original's (`original_look::live`),
+//! with a short message saying which.
+//!
+//! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
+//! swallows them; the switch is made in the game thread before the next frame is drawn
+//! (`before_draw`), the pictures are taken right after it is drawn (ui_mouse.rs' hook on
+//! `draw_screen`, `after_draw`), so both show the moment that frame shows.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use winit::keyboard::KeyCode;
@@ -17,16 +21,34 @@ pub static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// F12 was pressed: the next frame drawn is saved twice.
 static REQUESTED: AtomicBool = AtomicBool::new(false);
+/// F10 was pressed: the look switches before the next frame.
+static SWITCH: AtomicBool = AtomicBool::new(false);
 
-/// A key event of the window or of a script: true when it is ours (F12) and so not for the game.
+/// A key event of the window or of a script: true when it is ours (F12, F10) and so not for the
+/// game.
 pub fn key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
-    if !ENABLED.load(Ordering::Relaxed) || code != KeyCode::F12 {
+    if !ENABLED.load(Ordering::Relaxed) {
         return false;
     }
+    let request = match code {
+        KeyCode::F12 => &REQUESTED,
+        KeyCode::F10 => &SWITCH,
+        _ => return false,
+    };
     if pressed && !repeat {
-        REQUESTED.store(true, Ordering::Relaxed);
+        request.store(true, Ordering::Relaxed);
     }
     true
+}
+
+/// Before a frame is drawn (ui_mouse.rs): F10's switch of the look.
+pub fn before_draw() {
+    if SWITCH.swap(false, Ordering::Relaxed) {
+        let original = crate::render::original_look::toggle_live();
+        crate::game::widescreen::look_switched(original);
+        eprintln!("gorky17: the window shows the {} look", if original { "original's" } else { "port's" });
+        crate::game::menus::quick_save::toast(if original { "original_look" } else { "revisited_look" });
+    }
 }
 
 /// Whether a frame is waiting to be saved (so that `draw_screen`'s hook draws through itself).

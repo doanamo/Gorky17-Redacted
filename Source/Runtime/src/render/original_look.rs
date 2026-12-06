@@ -16,6 +16,27 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Set while the moment is drawn again in the original's look.
 static DRAWING: AtomicBool = AtomicBool::new(false);
+/// The window shows the original's look instead of the port's (`live_frame`; F10,
+/// comparison_shots.rs).
+static LIVE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the window shows the original's look: then widescreen is off too (widescreen.rs,
+/// `enabled`), so the game lays out, and takes the mouse in, the 640 frame shown.
+pub fn live() -> bool {
+    LIVE.load(Relaxed)
+}
+
+/// Switches the window between the port's look and the original's; true when it now shows the
+/// original's.
+pub fn toggle_live() -> bool {
+    !LIVE.fetch_xor(true, Relaxed)
+}
+/// Set while a battle square is drawn in the original's look.
+static SQUARES: AtomicBool = AtomicBool::new(false);
+/// The see-through level the battle's squares get in the original's look: the stipple
+/// pattern of every other pixel (the Software Renderer's sixth, a checkerboard). The squares' level
+/// pulses, and some of the Software Renderer's 12 patterns along the way read as lines.
+const SQUARE_OPACITY: f32 = 0.5;
 
 /// True while the moment is drawn again in the original's look: the port's own additions to the
 /// picture that have no switch of their own (the menu's name and version) stay out of it.
@@ -125,4 +146,45 @@ pub fn twin_picture(path: std::path::PathBuf) -> bool {
     }
     s.clock.rewind(clock);
     saved
+}
+
+/// Hook on `battle_square_draw` (the battle's see-through squares: the move range, the overlays,
+/// the battle modes'): in the original's look drawn in one steady pattern (`stipple_opacity`).
+pub fn square_draw(x: i32, y: i32, red: f32, green: f32, blue: f32, height: f32, flag: u32) -> bridge::Flow<()> {
+    if !drawing() {
+        return bridge::Flow::RunOriginal;
+    }
+    SQUARES.store(true, Relaxed);
+    bridge::battle::battle_square_draw::original(x, y, red, green, blue, height, flag);
+    SQUARES.store(false, Relaxed);
+    bridge::Flow::Done(())
+}
+
+/// Hook on `set_stipple_opacity` (the Software Renderer's translucency): `SQUARE_OPACITY` for
+/// the see-through squares of `square_draw`; as is otherwise.
+pub fn stipple_opacity(opacity: f32) -> bridge::Flow<()> {
+    if !SQUARES.load(Relaxed) || !(opacity > 0.0 && opacity < 1.0) {
+        return bridge::Flow::RunOriginal;
+    }
+    bridge::software::set_stipple_opacity::original(SQUARE_OPACITY);
+    bridge::Flow::Done(())
+}
+
+/// The frame drawn in the original's look and shown (instead of the port's drawing, while `live`):
+/// DirectDraw without Metal shows it as with the Software Renderer, flipped and paced as usual.
+/// The render states are put back for when the port's look returns. False when it could not be
+/// drawn (then the port's drawing runs).
+pub fn live_frame() -> bool {
+    if !bridge::software::prepare_alongside() {
+        return false;
+    }
+    let metal = crate::state().ddraw.metal.take();
+    with_original_look(|| {
+        let states = bridge::software::draw_with_software(true);
+        game_draw_screen::original();
+        bridge::software::draw_with_software(false);
+        bridge::software::restore_states(&states);
+    });
+    crate::state().ddraw.metal = metal;
+    true
 }

@@ -29,6 +29,12 @@ pub fn drawing() -> bool {
 /// Hook on `draw_screen` (f_00405e10): the drawing with the newest mouse position and the
 /// features between ticks around it.
 pub fn draw_screen() -> Flow {
+    // F10's switch of the look; while the original's is shown, it is drawn instead (unless F12
+    // wants both pictures of this frame) (comparison_shots.rs, original_look.rs).
+    crate::game::menus::comparison_shots::before_draw();
+    if crate::render::original_look::live() && !crate::game::menus::comparison_shots::requested() && crate::render::original_look::live_frame() {
+        return Flow::Done(());
+    }
     let s = crate::state();
     if s.tick_mouse && s.tick_camera && s.tick_characters && s.tick_effects && s.original_popup_slide && s.frame_arrows && s.frame_shake && !s.log_camera && s.log_objects.is_none() && s.fraction_at_draw && !crate::game::widescreen::enabled() && !s.study_draw_twice && !crate::game::menus::comparison_shots::requested() {
         return Flow::RunOriginal;

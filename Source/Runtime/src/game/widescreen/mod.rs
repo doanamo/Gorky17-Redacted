@@ -125,9 +125,10 @@ pub fn width() -> u32 {
     WIDTH.load(Ordering::Relaxed)
 }
 
-/// Whether widescreen is on at all.
+/// Whether widescreen is on at all (not while the window shows the original's look,
+/// render/original_look.rs).
 pub fn enabled() -> bool {
-    width() > NARROW
+    width() > NARROW && !crate::render::original_look::live()
 }
 
 /// The width of the frame being drawn.
@@ -199,6 +200,29 @@ pub fn sync_zoom() {
         zoom.set(v);
     }
     BASE.store(wanted.to_bits(), Ordering::Relaxed);
+}
+
+/// How far `look_switched` moved the camera right when the window went to the original's look.
+static LOOK_SHIFT: AtomicU32 = AtomicU32::new(0);
+
+/// The window switched to the original's look (`original`, render/original_look.rs: widescreen
+/// off) or back: on the location the camera moves by half the extra width, so the 640 frame shows
+/// the middle of the wide one (unless `--no-centred-camera`), and back by as much.
+pub fn look_switched(original: bool) {
+    use bridge::camera::camera_move_to;
+    let shift = if original {
+        if width() <= NARROW || CURRENT_SCREEN.get() != SCREEN_LOCATION || ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) {
+            return;
+        }
+        let shift = crate::platform::mac::display::shown_width().saturating_sub(NARROW) / 2;
+        LOOK_SHIFT.store(shift, Ordering::Relaxed);
+        shift as i32
+    } else {
+        -(LOOK_SHIFT.swap(0, Ordering::Relaxed) as i32)
+    };
+    if shift != 0 && CURRENT_SCREEN.get() == SCREEN_LOCATION {
+        camera_move_to(CAMERA, CAMERA.x().get() + shift, CAMERA.y().get());
+    }
 }
 
 /// For a drawing in the original's look (render/original_look.rs): the location as the original
