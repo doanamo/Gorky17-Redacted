@@ -556,18 +556,37 @@ def clear(i, x, y):
     return all(y + 12 < top for L in layers[i + 1:] for x1, x2, top in L.extents if x1 - 10 < x < x2 + 10)
 
 
+# The smooth motions change at most 30 times a second, which is plenty for things this slow and
+# spares weak devices half or more of the redraws of this picture: their easing is written out as
+# keyframes at even steps (SEGMENTS of them), and each element steps through every one of those in
+# --n jumps, which it sets from its own duration.
+SEGMENTS = 20
+
+
+def eased_keyframes(name, value):
+    """Keyframes for value(e), e running from 0 to 1 along an ease-in-out curve."""
+    return (f'  @keyframes {name} {{ ' + ' '.join(f'{100 * j / SEGMENTS:g}% {{ {value((1 - math.cos(math.pi * j / SEGMENTS)) / 2)} }}'
+                                                   for j in range(SEGMENTS + 1)) + ' }\n')
+
+
+def steps(dur):
+    """The style that has an element of this duration step at 30 frames a second."""
+    return f'--n:{max(1, round(dur * 30 / SEGMENTS))}'
+
+
 # The moving picture: each wire sways by stretching its sag a little (scaleY from its hanging line),
 # the lamps and windows burn and sometimes fail, a light walks along one floor, the fires pulse.
 live = []
 for x1, x2, y, sag, y2 in wires:
     mx = (x1 + x2) / 2
     dur = rng.uniform(3, 5.5)
-    live.append(f'<path class="wire" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s" '
+    live.append(f'<path class="wire" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s;{steps(dur)}" '
                 f'd="M{x1:.1f} {y:.1f}Q{mx:.0f} {(y + y2) / 2 + sag * 2:.0f} {x2:.1f} {y2:.1f}"/>')
 # The snapped lines hang from their poles and stir a little.
 for x, y, side in dangling:
     reach = H - 14 - scene_rng.uniform(0, 30) - y
-    live.append(f'<path class="wire dangle{" l" if side < 0 else ""}" style="animation-duration:{scene_rng.uniform(5, 8):.1f}s" '
+    dur = scene_rng.uniform(5, 8)
+    live.append(f'<path class="wire dangle{" l" if side < 0 else ""}" style="animation-duration:{dur:.1f}s;{steps(dur)}" '
                 f'd="M{x:.1f} {y:.1f}q{side * 3:.0f} {reach * .5:.0f} {side * 16:.0f} {reach:.0f}"/>')
 # Every lamp is lit, its light falling to the ground or to the roofs in front. Most burn steadily;
 # one in three fails now and then, each on a long cycle of its own: a short stutter, or going out for
@@ -618,10 +637,10 @@ i, run = lamp_rng.choice(runs)
 live.append(f'<g opacity="{.85 if i == 2 else 1}">' + ''.join(
     f'<path class="walk" style="animation-delay:{k * 3.2:.1f}s" d="{path}"/>' for k, (_, path) in enumerate(run)) + '</g>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
-glows = ''.join(f'<ellipse style="animation-duration:{dur:.1f}s;animation-delay:-{blaze_rng.uniform(0, dur):.1f}s" '
+glows = ''.join(f'<ellipse style="animation-duration:{dur:.1f}s;animation-delay:-{blaze_rng.uniform(0, dur):.1f}s;{steps(dur)}" '
                 f'cx="{x:.0f}" cy="{y:.0f}" rx="{rx * .8:.0f}" ry="{ry * .8:.0f}"/>' for x, y, rx, ry, dur in blazes)
 # The warning lights on the tallest things still come on and go out, slowly, each at its own pace.
-lights = ''.join(f'<g class="beacon" style="animation-duration:{3.4 + k * .9:.1f}s;animation-delay:-{k * 1.3:.1f}s">'
+lights = ''.join(f'<g class="beacon" style="animation-duration:{3.4 + k * .9:.1f}s;animation-delay:-{k * 1.3:.1f}s;{steps(3.4 + k * .9)}">'
                  f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{20 * s:.1f}" fill="url(#warn)"/>'
                  f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{2.6 * s:.1f}" fill="#ff5a3c"/></g>' for k, (x, y, s) in enumerate(beacons))
 moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->\n'
@@ -634,11 +653,11 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '  <radialGradient id="warn">' + smooth(lambda t: f'stop-color="#e03a24" stop-opacity="{.5 * (1 - t):.3f}"') + '</radialGradient>\n'
           '</defs>\n<style>\n'
           '  .wire { fill: none; stroke: #090a08; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
-          '          animation: sway 7s ease-in-out infinite alternate; }\n'
-          '  @keyframes sway { from { transform: scaleY(.7); } to { transform: scaleY(1.3); } }\n'
+          '          animation: sway 7s infinite alternate steps(var(--n, 10)); }\n'
+          + eased_keyframes('sway', lambda e: f'transform: scaleY({.7 + .6 * e:.3f});') +
           '  .dangle { transform-origin: 0 0; animation-name: stir; }\n'
           '  .dangle.l { transform-origin: 100% 0; }\n'
-          '  @keyframes stir { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }\n'
+          + eased_keyframes('stir', lambda e: f'transform: rotate({-1.6 + 3.2 * e:.2f}deg);') +
           '  .lamp { opacity: .55; }\n'
           '  .lamp.stutter { animation: stutter 40s steps(1) infinite; }\n'
           '  .lamp.dying { animation: dying 40s steps(1) infinite; }\n'
@@ -659,13 +678,13 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '                    78% { opacity: 0; } 79% { opacity: .3; } 79.4% { opacity: 0; } 80.5% { opacity: .4; } }\n'
           '  .walk { fill: #e8a852; opacity: 0; animation: walk 64s steps(1) infinite; }\n'
           '  @keyframes walk { 0% { opacity: .5; } 5% { opacity: 0; } }\n'
-          '  .fire { fill: #c9692a; animation: smoulder 6s ease-in-out infinite alternate; }\n'
-          '  .fire.b { animation-duration: 8s; }\n'
-          '  .blaze ellipse { animation: smoulder 10s ease-in-out infinite alternate; }\n'
+          f'  .fire {{ fill: #c9692a; animation: smoulder 6s infinite alternate steps({steps(6)[4:]}); }}\n'
+          f'  .fire.b {{ animation-duration: 8s; animation-timing-function: steps({steps(8)[4:]}); }}\n'
+          '  .blaze ellipse { animation: smoulder 10s infinite alternate steps(var(--n, 15)); }\n'
           '  .blaze { fill: url(#blaze); }\n'
-          '  @keyframes smoulder { from { opacity: .35; } to { opacity: .7; } }\n'
-          '  .beacon { animation: beacon 3.4s ease-in-out infinite; }\n'
-          '  @keyframes beacon { 0%, 100% { opacity: .08; } 45%, 60% { opacity: 1; } }\n'
+          + eased_keyframes('smoulder', lambda e: f'opacity: {.35 + .35 * e:.3f};')
+          + '  .beacon { animation: beacon 3.4s infinite steps(var(--n, 5)); }\n'
+          + eased_keyframes('beacon', lambda e: f'opacity: {.08 + .92 * min(1, 2.2 * (e if e < .5 else 1 - e)):.3f};') +
           '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .pass, .room, .walk, .fire, .blaze ellipse, .beacon { animation: none; } }\n'
           '</style>\n'
           + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + lights + '\n' + '\n'.join(live) + '\n</svg>\n')
