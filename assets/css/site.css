@@ -73,8 +73,20 @@ p, li { max-width: 68ch; }
   15% { opacity: 1; }
   100% { transform: translate(8vh, -75vh) scale(1.6); opacity: 0; } }
 .backdrop-embers { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Fog: two banks of patchy mist drifting sideways across the foot of the town at different speeds.
+   Each is twice the window's width with a pattern that repeats at half of it, so sliding it by half
+   loops seamlessly; it moves only by transform, which the browser composites without repainting. */
+.backdrop-fog { position: absolute; inset: auto 0 0; height: 34vh; overflow: hidden; }
+.backdrop-fog i { position: absolute; inset: 0 auto 0 0; width: 200%; will-change: transform;
+  background: radial-gradient(28% 40% at 12% 70%, rgb(150 150 135 / .16), transparent 70%),
+              radial-gradient(22% 30% at 38% 85%, rgb(150 150 135 / .12), transparent 70%),
+              radial-gradient(30% 45% at 70% 75%, rgb(150 150 135 / .14), transparent 70%),
+              radial-gradient(18% 28% at 92% 90%, rgb(150 150 135 / .1), transparent 70%);
+  background-size: 50% 100%; animation: fog 120s linear infinite; }
+.backdrop-fog i:nth-child(2) { top: 30%; opacity: .8; background-position: 25% 0; animation-duration: 75s; animation-direction: reverse; }
+@keyframes fog { to { transform: translateX(-50%); } }
 .backdrop-city { position: absolute; left: 0; bottom: 0; width: 100%; height: 48vh; object-fit: cover; object-position: 50% 100%; }
-@media (prefers-reduced-motion: reduce) { .backdrop-glow, .backdrop-smoke i { animation: none; } .backdrop-smoke i { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .backdrop-glow, .backdrop-smoke i, .backdrop-fog i { animation: none; } .backdrop-smoke i { opacity: .6; } }
 .hero-text { display: grid; gap: 4px; margin-bottom: 28px; justify-items: center; text-align: center; }
 .about-text { margin: 0 0 32px; text-align: justify; hyphens: auto; }
 .about-text p { max-width: none; margin: 0 0 1em; }
