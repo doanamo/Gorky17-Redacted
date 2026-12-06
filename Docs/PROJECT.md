@@ -44,6 +44,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini` | Yes |
 | `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs with a revert per setting, the game and soundtrack folders checked, Play, the battle replays (`RUNTIME.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
+| `Source/Version.txt` | The port's version ("1.0"), its one source: `settings::VERSION` reads it for the game's and the launcher's title bars | Yes |
 | `Source/BuildGame.sh` | Builds the game: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
 | `RunGame.sh` | Builds when anything changed, then runs `Build/Game` with the given options | Yes |
 | `RunLauncher.sh` | Builds when anything changed, then runs `Build/Launcher` | Yes |
@@ -110,6 +111,7 @@ P="$(cd Tools/Analysis/Output/GhidraProject && pwd -P)"
 Only decisions that constrain future work. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here; the reasons behind gameplay changes are in their `RUNTIME.md` sections.
 
 **Product and licensing**
+- **The version lives only in `Source/Version.txt`**; anything that shows it reads it from there (`settings::VERSION`), never a copy. The crates' Cargo versions are not it.
 - Static recompilation, not Wine or a new engine.
 - One language, no switching: `ExtractGame.sh` extracts one GOG release of any language (the one named when `Installer/` holds several).
 - Release prebuilt binaries that run on the user's own copy of the game, taken as it is: no checksum check (releases differ by store and language). The launcher (`Source/Launcher`) is egui on OpenGL (eframe): one Rust UI for every system, its look egui's own. It reads and writes `Settings.ini` and starts the built game from the project's folders; where a release keeps the settings, saves and replays is decided with the packaging.

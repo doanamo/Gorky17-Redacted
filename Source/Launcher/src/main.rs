@@ -57,7 +57,7 @@ const TITLE_HEIGHT: f32 = 160.0;
 const TITLE: &str = "GOЯKY 17";
 const EXPORT_HEIGHT: usize = 512;
 
-/// The launcher's name: its window's title, and the program's name on the Mac.
+/// The launcher's name on the Mac: the Dock, the menu bar and the app switcher.
 const NAME: &str = "Gorky 17 Launcher";
 
 /// The text sizes, in points: descriptions are body text, not egui's small text.
@@ -82,7 +82,7 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     settings::app_name::set_process_name(NAME);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(NAME).with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_title(format!("Gorky 17 Unofficial Remaster Launcher v{}", settings::VERSION)).with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native(NAME, options, Box::new(|cc| {

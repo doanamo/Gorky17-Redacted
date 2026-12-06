@@ -54,7 +54,7 @@ const GAME_STACK: usize = 64 << 20;
 
 /// What the game thread asks of the main thread.
 pub enum Request {
-    /// A window with a title bar (`APP_NAME`) and this inner size; answers whether it worked.
+    /// A window with a title bar (`window_title`) and this inner size; answers whether it worked.
     Create { width: u32, height: u32, reply: mpsc::Sender<bool> },
     Show,
     CursorVisible(bool),
@@ -217,9 +217,13 @@ pub fn focused() -> bool {
     FOCUSED.load(Ordering::Relaxed)
 }
 
-/// The game's name on the Mac: the Dock, the menu bar and the window's title bar, whatever title
-/// the game asks for (it differs between releases).
+/// The game's name on the Mac: the Dock, the menu bar and the app switcher.
 const APP_NAME: &str = "Gorky 17";
+
+/// The window's title, whatever title the game asks for (it differs between releases).
+fn window_title() -> String {
+    format!("Gorky 17 Unofficial Remaster v{}", settings::VERSION)
+}
 
 /// Starts the event loop on this (the main) thread and `game` on the game thread. The game
 /// ends the program (`std::process::exit`); so does closing the event loop.
@@ -441,7 +445,7 @@ impl ApplicationHandler<Request> for App {
                 });
                 self.saved_position = position;
                 let mut attributes = Window::default_attributes()
-                    .with_title(APP_NAME)
+                    .with_title(window_title())
                     .with_inner_size(LogicalSize::new(width, height))
                     .with_min_inner_size(min)
                     .with_resizable(true)
