@@ -249,7 +249,17 @@ pub fn frame_finished() {
         s.checked.1 += expected.len() as u64;
         s.checked.2 += wrong.len() as u64;
     }
-    if !hardware() || crate::render::original_look::drawing() {
+    if !hardware() {
+        return;
+    }
+    if crate::render::original_look::drawing() {
+        // The original's look shown in the window draws the game's own cursor into its picture:
+        // the Mac's is hidden meanwhile (else both showed, the game's a tick behind). A picture
+        // drawn only for a screenshot or a fade leaves it as it is.
+        if !crate::render::original_look::drawing_twin() {
+            s.drawn.frames.clear();
+            show(&mut s, None);
+        }
         return;
     }
     let frames = std::mem::take(&mut s.drawn.frames);
