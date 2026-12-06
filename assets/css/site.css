@@ -49,8 +49,9 @@ p, li { max-width: 68ch; }
 /* The title screen: as tall as the window, the logo and one line over the town, and a cue to scroll */
 .title { position: relative; isolation: isolate; overflow: hidden; height: 100vh; height: 100svh; min-height: 460px;
   padding: 0 max(5vw, 16px); text-align: center; }
-.title::after { content: ""; position: absolute; inset: auto 0 0; height: 10vh; pointer-events: none;
-  background: linear-gradient(to top, var(--bg), rgb(18 20 17 / .7) 30%, rgb(18 20 17 / .3) 65%, transparent); }
+.title::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to top, var(--bg), rgb(18 20 17 / .7) 30%, rgb(18 20 17 / .3) 65%, transparent) 0 100% / 100% 10vh no-repeat,
+              radial-gradient(75% 75% at 50% 45%, transparent 55%, rgb(0 0 0 / .1) 70%, rgb(0 0 0 / .28) 86%, rgb(0 0 0 / .42)); }
 .title-text { position: relative; display: grid; gap: 4px; justify-items: center; padding-top: max(72px, 16vh); }
 .scroll-cue { position: absolute; z-index: 1; left: 50%; bottom: 3vh; margin-left: -22px; display: grid; place-items: center;
   width: 44px; height: 44px; color: var(--ink); opacity: .75; animation: cue 2.4s ease-in-out infinite; }
@@ -60,19 +61,45 @@ p, li { max-width: 68ch; }
 /* The town behind the title screen. Its sizes follow the window (vh, %), not CSS pixels, so zooming
    the page doesn't change it. */
 .backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-/* The glow over the town: the dark sky stays, the warm light swells and sinks very faintly. It moves
-   by transform and opacity only (stretched up from the bottom edge), so it is never repainted. */
-.backdrop-glow { position: absolute; inset: 0; background: linear-gradient(rgb(20 30 28 / 0.600) 0%, rgb(20 30 28 / 0.485) 6%, rgb(20 30 28 / 0.382) 12%, rgb(20 30 28 / 0.289) 18%, rgb(20 30 28 / 0.208) 24%, rgb(20 30 28 / 0.139) 31%, rgb(20 30 28 / 0.083) 37%, rgb(20 30 28 / 0.040) 43%, rgb(20 30 28 / 0.011) 49%, rgb(20 30 28 / 0.000) 55%); }
+/* Film grain over the whole picture: one small tile of noise, drawn once and repeated. It gives the
+   flat shapes some grit and breaks up the steps of the dark gradients. */
+.backdrop::after { content: ""; position: absolute; inset: 0; opacity: .27;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .78 0 0 0 0 .8 0 0 0 0 .72 .9 0 0 0 -.38'/%3E%3C/filter%3E%3Crect width='256' height='256' filter='url(%23n)'/%3E%3C/svg%3E"); }
+/* The sky: a cold overcast night, paler towards the horizon, and over the town the faint amber of its
+   street lamps, which swells and sinks very faintly. Only that amber moves, by transform and opacity
+   (stretched up from the bottom edge), so it is never repainted. */
+.backdrop-glow { position: absolute; inset: 0; background: linear-gradient(rgb(5.0 8.0 10.0) 0.00%, rgb(5.2 8.3 10.3) 5.00%, rgb(5.8 9.2 11.2) 10.00%, rgb(6.6 10.5 12.5) 15.00%, rgb(7.5 12.0 14.0) 20.00%, rgb(8.4 13.5 15.5) 25.00%, rgb(9.2 14.8 16.8) 30.00%, rgb(9.8 15.7 17.7) 35.00%, rgb(10.0 16.0 18.0) 40.00%, rgb(11.3 17.5 19.2) 45.00%, rgb(14.8 21.6 22.6) 50.00%, rgb(20.0 27.5 27.5) 55.00%, rgb(26.1 34.5 33.3) 60.00%, rgb(32.6 42.0 39.5) 65.00%, rgb(38.8 49.2 45.4) 70.00%, rgb(44.2 55.4 50.5) 75.00%, rgb(48.1 59.9 54.2) 80.00%, rgb(49.9 61.9 55.9) 85.00%, rgb(51.6 63.2 56.8) 90.00%, rgb(55.7 66.3 58.8) 95.00%, rgb(58.0 68.0 60.0) 100.00%); }
 .backdrop-glow::before { content: ""; position: absolute; inset: 0; transform-origin: 50% 100%; will-change: transform, opacity;
   background:
-    radial-gradient(95% 80% at 50% 100%, rgb(230 140 70 / 0.260) 0%, rgb(230 140 70 / 0.254) 8%, rgb(230 140 70 / 0.236) 17%, rgb(230 140 70 / 0.208) 25%, rgb(230 140 70 / 0.174) 33%, rgb(230 140 70 / 0.136) 42%, rgb(230 140 70 / 0.099) 50%, rgb(230 140 70 / 0.065) 58%, rgb(230 140 70 / 0.037) 67%, rgb(230 140 70 / 0.018) 75%, rgb(230 140 70 / 0.006) 83%, rgb(230 140 70 / 0.001) 92%, rgb(230 140 70 / 0.000) 100%),
-    linear-gradient(to top, rgb(160 85 48 / 0.280) 0%, rgb(160 85 48 / 0.274) 8%, rgb(160 85 48 / 0.258) 17%, rgb(160 85 48 / 0.232) 25%, rgb(160 85 48 / 0.198) 33%, rgb(160 85 48 / 0.161) 42%, rgb(160 85 48 / 0.122) 50%, rgb(160 85 48 / 0.085) 58%, rgb(160 85 48 / 0.053) 67%, rgb(160 85 48 / 0.028) 75%, rgb(160 85 48 / 0.011) 83%, rgb(160 85 48 / 0.002) 92%, rgb(160 85 48 / 0.000) 100%);
+    radial-gradient(90% 46% at 50% 100%, rgb(214 146 74 / 0.170) 0%, rgb(214 146 74 / 0.167) 8%, rgb(214 146 74 / 0.157) 17%, rgb(214 146 74 / 0.143) 25%, rgb(214 146 74 / 0.126) 33%, rgb(214 146 74 / 0.106) 42%, rgb(214 146 74 / 0.085) 50%, rgb(214 146 74 / 0.064) 58%, rgb(214 146 74 / 0.044) 67%, rgb(214 146 74 / 0.027) 75%, rgb(214 146 74 / 0.013) 83%, rgb(214 146 74 / 0.003) 92%, rgb(214 146 74 / 0.000) 100%),
+    linear-gradient(to top, rgb(150 92 50 / 0.140) 0%, rgb(150 92 50 / 0.137) 3%, rgb(150 92 50 / 0.130) 6%, rgb(150 92 50 / 0.118) 8%, rgb(150 92 50 / 0.104) 11%, rgb(150 92 50 / 0.087) 14%, rgb(150 92 50 / 0.070) 17%, rgb(150 92 50 / 0.053) 20%, rgb(150 92 50 / 0.036) 23%, rgb(150 92 50 / 0.022) 26%, rgb(150 92 50 / 0.010) 28%, rgb(150 92 50 / 0.003) 31%, rgb(150 92 50 / 0.000) 34%);
   animation: glow 16s ease-in-out infinite alternate; }
-@keyframes glow { from { transform: scaleY(.93); opacity: .85; } to { transform: scaleY(1.07); opacity: 1; } }
+@keyframes glow { from { transform: scaleY(.93); opacity: .8; } to { transform: scaleY(1.07); opacity: 1; } }
+/* The moon behind the overcast, low over the town's right side: a wide halo and a veiled disc. Its
+   place follows the window's height like the town's, and stays inside a narrow window. */
+.backdrop-moon { position: absolute; left: min(50% + 58vh, 84%); bottom: 42vh; width: 0; height: 0; }
+.backdrop-moon::before, .backdrop-moon::after { content: ""; position: absolute; border-radius: 50%; }
+.backdrop-moon::before { inset: -46vh; background: radial-gradient(closest-side, rgb(168 186 172 / 0.200) 0%, rgb(168 186 172 / 0.196) 8%, rgb(168 186 172 / 0.185) 17%, rgb(168 186 172 / 0.169) 25%, rgb(168 186 172 / 0.148) 33%, rgb(168 186 172 / 0.125) 42%, rgb(168 186 172 / 0.100) 50%, rgb(168 186 172 / 0.075) 58%, rgb(168 186 172 / 0.052) 67%, rgb(168 186 172 / 0.031) 75%, rgb(168 186 172 / 0.015) 83%, rgb(168 186 172 / 0.004) 92%, rgb(168 186 172 / 0.000) 100%); }
+.backdrop-moon::after { inset: -2.6vh; background: radial-gradient(closest-side, rgb(214 222 204 / .42) 0%, rgb(206 216 198 / .34) 58%, rgb(190 204 188 / .14) 80%, rgb(180 196 182 / .04) 93%, rgb(180 196 182 / 0)); }
+/* Clouds: two banks of overcast drifting across the sky and the moon at different speeds, pale where
+   the moon lights them and dark where they are thick. Each is drawn at half size and shown doubled
+   (they are soft, and a small picture costs less memory), twice the window's width with a pattern
+   that repeats at half of it, so sliding it by half loops seamlessly; it moves only by transform. */
+.backdrop-clouds { position: absolute; inset: 0 0 22vh; overflow: hidden; }
+.backdrop-clouds i { position: absolute; left: 0; top: 0; width: 100%; height: 50%; transform: scale(2); transform-origin: 0 0; will-change: transform;
+  background: radial-gradient(30% 9% at 27% 78%, rgb(8 11 12 / 0.500), rgb(8 11 12 / 0.400) 20%, rgb(8 11 12 / 0.225) 44%, rgb(8 11 12 / 0.075) 66%, rgb(8 11 12 / 0) 86%),
+              radial-gradient(24% 7% at 60% 66%, rgb(8 11 12 / 0.420), rgb(8 11 12 / 0.336) 20%, rgb(8 11 12 / 0.189) 44%, rgb(8 11 12 / 0.063) 66%, rgb(8 11 12 / 0) 86%),
+              radial-gradient(22% 6% at 80% 85%, rgb(8 11 12 / 0.460), rgb(8 11 12 / 0.368) 20%, rgb(8 11 12 / 0.207) 44%, rgb(8 11 12 / 0.069) 66%, rgb(8 11 12 / 0) 86%),
+              radial-gradient(36% 12% at 38% 52%, rgb(140 154 144 / 0.130), rgb(140 154 144 / 0.104) 20%, rgb(140 154 144 / 0.059) 44%, rgb(140 154 144 / 0.019) 66%, rgb(140 154 144 / 0) 86%),
+              radial-gradient(28% 9% at 72% 40%, rgb(140 154 144 / 0.110), rgb(140 154 144 / 0.088) 20%, rgb(140 154 144 / 0.050) 44%, rgb(140 154 144 / 0.017) 66%, rgb(140 154 144 / 0) 86%),
+              radial-gradient(26% 10% at 24% 30%, rgb(140 154 144 / 0.090), rgb(140 154 144 / 0.072) 20%, rgb(140 154 144 / 0.041) 44%, rgb(140 154 144 / 0.013) 66%, rgb(140 154 144 / 0) 86%);
+  background-size: 50% 100%; animation: clouds 260s linear infinite; }
+.backdrop-clouds i:nth-child(2) { opacity: .8; background-position: 31% 14%; animation-duration: 170s; }
+@keyframes clouds { from { transform: scale(2); } to { transform: scale(2) translateX(-50%); } }
 /* Smoke: a few large soft plumes that rise and swell slowly. They move only by transform and
    opacity, which the browser composites without repainting. */
 .backdrop-smoke i { position: absolute; bottom: 10vh; width: 70vh; height: 70vh; margin-left: -35vh; border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(40 38 34 / .4), rgb(40 38 34 / .18) 55%, transparent);
+  background: radial-gradient(closest-side, rgb(30 32 30 / .4), rgb(30 32 30 / .18) 55%, transparent);
   opacity: 0; animation: smoke 80s linear infinite; will-change: transform, opacity; }
 .backdrop-smoke i:nth-child(1) { left: 12%; animation-delay: 0s; }
 .backdrop-smoke i:nth-child(2) { left: 38%; animation-delay: -9s; animation-duration: 52s; }
@@ -89,15 +116,15 @@ p, li { max-width: 68ch; }
    loops seamlessly; it moves only by transform, which the browser composites without repainting. */
 .backdrop-fog { position: absolute; inset: auto 0 0; height: 34vh; overflow: hidden; }
 .backdrop-fog i { position: absolute; inset: 0 auto 0 0; width: 200%; will-change: transform;
-  background: radial-gradient(28% 40% at 12% 70%, rgb(150 150 135 / .16), transparent 70%),
-              radial-gradient(22% 30% at 38% 85%, rgb(150 150 135 / .12), transparent 70%),
-              radial-gradient(30% 45% at 70% 75%, rgb(150 150 135 / .14), transparent 70%),
-              radial-gradient(18% 28% at 92% 90%, rgb(150 150 135 / .1), transparent 70%);
+  background: radial-gradient(28% 40% at 12% 70%, rgb(142 152 138 / .16), transparent 70%),
+              radial-gradient(22% 30% at 38% 85%, rgb(142 152 138 / .12), transparent 70%),
+              radial-gradient(30% 45% at 70% 75%, rgb(142 152 138 / .14), transparent 70%),
+              radial-gradient(18% 28% at 92% 90%, rgb(142 152 138 / .1), transparent 70%);
   background-size: 50% 100%; animation: fog 120s linear infinite; }
 .backdrop-fog i:nth-child(2) { top: 30%; opacity: .8; background-position: 25% 0; animation-duration: 75s; animation-direction: reverse; }
 @keyframes fog { to { transform: translateX(-50%); } }
 .backdrop-city { position: absolute; left: 0; bottom: 0; width: 100%; height: 48vh; object-fit: cover; object-position: 50% 100%; }
-@media (prefers-reduced-motion: reduce) { .backdrop-glow::before, .backdrop-smoke i, .backdrop-fog i, .scroll-cue { animation: none; } .backdrop-smoke i { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .backdrop-glow::before, .backdrop-clouds i, .backdrop-smoke i, .backdrop-fog i, .scroll-cue { animation: none; } .backdrop-smoke i { opacity: .6; } }
 /* About follows the header straight away, so it needs less room above its heading */
 #about { padding-top: clamp(24px, 2.5vw, 36px); }
 .about-text { margin: 0 0 32px; text-align: justify; hyphens: auto; }

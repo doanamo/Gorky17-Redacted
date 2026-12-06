@@ -24,17 +24,19 @@ off). Preview by opening this file in a browser.
 <link rel="icon" type="image/png" href="assets/logo/icon.png">
 </head>
 <body>
-<!-- The title screen, as tall as the window: the logo and one line over the town (the glow, embers
-     rising, and the town along its bottom: assets/img/city.svg, still, and city-live.svg laid over
+<!-- The title screen, as tall as the window: the logo and one line over the town (a night sky with a
+     veiled moon and drifting clouds, ash in the air, and the town along its bottom: assets/img/city.svg, still, and city-live.svg laid over
      it with the few things that move, both drawn by tools/MakeCity.py). The rest of the page follows
      when the visitor scrolls down. -->
 <section class="title" id="top">
   <div class="backdrop" aria-hidden="true">
     <div class="backdrop-glow"></div>
+    <div class="backdrop-moon"></div>
+    <div class="backdrop-clouds"><i></i><i></i></div>
     <div class="backdrop-smoke"><i></i><i></i><i></i><i></i><i></i></div>
-    <canvas class="backdrop-embers"></canvas>
     <img class="backdrop-city" src="assets/img/city.svg" alt="">
     <img class="backdrop-city" src="assets/img/city-live.svg" alt="">
+    <canvas class="backdrop-embers"></canvas>
     <div class="backdrop-fog"><i></i><i></i></div>
   </div>
   <div class="title-text">

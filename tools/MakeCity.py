@@ -6,16 +6,20 @@ seed gives the same town), as two pictures laid exactly over each other:
                             each darker and less hazy than the one behind it
   assets/img/city-live.svg  the few things that move, kept apart so that the browser repaints only
                             this small picture when they do: power and telephone lines swaying in
-                            the wind, the lamps of the streets near and deep in the town, a few of them failing now and then, smouldering fires
+                            the wind, the lamps of the streets deep in the town, a few of them failing
+                            now and then, lit windows, smouldering fires, red warning lights
 
-The town is a provincial Eastern European one, deserted and stopped in time, not ablaze: low and
-mid-rise prefab blocks of flats (stairwell boxes and TV aerials on the roofs, balcony bands),
-pre-war tenements with mansard or pitched roofs, cornices and arched windows, a church with an
-onion dome, a factory with a sawtooth roof and stacks, a water tower, an idle crane, power
-pylons and wooden telephone poles, street lamps deeper in, an iron fence, bombed-out shells, cottages, sheds and rubble in
-front. Only a scattering of windows is lit, each flickering now and then, and the street lamps; the only other light is a handful
-of smouldering fires and the faint rim their glow leaves on the roofs. The motion stops for
-reduced motion.
+The town is a provincial Eastern European one, deserted and stopped in time, not ablaze, on a cold
+overcast night with the moon behind it: low and mid-rise prefab blocks of flats (stairwell boxes and
+TV aerials on the roofs, balcony bands), pre-war tenements with mansard or pitched roofs, cornices
+and arched windows, a church with an onion dome and a stopped clock, a factory with a sawtooth roof
+and stacks, a water tower, an idle crane, power pylons and wooden telephone poles, street lamps
+deeper in, an iron fence, bombed-out shells, cottages, sheds and rubble in front. The stone is the
+game's olive and sepia, in three shades a row, streaked with damp, mistier with distance; the moon
+picks out the roofs' edges and a few panes. The light that is left is amber: the street lamps and
+the mist around them, a handful of windows, each flickering now and then, a few smouldering fires.
+Now and then the lamps of one street sink one after another, as if something passed under them.
+The motion stops for reduced motion.
 
 Usage: python3 -I tools/MakeCity.py [seed]   (run from the site folder)"""
 import random, sys
@@ -24,6 +28,7 @@ W, H = 2400, 700
 SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 17
 rng = random.Random(SEED)
 lamp_rng = random.Random(SEED + 3000)  # the lamps of the deeper streets, likewise
+tone_rng = random.Random(SEED + 5000)  # each building's shade, its stains and its glinting panes
 far_rng = random.Random(SEED + 1000)  # the far row's small details, apart so they don't move the rest
 front_rng = random.Random(SEED + 2000)  # the front row, likewise
 
@@ -38,9 +43,26 @@ def poly(points):
 
 class Layer:
     def __init__(self):
-        self.body, self.dark, self.fire, self.rim = [], [], [], []
+        self.tones, self.tone = [[], [], []], 1   # the buildings in three shades of the row's colour
+        self.dark, self.fire, self.rim = [], [], []
+        self.glint, self.stain = [], []   # panes that catch the moon, streaks of damp under the roofs
         self.panes = []  # (x, y, path) of each dark window, for the few that flicker
         self.extents = []  # (x1, x2, top) of each front-row building, to tell what it hides
+
+    @property
+    def body(self):
+        return self.tones[self.tone]
+
+    def shade(self):
+        """Picks the shade of the building drawn next."""
+        self.tone = tone_rng.choice((0, 1, 1, 2))
+
+    def stains(self, x, top, w, reach):
+        """Streaks of damp running down from the roof's edge."""
+        for _ in range(int(w // 34)):
+            if tone_rng.random() < 0.7:
+                self.stain.append(r(x + tone_rng.uniform(4, w - 8), top, tone_rng.choice((2, 3, 3, 5, 8)),
+                                    tone_rng.uniform(0.15, 0.6) * reach))
 
     def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), fire_share=0.0, dark_share=0.4,
                 arched=False, rand=None):
@@ -60,6 +82,8 @@ class Layer:
                 elif v < fire_share + dark_share:
                     self.dark.append(pane(wx, wy, *size))
                     self.panes.append((wx, wy, pane(wx, wy, *size)))
+                    if tone_rng.random() < 0.07:
+                        self.glint.append(pane(wx, wy, *size))
 
     def rim_line(self, x1, y, x2):
         self.rim.append(r(x1, y, x2 - x1, 2))
@@ -81,6 +105,7 @@ def block_of_flats(L, x, w, h, fire=0.0, details=True):
     L.body.append(r(x, top, w, h))
     L.body.append(r(x - 2, top - 4, w + 4, 5))                          # roof parapet
     L.rim_line(x, top - 4, x + w)
+    L.stains(x, top + 1, w, min(h, 160))
     if not details:
         far_block(L, x, w, top)
         return
@@ -131,6 +156,7 @@ def tenement(L, x, w, h, fire=0.0):
     L.body.append(r(x - 3, top - 2, w + 6, 5))                          # cornice
     L.body.append(r(x - 2, top + (H - top) * 0.35, w + 4, 3))           # string course
     L.rim_line(x, top - 2, x + w)
+    L.stains(x, top + 3, w, min(h, 120))
     L.windows(x, top, w, H, cell=(16, 24), size=(7, 12), fire_share=fire, arched=True)
 
 
@@ -142,6 +168,7 @@ def front_row(L, x0, x1):
     x = x0
     while x < x1:
         kind = d.choices(('shell', 'house', 'shed', 'wall'), (0.4, 0.3, 0.18, 0.12))[0]
+        L.shade()
         if kind == 'shell':                   # a block with one side standing and the rest fallen in steps
             w, h = d.randint(70, 150), d.randint(70, 125)
             top, steps = H - h, d.randint(3, 5)
@@ -193,6 +220,7 @@ def front_row(L, x0, x1):
                 L.dark.append(r(x + w / 2 - 4, wy, 8, 12))
             L.extents.append((x, x + w, top))
         x += w + d.choice((d.randint(0, 12), d.randint(0, 12), d.randint(20, 60), d.randint(60, 160)))
+    L.tone = 1
 
 
 def church(L, x, scale=1.0):
@@ -206,8 +234,8 @@ def church(L, x, scale=1.0):
     L.body.append(f'M{tx - 2:.0f} {top:.0f}C{tx - 8:.0f} {top - 28 * s:.0f} {cx - 4:.0f} {top - 40 * s:.0f} {cx:.0f} {top - 60 * s:.0f}'
                   f'C{cx + 4:.0f} {top - 40 * s:.0f} {tx + tw + 8:.0f} {top - 28 * s:.0f} {tx + tw + 2:.0f} {top:.0f}Z')
     L.body.append(r(cx - 1, top - 84 * s, 3, 26 * s) + r(cx - 8 * s, top - 77 * s, 17 * s, 3))
-    for k in range(2):
-        L.dark.append(r(tx + 12 * s, H - th + 28 * s + k * 40 * s, tw - 24 * s, 24 * s))
+    L.dark.append(r(tx + 12 * s, H - th + 68 * s, tw - 24 * s, 24 * s))
+    L.clock = (cx, H - th + 34 * s, 13 * s)   # a clock on the tower, stopped
     L.extents += [(x - 4, x + nave_w + 4, H - nave_h - 36 * s), (tx - 8, tx + tw + 8, top - 84 * s)]
 
 
@@ -222,6 +250,7 @@ def factory(L, x, w):
         L.body.append(poly([(cx - 12, H), (cx - 8, H - ch), (cx + 8, H - ch), (cx + 12, H)]))
         L.body.append(r(cx - 10, H - ch + 20, 20, 4) + r(cx - 10, H - ch + 60, 20, 4))
     L.windows(x, top + 10, w, H - 30, cell=(22, 26), size=(14, 10), fire_share=0.006, dark_share=0.45)
+    beacons.append((x + w * 0.45, H - 330 - 4, 1.0))
     L.extents.append((x, x + w, top - 24))
 
 
@@ -245,6 +274,7 @@ def crane(L, x, h, flip=False):
     L.body.append(r(x + 5 - d * 105 - 17, top + 13, 34, 32))           # counterweight
     hook = x + 5 + d * 190
     L.body.append(r(hook, top + 13, 2, rng.randint(80, 160)))
+    beacons.append((x + 5, top - 41, 0.8))
     return top
 
 
@@ -284,6 +314,7 @@ def skyline(L, x0, x1, gap, minw, maxw, minh, maxh, tenements=0.0, fire=0.0, det
     while x < x1:
         w = rng.randint(minw, maxw)
         h = rng.randint(minh, maxh)
+        L.shade()
         if rng.random() < tenements:
             w = min(w, 120)
             tenement(L, x, w, h * 0.8, fire=fire)
@@ -292,8 +323,10 @@ def skyline(L, x0, x1, gap, minw, maxw, minh, maxh, tenements=0.0, fire=0.0, det
             block_of_flats(L, x, w, h, fire=fire, details=details)
             L.extents.append((x, x + w, H - h - 5))         # parapet; aerials and stair boxes are thin
         x += w + rng.randint(0, gap)
+    L.tone = 1
 
 
+beacons = []   # (x, y, size) of the red warning lights still burning on the tallest things
 layers = [Layer() for _ in range(5)]
 far2, far, mid, near, front = layers
 
@@ -357,7 +390,7 @@ for i, s, h, gap in ((2, .55, 140, 140), (1, .42, 165, 130)):
         if x - last < gap or nearer_top(i, x - 4, hx + 14 * s) < hy + 10:
             continue
         street_lamp(layers[i], x, h, s)
-        lamps.append((hx, hy, s, nearer_top(i, hx - 6 * s, hx + 6 * s)))   # the roof right under its head
+        lamps.append((hx, hy, s, nearer_top(i, hx - 6 * s, hx + 6 * s), i))   # the roof right under its head
         last = x + lamp_rng.uniform(0, 50)   # irregular spacing
 fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) for fx in range(0, W, 12)) \
     + ''.join(r(fx - 3, H - 58, 8, 8) for fx in range(0, W, 120))
@@ -370,44 +403,77 @@ blaze_rng = random.Random(SEED + 4000)
 blazes = [(W * (k + blaze_rng.uniform(0.2, 0.8)) / 5, H - blaze_rng.uniform(50, 140), blaze_rng.randint(60, 130),
            blaze_rng.randint(32, 64), blaze_rng.uniform(7, 14)) for k in range(5)]
 
-fills = [  # body gradient (top, bottom), dark windows, haze over the layer: the game's olive and sepia
-    ('#4a4a3c', '#7c5634', '#33301f', .38),
-    ('#34342a', '#62422a', '#24221a', .28),
-    ('#22231c', '#42301e', '#15140f', .2),
-    ('#121310', '#201810', '#0a0a08', .1),
-    ('#070806', '#0c0a08', '#000', 0),
+fills = [  # each row's stone (top, bottom), its dark windows and the mist over it: the game's olive and sepia
+    ('#2b2f27', '#454538', '#171812', .3),   # stone under a cold night, paler and mistier with distance
+    ('#21241d', '#3a382b', '#111210', .26),
+    ('#171914', '#2c2a20', '#0b0c09', .2),
+    ('#0d0f0c', '#1a1812', '#060706', .1),
+    ('#060707', '#0a0a08', '#000', 0),
 ]
+MIST, MOONLIT, SODIUM = '#8d9684', '#b9c4b4', '#f0b060'
 
 
-def gradient(i, top, bottom):
-    return (f'<linearGradient id="g{i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/>'
+def mix(colour, to, k):
+    """The colour moved the share k of the way to another."""
+    a, b = (tuple(int(c[n:n + 2], 16) for n in (1, 3, 5)) for c in (colour, to))
+    return '#' + ''.join(f'{round(x + (y - x) * k):02x}' for x, y in zip(a, b))
+
+
+def shades(colour):
+    return mix(colour, '#6c6a55', .16), colour, mix(colour, '#000000', .22)
+
+
+def smooth(k, n=10):
+    """Stops along a smoothstep curve, which starts and ends flat: a straight ramp leaves a visible
+    line where it begins. k(t) gives a stop's attributes for the eased value t."""
+    return ''.join(f'<stop offset="{t:.2f}" {k(t * t * (3 - 2 * t))}/>' for t in (j / n for j in range(n + 1)))
+
+
+def gradient(name, top, bottom):
+    return (f'<linearGradient id="{name}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/>'
             f'<stop offset="1" stop-color="{bottom}"/></linearGradient>')
 
 
 head = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserveAspectRatio="xMidYMax slice">\n'
 
-# The haze over each layer thickens downwards along a smoothstep curve, which starts and ends flat:
-# a straight ramp leaves a visible line where it begins.
-haze_stops = ''.join(f'<stop offset="{t:.2f}" stop-color="#e0843c" stop-opacity="{t * t * (3 - 2 * t):.3f}"/>'
-                     for t in (k / 10 for k in range(11)))
-
-# The still picture.
+# The still picture. Each row: its buildings in three shades, the moon's light along the roofs, damp
+# streaks, dark windows and a few panes that catch the moon, then the mist that thickens downwards
+# over it, lit amber around the lamps of its street.
 parts = []
 for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
-    parts.append(f'<path fill="url(#g{i})" d="{"".join(L.body)}"/>')
-    if L.rim and i in (1, 2):
-        parts.append(f'<path fill="#c9884a" opacity=".16" d="{"".join(L.rim)}"/>')
+    for t in range(3):
+        if L.tones[t]:
+            parts.append(f'<path fill="url(#g{i}{t})" d="{"".join(L.tones[t])}"/>')
+    if L.stain:
+        parts.append(f'<path fill="#000" opacity=".13" d="{"".join(L.stain)}"/>')
+    if L.rim and i < 4:
+        parts.append(f'<path fill="{MOONLIT}" opacity="{(.2, .2, .17, .1)[i]}" d="{"".join(L.rim)}"/>')
     if L.dark:
-        parts.append(f'<path fill="{dark}" opacity=".55" d="{"".join(L.dark)}"/>')
+        parts.append(f'<path fill="{dark}" opacity=".6" d="{"".join(L.dark)}"/>')
+    if L.glint and i < 4:
+        parts.append(f'<path fill="{MOONLIT}" opacity="{(.1, .13, .16, .16)[i]}" d="{"".join(L.glint)}"/>')
+    if hasattr(L, 'clock'):
+        cx, cy, cr = L.clock
+        parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{cr:.1f}" fill="#8f8a6c" opacity=".34"/>'
+                     f'<path stroke="#0c0d0a" stroke-width="1.6" fill="none" d="M{cx:.1f} {cy:.1f}l{-cr * .3:.1f} {-cr * .5:.1f}'
+                     f'M{cx:.1f} {cy:.1f}l{cr * .68:.1f} {cr * .3:.1f}"/>')
     if haze:
-        parts.append(f'<rect y="{H * 0.45:.0f}" width="{W}" height="{H * 0.55:.0f}" fill="url(#haze)" opacity="{haze}"/>')
+        parts.append(f'<rect y="{H * 0.48:.0f}" width="{W}" height="{H * 0.52:.0f}" fill="url(#haze)" opacity="{haze}"/>')
+    pools = ''.join(f'<ellipse cx="{hx:.0f}" cy="{hy + 46 * s:.0f}" rx="{150 * s:.0f}" ry="{120 * s:.0f}"/>'
+                    for hx, hy, s, floor, row in lamps if row == i)
+    if pools:
+        parts.append(f'<g fill="url(#pool)" opacity="{.5 if i == 2 else .38}">{pools}</g>')
     if i == 3:
-        parts.append(f'<path fill="#060605" d="{"".join(street.body)}{fence}"/>')
-parts.append(f'<path fill="#050404" d="{"".join(rubble)}"/>')
+        parts.append(f'<path fill="#050605" d="{"".join(street.body)}{fence}"/>')
+parts.append(f'<path fill="#040404" d="{"".join(rubble)}"/>')
 still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a deserted town (the still part). -->\n<defs>\n  '
-         + ''.join(gradient(i, t, b) for i, (t, b, _, _) in enumerate(fills))
-         + '\n  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1">' + haze_stops + '</linearGradient>\n</defs>\n'
-         + '\n'.join(parts) + '\n</svg>\n')
+         + ''.join(gradient(f'g{i}{t}', a, b) for i, (top, bottom, _, _) in enumerate(fills)
+                   for t, (a, b) in enumerate(zip(shades(top), shades(bottom))))
+         + '\n  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1">'
+         + smooth(lambda t: f'stop-color="{MIST}" stop-opacity="{t:.3f}"') + '</linearGradient>'
+         + '\n  <radialGradient id="pool">' + smooth(lambda t: f'stop-color="{SODIUM}" stop-opacity="{.5 * (1 - t):.3f}"')
+         + '</radialGradient>\n</defs>\n' + '\n'.join(parts) + '\n</svg>\n')
+
 
 def clear(i, x, y):
     """Whether a window of layer i at (x, y) stands above every building of the layers in front."""
@@ -424,21 +490,26 @@ for x1, x2, y, sag in wires:
                 f'd="M{x1:.0f} {y:.0f}Q{mx:.0f} {y + sag * 2:.0f} {x2:.0f} {y:.0f}"/>')
 # Every lamp is lit, its light falling to the ground or to the roofs in front. Most burn steadily;
 # one in three fails now and then, each on a long cycle of its own: a short stutter, or going out for
-# a while and coming back with a few blinks.
-for k, (hx, hy, s, floor) in enumerate(lamps):
+# a while and coming back with a few blinks. And every minute and a half something crosses the town
+# along the nearer of the lit streets: its lamps sink one after another, left to right, and recover.
+PASS, CROSSING = 96, 17   # seconds between two crossings, and for one to cross the picture
+for k, (hx, hy, s, floor, row) in enumerate(lamps):
     kind = lamp_rng.choices(('', ' stutter', ' dying'), (0.66, 0.2, 0.14))[0]
     dur = lamp_rng.uniform(25, 70)
     timing = f' style="animation-duration:{dur:.1f}s;animation-delay:-{lamp_rng.uniform(0, dur):.1f}s"' if kind else ''
     spread = 8 * s + 0.4 * (floor - hy)   # the cone widens as it falls, until the roof in front cuts it
-    live.append(f'<g class="lamp{kind}"{timing}>'
-                f'<path fill="url(#cone)" d="M{hx - 8 * s:.1f} {hy + 5 * s:.1f}L{hx - spread:.1f} {floor:.0f}H{hx + spread:.1f}'
-                f'L{hx + 8 * s:.1f} {hy + 5 * s:.1f}Z"/>'
-                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{22 * s:.1f}" ry="{10 * s:.1f}" fill="url(#halo)"/>'
-                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{8 * s:.1f}" ry="{2.6 * s:.1f}" fill="#f0c27a"/></g>')
-# Lit windows in every row where no building in front hides them, dimmer with distance: most keep
-# a steady light that stutters or dies only now and then on a long cycle of its own, a few flicker
-# every few seconds. Mostly warm lamps, some cold tubes.
-for i, count, dim in ((0, 5, .55), (1, 7, .7), (2, 9, .85), (3, 9, 1)):
+    lamp = (f'<g class="lamp{kind}"{timing}>'
+            f'<path fill="url(#cone)" d="M{hx - 8 * s:.1f} {hy + 5 * s:.1f}L{hx - spread:.1f} {floor:.0f}H{hx + spread:.1f}'
+            f'L{hx + 8 * s:.1f} {hy + 5 * s:.1f}Z"/>'
+            f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{26 * s:.1f}" ry="{13 * s:.1f}" fill="url(#halo)"/>'
+            f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{8 * s:.1f}" ry="{2.6 * s:.1f}" fill="#f6cf8c"/></g>')
+    if row == 2:
+        lamp = f'<g class="pass" style="animation-delay:{PASS * .5 + CROSSING * hx / W:.2f}s">{lamp}</g>'
+    live.append(lamp)
+# A few lit windows in every row where no building in front hides them, dimmer with distance: most
+# keep a steady light that stutters or dies only now and then on a long cycle of its own, a few
+# flicker every few seconds. Mostly warm lamps, some cold tubes.
+for i, count, dim in ((0, 3, .5), (1, 4, .65), (2, 5, .85), (3, 5, 1)):
     lit = []
     for k, (wx, wy, d) in enumerate(rng.sample([p for p in layers[i].panes if clear(i, p[0], p[1])], count)):
         busy = k % 4 == 3
@@ -467,25 +538,32 @@ live.append(f'<g opacity="{.85 if i == 2 else 1}">' + ''.join(
     f'<path class="walk" style="animation-delay:{k * 3.2:.1f}s" d="{path}"/>' for k, (_, path) in enumerate(run)) + '</g>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
 glows = ''.join(f'<ellipse style="animation-duration:{dur:.1f}s;animation-delay:-{blaze_rng.uniform(0, dur):.1f}s" '
-                f'cx="{x:.0f}" cy="{y:.0f}" rx="{rx}" ry="{ry}"/>' for x, y, rx, ry, dur in blazes)
+                f'cx="{x:.0f}" cy="{y:.0f}" rx="{rx * .8:.0f}" ry="{ry * .8:.0f}"/>' for x, y, rx, ry, dur in blazes)
+# The warning lights on the tallest things still come on and go out, slowly, each at its own pace.
+lights = ''.join(f'<g class="beacon" style="animation-duration:{3.4 + k * .9:.1f}s;animation-delay:-{k * 1.3:.1f}s">'
+                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{20 * s:.1f}" fill="url(#warn)"/>'
+                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{2.6 * s:.1f}" fill="#ff5a3c"/></g>' for k, (x, y, s) in enumerate(beacons))
 moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->\n'
           '<defs>\n'
-          '  <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".7"/>'
-          '<stop offset=".4" stop-color="#ff6a20" stop-opacity=".35"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>\n'
+          '  <radialGradient id="blaze">' + smooth(lambda t: f'stop-color="{mix("#e8843c", "#a83a22", t)}" stop-opacity="{.5 * (1 - t):.3f}"')
+          + '</radialGradient>\n'
           '  <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd890" stop-opacity=".6"/>'
           '<stop offset=".6" stop-color="#ffd890" stop-opacity=".25"/><stop offset="1" stop-color="#ffd890" stop-opacity=".08"/></linearGradient>\n'
-          '  <radialGradient id="halo"><stop offset="0" stop-color="#ffd890" stop-opacity=".5"/>'
-          '<stop offset="1" stop-color="#ffd890" stop-opacity="0"/></radialGradient>\n'
+          '  <radialGradient id="halo">' + smooth(lambda t: f'stop-color="#ffd890" stop-opacity="{.55 * (1 - t):.3f}"') + '</radialGradient>\n'
+          '  <radialGradient id="warn">' + smooth(lambda t: f'stop-color="#e03a24" stop-opacity="{.5 * (1 - t):.3f}"') + '</radialGradient>\n'
           '</defs>\n<style>\n'
-          '  .wire { fill: none; stroke: #0d0c0a; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
+          '  .wire { fill: none; stroke: #090a08; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
           '          animation: sway 7s ease-in-out infinite alternate; }\n'
           '  @keyframes sway { from { transform: scaleY(.7); } to { transform: scaleY(1.3); } }\n'
-          '  .lamp { opacity: .5; }\n'
+          '  .lamp { opacity: .55; }\n'
           '  .lamp.stutter { animation: stutter 40s steps(1) infinite; }\n'
           '  .lamp.dying { animation: dying 40s steps(1) infinite; }\n'
-          '  @keyframes stutter { 0% { opacity: .5; } 80% { opacity: .2; } 80.4% { opacity: .5; } 81% { opacity: .1; } 81.3% { opacity: .5; } }\n'
-          '  @keyframes dying { 0% { opacity: .5; } 55% { opacity: 0; } 72% { opacity: .3; } 72.3% { opacity: 0; } 73.5% { opacity: .4; }\n'
-          '                     73.8% { opacity: 0; } 75% { opacity: .5; } }\n'
+          '  @keyframes stutter { 0% { opacity: .55; } 80% { opacity: .2; } 80.4% { opacity: .55; } 81% { opacity: .1; } 81.3% { opacity: .55; } }\n'
+          '  @keyframes dying { 0% { opacity: .55; } 55% { opacity: 0; } 72% { opacity: .3; } 72.3% { opacity: 0; } 73.5% { opacity: .4; }\n'
+          '                     73.8% { opacity: 0; } 75% { opacity: .55; } }\n'
+          f'  .pass {{ animation: pass {PASS}s linear infinite; }}\n'
+          '  @keyframes pass { 0% { opacity: 1; } .5% { opacity: .12; } 2% { opacity: .12; } 2.2% { opacity: .5; } 2.4% { opacity: .2; }\n'
+          '                    3.4% { opacity: 1; } }\n'
           '  .room { fill: #e8a852; opacity: .5; animation: room 24s steps(1) infinite; }\n'
           '  .room.r { fill: #c9d0a8; opacity: .4; animation-name: tube; }\n'
           '  .room.busy { animation-name: busy; }\n'
@@ -497,15 +575,18 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '                    78% { opacity: 0; } 79% { opacity: .3; } 79.4% { opacity: 0; } 80.5% { opacity: .4; } }\n'
           '  .walk { fill: #e8a852; opacity: 0; animation: walk 64s steps(1) infinite; }\n'
           '  @keyframes walk { 0% { opacity: .5; } 5% { opacity: 0; } }\n'
-          '  .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }\n'
+          '  .fire { fill: #c9692a; animation: smoulder 6s ease-in-out infinite alternate; }\n'
           '  .fire.b { animation-duration: 8s; }\n'
           '  .blaze ellipse { animation: smoulder 10s ease-in-out infinite alternate; }\n'
           '  .blaze { fill: url(#blaze); }\n'
-          '  @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }\n'
-          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .walk, .fire, .blaze ellipse { animation: none; } }\n'
+          '  @keyframes smoulder { from { opacity: .35; } to { opacity: .7; } }\n'
+          '  .beacon { animation: beacon 3.4s ease-in-out infinite; }\n'
+          '  @keyframes beacon { 0%, 100% { opacity: .08; } 45%, 60% { opacity: 1; } }\n'
+          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .pass, .room, .walk, .fire, .blaze ellipse, .beacon { animation: none; } }\n'
           '</style>\n'
-          + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + '\n'.join(live) + '\n</svg>\n')
+          + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + lights + '\n' + '\n'.join(live) + '\n</svg>\n')
 
 open('assets/img/city.svg', 'w').write(still)
 open('assets/img/city-live.svg', 'w').write(moving)
-print(f'assets/img/city.svg: {len(still)} bytes, assets/img/city-live.svg: {len(moving)} bytes, {len(wires)} wires')
+print(f'assets/img/city.svg: {len(still)} bytes, assets/img/city-live.svg: {len(moving)} bytes, {len(wires)} wires, '
+      f'{len(lamps)} lamps, {len(beacons)} warning lights')
