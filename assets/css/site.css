@@ -114,15 +114,15 @@ p, li { max-width: 68ch; }
    then leans away to the left with the wind, widening and thinning. A chain of soft puffs follows one
    path one after another; they move only by transform and opacity. The fire's place is given in the
    town picture's own units (--u is one of them on screen, as the picture is fitted). */
-.backdrop-plume { --u: max(48vh / 700, 100vw / 2400); position: absolute; left: calc(50% - 545 * var(--u)); bottom: calc(135 * var(--u)); }
+.backdrop-plume { --u: max(48vh / 700, 100vw / 2400); position: absolute; left: calc(50% - 545 * var(--u)); bottom: calc(62 * var(--u)); }
 /* The fire itself, as a lens would catch it: a hot core in a warm halo and a thin streak of flare to
    both sides. Halo and streak flicker at paces of their own, by opacity and size only. */
 .backdrop-plume::before, .backdrop-plume::after { content: ""; position: absolute; left: 0; bottom: 0; will-change: transform, opacity; }
-.backdrop-plume::before { width: 15vh; height: 11vh; margin: 0 0 -5.5vh -7.5vh; border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(255 224 168 / 1), rgb(255 184 100 / .8) 10%, rgb(244 136 60 / .42) 26%, rgb(220 104 46 / .18) 48%, rgb(196 84 40 / .06) 74%, rgb(196 84 40 / 0));
+.backdrop-plume::before { width: 20vh; height: 14vh; margin: 0 0 -7vh -10vh; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 230 180 / 1), rgb(255 192 108 / .92) 9%, rgb(248 144 64 / .56) 24%, rgb(224 108 48 / .26) 46%, rgb(200 88 42 / .09) 72%, rgb(196 84 40 / 0));
   animation: flare 1.7s linear infinite; }
 .backdrop-plume::after { width: 44vh; height: 1.1vh; margin: 0 0 -.55vh -22vh; border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(255 206 140 / .7), rgb(255 160 84 / .34) 16%, rgb(232 124 58 / .13) 44%, rgb(214 104 48 / .04) 72%, rgb(214 104 48 / 0));
+  background: radial-gradient(closest-side, rgb(255 214 150 / .95), rgb(255 168 90 / .5) 16%, rgb(236 128 60 / .2) 44%, rgb(214 104 48 / .06) 72%, rgb(214 104 48 / 0));
   animation: flare 2.3s linear infinite reverse; }
 @keyframes flare {
   0% { opacity: .78; transform: scale(1); }

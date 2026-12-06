@@ -444,7 +444,7 @@ fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) f
 # glows fall together, from a random stream of their own.
 for _ in range(3):   # stands for the draws of the fires as they were, so the rest keeps its layout
     rng.uniform(0, 1), rng.uniform(0, 1), rng.randint(0, 1), rng.randint(0, 1)
-PLUME_X, PLUME_UP = 655, 135   # above the fade at the picture's foot
+PLUME_X, PLUME_UP = 655, 62   # on the ground, among the houses in front
 blaze_rng = random.Random(SEED + 4000)
 blazes = [(W * (k + blaze_rng.uniform(0.2, 0.8)) / 5, H - blaze_rng.uniform(50, 140), blaze_rng.randint(60, 130),
            blaze_rng.randint(32, 64), blaze_rng.uniform(7, 14)) for k in range(5)]
