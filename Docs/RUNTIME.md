@@ -107,6 +107,8 @@ Hard facts about running the recompiled game on macOS that the code doesn't show
 ### The main menu
 - **The menu is screen 3 of the game's screen switch**; every drawing helper branches between Direct3D and the game's own span code, but texture-wrap and specular render states are set through Direct3D regardless, so render states must be kept even for the Software Renderer.
 - **The 1-pixel black border is the game's own**, and the menu has no background video.
+- **The menu's font ("3d_menu") has lower-case letters and digits only** (no capitals, no punctuation; the menu's texts are all lower case): `draw_menu_text` draws a character it lacks as nothing, with no width. Our labels on the menu (`version_label.rs`) are lower case, and a dot is a small "o".
+- **The logo's shadow is drawn after the menu's items** and darkens what is under it, so text of ours near the logo is drawn after the logo's last sprite (`LOGO_SPRITES`).
 
 ### Mouse and keyboard
 - **The game reads input only from window messages** (no DirectInput) and identifies keys by **Windows scan code** in lParam, so messages must carry real set-1 scan codes and Windows' lParam bits; keys map from Mac keys by position (`keys.rs`, checked against the game's key table).

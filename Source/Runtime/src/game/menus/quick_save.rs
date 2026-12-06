@@ -66,8 +66,8 @@ fn toast(key: &str) {
 }
 
 /// Our own copy of the menu's font (the menu's is only there while the menu is), made the way
-/// `build_main_menu` makes it.
-fn font() -> Option<MenuFont> {
+/// `build_main_menu` makes it. Also for version_label.rs.
+pub fn font() -> Option<MenuFont> {
     static FONT: Mutex<Option<MenuFont>> = Mutex::new(None);
     if let Some(font) = *FONT.lock().unwrap() {
         return Some(font);

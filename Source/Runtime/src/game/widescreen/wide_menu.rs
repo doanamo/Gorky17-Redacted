@@ -164,6 +164,14 @@ fn logo_shift(extra: u32) -> i32 {
     now.round() as i32
 }
 
+/// The menu frame being drawn: its width and the logo's left and right edges in it (the logo
+/// centred or sliding in a wide frame), for what we draw beside the logo (version_label.rs).
+pub fn frame_and_logo() -> (i32, i32, i32) {
+    let extra = extra();
+    let left = LOGO_X + if extra == 0 { 0 } else { logo_shift(extra) };
+    ((crate::game::widescreen::NARROW + extra) as i32, left, left + LOGO_WIDTH)
+}
+
 /// Inside one of the draw wrappers (or the tick): the items' coordinates are moved.
 static INSIDE: AtomicBool = AtomicBool::new(false);
 
