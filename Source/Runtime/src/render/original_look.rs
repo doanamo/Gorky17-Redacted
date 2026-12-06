@@ -28,9 +28,9 @@ pub fn live() -> bool {
     LIVE.load(Relaxed)
 }
 
-/// Set while a battle square is drawn in the original's look.
+/// Set while a battle square is drawn for a screenshot in the original's look.
 static SQUARES: AtomicBool = AtomicBool::new(false);
-/// The see-through level the battle's squares get in the original's look: the stipple
+/// The see-through level the battle's squares get in the original's look for a screenshot: the stipple
 /// pattern of every other pixel (the Software Renderer's sixth, a checkerboard). The squares' level
 /// pulses, and some of the Software Renderer's 12 patterns along the way read as lines.
 const SQUARE_OPACITY: f32 = 0.5;
@@ -59,6 +59,23 @@ fn with_original_interface(draw: impl FnOnce()) {
     use crate::game::items::{bag_rows, item_order, walk_heal};
     crate::game::menus::continue_game::as_original(|| {
         item_order::as_original(|| bag_rows::as_original(|| walk_heal::as_original(draw)))
+    });
+}
+
+/// A tick of the game (`screen_update`): while the window shows the original's look, with its
+/// interface laid out as drawn (`with_original_interface`) and the interface switches the
+/// player's clicks meet at the original's, so a click hits what it shows: the bag's cell, the
+/// item list's row, the menu's item, the push button shut.
+pub fn tick(update: impl FnOnce()) {
+    if !live() {
+        return update();
+    }
+    with_original_interface(|| {
+        let s = crate::state();
+        let kept = (std::mem::replace(&mut s.original_push_button, true), std::mem::replace(&mut s.item_stats, false));
+        update();
+        let s = crate::state();
+        (s.original_push_button, s.item_stats) = kept;
     });
 }
 
@@ -140,8 +157,15 @@ fn draw_with_atomics(draw: impl FnOnce()) {
 /// Draws the moment just drawn again in the original's look and saves that picture as `path`
 /// (640×480); false when it could not be drawn.
 pub fn twin_picture(path: std::path::PathBuf) -> bool {
-    draw_twin(Twin::Save(path))
+    SHOT.store(true, Relaxed);
+    let drawn = draw_twin(Twin::Save(path));
+    SHOT.store(false, Relaxed);
+    drawn
 }
+
+/// Set while the moment is drawn again for a screenshot (F2, `twin_picture`): only then do the
+/// battle's squares take the steady pattern; in the window they pulse, as in the original.
+static SHOT: AtomicBool = AtomicBool::new(false);
 
 /// The moment drawn again in the original's look, kept (640×480 RGB 565) rather than saved.
 fn twin_kept() -> Option<Vec<u16>> {
@@ -169,12 +193,13 @@ fn draw_twin(twin: Twin) -> bool {
     TWIN.store(true, Relaxed);
     crate::game::widescreen::as_original(|| {
         with_original_look(|| {
+            let software = bridge::software::drawing_with_software();
             let states = bridge::software::draw_with_software(true);
             prepare_depths();
             REMAP_DUE.store(true, Relaxed);
             game_draw_screen::original();
             REMAP_DUE.store(false, Relaxed);
-            bridge::software::draw_with_software(false);
+            bridge::software::draw_with_software(software);
             bridge::software::restore_states(&states);
         })
     });
@@ -259,6 +284,11 @@ const FADE_TIME: Duration = Duration::from_millis(400);
 static FADE: std::sync::Mutex<Option<(Duration, f32, f32)>> = std::sync::Mutex::new(None);
 
 /// The original's opacity now: 1 while it is shown, 0 while the port's is, between while fading.
+/// Back from the original's look in the window, its picture stays whole this long before it
+/// fades: the first frames the GPU shows after it were drawn before the switch (the window
+/// showed the original's frames meanwhile), and showed through the fade as a flicker.
+const RETURN_HOLD: Duration = Duration::from_millis(60);
+
 fn opacity(now: Duration) -> f32 {
     match *FADE.lock().unwrap() {
         Some((start, from, to)) => from + (to - from) * (now.saturating_sub(start).as_secs_f32() / FADE_TIME.as_secs_f32()).min(1.0),
@@ -277,11 +307,16 @@ pub fn switch() -> bool {
         Some((_, _, to)) => to < 0.5,
         None => !live(),
     };
+    let mut start = now;
     if !to_original && live() {
         LIVE.store(false, Relaxed);
+        if let Some(r) = crate::state().ddraw.metal.as_mut() {
+            r.forget_painted();
+        }
         crate::game::widescreen::look_switched(false);
+        start += RETURN_HOLD;
     }
-    *FADE.lock().unwrap() = Some((now, from, if to_original { 1.0 } else { 0.0 }));
+    *FADE.lock().unwrap() = Some((start, from, if to_original { 1.0 } else { 0.0 }));
     to_original
 }
 
@@ -314,21 +349,23 @@ pub fn live_frame() -> bool {
     }
     let metal = crate::state().ddraw.metal.take();
     with_original_look(|| {
-        let states = bridge::software::draw_with_software(true);
+        let software = bridge::software::drawing_with_software();
+            let states = bridge::software::draw_with_software(true);
         prepare_depths();
         REMAP_DUE.store(true, Relaxed);
         game_draw_screen::original();
         REMAP_DUE.store(false, Relaxed);
-        bridge::software::draw_with_software(false);
+        bridge::software::draw_with_software(software);
         bridge::software::restore_states(&states);
     });
     crate::state().ddraw.metal = metal;
     true
 }
 /// Hook on `battle_square_draw` (the battle's see-through squares: the move range, the overlays,
-/// the battle modes'): in the original's look drawn in one steady pattern (`stipple_opacity`).
+/// the battle modes'): in the original's look for a screenshot drawn in one steady pattern
+/// (`stipple_opacity`).
 pub fn square_draw(x: i32, y: i32, red: f32, green: f32, blue: f32, height: f32, flag: u32) -> bridge::Flow<()> {
-    if !drawing() {
+    if !SHOT.load(Relaxed) {
         return bridge::Flow::RunOriginal;
     }
     SQUARES.store(true, Relaxed);
@@ -347,3 +384,27 @@ pub fn stipple_opacity(opacity: f32) -> bridge::Flow<()> {
     bridge::Flow::Done(())
 }
 
+
+/// The Software Renderer flag each texture's header was read with (`texture_load`).
+static HEADERS: std::sync::Mutex<Option<std::collections::HashMap<u32, bool>>> = std::sync::Mutex::new(None);
+
+/// Hook on `texture_load`: the loader reads a texture's header once, from the file of the
+/// renderer that loads it first, and some textures have a software file of their own. A texture
+/// first loaded by one renderer and then by the other in the original's look read the second
+/// file's pixels by the first file's header and ran past its end, a fatal error (an attack's
+/// effect after F1). So a header read with the other renderer is read again. A game that never
+/// draws in the other renderer reads each header once, as the original.
+pub fn texture_load(index: u32) -> bridge::Flow<()> {
+    use bridge::software::{TEXTURES, drawing_with_software};
+    let software = drawing_with_software();
+    let mut headers = HEADERS.lock().unwrap();
+    let headers = headers.get_or_insert_with(Default::default);
+    if let Some(header) = TEXTURES.record(index).get().and_then(|r| r.header().get())
+        && header.read().get() != 0
+        && headers.get(&index) != Some(&software)
+    {
+        header.read().set(0);
+    }
+    headers.insert(index, software);
+    bridge::Flow::RunOriginal
+}

@@ -51,7 +51,7 @@ use bridge::input::{LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, mouse_button_pr
 use bridge::interface::item_tooltip_set;
 use bridge::items::{Item, KIND_AMMO, KIND_ARMOUR, PLACE_BAG, PLACE_HAND, find_owner_item_stack, item_set_place};
 use bridge::panel::{
-    ITEM_LIST_CELL, ITEM_LIST_OPEN, ITEM_PICKING, ItemList, ItemListEntry, PANEL_SPRITES, item_list_close, item_list_draw, panel_ammo_refresh,
+    ITEM_LIST_CELL, ITEM_LIST_OPEN, ITEM_PICKING, ItemList, ItemListEntry, PANEL_SPRITES, item_list_close, item_list_draw, item_list_update, panel_ammo_refresh,
     scroll_widget_set, scroll_widget_update,
 };
 use bridge::renderer::SCREEN_FORMAT;
@@ -315,6 +315,11 @@ pub(crate) fn number_colour() -> u32 {
 
 /// Hook on `item_list_update` (true when the mouse is over the list).
 pub fn update(this: ItemList) -> Flow<u32> {
+    if crate::render::original_look::live() {
+        let mut over = 0;
+        as_original(this, || over = item_list_update::original(this));
+        return Flow::Done(over);
+    }
     let shown = shown(this);
     let count = shown.len() as i32;
     let l = layout(this, count);
@@ -426,10 +431,11 @@ fn draw_ammo(item: Item, hero: Hero, r: (i32, i32, i32, i32)) {
     with_game_str(ammo.to_string().as_bytes(), |text| draw_text_centred(CHARGES_FONT, r.0 + CHARGES_DX, r.1 + CHARGES_DY, text, colour, false));
 }
 
-/// The list as the game draws it, for a drawing in the original's look: four rows with the
-/// ammo and armour entries, no charges, ammo or badges in the cells, the scroll bar at the
-/// game's place counting entries. The scroll bar's fields are put back afterwards.
-fn draw_original(this: ItemList) {
+/// Runs `f` (the game's own draw or update of the list) with the scroll bar where the game keeps
+/// it, counting entries a step at a time, then puts the bar's fields back (a scroll `f` made
+/// kept): for the original's look, whose list is the game's (four rows, the ammo and armour
+/// entries, no charges, ammo or badges in the cells).
+fn as_original(this: ItemList, f: impl FnOnce()) {
     let scroll = this.scroll();
     let fields = [scroll.x(), scroll.y(), scroll.step(), scroll.max(), scroll.track(), scroll.position(), scroll.handle()];
     let kept = fields.map(|f| f.get());
@@ -439,16 +445,21 @@ fn draw_original(this: ItemList) {
     scroll.max().set((this.count().get() - BASE_ROWS).max(0));
     scroll.track().set(SCROLL_TRACK);
     scroll_widget_set(scroll, kept[5]);
-    item_list_draw::original(this);
+    let set = scroll.position().get();
+    f();
+    let now = scroll.position().get();
     for (f, k) in fields.iter().zip(kept) {
         f.set(k);
+    }
+    if now != set {
+        scroll_widget_set(scroll, now);
     }
 }
 
 /// Hook on `item_list_draw`.
 pub fn draw(this: ItemList) -> Flow {
     if crate::render::original_look::drawing() {
-        draw_original(this);
+        as_original(this, || item_list_draw::original(this));
         return Flow::Done(());
     }
     let Some(set) = this.sprites().get() else {

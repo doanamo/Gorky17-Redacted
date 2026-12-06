@@ -53,8 +53,9 @@ pub fn arrange() {
 }
 
 /// Runs `draw` with the bag as the game lays it out (the rectangles down the left column, then
-/// the right; the scroll bar counting entries from the row's first), then puts back the rows:
-/// for a drawing in the original's look.
+/// the right; the scroll bar counting entries from the row's first), then puts back the rows
+/// (a scroll `draw` made kept): for the original's look, its drawing and, in the window, its
+/// tick.
 pub fn as_original(draw: impl FnOnce()) {
     let s = crate::state();
     if !s.bag_rows {
@@ -74,11 +75,17 @@ pub fn as_original(draw: impl FnOnce()) {
     let first = first_entry();
     w.max().set((INVENTORY_BAG_COUNT.get() - BAG_CELL_COUNT as i32).max(0));
     scroll_widget_set(w, first);
+    let set = w.position().get();
     s.bag_rows = false;
     draw();
     crate::state().bag_rows = true;
+    // A scroll the tick made (in entries) is kept, in rows.
+    let now = w.position().get();
     for (f, k) in fields.iter().zip(kept) {
         f.set(k);
+    }
+    if now != set {
+        scroll_widget_set(w, now / COLUMNS);
     }
     for k in 0..BAG_CELL_COUNT {
         rect(k).iter().zip(rows[k as usize]).for_each(|(v, value)| v.set(value));

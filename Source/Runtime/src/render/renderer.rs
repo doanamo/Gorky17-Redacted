@@ -2083,6 +2083,20 @@ impl Renderer {
     }
 
     /// Target `index`'s pending coverage (`Target::pending`) marked in `drawn`.
+    /// The game's pictures were drawn without the renderer for a while (the original's look in
+    /// the window, original_look.rs): what each twin shows no longer matches guest memory, so the
+    /// next paint of each paints every pixel the game writes again, and no guest pixel holds a
+    /// colour marked by a read.
+    pub fn forget_painted(&mut self) {
+        for t in &mut self.targets {
+            t.painted_shift = [f32::NAN; 2];
+            t.marked.fill(false);
+            t.drawn.fill(true);
+        }
+        self.whole_paints.clear();
+        self.upscale_key.clear();
+    }
+
     fn mark_drawn(&mut self, index: usize) {
         let t = &mut self.targets[index];
         // Drained, not taken: the queue keeps its memory for the next frame instead of growing

@@ -179,8 +179,8 @@ fn same_entries<T: PartialEq>(game: &[T], now: &[T]) -> bool {
 }
 
 /// Runs `draw` with the item list and the bag in the game's own order (when they still hold the
-/// entries they were filled with), then puts the new order back: for a drawing in the
-/// original's look.
+/// entries they were filled with), then puts the new order back unless `draw` filled them again:
+/// for the original's look, its drawing and, in the window, its tick.
 pub fn as_original(draw: impl FnOnce()) {
     if state().original_item_order {
         return draw();
@@ -210,8 +210,15 @@ pub fn as_original(draw: impl FnOnce()) {
     set_list(&list_game);
     set_bag(&bag_game);
     draw();
-    set_list(&list_now);
-    set_bag(&bag_now);
+    // A list or bag filled again meanwhile (a tick's click) stays as filled.
+    let list_after: Vec<_> = list.map_or(Vec::new(), |(e, n)| (0..n).map(|i| e.entry(i).get()).collect());
+    if list.is_some() && list_after == list_game {
+        set_list(&list_now);
+    }
+    let bag_after: Vec<_> = bag.map_or(Vec::new(), |(items, counts)| (0..n).map(|i| (items.item(i).get(), counts.count(i).get())).collect());
+    if bag.is_some() && INVENTORY_BAG_COUNT.get().max(0) as u32 == n && bag_after == bag_game {
+        set_bag(&bag_now);
+    }
 }
 
 /// Hook replacing `item_list_fill_and_sort`: the original, then its entries in the new order.

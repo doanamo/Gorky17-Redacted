@@ -190,3 +190,42 @@ pub fn remap_depth_copy(remap: &[u16]) {
 }
 
 
+
+/// A texture's file header as the loader read it (0x60 bytes).
+#[bridge_macros::game_struct]
+pub struct TextureHeader {
+    /// Non-zero once read: `texture_load` then reads only the pixels.
+    #[at(0x0)]
+    read: u32,
+}
+
+/// A texture's record (`TEXTURES`).
+#[bridge_macros::game_struct]
+pub struct TextureRecord {
+    /// Its file's header.
+    #[at(0x28)]
+    header: Option<TextureHeader>,
+}
+
+/// The textures' records, by the index `texture_load` takes.
+#[bridge_macros::game_struct]
+pub struct TextureRecords {
+    #[at(0x0)]
+    record: [Option<TextureRecord>],
+}
+
+/// The textures' records.
+pub const TEXTURES: TextureRecords = TextureRecords(crate::value::fixed(0x0054_a6cc));
+
+/// Loads texture `index` for the renderer the Software Renderer flag picks: the file (with the
+/// flag, the software variant where there is one: another file), its header once (then only the
+/// pixels; a header read from the other renderer's file makes the read run past the file's end,
+/// a fatal error), its form for that renderer (record +8 Direct3D, +0x20 software); hooked
+/// (original_look.rs).
+#[game_function(0x0040_90c0, cdecl, guess, hook = replace)]
+pub fn texture_load(index: u32);
+
+/// Whether the game's drawing helpers draw with the Software Renderer now.
+pub fn drawing_with_software() -> bool {
+    SOFTWARE_RENDERER.get() != 0
+}

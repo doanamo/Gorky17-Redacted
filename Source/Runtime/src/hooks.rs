@@ -57,7 +57,11 @@ fn panel_update() -> bool {
 pub fn install() {
     bridge::install(vec![
         program::win_main::entry(win_main_started),
-        program::screen_update::entry(scroll_pan::tick),
+        program::screen_update::replace(|| {
+            scroll_pan::tick();
+            crate::render::original_look::tick(program::screen_update::original);
+            Flow::Done(())
+        }),
         panel::scroll_widget_update::replace(scroll_pan::widget_update),
         panel::scroll_widget_position::replace(|w| Flow::Done(bag_rows::position(w))),
         inventory::inventory_close::replace(inventory_close::close),
@@ -383,6 +387,7 @@ pub fn install() {
         renderer::measure_zbuffer_depths::replace(depth_calibration::measure),
         // The original's look turns the frame's depths into the Software Renderer's (original_look.rs).
         renderer::unlock_depths::entry(crate::render::original_look::depths_written),
+        software::texture_load::replace(crate::render::original_look::texture_load),
         shadows::shadow_project_caster::replace(|this, ground, first, second, min, max, object, model| {
             studies::log_shadow_caster(ground, min, max, object);
             render::shadows::penumbra::caster(this, ground, first, second, min, max, object, model)

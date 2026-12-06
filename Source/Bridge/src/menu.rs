@@ -59,7 +59,8 @@ impl Menu {
         items.item(0).set(Some(item));
     }
     /// Runs `f` with its first item taken out (the items after it one place up; the count, the
-    /// selection and the first row shown one less), then puts it back as it was.
+    /// selection and the first row shown one less), then puts it back: a selection or first row
+    /// `f` changed is moved down one again, otherwise they are as they were.
     pub fn without_first(self, f: impl FnOnce()) {
         let (Some(items), count) = (self.items().get(), self.count().get()) else { return f() };
         if count <= 0 {
@@ -70,17 +71,19 @@ impl Menu {
         for i in 1..count as u32 {
             items.item(i - 1).set(items.item(i).get());
         }
+        let (set_selected, set_first) = ((selected - 1).max(0), (first_shown - 1).max(0));
         self.count().set(count - 1);
-        self.selected().set((selected - 1).max(0));
-        self.first_shown().set((first_shown - 1).max(0));
+        self.selected().set(set_selected);
+        self.first_shown().set(set_first);
         f();
         for i in (1..count as u32).rev() {
             items.item(i).set(items.item(i - 1).get());
         }
         items.item(0).set(first);
         self.count().set(count);
-        self.selected().set(selected);
-        self.first_shown().set(first_shown);
+        let back = |now: i32, set: i32, kept: i32| if now != set { now + 1 } else { kept };
+        self.selected().set(back(self.selected().get(), set_selected, selected));
+        self.first_shown().set(back(self.first_shown().get(), set_first, first_shown));
     }
 }
 
