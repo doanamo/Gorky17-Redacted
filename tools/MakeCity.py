@@ -287,10 +287,10 @@ def skyline(L, x0, x1, gap, minw, maxw, minh, maxh, tenements=0.0, fire=0.0, det
         if rng.random() < tenements:
             w = min(w, 120)
             tenement(L, x, w, h * 0.8, fire=fire)
-            L.extents.append((x, x + w, H - h * 0.8 - 34))
+            L.extents.append((x, x + w, H - h * 0.8 - 24))   # roofs, give or take a chimney
         else:
             block_of_flats(L, x, w, h, fire=fire, details=details)
-            L.extents.append((x, x + w, H - h - 18))
+            L.extents.append((x, x + w, H - h - 5))         # parapet; aerials and stair boxes are thin
         x += w + rng.randint(0, gap)
 
 
@@ -350,17 +350,15 @@ def nearer_top(i, x1, x2):
 # The lamps stand only in the streets deeper in the town, smaller with distance but tall, set up only
 # where the rows in front leave their heads in sight; their light ends at the roofs in front of them,
 # so that lit streets seem to run between the blocks.
-for _ in range(140):
-    lamp_rng.uniform(0, W)   # stands for the near row's lamps, taken out, so the deeper ones stay put
-for i, s, h, gap in ((2, .55, 132, 150), (1, .42, 150, 150)):
+for i, s, h, gap in ((2, .55, 140, 60), (1, .42, 165, 55)):
     last = -1e9
-    for x in sorted(lamp_rng.uniform(0, W) for _ in range(140)):
+    for x in range(0, W, 4):
         hx, hy = x + 38 * s, H - h + 6 * s
         if x - last < gap or nearer_top(i, x - 4, hx + 14 * s) < hy + 10:
             continue
         street_lamp(layers[i], x, h, s)
-        lamps.append((hx, hy, s, min(H, nearer_top(i, hx - 60 * s, hx + 60 * s))))
-        last = x
+        lamps.append((hx, hy, s, nearer_top(i, hx - 6 * s, hx + 6 * s)))   # the roof right under its head
+        last = x + lamp_rng.uniform(0, 50)   # irregular spacing
 fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) for fx in range(0, W, 12)) \
     + ''.join(r(fx - 3, H - 58, 8, 8) for fx in range(0, W, 120))
 
@@ -423,11 +421,11 @@ for k, (hx, hy, s, floor) in enumerate(lamps):
     kind = lamp_rng.choices(('', ' stutter', ' dying'), (0.66, 0.2, 0.14))[0]
     dur = lamp_rng.uniform(25, 70)
     timing = f' style="animation-duration:{dur:.1f}s;animation-delay:-{lamp_rng.uniform(0, dur):.1f}s"' if kind else ''
-    spread = 60 * s * (floor - hy) / (H - hy)
+    spread = 8 * s + 0.4 * (floor - hy)   # the cone widens as it falls, until the roof in front cuts it
     live.append(f'<g class="lamp{kind}"{timing}>'
                 f'<path fill="url(#cone)" d="M{hx - 8 * s:.1f} {hy + 5 * s:.1f}L{hx - spread:.1f} {floor:.0f}H{hx + spread:.1f}'
                 f'L{hx + 8 * s:.1f} {hy + 5 * s:.1f}Z"/>'
-                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{14 * s:.1f}" ry="{6 * s:.1f}" fill="url(#halo)"/>'
+                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{22 * s:.1f}" ry="{10 * s:.1f}" fill="url(#halo)"/>'
                 f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{8 * s:.1f}" ry="{2.6 * s:.1f}" fill="#ffd890"/></g>')
 # Lit windows in every row where no building in front hides them, dimmer with distance: most keep
 # a steady light that stutters or dies only now and then on a long cycle of its own, a few flicker
@@ -465,8 +463,8 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '<defs>\n'
           '  <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".7"/>'
           '<stop offset=".4" stop-color="#ff6a20" stop-opacity=".35"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>\n'
-          '  <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd890" stop-opacity=".35"/>'
-          '<stop offset="1" stop-color="#ffd890" stop-opacity="0"/></linearGradient>\n'
+          '  <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd890" stop-opacity=".6"/>'
+          '<stop offset=".6" stop-color="#ffd890" stop-opacity=".25"/><stop offset="1" stop-color="#ffd890" stop-opacity=".08"/></linearGradient>\n'
           '  <radialGradient id="halo"><stop offset="0" stop-color="#ffd890" stop-opacity=".5"/>'
           '<stop offset="1" stop-color="#ffd890" stop-opacity="0"/></radialGradient>\n'
           '</defs>\n<style>\n'
