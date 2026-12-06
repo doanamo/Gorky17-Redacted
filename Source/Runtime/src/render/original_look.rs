@@ -78,7 +78,9 @@ fn with_original_interface(draw: impl FnOnce()) {
 /// item list's row, the menu's item, the push button shut.
 pub fn tick(update: impl FnOnce()) {
     if !live() {
-        return update();
+        update();
+        RECTS_STALE.store(false, Relaxed);
+        return;
     }
     with_original_interface(|| {
         let s = crate::state();
@@ -87,6 +89,20 @@ pub fn tick(update: impl FnOnce()) {
         let s = crate::state();
         (s.original_push_button, s.item_stats) = kept;
     });
+    RECTS_STALE.store(false, Relaxed);
+}
+
+/// Set from a switch of the look in the window until the next tick: the characters' screen
+/// rectangles the last tick worked out are for the other look's frame and camera.
+static RECTS_STALE: AtomicBool = AtomicBool::new(false);
+
+/// Whether a character's screen rectangle (the selection brackets, the status over it) is to be
+/// worked out again for the drawing (screen_rects.rs) whatever the switches say: in a picture of
+/// the original's look drawn alongside the port's (F2, a fade), whose frame and camera are not
+/// the tick's, and from a switch to the next tick. Otherwise the brackets jumped as the looks
+/// switched.
+pub fn redraw_rects() -> bool {
+    drawing_twin() || RECTS_STALE.load(Relaxed)
 }
 
 /// The port's drawing switches set to the original's while `with_original_look` runs, then put
@@ -319,6 +335,7 @@ pub fn switch() -> bool {
     let mut start = now;
     if !to_original && live() {
         LIVE.store(false, Relaxed);
+        RECTS_STALE.store(true, Relaxed);
         crate::state().ddraw.forget_painted();
         crate::game::widescreen::look_switched(false);
         start += RETURN_HOLD;
@@ -337,6 +354,7 @@ pub fn fade_frame() {
         *FADE.lock().unwrap() = None;
         if to == 1.0 {
             LIVE.store(true, Relaxed);
+            RECTS_STALE.store(true, Relaxed);
             crate::game::widescreen::look_switched(true);
         }
         return;

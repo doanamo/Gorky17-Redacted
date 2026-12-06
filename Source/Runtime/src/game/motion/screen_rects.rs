@@ -17,7 +17,9 @@
 //! what this drawing shows (the blended position, camera and projection), the draw runs with it,
 //! and the tick's rectangle and depth (which the function sets too) are put back, so the game's
 //! decisions see the original's state. Only inside a drawing that blends something
-//! (`ui_mouse::drawing`), and for the status only while it shows something. The late pass is moved
+//! (`ui_mouse::drawing`) or one whose frame and camera are not the tick's (the original's look
+//! drawn alongside, a tick after a switch of the look: `original_look::redraw_rects`), and for
+//! the status only while it shows something. The late pass is moved
 //! between whole pixels with the rest of the world (camera.rs), so the status follows the camera
 //! exactly; the interface pass is not, so the brackets stay up to a pixel off while the camera
 //! moves. `--no-smooth-brackets` and `--no-smooth-status` turn each off (the original). With
@@ -75,7 +77,8 @@ fn with_drawn_rect(character: Character, name: &str, draw: impl FnOnce()) {
 
 /// Hook on `selection_brackets_draw`: draws the brackets at the rectangle this drawing shows.
 pub fn brackets() -> Flow {
-    if crate::state().tick_brackets || !crate::game::motion::ui_mouse::drawing() {
+    let again = crate::render::original_look::redraw_rects();
+    if !again && (crate::state().tick_brackets || !crate::game::motion::ui_mouse::drawing()) {
         return Flow::RunOriginal;
     }
     let Some(hero) = ACTIVE_HERO.get().map(|hero| hero.character()).filter(|c| c.has_character_screen_rect()) else {
@@ -94,7 +97,8 @@ fn shows_status(c: Character) -> bool {
 /// Around `character_status_draw` (`draw`: the hook's own, status_label.rs): the status drawn at
 /// the rectangle this drawing shows.
 pub fn status(this: Character, draw: impl FnOnce(Character) -> Flow) -> Flow {
-    if crate::state().tick_status || !crate::game::motion::ui_mouse::drawing() || !this.has_character_screen_rect() || !shows_status(this) {
+    let again = crate::render::original_look::redraw_rects();
+    if (!again && (crate::state().tick_status || !crate::game::motion::ui_mouse::drawing())) || !this.has_character_screen_rect() || !shows_status(this) {
         return draw(this);
     }
     with_drawn_rect(this, "status", || {
