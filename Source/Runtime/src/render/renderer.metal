@@ -263,9 +263,12 @@ static float2 game_of(float3 p, constant ShadowParams &s) {
     float2 n = s.perspective != 0 ? p.xy * (s.k * 0.998) / p.z : p.xy * 0.998;
     return float2((n.x + 1.0) * 0.5 * s.frame_w, (1.0 - n.y) * 0.5 * s.frame_h) + 0.5;
 }
-// How far a floor may lie off a caster's ground and still count as it (model units: a
-// character is about 25 tall), and how far below it a point must lie to be under it.
+// How far a floor may lie off a caster's ground and still count as it, and how far the scenery
+// seen must lie above a step of the way to the light to hide it (model units: a character is
+// about 25 tall). A point lies under the ground from `BELOW` down: the walk's depths put a
+// walkway's floor within 1.5 of its characters' ground, the water beside it 2 to 4 lower.
 constant float FLOOR_GAP = 3.0;
+constant float BELOW = 1.5;
 // The light at a twin pixel (`fragment_shadow_light`), or with `--shadow-debug` a colour
 // (`fragment_shadow`): the twin is multiplied by it. `debug` is `--shadow-debug`: a constant 0 in
 // `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
@@ -315,7 +318,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
             if (dot(to, to) < best11) { best11 = dot(to, to); at11 = i; }
         }
         float h11 = dot(feet[s.feet + at11].xyz, p) + feet[s.feet + at11].w;
-        if (abs(h11) < FLOOR_GAP) return float4(0.3, 1.0, 0.3, 1.0);
+        if (abs(h11) < BELOW) return float4(0.3, 1.0, 0.3, 1.0);
         float t11 = clamp(abs(h11) / 10.0, 0.3, 1.0);
         return h11 < 0.0 ? float4(t11, 0.2, 0.2, 1.0) : float4(0.2, 0.2, t11, 1.0);
     }
@@ -466,24 +469,33 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
             shadowed += 1.0 - map.sample_compare(lit, uv + float2(i, j) * 0.5 * radius, min(c.z - bias, 1.0));
     // Not through a floor: the map holds only the casters, so their shadows reach down through
     // the floor they stand on onto any lower level the camera sees beside it (the original's
-    // shadows lie only on the ground around the feet). A point below the caster's ground (whose
-    // shadow it is, as for the soft edge) is lit if its way to the light crosses that ground
-    // where the scenery seen there lies on it or above (the floor, or a railing or pipe standing
-    // on it, in the way). Where the scenery seen there lies lower (the ground beyond a ledge's
-    // edge, open to the light) the shadow stays.
+    // shadows lie only on the ground around the feet). For a point below the ground of the
+    // caster whose shadow it is (as for the soft edge):
+    // - In the walk, lit: its world is flattened (characters stand facing the camera, the light
+    //   is a made-up direction), so the way to the light says nothing about what lies on it; a
+    //   hero on a walkway shadowed the water beside it, the way crossing the floor's height out
+    //   over the water.
+    // - In a battle, lit if its way up to that ground runs under the scenery: at some step the
+    //   scenery seen there lies above the step (inside a floor's side or under it), or where the
+    //   way crosses the ground the scenery seen lies on it or higher (the floor, or a railing or
+    //   pipe on it). Where the way runs in the open (the scenery seen below it all the way: a
+    //   drop beyond a ledge) the shadow stays.
     if (!character && shadowed > 0.0 && whose > 0) {
-        {
-            float4 ground = feet[s.feet + whose - 1];
-            float h = dot(ground.xyz, p) + ground.w;
-            float3 way = s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz;
-            float rise = dot(ground.xyz, way);
-            if (h < -FLOOR_GAP && rise > 0.0) {
-                float3 crossing = p + way * (-h / rise);
-                float2 gc = game_of(crossing, s);
-                if (all(gc >= 0.0) && gc.x < s.frame_w && gc.y < s.frame_h) {
-                    float3 seen = camera_point(gc, scenery_depth(gc, s, feet, smooth), s);
-                    if (dot(ground.xyz, seen) + ground.w > -FLOOR_GAP) shadowed = 0.0;
-                }
+        float4 ground = feet[s.feet + whose - 1];
+        float h = dot(ground.xyz, p) + ground.w;
+        float3 way = s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz;
+        float rise = dot(ground.xyz, way);
+        if (h < -BELOW && s.perspective == 0) {
+            shadowed = 0.0;
+        } else if (h < -BELOW && rise > 0.0) {
+            float3 crossing = p + way * (-h / rise);
+            for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
+                float k = float(i) / 8.0;
+                float3 step_at = mix(p, crossing, k);
+                float2 gs = game_of(step_at, s);
+                if (any(gs < 0.0) || gs.x >= s.frame_w || gs.y >= s.frame_h) break;
+                float seen = dot(ground.xyz, camera_point(gs, scenery_depth(gs, s, feet, smooth), s)) + ground.w;
+                if (i == 8 ? seen > -FLOOR_GAP : seen > h * (1.0 - k) + FLOOR_GAP) shadowed = 0.0;
             }
         }
     }
