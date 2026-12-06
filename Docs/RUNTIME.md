@@ -606,7 +606,7 @@ Entry point `video_skip.rs`.
 - **Check:** the only mismatch between predicted and drawn cursor pixels is during a fade to black (the fade darkens the cursor too). `cursor` group.
 
 ### Holding the cursor inside the window
-- **Why:** in a window the mouse leaves the picture before the game's edge scrolling fires. The original clipped the cursor itself via `ClipCursor`; that has no macOS equivalent (`trap.rs`).
+- **Why:** in a window the mouse leaves the picture before the game's edge scrolling fires. The original clipped the cursor itself via `ClipCursor`; that has no macOS equivalent (`trap.rs`). It is held on the picture's rectangle (`display::fit_picture` of the frame last shown), not the whole content area: the bars beside a 4:3 picture in a wide window or full screen (the original's look, F1) are outside the game's view and its edges.
 - **Platform:** winit has no confine mode on macOS and a window gets no mouse events once the mouse is outside, so the position is polled and warped back once per refresh; without `CGSetLocalEventsSuppressionInterval(0)` the Mac ignores the mouse briefly after each warp. On the very edge row the Mac shows its own arrow, hence the inset.
 - **Not held** in the main/Escape menu (one screen) or at start-up. Unverified: which screen the videos run under.
 

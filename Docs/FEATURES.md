@@ -19,7 +19,7 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 - **Display-paced frames**: frames follow the display's refreshes, at most 120 a second on AC power, 60 on battery (with 2x multisampling at most), 30 in Low Power Mode (which also drops multisampling), 60 at most in the menus. `vsync.rs`. Off: `--no-vsync` (`--low-power`, `--battery-msaa`).
 - **Background window**: a visible window that is not active runs at 10 frames a second with the sound faded out; a hidden window pauses the game. `vsync.rs`. Off: `--no-background-limit` (rate only).
 - **Mac cursor**: the Mac's own cursor shows the game's cursor frames, without lag. `cursor.rs`. Off: `--no-mac-cursor`.
-- **Cursor held in the window** while playing, free in the menus. `trap.rs`. Off: `--no-confine-cursor`.
+- **Cursor held on the picture** while playing (not on black bars beside it), free in the menus. `trap.rs`. Off: `--no-confine-cursor`.
 
 ## Motion
 The game ticks 30 times a second; these are drawn at the display's rate, blended between the last two ticks.

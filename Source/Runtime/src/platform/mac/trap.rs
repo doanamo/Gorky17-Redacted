@@ -16,8 +16,9 @@
 //! **How:** a winit window gets no events once the mouse has left it, and macOS has no "confine"
 //! mode (winit's `Confined` is not supported there), so a thread looks at the mouse once per
 //! display refresh while the cursor must be held, and moves it back to the nearest point inside
-//! the window's content area (`CGWarpMouseCursorPosition`, thread safe). The window sends its
-//! content area (`set_bounds`) whenever it moves, resizes or changes screen.
+//! the window's content area (`CGWarpMouseCursorPosition`, thread safe), the part of it the game's
+//! picture covers (`picture_rect`: not the black bars beside a 4:3 picture in a wide window). The
+//! window sends its content area (`set_bounds`) whenever it moves, resizes or changes screen.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -94,6 +95,15 @@ fn bounds() -> Option<Rect> {
     let (x, y) = unpack(BOUNDS_XY.load(Ordering::Relaxed));
     let (w, h) = unpack(BOUNDS_WH.load(Ordering::Relaxed));
     (w > 0.0 && h > 0.0).then_some((x, y, w, h))
+}
+
+/// The part of the content area `rect` that shows the game's picture (display.rs,
+/// `fit_picture`: the frame last shown, 640 or wider), without the black bars beside or above it:
+/// the cursor stays on the picture, whose edges scroll the camera (the original's look in a wide
+/// window, a 4:3 picture in full screen).
+fn picture_rect((x, y, w, h): Rect) -> Rect {
+    let (fx, fy, fw, fh) = crate::platform::mac::display::fit_picture(crate::platform::mac::display::shown_width(), w.round() as u32, h.round() as u32);
+    (x + fx as f64, y + fy as f64, fw as f64, fh as f64)
 }
 
 /// Where the mouse at `(x, y)` must go to be inside `rect` (its last point, a point inside the
@@ -232,7 +242,7 @@ fn start() {
                 unsafe { CGSetLocalEventsSuppressionInterval(0.0) };
                 loop {
                     if WANTED.load(Ordering::Relaxed) && crate::platform::mac::window::focused() {
-                        if let (Some(rect), Some((x, y))) = (bounds(), mouse()) {
+                        if let (Some(rect), Some((x, y))) = (bounds().map(picture_rect), mouse()) {
                             // Only looked up when a warp is due, so the system's window list is not read every refresh.
                             if let Some((nx, ny)) = clamp(x, y, rect).filter(|_| !mission_control_showing()) {
                                 unsafe { CGWarpMouseCursorPosition(CGPoint { x: nx, y: ny }) };
@@ -282,6 +292,14 @@ mod tests {
         assert_eq!(interval(60_000), Duration::from_micros(16_666));
         assert_eq!(interval(120_000), Duration::from_micros(8_333));
         assert_eq!(interval(59_940), Duration::from_micros(16_683));
+    }
+
+    /// A 4:3 picture (the default shown width, 640) in a 16:9 full screen: the cursor is held
+    /// on the picture, not on the bars beside it.
+    #[test]
+    fn the_picture_not_the_bars() {
+        assert_eq!(picture_rect((100.0, 25.0, 1920.0, 1080.0)), (100.0 + 240.0, 25.0, 1440.0, 1080.0));
+        assert_eq!(picture_rect((0.0, 0.0, 1280.0, 960.0)), (0.0, 0.0, 1280.0, 960.0));
     }
 
     #[test]
