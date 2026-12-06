@@ -426,7 +426,7 @@ for k, (hx, hy, s, floor) in enumerate(lamps):
                 f'<path fill="url(#cone)" d="M{hx - 8 * s:.1f} {hy + 5 * s:.1f}L{hx - spread:.1f} {floor:.0f}H{hx + spread:.1f}'
                 f'L{hx + 8 * s:.1f} {hy + 5 * s:.1f}Z"/>'
                 f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{22 * s:.1f}" ry="{10 * s:.1f}" fill="url(#halo)"/>'
-                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{8 * s:.1f}" ry="{2.6 * s:.1f}" fill="#ffd890"/></g>')
+                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{8 * s:.1f}" ry="{2.6 * s:.1f}" fill="#f0c27a"/></g>')
 # Lit windows in every row where no building in front hides them, dimmer with distance: most keep
 # a steady light that stutters or dies only now and then on a long cycle of its own, a few flicker
 # every few seconds. Mostly warm lamps, some cold tubes.
@@ -471,12 +471,12 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '  .wire { fill: none; stroke: #0d0c0a; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
           '          animation: sway 7s ease-in-out infinite alternate; }\n'
           '  @keyframes sway { from { transform: scaleY(.7); } to { transform: scaleY(1.3); } }\n'
-          '  .lamp { opacity: .85; }\n'
+          '  .lamp { opacity: .5; }\n'
           '  .lamp.stutter { animation: stutter 40s steps(1) infinite; }\n'
           '  .lamp.dying { animation: dying 40s steps(1) infinite; }\n'
-          '  @keyframes stutter { 0% { opacity: .85; } 80% { opacity: .2; } 80.4% { opacity: .85; } 81% { opacity: .1; } 81.3% { opacity: .85; } }\n'
-          '  @keyframes dying { 0% { opacity: .85; } 55% { opacity: 0; } 72% { opacity: .5; } 72.3% { opacity: 0; } 73.5% { opacity: .7; }\n'
-          '                     73.8% { opacity: 0; } 75% { opacity: .85; } }\n'
+          '  @keyframes stutter { 0% { opacity: .5; } 80% { opacity: .2; } 80.4% { opacity: .5; } 81% { opacity: .1; } 81.3% { opacity: .5; } }\n'
+          '  @keyframes dying { 0% { opacity: .5; } 55% { opacity: 0; } 72% { opacity: .3; } 72.3% { opacity: 0; } 73.5% { opacity: .4; }\n'
+          '                     73.8% { opacity: 0; } 75% { opacity: .5; } }\n'
           '  .room { fill: #e8a852; opacity: .5; animation: room 24s steps(1) infinite; }\n'
           '  .room.r { fill: #c9d0a8; opacity: .4; animation-name: tube; }\n'
           '  .room.busy { animation-name: busy; }\n'
