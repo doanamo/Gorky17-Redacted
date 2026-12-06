@@ -13,6 +13,9 @@
                     31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }
   .room { fill: #e8a852; opacity: .5; animation: room 24s steps(1) infinite; }
   .room.r { fill: #c9d0a8; opacity: .4; animation-name: tube; }
+  .room.busy { animation-name: busy; }
+  @keyframes busy { 0% { opacity: .5; } 30% { opacity: .1; } 33% { opacity: .5; } 36% { opacity: .15; } 38% { opacity: .5; }
+                    70% { opacity: 0; } 76% { opacity: .5; } 78% { opacity: .2; } 80% { opacity: .5; } }
   @keyframes room { 0% { opacity: .5; } 61% { opacity: .2; } 61.6% { opacity: .5; } 62.4% { opacity: .1; } 63% { opacity: .5; }
                     84% { opacity: 0; } 93% { opacity: .15; } 93.5% { opacity: .5; } }
   @keyframes tube { 0% { opacity: .4; } 40% { opacity: 0; } 40.5% { opacity: .4; } 41% { opacity: 0; } 42.5% { opacity: .4; }
@@ -21,7 +24,7 @@
   .fire.b { animation-duration: 8s; }
   .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }
   @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }
-  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .fire, .blaze { animation: none; } .lamp, .room { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .fire, .blaze { animation: none; } .lamp { opacity: 0; } }
 </style>
 <g class="blaze"><ellipse cx="1776" cy="601" rx="138" ry="50"/><ellipse cx="1804" cy="616" rx="106" ry="62"/><ellipse cx="1335" cy="573" rx="88" ry="44"/></g>
 <path class="fire b" d="M1015 602h16v13h-16z"/>
@@ -86,10 +89,8 @@
 <g class="lamp" style="animation-duration:8.6s;animation-delay:-0.1s"><path fill="url(#cone)" d="M1283 577L1231 700H1351L1299 577Z"/><ellipse cx="1291" cy="577" rx="9" ry="3" fill="#ffd890"/></g>
 <g class="lamp" style="animation-duration:6.3s;animation-delay:-2.0s"><path fill="url(#cone)" d="M1635 577L1583 700H1703L1651 577Z"/><ellipse cx="1643" cy="577" rx="9" ry="3" fill="#ffd890"/></g>
 <g class="lamp" style="animation-duration:8.7s;animation-delay:-5.1s"><path fill="url(#cone)" d="M2025 577L1973 700H2093L2041 577Z"/><ellipse cx="2033" cy="577" rx="9" ry="3" fill="#ffd890"/></g>
-<path class="room" style="animation-duration:28.4s;animation-delay:-27.6s" d="M1877 650h6v9h-6z"/>
-<path class="room r" style="animation-duration:32.7s;animation-delay:-18.8s" d="M2194 646h6v9h-6z"/>
-<path class="room" style="animation-duration:29.6s;animation-delay:-15.4s" d="M1316 622v-8a3.5 3.5 0 0 1 7 0v8z"/>
-<path class="room r" style="animation-duration:25.6s;animation-delay:-15.2s" d="M1288 653v-8a3.5 3.5 0 0 1 7 0v8z"/>
-<path class="room" style="animation-duration:31.9s;animation-delay:-11.0s" d="M1256 629v-8a3.5 3.5 0 0 1 7 0v8z"/>
-<path class="room r" style="animation-duration:26.4s;animation-delay:-20.1s" d="M1210 611h6v9h-6z"/>
+<g opacity="0.55"><path class="room" style="animation-duration:27.0s;animation-delay:-26.3s" d="M1785 459h4v6h-4z"/><path class="room" style="animation-duration:43.2s;animation-delay:-32.7s" d="M905 458h4v6h-4z"/><path class="room" style="animation-duration:33.0s;animation-delay:-19.6s" d="M1045 458h4v6h-4z"/><path class="room busy" style="animation-duration:7.5s;animation-delay:-2.6s" d="M995 430h4v6h-4z"/><path class="room" style="animation-duration:34.4s;animation-delay:-19.7s" d="M925 430h4v6h-4z"/></g>
+<g opacity="0.7"><path class="room" style="animation-duration:31.7s;animation-delay:-22.2s" d="M1009 529h6v9h-6z"/><path class="room" style="animation-duration:39.5s;animation-delay:-21.4s" d="M607 535h6v9h-6z"/><path class="room r" style="animation-duration:37.4s;animation-delay:-24.1s" d="M1231 450h6v9h-6z"/><path class="room busy" style="animation-duration:6.0s;animation-delay:-4.2s" d="M2286 543v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room r" style="animation-duration:35.0s;animation-delay:-19.6s" d="M1647 535v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room" style="animation-duration:43.4s;animation-delay:-11.3s" d="M1245 470h6v9h-6z"/><path class="room" style="animation-duration:44.6s;animation-delay:-1.8s" d="M-24 497h6v9h-6z"/></g>
+<g opacity="0.85"><path class="room r" style="animation-duration:23.2s;animation-delay:-17.5s" d="M1567 515h6v9h-6z"/><path class="room" style="animation-duration:20.8s;animation-delay:-18.1s" d="M643 520h6v9h-6z"/><path class="room r" style="animation-duration:27.6s;animation-delay:-1.3s" d="M2168 564v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room busy" style="animation-duration:7.5s;animation-delay:-3.6s" d="M1595 515h6v9h-6z"/><path class="room r" style="animation-duration:44.1s;animation-delay:-4.1s" d="M2152 564v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room" style="animation-duration:41.0s;animation-delay:-35.1s" d="M788 524h6v9h-6z"/><path class="room" style="animation-duration:26.3s;animation-delay:-2.6s" d="M1856 541h6v9h-6z"/><path class="room busy" style="animation-duration:6.2s;animation-delay:-6.1s" d="M788 564h6v9h-6z"/><path class="room" style="animation-duration:33.8s;animation-delay:-26.1s" d="M242 560h6v9h-6z"/></g>
+<g opacity="1"><path class="room" style="animation-duration:31.1s;animation-delay:-14.6s" d="M2333 577h6v9h-6z"/><path class="room" style="animation-duration:32.1s;animation-delay:-14.0s" d="M2194 626h6v9h-6z"/><path class="room r" style="animation-duration:27.6s;animation-delay:-0.3s" d="M1488 643v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room busy" style="animation-duration:7.7s;animation-delay:-5.7s" d="M1182 611h6v9h-6z"/><path class="room" style="animation-duration:34.2s;animation-delay:-8.7s" d="M1316 622v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room" style="animation-duration:31.8s;animation-delay:-4.9s" d="M2208 646h6v9h-6z"/><path class="room" style="animation-duration:42.5s;animation-delay:-30.7s" d="M629 654v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room busy" style="animation-duration:7.4s;animation-delay:-5.0s" d="M1661 666v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room" style="animation-duration:20.9s;animation-delay:-16.8s" d="M128 655v-8a3.5 3.5 0 0 1 7 0v8z"/></g>
 </svg>

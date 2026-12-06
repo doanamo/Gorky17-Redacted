@@ -13,7 +13,7 @@ mid-rise prefab blocks of flats (stairwell boxes and TV aerials on the roofs, ba
 pre-war tenements with mansard or pitched roofs, cornices and arched windows, two churches with
 onion domes, a factory with a sawtooth roof and stacks, a water tower, two idle cranes, power
 pylons and wooden telephone poles, concrete street lamps and an iron fence, bombed-out shells, cottages, sheds and rubble in
-front. No window or lamp is lit except a few lamps and windows that flicker; the only other light is a handful
+front. Only a scattering of windows is lit, each flickering now and then, and a few lamps that flicker; the only other light is a handful
 of smouldering fires and the faint rim their glow leaves on the roofs. The motion stops for
 reduced motion.
 
@@ -207,6 +207,7 @@ def church(L, x, scale=1.0):
     L.body.append(r(cx - 1, top - 84 * s, 3, 26 * s) + r(cx - 8 * s, top - 77 * s, 17 * s, 3))
     for k in range(2):
         L.dark.append(r(tx + 12 * s, H - th + 28 * s + k * 40 * s, tw - 24 * s, 24 * s))
+    L.extents += [(x - 4, x + nave_w + 4, H - nave_h - 36 * s), (tx - 8, tx + tw + 8, top - 84 * s)]
 
 
 def factory(L, x, w):
@@ -220,12 +221,14 @@ def factory(L, x, w):
         L.body.append(poly([(cx - 12, H), (cx - 8, H - ch), (cx + 8, H - ch), (cx + 12, H)]))
         L.body.append(r(cx - 10, H - ch + 20, 20, 4) + r(cx - 10, H - ch + 60, 20, 4))
     L.windows(x, top + 10, w, H - 30, cell=(22, 26), size=(14, 10), fire_share=0.006, dark_share=0.45)
+    L.extents.append((x, x + w, top - 24))
 
 
 def water_tower(L, x):
     L.body.append(poly([(x, H), (x + 10, H - 190), (x + 30, H - 190), (x + 40, H)]))
     L.body.append(f'M{x - 18} {H - 190}h76l-8 -42h-60z')
     L.body.append(r(x - 22, H - 238, 84, 8))
+    L.extents.append((x - 22, x + 62, H - 238))
 
 
 def crane(L, x, h, flip=False):
@@ -281,8 +284,10 @@ def skyline(L, x0, x1, gap, minw, maxw, minh, maxh, tenements=0.0, fire=0.0, det
         if rng.random() < tenements:
             w = min(w, 120)
             tenement(L, x, w, h * 0.8, fire=fire)
+            L.extents.append((x, x + w, H - h * 0.8 - 34))
         else:
             block_of_flats(L, x, w, h, fire=fire, details=details)
+            L.extents.append((x, x + w, H - h - 18))
         x += w + rng.randint(0, gap)
 
 
@@ -373,9 +378,9 @@ still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a desert
            '<stop offset="1" stop-color="#d9773a"/></linearGradient>\n</defs>\n'
          + '\n'.join(parts) + '\n</svg>\n')
 
-def clear(x, y):
-    """Whether a window of the near row at (x, y) stands above everything in the front row."""
-    return all(y + 12 < top for x1, x2, top in front.extents if x1 - 10 < x < x2 + 10)
+def clear(i, x, y):
+    """Whether a window of layer i at (x, y) stands above every building of the layers in front."""
+    return all(y + 12 < top for L in layers[i + 1:] for x1, x2, top in L.extents if x1 - 10 < x < x2 + 10)
 
 
 # The moving picture: each wire sways by stretching its sag a little (scaleY from its hanging line),
@@ -393,12 +398,18 @@ for k, (hx, hy) in enumerate(lamp_heads):
         live.append(f'<g class="lamp" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s">'
                     f'<path fill="url(#cone)" d="M{hx - 8:.0f} {hy + 6:.0f}L{hx - 60:.0f} {H}H{hx + 60:.0f}L{hx + 8:.0f} {hy + 6:.0f}Z"/>'
                     f'<ellipse cx="{hx:.0f}" cy="{hy + 6:.0f}" rx="9" ry="3" fill="#ffd890"/></g>')
-# A few windows of the near row, clear of the front row, keep a light that mostly holds but
-# stutters or dies now and then: warm lamps and failing cold tubes, each on its own long cycle.
-for k, (wx, wy, d) in enumerate(rng.sample([p for p in near.panes if clear(p[0], p[1])], 6)):
-    dur = rng.uniform(16, 34)
-    live.append(f'<path class="room{" r" if k % 2 else ""}" style="animation-duration:{dur:.1f}s;'
-                f'animation-delay:-{rng.uniform(0, dur):.1f}s" d="{d}"/>')
+# Lit windows in every row where no building in front hides them, dimmer with distance: most keep
+# a steady light that stutters or dies only now and then on a long cycle of its own, a few flicker
+# every few seconds. Mostly warm lamps, some cold tubes.
+for i, count, dim in ((0, 5, .55), (1, 7, .7), (2, 9, .85), (3, 9, 1)):
+    lit = []
+    for k, (wx, wy, d) in enumerate(rng.sample([p for p in layers[i].panes if clear(i, p[0], p[1])], count)):
+        busy = k % 4 == 3
+        dur = rng.uniform(4, 8) if busy else rng.uniform(20, 45)
+        kind = ' busy' if busy else (' r' if rng.random() < 0.3 else '')
+        lit.append(f'<path class="room{kind}" style="animation-duration:{dur:.1f}s;'
+                   f'animation-delay:-{rng.uniform(0, dur):.1f}s" d="{d}"/>')
+    live.append(f'<g opacity="{dim}">' + ''.join(lit) + '</g>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
 glows = ''.join(f'<ellipse cx="{x:.0f}" cy="{y:.0f}" rx="{rx}" ry="{ry}"/>' for x, y, rx, ry in blazes)
 moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->\n'
@@ -416,6 +427,9 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '                    31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }\n'
           '  .room { fill: #e8a852; opacity: .5; animation: room 24s steps(1) infinite; }\n'
           '  .room.r { fill: #c9d0a8; opacity: .4; animation-name: tube; }\n'
+          '  .room.busy { animation-name: busy; }\n'
+          '  @keyframes busy { 0% { opacity: .5; } 30% { opacity: .1; } 33% { opacity: .5; } 36% { opacity: .15; } 38% { opacity: .5; }\n'
+          '                    70% { opacity: 0; } 76% { opacity: .5; } 78% { opacity: .2; } 80% { opacity: .5; } }\n'
           '  @keyframes room { 0% { opacity: .5; } 61% { opacity: .2; } 61.6% { opacity: .5; } 62.4% { opacity: .1; } 63% { opacity: .5; }\n'
           '                    84% { opacity: 0; } 93% { opacity: .15; } 93.5% { opacity: .5; } }\n'
           '  @keyframes tube { 0% { opacity: .4; } 40% { opacity: 0; } 40.5% { opacity: .4; } 41% { opacity: 0; } 42.5% { opacity: .4; }\n'
@@ -424,7 +438,7 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '  .fire.b { animation-duration: 8s; }\n'
           '  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }\n'
           '  @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }\n'
-          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .fire, .blaze { animation: none; } .lamp, .room { opacity: 0; } }\n'
+          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .fire, .blaze { animation: none; } .lamp { opacity: 0; } }\n'
           '</style>\n'
           + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + '\n'.join(live) + '\n</svg>\n')
 
