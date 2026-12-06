@@ -1063,11 +1063,20 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 return true;
             };
             // A second drawing of the same moment (render/original_look.rs): saved, not shown, nothing swapped.
-            if let Some(path) = TWIN_PICTURE.lock().unwrap().take() {
+            let twin = TWIN_PICTURE.lock().unwrap().take();
+            if let Some(twin) = twin {
                 if let Some(b) = dd.surface(back) {
                     let (pixels, pitch) = (b.pixels, b.pitch);
-                    save_shown(&path, pixels, pitch, None);
-                    eprintln!("gorky17: software twin saved at frame {}: {}", dd.frames, path.display());
+                    match twin {
+                        Twin::Save(path) => {
+                            save_shown(&path, pixels, pitch, None);
+                            eprintln!("gorky17: software twin saved at frame {}: {}", dd.frames, path.display());
+                        }
+                        Twin::Keep => {
+                            let w = crate::game::widescreen::NARROW as usize;
+                            *TWIN_KEPT.lock().unwrap() = Some(crate::platform::mac::display::read_picture_sized(pixels, pitch, w));
+                        }
+                    }
                 }
                 c.ret(3, DD_OK);
                 return true;
@@ -1414,8 +1423,16 @@ pub fn save_next_frame(path: std::path::PathBuf) {
     *PICTURE_WANTED.lock().unwrap() = Some(path);
 }
 
-/// Where the next Flip saves its picture instead of showing it (render/original_look.rs).
-pub static TWIN_PICTURE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+/// What the next Flip does with its picture instead of showing it (render/original_look.rs).
+pub enum Twin {
+    /// Saves it as this file (640 × 480).
+    Save(std::path::PathBuf),
+    /// Keeps it (640 × 480 RGB 565) in `TWIN_KEPT`.
+    Keep,
+}
+pub static TWIN_PICTURE: std::sync::Mutex<Option<Twin>> = std::sync::Mutex::new(None);
+/// The picture of the last `Twin::Keep`.
+pub static TWIN_KEPT: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
 
 /// The width of the frame last flipped onto the screen (`widescreen::active` is the frame being
 /// drawn's, which a frame sets only once it starts drawing).

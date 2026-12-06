@@ -813,6 +813,17 @@ fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
     wake_presenter();
 }
 
+/// The original's picture (640 × 480 RGB 565) and how opaque, drawn over the next frame shown
+/// (`set_fade`).
+static FADE: Mutex<Option<(Vec<u16>, f32)>> = Mutex::new(None);
+
+/// Draws the original's picture (640 × 480, RGB 565) over the next frame shown, `alpha` opaque,
+/// in the middle 640 of a wide frame with black beside it: the switch between the port's look and
+/// the original's fades (render/original_look.rs).
+pub fn set_fade(picture: Vec<u16>, alpha: f32) {
+    *FADE.lock().unwrap() = Some((picture, alpha));
+}
+
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
 /// The game's queue signals `ready` with `frame` once the texture holds it (`Metal`).
 /// `columns`: the game pixels it covers across, and the frame's share of them.
@@ -862,7 +873,7 @@ pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTextur
     }
     GPU.with(|gpu| {
         let Some(gpu) = gpu else { return };
-        let result = gpu.render_offscreen_overlay(width, height, columns.width, None, None, Some((texture, columns.of)), interface, false).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
+        let result = gpu.render_offscreen_overlay(width, height, columns.width, None, None, Some((texture, columns.of)), interface, false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
         if let Err(e) = result {
             eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
@@ -949,6 +960,10 @@ pub struct Gpu {
     /// picture's size and generation (fps_overlay.rs, `picture_since`), made anew when it changes.
     overlay: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     overlay_texture: std::cell::RefCell<(u64, Option<(Retained<ProtocolObject<dyn MTLTexture>>, usize, usize)>)>,
+    /// The switch between the looks (`set_fade`): its pipeline (blended, as the overlay's) and
+    /// the original's picture (RGB 565, the texture's first 640 columns).
+    fade: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    fade_texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
 /// MetalFX for the video layer: the scaler for the picture's and the rectangle's sizes, and its
@@ -1091,10 +1106,16 @@ impl Gpu {
         let overlay = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_fade")).ok_or("no fragment_fade")?;
+        descriptor.setFragmentFunction(Some(&fragment));
+        let fade = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fade_texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1133,6 +1154,16 @@ impl Gpu {
         }
     }
 
+    /// Puts the original's picture (640 × 480 RGB 565) into the fade's texture (`set_fade`).
+    fn upload_fade(&self, picture: &[u16]) {
+        let width = crate::game::widescreen::NARROW as usize;
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: HEIGHT, depth: 1 } };
+        // SAFETY: the texture is WIDEST x 480 RGB 565, the picture 480 rows of 640 * 2 bytes.
+        unsafe {
+            self.fade_texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(picture.as_ptr() as *mut _).unwrap(), width * 2);
+        }
+    }
+
     /// Puts a panel layer (`width` × 480, 0xAARRGGBB) into a layer texture's first columns.
     pub fn upload_layer(&self, pixels: &[u32], width: usize) {
         self.layer_textures.borrow_mut().upload(&self.device, pixels, width);
@@ -1152,7 +1183,7 @@ impl Gpu {
     /// (`upload_interface`) goes over the picture, under the panel layer.
     /// `video`: a video picture the frame shows line-doubled, drawn as the video layer instead
     /// (`draw_video`; not with `--no-enhanced-videos`).
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, interface: bool, video: Option<&VideoPicture>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, interface: bool, video: Option<&VideoPicture>, fade: Option<f32>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         if let (Some(video), None) = (video.filter(|_| !ORIGINAL_VIDEO_LINES.load(Ordering::Relaxed)), finished) {
             return self.draw_video(target, columns, video);
         }
@@ -1217,6 +1248,18 @@ impl Gpu {
             // SAFETY: as above, with the layer's texture.
             unsafe {
                 encoder.setFragmentTexture_atIndex(Some(&textures.current()), 0);
+                encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            }
+        }
+        if let Some(alpha) = fade {
+            // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
+            // width, black beside it.
+            let params = [alpha, crate::game::widescreen::NARROW as f32 / columns.width as f32, (h as f32 / HEIGHT as f32).floor().max(1.0), 0.0];
+            encoder.setRenderPipelineState(&self.fade);
+            // SAFETY: as above, with the fade's texture and its 16-byte `FadeParams`.
+            unsafe {
+                encoder.setFragmentTexture_atIndex(Some(&self.fade_texture), 0);
                 encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
@@ -1412,14 +1455,14 @@ impl Gpu {
     }
 
     fn render_offscreen_full(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>) -> Result<Vec<u8>, String> {
-        self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, false)
+        self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, false, None)
     }
 
     /// The same, with the fps overlay's picture (`set_overlay`) over it if `overlay`; `twin`: a
     /// Direct3D twin (its texture and the game pixels it covers across) shown as the window
     /// would, and `interface` the frame's interface layer over it (`save_shown`).
     #[allow(clippy::too_many_arguments)]
-    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, overlay: bool) -> Result<Vec<u8>, String> {
+    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, overlay: bool, fade: Option<f32>) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
             let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
@@ -1431,7 +1474,7 @@ impl Gpu {
         if let Some(pixels) = interface {
             self.upload_interface(pixels);
         }
-        let commands = self.draw(&target, twin.map(|(t, _)| (t, 0)), columns, layer, interface.is_some(), video).ok_or("cannot record the drawing")?;
+        let commands = self.draw(&target, twin.map(|(t, _)| (t, 0)), columns, layer, interface.is_some(), video, fade).ok_or("cannot record the drawing")?;
         if overlay {
             self.draw_overlay_picture(&commands, &target);
         }
@@ -1601,6 +1644,10 @@ impl Presenter {
             Frame::Texture(t, n, columns, layer, interface) => (Some((t.0, n)), columns, layer, interface, None),
         };
         let interface = interface.map(|pixels| self.gpu.upload_interface(&pixels)).is_some();
+        let fade = FADE.lock().unwrap().take().map(|(picture, alpha)| {
+            self.gpu.upload_fade(&picture);
+            alpha
+        });
         let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
             self.gpu.upload_layer(&l.pixels, l.width);
             l.width
@@ -1631,7 +1678,7 @@ impl Presenter {
             }
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
-            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, interface, video.as_ref())?;
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, interface, video.as_ref(), fade)?;
             self.gpu.draw_overlay(&commands, &target);
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
             Some(commands)
@@ -1726,6 +1773,26 @@ mod tests {
         assert_eq!(fit(1290, 960), (5, 0, 1280, 960));
     }
 
+    /// The switch between the looks (`set_fade`): the original's picture over a wide frame at
+    /// half opacity, in the frame's middle 640 columns, the frame darkened by half beside it.
+    #[test]
+    fn the_looks_fade_over_the_middle_with_black_beside() {
+        let gpu = Gpu::new().expect("Metal");
+        gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854); // green
+        gpu.upload_fade(&vec![0xf800u16; WIDTH * HEIGHT]); // red
+        let (w, h) = (854usize, 480usize);
+        let p = gpu.render_offscreen_overlay(w, h, 854, None, None, None, None, false, Some(0.5)).expect("render");
+        let rgb = |x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            (p[i + 2], p[i + 1], p[i])
+        };
+        let near = |a: (u8, u8, u8), b: (u8, u8, u8)| [(a.0, b.0), (a.1, b.1), (a.2, b.2)].iter().all(|&(x, y)| x.abs_diff(y) <= 2);
+        assert!(near(rgb(427, 240), (128, 128, 0)), "middle: red over green, half each: {:?}", rgb(427, 240));
+        assert!(near(rgb(50, 240), (0, 128, 0)), "beside: green half black: {:?}", rgb(50, 240));
+        assert!(near(rgb(800, 240), (0, 128, 0)), "and on the right: {:?}", rgb(800, 240));
+        assert!(near(rgb(110, 240), (128, 128, 0)), "the middle starts at 107: {:?}", rgb(110, 240));
+    }
+
     /// The test picture in a wide window, twice the size: black bars on both sides, every game
     /// pixel an exact 2x2 block (scale 2), the colours unchanged.
     #[test]
@@ -1768,7 +1835,7 @@ mod tests {
         let (pixels, ow, oh) = crate::testing::fps_overlay::rasterize(&["FPS 60".to_string()]);
         gpu.set_overlay(1, &pixels, ow, oh);
         let (w, h) = (1280usize, 960usize);
-        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, None, None, true).expect("render");
+        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, None, None, true, None).expect("render");
         let rgb = |x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])

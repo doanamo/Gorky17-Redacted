@@ -131,7 +131,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "232 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "233 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -852,13 +852,14 @@ group_direct3d() {
     expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "original.bmp,revisited.bmp"
     expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{revisited,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
     expect "comparison shots: no trace but the toast" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d/Screens/frame_001200_full.bmp" "$d/ComparisonScreens/frame_001200_full.bmp" /dev/null 0 2>&1 | grep -oE 'box [0-9]+,[0-9]+-[0-9]+,[0-9]+|RESULT' | awk -F'[,-]' '/RESULT/ { done = 1 } /box/ { if ($4 > 60) bad = 1 } END { print !done ? "not compared" : bad ? "elsewhere" : "only the toast" }')" "only the toast"
-    # F1 at 1140 and 1170 (BattleLookSwitch.txt): the window shows the original's look in
-    # between (frames flipped as with the Software Renderer: no full-size GPU picture saved with
-    # them), the port's again after.
+    # F1 at 1140 and 1220 (BattleLookSwitch.txt): the window fades to the original's look (0.4 s;
+    # the fade itself is the window's, display.rs' unit test), shows it alone by 1200 (frames
+    # flipped as with the Software Renderer: no full-size GPU picture saved with them), and the
+    # port's again after.
     use_battle_save "$d/BattleLookSwitch"; mkdir -p "$d/LookSwitchScreens"
-    run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1190 --save-screens "$d/LookSwitchScreens" --screens-from 1160 --screens-every 20 --saves "$d/BattleLookSwitch"
-    expect "look switch: original's, then port's" "$(grep -oE 'the window shows the [a-z]+.s look' "$d/look_switch.txt" | paste -sd, -)" "the window shows the original's look,the window shows the port's look"
-    expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001160.bmp,frame_001180.bmp,frame_001180_full.bmp"
+    run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch"
+    expect "look switch: original's, then port's" "$(grep -oE 'the window switches to the [a-z]+.s look' "$d/look_switch.txt" | paste -sd, -)" "the window switches to the original's look,the window switches to the port's look"
+    expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001200.bmp,frame_001280.bmp,frame_001280_full.bmp"
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"

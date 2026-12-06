@@ -32,6 +32,7 @@ pub fn draw_screen() -> Flow {
     // F1's switch of the look; while the original's is shown, it is drawn instead (unless F2
     // wants both pictures of this frame) (comparison_shots.rs, original_look.rs).
     crate::game::menus::comparison_shots::before_draw();
+    crate::render::original_look::fade_frame();
     if crate::render::original_look::live() && !crate::game::menus::comparison_shots::requested() && crate::render::original_look::live_frame() {
         return Flow::Done(());
     }

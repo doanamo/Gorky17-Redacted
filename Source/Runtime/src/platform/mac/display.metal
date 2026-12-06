@@ -46,6 +46,24 @@ fragment float4 fragment_overlay(Corner c [[stage_in]], texture2d<float> text [[
                                  constant OverlayParams &p [[buffer(0)]]) {
     return text.read(uint2(min(c.uv * p.size, p.size - 1.0)));
 }
+// The switch between the port's look and the original's (render/original_look.rs): the
+// original's 640 x 480 picture over the frame's rectangle at p.alpha, in its middle p.share of
+// the width (640 / the frame's width), black beside it; sharp bilinear as fragment_main.
+struct FadeParams { float alpha; float share; float prescale; float pad; };
+fragment float4 fragment_fade(Corner c [[stage_in]], texture2d<float> picture [[texture(0)]],
+                              constant FadeParams &p [[buffer(0)]]) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+    float u = (c.uv.x - (1.0 - p.share) * 0.5) / p.share;
+    if (u < 0.0 || u >= 1.0) return float4(0.0, 0.0, 0.0, p.alpha);
+    float2 size = float2(640.0, 480.0);
+    float2 texel = float2(u, c.uv.y) * size;
+    float2 d = fract(texel) - 0.5;
+    float range = 0.5 - 0.5 / p.prescale;
+    float2 f = (d - clamp(d, -range, range)) * p.prescale + 0.5;
+    float2 at = min(floor(texel) + f, size - 0.5);
+    float2 full = float2(picture.get_width(), picture.get_height());
+    return float4(picture.sample(smooth, at / full).rgb, p.alpha);
+}
 fragment float4 fragment_layer(Corner c [[stage_in]], texture2d<float> panel [[texture(0)]],
                                constant LayerParams &p [[buffer(0)]]) {
     float last = p.width - 1.0;

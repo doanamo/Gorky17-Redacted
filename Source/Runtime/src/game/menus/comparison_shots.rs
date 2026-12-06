@@ -5,8 +5,8 @@
 //! drawing features off). Into `Screenshots/` in the saves folder, as `<date>_<time>_revisited.bmp`
 //! and `_original.bmp`, with a short message on screen (quick_save.rs' toast).
 //!
-//! F1 switches the window between the port's look and the original's (`original_look::live`),
-//! with a short message saying which.
+//! F1 switches the window between the port's look and the original's, fading in 0.4 s
+//! (`original_look::switch`), with a short message saying which.
 //!
 //! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
 //! swallows them; the switch is made in the game thread before the next frame is drawn
@@ -44,9 +44,8 @@ pub fn key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
 /// Before a frame is drawn (ui_mouse.rs): F1's switch of the look.
 pub fn before_draw() {
     if SWITCH.swap(false, Ordering::Relaxed) {
-        let original = crate::render::original_look::toggle_live();
-        crate::game::widescreen::look_switched(original);
-        eprintln!("gorky17: the window shows the {} look", if original { "original's" } else { "port's" });
+        let original = crate::render::original_look::switch();
+        eprintln!("gorky17: the window switches to the {} look", if original { "original's" } else { "port's" });
         crate::game::menus::quick_save::toast(if original { "original_look" } else { "revisited_look" });
     }
 }
