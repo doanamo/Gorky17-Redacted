@@ -245,7 +245,10 @@ fn look_shift(original: bool) {
 /// For a drawing in the original's look (render/original_look.rs): the location as the original
 /// shows the moment just drawn wide, a 640 frame around the same middle (the camera moved right by
 /// half the extra width, unless `--no-centred-camera` already kept the character at 320) and
-/// without the fit's zoom; camera and zoom are put back afterwards.
+/// without the fit's zoom; camera and zoom are put back afterwards. Meanwhile the camera's view
+/// is the original's (`camera_update_view` as is, 640 wide, `DRAWN_AS_ORIGINAL`): with the
+/// wide one, a picture taken while the game's own zoom was above 1 (an attack's zoom) stretched
+/// the wide frame's visible rectangle into the 640 one, squeezed sideways with black at the right.
 pub fn as_original(draw: impl FnOnce()) {
     use bridge::camera::{camera_build_projection, camera_move_to, camera_set_scale};
     // The width the port draws the location at, not the width of the frame the window shows:
@@ -260,16 +263,21 @@ pub fn as_original(draw: impl FnOnce()) {
     }
     let (x, y, zoom) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get());
     let unzoomed = zoom / base();
+    DRAWN_AS_ORIGINAL.store(true, Ordering::Relaxed);
     ZOOM.set(unzoomed);
     camera_set_scale(CAMERA, unzoomed, 0);
     camera_move_to(CAMERA, x + shift as i32, y);
     draw();
+    DRAWN_AS_ORIGINAL.store(false, Ordering::Relaxed);
     ZOOM.set(zoom);
     camera_set_scale(CAMERA, zoom, 0);
     CAMERA.x().set(x);
     CAMERA.y().set(y);
     camera_build_projection();
 }
+
+/// Set while `as_original` moves the camera and draws: the camera's view is the original's.
+static DRAWN_AS_ORIGINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `zoom_to` (cdecl, a target and a step) replaced: the original (it clamps the target to
 /// 1.0–2.0), then the target times the base zoom.
@@ -1661,9 +1669,10 @@ fn ftol(v: f64) -> i32 {
 
 /// `camera_update_view` (thiscall: the camera, a byte: clamp the position) replaced: the same
 /// work, with the visible width capped at `location_width()` instead of 640, and the zoom drawn
-/// into a buffer that wide. Only while widescreen is on; otherwise the original runs.
+/// into a buffer that wide. Only while widescreen is on and not drawing in the original's look
+/// (`as_original`); otherwise the original runs.
 pub fn update_view(this: Camera, clamp: bool) -> Flow {
-    if !enabled() {
+    if !enabled() || DRAWN_AS_ORIGINAL.load(Ordering::Relaxed) {
         return Flow::RunOriginal;
     }
     let locked_w = LOCKED_WIDTH.get() as i32;
