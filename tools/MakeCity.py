@@ -21,7 +21,9 @@ Usage: python3 -I tools/MakeCity.py [seed]   (run from the site folder)"""
 import random, sys
 
 W, H = 2400, 700
-rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 17)
+SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 17
+rng = random.Random(SEED)
+far_rng = random.Random(SEED + 1000)  # the far row's small details, apart so they don't move the rest
 
 
 def r(x, y, w, h):
@@ -39,7 +41,8 @@ class Layer:
         self.extents = []  # (x1, x2, top) of each ruin, to tell what it hides
 
     def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), fire_share=0.0, dark_share=0.4,
-                arched=False):
+                arched=False, rand=None):
+        rand = rand or rng
         cw, ch = cell
 
         def pane(wx, wy, ww, wh):
@@ -49,7 +52,7 @@ class Layer:
             return f'M{wx:.0f} {wy + wh:.0f}v{-(wh - a):.0f}a{a:.1f} {a:.1f} 0 0 1 {ww:.0f} 0v{wh - a:.0f}z'
         for wy in range(int(top) + 14, int(bottom) - 12, ch):
             for wx in range(int(x) + 6, int(x + w) - size[0] - 4, cw):
-                v = rng.random()
+                v = rand.random()
                 if v < fire_share:
                     self.fire.append(pane(wx - 1, wy - 2, size[0] + 2, size[1] + 3))
                 elif v < fire_share + dark_share:
@@ -60,12 +63,13 @@ class Layer:
         self.rim.append(r(x1, y, x2 - x1, 2))
 
 
-def aerial(L, x, top):
+def aerial(L, x, top, rand=None):
     """A TV aerial: a mast with a few cross bars, as on every block's roof."""
-    h = rng.randint(22, 40)
+    rand = rand or rng
+    h = rand.randint(22, 40)
     L.body.append(r(x, top - h, 2, h))
-    for k in range(rng.randint(2, 4)):
-        bw = rng.randint(8, 16)
+    for k in range(rand.randint(2, 4)):
+        bw = rand.randint(8, 16)
         L.body.append(r(x - bw / 2 + 1, top - h + 3 + k * 5, bw, 1.6))
 
 
@@ -76,6 +80,7 @@ def block_of_flats(L, x, w, h, fire=0.0, details=True):
     L.body.append(r(x - 2, top - 4, w + 4, 5))                          # roof parapet
     L.rim_line(x, top - 4, x + w)
     if not details:
+        far_block(L, x, w, top)
         return
     for sx in range(int(x) + 20, int(x + w) - 30, rng.randint(70, 110)):   # stairwell boxes
         if rng.random() < 0.6:
@@ -86,6 +91,24 @@ def block_of_flats(L, x, w, h, fire=0.0, details=True):
         if rng.random() < 0.55:
             L.body.append(r(x - 2, y, w + 4, 2))
     L.windows(x, top, w, H, fire_share=fire)
+
+
+def far_block(L, x, w, top):
+    """The far row's blocks in less detail: a setback top floor or lift housings, aerials, panel
+    seams and a fine grid of dark windows, so that they read as flats and not as plain slabs."""
+    d = far_rng
+    if d.random() < 0.35 and w > 120:
+        inset = w * d.uniform(0.15, 0.3)
+        L.body.append(r(x + inset, top - 14, w - 2 * inset, 12))
+    else:
+        for sx in range(int(x) + 14, int(x + w) - 24, d.randint(50, 80)):
+            if d.random() < 0.6:
+                L.body.append(r(sx, top - 12, 16, 10))
+    for _ in range(d.randint(1, 3)):
+        aerial(L, x + d.uniform(0.1, 0.9) * w, top - 4, rand=d)
+    for sx in range(int(x) + d.randint(30, 50), int(x + w) - 20, d.randint(40, 70)):
+        L.dark.append(r(sx, top + 6, 2, H - top - 6))                # stairwell and panel seams
+    L.windows(x, top - 6, w, H, cell=(10, 14), size=(4, 6), dark_share=0.5, rand=d)
 
 
 def tenement(L, x, w, h, fire=0.0):
@@ -312,7 +335,7 @@ def clear(x, y):
 live = []
 for x1, x2, y, sag in wires:
     mx = (x1 + x2) / 2
-    dur = rng.uniform(5, 9)
+    dur = rng.uniform(3, 5.5)
     live.append(f'<path class="wire" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s" '
                 f'd="M{x1:.0f} {y:.0f}Q{mx:.0f} {y + sag * 2:.0f} {x2:.0f} {y:.0f}"/>')
 flicker = rng.sample(range(len(lamp_heads)), 3)
@@ -339,7 +362,7 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '</defs>\n<style>\n'
           '  .wire { fill: none; stroke: #0d0c0a; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
           '          animation: sway 7s ease-in-out infinite alternate; }\n'
-          '  @keyframes sway { from { transform: scaleY(.86); } to { transform: scaleY(1.12); } }\n'
+          '  @keyframes sway { from { transform: scaleY(.7); } to { transform: scaleY(1.3); } }\n'
           '  .lamp { opacity: 0; animation: lamp 6s steps(1) infinite; }\n'
           '  @keyframes lamp { 0% { opacity: 0; } 8% { opacity: .9; } 10% { opacity: 0; } 12% { opacity: .9; } 30% { opacity: .7; }\n'
           '                    31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }\n'
