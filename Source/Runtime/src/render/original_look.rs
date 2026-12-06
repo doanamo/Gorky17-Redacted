@@ -75,7 +75,11 @@ fn with_original_interface(draw: impl FnOnce()) {
 /// A tick of the game (`screen_update`): while the window shows the original's look, with its
 /// interface laid out as drawn (`with_original_interface`) and the interface switches the
 /// player's clicks meet at the original's, so a click hits what it shows: the bag's cell, the
-/// item list's row, the menu's item, the push button shut.
+/// item list's row, the menu's item, the push button shut. The tick also runs as the original's
+/// with the Software Renderer, as the effects it makes depend on it: a hit's blood is the original's
+/// few drops (blood.rs), and a shot makes no smoke (with Direct3D the pistol's and the rifle's
+/// make a see-through cloud, which the Software Renderer drew as a big green blotch). Neither
+/// changes the game: a replay plays the same, rand calls included.
 pub fn tick(update: impl FnOnce()) {
     if !live() {
         update();
@@ -84,10 +88,18 @@ pub fn tick(update: impl FnOnce()) {
     }
     with_original_interface(|| {
         let s = crate::state();
-        let kept = (std::mem::replace(&mut s.original_push_button, true), std::mem::replace(&mut s.item_stats, false));
+        let kept = (
+            std::mem::replace(&mut s.original_push_button, true),
+            std::mem::replace(&mut s.item_stats, false),
+            std::mem::replace(&mut s.original_blood, true),
+        );
+        let software = bridge::software::drawing_with_software();
+        let states = bridge::software::draw_with_software(true);
         update();
+        bridge::software::draw_with_software(software);
+        bridge::software::restore_states(&states);
         let s = crate::state();
-        (s.original_push_button, s.item_stats) = kept;
+        (s.original_push_button, s.item_stats, s.original_blood) = kept;
     });
     RECTS_STALE.store(false, Relaxed);
 }
