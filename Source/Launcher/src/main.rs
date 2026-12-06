@@ -57,6 +57,9 @@ const TITLE_HEIGHT: f32 = 160.0;
 const TITLE: &str = "GOЯKY 17";
 const EXPORT_HEIGHT: usize = 512;
 
+/// The launcher's name: its window's title, and the program's name on the Mac.
+const NAME: &str = "Gorky 17 Launcher";
+
 /// The text sizes, in points: descriptions are body text, not egui's small text.
 const BODY: f32 = 15.0;
 
@@ -74,11 +77,19 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // The program is the file Launcher: name it for macOS (settings::app_name), the process
+    // before the window system starts, the Dock's once the application exists.
+    #[cfg(target_os = "macos")]
+    settings::app_name::set_process_name(NAME);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Gorky 17 Launcher").with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_title(NAME).with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native("Gorky 17 Launcher", options, Box::new(|cc| Ok(Box::new(Launcher::new(&cc.egui_ctx)))))
+    eframe::run_native(NAME, options, Box::new(|cc| {
+        #[cfg(target_os = "macos")]
+        settings::app_name::set_display_name(NAME);
+        Ok(Box::new(Launcher::new(&cc.egui_ctx)))
+    }))
 }
 
 /// The picture `option` asks to export (none when it is no export option), as straight-alpha

@@ -54,8 +54,8 @@ const GAME_STACK: usize = 64 << 20;
 
 /// What the game thread asks of the main thread.
 pub enum Request {
-    /// A window with a title bar and this inner size; answers whether it worked.
-    Create { title: String, width: u32, height: u32, reply: mpsc::Sender<bool> },
+    /// A window with a title bar (`APP_NAME`) and this inner size; answers whether it worked.
+    Create { width: u32, height: u32, reply: mpsc::Sender<bool> },
     Show,
     CursorVisible(bool),
     /// The cursor picture the game draws now (cursor.rs, hardware cursor); None: no cursor.
@@ -217,9 +217,15 @@ pub fn focused() -> bool {
     FOCUSED.load(Ordering::Relaxed)
 }
 
+/// The game's name on the Mac: the Dock, the menu bar and the window's title bar, whatever title
+/// the game asks for (it differs between releases).
+const APP_NAME: &str = "Gorky 17";
+
 /// Starts the event loop on this (the main) thread and `game` on the game thread. The game
 /// ends the program (`std::process::exit`); so does closing the event loop.
 pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
+    // The program is the file Game: name it for macOS (settings::app_name).
+    settings::app_name::set_process_name(APP_NAME);
     let mut builder = EventLoop::<Request>::with_user_event();
     if background() {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
@@ -233,6 +239,9 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
             std::process::exit(3);
         }
     };
+    if !settings::app_name::set_display_name(APP_NAME) {
+        eprintln!("gorky17: warning: macOS took no display name: the Dock shows the file's name");
+    }
     PROXY.set(event_loop.create_proxy()).ok();
     // A panic on any thread ends the program (exit code 101, as Rust's own): otherwise a panic
     // on the game thread leaves the window's event loop running with nothing behind it, and an
@@ -413,7 +422,7 @@ impl ApplicationHandler<Request> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, request: Request) {
         match request {
-            Request::Create { title, width, height, reply } => {
+            Request::Create { width, height, reply } => {
                 // Hidden until the game shows it (ShowWindow). Resizable, at least half size. The
                 // size the user last chose (Registry.ini) wins over the game's 640×480; the lock
                 // keeps it 4:3. Not in background runs (they never show it, and tests stay the same).
@@ -432,7 +441,7 @@ impl ApplicationHandler<Request> for App {
                 });
                 self.saved_position = position;
                 let mut attributes = Window::default_attributes()
-                    .with_title(title)
+                    .with_title(APP_NAME)
                     .with_inner_size(LogicalSize::new(width, height))
                     .with_min_inner_size(min)
                     .with_resizable(true)

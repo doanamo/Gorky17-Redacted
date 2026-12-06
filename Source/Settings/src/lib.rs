@@ -23,6 +23,10 @@
 //! runtime's main.rs reads every setting through `on` and `value`: the command line first, then
 //! the file's switches, then the default, so the command line wins.
 
+/// The program's name on the Mac, for the game and the launcher alike (not a setting, but
+/// shared by the same two).
+#[cfg(target_os = "macos")]
+pub mod app_name;
 mod document;
 mod kinds;
 mod table;

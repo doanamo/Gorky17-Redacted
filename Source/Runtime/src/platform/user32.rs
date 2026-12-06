@@ -304,7 +304,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
                 return true;
             }
             let (reply, answer) = std::sync::mpsc::channel();
-            window::request(Request::Create { title: title.clone(), width, height, reply });
+            window::request(Request::Create { width, height, reply });
             if answer.recv() != Ok(true) {
                 c.ret(12, 0);
                 return true;
