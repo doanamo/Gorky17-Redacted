@@ -1043,6 +1043,8 @@ pub fn shadow_pass_instead() -> Flow {
         let (scenery, version) = timed("Z-buffer values (CPU)", || m.scenery_values(z));
         let line = scenery_line();
         let feet = crate::render::shadows::penumbra::feet();
+        // The shader's feet buffer: the feet, then each one's ground (`penumbra::grounds`).
+        let feet_and_grounds: Vec<[f32; 4]> = feet.iter().copied().chain(crate::render::shadows::penumbra::grounds()).collect();
         if s.log_shadow {
             FRAME.with_borrow(|fr| {
                 for (o, (m, sc)) in &fr.nearest {
@@ -1104,7 +1106,7 @@ pub fn shadow_pass_instead() -> Flow {
                 });
                 if let (Some(facing), Some(smooth)) = (g.facing.as_ref(), smooth) {
                     let _t = Timer::new("shadow pass encoded (CPU)");
-                    m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet);
+                    m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds);
                 }
             }
         });

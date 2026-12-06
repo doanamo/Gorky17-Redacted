@@ -475,7 +475,9 @@ pub struct State {
     /// character's side turned from the light, skipped pixels yellow; 7: the characters' own
     /// lighting as grey, red where the facing buffer has no surface for the pixel; 8: the soft
     /// edge's radius on the scenery, black 0 to white the widest, characters grey; 10: green where
-    /// the map named the caster whose feet the soft edge grows from, red where the nearest feet).
+    /// the map named the caster whose feet the soft edge grows from, red where the nearest feet;
+    /// 11: the scenery's height against the nearest caster's ground: on it green, below red, above
+    /// blue, characters grey).
     pub shadow_debug: u32,
     /// --shadow-light-scale N: the shadow pass's light at 1/N of the twin's size, scaled up by depth
     /// (render/renderer.rs, `shadow_pass`): 2 by default, 1 the full size (for comparing).

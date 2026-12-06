@@ -64,6 +64,8 @@ struct Foot {
     y: f32,
     length: f32,
     object: Option<WorldObject>,
+    /// The ground it stands on, in camera space: height above it in model units = n · p + w.
+    ground: [f32; 4],
 }
 
 /// The blur radius (screen pixels) at `d` screen pixels from the nearest feet, whose shadow is
@@ -150,6 +152,28 @@ fn feet_in_model(lo: [f32; 3], hi: [f32; 3]) -> (f32, f32) {
     if (lo[0]..=hi[0]).contains(&0.0) && (lo[2]..=hi[2]).contains(&0.0) { (0.0, 0.0) } else { ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0) }
 }
 
+/// The ground through model point `at` (the feet) as a plane in camera space, scaled so that
+/// n · p + w is the height above it in model units: spanned by the model's x and z, its y the
+/// height. Planes and the side of a point stay true through the walk's squashed camera space
+/// (an affine map of the model's).
+fn ground_plane(at: [f32; 3]) -> [f32; 4] {
+    let f = to_camera(at);
+    let along = |i: usize| -> [f32; 3] {
+        let mut q = at;
+        q[i] += 1.0;
+        let c = to_camera(q);
+        std::array::from_fn(|k| c[k] - f[k])
+    };
+    let (x, up, z) = (along(0), along(1), along(2));
+    let n = [x[1] * z[2] - x[2] * z[1], x[2] * z[0] - x[0] * z[2], x[0] * z[1] - x[1] * z[0]];
+    let scale = n[0] * up[0] + n[1] * up[1] + n[2] * up[2];
+    if scale.abs() < 1e-12 {
+        return [0.0; 4];
+    }
+    let n = n.map(|v| v / scale);
+    [n[0], n[1], n[2], -(n[0] * f[0] + n[1] * f[1] + n[2] * f[2])]
+}
+
 /// Hook on `shadow_project_caster` (f_00419970: the shadow object; the ground height, two mesh
 /// words, the box's min and max, the object, the model): runs the original, then notes the feet
 /// of a caster it took.
@@ -201,7 +225,7 @@ pub fn caster(
         f32::INFINITY // the light below the top: no tip on the ground
     };
     if s.feet.len() < 256 {
-        s.feet.push(Foot { x: foot.0, y: foot.1, length, object });
+        s.feet.push(Foot { x: foot.0, y: foot.1, length, object, ground: ground_plane([cx, ground, cz]) });
     }
     if crate::state().log_shadow {
         eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);
@@ -349,6 +373,11 @@ fn blur(
 pub fn feet() -> Vec<[f32; 4]> {
     let feet: Vec<Foot> = STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).copied().collect();
     feet.iter().map(|f| [f.x, f.y, f.length, crate::render::shadows::map::feet_offset(f.object).unwrap_or(crate::render::shadows::map::NO_FEET_OFFSET)]).collect()
+}
+
+/// The ground each caster stands on (`Foot::ground`), in the order of `feet`.
+pub fn grounds() -> Vec<[f32; 4]> {
+    STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| f.ground).collect()
 }
 
 /// The casters' objects, in the order of `feet`.
