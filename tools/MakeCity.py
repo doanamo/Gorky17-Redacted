@@ -31,17 +31,22 @@ class Layer:
         self.body, self.dark, self.lit, self.fire, self.rim = [], [], [], [], []
 
     def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), lit_share=0.03, fire_share=0.0,
-                dark_share=0.35):
+                dark_share=0.35, arched=False):
         cw, ch = cell
+        def pane(wx, wy, ww, wh):
+            if not arched:
+                return r(wx, wy, ww, wh)
+            a = ww / 2
+            return f'M{wx:.0f} {wy + wh:.0f}v{-(wh - a):.0f}a{a:.1f} {a:.1f} 0 0 1 {ww:.0f} 0v{wh - a:.0f}z'
         for wy in range(int(top) + 14, int(bottom) - 12, ch):
             for wx in range(int(x) + 6, int(x + w) - size[0] - 4, cw):
                 v = rng.random()
                 if v < fire_share:
-                    self.fire.append(r(wx - 1, wy - 2, size[0] + 2, size[1] + 3))
+                    self.fire.append(pane(wx - 1, wy - 2, size[0] + 2, size[1] + 3))
                 elif v < fire_share + lit_share:
-                    self.lit.append(r(wx, wy, *size))
+                    self.lit.append(pane(wx, wy, *size))
                 elif v < fire_share + lit_share + dark_share:
-                    self.dark.append(r(wx, wy, *size))
+                    self.dark.append(pane(wx, wy, *size))
 
     def rim_line(self, x1, y, x2):
         self.rim.append(r(x1, y, x2 - x1, 2))
@@ -62,12 +67,20 @@ def block_of_flats(L, x, w, h, details=True, lit=0.03, fire=0.0):
 
 def tenement(L, x, w, h, lit=0.03, fire=0.0):
     top = H - h
-    peak = top - rng.randint(18, 34)
-    L.body.append(poly([(x, H), (x, top), (x + w / 2, peak), (x + w, top), (x + w, H)]))
+    if rng.random() < 0.5:   # a mansard roof
+        L.body.append(poly([(x, H), (x, top), (x + 8, top - 26), (x + w - 8, top - 26), (x + w, top), (x + w, H)]))
+        for dx in range(int(x) + 14, int(x + w) - 14, 22):
+            L.body.append(r(dx, top - 34, 8, 12))
+    else:
+        peak = top - rng.randint(18, 34)
+        L.body.append(poly([(x, H), (x, top), (x + w / 2, peak), (x + w, top), (x + w, H)]))
+    L.body.append(r(x - 3, top - 2, w + 6, 5))                          # cornice
+    L.body.append(r(x - 2, top + (H - top) * 0.35, w + 4, 3))           # string course
+    L.rim_line(x, top - 2, x + w)
     for cx in (x + w * 0.25, x + w * 0.7):
         if rng.random() < 0.6:
             L.body.append(r(cx, top - 26, 6, 26))
-    L.windows(x, top, w, H, cell=(16, 24), size=(7, 12), lit_share=lit, fire_share=fire)
+    L.windows(x, top, w, H, cell=(16, 24), size=(7, 12), lit_share=lit, fire_share=fire, arched=True)
 
 
 def tower(L, x, w, h, lit=0.03):
@@ -192,18 +205,19 @@ def skyline(L, kind, x0, x1, gap, **kw):
 layers = [Layer() for _ in range(5)]
 far2, far, mid, near, front = layers
 
-skyline(far2, 'flats', -40, W, 18, minw=45, maxw=120, minh=290, maxh=460, details=False, towers=0.25)
+skyline(far2, 'flats', -40, W, 18, minw=50, maxw=130, minh=280, maxh=440, details=False, towers=0.1, tenements=0.5)
+church(far2, 300, 1.5)
 skyline(far, 'flats', -30, W, 10, minw=60, maxw=150, minh=260, maxh=420, details=True, towers=0.2, lit=0.02)
 crane(far, 1880)
 factory(far, 760, 360)
 
-skyline(mid, 'flats', -20, W, 14, minw=50, maxw=140, minh=170, maxh=320, towers=0.1, tenements=0.25, lit=0.035, fire=0.01)
+skyline(mid, 'flats', -20, W, 14, minw=50, maxw=140, minh=170, maxh=320, towers=0.05, tenements=0.55, lit=0.035, fire=0.01)
 church(mid, 1260, 1.0)
 water_tower(mid, 420)
 p1 = pylon(mid, 2150, 300)
 p2 = pylon(mid, 1640, 280)
 
-skyline(near, 'flats', -10, W, 8, minw=40, maxw=120, minh=80, maxh=210, tenements=0.4, lit=0.03, fire=0.03)
+skyline(near, 'flats', -10, W, 8, minw=40, maxw=120, minh=80, maxh=210, tenements=0.65, lit=0.03, fire=0.03)
 skyline(front, 'ruin', -10, W, 30, minw=50, maxw=140, minh=40, maxh=150)
 # rubble along the very bottom
 rubble = []
@@ -212,6 +226,15 @@ while x < W:
     w = rng.randint(30, 90)
     rubble.append(poly([(x, H), (x + w * 0.3, H - rng.randint(6, 26)), (x + w * 0.6, H - rng.randint(4, 18)), (x + w, H)]))
     x += w - 10
+
+# Street lamps (posts with globes, as on a pre-war boulevard) and an iron fence in front.
+lamps, globes = [], []
+for lx in range(140, W, 330):
+    lx += rng.randint(-40, 40)
+    lamps.append(r(lx, H - 120, 4, 120) + r(lx - 6, H - 8, 16, 8) + r(lx - 2, H - 60, 8, 4))
+    globes.append(f'<circle cx="{lx + 2}" cy="{H - 128}" r="7"/>')
+fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) for fx in range(0, W, 12)) \
+    + ''.join(r(fx - 3, H - 58, 8, 8) for fx in range(0, W, 120))
 
 # Power lines sagging between the pylons and off the edges.
 wires = []
@@ -225,12 +248,12 @@ for _ in range(9):
     fx, fy = rng.uniform(80, W - 80), H - rng.uniform(40, 160)
     fires.append(f'<ellipse cx="{fx:.0f}" cy="{fy:.0f}" rx="{rng.randint(70, 160)}" ry="{rng.randint(40, 90)}"/>')
 
-fills = [  # body gradient (top, bottom), window dark, haze over the layer
-    ('#6a3a28', '#a04c28', '#3a2018', .4),
-    ('#45261b', '#7c3618', '#2a1610', .3),
-    ('#1f1512', '#4a2214', '#120c09', .22),
-    ('#110d0b', '#24140e', '#080605', .12),
-    ('#070606', '#0d0908', '#000', 0),
+fills = [  # body gradient (top, bottom), window dark, haze over the layer: the game's olive and sepia
+    ('#4a4a3c', '#8c5e34', '#33301f', .4),   # stone, lit amber from below
+    ('#34342a', '#6e4626', '#24221a', .3),
+    ('#22231c', '#4a301c', '#15140f', .22),
+    ('#121310', '#22180f', '#0a0a08', .12),
+    ('#070806', '#0c0a08', '#000', 0),
 ]
 
 
@@ -259,16 +282,19 @@ for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
     if haze:
         parts.append(f'<rect y="{H * 0.45:.0f}" width="{W}" height="{H * 0.55:.0f}" fill="url(#haze)" opacity="{haze}"/>')
 parts.append(f'<path fill="#050404" d="{"".join(rubble)}"/>')
+parts.append(f'<g class="glow-lamps">{"".join(globes)}</g>')
+parts.append(f'<path fill="#060605" d="{"".join(lamps)}{fence}"/>')
 
 svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserveAspectRatio="xMidYMax slice">
 <!-- Made by tools/MakeCity.py: an original drawing of a burning town. -->
 <defs>
   {"".join(gradient(i, t, b) for i, (t, b, _, _) in enumerate(fills))}
-  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a30" stop-opacity="0"/><stop offset="1" stop-color="#ff6a28"/></linearGradient>
+  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a40" stop-opacity="0"/><stop offset="1" stop-color="#ff8030"/></linearGradient>
   <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".8"/><stop offset=".4" stop-color="#ff6a20" stop-opacity=".45"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>
 </defs>
 <style>
-  .lit {{ fill: #ffb466; animation: flicker 3.7s steps(2) infinite; }}
+  .glow-lamps {{ fill: #ffd27a; opacity: .9; }}
+  .lit {{ fill: #ffc06a; animation: flicker 3.7s steps(2) infinite; }}
   .fire {{ fill: #ff8a2e; animation: flicker 1.9s steps(3) infinite; }}
   .b {{ animation-duration: 5.3s; animation-delay: -2s; }}
   .fire.b {{ animation-duration: 2.6s; }}

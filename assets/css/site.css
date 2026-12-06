@@ -53,8 +53,9 @@ p, li { max-width: 68ch; }
    Its sizes follow the window (vh, %), not CSS pixels, so zooming the page doesn't change it. */
 .backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .backdrop-glow { position: absolute; inset: 0; background:
-  radial-gradient(70% 45% at 50% 100%, rgb(255 120 40 / .55), transparent 70%),
-  linear-gradient(to top, rgb(196 67 43 / .5), rgb(120 40 25 / .25) 30%, transparent 70%);
+  radial-gradient(70% 45% at 50% 100%, rgb(255 150 60 / .55), transparent 70%),
+  linear-gradient(to top, rgb(200 90 40 / .5), rgb(120 60 30 / .22) 30%, transparent 65%),
+  linear-gradient(rgb(20 30 28 / .6), transparent 40%);
   animation: glow 6s ease-in-out infinite alternate; }
 @keyframes glow { 0% { opacity: .75; } 40% { opacity: 1; } 70% { opacity: .85; } 100% { opacity: .95; } }
 /* Smoke: a few large soft plumes that rise and swell slowly. They move only by transform and
