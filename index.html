@@ -24,19 +24,29 @@ off). Preview by opening this file in a browser.
 <link rel="icon" type="image/png" href="assets/logo/icon.png">
 </head>
 <body>
-<!-- Background behind the whole page, fixed to the window: the glow of a burning town, embers
-     rising, and the town itself along the window's bottom (assets/img/city.svg, still, and
-     city-live.svg laid over it with the few things that move, both drawn by tools/MakeCity.py). -->
-<div class="backdrop" aria-hidden="true">
-  <div class="backdrop-glow"></div>
-  <div class="backdrop-smoke"><i></i><i></i><i></i><i></i><i></i></div>
-  <canvas class="backdrop-embers"></canvas>
-  <img class="backdrop-city" src="assets/img/city.svg" alt="">
-  <img class="backdrop-city" src="assets/img/city-live.svg" alt="">
-  <div class="backdrop-fog"><i></i><i></i></div>
-</div>
+<!-- The title screen, as tall as the window: the logo and one line over the town (the glow, embers
+     rising, and the town along its bottom: assets/img/city.svg, still, and city-live.svg laid over
+     it with the few things that move, both drawn by tools/MakeCity.py). The rest of the page follows
+     when the visitor scrolls down. -->
+<section class="title" id="top">
+  <div class="backdrop" aria-hidden="true">
+    <div class="backdrop-glow"></div>
+    <div class="backdrop-smoke"><i></i><i></i><i></i><i></i><i></i></div>
+    <canvas class="backdrop-embers"></canvas>
+    <img class="backdrop-city" src="assets/img/city.svg" alt="">
+    <img class="backdrop-city" src="assets/img/city-live.svg" alt="">
+    <div class="backdrop-fog"><i></i><i></i></div>
+  </div>
+  <div class="title-text">
+    <h1 class="logo"><img src="assets/logo/title.png" alt="Gorky 17" width="1625" height="512"></h1>
+    <p class="ph lede">Placeholder: one line saying what this is.</p>
+  </div>
+  <a class="scroll-cue" href="#about" aria-label="Read more">
+    <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M12 15.6 4.7 8.3l1.4-1.4 5.9 5.9 5.9-5.9 1.4 1.4z"/></svg>
+  </a>
+</section>
 <header class="top">
-  <a class="brand" href="#about">GORKY 17 Revisited Unofficial</a>
+  <a class="brand" href="#top">GORKY 17 Revisited Unofficial</a>
   <nav class="nav">
     <a href="#about">About</a>
     <a href="#features">Features</a>
@@ -47,12 +57,7 @@ off). Preview by opening this file in a browser.
 
 <main>
 
-<section id="about" class="hero band">
-  <div class="hero-text">
-    <h1 class="logo"><img src="assets/logo/title.png" alt="Gorky 17" width="1625" height="512"></h1>
-    <p class="ph lede">Placeholder: one or two sentences saying what this is and who it is for.</p>
-  </div>
-
+<section id="about" class="band">
   <div class="about-text">
     <p class="ph">Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.</p>
     <p class="ph">Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.</p>

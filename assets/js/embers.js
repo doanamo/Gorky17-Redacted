@@ -1,9 +1,10 @@
-// Embers rising from the burning town behind the page (the .backdrop-embers canvas, fixed to the
+// Embers rising from the town behind the title screen (the .backdrop-embers canvas, as big as the
 // window). Each ember has a depth: near ones are bigger, brighter and faster, far ones small and
 // dim, and a few hot sparks leave a short trail. They are drawn from three small pre-rendered
 // sprites (no per-ember gradients or shadows), capped in number, at most 1.5 canvas pixels per
 // CSS pixel. Size, speed and number follow the window's height, not CSS pixels, so zooming the
-// page leaves them as they are. They run only while the tab is visible, and not at all for
+// page leaves them as they are. They run only while the tab is visible and the title screen is in
+// view, and not at all for
 // visitors who ask for reduced motion.
 {
   const canvas = document.querySelector('.backdrop-embers');
@@ -84,12 +85,15 @@
       context.globalAlpha = 1;
       frame = requestAnimationFrame(step);
     };
+    let inView = true;
     const run = () => {
-      if (!document.hidden && !frame) { last = 0; frame = requestAnimationFrame(step); }
-      if (document.hidden && frame) { cancelAnimationFrame(frame); frame = 0; }
+      const on = !document.hidden && inView;
+      if (on && !frame) { last = 0; frame = requestAnimationFrame(step); }
+      if (!on && frame) { cancelAnimationFrame(frame); frame = 0; }
     };
 
     new ResizeObserver(() => { resize(); run(); }).observe(canvas);
+    new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; run(); }).observe(canvas);
     document.addEventListener('visibilitychange', run);
   }
 }
