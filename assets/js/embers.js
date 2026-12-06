@@ -4,7 +4,8 @@
 // and faster, far ones small and dim. They are drawn from small pre-rendered sprites (no
 // per-particle gradients or shadows), capped in number, at most 1.5 canvas pixels per CSS pixel.
 // Size, speed and number follow the window's height, not CSS pixels, so zooming the page leaves
-// them as they are. They run only while the tab is visible and the title screen is in view, and
+// them as they are. They are drawn at most 30 times a second, and run only while the tab is
+// visible and the title screen is in view, and
 // not at all for visitors who ask for reduced motion.
 {
   const canvas = document.querySelector('.backdrop-embers');
@@ -72,6 +73,8 @@
     };
 
     const step = (now) => {
+      // At most 30 frames a second, whatever the display's rate: plenty for slow ash, half the work.
+      if (last && now - last < 1000 / 30 - 2) { frame = requestAnimationFrame(step); return; }
       const dt = Math.min((now - (last || now)) / 1000, 0.05);
       last = now;
       time += dt;
