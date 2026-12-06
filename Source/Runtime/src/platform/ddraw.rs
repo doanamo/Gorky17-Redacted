@@ -843,7 +843,12 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         // video layer).
                         let width = crate::platform::mac::display::picture_width(pitch);
                         let frame = crate::platform::mac::display::read_picture_sized(pixels, pitch, width);
-                        let video = s.amstream.playing_picture().and_then(|(surface, full, full_width, full_height, source)| {
+                        // F1 during a video (no `draw_screen` runs): the original's look shows the game's
+                        // own picture, without the layer (comparison_shots.rs, original_look.rs).
+                        if s.amstream.playing_picture().is_some() {
+                            crate::game::menus::comparison_shots::before_draw();
+                        }
+                        let video = s.amstream.playing_picture().filter(|_| !crate::render::original_look::shown()).and_then(|(surface, full, full_width, full_height, source)| {
                             let v = dd.surface(surface)?;
                             let (vw, vh) = (v.width as usize, v.height as usize);
                             let picture = crate::platform::mac::display::read_picture_sized_rows(v.pixels, v.pitch, vw, vh);

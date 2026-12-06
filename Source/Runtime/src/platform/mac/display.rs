@@ -161,7 +161,9 @@ struct SendLayer(Retained<CAMetalLayer>);
 unsafe impl Send for SendLayer {}
 
 /// The newest frame from the game thread, waiting for the presenter thread.
-static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
+/// With the original's picture to fade over it (`set_fade`), taken when the frame is: a frame
+/// shows the fade set for it, never one set for a later or earlier frame.
+static FRAME: Mutex<Option<(Frame, Option<(Vec<u16>, f32)>)>> = Mutex::new(None);
 /// The width in pixels of the picture's rectangle in the window (`fit`), for the Direct3D
 /// path's choice of resolution (render/renderer.rs).
 pub static PICTURE_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
@@ -809,12 +811,13 @@ fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
         *last = Some(picture.clone());
     }
     let layer = NEXT_LAYER.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some(Frame::Picture(picture, width, layer, video));
+    let fade = FADE.lock().unwrap().take();
+    *FRAME.lock().unwrap() = Some((Frame::Picture(picture, width, layer, video), fade));
     wake_presenter();
 }
 
-/// The original's picture (640 × 480 RGB 565) and how opaque, drawn over the next frame shown
-/// (`set_fade`).
+/// The original's picture (640 × 480 RGB 565) and how opaque, drawn over the next frame the game
+/// hands over (`set_fade`).
 static FADE: Mutex<Option<(Vec<u16>, f32)>> = Mutex::new(None);
 
 /// Draws the original's picture (640 × 480, RGB 565) over the next frame shown, `alpha` opaque,
@@ -830,7 +833,8 @@ pub fn set_fade(picture: Vec<u16>, alpha: f32) {
 pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>) {
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some(Frame::Texture(SharedTexture(texture), frame, columns, layer, interface));
+    let fade = FADE.lock().unwrap().take();
+    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface), fade));
     wake_presenter();
 }
 
@@ -1635,7 +1639,7 @@ impl Presenter {
     /// mapping change with it: window.rs).
     fn present(&mut self) -> bool {
         PENDING.store(false, Ordering::Release);
-        let Some(frame) = FRAME.lock().unwrap().take() else { return false };
+        let Some((frame, fade)) = FRAME.lock().unwrap().take() else { return false };
         let (finished, columns, layer, interface, video) = match frame {
             Frame::Picture(picture, width, layer, video) => {
                 self.gpu.upload_sized(&picture, width);
@@ -1644,7 +1648,7 @@ impl Presenter {
             Frame::Texture(t, n, columns, layer, interface) => (Some((t.0, n)), columns, layer, interface, None),
         };
         let interface = interface.map(|pixels| self.gpu.upload_interface(&pixels)).is_some();
-        let fade = FADE.lock().unwrap().take().map(|(picture, alpha)| {
+        let fade = fade.map(|(picture, alpha)| {
             self.gpu.upload_fade(&picture);
             alpha
         });

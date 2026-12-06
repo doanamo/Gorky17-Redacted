@@ -28,6 +28,16 @@ pub fn live() -> bool {
     LIVE.load(Relaxed)
 }
 
+/// Whether the window shows the original's look or is fading to it: a video then shows the
+/// game's own picture, line-doubled with black lines between, without the port's video layer
+/// (ddraw.rs).
+pub fn shown() -> bool {
+    match *FADE.lock().unwrap() {
+        Some((_, _, to)) => to == 1.0,
+        None => live(),
+    }
+}
+
 /// Set while a battle square is drawn for a screenshot in the original's look.
 static SQUARES: AtomicBool = AtomicBool::new(false);
 /// The see-through level the battle's squares get in the original's look for a screenshot: the stipple
@@ -285,8 +295,7 @@ static FADE: std::sync::Mutex<Option<(Duration, f32, f32)>> = std::sync::Mutex::
 
 /// The original's opacity now: 1 while it is shown, 0 while the port's is, between while fading.
 /// Back from the original's look in the window, its picture stays whole this long before it
-/// fades: the first frames the GPU shows after it were drawn before the switch (the window
-/// showed the original's frames meanwhile), and showed through the fade as a flicker.
+/// fades, over the port's first frames after the switch.
 const RETURN_HOLD: Duration = Duration::from_millis(60);
 
 fn opacity(now: Duration) -> f32 {
