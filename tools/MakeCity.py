@@ -36,6 +36,7 @@ class Layer:
     def __init__(self):
         self.body, self.dark, self.fire, self.rim = [], [], [], []
         self.panes = []  # (x, y, path) of each dark window, for the few that flicker
+        self.extents = []  # (x1, x2, top) of each ruin, to tell what it hides
 
     def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), fire_share=0.0, dark_share=0.4,
                 arched=False):
@@ -110,6 +111,7 @@ def tenement(L, x, w, h, fire=0.0):
 
 def ruin(L, x, w, h, fire=0.012):
     top = H - h
+    L.extents.append((x, x + w, top))
     pts = [(x, H), (x, top + rng.randint(0, 25))]
     n = rng.randint(4, 8)
     for i in range(1, n):
@@ -300,9 +302,9 @@ still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a desert
            '<stop offset="1" stop-color="#d9773a"/></linearGradient>\n</defs>\n'
          + '\n'.join(parts) + '\n</svg>\n')
 
-def clear(L, y):
-    """Whether a window at height y of a layer stands above every building in front of it."""
-    return H - y > (150 if L is near else 175)
+def clear(x, y):
+    """Whether a window of the near row at (x, y) stands above the ruins in front of it."""
+    return all(y + 12 < top for x1, x2, top in front.extents if x1 - 10 < x < x2 + 10)
 
 
 # The moving picture: each wire sways by stretching its sag a little (scaleY from its hanging line),
@@ -320,9 +322,10 @@ for k, (hx, hy) in enumerate(lamp_heads):
         live.append(f'<g class="lamp" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s">'
                     f'<path fill="url(#cone)" d="M{hx - 8:.0f} {hy + 6:.0f}L{hx - 60:.0f} {H}H{hx + 60:.0f}L{hx + 8:.0f} {hy + 6:.0f}Z"/>'
                     f'<ellipse cx="{hx:.0f}" cy="{hy + 6:.0f}" rx="9" ry="3" fill="#ffd890"/></g>')
-# A few windows of the nearer rows, clear of the buildings in front, catch a failing light now and then.
-for k, (wx, wy, d) in enumerate(rng.sample([p for L in (mid, near) for p in L.panes if clear(L, p[1])], 7)):
-    dur = rng.uniform(5, 13)
+# A few windows of the near row, clear of the ruins in front, keep a light that mostly holds but
+# stutters or dies now and then: warm lamps and failing cold tubes, each on its own long cycle.
+for k, (wx, wy, d) in enumerate(rng.sample([p for p in near.panes if clear(p[0], p[1])], 6)):
+    dur = rng.uniform(16, 34)
     live.append(f'<path class="room{" r" if k % 2 else ""}" style="animation-duration:{dur:.1f}s;'
                 f'animation-delay:-{rng.uniform(0, dur):.1f}s" d="{d}"/>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
@@ -340,11 +343,12 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '  .lamp { opacity: 0; animation: lamp 6s steps(1) infinite; }\n'
           '  @keyframes lamp { 0% { opacity: 0; } 8% { opacity: .9; } 10% { opacity: 0; } 12% { opacity: .9; } 30% { opacity: .7; }\n'
           '                    31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }\n'
-          '  .room { fill: #e8a852; opacity: 0; animation: room 9s steps(1) infinite; }\n'
-          '  .room.r { fill: #c9d0a8; animation-name: tube; }\n'
-          '  @keyframes room { 0% { opacity: 0; } 40% { opacity: .55; } 42% { opacity: .15; } 44% { opacity: .55; } 58% { opacity: 0; } }\n'
-          '  @keyframes tube { 0% { opacity: 0; } 70% { opacity: .4; } 71% { opacity: 0; } 73% { opacity: .45; } 74% { opacity: 0; }\n'
-          '                    76% { opacity: .45; } 90% { opacity: 0; } }\n'
+          '  .room { fill: #e8a852; opacity: .5; animation: room 24s steps(1) infinite; }\n'
+          '  .room.r { fill: #c9d0a8; opacity: .4; animation-name: tube; }\n'
+          '  @keyframes room { 0% { opacity: .5; } 61% { opacity: .2; } 61.6% { opacity: .5; } 62.4% { opacity: .1; } 63% { opacity: .5; }\n'
+          '                    84% { opacity: 0; } 93% { opacity: .15; } 93.5% { opacity: .5; } }\n'
+          '  @keyframes tube { 0% { opacity: .4; } 40% { opacity: 0; } 40.5% { opacity: .4; } 41% { opacity: 0; } 42.5% { opacity: .4; }\n'
+          '                    78% { opacity: 0; } 79% { opacity: .3; } 79.4% { opacity: 0; } 80.5% { opacity: .4; } }\n'
           '  .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }\n'
           '  .fire.b { animation-duration: 8s; }\n'
           '  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }\n'
