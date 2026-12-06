@@ -87,7 +87,8 @@ figcaption { margin-top: 8px; font-size: 15px; color: var(--muted); }
 .grid-2 { grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr)); }
 .card { background: var(--panel); border: 1px solid var(--line); padding: 12px 12px 18px; }
 .card > p { margin: 0; }
-.card > img, .card > p > img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border: 1px solid var(--line); }
+.shot { position: relative; margin: 0; }
+.shot img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border: 1px solid var(--line); }
 .all { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 16px; }
 .all summary { cursor: pointer; font: 600 22px/1.2 var(--head); min-height: 44px; display: flex; align-items: center; }
 

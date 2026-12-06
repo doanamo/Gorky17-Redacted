@@ -6,6 +6,7 @@ off). Preview by opening this file in a browser.
 - Pictures and clips: a path in this site (assets/...), or the full address of a file attached to
   a GitHub release, which keeps big files out of git. assets/placeholders/ holds stand-ins.
 - A before/after slider is a <figure class="compare"> block: copy one and change its two pictures.
+  A single screenshot of the Revisited version is a <figure class="shot">, labelled the same way.
 -->
 <html lang="en">
 <head>
@@ -99,7 +100,10 @@ off). Preview by opening this file in a browser.
       <p class="ph">Placeholder: what the player gets.</p>
     </article>
     <article class="card">
-      <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+      <figure class="shot">
+        <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+        <span class="tag tag-after">Revisited</span>
+      </figure>
       <h4>Placeholder feature</h4>
       <p class="ph">Placeholder: a feature shown by one picture.</p>
     </article>
@@ -108,12 +112,18 @@ off). Preview by opening this file in a browser.
   <h3>Placeholder group: interface</h3>
   <div class="grid">
     <article class="card">
-      <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+      <figure class="shot">
+        <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+        <span class="tag tag-after">Revisited</span>
+      </figure>
       <h4>Placeholder feature</h4>
       <p class="ph">Placeholder: what the player gets.</p>
     </article>
     <article class="card">
-      <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+      <figure class="shot">
+        <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+        <span class="tag tag-after">Revisited</span>
+      </figure>
       <h4>Placeholder feature</h4>
       <p class="ph">Placeholder: what the player gets.</p>
     </article>
