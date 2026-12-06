@@ -444,9 +444,11 @@ fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) f
 # glows fall together, from a random stream of their own.
 for _ in range(3):   # stands for the draws of the fires as they were, so the rest keeps its layout
     rng.uniform(0, 1), rng.uniform(0, 1), rng.randint(0, 1), rng.randint(0, 1)
+PLUME_X, PLUME_UP = 655, 135   # above the fade at the picture's foot
 blaze_rng = random.Random(SEED + 4000)
 blazes = [(W * (k + blaze_rng.uniform(0.2, 0.8)) / 5, H - blaze_rng.uniform(50, 140), blaze_rng.randint(60, 130),
            blaze_rng.randint(32, 64), blaze_rng.uniform(7, 14)) for k in range(5)]
+blazes[1] = (PLUME_X, H - PLUME_UP) + blazes[1][2:]   # the fire under the page's column of smoke (.backdrop-plume in site.css)
 
 # Far off in the mist, the works the town was built for: dead cooling towers, tall stacks and a guyed
 # radio mast, its warning lights still on.
