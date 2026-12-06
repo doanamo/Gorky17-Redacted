@@ -44,7 +44,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini` | Yes |
 | `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs with a revert per setting, the game and soundtrack folders checked, Play, the battle replays (`RUNTIME.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
-| `Source/Version.txt` | The port's version ("1.0"), its one source: `settings::VERSION` reads it for the game's and the launcher's title bars | Yes |
+| `Source/Version.txt` | The port's version, its one source: `settings::VERSION` reads it for the game's and the launcher's title bars | Yes |
 | `Source/BuildGame.sh` | Builds the game: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
 | `RunGame.sh` | Builds when anything changed, then runs `Build/Game` with the given options | Yes |
 | `RunLauncher.sh` | Builds when anything changed, then runs `Build/Launcher` | Yes |

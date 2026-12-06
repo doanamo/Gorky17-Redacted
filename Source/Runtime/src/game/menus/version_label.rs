@@ -1,4 +1,4 @@
-//! version_label.rs: "unofficial remaster" in the bottom left corner and the version ("v1.0") in
+//! version_label.rs: "unofficial remaster" in the bottom left corner and the version ("v0.1") in
 //! the bottom right corner of the menu screen (the main menu, its submenus and the Escape menu),
 //! so the port and its version show in full screen too, where the window's title bar does not.
 //!

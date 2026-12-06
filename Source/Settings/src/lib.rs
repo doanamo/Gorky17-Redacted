@@ -23,7 +23,7 @@
 //! runtime's main.rs reads every setting through `on` and `value`: the command line first, then
 //! the file's switches, then the default, so the command line wins.
 
-/// The port's version ("1.0"), shown in the game's and the launcher's title bars. Its one
+/// The port's version (such as "0.1"), shown in the game's and the launcher's title bars. Its one
 /// source is `Source/Version.txt`.
 pub const VERSION: &str = include_str!("../../Version.txt").trim_ascii();
 
