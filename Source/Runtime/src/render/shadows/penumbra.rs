@@ -15,8 +15,8 @@
 //!
 //! **The change:**
 //! - `caster` (wraps `shadow_project_caster`, `f_00419970`): after the original registers a
-//!   caster, its feet (the middle of the bounding box's bottom, at the ground height the game
-//!   projects onto) go to the screen with the transform the original just left
+//!   caster, its feet (the model's origin at the ground height the game projects onto, or the
+//!   middle of the bounding box's bottom if the origin lies outside it: `feet_in_model`) go to the screen with the transform the original just left
 //!   (`models::CASTER_TRANSFORM`), the perspective and the frame's size, as the original does for
 //!   the box's corners (x' = (x + 1) · W / 2,
 //!   y' = (1 − y) · H / 2). The shadow's length: the top of the box projected from the light onto
@@ -141,6 +141,15 @@ pub struct StudyFeet {
 }
 pub static STUDY_FEET: Mutex<Vec<(Option<WorldObject>, StudyFeet)>> = Mutex::new(Vec::new());
 
+/// Where a caster stands in model space (x, z): the model's origin, the character's place, when
+/// it lies within the box's footprint, else the footprint's middle. The box is the pose's, so its
+/// middle follows what the pose reaches out with: Garcia's roar (arms thrown forward) moved it by
+/// up to 9 of its model's 12 units of width, and with it the feet on screen by over 20 pixels,
+/// which slid the shadow's depth anchor and soft edge around while the feet stood still.
+fn feet_in_model(lo: [f32; 3], hi: [f32; 3]) -> (f32, f32) {
+    if (lo[0]..=hi[0]).contains(&0.0) && (lo[2]..=hi[2]).contains(&0.0) { (0.0, 0.0) } else { ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0) }
+}
+
 /// Hook on `shadow_project_caster` (f_00419970: the shadow object; the ground height, two mesh
 /// words, the box's min and max, the object, the model): runs the original, then notes the feet
 /// of a caster it took.
@@ -168,7 +177,7 @@ pub fn caster(
         s.feet.clear(); // the first caster since `shadow_frame_reset`
     }
     let (lo, hi) = (values(min), values(max));
-    let (cx, cz) = ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0);
+    let (cx, cz) = feet_in_model(lo, hi);
     let foot = to_screen([cx, ground, cz]);
     // The scenery's depth line (render/shadows/map.rs) measures the Z-buffer under the feet.
     let feet_camera = to_camera([cx, ground, cz]);
