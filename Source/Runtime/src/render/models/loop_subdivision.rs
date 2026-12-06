@@ -440,6 +440,73 @@ mod tests {
         (faces, vertices, drawn)
     }
 
+    /// The barrel with a wrapped label: u around (the seam at angle 0), v along the axis; the lids
+    /// mapped flat. Like `beczka`'s, some corners are a little off where faces meet: the second
+    /// of each pair of side faces has its top corners' v 0.012 lower.
+    fn labelled_barrel() -> (Vec<Face>, Vec<Vertex>, Vec<[u16; 3]>) {
+        use std::f32::consts::TAU;
+        let (mut faces, mut vertices, drawn) = barrel();
+        for (f, face) in faces.iter_mut().enumerate() {
+            let side = face.at.iter().any(|p| p[1] < 0.0) && face.at.iter().any(|p| p[1] > 0.0);
+            let angles = face.at.map(|p| p[2].atan2(p[0]).rem_euclid(TAU));
+            // The seam: angle 0 is 1 in a face beside the last eighth.
+            let wraps = angles.iter().any(|&a| a > 3.0 * TAU / 4.0);
+            for k in 0..3 {
+                let p = face.at[k];
+                face.uv[k] = if side {
+                    let a = if wraps && angles[k] < 0.01 { TAU } else { angles[k] };
+                    let slip = if f < 16 && f % 2 == 1 && p[1] > 0.0 { -0.012 } else { 0.0 };
+                    [a / TAU, (p[1] + 1.0) / 2.0 + slip]
+                } else {
+                    [0.5 + 0.5 * p[0], 0.5 + 0.5 * p[2]]
+                };
+                vertices[3 * f + k].u = face.uv[k][0];
+                vertices[3 * f + k].v = face.uv[k][1];
+            }
+        }
+        (faces, vertices, drawn)
+    }
+
+    /// The barrel's label has no jumps once the corners that nearly agree are joined (`weld_uv`,
+    /// as `SMOOTH_MODELS` has it): every point the faces share has one texture coordinate in all
+    /// of them (but at the seam, where u is 0 and 1, and at the rims, a seam to the lids), so the bands don't break at the old faces' edges.
+    /// Without the weld they do. The label also stays wrapped around the curve: u is a side point's
+    /// angle around the axis.
+    #[test]
+    fn a_barrel_label_has_no_jumps() {
+        let (faces, vertices, drawn) = labelled_barrel();
+        // The largest jump between vertices at the same place, and the largest miss of u from the
+        // angle on the sides.
+        let measure = |v: &[Vertex]| {
+            let mut at: std::collections::HashMap<[u32; 3], (f32, f32)> = std::collections::HashMap::new();
+            let (mut jump, mut du) = (0.0f32, 0.0f32);
+            for x in v {
+                // The sides only: the rims are a seam to the lids' own coordinates.
+                let (px, py, pz) = ((x.x - 300.0) / 100.0, (x.y - 300.0) / 100.0, x.z - 2.0);
+                if (py.abs() - 1.0).abs() > 0.0001 {
+                    let uv = at.entry([x.x.to_bits(), x.y.to_bits(), x.z.to_bits()]).or_insert((x.u, x.v));
+                    if (uv.0 - x.u).abs() < 0.5 {
+                        jump = jump.max((uv.0 - x.u).abs()).max((uv.1 - x.v).abs());
+                    }
+                    let a = pz.atan2(px).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+                    let d = (x.u - a).abs();
+                    du = du.max(d.min(1.0 - d));
+                }
+            }
+            (jump, du)
+        };
+        let (welded_faces, welded_vertices) = weld_uv(&faces, &drawn, &vertices, 0.02);
+        for (steps, keep) in [(1, 0.0), (2, 0.0), (2, 3.0)] {
+            let layout = build(&faces, 60f32.to_radians().cos(), steps);
+            let (plain, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
+            let (welded, _) = smooth(&welded_faces, &drawn, &welded_vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
+            let ((plain_jump, _), (jump, du)) = (measure(&plain), measure(&welded));
+            eprintln!("label steps {steps} keep {keep}: jumps up to {plain_jump:.4}, welded {jump:.6} (u off the angle {du:.6})");
+            assert!(plain_jump > 0.005, "steps {steps} keep {keep}: the slips show without the weld");
+            assert!(jump < 1e-5 && du < 1e-4, "steps {steps} keep {keep}: welded jumps {jump}, u off {du}");
+        }
+    }
+
     /// A barrel smoothed (60°, the way `SMOOTH_MODELS` has it): only its sides curve, around the
     /// axis. The lids stay flat at their height, nothing leaves the prism's cylinder, and the
     /// sides' points keep the heights of a straight surface (no bulge along the axis).

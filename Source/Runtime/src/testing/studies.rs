@@ -457,7 +457,8 @@ fn invert3(m: [f32; 9]) -> [f32; 9] {
 /// its model-space positions changed: the poses are written into them before each drawing, so
 /// spread-out samples show how far they move): a line `mesh: list … faces … obj … character …
 /// shape …`, then a `mesh-face:` line per face with the face's plane (normal, d) and, per corner,
-/// the position index, the vertex index and the model-space position. Read by
+/// the position index, the vertex index and the model-space position, then each corner's texture
+/// coordinates (u v). Read by
 /// `Tools/Analysis/Scripts/MeshAngles.py`. Changes nothing.
 pub fn log_mesh(faces: Option<MeshFaces>, count: i32, function: &str) {
     use std::cell::RefCell;
@@ -480,6 +481,7 @@ pub fn log_mesh(faces: Option<MeshFaces>, count: i32, function: &str) {
         let face = faces.face(i);
         let n = face.normal().coordinates().map(|c| c.get());
         let mut line = format!("gorky17: mesh-face: {list:#x} {i} {} {} {} {}", n[0], n[1], n[2], face.d().get());
+        let mut uv = String::new();
         for k in 0..3 {
             let Some((vertex, p)) = face.vertex(k).get_checked().and_then(|v| Some((v, v.position().get_checked()?))) else { return };
             let p = p.coordinates();
@@ -487,8 +489,9 @@ pub fn log_mesh(faces: Option<MeshFaces>, count: i32, function: &str) {
                 hash = (hash ^ c.get().to_bits() as u64).wrapping_mul(0x100_0000_01b3);
             }
             line += &format!(" {} {} {} {} {}", vertex.position_index().get(), vertex.index().get(), p[0].get(), p[1].get(), p[2].get());
+            uv += &format!(" {} {}", vertex.u().get(), vertex.v().get());
         }
-        lines.push(line);
+        lines.push(line + &uv);
     }
     let new = SEEN.with_borrow_mut(|seen| {
         let (drawings, shapes) = seen.entry(list).or_default();

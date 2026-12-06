@@ -132,6 +132,8 @@ struct Part {
     crease: Option<f32>,
     /// Its own `--smooth-keep` (Loop), from `SMOOTH_MODELS`.
     keep: Option<f32>,
+    /// Texture corners this close joined where faces meet (`weld_uv`), from `SMOOTH_MODELS`.
+    weld: Option<f32>,
 }
 
 /// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
@@ -242,7 +244,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     // A character's (or named actor's) own model only, not the weapon in its hands.
     let model_crease = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
     let smoothed = BODY.get() && (model_crease.is_some() || smoothed_object(object));
-    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), ..p })) } else { None });
+    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), weld: model_crease.and_then(|x| x.2), ..p })) } else { None });
 }
 
 /// The object whose part is drawn: for a character's body the character itself (`BODY_OF`),
@@ -329,19 +331,22 @@ const SMOOTH_ACTORS: [&str; 10] = ["ponton", "singingmutant", "thief_", "01ps_ho
 /// 150°, so boxes such as boots round off): `sfinks`, the sphinx (`01b_sfinks`: else its head
 /// and hind paws grow and their texture stretches), with Loop's size correction at one round
 /// (`--smooth-keep`; at three its large convex head still grows a little).
-const SMOOTH_MODELS: [(&str, f32, Option<f32>); 2] = [("beczka", 60.0, None), ("sfinks", 90.0, Some(1.0))];
+/// The barrel's texture corners also disagree by up to 0.013 where its faces meet (an artist's
+/// slips; its real seams are 0.1 and more apart): on facets the jumps read as edges, on the
+/// curved sides as broken bands, so corners within 0.02 are joined (`weld_uv`).
+const SMOOTH_MODELS: [(&str, f32, Option<f32>, Option<f32>); 2] = [("beczka", 60.0, None, Some(0.02)), ("sfinks", 90.0, Some(1.0), None)];
 
-/// A model named in `SMOOTH_MODELS`: its sharp-edge angle and size correction (the name read
-/// once per model).
-fn smoothed_model(model: Model) -> Option<(f32, Option<f32>)> {
+/// A model named in `SMOOTH_MODELS`: its sharp-edge angle, size correction and texture weld (the
+/// name read once per model).
+fn smoothed_model(model: Model) -> Option<(f32, Option<f32>, Option<f32>)> {
     thread_local! {
-        static MODELS: RefCell<QuickMap<Place, Option<(f32, Option<f32>)>>> = RefCell::new(QuickMap::default());
+        static MODELS: RefCell<QuickMap<Place, Option<(f32, Option<f32>, Option<f32>)>>> = RefCell::new(QuickMap::default());
     }
     if let Some(answer) = MODELS.with_borrow(|m| m.get(&place(model)).copied()) {
         return answer;
     }
     let name = model_name(Some(model));
-    let answer = SMOOTH_MODELS.iter().find(|x| name.starts_with(x.0)).map(|x| (x.1, x.2));
+    let answer = SMOOTH_MODELS.iter().find(|x| name.starts_with(x.0)).map(|x| (x.1, x.2, x.3));
     MODELS.with_borrow_mut(|m| m.insert(place(model), answer));
     answer
 }
@@ -375,7 +380,7 @@ fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
     }
     let ((a, ta), (b, tb)) = (crate::render::shadows::map::transform_values(VIEW_TRANSFORM), crate::render::shadows::map::transform_values(MESH_TRANSFORM));
     let transform = Transform { a, ta, b, tb };
-    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None })
+    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None, weld: None })
 }
 
 /// `--log-smooth`: how finely a new layout is cut (some parts, the feet and
@@ -467,6 +472,14 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         clipped = x;
         (&clipped.0, clipped.1)
     };
+    let welded;
+    let (faces, vertices) = match part.weld {
+        Some(tolerance) => {
+            welded = weld_uv(faces, &drawn, vertices, tolerance);
+            (&welded.0[..], &welded.1[..])
+        }
+        None => (faces, vertices),
+    };
     let st = crate::state();
     let settings = Settings { level: st.smooth_level, crease_cos: part.crease.unwrap_or(st.smooth_crease).to_radians().cos(), round: st.smooth_round, corner: st.smooth_corner, band_step: st.smooth_band_step, detail: st.smooth_detail, fill: st.smooth_fill, shading: st.smooth_shading };
     let started = std::time::Instant::now();
@@ -508,6 +521,60 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     let draw = *draw.get_or_insert_with(|| same_draw(kind, vertices, indices));
     REPEAT.set(Some(Repeat { part, draw }));
     Some(out)
+}
+
+/// The part with texture corners that nearly agree joined where faces meet (`tolerance` in each
+/// coordinate; a model named in `SMOOTH_MODELS`): every corner on one position whose model
+/// coordinates lie that close to the first of a group takes the group's average, so a curved
+/// surface's texture has no jumps across the old edges. Real seams (another part of the texture)
+/// stay. The faces get the joined model coordinates (for the faces drawn though culled), and the
+/// draw's corners (the game's coordinates, maybe another set: an effect pass) each the same point
+/// of its face: the joined corner's weights in the face's model coordinates.
+fn weld_uv(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tolerance: f32) -> (Vec<Face>, Vec<Vertex>) {
+    // Per position its groups: the first member's coordinates, the sum, the count.
+    let mut groups: QuickMap<u32, Vec<([f32; 2], [f32; 2], f32)>> = QuickMap::default();
+    let mut member = vec![[0usize; 3]; faces.len()];
+    for (f, face) in faces.iter().enumerate() {
+        for k in 0..3 {
+            let uv = face.uv[k];
+            let list = groups.entry(face.position[k]).or_default();
+            let at = list.iter().position(|g| (g.0[0] - uv[0]).abs() <= tolerance && (g.0[1] - uv[1]).abs() <= tolerance).unwrap_or_else(|| {
+                list.push((uv, [0.0; 2], 0.0));
+                list.len() - 1
+            });
+            let g = &mut list[at];
+            g.1 = [g.1[0] + uv[0], g.1[1] + uv[1]];
+            g.2 += 1.0;
+            member[f][k] = at;
+        }
+    }
+    let mut out = faces.to_vec();
+    for (face, m) in out.iter_mut().zip(&member) {
+        for k in 0..3 {
+            let g = groups[&face.position[k]][m[k]];
+            face.uv[k] = [g.1[0] / g.2, g.1[1] / g.2];
+        }
+    }
+    let mut corners = vertices.to_vec();
+    let visible = faces.iter().enumerate().filter(|f| f.1.visible).map(|f| f.0);
+    for (t, f) in drawn.iter().zip(visible) {
+        let [a, b, c] = faces[f].uv;
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        for k in 0..3 {
+            // The joined corner's weights in the face's own coordinates.
+            let p = out[f].uv[k];
+            let w1 = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / area;
+            let w2 = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / area;
+            let w = [1.0 - w1 - w2, w1, w2];
+            let v = &mut corners[t[k] as usize];
+            v.u = (0..3).map(|j| vertices[t[j] as usize].u * w[j]).sum();
+            v.v = (0..3).map(|j| vertices[t[j] as usize].v * w[j]).sum();
+        }
+    }
+    (out, corners)
 }
 
 /// What tells a draw of the same triangles at the same places: a hash of its kind, its indices and
