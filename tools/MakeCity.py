@@ -13,7 +13,7 @@ mid-rise prefab blocks of flats (stairwell boxes and TV aerials on the roofs, ba
 pre-war tenements with mansard or pitched roofs, cornices and arched windows, two churches with
 onion domes, a factory with a sawtooth roof and stacks, a water tower, two idle cranes, power
 pylons and wooden telephone poles, concrete street lamps and an iron fence, ruins and rubble in
-front. No window or lamp is lit except a few lamps that flicker; the only other light is a handful
+front. No window or lamp is lit except a few lamps and windows that flicker; the only other light is a handful
 of smouldering fires and the faint rim their glow leaves on the roofs. The motion stops for
 reduced motion.
 
@@ -35,6 +35,7 @@ def poly(points):
 class Layer:
     def __init__(self):
         self.body, self.dark, self.fire, self.rim = [], [], [], []
+        self.panes = []  # (x, y, path) of each dark window, for the few that flicker
 
     def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), fire_share=0.0, dark_share=0.4,
                 arched=False):
@@ -52,6 +53,7 @@ class Layer:
                     self.fire.append(pane(wx - 1, wy - 2, size[0] + 2, size[1] + 3))
                 elif v < fire_share + dark_share:
                     self.dark.append(pane(wx, wy, *size))
+                    self.panes.append((wx, wy, pane(wx, wy, *size)))
 
     def rim_line(self, x1, y, x2):
         self.rim.append(r(x1, y, x2 - x1, 2))
@@ -298,6 +300,11 @@ still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a desert
            '<stop offset="1" stop-color="#d9773a"/></linearGradient>\n</defs>\n'
          + '\n'.join(parts) + '\n</svg>\n')
 
+def clear(L, y):
+    """Whether a window at height y of a layer stands above every building in front of it."""
+    return H - y > (150 if L is near else 175)
+
+
 # The moving picture: each wire sways by stretching its sag a little (scaleY from its hanging line),
 # a few lamps flicker, the fires pulse.
 live = []
@@ -313,6 +320,11 @@ for k, (hx, hy) in enumerate(lamp_heads):
         live.append(f'<g class="lamp" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s">'
                     f'<path fill="url(#cone)" d="M{hx - 8:.0f} {hy + 6:.0f}L{hx - 60:.0f} {H}H{hx + 60:.0f}L{hx + 8:.0f} {hy + 6:.0f}Z"/>'
                     f'<ellipse cx="{hx:.0f}" cy="{hy + 6:.0f}" rx="9" ry="3" fill="#ffd890"/></g>')
+# A few windows of the nearer rows, clear of the buildings in front, catch a failing light now and then.
+for k, (wx, wy, d) in enumerate(rng.sample([p for L in (mid, near) for p in L.panes if clear(L, p[1])], 7)):
+    dur = rng.uniform(5, 13)
+    live.append(f'<path class="room{" r" if k % 2 else ""}" style="animation-duration:{dur:.1f}s;'
+                f'animation-delay:-{rng.uniform(0, dur):.1f}s" d="{d}"/>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
 glows = ''.join(f'<ellipse cx="{x:.0f}" cy="{y:.0f}" rx="{rx}" ry="{ry}"/>' for x, y, rx, ry in blazes)
 moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->\n'
@@ -328,11 +340,16 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '  .lamp { opacity: 0; animation: lamp 6s steps(1) infinite; }\n'
           '  @keyframes lamp { 0% { opacity: 0; } 8% { opacity: .9; } 10% { opacity: 0; } 12% { opacity: .9; } 30% { opacity: .7; }\n'
           '                    31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }\n'
+          '  .room { fill: #e8a852; opacity: 0; animation: room 9s steps(1) infinite; }\n'
+          '  .room.r { fill: #c9d0a8; animation-name: tube; }\n'
+          '  @keyframes room { 0% { opacity: 0; } 40% { opacity: .55; } 42% { opacity: .15; } 44% { opacity: .55; } 58% { opacity: 0; } }\n'
+          '  @keyframes tube { 0% { opacity: 0; } 70% { opacity: .4; } 71% { opacity: 0; } 73% { opacity: .45; } 74% { opacity: 0; }\n'
+          '                    76% { opacity: .45; } 90% { opacity: 0; } }\n'
           '  .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }\n'
           '  .fire.b { animation-duration: 8s; }\n'
           '  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }\n'
           '  @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }\n'
-          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .fire, .blaze { animation: none; } .lamp { opacity: 0; } }\n'
+          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .fire, .blaze { animation: none; } .lamp, .room { opacity: 0; } }\n'
           '</style>\n'
           + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + '\n'.join(live) + '\n</svg>\n')
 
