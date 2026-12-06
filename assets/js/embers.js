@@ -39,10 +39,10 @@
       canvas.height = Math.round(height * scale);
       context.setTransform(scale, 0, 0, scale, 0, 0);
     };
-    const count = () => Math.round(Math.min(72, 42 * width / height));   // thin, not a snowfall
+    const count = () => Math.round(Math.min(84, 49 * width / height));   // thin, not a snowfall
     const spawn = (anywhere) => {
       const depth = 0.3 + Math.random() * 0.7;
-      if (Math.random() < 0.86) {
+      if (Math.random() < 0.72) {   // the rest are embers
         return {
           ash: true, depth, image: sprites.ash,
           x: Math.random() * width, y: height * (0.1 + Math.random() * 0.85),
@@ -62,7 +62,7 @@
         y: anywhere ? height * (0.25 + Math.random() * 0.75) : height + 20 * unit,
         depth, hot,
         image: hot ? sprites.hot : depth > 0.65 ? sprites.warm : sprites.dim,
-        size: (hot ? 9 : 6) * depth * (0.7 + Math.random() * 0.6),
+        size: (hot ? 10 : 7.5) * depth * (0.7 + Math.random() * 0.6),
         speed: (hot ? 60 : 22) * depth * (0.7 + Math.random() * 0.6),
         drift: (Math.random() - 0.5) * 20,
         phase: Math.random() * Math.PI * 2,
@@ -101,7 +101,7 @@
         // fade in near the bottom, out towards its reach, and twinkle
         const fade = Math.min(1, risen * 8, (1 - risen / e.reach) * 1.8) * (0.75 + 0.25 * Math.sin(time * 9 + e.phase));
         const size = e.size * unit * 2;
-        context.globalAlpha = Math.max(0, fade) * (0.35 + 0.65 * e.depth);
+        context.globalAlpha = Math.max(0, fade) * (0.5 + 0.5 * e.depth);
         context.drawImage(e.image, e.x - size / 2, e.y - size / 2, size, size);
         for (let i = 0; i < e.trail.length; i += 2) {
           const k = (i + 2) / (e.trail.length + 2);
