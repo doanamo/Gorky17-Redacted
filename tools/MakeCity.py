@@ -370,6 +370,12 @@ church(mid, 1260, 1.0)
 water_tower(mid, 430)
 skyline(near, -10, W, 10, 40, 140, 70, 160, tenements=0.65, fire=0.006)
 front_row(front, -10, W)
+# More tall blocks in the far row on the left, where it was low and the sky stood empty (added last,
+# so that the rest keeps its layout).
+for bx, bw, bh in ((-70, 150, 285), (60, 215, 330), (262, 150, 268), (392, 120, 300)):
+    far2.shade()
+    block_of_flats(far2, bx, bw, bh, details=False)
+far2.tone = 1
 
 # Power line across the middle distance: pylons with spans of four conductors.
 wires = []   # (x1, x2, y, sag): a wire hung between two points at the same height
@@ -444,7 +450,7 @@ blazes = [(W * (k + blaze_rng.uniform(0.2, 0.8)) / 5, H - blaze_rng.uniform(50, 
 
 # Far off in the mist, the works the town was built for: dead cooling towers, tall stacks and a guyed
 # radio mast, its warning lights still on.
-distant = [cooling_tower(150, 210, 330), cooling_tower(385, 180, 290), cooling_tower(1010, 150, 250)]
+distant = [cooling_tower(455, 215, 372), cooling_tower(-160, 200, 350), cooling_tower(1010, 150, 250)]
 for cx, ch in ((640, 400), (705, 345), (1560, 370)):
     distant.append(poly([(cx - 9, H), (cx - 5, H - ch), (cx + 5, H - ch), (cx + 9, H)]))
 MAST = (2085, 440)
