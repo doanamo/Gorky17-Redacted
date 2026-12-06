@@ -1,4 +1,4 @@
-# Battle.txt, then F10 (comparison_shots.rs) twice as Cole Sullivan walks: the window shows the
+# Battle.txt, then F1 (comparison_shots.rs) twice as Cole Sullivan walks: the window shows the
 # original's look (original_look.rs) from 1140, the port's again from 1170.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
@@ -9,5 +9,5 @@
 270 click left
 1100 move 250 330   # in the battle: a tile in reach (green)
 1110 click left     # Cole Sullivan walks there
-1140 key f10
-1170 key f10
+1140 key f1
+1170 key f1

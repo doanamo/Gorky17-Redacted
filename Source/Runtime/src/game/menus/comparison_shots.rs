@@ -1,11 +1,11 @@
-//! comparison_shots.rs: F12 saves two pictures of the same moment, for comparing the port with
+//! comparison_shots.rs: F2 saves two pictures of the same moment, for comparing the port with
 //! the original: the frame as the player sees it (the launch settings: Direct3D on Metal at the
 //! window's resolution, widescreen, every improvement) and that moment drawn again as the original
 //! game draws it (render/original_look.rs: the game's own Software Renderer, 640×480, the port's
 //! drawing features off). Into `Screenshots/` in the saves folder, as `<date>_<time>_revisited.bmp`
 //! and `_original.bmp`, with a short message on screen (quick_save.rs' toast).
 //!
-//! F10 switches the window between the port's look and the original's (`original_look::live`),
+//! F1 switches the window between the port's look and the original's (`original_look::live`),
 //! with a short message saying which.
 //!
 //! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
@@ -16,23 +16,23 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use winit::keyboard::KeyCode;
 
-/// The key is on (the setting `comparison-shots`, main.rs); off, F12 goes to the game.
+/// The key is on (the setting `comparison-shots`, main.rs); off, F2 goes to the game.
 pub static ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// F12 was pressed: the next frame drawn is saved twice.
+/// F2 was pressed: the next frame drawn is saved twice.
 static REQUESTED: AtomicBool = AtomicBool::new(false);
-/// F10 was pressed: the look switches before the next frame.
+/// F1 was pressed: the look switches before the next frame.
 static SWITCH: AtomicBool = AtomicBool::new(false);
 
-/// A key event of the window or of a script: true when it is ours (F12, F10) and so not for the
+/// A key event of the window or of a script: true when it is ours (F2, F1) and so not for the
 /// game.
 pub fn key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
     if !ENABLED.load(Ordering::Relaxed) {
         return false;
     }
     let request = match code {
-        KeyCode::F12 => &REQUESTED,
-        KeyCode::F10 => &SWITCH,
+        KeyCode::F2 => &REQUESTED,
+        KeyCode::F1 => &SWITCH,
         _ => return false,
     };
     if pressed && !repeat {
@@ -41,7 +41,7 @@ pub fn key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
     true
 }
 
-/// Before a frame is drawn (ui_mouse.rs): F10's switch of the look.
+/// Before a frame is drawn (ui_mouse.rs): F1's switch of the look.
 pub fn before_draw() {
     if SWITCH.swap(false, Ordering::Relaxed) {
         let original = crate::render::original_look::toggle_live();

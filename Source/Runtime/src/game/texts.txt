@@ -44,7 +44,7 @@ heal_party  ru  Вылечить отряд
 # letters (the game's own menu texts are lower case too: string.tab 300-311, Polish "zapisz grę",
 # "odczytaj grę", "wolna pozycja"). quick_save is the quick slot's name in the load and save menus,
 # beside the game's 30 slots, and the name its saves get. The others are the toast after the keys
-# (comparison_saved: after F12; original_look and revisited_look: after F10; comparison_shots.rs).
+# (comparison_saved: after F2; original_look and revisited_look: after F1; comparison_shots.rs).
 quick_save  en  quick save
 quick_save  de  schnellspeicherung
 quick_save  es  guardado rápido

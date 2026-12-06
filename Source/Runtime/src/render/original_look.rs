@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Set while the moment is drawn again in the original's look.
 static DRAWING: AtomicBool = AtomicBool::new(false);
-/// The window shows the original's look instead of the port's (`live_frame`; F10,
+/// The window shows the original's look instead of the port's (`live_frame`; F1,
 /// comparison_shots.rs).
 static LIVE: AtomicBool = AtomicBool::new(false);
 

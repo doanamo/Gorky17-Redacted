@@ -1,4 +1,4 @@
-# Battle.txt, then F12 (comparison_shots.rs) as Cole Sullivan walks: the frame as shown and the
+# Battle.txt, then F2 (comparison_shots.rs) as Cole Sullivan walks: the frame as shown and the
 # same moment in the original's look saved into Screenshots/ in the saves folder.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
@@ -9,4 +9,4 @@
 270 click left
 1100 move 250 330   # in the battle: a tile in reach (green)
 1110 click left     # Cole Sullivan walks there
-1140 key f12
+1140 key f2
