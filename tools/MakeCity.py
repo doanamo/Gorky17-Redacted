@@ -430,11 +430,12 @@ def nearer_top(i, x1, x2):
 # The lamps stand only in the streets deeper in the town, smaller with distance but tall, set up only
 # where the rows in front leave their heads in sight; their light ends at the roofs in front of them,
 # so that lit streets seem to run between the blocks.
+PLUME_X, PLUME_UP = 1000, 80   # behind the nearer houses, left of the middle so a phone shows it too (.backdrop-fire in site.css)
 for i, s, h, gap in ((2, .55, 140, 140), (1, .42, 165, 130)):
     last = -1e9
     for x in range(0, W, 4):
         hx, hy = x + 38 * s, H - h + 6 * s
-        if x - last < gap or nearer_top(i, x - 4, hx + 14 * s) < hy + 10:
+        if x - last < gap or nearer_top(i, x - 4, hx + 14 * s) < hy + 10 or abs(hx - PLUME_X) < 90:   # not in the fire
             continue
         street_lamp(layers[i], x, h, s)
         lamps.append((hx, hy, s, nearer_top(i, hx - 6 * s, hx + 6 * s), i))   # the roof right under its head
@@ -446,7 +447,6 @@ fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) f
 # glows fall together, from a random stream of their own.
 for _ in range(3):   # stands for the draws of the fires as they were, so the rest keeps its layout
     rng.uniform(0, 1), rng.uniform(0, 1), rng.randint(0, 1), rng.randint(0, 1)
-PLUME_X, PLUME_UP = 1000, 80   # behind the nearer houses, left of the middle so a phone shows it too (.backdrop-fire in site.css)
 blaze_rng = random.Random(SEED + 4000)
 blazes = [(W * (k + blaze_rng.uniform(0.2, 0.8)) / 5, H - blaze_rng.uniform(50, 140), blaze_rng.randint(60, 130),
            blaze_rng.randint(32, 64), blaze_rng.uniform(7, 14)) for k in range(5)]
