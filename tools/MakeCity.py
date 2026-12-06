@@ -382,6 +382,11 @@ def gradient(i, top, bottom):
 
 head = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserveAspectRatio="xMidYMax slice">\n'
 
+# The haze over each layer thickens downwards along a smoothstep curve, which starts and ends flat:
+# a straight ramp leaves a visible line where it begins.
+haze_stops = ''.join(f'<stop offset="{t:.2f}" stop-color="#e0843c" stop-opacity="{t * t * (3 - 2 * t):.3f}"/>'
+                     for t in (k / 10 for k in range(11)))
+
 # The still picture.
 parts = []
 for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
@@ -397,8 +402,7 @@ for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
 parts.append(f'<path fill="#050404" d="{"".join(rubble)}"/>')
 still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a deserted town (the still part). -->\n<defs>\n  '
          + ''.join(gradient(i, t, b) for i, (t, b, _, _) in enumerate(fills))
-         + '\n  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a40" stop-opacity="0"/>'
-           '<stop offset="1" stop-color="#d9773a"/></linearGradient>\n</defs>\n'
+         + '\n  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1">' + haze_stops + '</linearGradient>\n</defs>\n'
          + '\n'.join(parts) + '\n</svg>\n')
 
 def clear(i, x, y):
