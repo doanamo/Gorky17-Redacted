@@ -77,6 +77,9 @@ p, li { max-width: 68ch; }
 .tag { position: absolute; top: 10px; padding: 3px 8px; font: 600 14px/1.2 var(--head); background: rgb(0 0 0 / .65); pointer-events: none; }
 .tag-before { left: 10px; }
 .tag-after { right: 10px; color: #fff; background: var(--accent); }
+.tag { transition: opacity .15s; }
+.tag-hidden { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .tag { transition: none; } }
 figcaption { margin-top: 8px; font-size: 15px; color: var(--muted); }
 
 /* Feature cards */
