@@ -207,8 +207,16 @@ static LOOK_SHIFT: AtomicU32 = AtomicU32::new(0);
 
 /// The window switched to the original's look (`original`, render/original_look.rs: widescreen
 /// off) or back: on the location the camera moves by half the extra width, so the 640 frame shows
-/// the middle of the wide one (unless `--no-centred-camera`), and back by as much.
+/// the middle of the wide one (unless `--no-centred-camera`), and back by as much. The follow
+/// code's centre changes with it (`camera_centre_sync`, which the original's drawing never runs):
+/// left at the wide frame's middle, the camera following the party eased back by the half width
+/// after the switch.
 pub fn look_switched(original: bool) {
+    camera_centre_sync();
+    look_shift(original);
+}
+
+fn look_shift(original: bool) {
     use bridge::camera::camera_move_to;
     let shift = if original {
         if width() <= NARROW || CURRENT_SCREEN.get() != SCREEN_LOCATION || ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) {
