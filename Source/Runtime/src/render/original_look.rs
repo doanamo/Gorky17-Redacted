@@ -319,9 +319,7 @@ pub fn switch() -> bool {
     let mut start = now;
     if !to_original && live() {
         LIVE.store(false, Relaxed);
-        if let Some(r) = crate::state().ddraw.metal.as_mut() {
-            r.forget_painted();
-        }
+        crate::state().ddraw.forget_painted();
         crate::game::widescreen::look_switched(false);
         start += RETURN_HOLD;
     }

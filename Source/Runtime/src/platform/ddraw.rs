@@ -270,6 +270,16 @@ impl DirectDraw {
         ((s.width, s.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32)).then_some(crate::render::renderer::Mem { surface: addr, pixels: s.pixels, pitch: s.pitch })
     }
 
+    /// Back from drawing without Metal (the original's look in the window): the twins of the
+    /// screen surfaces set up again from guest memory (render/renderer.rs, `forget_painted`).
+    pub fn forget_painted(&mut self) {
+        let addrs: Vec<u32> = self.surfaces.iter().filter(|s| s.caps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER) != 0).map(|s| s.addr).collect();
+        let mems: Vec<_> = addrs.into_iter().filter_map(|a| self.mem(a)).collect();
+        if let Some(r) = self.metal.as_mut() {
+            r.forget_painted(&mems);
+        }
+    }
+
     /// The render target's and its Z-buffer's memory, for render/renderer.rs.
     fn target_mems(&mut self) -> Option<(crate::render::renderer::Mem, Option<crate::render::renderer::Mem>)> {
         let target = self.mem(self.render_target)?;
@@ -1108,13 +1118,23 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             crate::platform::mac::cursor::frame_finished();
             crate::platform::mac::trap::game_frame();
             crate::render::shadows::map::end_frame();
-            let front_pixels = dd.surface(this).expect("front").pixels;
-            let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
-            let Some(back_pixels) = back_pixels else {
-                c.ret(3, DDERR_NOTFOUND);
-                return true;
-            };
-            dd.surface(this).expect("front").pixels = back_pixels;
+            // The original's look shown in the window (render/original_look.rs) draws without
+            // Metal: its frames are shown from the back buffer and nothing swaps, so that the GPU's
+            // pictures (which swap only with Metal) still belong to the same surfaces when the port's
+            // look returns. Swapped, after an odd number of them the port's frames went to the twin
+            // of the other surface: the first frame back showed an old picture, and the background
+            // was taken for the interface pass (no MetalFX).
+            let keep = dd.metal.is_none() && crate::render::original_look::drawing();
+            if !keep {
+                let front_pixels = dd.surface(this).expect("front").pixels;
+                let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
+                let Some(back_pixels) = back_pixels else {
+                    c.ret(3, DDERR_NOTFOUND);
+                    return true;
+                };
+                dd.surface(this).expect("front").pixels = back_pixels;
+            }
+            let shown = if keep { back } else { this };
             dd.frames += 1;
             let frame = dd.frames;
             let wanted = PICTURE_WANTED.lock().unwrap().take();
@@ -1173,7 +1193,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             let saving = s.save_screens.is_some() && crate::save_now(s.screens_every, s.screens_from, dd.frames);
             let layer = (saving || wanted.is_some()).then(crate::platform::mac::display::layer_copy).flatten();
             SHOWN_WIDTH.store(crate::game::widescreen::active(), std::sync::atomic::Ordering::Relaxed);
-            let front = dd.surface(this).expect("front");
+            let front = dd.surface(shown).expect("front");
             if let Some(path) = wanted {
                 if (front.width, front.height) != (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
                     // Not a screen frame (a video's, a menu's of another size): the next one.

@@ -2084,14 +2084,23 @@ impl Renderer {
 
     /// Target `index`'s pending coverage (`Target::pending`) marked in `drawn`.
     /// The game's pictures were drawn without the renderer for a while (the original's look in
-    /// the window, original_look.rs): what each twin shows no longer matches guest memory, so the
-    /// next paint of each paints every pixel the game writes again, and no guest pixel holds a
-    /// colour marked by a read.
-    pub fn forget_painted(&mut self) {
-        for t in &mut self.targets {
-            t.painted_shift = [f32::NAN; 2];
-            t.marked.fill(false);
+    /// the window, original_look.rs): the twins still show the frames from before, guest memory
+    /// the game's own. Each twin of `mems` is set up as after an interface pass painted over it
+    /// without a read-back (lagging, memory's colours `MARK`ed so that every write the game makes
+    /// counts and is painted, no interface over it yet). Left as it was, the first background
+    /// Lock read the twin back, which marked it as the interface's, so the location's background
+    /// was painted with the sharp filter instead of MetalFX until a cut.
+    pub fn forget_painted(&mut self, mems: &[Mem]) {
+        for m in mems {
+            let Some(i) = self.target_index(m.surface) else { continue };
+            xor_picture(m.pixels, m.pitch, MARK);
+            let t = &mut self.targets[i];
+            t.marked.fill(true);
             t.drawn.fill(true);
+            t.newer = false;
+            t.lagging = true;
+            t.interface = false;
+            t.painted_shift = [f32::NAN; 2];
         }
         self.whole_paints.clear();
         self.upscale_key.clear();
