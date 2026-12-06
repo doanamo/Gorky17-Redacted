@@ -49,7 +49,8 @@ p, li { max-width: 68ch; }
 /* The title screen: as tall as the window, the logo and one line over the town, and a cue to scroll */
 .title { position: relative; isolation: isolate; overflow: hidden; height: 100vh; height: 100svh; min-height: 460px;
   padding: 0 max(5vw, 16px); text-align: center; }
-.title::after { content: ""; position: absolute; inset: auto 0 0; height: 8vh; background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
+.title::after { content: ""; position: absolute; inset: auto 0 0; height: 10vh; pointer-events: none;
+  background: linear-gradient(to top, var(--bg), rgb(18 20 17 / .7) 30%, rgb(18 20 17 / .3) 65%, transparent); }
 .title-text { position: relative; display: grid; gap: 4px; justify-items: center; padding-top: max(72px, 16vh); }
 .scroll-cue { position: absolute; z-index: 1; left: 50%; bottom: 3vh; margin-left: -22px; display: grid; place-items: center;
   width: 44px; height: 44px; color: var(--ink); opacity: .75; animation: cue 2.4s ease-in-out infinite; }
@@ -61,11 +62,11 @@ p, li { max-width: 68ch; }
 .backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 /* The glow over the town: the dark sky stays, the warm light swells and sinks very faintly. It moves
    by transform and opacity only (stretched up from the bottom edge), so it is never repainted. */
-.backdrop-glow { position: absolute; inset: 0; background: linear-gradient(rgb(20 30 28 / .6), transparent 40%); }
+.backdrop-glow { position: absolute; inset: 0; background: linear-gradient(rgb(20 30 28 / 0.600) 0%, rgb(20 30 28 / 0.485) 6%, rgb(20 30 28 / 0.382) 12%, rgb(20 30 28 / 0.289) 18%, rgb(20 30 28 / 0.208) 24%, rgb(20 30 28 / 0.139) 31%, rgb(20 30 28 / 0.083) 37%, rgb(20 30 28 / 0.040) 43%, rgb(20 30 28 / 0.011) 49%, rgb(20 30 28 / 0.000) 55%); }
 .backdrop-glow::before { content: ""; position: absolute; inset: 0; transform-origin: 50% 100%; will-change: transform, opacity;
   background:
-    radial-gradient(80% 52% at 50% 100%, rgb(230 140 70 / .28), transparent 70%),
-    linear-gradient(to top, rgb(170 90 50 / .28), rgb(100 60 35 / .12) 38%, transparent 72%);
+    radial-gradient(80% 52% at 50% 100%, rgb(230 140 70 / 0.280) 0%, rgb(230 140 70 / 0.216) 11%, rgb(230 140 70 / 0.161) 22%, rgb(230 140 70 / 0.115) 33%, rgb(230 140 70 / 0.077) 44%, rgb(230 140 70 / 0.047) 56%, rgb(230 140 70 / 0.025) 67%, rgb(230 140 70 / 0.010) 78%, rgb(230 140 70 / 0.002) 89%, rgb(230 140 70 / 0.000) 100%),
+    linear-gradient(to top, rgb(160 85 48 / 0.300) 0%, rgb(160 85 48 / 0.232) 9%, rgb(160 85 48 / 0.173) 18%, rgb(160 85 48 / 0.123) 27%, rgb(160 85 48 / 0.082) 36%, rgb(160 85 48 / 0.050) 44%, rgb(160 85 48 / 0.027) 53%, rgb(160 85 48 / 0.011) 62%, rgb(160 85 48 / 0.002) 71%, rgb(160 85 48 / 0.000) 80%);
   animation: glow 16s ease-in-out infinite alternate; }
 @keyframes glow { from { transform: scaleY(.93); opacity: .85; } to { transform: scaleY(1.07); opacity: 1; } }
 /* Smoke: a few large soft plumes that rise and swell slowly. They move only by transform and
