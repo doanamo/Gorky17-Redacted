@@ -232,6 +232,8 @@ pub fn set_blend_mode(mode: u32);
 
 /// The blend mode that adds the source to the picture (the menu's text).
 pub const BLEND_ADD: u32 = 1;
+/// The blend mode that darkens the picture by the source (the menu's shadows: their text drawn white in it).
+pub const BLEND_SHADOW: u32 = 3;
 
 /// Loads a texture by its number (cdecl): reads its file (name at the slot record +0x24), makes its surface and Direct3D texture (record +8); set_texture calls it at a texture's first use; called ahead for the fonts (text_edges.rs).
 #[game_function(0x0040_90c0, cdecl, guess)]
@@ -283,8 +285,8 @@ pub fn set_specular();
 pub fn view_setup_a();
 
 /// Whether the Software Renderer draws (flag 0x54b150).
-#[game_function(0x0040_a690, untyped, sure)]
-pub fn is_software_renderer();
+#[game_function(0x0040_a690, cdecl, sure)]
+pub fn is_software_renderer() -> bool;
 
 /// Another copy of view_setup_a's centre and scale set-up (from the renderer's width and height).
 #[game_function(0x0040_b300, untyped, sure)]

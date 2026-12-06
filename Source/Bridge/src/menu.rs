@@ -120,6 +120,10 @@ pub const MENU_THUMBNAIL: Surface = Surface(fixed(0x0054_c880));
 
 /// draw_main_menu's call of set_view_frustum for the background (its return address).
 pub const BACKGROUND_VIEW: Caller = Caller(0x0041_661f);
+/// How far the menu's shadows fall from their text or sprite: (point - mouse) times this / 256 (menu_shadow_offset).
+pub const MENU_SHADOW_STRENGTH: Var<i32> = Var::at(0x0056_de4c);
+/// The most the menu's shadows move, either way on each axis (menu_shadow_offset).
+pub const MENU_SHADOW_LIMIT: Var<i32> = Var::at(0x0056_e044);
 /// draw_main_menu's call of menu_shadow_offset for the logo's shadow.
 pub const LOGO_SHADOW: Caller = Caller(0x0041_6583);
 /// draw_main_menu's calls of draw_sprite for the logo's glow, the logo (Direct3D only, with its jitter) and the logo (both renderers), all at x 10.

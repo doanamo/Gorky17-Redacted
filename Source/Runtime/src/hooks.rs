@@ -276,6 +276,9 @@ pub fn install() {
         menu::menu_shadow_offset::replace(wide_menu::shadow_offset),
         canvas::blit_surface_rect::replace(wide_menu::slot_picture),
         sprites::draw_sprite::replace(|x, y, width, height, colour, u0, v0, u1, v1, flag| {
+            if version_label::capture((x, y, width, height, colour, u0, v0, u1, v1, flag)) {
+                return Flow::Done(());
+            }
             if bridge::caller() != menu::LOGO_SPRITES[2] {
                 return wide_menu::draw_sprite(x, y, width, height, colour, u0, v0, u1, v1, flag);
             }
