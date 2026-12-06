@@ -12,7 +12,7 @@ The town is a provincial Eastern European one, deserted and stopped in time, not
 mid-rise prefab blocks of flats (stairwell boxes and TV aerials on the roofs, balcony bands),
 pre-war tenements with mansard or pitched roofs, cornices and arched windows, two churches with
 onion domes, a factory with a sawtooth roof and stacks, a water tower, two idle cranes, power
-pylons and wooden telephone poles, concrete street lamps and an iron fence, ruins and rubble in
+pylons and wooden telephone poles, concrete street lamps and an iron fence, bombed-out shells, cottages, sheds and rubble in
 front. No window or lamp is lit except a few lamps and windows that flicker; the only other light is a handful
 of smouldering fires and the faint rim their glow leaves on the roofs. The motion stops for
 reduced motion.
@@ -24,6 +24,7 @@ W, H = 2400, 700
 SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 17
 rng = random.Random(SEED)
 far_rng = random.Random(SEED + 1000)  # the far row's small details, apart so they don't move the rest
+front_rng = random.Random(SEED + 2000)  # the front row, likewise
 
 
 def r(x, y, w, h):
@@ -38,7 +39,7 @@ class Layer:
     def __init__(self):
         self.body, self.dark, self.fire, self.rim = [], [], [], []
         self.panes = []  # (x, y, path) of each dark window, for the few that flicker
-        self.extents = []  # (x1, x2, top) of each ruin, to tell what it hides
+        self.extents = []  # (x1, x2, top) of each front-row building, to tell what it hides
 
     def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), fire_share=0.0, dark_share=0.4,
                 arched=False, rand=None):
@@ -132,16 +133,65 @@ def tenement(L, x, w, h, fire=0.0):
     L.windows(x, top, w, H, cell=(16, 24), size=(7, 12), fire_share=fire, arched=True)
 
 
-def ruin(L, x, w, h, fire=0.012):
-    top = H - h
-    L.extents.append((x, x + w, top))
-    pts = [(x, H), (x, top + rng.randint(0, 25))]
-    n = rng.randint(4, 8)
-    for i in range(1, n):
-        pts.append((x + w * i / n + rng.uniform(-4, 4), top + rng.randint(0, int(h * 0.45))))
-    pts += [(x + w, top + rng.randint(0, int(h * 0.3))), (x + w, H)]
-    L.body.append(poly(pts))
-    L.windows(x, top + h * 0.3, w, H, cell=(13, 19), size=(6, 9), fire_share=fire, dark_share=0.55)
+def front_row(L, x0, x1):
+    """The nearest row, what is left of a street: a broken-down mix of bombed-out shells, low
+    cottages, sheds and lone walls, with open gaps between them, from a random stream of its own so
+    that its shapes don't move the rest of the town."""
+    d = front_rng
+    x = x0
+    while x < x1:
+        kind = d.choices(('shell', 'house', 'shed', 'wall'), (0.4, 0.3, 0.18, 0.12))[0]
+        if kind == 'shell':                   # a block with one side standing and the rest fallen in steps
+            w, h = d.randint(70, 150), d.randint(70, 125)
+            top, steps = H - h, d.randint(3, 5)
+            stand = d.uniform(0.25, 0.5)
+            edge = [(x, top)]
+            cut = top
+            for i in range(steps):
+                sx = x + w * (stand + (1 - stand) * i / steps)
+                cut = min(H - 18, cut + d.randint(8, int(h * 0.3)))
+                edge += [(sx, edge[-1][1]), (sx + d.uniform(2, 8), cut)]
+            edge += [(x + w, cut)]
+            if d.random() < 0.5:              # the shape fell the other way
+                edge = [(2 * x + w - ex, ey) for ex, ey in reversed(edge)]
+            L.body.append(poly([(x, H)] + edge + [(x + w, H)]))
+            for k in range(d.randint(1, 3)):  # floor beams sticking out of the break
+                by = top + 16 + k * 22
+                if by < cut - 4:
+                    bx = x + w * stand if edge[0][1] == top else x + w * (1 - stand)
+                    L.body.append(r(bx - 14, by, 28, 2))
+            L.windows(x, cut - 4, w, H, cell=(14, 20), size=(6, 9), dark_share=0.6, rand=d)
+            L.windows(x + (0 if edge[0][1] == top else w * (1 - stand)), top, w * stand, cut + 10,
+                      cell=(14, 20), size=(6, 9), dark_share=0.6, rand=d)
+            L.extents.append((x, x + w, top))
+        elif kind == 'house':                 # a low cottage, its roof sometimes caved in
+            w, h = d.randint(50, 90), d.randint(34, 56)
+            top, peak = H - h, H - h - d.randint(16, 28)
+            if d.random() < 0.35:
+                gap = x + w * d.uniform(0.35, 0.6)
+                roof = [(x, top), (gap - 10, top - (top - peak) * 0.8), (gap, top + 6), (gap + 12, top - 4), (x + w, top)]
+            else:
+                roof = [(x, top), (x + w / 2, peak), (x + w, top)]
+            L.body.append(poly([(x - 3, H), (x - 3, top)] + roof + [(x + w + 3, top), (x + w + 3, H)]))
+            if d.random() < 0.7:
+                L.body.append(r(x + w * d.choice((0.25, 0.7)), peak + 2, 6, 14))
+            for wx in (x + w * 0.22, x + w * 0.62):
+                L.dark.append(r(wx, top + h * 0.3, 8, 10))
+            L.extents.append((x, x + w, peak))
+        elif kind == 'shed':                  # a garage or shed with a lean-to roof
+            w, h = d.randint(50, 100), d.randint(22, 36)
+            lean = d.randint(4, 10)
+            L.body.append(poly([(x, H), (x, H - h), (x + w, H - h - lean), (x + w, H)]))
+            L.extents.append((x, x + w, H - h - lean))
+        else:                                 # a lone wall left standing, with empty window holes
+            w, h = d.randint(26, 46), d.randint(80, 135)
+            top = H - h
+            L.body.append(poly([(x, H), (x, top + d.randint(0, 10)), (x + w * 0.4, top), (x + w * 0.7, top + d.randint(12, 30)),
+                                (x + w, top + d.randint(30, 60)), (x + w, H)]))
+            for wy in range(top + 30, H - 30, 24):
+                L.dark.append(r(x + w / 2 - 4, wy, 8, 12))
+            L.extents.append((x, x + w, top))
+        x += w + d.choice((d.randint(0, 12), d.randint(0, 12), d.randint(20, 60), d.randint(60, 160)))
 
 
 def church(L, x, scale=1.0):
@@ -223,14 +273,12 @@ def street_lamp(L, x, h):
     return head
 
 
-def skyline(L, x0, x1, gap, minw, maxw, minh, maxh, tenements=0.0, fire=0.0, details=True, ruins=False):
+def skyline(L, x0, x1, gap, minw, maxw, minh, maxh, tenements=0.0, fire=0.0, details=True):
     x = x0
     while x < x1:
         w = rng.randint(minw, maxw)
         h = rng.randint(minh, maxh)
-        if ruins:
-            ruin(L, x, w, h)
-        elif rng.random() < tenements:
+        if rng.random() < tenements:
             w = min(w, 120)
             tenement(L, x, w, h * 0.8, fire=fire)
         else:
@@ -251,7 +299,7 @@ skyline(mid, -20, W, 16, 60, 200, 120, 220, tenements=0.55, fire=0.003)
 church(mid, 1260, 1.0)
 water_tower(mid, 430)
 skyline(near, -10, W, 10, 40, 140, 70, 160, tenements=0.65, fire=0.006)
-skyline(front, -10, W, 34, 50, 140, 36, 120, ruins=True)
+front_row(front, -10, W)
 
 # Power line across the middle distance: pylons with spans of four conductors.
 wires = []   # (x1, x2, y, sag): a wire hung between two points at the same height
@@ -326,7 +374,7 @@ still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a desert
          + '\n'.join(parts) + '\n</svg>\n')
 
 def clear(x, y):
-    """Whether a window of the near row at (x, y) stands above the ruins in front of it."""
+    """Whether a window of the near row at (x, y) stands above everything in the front row."""
     return all(y + 12 < top for x1, x2, top in front.extents if x1 - 10 < x < x2 + 10)
 
 
@@ -345,7 +393,7 @@ for k, (hx, hy) in enumerate(lamp_heads):
         live.append(f'<g class="lamp" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s">'
                     f'<path fill="url(#cone)" d="M{hx - 8:.0f} {hy + 6:.0f}L{hx - 60:.0f} {H}H{hx + 60:.0f}L{hx + 8:.0f} {hy + 6:.0f}Z"/>'
                     f'<ellipse cx="{hx:.0f}" cy="{hy + 6:.0f}" rx="9" ry="3" fill="#ffd890"/></g>')
-# A few windows of the near row, clear of the ruins in front, keep a light that mostly holds but
+# A few windows of the near row, clear of the front row, keep a light that mostly holds but
 # stutters or dies now and then: warm lamps and failing cold tubes, each on its own long cycle.
 for k, (wx, wy, d) in enumerate(rng.sample([p for p in near.panes if clear(p[0], p[1])], 6)):
     dur = rng.uniform(16, 34)
