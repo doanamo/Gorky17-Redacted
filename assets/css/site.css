@@ -95,8 +95,8 @@ p, li { max-width: 68ch; }
               radial-gradient(36% 12% at 38% 52%, rgb(140 154 144 / 0.130), rgb(140 154 144 / 0.104) 20%, rgb(140 154 144 / 0.059) 44%, rgb(140 154 144 / 0.019) 66%, rgb(140 154 144 / 0) 86%),
               radial-gradient(28% 9% at 72% 40%, rgb(140 154 144 / 0.110), rgb(140 154 144 / 0.088) 20%, rgb(140 154 144 / 0.050) 44%, rgb(140 154 144 / 0.017) 66%, rgb(140 154 144 / 0) 86%),
               radial-gradient(26% 10% at 24% 30%, rgb(140 154 144 / 0.090), rgb(140 154 144 / 0.072) 20%, rgb(140 154 144 / 0.041) 44%, rgb(140 154 144 / 0.013) 66%, rgb(140 154 144 / 0) 86%);
-  background-size: 50% 100%; animation: clouds 260s linear infinite; }
-.backdrop-clouds i:nth-child(2) { opacity: .8; background-position: 31% 14%; animation-duration: 170s; }
+  background-size: 50% 100%; animation: clouds 90s linear infinite; }
+.backdrop-clouds i:nth-child(2) { opacity: .8; background-position: 31% 14%; animation-duration: 60s; }
 @keyframes clouds { from { transform: scale(2); } to { transform: scale(2) translateX(-50%); } }
 /* Smoke: a few large soft plumes that rise and swell slowly. They move only by transform and
    opacity, which the browser composites without repainting. */
