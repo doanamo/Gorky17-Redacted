@@ -68,8 +68,12 @@ p, li { max-width: 68ch; }
 .compare { margin: 0; }
 .compare-frame { position: relative; aspect-ratio: var(--ratio, 16/9); background: #000; overflow: hidden; border: 1px solid var(--line); --split: 50%; }
 .compare-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.compare-before { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--split)) 0 0); }
-.compare-handle { position: absolute; top: 0; bottom: 0; left: var(--split); width: 2px; margin-left: -1px; background: var(--ink); pointer-events: none; }
+/* The split moves only by transforms, which the browser composites without repainting the pictures:
+   the before layer slides in from the left, its picture slides the other way to stay in place. */
+.compare-before { position: absolute; inset: 0; overflow: hidden; transform: translateX(calc(var(--split) - 100%)); will-change: transform; }
+.compare-before img { transform: translateX(calc(100% - var(--split))); will-change: transform; }
+.compare-handle { position: absolute; inset: 0; transform: translateX(calc(var(--split) - 50%)); will-change: transform; pointer-events: none; }
+.compare-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--ink); }
 .compare-handle::after { content: ""; position: absolute; top: 50%; left: 50%; width: 40px; height: 40px; translate: -50% -50%; border-radius: 50%;
   background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M16 13l-7 7 7 7M24 13l7 7-7 7' fill='none' stroke='%23e7e3d6' stroke-width='2.5'/%3E%3C/svg%3E") center/100%; border: 2px solid var(--ink); }
 .compare-range { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
