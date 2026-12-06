@@ -141,30 +141,37 @@ p, li { max-width: 68ch; }
   100% { opacity: .78; transform: scale(1); } }
 .backdrop-plume i { position: absolute; left: 0; bottom: 0; width: 11vh; height: 11vh; margin: 0 0 -5.5vh -5.5vh; border-radius: 50%;
   background: radial-gradient(closest-side, rgb(10 12 11 / .6), rgb(11 13 12 / .45) 28%, rgb(13 15 14 / .22) 56%, rgb(14 16 15 / .07) 80%, rgb(14 16 15 / 0));
-  opacity: 0; animation: plume 32s linear infinite; will-change: transform, opacity; }
-.backdrop-plume i:nth-child(2) { animation-delay: -1.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(3) { animation-delay: -2.67s; margin-left: -5vh; }
-.backdrop-plume i:nth-child(4) { animation-delay: -4.00s; }
-.backdrop-plume i:nth-child(5) { animation-delay: -5.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(6) { animation-delay: -6.67s; margin-left: -5vh; }
-.backdrop-plume i:nth-child(7) { animation-delay: -8.00s; }
-.backdrop-plume i:nth-child(8) { animation-delay: -9.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(9) { animation-delay: -10.67s; margin-left: -5vh; }
-.backdrop-plume i:nth-child(10) { animation-delay: -12.00s; }
-.backdrop-plume i:nth-child(11) { animation-delay: -13.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(12) { animation-delay: -14.67s; margin-left: -5vh; }
-.backdrop-plume i:nth-child(13) { animation-delay: -16.00s; }
-.backdrop-plume i:nth-child(14) { animation-delay: -17.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(15) { animation-delay: -18.67s; margin-left: -5vh; }
-.backdrop-plume i:nth-child(16) { animation-delay: -20.00s; }
-.backdrop-plume i:nth-child(17) { animation-delay: -21.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(18) { animation-delay: -22.67s; margin-left: -5vh; }
-.backdrop-plume i:nth-child(19) { animation-delay: -24.00s; }
-.backdrop-plume i:nth-child(20) { animation-delay: -25.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(21) { animation-delay: -26.67s; margin-left: -5vh; }
-.backdrop-plume i:nth-child(22) { animation-delay: -28.00s; }
-.backdrop-plume i:nth-child(23) { animation-delay: -29.33s; margin-left: -6.1vh; }
-.backdrop-plume i:nth-child(24) { animation-delay: -30.67s; margin-left: -5vh; }
+  opacity: 0; animation: plume 24s linear infinite; will-change: transform, opacity; }
+.backdrop-plume i:nth-child(2) { animation-delay: -1.00s; margin: 0 0 -4.6vh -7.3vh; }
+.backdrop-plume i:nth-child(3) { animation-delay: -2.00s; margin: 0 0 -6.3vh -4.2vh; }
+.backdrop-plume i:nth-child(4) { animation-delay: -3.00s; margin: 0 0 -5.1vh -6.5vh; }
+.backdrop-plume i:nth-child(5) { animation-delay: -4.00s; margin: 0 0 -6.8vh -3.7vh; }
+.backdrop-plume i:nth-child(6) { animation-delay: -5.00s; margin: 0 0 -5.5vh -7.0vh; }
+.backdrop-plume i:nth-child(7) { animation-delay: -6.00s; margin: 0 0 -4.6vh -5.0vh; }
+.backdrop-plume i:nth-child(8) { animation-delay: -7.00s; margin: 0 0 -6.3vh -5.5vh; }
+.backdrop-plume i:nth-child(9) { animation-delay: -8.00s; margin: 0 0 -5.1vh -7.3vh; }
+.backdrop-plume i:nth-child(10) { animation-delay: -9.00s; margin: 0 0 -6.8vh -4.2vh; }
+.backdrop-plume i:nth-child(11) { animation-delay: -10.00s; margin: 0 0 -5.5vh -6.5vh; }
+.backdrop-plume i:nth-child(12) { animation-delay: -11.00s; margin: 0 0 -4.6vh -3.7vh; }
+.backdrop-plume i:nth-child(13) { animation-delay: -12.00s; margin: 0 0 -6.3vh -7.0vh; }
+.backdrop-plume i:nth-child(14) { animation-delay: -13.00s; margin: 0 0 -5.1vh -5.0vh; }
+.backdrop-plume i:nth-child(15) { animation-delay: -14.00s; margin: 0 0 -6.8vh -5.5vh; }
+.backdrop-plume i:nth-child(16) { animation-delay: -15.00s; margin: 0 0 -5.5vh -7.3vh; }
+.backdrop-plume i:nth-child(17) { animation-delay: -16.00s; margin: 0 0 -4.6vh -4.2vh; }
+.backdrop-plume i:nth-child(18) { animation-delay: -17.00s; margin: 0 0 -6.3vh -6.5vh; }
+.backdrop-plume i:nth-child(19) { animation-delay: -18.00s; margin: 0 0 -5.1vh -3.7vh; }
+.backdrop-plume i:nth-child(20) { animation-delay: -19.00s; margin: 0 0 -6.8vh -7.0vh; }
+.backdrop-plume i:nth-child(21) { animation-delay: -20.00s; margin: 0 0 -5.5vh -5.0vh; }
+.backdrop-plume i:nth-child(22) { animation-delay: -21.00s; margin: 0 0 -4.6vh -5.5vh; }
+.backdrop-plume i:nth-child(23) { animation-delay: -22.00s; margin: 0 0 -6.3vh -7.3vh; }
+.backdrop-plume i:nth-child(24) { animation-delay: -23.00s; margin: 0 0 -5.1vh -4.2vh; }
+/* The puffs differ in weight and size, in rhythms that don't coincide, so that uneven lumps travel up
+   the stream and its drift shows. */
+.backdrop-plume i:nth-child(3n) { background: radial-gradient(closest-side, rgb(8 10 9 / .8), rgb(9 11 10 / .6) 28%, rgb(12 14 13 / .3) 56%, rgb(14 16 15 / .09) 80%, rgb(14 16 15 / 0)); }
+.backdrop-plume i:nth-child(3n+1) { background: radial-gradient(closest-side, rgb(12 14 13 / .44), rgb(12 14 13 / .33) 28%, rgb(13 15 14 / .16) 56%, rgb(14 16 15 / .05) 80%, rgb(14 16 15 / 0)); }
+.backdrop-plume i:nth-child(5n+2) { scale: 1.22; }
+.backdrop-plume i:nth-child(5n+4) { scale: .84; }
+.backdrop-plume i:nth-child(7n+3) { scale: 1.12 .8; }
 @keyframes plume {
   0% { transform: translate(0, 0) scale(.36); opacity: 0; }
   8% { transform: translate(-.5vh, -4vh) scale(.46); opacity: .5; }

@@ -560,6 +560,11 @@ still_front = (head + '<!-- Made by tools/MakeCity.py: the still part of the tow
                + still_defs + '\n'.join(parts[behind:]) + '\n</svg>\n')
 
 
+def in_smoke(x):
+    """Whether a window at x would shine through the page's column of smoke, which leans left."""
+    return PLUME_X - 330 < x < PLUME_X + 60
+
+
 def clear(i, x, y):
     """Whether a window of layer i at (x, y) stands above every building of the layers in front."""
     return all(y + 12 < top for L in layers[i + 1:] for x1, x2, top in L.extents if x1 - 10 < x < x2 + 10)
@@ -624,8 +629,10 @@ for i, count, dim in ((0, 3, .5), (1, 4, .65), (2, 5, .85), (3, 5, 1)):
         busy = k % 4 == 3
         dur = rng.uniform(4, 8) if busy else rng.uniform(20, 45)
         kind = ' busy' if busy else (' r' if rng.random() < 0.3 else '')
-        lit.append(f'<path class="room{kind}" style="animation-duration:{dur:.1f}s;'
-                   f'animation-delay:-{rng.uniform(0, dur):.1f}s" d="{d}"/>')
+        delay = rng.uniform(0, dur)
+        if not in_smoke(wx):   # after the draws, so that the other windows keep their places and pace
+            lit.append(f'<path class="room{kind}" style="animation-duration:{dur:.1f}s;'
+                       f'animation-delay:-{delay:.1f}s" d="{d}"/>')
     live.append(f'<g opacity="{dim}">' + ''.join(lit) + '</g>')
 # Someone is still about: once a minute a light moves along one floor of a block, window by window,
 # and then the floor is dark again.
@@ -642,7 +649,7 @@ for (i, wy), panes in rows.items():
         run = run + [p] if p[0] - run[-1][0] <= 16 else [p]
         if len(run) >= 4:
             runs.append((i, run[-4:]))
-i, run = lamp_rng.choice(runs)
+i, run = lamp_rng.choice([r for r in runs if not in_smoke(r[1][0][0])] or runs)
 live.append(f'<g opacity="{.85 if i == 2 else 1}">' + ''.join(
     f'<path class="walk" style="animation-delay:{k * 3.2:.1f}s" d="{path}"/>' for k, (_, path) in enumerate(run)) + '</g>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
