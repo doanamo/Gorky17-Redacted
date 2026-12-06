@@ -110,13 +110,13 @@ p, li { max-width: 68ch; }
   0% { transform: translate(0, 10vh) scale(.5); opacity: 0; }
   15% { opacity: 1; }
   100% { transform: translate(-14vh, -75vh) scale(1.6); opacity: 0; } }
-/* A column of smoke from the fire on the town's left, in front of its buildings: it rises a little,
-   then leans away to the left with the wind, widening and thinning. A chain of soft puffs follows one
-   path one after another; they move only by transform and opacity. The fire's place is given in the
-   town picture's own units (--u is one of them on screen, as the picture is fitted). */
+/* A column of black smoke from the fire on the town's left, behind the nearer houses like the fire
+   itself: thick where it comes up over their roofs, it rises a little, then leans away to the left
+   with the wind, widening and thinning. A chain of soft puffs follows one path one after another;
+   they move only by transform and opacity. The fire's place is given in the town picture's own
+   units (--u is one of them on screen, as the picture is fitted). */
 .backdrop { --u: max(48vh / 700, 100vw / 2400); }
 .backdrop-plume, .backdrop-fire { position: absolute; left: calc(50% - 490 * var(--u)); bottom: calc(80 * var(--u)); }
-.backdrop-plume { bottom: calc(96 * var(--u)); }
 /* The fire itself, between the far rows of the town and the nearer ones (city-front.svg), whose houses
    stand dark against it, as a lens would catch it: a hot core in a warm halo and a thin streak of flare to
    both sides. Halo and streak flicker at paces of their own, by opacity and size only. */
@@ -140,7 +140,7 @@ p, li { max-width: 68ch; }
   90% { opacity: .84; transform: scale(1.02); }
   100% { opacity: .78; transform: scale(1); } }
 .backdrop-plume i { position: absolute; left: 0; bottom: 0; width: 11vh; height: 11vh; margin: 0 0 -5.5vh -5.5vh; border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(12 14 13 / .6), rgb(12 14 13 / .46) 28%, rgb(13 15 14 / .23) 56%, rgb(14 16 15 / .07) 80%, rgb(14 16 15 / 0));
+  background: radial-gradient(closest-side, rgb(10 12 11 / .82), rgb(11 13 12 / .62) 28%, rgb(13 15 14 / .3) 56%, rgb(14 16 15 / .09) 80%, rgb(14 16 15 / 0));
   opacity: 0; animation: plume 32s linear infinite; will-change: transform, opacity; }
 .backdrop-plume i:nth-child(2) { animation-delay: -2s; margin-left: -6.3vh; }
 .backdrop-plume i:nth-child(3) { animation-delay: -4s; margin-left: -4.9vh; }
@@ -158,10 +158,11 @@ p, li { max-width: 68ch; }
 .backdrop-plume i:nth-child(15) { animation-delay: -28s; margin-left: -4.9vh; }
 .backdrop-plume i:nth-child(16) { animation-delay: -30s; }
 @keyframes plume {
-  0% { transform: translate(0, 0) scale(.26); opacity: 0; }
-  3% { opacity: 1; }
-  24% { transform: translate(-2.5vh, -12vh) scale(.62); opacity: .9; }
-  55% { transform: translate(-17vh, -23vh) scale(1.5); opacity: .55; }
+  0% { transform: translate(0, 0) scale(.34); opacity: 0; }
+  2% { opacity: 1; }
+  12% { transform: translate(-1vh, -6vh) scale(.5); opacity: 1; }
+  24% { transform: translate(-2.5vh, -12vh) scale(.66); opacity: .72; }
+  55% { transform: translate(-17vh, -23vh) scale(1.5); opacity: .4; }
   100% { transform: translate(-50vh, -32vh) scale(3.2); opacity: 0; } }
 .backdrop-embers { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* Fog: two banks of patchy mist drifting sideways across the foot of the town at different speeds.
