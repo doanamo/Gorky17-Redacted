@@ -180,6 +180,14 @@ fn base() -> f32 {
     f32::from_bits(BASE.load(Ordering::Relaxed))
 }
 
+/// Widescreen is on but the window shows the original's look (render/original_look.rs): its
+/// frames are drawn without `before_draw` (ui_mouse.rs), but the location's tick still syncs the
+/// zoom, which takes the fit's zoom out: left in, a narrow map was drawn zoomed to fit the wide
+/// frame and cut to 640.
+fn original_look_shown() -> bool {
+    width() > NARROW && crate::render::original_look::live()
+}
+
 /// Puts the wanted base zoom into the game's zoom value and target: a value below the base is
 /// the game's own (it reset it), so it gets the base; a changed base replaces the old one.
 pub fn sync_zoom() {
@@ -348,15 +356,8 @@ fn wide_zoom_buffer(camera: Camera) {
 }
 
 /// Before `draw_screen`: the frame's active width, and the projection built for it.
-/// While the window shows the original's look, the frame gets the original's 640 and its
-/// projection: left at the wide frame's, the tick picked the battle's tiles through the wide
-/// view's centre and scale (427 and 425 at 854) under a 640 picture, further off the mouse
-/// toward the frame's edges.
 pub fn before_draw() {
     if !enabled() {
-        if original_look_shown() {
-            frame_set_up(NARROW);
-        }
         return;
     }
     sync_zoom();
@@ -365,16 +366,6 @@ pub fn before_draw() {
         SCREEN_MENU => crate::game::widescreen::wide_menu::width(wanted()),
         _ => NARROW,
     };
-    frame_set_up(w);
-}
-
-/// Widescreen is on but the window shows the original's look (render/original_look.rs).
-fn original_look_shown() -> bool {
-    width() > NARROW && crate::render::original_look::live()
-}
-
-/// The frame's active width `w`, and the projection and the game's fixed widths set for it.
-fn frame_set_up(w: u32) {
     ACTIVE.store(w, Ordering::Relaxed);
     PROJECTION_WIDTH.set(w as i32);
     camera_centre_sync();
