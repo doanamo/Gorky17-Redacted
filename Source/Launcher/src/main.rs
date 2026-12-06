@@ -203,8 +203,10 @@ impl Launcher {
         self.status = self.document.save().err().map(|e| (format!("Saving {}: {e}", self.document.path().display()), true));
     }
 
+    /// Whether `entry` differs from its default. Never for the folders: a chosen folder is no
+    /// change to revert (their default is none), so they have no Revert and Revert all keeps them.
     fn modified(&self, entry: &Setting) -> bool {
-        self.document.get(entry.name) != entry.default
+        !matches!(entry.kind, Kind::Folder) && self.document.get(entry.name) != entry.default
     }
 
     fn reset(&mut self, sections: Option<&[&str]>) {
@@ -254,7 +256,9 @@ impl Launcher {
     /// that reverts it) and its comment.
     fn setting_ui(&mut self, ui: &mut egui::Ui, entry: &Setting) {
         let value = self.document.get(entry.name);
-        let modified = value != entry.default;
+        let modified = self.modified(entry);
+        let (extract_here, extracting) = (entry.name == "game-folder", self.extracting.is_some());
+        let mut extract = false;
         let kind = settings::kind(entry.name);
         let mut new_value: Option<String> = None;
         let root = self.root.clone();
@@ -295,6 +299,11 @@ impl Launcher {
                     if matches!(kind, Kind::Folder) && ui.button("Browse…").on_hover_text("Choose the folder").clicked() {
                         new_value = pick_folder(&root, &value);
                     }
+                    if extract_here {
+                        let button = egui::Button::new("Extract from GOG installer…");
+                        let hover = format!("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extracts the game from it into {}, without running it. Needs innoextract.", root.join(installer::FOLDER).display());
+                        extract = ui.add_enabled(!extracting, button).on_hover_text(hover).clicked();
+                    }
                     if let Kind::Text { presets, .. } = kind {
                         egui::ComboBox::from_id_salt(entry.name).selected_text("").width(24.0).show_ui(ui, |ui| {
                             for &preset in presets {
@@ -320,6 +329,9 @@ impl Launcher {
         });
         ui.label(egui::RichText::new(entry.description).weak());
         ui.add_space(8.0);
+        if extract {
+            self.extract();
+        }
         if let Some(v) = new_value {
             let typed_now = self.typing.get(entry.name).cloned();
             self.set(entry.name, &v);
@@ -410,8 +422,21 @@ impl Launcher {
         });
     }
 
-    /// Extracting the game from GOG's installer: asks for the installer, then for a folder to put
-    /// the game in, and on success makes it the game folder.
+    /// Extracting the game from GOG's installer (the button beside the game folder's Browse…):
+    /// asks for the installer, extracts it into the project's `Game/` and on success makes that
+    /// the game folder.
+    fn extract(&mut self) {
+        let target = match installer::target(&self.root) {
+            Ok(target) => target,
+            Err(e) => return self.status = Some((e, true)),
+        };
+        let Some(setup) = rfd::FileDialog::new().set_title("Choose GOG's installer (setup_gorky_17_….exe)").add_filter("GOG installer", &["exe"]).pick_file() else { return };
+        self.extracted = Some(target.clone());
+        self.extracting = Some(installer::start(setup, target));
+        self.status = None;
+    }
+
+    /// While the extraction runs: a note that it does; then its result.
     fn installer_ui(&mut self, ui: &mut egui::Ui) {
         if let Some(receiver) = &self.extracting {
             match receiver.try_recv() {
@@ -431,24 +456,9 @@ impl Launcher {
                         ui.label("Extracting the game from the installer…");
                     });
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-                    return;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.extracting = None,
             }
-        }
-        let button = ui.button("Extract from GOG installer…").on_hover_text("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extract the game from it, without running it. Needs innoextract.");
-        if !button.clicked() {
-            return;
-        }
-        let Some(setup) = rfd::FileDialog::new().set_title("Choose GOG's installer (setup_gorky_17_….exe)").add_filter("GOG installer", &["exe"]).pick_file() else { return };
-        let Some(chosen) = rfd::FileDialog::new().set_title("Choose a folder for the game").pick_folder() else { return };
-        match installer::target(&chosen) {
-            Ok(target) => {
-                self.extracted = Some(target.clone());
-                self.extracting = Some(installer::start(setup, target));
-                self.status = None;
-            }
-            Err(e) => self.status = Some((e, true)),
         }
     }
 
@@ -514,7 +524,7 @@ impl Launcher {
                         ui.label(egui::RichText::new(format!("Saved {saved}")).weak());
                         if !save.built.is_empty() || !save.commit.is_empty() {
                             ui.label(egui::RichText::new(format!("Build {}", save.built)).weak());
-                            ui.label(egui::RichText::new(format!("Commit {}", save.commit)).weak());
+                            ui.label(egui::RichText::new(game::commit_label(&save.commit, &save.version)).weak());
                         }
                         ui.horizontal(|ui| {
                             if self.deleting.as_ref() == Some(&save.name) {
@@ -634,7 +644,7 @@ impl Launcher {
                         ui.label(egui::RichText::new(format!("Recorded {}", replay.recorded)).weak());
                         if !replay.built.is_empty() || !replay.commit.is_empty() {
                             ui.label(egui::RichText::new(format!("Build {}", replay.built)).weak());
-                            ui.label(egui::RichText::new(format!("Commit {}", replay.commit)).weak());
+                            ui.label(egui::RichText::new(game::commit_label(&replay.commit, &replay.version)).weak());
                         }
                         if replay.turns.is_empty() {
                             return;
@@ -750,13 +760,13 @@ impl eframe::App for Launcher {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     // The game's build, centred in the room between the checkbox and Close.
-                    if let Some((built, commit)) = game::build(&self.program) {
+                    if let Some((built, commit, version)) = game::build(&self.program) {
                         ui.vertical_centered(|ui| {
                             // The two lines centred on the buttons' height (40) too.
                             let lines = 2.0 * ui.text_style_height(&egui::TextStyle::Small) + ui.spacing().item_spacing.y;
                             ui.add_space(((40.0 - lines) / 2.0).max(0.0));
                             ui.label(egui::RichText::new(format!("Build {built}")).small().weak());
-                            ui.label(egui::RichText::new(format!("Commit {commit}")).small().weak());
+                            ui.label(egui::RichText::new(game::commit_label(&commit, &version)).small().weak());
                         });
                     }
                 });

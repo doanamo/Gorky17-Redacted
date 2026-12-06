@@ -25,11 +25,18 @@ pub fn program() -> PathBuf {
 }
 
 /// The game program's build, from `Build.txt` beside it (Source/BuildGame.sh writes it): when it
-/// was built and from which commit ("2026-12-05 18-00-46", "ec91529b5e").
-pub fn build(program: &Path) -> Option<(String, String)> {
+/// was built, from which commit and the port's version ("2026-12-05 18-00-46", "ec91529b5e",
+/// "0.1"; the version empty in a Build.txt written before it was noted).
+pub fn build(program: &Path) -> Option<(String, String, String)> {
     let text = std::fs::read_to_string(program.with_file_name("Build.txt")).ok()?;
     let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).filter(|v| !v.is_empty());
-    Some((field("built ")?.to_string(), field("commit ")?.to_string()))
+    Some((field("built ")?.to_string(), field("commit ")?.to_string(), field("port-version ").unwrap_or_default().to_string()))
+}
+
+/// The commit line the launcher shows for a build: "Commit ec91529b5e v0.1" (no version when
+/// none was noted).
+pub fn commit_label(commit: &str, version: &str) -> String {
+    if version.is_empty() { format!("Commit {commit}") } else { format!("Commit {commit} v{version}") }
 }
 
 /// A folder setting's value as the runtime takes it: from the root, or a full path; an empty
@@ -206,6 +213,12 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(game.is_ok());
         assert!(music.unwrap().starts_with("Found 1 music files"));
+    }
+
+    #[test]
+    fn labels_the_commit() {
+        assert_eq!(commit_label("ec91529b5e", "0.1"), "Commit ec91529b5e v0.1");
+        assert_eq!(commit_label("ec91529b5e", ""), "Commit ec91529b5e");
     }
 
     #[test]

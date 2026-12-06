@@ -34,10 +34,11 @@ pub struct Save {
     pub typed: String,
     pub chapter: String,
     /// From its `N.sav.txt`: when it was saved (local time), the build that wrote it and its
-    /// commit; empty without one.
+    /// commit and version; empty without one (no version in saves written before it was noted).
     pub saved: String,
     pub built: String,
     pub commit: String,
+    pub version: String,
 }
 
 impl Save {
@@ -88,6 +89,7 @@ pub fn list(folder: &Path) -> Vec<Save> {
                 saved: field("saved "),
                 built: field("built "),
                 commit: field("commit "),
+                version: field("port-version "),
             })
         })
         .collect();
@@ -158,9 +160,9 @@ mod tests {
         // The wide picture when there is one, else the load menu's.
         assert_eq!((saves[0].picture.clone(), saves[1].picture.clone()), (folder.join("31.bmp"), folder.join("2.wide.bmp")));
         assert_eq!((saves[1].typed.as_str(), saves[1].chapter.as_str()), ("Łódź", "04_city"));
-        std::fs::write(folder.join("31.sav.txt"), "# comment\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\n").unwrap();
+        std::fs::write(folder.join("31.sav.txt"), "# comment\nsaved 2026-12-05 21-30-19\nbuilt 2026-12-05 21-29-52\ncommit e9c52c0d00\nport-version 0.1\n").unwrap();
         let quick = &list(&folder)[0];
-        assert_eq!((quick.label.as_str(), quick.typed.as_str(), quick.saved.as_str(), quick.built.as_str(), quick.commit.as_str()), ("Quick save", "", "2026-12-05 21-30-19", "2026-12-05 21-29-52", "e9c52c0d00"));
+        assert_eq!((quick.label.as_str(), quick.typed.as_str(), quick.saved.as_str(), quick.built.as_str(), quick.commit.as_str(), quick.version.as_str()), ("Quick save", "", "2026-12-05 21-30-19", "2026-12-05 21-29-52", "e9c52c0d00", "0.1"));
         // Deleting takes every file of the save and leaves the others.
         delete(&folder, &list(&folder)[1]).unwrap();
         let mut left: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();

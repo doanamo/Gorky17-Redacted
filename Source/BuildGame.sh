@@ -267,24 +267,25 @@ GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --
 # Never overwrite the file of a running program in place: macOS kills it. Copy to a new file and
 # rename it over the old one: the rename is atomic (a relaunch at any moment finds a whole program),
 # the old file stays with the running game until it quits, and the next start gets the new one.
-# An unchanged program is left alone. Beside it, Build.txt says when it was built and from which
-# commit ("+changes": the checkout had uncommitted changes to tracked files), which battle replays
+# An unchanged program is left alone. Beside it, Build.txt says when it was built, from which
+# commit and the port's version (Source/Version.txt) ("+changes": the checkout had uncommitted changes to tracked files), which battle replays
 # record and the launcher shows; kept in a file so a new commit doesn't recompile the runtime. An
 # unchanged program keeps its date and commit, unless the commit was "+changes" (the changes now
 # committed: the same program from that commit).
 commit="$(git rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
 git diff --quiet HEAD 2>/dev/null || commit="$commit+changes"
+version="$(tr -d '[:space:]' < Source/Version.txt)"  # compiled into the program too (settings::VERSION)
 info="$build/Build.txt"
 if cmp -s Source/Runtime/target/release/gorky17 "$build/Game"; then
     echo "program: $build/Game (unchanged)"
     old_commit="$(sed -n 's/^commit //p' "$info" 2>/dev/null)"
     old_built="$(sed -n 's/^built //p' "$info" 2>/dev/null)"
     case "$old_commit" in
-        ""|*+changes) printf 'built %s\ncommit %s\n' "${old_built:-$(date '+%Y-%m-%d %H-%M-%S')}" "$commit" > "$info" ;;
+        ""|*+changes) printf 'built %s\ncommit %s\nport-version %s\n' "${old_built:-$(date '+%Y-%m-%d %H-%M-%S')}" "$commit" "$version" > "$info" ;;
     esac
 else
     cp Source/Runtime/target/release/gorky17 "$build/Game.new"
-    printf 'built %s\ncommit %s\n' "$(date '+%Y-%m-%d %H-%M-%S')" "$commit" > "$info"
+    printf 'built %s\ncommit %s\nport-version %s\n' "$(date '+%Y-%m-%d %H-%M-%S')" "$commit" "$version" > "$info"
     mv -f "$build/Game.new" "$build/Game"
     echo "program: $build/Game (updated, commit $commit)"
 fi

@@ -19,6 +19,8 @@ pub struct Replay {
     /// (empty in a replay recorded before builds were noted).
     pub built: String,
     pub commit: String,
+    /// The port's version that recorded it (empty in a replay recorded before it was noted).
+    pub version: String,
     /// Whether the battle began a new game (`--level` starts it).
     new_game: bool,
     /// The turn boundaries recorded, in play order.
@@ -56,6 +58,7 @@ fn read(folder: &Path) -> Option<Replay> {
         recorded: field("recorded ").unwrap_or_default(),
         built: field("built ").unwrap_or_default(),
         commit: field("commit ").unwrap_or_default(),
+        version: field("port-version ").unwrap_or_default(),
         new_game: text.lines().any(|l| l.trim() == "entered new-game"),
         turns,
         written,
@@ -170,12 +173,12 @@ mod tests {
     fn reads_a_replay() {
         let folder = std::env::temp_dir().join(format!("launcher-replay-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let text = "# Gorky 17 battle replay\nversion 1\nlevel 05__lab_generatorentrance\nentered new-game\nrecorded 2026-12-05 03-40-06\nbuilt 2026-12-05 03-30-00\ncommit 0123456789\nturn start seed 0x1 snapshot turns/000-start.txt\nturn 1 heroes seed 0x1 snapshot x\nwalk sullivan 7 11\nturn 1 enemies seed 0x2 snapshot y\n";
+        let text = "# Gorky 17 battle replay\nversion 1\nlevel 05__lab_generatorentrance\nentered new-game\nrecorded 2026-12-05 03-40-06\nbuilt 2026-12-05 03-30-00\ncommit 0123456789\nport-version 0.1\nturn start seed 0x1 snapshot turns/000-start.txt\nturn 1 heroes seed 0x1 snapshot x\nwalk sullivan 7 11\nturn 1 enemies seed 0x2 snapshot y\n";
         std::fs::write(folder.join("replay.txt"), text).unwrap();
         let replay = read(&folder).unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!((replay.level.as_str(), replay.recorded.as_str(), replay.new_game), ("05__lab_generatorentrance", "2026-12-05 03-40-06", true));
-        assert_eq!((replay.built.as_str(), replay.commit.as_str()), ("2026-12-05 03-30-00", "0123456789"));
+        assert_eq!((replay.built.as_str(), replay.commit.as_str(), replay.version.as_str()), ("2026-12-05 03-30-00", "0123456789", "0.1"));
         let points: Vec<_> = replay.turns.iter().map(|t| t.point.as_str()).collect();
         assert_eq!(points, ["start", "1h", "1e"]);
         assert_eq!(replay.turns[2].label, "Turn 1, enemies");

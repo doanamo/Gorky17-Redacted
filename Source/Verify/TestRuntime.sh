@@ -149,7 +149,7 @@ group_smoke() {
     cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
     expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "9 passed"
-    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "11 passed"
+    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "12 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
     Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1
@@ -437,7 +437,7 @@ group_save() {
     local d="$out/save"; mkdir -p "$d"
     make_battle_save "$d"
     local R="$d/battle_save.txt"
-    expect "battle save: made in slot 1"       "$code $(cd "$d/BattleSaves" && ls 1.* | paste -sd, -)" "4 1.bmp,1.sav,1.sav.dat"
+    expect "battle save: made in slot 1"       "$code $(cd "$d/BattleSaves" && ls 1.* | paste -sd, -)" "4 1.bmp,1.sav,1.sav.dat,1.sav.txt,1.wide.bmp"
     # The cutscene is skipped with Escape, scripted to wait for the video (input.rs, "video"): the
     # game's player stops on Escape, Space or a mouse button (play_video, f_00436ae0).
     expect "battle save: Escape skips the cutscene" "$(grep -E '^  script at frame 200, in a video: |^gorky17: video "' "$R" | sed -E 's/^gorky17: video "[^"]*\\([a-z]+\.asf)".*/\1/; s/^  script at frame 200, in a video: //' | paste -sd, -)" "introkon.asf,Key(Escape, true),Key(Escape, false)"
@@ -540,7 +540,7 @@ group_replay() {
     local rec; rec="$(find "$d/saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "first battle recorded: entered from its save, start save copied" "$(grep '^entered ' "$rec/replay.txt") $(ls "$rec" | grep -c '^start\.')" "entered save 2"
     expect "first battle recorded: turns" "$(grep '^turn ' "$rec/replay.txt" | cut -d' ' -f2-3 | paste -sd, -)" "start seed,1 heroes,1 enemies,2 heroes,2 enemies,3 heroes"
-    expect "first battle recorded: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded|built|commit) ' | cut -d' ' -f1-2 | paste -sd, -)" \
+    expect "first battle recorded: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded|built|commit|port-version) ' | cut -d' ' -f1-2 | paste -sd, -)" \
         "walk sullivan,attack sullivan,end seed,defend sullivan,end seed"
     expect "first battle recorded: a snapshot a turn" "$(ls "$rec/turns" | paste -sd, -)" \
         "000-start.txt,001-enemies.txt,001-heroes.txt,002-enemies.txt,002-heroes.txt,003-heroes.txt"
@@ -616,7 +616,7 @@ group_replay() {
     expect "level-up: its line, Sullivan's level, luck and accuracy" \
         "$(grep '^levelup ' "$rec/replay.txt" | sed 's/ seed .*//') $(awk '/^hero sullivan/{p=1; next} /^[a-z]/{p=0} p && /var (level|luck|accuracy) /{print $3}' "$rec/turns/001-enemies.txt" | paste -sd' ' -)" \
         "levelup sullivan 0 0 2 1 0 0 f91 f32 2"
-    expect "level-up: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded|built|commit) ' | cut -d' ' -f1-2 | paste -sd, -)" \
+    expect "level-up: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded|built|commit|port-version) ' | cut -d' ' -f1-2 | paste -sd, -)" \
         "walk sullivan,attack sullivan,levelup sullivan,select ovitz,end seed,defend ovitz,end seed"
     expect "level-up: played" "$(play "$d/levelup_play.txt" - --deterministic)" "code 0: 6 turn boundaries compared, 0 differed"
     expect "level-up: its own replay the same" "$(same_replay "$rec" "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)")" yes

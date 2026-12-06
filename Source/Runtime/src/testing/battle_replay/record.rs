@@ -107,7 +107,7 @@ pub fn begin(level: &str, saved: bool) {
     eprintln!("gorky17: replay: recording {}", dir.display());
     *RECORDER.lock().unwrap() = Some(Recorder { dir, file, items: BTreeMap::new(), holding: BTreeMap::new(), base: None, pictured: false });
     write("# Gorky 17 battle replay (RUNTIME.md, \"Battle replays\"; Source/Verify/Repro/ReplayBattle.sh plays it)");
-    for (key, value) in [("version", "1".to_string()), ("level", word(level)), ("entered", entered.into()), ("recorded", stamp), ("built", built), ("commit", commit)] {
+    for (key, value) in [("version", "1".to_string()), ("level", word(level)), ("entered", entered.into()), ("recorded", stamp), ("built", built), ("commit", commit), ("port-version", settings::VERSION.to_string())] {
         write(&Line::Header(key.into(), value).to_string());
     }
 }

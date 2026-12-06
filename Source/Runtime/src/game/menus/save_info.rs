@@ -47,7 +47,7 @@ pub fn save(path: GameStr, name: GameStr) -> Flow {
     let date = crate::platform::clock::mac_local_time();
     let saved = format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", date.year, date.month, date.day, date.hour, date.minute, date.second);
     let (built, commit) = build();
-    let text = format!("# Gorky 17 save information (the launcher's Saves tab shows it)\nsaved {saved}\nbuilt {built}\ncommit {commit}\n");
+    let text = format!("# Gorky 17 save information (the launcher's Saves tab shows it)\nsaved {saved}\nbuilt {built}\ncommit {commit}\nport-version {}\n", settings::VERSION);
     let info = file.with_extension("sav.txt");
     let temporary = file.with_extension("sav.txt.tmp");
     if std::fs::write(&temporary, text).and_then(|_| std::fs::rename(&temporary, &info)).is_err() {
