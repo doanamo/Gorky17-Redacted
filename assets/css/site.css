@@ -59,7 +59,7 @@ p, li { max-width: 68ch; }
 .btn { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 22px; font: 600 19px/1 var(--head); text-decoration: none;
   background: var(--accent); color: #fff; border: 2px solid var(--accent); }
 .btn:hover { background: #d9553b; border-color: #d9553b; }
-.ico { width: 20px; height: 20px; flex: none; background: currentColor; -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
+.ico { width: 20px; height: 20px; flex: none; fill: currentColor; }
 .btn-off { background: var(--panel-2); border-color: var(--line); color: var(--muted); cursor: not-allowed; }
 .btn-ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 .btn-ghost:hover { background: var(--panel-2); border-color: var(--muted); }
