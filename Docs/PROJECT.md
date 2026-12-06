@@ -38,6 +38,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Tools/Recompiler/` | The recompiler (Rust), `Design.md`, `TestRecompiler.sh` | Yes |
 | `Tools/Bindings/` | Generates the committed `Source/Runtime/src/platform/mac/ffmpeg_bindings.rs` (bindgen) | Yes |
 | `Tools/LinkWorktree.sh` | Prepares a git worktree to build and run the game (what it links and clones: its header) | Yes |
+| `Tools/CleanWorktrees.sh` | Removes finished worktrees and branches, those already on main (what it keeps: its header) | Yes |
 | `Source/Native/` | Hand-written C: `include/guest.h`, exceptions, copied and generated code, memory guard, `hooks.txt` (width patches); tests in `tests/` | Yes |
 | `Source/Bridge/` | The bridge (Rust): the guest CPU and memory, and the game's functions, globals and objects as named, typed items (`src/lib.rs`; the game's function names live here); `macros/`: its declaration attributes (syn, quote) | Yes |
 | `Source/Runtime/` | The Rust runtime (builds `Game`; every switch in `src/main.rs`, every hook in `src/hooks.rs`). `src/`: `platform/` the Windows stand-ins and, under `platform/mac/`, the window, display, cursor, sound and FFmpeg; `render/` the Direct3D path on Metal (`renderer.rs`) and its improvements, with `models/`, `shadows/` and `textures/`; `game/` the game's fixes and improvements by area (`battle`, `items`, `menus`, `motion`, `widescreen`); `testing/` studies and test tools. Metal shaders are `.metal` files next to their module | Yes |
@@ -55,6 +56,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 **Commands:**
 ```bash
 Tools/LinkWorktree.sh                         # in a new worktree: links the main checkout's game and soundtrack folders (when inside it), analysis output and Saves/, clones its build results
+Tools/CleanWorktrees.sh [--dry-run]           # lists the worktrees and claude/* branches already on main (and what it keeps, with why), asks y/n, removes them
 Tools/GameFolder.sh                           # prints the game folder chosen in the launcher (Saves/Settings.ini's game-folder): the build, tests and analysis scripts use it
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
