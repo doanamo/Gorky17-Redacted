@@ -41,24 +41,34 @@ p, li { max-width: 68ch; }
 /* Header */
 .top { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between;
   padding: 12px max(5vw, 16px, (100% - var(--max)) / 2); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+/* Once the header sticks (title.js sets .stuck), a strip of the page's colour reaches up from it. Safari
+   on iOS 26 draws the page under the status bar above the window's top, where the header alone would
+   leave a band of scrolling content showing. Under the title screen the strip would hide the town. */
+.top.stuck::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 160px; background: var(--bg); pointer-events: none; }
 .brand { font: 600 26px/1 var(--head); text-decoration: none; }
 .nav { display: flex; flex-wrap: wrap; gap: 4px 26px; font: 500 22px/1 var(--head); letter-spacing: .02em; }
 .nav a { text-decoration: none; color: var(--muted); padding: 10px 0; }
 .nav a:hover { color: var(--ink); }
 
 /* The title screen: as tall as the window, the logo and one line over the town, and a cue to scroll */
-.title { position: relative; isolation: isolate; overflow: hidden; height: 100vh; height: 100svh; min-height: 460px;
+/* --vh is one hundredth of the window's height as the page opened, and every height of the title
+   screen and its town is given in it. A phone's browser shows more of the page as its toolbar shrinks
+   on scrolling, and some (Safari on iOS 26) change vh then, which would zoom the town; title.js sets
+   --vh once in pixels and again only when the window's width changes (a turned phone) or, with a
+   mouse, its height. Without the script it is svh, the height with the toolbar showing. */
+.title { --vh: 1vh; position: relative; isolation: isolate; overflow: hidden; height: calc(100 * var(--vh)); min-height: 460px;
   padding: 0 max(5vw, 16px); text-align: center; }
 .title::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(to top, var(--bg), rgb(18 20 17 / .7) 30%, rgb(18 20 17 / .3) 65%, transparent) 0 100% / 100% 10vh no-repeat,
+  background: linear-gradient(to top, var(--bg), rgb(18 20 17 / .7) 30%, rgb(18 20 17 / .3) 65%, transparent) 0 100% / 100% calc(10 * var(--vh)) no-repeat,
               radial-gradient(75% 75% at 50% 45%, transparent 55%, rgb(0 0 0 / .1) 70%, rgb(0 0 0 / .28) 86%, rgb(0 0 0 / .42)); }
-.title-text { position: relative; display: grid; gap: 4px; justify-items: center; padding-top: max(72px, 16vh); }
-.scroll-cue { position: absolute; z-index: 1; left: 50%; bottom: 3vh; margin-left: -22px; display: grid; place-items: center;
+.title-text { position: relative; display: grid; gap: 4px; justify-items: center; padding-top: max(72px, calc(16 * var(--vh))); }
+.scroll-cue { position: absolute; z-index: 1; left: 50%; bottom: calc(3 * var(--vh)); margin-left: -22px; display: grid; place-items: center;
   width: 44px; height: 44px; color: var(--ink); opacity: .75; animation: cue 2.4s ease-in-out infinite; }
 .scroll-cue:hover { opacity: 1; }
 @keyframes cue { 50% { transform: translateY(6px); } }
+@supports (height: 1svh) { .title { --vh: 1svh; } }
 
-/* The town behind the title screen. Its sizes follow the window (vh, %), not CSS pixels, so zooming
+/* The town behind the title screen. Its sizes follow the window (--vh, vw, %), not CSS pixels, so zooming
    the page doesn't change it. */
 .backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 /* Film grain over the whole picture: one small tile of noise, drawn once and repeated. It gives the
@@ -77,15 +87,15 @@ p, li { max-width: 68ch; }
 @keyframes glow { from { transform: scaleY(.93); opacity: .8; } to { transform: scaleY(1.07); opacity: 1; } }
 /* The moon behind the overcast, low over the town's right side: a wide halo and a veiled disc. Its
    place follows the window's height like the town's, and stays inside a narrow window. */
-.backdrop-moon { position: absolute; left: min(50% + 58vh, 84%); bottom: 42vh; width: 0; height: 0; }
+.backdrop-moon { position: absolute; left: min(50% + calc(58 * var(--vh)), 84%); bottom: calc(42 * var(--vh)); width: 0; height: 0; }
 .backdrop-moon::before, .backdrop-moon::after { content: ""; position: absolute; border-radius: 50%; }
-.backdrop-moon::before { inset: -46vh; background: radial-gradient(closest-side, rgb(168 186 172 / 0.200) 0%, rgb(168 186 172 / 0.196) 8%, rgb(168 186 172 / 0.185) 17%, rgb(168 186 172 / 0.169) 25%, rgb(168 186 172 / 0.148) 33%, rgb(168 186 172 / 0.125) 42%, rgb(168 186 172 / 0.100) 50%, rgb(168 186 172 / 0.075) 58%, rgb(168 186 172 / 0.052) 67%, rgb(168 186 172 / 0.031) 75%, rgb(168 186 172 / 0.015) 83%, rgb(168 186 172 / 0.004) 92%, rgb(168 186 172 / 0.000) 100%); }
-.backdrop-moon::after { inset: -2.6vh; background: radial-gradient(closest-side, rgb(214 222 204 / .42) 0%, rgb(206 216 198 / .34) 58%, rgb(190 204 188 / .14) 80%, rgb(180 196 182 / .04) 93%, rgb(180 196 182 / 0)); }
+.backdrop-moon::before { inset: calc(-46 * var(--vh)); background: radial-gradient(closest-side, rgb(168 186 172 / 0.200) 0%, rgb(168 186 172 / 0.196) 8%, rgb(168 186 172 / 0.185) 17%, rgb(168 186 172 / 0.169) 25%, rgb(168 186 172 / 0.148) 33%, rgb(168 186 172 / 0.125) 42%, rgb(168 186 172 / 0.100) 50%, rgb(168 186 172 / 0.075) 58%, rgb(168 186 172 / 0.052) 67%, rgb(168 186 172 / 0.031) 75%, rgb(168 186 172 / 0.015) 83%, rgb(168 186 172 / 0.004) 92%, rgb(168 186 172 / 0.000) 100%); }
+.backdrop-moon::after { inset: calc(-2.6 * var(--vh)); background: radial-gradient(closest-side, rgb(214 222 204 / .42) 0%, rgb(206 216 198 / .34) 58%, rgb(190 204 188 / .14) 80%, rgb(180 196 182 / .04) 93%, rgb(180 196 182 / 0)); }
 /* Clouds: two banks of overcast drifting across the sky and the moon at different speeds, pale where
    the moon lights them. Each is drawn at half size and shown doubled
    (they are soft, and a small picture costs less memory), twice the window's width with a pattern
    that repeats at half of it, so sliding it by half loops seamlessly; it moves only by transform. */
-.backdrop-clouds { position: absolute; inset: 0 0 22vh; overflow: hidden; }
+.backdrop-clouds { position: absolute; inset: 0 0 calc(22 * var(--vh)); overflow: hidden; }
 .backdrop-clouds i { position: absolute; left: 0; top: 0; width: 100%; height: 50%; transform: scale(2); transform-origin: 0 0; will-change: transform;
   background: radial-gradient(36% 12% at 38% 52%, rgb(140 154 144 / 0.130), rgb(140 154 144 / 0.104) 20%, rgb(140 154 144 / 0.059) 44%, rgb(140 154 144 / 0.019) 66%, rgb(140 154 144 / 0) 86%),
               radial-gradient(28% 9% at 72% 40%, rgb(140 154 144 / 0.110), rgb(140 154 144 / 0.088) 20%, rgb(140 154 144 / 0.050) 44%, rgb(140 154 144 / 0.017) 66%, rgb(140 154 144 / 0) 86%),
@@ -95,7 +105,7 @@ p, li { max-width: 68ch; }
 @keyframes clouds { from { transform: scale(2); } to { transform: scale(2) translateX(-50%); } }
 /* Smoke: a few large soft plumes that rise, swell slowly and lean to the left with the wind. They move only by transform and
    opacity, which the browser composites without repainting. */
-.backdrop-smoke i { position: absolute; bottom: 10vh; width: 70vh; height: 70vh; margin-left: -35vh; border-radius: 50%;
+.backdrop-smoke i { position: absolute; bottom: calc(10 * var(--vh)); width: calc(70 * var(--vh)); height: calc(70 * var(--vh)); margin-left: calc(-35 * var(--vh)); border-radius: 50%;
   background: radial-gradient(closest-side, rgb(30 32 30 / .4), rgb(30 32 30 / .18) 55%, transparent);
   opacity: 0; animation: smoke 80s linear infinite; will-change: transform, opacity; }
 .backdrop-smoke i:nth-child(1) { left: 12%; animation-delay: 0s; }
@@ -104,24 +114,24 @@ p, li { max-width: 68ch; }
 .backdrop-smoke i:nth-child(4) { left: 84%; animation-delay: -33s; animation-duration: 58s; }
 .backdrop-smoke i:nth-child(5) { left: 50%; animation-delay: -40s; animation-duration: 64s; }
 @keyframes smoke {
-  0% { transform: translate(0, 10vh) scale(.5); opacity: 0; }
+  0% { transform: translate(0, calc(10 * var(--vh))) scale(.5); opacity: 0; }
   15% { opacity: 1; }
-  100% { transform: translate(-14vh, -75vh) scale(1.6); opacity: 0; } }
+  100% { transform: translate(calc(-14 * var(--vh)), calc(-75 * var(--vh))) scale(1.6); opacity: 0; } }
 /* A column of black smoke from the fire a little left of the town's middle (where a phone still shows it), behind the nearer houses like the fire
    itself: thick where it comes up over their roofs, it rises a little, then leans away to the left
    with the wind, widening and thinning. A chain of soft puffs follows one path one after another;
    they move only by transform and opacity. The fire's place is given in the town picture's own
    units (--u is one of them on screen, as the picture is fitted). */
-.backdrop { --u: max(48vh / 700, 100vw / 2400); }
+.backdrop { --u: max(calc(48 * var(--vh)) / 700, 100vw / 2400); }
 .backdrop-plume, .backdrop-fire { position: absolute; left: calc(50% - 200 * var(--u)); bottom: calc(80 * var(--u)); }
 /* The fire itself, between the far rows of the town and the nearer ones (city-front.svg), whose houses
    stand dark against it, as a lens would catch it: a hot core in a warm halo and a thin streak of flare to
    both sides. Halo and streak flicker at paces of their own, by opacity and size only. */
 .backdrop-fire::before, .backdrop-fire::after { content: ""; position: absolute; left: 0; bottom: 0; will-change: transform, opacity; }
-.backdrop-fire::before { width: 24vh; height: 17vh; margin: 0 0 -8.5vh -12vh; border-radius: 50%;
+.backdrop-fire::before { width: calc(24 * var(--vh)); height: calc(17 * var(--vh)); margin: 0 0 calc(-8.5 * var(--vh)) calc(-12 * var(--vh)); border-radius: 50%;
   background: radial-gradient(closest-side, rgb(255 236 196 / 1), rgb(255 204 124 / .97) 9%, rgb(250 156 72 / .72) 23%, rgb(228 114 50 / .38) 45%, rgb(204 90 42 / .13) 72%, rgb(196 84 40 / 0));
   animation: flare 1.7s linear infinite; }
-.backdrop-fire::after { width: 44vh; height: 1.1vh; margin: 0 0 -.55vh -22vh; border-radius: 50%;
+.backdrop-fire::after { width: calc(44 * var(--vh)); height: calc(1.1 * var(--vh)); margin: 0 0 calc(-.55 * var(--vh)) calc(-22 * var(--vh)); border-radius: 50%;
   background: radial-gradient(closest-side, rgb(255 214 150 / .95), rgb(255 168 90 / .5) 16%, rgb(236 128 60 / .2) 44%, rgb(214 104 48 / .06) 72%, rgb(214 104 48 / 0));
   animation: flare 2.3s linear infinite reverse; }
 @keyframes flare {
@@ -136,32 +146,32 @@ p, li { max-width: 68ch; }
   79% { opacity: .58; transform: scale(.92); }
   90% { opacity: .84; transform: scale(1.02); }
   100% { opacity: .78; transform: scale(1); } }
-.backdrop-plume i { position: absolute; left: 0; bottom: 0; width: 11vh; height: 11vh; margin: 0 0 -5.5vh -5.5vh; border-radius: 50%;
+.backdrop-plume i { position: absolute; left: 0; bottom: 0; width: calc(11 * var(--vh)); height: calc(11 * var(--vh)); margin: 0 0 calc(-5.5 * var(--vh)) calc(-5.5 * var(--vh)); border-radius: 50%;
   background: radial-gradient(closest-side, rgb(10 12 11 / .6), rgb(11 13 12 / .45) 28%, rgb(13 15 14 / .22) 56%, rgb(14 16 15 / .07) 80%, rgb(14 16 15 / 0));
   opacity: 0; animation: plume 24s linear infinite; will-change: transform, opacity; }
-.backdrop-plume i:nth-child(2) { animation-delay: -1.00s; margin: 0 0 -4.6vh -7.3vh; }
-.backdrop-plume i:nth-child(3) { animation-delay: -2.00s; margin: 0 0 -6.3vh -4.2vh; }
-.backdrop-plume i:nth-child(4) { animation-delay: -3.00s; margin: 0 0 -5.1vh -6.5vh; }
-.backdrop-plume i:nth-child(5) { animation-delay: -4.00s; margin: 0 0 -6.8vh -3.7vh; }
-.backdrop-plume i:nth-child(6) { animation-delay: -5.00s; margin: 0 0 -5.5vh -7.0vh; }
-.backdrop-plume i:nth-child(7) { animation-delay: -6.00s; margin: 0 0 -4.6vh -5.0vh; }
-.backdrop-plume i:nth-child(8) { animation-delay: -7.00s; margin: 0 0 -6.3vh -5.5vh; }
-.backdrop-plume i:nth-child(9) { animation-delay: -8.00s; margin: 0 0 -5.1vh -7.3vh; }
-.backdrop-plume i:nth-child(10) { animation-delay: -9.00s; margin: 0 0 -6.8vh -4.2vh; }
-.backdrop-plume i:nth-child(11) { animation-delay: -10.00s; margin: 0 0 -5.5vh -6.5vh; }
-.backdrop-plume i:nth-child(12) { animation-delay: -11.00s; margin: 0 0 -4.6vh -3.7vh; }
-.backdrop-plume i:nth-child(13) { animation-delay: -12.00s; margin: 0 0 -6.3vh -7.0vh; }
-.backdrop-plume i:nth-child(14) { animation-delay: -13.00s; margin: 0 0 -5.1vh -5.0vh; }
-.backdrop-plume i:nth-child(15) { animation-delay: -14.00s; margin: 0 0 -6.8vh -5.5vh; }
-.backdrop-plume i:nth-child(16) { animation-delay: -15.00s; margin: 0 0 -5.5vh -7.3vh; }
-.backdrop-plume i:nth-child(17) { animation-delay: -16.00s; margin: 0 0 -4.6vh -4.2vh; }
-.backdrop-plume i:nth-child(18) { animation-delay: -17.00s; margin: 0 0 -6.3vh -6.5vh; }
-.backdrop-plume i:nth-child(19) { animation-delay: -18.00s; margin: 0 0 -5.1vh -3.7vh; }
-.backdrop-plume i:nth-child(20) { animation-delay: -19.00s; margin: 0 0 -6.8vh -7.0vh; }
-.backdrop-plume i:nth-child(21) { animation-delay: -20.00s; margin: 0 0 -5.5vh -5.0vh; }
-.backdrop-plume i:nth-child(22) { animation-delay: -21.00s; margin: 0 0 -4.6vh -5.5vh; }
-.backdrop-plume i:nth-child(23) { animation-delay: -22.00s; margin: 0 0 -6.3vh -7.3vh; }
-.backdrop-plume i:nth-child(24) { animation-delay: -23.00s; margin: 0 0 -5.1vh -4.2vh; }
+.backdrop-plume i:nth-child(2) { animation-delay: -1.00s; margin: 0 0 calc(-4.6 * var(--vh)) calc(-7.3 * var(--vh)); }
+.backdrop-plume i:nth-child(3) { animation-delay: -2.00s; margin: 0 0 calc(-6.3 * var(--vh)) calc(-4.2 * var(--vh)); }
+.backdrop-plume i:nth-child(4) { animation-delay: -3.00s; margin: 0 0 calc(-5.1 * var(--vh)) calc(-6.5 * var(--vh)); }
+.backdrop-plume i:nth-child(5) { animation-delay: -4.00s; margin: 0 0 calc(-6.8 * var(--vh)) calc(-3.7 * var(--vh)); }
+.backdrop-plume i:nth-child(6) { animation-delay: -5.00s; margin: 0 0 calc(-5.5 * var(--vh)) calc(-7.0 * var(--vh)); }
+.backdrop-plume i:nth-child(7) { animation-delay: -6.00s; margin: 0 0 calc(-4.6 * var(--vh)) calc(-5.0 * var(--vh)); }
+.backdrop-plume i:nth-child(8) { animation-delay: -7.00s; margin: 0 0 calc(-6.3 * var(--vh)) calc(-5.5 * var(--vh)); }
+.backdrop-plume i:nth-child(9) { animation-delay: -8.00s; margin: 0 0 calc(-5.1 * var(--vh)) calc(-7.3 * var(--vh)); }
+.backdrop-plume i:nth-child(10) { animation-delay: -9.00s; margin: 0 0 calc(-6.8 * var(--vh)) calc(-4.2 * var(--vh)); }
+.backdrop-plume i:nth-child(11) { animation-delay: -10.00s; margin: 0 0 calc(-5.5 * var(--vh)) calc(-6.5 * var(--vh)); }
+.backdrop-plume i:nth-child(12) { animation-delay: -11.00s; margin: 0 0 calc(-4.6 * var(--vh)) calc(-3.7 * var(--vh)); }
+.backdrop-plume i:nth-child(13) { animation-delay: -12.00s; margin: 0 0 calc(-6.3 * var(--vh)) calc(-7.0 * var(--vh)); }
+.backdrop-plume i:nth-child(14) { animation-delay: -13.00s; margin: 0 0 calc(-5.1 * var(--vh)) calc(-5.0 * var(--vh)); }
+.backdrop-plume i:nth-child(15) { animation-delay: -14.00s; margin: 0 0 calc(-6.8 * var(--vh)) calc(-5.5 * var(--vh)); }
+.backdrop-plume i:nth-child(16) { animation-delay: -15.00s; margin: 0 0 calc(-5.5 * var(--vh)) calc(-7.3 * var(--vh)); }
+.backdrop-plume i:nth-child(17) { animation-delay: -16.00s; margin: 0 0 calc(-4.6 * var(--vh)) calc(-4.2 * var(--vh)); }
+.backdrop-plume i:nth-child(18) { animation-delay: -17.00s; margin: 0 0 calc(-6.3 * var(--vh)) calc(-6.5 * var(--vh)); }
+.backdrop-plume i:nth-child(19) { animation-delay: -18.00s; margin: 0 0 calc(-5.1 * var(--vh)) calc(-3.7 * var(--vh)); }
+.backdrop-plume i:nth-child(20) { animation-delay: -19.00s; margin: 0 0 calc(-6.8 * var(--vh)) calc(-7.0 * var(--vh)); }
+.backdrop-plume i:nth-child(21) { animation-delay: -20.00s; margin: 0 0 calc(-5.5 * var(--vh)) calc(-5.0 * var(--vh)); }
+.backdrop-plume i:nth-child(22) { animation-delay: -21.00s; margin: 0 0 calc(-4.6 * var(--vh)) calc(-5.5 * var(--vh)); }
+.backdrop-plume i:nth-child(23) { animation-delay: -22.00s; margin: 0 0 calc(-6.3 * var(--vh)) calc(-7.3 * var(--vh)); }
+.backdrop-plume i:nth-child(24) { animation-delay: -23.00s; margin: 0 0 calc(-5.1 * var(--vh)) calc(-4.2 * var(--vh)); }
 /* The puffs differ in weight and size, in rhythms that don't coincide, so that uneven lumps travel up
    the stream and its drift shows. */
 .backdrop-plume i:nth-child(3n) { background: radial-gradient(closest-side, rgb(8 10 9 / .8), rgb(9 11 10 / .6) 28%, rgb(12 14 13 / .3) 56%, rgb(14 16 15 / .09) 80%, rgb(14 16 15 / 0)); }
@@ -171,24 +181,24 @@ p, li { max-width: 68ch; }
 .backdrop-plume i:nth-child(7n+3) { scale: 1.12 .8; }
 @keyframes plume {
   0% { transform: translate(0, 0) scale(.36); opacity: 0; }
-  8% { transform: translate(-.5vh, -4vh) scale(.46); opacity: .5; }
-  16% { transform: translate(-1.4vh, -8vh) scale(.56); opacity: 1; }
-  24% { transform: translate(-2.6vh, -12vh) scale(.67); opacity: .74; }
-  55% { transform: translate(-17vh, -23vh) scale(1.5); opacity: .4; }
-  100% { transform: translate(-50vh, -32vh) scale(3.2); opacity: 0; } }
+  8% { transform: translate(calc(-.5 * var(--vh)), calc(-4 * var(--vh))) scale(.46); opacity: .5; }
+  16% { transform: translate(calc(-1.4 * var(--vh)), calc(-8 * var(--vh))) scale(.56); opacity: 1; }
+  24% { transform: translate(calc(-2.6 * var(--vh)), calc(-12 * var(--vh))) scale(.67); opacity: .74; }
+  55% { transform: translate(calc(-17 * var(--vh)), calc(-23 * var(--vh))) scale(1.5); opacity: .4; }
+  100% { transform: translate(calc(-50 * var(--vh)), calc(-32 * var(--vh))) scale(3.2); opacity: 0; } }
 /* The foot of the column is a steady stem of smoke, in two soft pieces that lean with the puffs' path
    and breathe slowly: the puffs fade in inside it, so no single one is seen to appear. */
 .backdrop-plume::before, .backdrop-plume::after { content: ""; position: absolute; left: 0; bottom: 0; border-radius: 50%; will-change: transform, opacity;
   background: radial-gradient(closest-side, rgb(10 12 11 / .9), rgb(10 12 11 / .74) 30%, rgb(12 14 13 / .4) 58%, rgb(14 16 15 / .12) 80%, rgb(14 16 15 / 0));
   animation: stem 7s ease-in-out infinite alternate; }
-.backdrop-plume::before { width: 5.6vh; height: 13vh; margin: 0 0 -3vh -3.1vh; transform-origin: 50% 100%; --lean: -5deg; }
-.backdrop-plume::after { width: 7.4vh; height: 12vh; margin: 0 0 4.6vh -5.2vh; transform-origin: 60% 100%; --lean: -17deg; opacity: .8; animation-duration: 9s; animation-delay: -4s; }
+.backdrop-plume::before { width: calc(5.6 * var(--vh)); height: calc(13 * var(--vh)); margin: 0 0 calc(-3 * var(--vh)) calc(-3.1 * var(--vh)); transform-origin: 50% 100%; --lean: -5deg; }
+.backdrop-plume::after { width: calc(7.4 * var(--vh)); height: calc(12 * var(--vh)); margin: 0 0 calc(4.6 * var(--vh)) calc(-5.2 * var(--vh)); transform-origin: 60% 100%; --lean: -17deg; opacity: .8; animation-duration: 9s; animation-delay: -4s; }
 @keyframes stem { from { transform: rotate(var(--lean)) scaleX(.9); } to { transform: rotate(calc(var(--lean) - 3deg)) scaleX(1.08); } }
 .backdrop-embers { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* Fog: two banks of patchy mist drifting sideways across the foot of the town at different speeds.
    Each is twice the window's width with a pattern that repeats at half of it, so sliding it by half
    loops seamlessly; it moves only by transform, which the browser composites without repainting. */
-.backdrop-fog { position: absolute; inset: auto 0 0; height: 34vh; overflow: hidden; }
+.backdrop-fog { position: absolute; inset: auto 0 0; height: calc(34 * var(--vh)); overflow: hidden; }
 .backdrop-fog i { position: absolute; inset: 0 auto 0 0; width: 200%; will-change: transform;
   background: radial-gradient(28% 40% at 12% 70%, rgb(142 152 138 / .16), transparent 70%),
               radial-gradient(22% 30% at 38% 85%, rgb(142 152 138 / .12), transparent 70%),
@@ -197,7 +207,7 @@ p, li { max-width: 68ch; }
   background-size: 50% 100%; animation: fog 120s linear infinite; }
 .backdrop-fog i:nth-child(2) { top: 30%; opacity: .8; background-position: 25% 0; animation-duration: 75s; animation-direction: reverse; }
 @keyframes fog { to { transform: translateX(-50%); } }
-.backdrop-city { position: absolute; left: 0; bottom: 0; width: 100%; height: 48vh; object-fit: cover; object-position: 50% 100%; }
+.backdrop-city { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(48 * var(--vh)); object-fit: cover; object-position: 50% 100%; }
 /* Paused while the title screen is out of view or the tab hidden (assets/js/title.js) */
 .title.paused *, .title.paused *::before, .title.paused *::after { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { .backdrop-glow::before, .backdrop-clouds i, .backdrop-smoke i, .backdrop-plume i, .backdrop-plume::before, .backdrop-plume::after, .backdrop-fire::before, .backdrop-fire::after, .backdrop-fog i, .scroll-cue { animation: none; } .backdrop-smoke i { opacity: .6; } }
