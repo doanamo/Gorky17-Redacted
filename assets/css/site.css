@@ -75,14 +75,12 @@ p, li { max-width: 68ch; }
     linear-gradient(to top, rgb(150 92 50 / 0.140) 0%, rgb(150 92 50 / 0.137) 3%, rgb(150 92 50 / 0.130) 6%, rgb(150 92 50 / 0.118) 8%, rgb(150 92 50 / 0.104) 11%, rgb(150 92 50 / 0.087) 14%, rgb(150 92 50 / 0.070) 17%, rgb(150 92 50 / 0.053) 20%, rgb(150 92 50 / 0.036) 23%, rgb(150 92 50 / 0.022) 26%, rgb(150 92 50 / 0.010) 28%, rgb(150 92 50 / 0.003) 31%, rgb(150 92 50 / 0.000) 34%);
   animation: glow 16s ease-in-out infinite alternate; }
 @keyframes glow { from { transform: scaleY(.93); opacity: .8; } to { transform: scaleY(1.07); opacity: 1; } }
-/* The moon behind the overcast, low over the town's right side: a wide halo and a veiled disc with a bar of cloud across its foot. Its
+/* The moon behind the overcast, low over the town's right side: a wide halo and a veiled disc. Its
    place follows the window's height like the town's, and stays inside a narrow window. */
 .backdrop-moon { position: absolute; left: min(50% + 58vh, 84%); bottom: 42vh; width: 0; height: 0; }
 .backdrop-moon::before, .backdrop-moon::after { content: ""; position: absolute; border-radius: 50%; }
 .backdrop-moon::before { inset: -46vh; background: radial-gradient(closest-side, rgb(168 186 172 / 0.200) 0%, rgb(168 186 172 / 0.196) 8%, rgb(168 186 172 / 0.185) 17%, rgb(168 186 172 / 0.169) 25%, rgb(168 186 172 / 0.148) 33%, rgb(168 186 172 / 0.125) 42%, rgb(168 186 172 / 0.100) 50%, rgb(168 186 172 / 0.075) 58%, rgb(168 186 172 / 0.052) 67%, rgb(168 186 172 / 0.031) 75%, rgb(168 186 172 / 0.015) 83%, rgb(168 186 172 / 0.004) 92%, rgb(168 186 172 / 0.000) 100%); }
 .backdrop-moon::after { inset: -2.6vh; background: radial-gradient(closest-side, rgb(214 222 204 / .42) 0%, rgb(206 216 198 / .34) 58%, rgb(190 204 188 / .14) 80%, rgb(180 196 182 / .04) 93%, rgb(180 196 182 / 0)); }
-.backdrop-moon i { position: absolute; left: -15vh; top: .7vh; width: 24vh; height: 3vh;   /* a bar of cloud across its foot */
-  background: radial-gradient(closest-side, rgb(16 23 22 / .5), rgb(16 23 22 / .4) 25%, rgb(16 23 22 / .22) 50%, rgb(16 23 22 / .08) 75%, rgb(16 23 22 / 0)); }
 /* Clouds: two banks of overcast drifting across the sky and the moon at different speeds, pale where
    the moon lights them and dark where they are thick. Each is drawn at half size and shown doubled
    (they are soft, and a small picture costs less memory), twice the window's width with a pattern
