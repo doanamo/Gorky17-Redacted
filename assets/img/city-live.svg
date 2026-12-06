@@ -28,11 +28,12 @@
   @keyframes walk { 0% { opacity: .5; } 5% { opacity: 0; } }
   .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }
   .fire.b { animation-duration: 8s; }
-  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }
+  .blaze ellipse { animation: smoulder 10s ease-in-out infinite alternate; }
+  .blaze { fill: url(#blaze); }
   @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }
-  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .walk, .fire, .blaze { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .walk, .fire, .blaze ellipse { animation: none; } }
 </style>
-<g class="blaze"><ellipse cx="1776" cy="601" rx="138" ry="50"/><ellipse cx="1804" cy="616" rx="106" ry="62"/><ellipse cx="1335" cy="573" rx="88" ry="44"/></g>
+<g class="blaze"><ellipse style="animation-duration:7.5s;animation-delay:-4.8s" cx="346" cy="582" rx="112" ry="46"/><ellipse style="animation-duration:11.5s;animation-delay:-10.8s" cx="799" cy="640" rx="103" ry="52"/><ellipse style="animation-duration:7.3s;animation-delay:-1.8s" cx="1143" cy="566" rx="70" ry="53"/><ellipse style="animation-duration:11.8s;animation-delay:-0.6s" cx="1663" cy="561" rx="81" ry="55"/><ellipse style="animation-duration:11.9s;animation-delay:-10.2s" cx="2301" cy="566" rx="113" ry="37"/></g>
 <path class="fire b" d="M1015 602h16v13h-16z"/>
 <path class="fire" d="M397 568v-10a4.5 4.5 0 0 1 9 0v10zM843 602h8v12h-8zM1088 618v-10a4.5 4.5 0 0 1 9 0v10zM2257 581h8v12h-8z"/>
 <path class="fire b" d="M2318 615h8v12h-8z"/>

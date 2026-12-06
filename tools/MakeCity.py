@@ -362,9 +362,13 @@ for i, s, h, gap in ((2, .55, 140, 140), (1, .42, 165, 130)):
 fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) for fx in range(0, W, 12)) \
     + ''.join(r(fx - 3, H - 58, 8, 8) for fx in range(0, W, 120))
 
-# Smouldering fires at the foot of a few buildings.
-blazes = [(rng.uniform(200, W - 200), H - rng.uniform(50, 140), rng.randint(70, 140), rng.randint(36, 70))
-          for _ in range(3)]
+# Smouldering fires at the foot of a few buildings, one in each stretch of the width so that no two
+# glows fall together, from a random stream of their own.
+for _ in range(3):   # stands for the draws of the fires as they were, so the rest keeps its layout
+    rng.uniform(0, 1), rng.uniform(0, 1), rng.randint(0, 1), rng.randint(0, 1)
+blaze_rng = random.Random(SEED + 4000)
+blazes = [(W * (k + blaze_rng.uniform(0.2, 0.8)) / 5, H - blaze_rng.uniform(50, 140), blaze_rng.randint(60, 130),
+           blaze_rng.randint(32, 64), blaze_rng.uniform(7, 14)) for k in range(5)]
 
 fills = [  # body gradient (top, bottom), dark windows, haze over the layer: the game's olive and sepia
     ('#4a4a3c', '#7c5634', '#33301f', .38),
@@ -462,7 +466,8 @@ i, run = lamp_rng.choice(runs)
 live.append(f'<g opacity="{.85 if i == 2 else 1}">' + ''.join(
     f'<path class="walk" style="animation-delay:{k * 3.2:.1f}s" d="{path}"/>' for k, (_, path) in enumerate(run)) + '</g>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
-glows = ''.join(f'<ellipse cx="{x:.0f}" cy="{y:.0f}" rx="{rx}" ry="{ry}"/>' for x, y, rx, ry in blazes)
+glows = ''.join(f'<ellipse style="animation-duration:{dur:.1f}s;animation-delay:-{blaze_rng.uniform(0, dur):.1f}s" '
+                f'cx="{x:.0f}" cy="{y:.0f}" rx="{rx}" ry="{ry}"/>' for x, y, rx, ry, dur in blazes)
 moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->\n'
           '<defs>\n'
           '  <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".7"/>'
@@ -494,9 +499,10 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '  @keyframes walk { 0% { opacity: .5; } 5% { opacity: 0; } }\n'
           '  .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }\n'
           '  .fire.b { animation-duration: 8s; }\n'
-          '  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }\n'
+          '  .blaze ellipse { animation: smoulder 10s ease-in-out infinite alternate; }\n'
+          '  .blaze { fill: url(#blaze); }\n'
           '  @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }\n'
-          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .walk, .fire, .blaze { animation: none; } }\n'
+          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .walk, .fire, .blaze ellipse { animation: none; } }\n'
           '</style>\n'
           + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + '\n'.join(live) + '\n</svg>\n')
 
