@@ -31,8 +31,9 @@
 # them with an earlier run's output folder (made with --out), e.g. a run in the same checkout
 # before the change. Every checkout (a worktree too) writes only to its own Build/. Without a baseline they are only
 # printed ("value"), not counted as checks. Baseline runs are temporary: never commit them.
-# Needs Tools/Analysis/Output (RebuildAnalysis.sh, RunReports.sh: Functions.json, Exceptions.json,
-# Logs/StartupPath.txt) and the game folder chosen in the launcher (Tools/GameFolder.sh).
+# Needs the game folder chosen in the launcher (Tools/GameFolder.sh) with the gorky17.exe that
+# Tools/Analysis/Data was made from (Tools/Analysis/Scripts/AnalysisData.sh). One check of `start`
+# also reads Tools/Analysis/Output/Logs/StartupPath.txt (RunReports.sh) and is skipped without it.
 #
 # Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
 # once per call). `battle`, `cursor`, `aim`, `items`, `direct3d`, `rocket`, `replay` and `smoke` start from the battle save kept for repros
@@ -207,10 +208,15 @@ group_start() {
     # All but one were predicted by the static study (StartupPath.py, an upper bound for what it
     # follows). GetACP isn't: the C runtime reaches its code-page setup through its own table of
     # initializer pointers, and the study doesn't follow calls through pointers.
-    sed -nE 's/^  ([A-Z0-9]+\.DLL) \([0-9]+\): /\1 /p' Tools/Analysis/Output/Logs/StartupPath.txt \
-        | awk '{dll=$1; $1=""; n=split($0, f, ", "); for (i=1;i<=n;i++) { gsub(/^ +| +$/, "", f[i]); print dll "!" f[i] }}' \
-        | sort -u > "$d/functions_predicted.txt"
-    expect "called but not predicted"          "$(comm -23 "$d/functions_before_winmain.txt" "$d/functions_predicted.txt" | paste -sd, -)" 'KERNEL32.DLL!GetACP'
+    local study=Tools/Analysis/Output/Logs/StartupPath.txt
+    if [ -f "$study" ]; then
+        sed -nE 's/^  ([A-Z0-9]+\.DLL) \([0-9]+\): /\1 /p' "$study" \
+            | awk '{dll=$1; $1=""; n=split($0, f, ", "); for (i=1;i<=n;i++) { gsub(/^ +| +$/, "", f[i]); print dll "!" f[i] }}' \
+            | sort -u > "$d/functions_predicted.txt"
+        expect "called but not predicted"          "$(comm -23 "$d/functions_before_winmain.txt" "$d/functions_predicted.txt" | paste -sd, -)" 'KERNEL32.DLL!GetACP'
+    else
+        skip "called but not predicted" 1 "no $study (RunReports.sh)"
+    fi
     expect "game files read before WinMain"    "$(grep -E '^  CreateFileA' $L | sed 's/^  //' | paste -sd, -)" 'CreateFileA("adjust.dat") -> not found,CreateFileA("adjust.kdt") -> opened'
     expect "nothing written (no Saves folder)" "$(test -e "$d/Saves" && echo written || echo none)" none
     # The C runtime's startup uses the heap (heap.rs): 17 HeapAlloc, 150 HeapReAlloc (its exit-function
@@ -866,7 +872,7 @@ group_native() {
     # the generator and its template writers, translated by the recompiler from the original exe.
     local T="$d/GeneratedCode"
     mkdir -p "$T"
-    Tools/Recompiler/target/release/recompiler translate "$game/gorky17.exe" Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$T/ref.c" \
+    Tools/Recompiler/target/release/recompiler translate "$game/gorky17.exe" Tools/Analysis/Data/Functions.json Tools/Analysis/Data/Exceptions.json "$T/ref.c" \
         0x43fae0 0x43fd60 0x43fe40 0x43ff40 0x4400b0 0x4400f0 0x4401b0 0x43ffb0 0x43fdf0 > "$T/translate.txt" 2>&1
     local CCT="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include"
     $CCT Source/Native/tests/test_generated_code.c Source/Native/src/generated_code.c "$T/ref.c" -o "$T/test"

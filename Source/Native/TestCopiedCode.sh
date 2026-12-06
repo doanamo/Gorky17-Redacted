@@ -9,8 +9,8 @@
 # the C is caught. Prints "ok"/"DIFF" lines; exit code 1 if anything differs.
 #
 # Usage (from the project folder): Source/Native/TestCopiedCode.sh [OutputDir]
-# Default output: Build/Tests/CopiedCode. Needs Tools/Analysis/Output/Functions.json and
-# Exceptions.json (RebuildAnalysis.sh, RunReports.sh).
+# Default output: Build/Tests/CopiedCode. Needs the gorky17.exe that Tools/Analysis/Data was made
+# from (Tools/Analysis/Scripts/AnalysisData.sh).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -18,8 +18,9 @@ cd "$root"
 out="${1:-Build/Tests/CopiedCode}"
 mkdir -p "$out"
 EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
-FUNCS=Tools/Analysis/Output/Functions.json
-EXCEPTIONS=Tools/Analysis/Output/Exceptions.json
+FUNCS=Tools/Analysis/Data/Functions.json
+EXCEPTIONS=Tools/Analysis/Data/Exceptions.json
+Tools/Analysis/Scripts/AnalysisData.sh check "$EXE"  # the exe the data was made from, or stop
 RC=Tools/Recompiler/target/release/recompiler
 AN=Tools/Analysis/Analyzer/target/release/analyzer
 CC="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include -ISource/Native/tests"

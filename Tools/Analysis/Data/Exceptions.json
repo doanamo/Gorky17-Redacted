@@ -1,0 +1,187 @@
+{
+ "tryFunctions": [
+  {
+   "entry": "0x004012a0",
+   "stub": "0x00503ef0",
+   "handlers": [
+    "0x004013fd",
+    "0x00401403"
+   ]
+  },
+  {
+   "entry": "0x00403da0",
+   "stub": "0x00503f40",
+   "handlers": [
+    "0x00403e1b"
+   ]
+  },
+  {
+   "entry": "0x00406ab0",
+   "stub": "0x00503ff0",
+   "handlers": [
+    "0x00406b33"
+   ]
+  },
+  {
+   "entry": "0x0040fa10",
+   "stub": "0x00504078",
+   "handlers": [
+    "0x0040fdba"
+   ]
+  },
+  {
+   "entry": "0x00410bb0",
+   "stub": "0x005040fb",
+   "handlers": [
+    "0x00410cb4"
+   ]
+  },
+  {
+   "entry": "0x00411600",
+   "stub": "0x00504150",
+   "handlers": [
+    "0x004117f2"
+   ]
+  },
+  {
+   "entry": "0x004169e0",
+   "stub": "0x0050436b",
+   "handlers": [
+    "0x00416ae4"
+   ]
+  },
+  {
+   "entry": "0x0041d520",
+   "stub": "0x00504413",
+   "handlers": [
+    "0x0041d62e"
+   ]
+  },
+  {
+   "entry": "0x0041eae0",
+   "stub": "0x005044b0",
+   "handlers": [
+    "0x0041eb8b"
+   ]
+  },
+  {
+   "entry": "0x0041f090",
+   "stub": "0x005044e0",
+   "handlers": [
+    "0x0041fe1b",
+    "0x0041fe29"
+   ]
+  },
+  {
+   "entry": "0x0042b730",
+   "stub": "0x0050463b",
+   "handlers": [
+    "0x0042b837"
+   ]
+  },
+  {
+   "entry": "0x0042fe40",
+   "stub": "0x00504690",
+   "handlers": [
+    "0x0042feb6"
+   ]
+  },
+  {
+   "entry": "0x004310f0",
+   "stub": "0x00504723",
+   "handlers": [
+    "0x00431535"
+   ]
+  },
+  {
+   "entry": "0x00431600",
+   "stub": "0x00504730",
+   "handlers": [
+    "0x004316c3",
+    "0x0043177d"
+   ]
+  },
+  {
+   "entry": "0x00432fe0",
+   "stub": "0x005047c8",
+   "handlers": [
+    "0x0043316b"
+   ]
+  },
+  {
+   "entry": "0x00436940",
+   "stub": "0x00504800",
+   "handlers": [
+    "0x00436aae"
+   ]
+  },
+  {
+   "entry": "0x00436ae0",
+   "stub": "0x00504818",
+   "handlers": [
+    "0x00437316",
+    "0x004372c0"
+   ]
+  },
+  {
+   "entry": "0x0044c6c0",
+   "stub": "0x005048c6",
+   "handlers": [
+    "0x0044d283"
+   ]
+  },
+  {
+   "entry": "0x0044d960",
+   "stub": "0x005048d8",
+   "handlers": [
+    "0x0044e183"
+   ]
+  },
+  {
+   "entry": "0x0044e7f0",
+   "stub": "0x005048f8",
+   "handlers": [
+    "0x0044ed90"
+   ]
+  },
+  {
+   "entry": "0x00450050",
+   "stub": "0x00504910",
+   "handlers": [
+    "0x00450148"
+   ]
+  },
+  {
+   "entry": "0x00479b70",
+   "stub": "0x005058e8",
+   "handlers": [
+    "0x00479eb2"
+   ]
+  },
+  {
+   "entry": "0x00492740",
+   "stub": "0x00505bf9",
+   "handlers": [
+    "0x00492b64"
+   ]
+  },
+  {
+   "entry": "0x004ab100",
+   "stub": "0x00506588",
+   "handlers": [
+    "0x004ab390"
+   ]
+  },
+  {
+   "entry": "0x004ae1e0",
+   "stub": "0x00506600",
+   "handlers": [
+    "0x004ae3e8"
+   ]
+  }
+ ],
+ "continuationJumps": [
+  "0x004f62ae"
+ ],
+ "unwindActions": []
+}

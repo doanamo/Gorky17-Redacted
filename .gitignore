@@ -4,8 +4,9 @@
 /Installer/
 /Soundtrack/
 
-# Analysis: our scripts (Tools/Analysis/Scripts, Tools/Analysis/Ghidra/Scripts) and the Ghidra guide are tracked.
-# Everything generated from the copyrighted exe (Ghidra project, logs, exports) goes to
+# Analysis: our scripts (Tools/Analysis/Scripts, Tools/Analysis/Ghidra/Scripts), the Ghidra guide and
+# the recompiler's inputs (Tools/Analysis/Data: addresses and names only) are tracked. Everything
+# else generated from the copyrighted exe (Ghidra project, logs, exports, decompiled code) goes to
 # Tools/Analysis/Output and stays local.
 /Tools/Analysis/Output
 /Tools/Analysis/Backup/

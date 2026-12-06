@@ -17,8 +17,8 @@
 # Usage (from anywhere): Source/BuildGame.sh [--launcher-only] [BuildDir]      default: Build
 #   --launcher-only: only step 7 (RunLauncher.sh, while no game folder is chosen yet)
 # Needs the game folder chosen in the launcher (the setting game-folder, Tools/GameFolder.sh).
-# Needs Tools/Analysis/Output/Functions.json and Exceptions.json (Tools/Analysis/Scripts/RebuildAnalysis.sh and
-# RunReports.sh) and clang; for FFmpeg's first build curl, shasum, tar and make (all part of macOS
+# Needs Tools/Analysis/Data (committed: Functions.json and Exceptions.json, made by Ghidra from GOG's
+# gorky17.exe, which the chosen game must be; Tools/Analysis/Scripts/AnalysisData.sh) and clang; for FFmpeg's first build curl, shasum, tar and make (all part of macOS
 # and its command line tools).
 #
 # FFmpeg: the minimal, LGPL-only FFmpeg the game's videos need (PROJECT.md, "Decisions in force"):
@@ -90,8 +90,9 @@ if $launcher_only; then
 fi
 
 EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
-FUNCS=Tools/Analysis/Output/Functions.json
-EXCEPTIONS=Tools/Analysis/Output/Exceptions.json
+FUNCS=Tools/Analysis/Data/Functions.json
+EXCEPTIONS=Tools/Analysis/Data/Exceptions.json
+Tools/Analysis/Scripts/AnalysisData.sh check "$EXE"  # the exe the data was made from, or stop
 RC=Tools/Recompiler/target/release/recompiler
 CC="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include -I$build/Generated"
 

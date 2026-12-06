@@ -5,8 +5,8 @@
 #   the game's and soundtrack's   links to each file of the folders the settings game-folder and
 #   folders                       soundtrack-folder name, when they are in the project's folder (a full
 #                                 path needs nothing; read-only input: the runtime only reads them)
-#   Tools/Analysis/Output         a link (the build reads Functions.json and Exceptions.json; too big
-#                                 to copy; note: analysis scripts run here would write into the main one)
+#   Tools/Analysis/Output         a link (the analysis and one runtime test read it; too big to copy;
+#                                 note: analysis scripts run here would write into the main one)
 #   Saves                         a link: the user's own saves, shared, so a playthrough can go on
 #                                 with a worktree's build (automated runs only read it: --saves elsewhere)
 #   Replays                       a link: the battle replays the user's games record (made empty in the

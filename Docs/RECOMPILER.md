@@ -4,7 +4,7 @@ How the x86 code of `gorky17.exe` becomes C, and the hand-written C it relies on
 
 ## Commands, inputs and outputs
 - **Code:** `Tools/Recompiler/src/` (Rust, iced-x86); the PE reader and switch-table logic are shared with the analyzer. Commands: `translate` (named functions), `generate` (whole program plus `dispatch.c`; `BuildGame.sh` runs it with `Source/Native/hooks.txt`), `report` (coverage and the x87/MMX forms the game uses), `snippets` (test cases given as machine-code bytes; refuses bytes that don't decode to the named form).
-- **Inputs:** `Functions.json` (Ghidra's functions and ranges) and `Exceptions.json` (`Tools/Analysis/Scripts/ExportExceptions.py`: try blocks, catch handlers, the continuation jump at 0x4f62ae, FuncInfo cleanup actions).
+- **Inputs** (committed in `Tools/Analysis/Data`, made from GOG's `gorky17.exe`, the same in every language; the build stops on any other exe): `Functions.json` (Ghidra's functions and ranges) and `Exceptions.json` (`Tools/Analysis/Scripts/ExportExceptions.py`: try blocks, catch handlers, the continuation jump at 0x4f62ae, FuncInfo cleanup actions).
 - **Output:** one C function per x86 function, each original instruction as a comment. Unsupported input stops with the address and instruction.
 - **Coverage:** every instruction of every function translates (`report` shows 0 untranslated).
 
