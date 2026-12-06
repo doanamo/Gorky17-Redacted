@@ -48,12 +48,12 @@ p, li { max-width: 68ch; }
 /* Hero */
 .hero { padding-top: clamp(28px, 4vw, 56px); }
 .hero-text { display: grid; gap: 4px; margin-bottom: 28px; justify-items: center; text-align: center; }
-.about-text { max-width: 68ch; margin: 0 auto 32px; text-align: justify; hyphens: auto; }
-.about-text p { margin: 0 0 1em; }
-.notice { max-width: 68ch; margin: 0 auto 36px; padding: 16px 20px; background: var(--panel-2); border: 1px solid var(--line); }
+.about-text { margin: 0 0 32px; text-align: justify; hyphens: auto; }
+.about-text p { max-width: none; margin: 0 0 1em; }
+.notice { margin: 0 0 36px; padding: 16px 20px; background: var(--panel-2); border: 1px solid var(--line); }
 .notice h4 { margin: 0 0 6px; font-size: 20px; text-transform: uppercase; letter-spacing: .04em; }
-.notice p { margin: 0; }
-.lede { font-size: clamp(18px, 2vw, 21px); }
+.notice p { max-width: none; margin: 0; }
+.lede { max-width: none; font-size: clamp(18px, 2vw, 21px); }
 .note { font-size: 15px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
 .btn { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 22px; font: 600 19px/1 var(--head); text-decoration: none;
