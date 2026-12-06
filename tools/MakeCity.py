@@ -6,14 +6,14 @@ seed gives the same town), as two pictures laid exactly over each other:
                             each darker and less hazy than the one behind it
   assets/img/city-live.svg  the few things that move, kept apart so that the browser repaints only
                             this small picture when they do: power and telephone lines swaying in
-                            the wind, a few broken street lamps flickering, smouldering fires
+                            the wind, the lamps of the streets near and deep in the town, a few of them failing now and then, smouldering fires
 
 The town is a provincial Eastern European one, deserted and stopped in time, not ablaze: low and
 mid-rise prefab blocks of flats (stairwell boxes and TV aerials on the roofs, balcony bands),
-pre-war tenements with mansard or pitched roofs, cornices and arched windows, two churches with
-onion domes, a factory with a sawtooth roof and stacks, a water tower, two idle cranes, power
+pre-war tenements with mansard or pitched roofs, cornices and arched windows, a church with an
+onion dome, a factory with a sawtooth roof and stacks, a water tower, two idle cranes, power
 pylons and wooden telephone poles, concrete street lamps and an iron fence, bombed-out shells, cottages, sheds and rubble in
-front. Only a scattering of windows is lit, each flickering now and then, and a few lamps that flicker; the only other light is a handful
+front. Only a scattering of windows is lit, each flickering now and then, and the street lamps; the only other light is a handful
 of smouldering fires and the faint rim their glow leaves on the roofs. The motion stops for
 reduced motion.
 
@@ -23,6 +23,7 @@ import random, sys
 W, H = 2400, 700
 SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 17
 rng = random.Random(SEED)
+lamp_rng = random.Random(SEED + 3000)  # the lamps of the deeper streets, likewise
 far_rng = random.Random(SEED + 1000)  # the far row's small details, apart so they don't move the rest
 front_rng = random.Random(SEED + 2000)  # the front row, likewise
 
@@ -266,13 +267,15 @@ def telephone_pole(L, x, h):
     return [top + 9, top + 19]
 
 
-def street_lamp(L, x, h):
-    """A concrete street lamp with a curved arm; returns where its head hangs."""
+def street_lamp(L, x, h, s=1.0):
+    """A concrete street lamp with a curved arm, s times the size of one in the front street;
+    returns where its head hangs."""
     top = H - h
-    L.body.append(r(x, top, 5, h) + r(x - 3, H - 10, 11, 10))
-    L.body.append(f'M{x + 5:.0f} {top + 4:.0f}q16 -14 34 -4l0 4q-18 -9 -34 4z')
-    head = (x + 38, top + 6)
-    L.body.append(f'M{head[0] - 10:.0f} {head[1]:.0f}h20l-4 6h-12z')
+    L.body.append(r(x, top, 5 * s, h) + r(x - 3 * s, H - 10 * s, 11 * s, 10 * s))
+    L.body.append(f'M{x + 5 * s:.1f} {top + 4 * s:.1f}q{16 * s:.1f} {-14 * s:.1f} {34 * s:.1f} {-4 * s:.1f}'
+                  f'l0 {4 * s:.1f}q{-18 * s:.1f} {-9 * s:.1f} {-34 * s:.1f} {4 * s:.1f}z')
+    head = (x + 38 * s, top + 6 * s)
+    L.body.append(f'M{head[0] - 10 * s:.1f} {head[1]:.1f}h{20 * s:.1f}l{-4 * s:.1f} {6 * s:.1f}h{-12 * s:.1f}z')
     return head
 
 
@@ -295,7 +298,6 @@ layers = [Layer() for _ in range(5)]
 far2, far, mid, near, front = layers
 
 skyline(far2, -40, W, 20, 120, 260, 190, 300, tenements=0.25, details=False)
-church(far2, 300, 1.4)
 crane(far2, 1820, 370, flip=True)
 skyline(far, -30, W, 14, 100, 240, 160, 270, tenements=0.3)
 crane(far, 640, 340)
@@ -336,6 +338,25 @@ for a in range(len(pole_x) - 1):
         for dx in (-10, 12):
             span(pole_x[a] + dx, pole_x[a + 1] + dx, y, rng.randint(14, 24))
 lamp_heads = [street_lamp(street, lx + rng.randint(-30, 30), 135) for lx in range(170, W, 360)]
+lamps = [(hx, hy, 1.0, H) for hx, hy in lamp_heads]   # (head x, head y, size, where its light pool ends)
+
+
+def nearer_top(i, x1, x2):
+    """The highest roof of the layers in front of layer i between x1 and x2, or the ground."""
+    return min([top for L in layers[i + 1:] for a, b, top in L.extents if a < x2 and b > x1], default=H)
+
+
+# Lamps of the streets deeper in the town, smaller with distance, set up only where the gaps of the
+# rows in front show their heads, so that lit streets seem to run between the blocks.
+for i, s, h, gap in ((3, .7, 104, 150), (2, .5, 92, 200), (1, .36, 80, 240)):
+    last = -1e9
+    for x in sorted(lamp_rng.uniform(0, W) for _ in range(140)):
+        hx, hy = x + 38 * s, H - h + 6 * s
+        if x - last < gap or nearer_top(i, x - 4, hx + 14 * s) < hy + 10:
+            continue
+        street_lamp(layers[i], x, h, s)
+        lamps.append((hx, hy, s, min(H, nearer_top(i, hx - 60 * s, hx + 60 * s))))
+        last = x
 fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) for fx in range(0, W, 12)) \
     + ''.join(r(fx - 3, H - 58, 8, 8) for fx in range(0, W, 120))
 
@@ -384,20 +405,26 @@ def clear(i, x, y):
 
 
 # The moving picture: each wire sways by stretching its sag a little (scaleY from its hanging line),
-# a few lamps flicker, the fires pulse.
+# the lamps and windows burn and sometimes fail, a light walks along one floor, the fires pulse.
 live = []
 for x1, x2, y, sag in wires:
     mx = (x1 + x2) / 2
     dur = rng.uniform(3, 5.5)
     live.append(f'<path class="wire" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s" '
                 f'd="M{x1:.0f} {y:.0f}Q{mx:.0f} {y + sag * 2:.0f} {x2:.0f} {y:.0f}"/>')
-flicker = rng.sample(range(len(lamp_heads)), 3)
-for k, (hx, hy) in enumerate(lamp_heads):
-    if k in flicker:
-        dur = rng.uniform(4, 9)
-        live.append(f'<g class="lamp" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s">'
-                    f'<path fill="url(#cone)" d="M{hx - 8:.0f} {hy + 6:.0f}L{hx - 60:.0f} {H}H{hx + 60:.0f}L{hx + 8:.0f} {hy + 6:.0f}Z"/>'
-                    f'<ellipse cx="{hx:.0f}" cy="{hy + 6:.0f}" rx="9" ry="3" fill="#ffd890"/></g>')
+# Every lamp is lit, its light falling to the ground or to the roofs in front. Most burn steadily;
+# one in three fails now and then, each on a long cycle of its own: a short stutter, or going out for
+# a while and coming back with a few blinks.
+for k, (hx, hy, s, floor) in enumerate(lamps):
+    kind = lamp_rng.choices(('', ' stutter', ' dying'), (0.66, 0.2, 0.14))[0]
+    dur = lamp_rng.uniform(25, 70)
+    timing = f' style="animation-duration:{dur:.1f}s;animation-delay:-{lamp_rng.uniform(0, dur):.1f}s"' if kind else ''
+    spread = 60 * s * (floor - hy) / (H - hy)
+    live.append(f'<g class="lamp{kind}"{timing}>'
+                f'<path fill="url(#cone)" d="M{hx - 8 * s:.1f} {hy + 5 * s:.1f}L{hx - spread:.1f} {floor:.0f}H{hx + spread:.1f}'
+                f'L{hx + 8 * s:.1f} {hy + 5 * s:.1f}Z"/>'
+                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{14 * s:.1f}" ry="{6 * s:.1f}" fill="url(#halo)"/>'
+                f'<ellipse cx="{hx:.1f}" cy="{hy + 5 * s:.1f}" rx="{8 * s:.1f}" ry="{2.6 * s:.1f}" fill="#ffd890"/></g>')
 # Lit windows in every row where no building in front hides them, dimmer with distance: most keep
 # a steady light that stutters or dies only now and then on a long cycle of its own, a few flicker
 # every few seconds. Mostly warm lamps, some cold tubes.
@@ -410,6 +437,24 @@ for i, count, dim in ((0, 5, .55), (1, 7, .7), (2, 9, .85), (3, 9, 1)):
         lit.append(f'<path class="room{kind}" style="animation-duration:{dur:.1f}s;'
                    f'animation-delay:-{rng.uniform(0, dur):.1f}s" d="{d}"/>')
     live.append(f'<g opacity="{dim}">' + ''.join(lit) + '</g>')
+# Someone is still about: once a minute a light moves along one floor of a block, window by window,
+# and then the floor is dark again.
+rows = {}
+for i in (2, 3):
+    for wx, wy, path in layers[i].panes:
+        if clear(i, wx, wy):
+            rows.setdefault((i, wy), []).append((wx, path))
+runs = []
+for (i, wy), panes in rows.items():
+    panes.sort()
+    run = [panes[0]]
+    for p in panes[1:]:
+        run = run + [p] if p[0] - run[-1][0] <= 16 else [p]
+        if len(run) >= 4:
+            runs.append((i, run[-4:]))
+i, run = lamp_rng.choice(runs)
+live.append(f'<g opacity="{.85 if i == 2 else 1}">' + ''.join(
+    f'<path class="walk" style="animation-delay:{k * 3.2:.1f}s" d="{path}"/>' for k, (_, path) in enumerate(run)) + '</g>')
 fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
 glows = ''.join(f'<ellipse cx="{x:.0f}" cy="{y:.0f}" rx="{rx}" ry="{ry}"/>' for x, y, rx, ry in blazes)
 moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->\n'
@@ -418,13 +463,18 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '<stop offset=".4" stop-color="#ff6a20" stop-opacity=".35"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>\n'
           '  <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd890" stop-opacity=".35"/>'
           '<stop offset="1" stop-color="#ffd890" stop-opacity="0"/></linearGradient>\n'
+          '  <radialGradient id="halo"><stop offset="0" stop-color="#ffd890" stop-opacity=".5"/>'
+          '<stop offset="1" stop-color="#ffd890" stop-opacity="0"/></radialGradient>\n'
           '</defs>\n<style>\n'
           '  .wire { fill: none; stroke: #0d0c0a; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
           '          animation: sway 7s ease-in-out infinite alternate; }\n'
           '  @keyframes sway { from { transform: scaleY(.7); } to { transform: scaleY(1.3); } }\n'
-          '  .lamp { opacity: 0; animation: lamp 6s steps(1) infinite; }\n'
-          '  @keyframes lamp { 0% { opacity: 0; } 8% { opacity: .9; } 10% { opacity: 0; } 12% { opacity: .9; } 30% { opacity: .7; }\n'
-          '                    31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }\n'
+          '  .lamp { opacity: .85; }\n'
+          '  .lamp.stutter { animation: stutter 40s steps(1) infinite; }\n'
+          '  .lamp.dying { animation: dying 40s steps(1) infinite; }\n'
+          '  @keyframes stutter { 0% { opacity: .85; } 80% { opacity: .2; } 80.4% { opacity: .85; } 81% { opacity: .1; } 81.3% { opacity: .85; } }\n'
+          '  @keyframes dying { 0% { opacity: .85; } 55% { opacity: 0; } 72% { opacity: .5; } 72.3% { opacity: 0; } 73.5% { opacity: .7; }\n'
+          '                     73.8% { opacity: 0; } 75% { opacity: .85; } }\n'
           '  .room { fill: #e8a852; opacity: .5; animation: room 24s steps(1) infinite; }\n'
           '  .room.r { fill: #c9d0a8; opacity: .4; animation-name: tube; }\n'
           '  .room.busy { animation-name: busy; }\n'
@@ -434,11 +484,13 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '                    84% { opacity: 0; } 93% { opacity: .15; } 93.5% { opacity: .5; } }\n'
           '  @keyframes tube { 0% { opacity: .4; } 40% { opacity: 0; } 40.5% { opacity: .4; } 41% { opacity: 0; } 42.5% { opacity: .4; }\n'
           '                    78% { opacity: 0; } 79% { opacity: .3; } 79.4% { opacity: 0; } 80.5% { opacity: .4; } }\n'
+          '  .walk { fill: #e8a852; opacity: 0; animation: walk 64s steps(1) infinite; }\n'
+          '  @keyframes walk { 0% { opacity: .5; } 5% { opacity: 0; } }\n'
           '  .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }\n'
           '  .fire.b { animation-duration: 8s; }\n'
           '  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }\n'
           '  @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }\n'
-          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .fire, .blaze { animation: none; } .lamp { opacity: 0; } }\n'
+          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .room, .walk, .fire, .blaze { animation: none; } }\n'
           '</style>\n'
           + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + '\n'.join(live) + '\n</svg>\n')
 
