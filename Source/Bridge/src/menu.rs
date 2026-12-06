@@ -58,6 +58,30 @@ impl Menu {
         }
         items.item(0).set(Some(item));
     }
+    /// Runs `f` with its first item taken out (the items after it one place up; the count, the
+    /// selection and the first row shown one less), then puts it back as it was.
+    pub fn without_first(self, f: impl FnOnce()) {
+        let (Some(items), count) = (self.items().get(), self.count().get()) else { return f() };
+        if count <= 0 {
+            return f();
+        }
+        let first = items.item(0).get();
+        let (selected, first_shown) = (self.selected().get(), self.first_shown().get());
+        for i in 1..count as u32 {
+            items.item(i - 1).set(items.item(i).get());
+        }
+        self.count().set(count - 1);
+        self.selected().set((selected - 1).max(0));
+        self.first_shown().set((first_shown - 1).max(0));
+        f();
+        for i in (1..count as u32).rev() {
+            items.item(i).set(items.item(i - 1).get());
+        }
+        items.item(0).set(first);
+        self.count().set(count);
+        self.selected().set(selected);
+        self.first_shown().set(first_shown);
+    }
 }
 
 impl MenuItem {

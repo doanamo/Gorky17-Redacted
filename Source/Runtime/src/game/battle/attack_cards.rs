@@ -342,11 +342,12 @@ pub fn add_targets(cards: &mut Vec<(Unit, Vec<unit_cards::Row>, Option<i32>)>) {
 }
 
 /// Hook on `location_mode_draw`: the original (the current mode's draw), then the attack's cards
-/// when the mode drew no cards.
+/// when the mode drew no cards and the cards are on (not in a drawing in the original's look,
+/// where drawing them would drop the attack's cards: `targets`).
 pub fn mode_draw() -> Flow {
     DRAWN.with(|d| d.set(false));
     location_mode_draw::original();
-    if !DRAWN.with(|d| d.get()) && ATTACKS.with(|a| !a.borrow().is_empty()) {
+    if unit_cards::enabled() && !DRAWN.with(|d| d.get()) && ATTACKS.with(|a| !a.borrow().is_empty()) {
         unit_cards::draw_cards(Vec::new());
     }
     Flow::Done(())

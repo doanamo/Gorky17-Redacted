@@ -178,8 +178,9 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
     if CHECK.load(Ordering::Relaxed) {
         expect_drawing(&mut s, &f, x, y);
     }
-    if !hardware() {
-        // The game draws it; over a wide frame's scaled panel, the panel's layer gets a hole.
+    if !hardware() || crate::render::original_look::drawing() {
+        // The game draws it (also into a picture in the original's look, render/original_look.rs);
+        // over a wide frame's scaled panel, the panel's layer gets a hole.
         drop(s);
         return match crate::game::widescreen::over_panel_with(|| draw_sprite_frame::original(set, x, y, frame, part)) {
             Some(()) => Flow::Done(()),
@@ -248,7 +249,7 @@ pub fn frame_finished() {
         s.checked.1 += expected.len() as u64;
         s.checked.2 += wrong.len() as u64;
     }
-    if !hardware() {
+    if !hardware() || crate::render::original_look::drawing() {
         return;
     }
     let frames = std::mem::take(&mut s.drawn.frames);

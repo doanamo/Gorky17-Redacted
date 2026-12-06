@@ -51,7 +51,7 @@ use bridge::input::{LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, mouse_button_pr
 use bridge::interface::item_tooltip_set;
 use bridge::items::{Item, KIND_AMMO, KIND_ARMOUR, PLACE_BAG, PLACE_HAND, find_owner_item_stack, item_set_place};
 use bridge::panel::{
-    ITEM_LIST_CELL, ITEM_LIST_OPEN, ITEM_PICKING, ItemList, ItemListEntry, PANEL_SPRITES, item_list_close, panel_ammo_refresh,
+    ITEM_LIST_CELL, ITEM_LIST_OPEN, ITEM_PICKING, ItemList, ItemListEntry, PANEL_SPRITES, item_list_close, item_list_draw, panel_ammo_refresh,
     scroll_widget_set, scroll_widget_update,
 };
 use bridge::renderer::SCREEN_FORMAT;
@@ -426,8 +426,31 @@ fn draw_ammo(item: Item, hero: Hero, r: (i32, i32, i32, i32)) {
     with_game_str(ammo.to_string().as_bytes(), |text| draw_text_centred(CHARGES_FONT, r.0 + CHARGES_DX, r.1 + CHARGES_DY, text, colour, false));
 }
 
+/// The list as the game draws it, for a drawing in the original's look: four rows with the
+/// ammo and armour entries, no charges, ammo or badges in the cells, the scroll bar at the
+/// game's place counting entries. The scroll bar's fields are put back afterwards.
+fn draw_original(this: ItemList) {
+    let scroll = this.scroll();
+    let fields = [scroll.x(), scroll.y(), scroll.step(), scroll.max(), scroll.track(), scroll.position(), scroll.handle()];
+    let kept = fields.map(|f| f.get());
+    scroll.x().set(this.x().get() as i32 + SCROLL_DX);
+    scroll.y().set(this.y().get() as i32 + SCROLL_DY);
+    scroll.step().set(1);
+    scroll.max().set((this.count().get() - BASE_ROWS).max(0));
+    scroll.track().set(SCROLL_TRACK);
+    scroll_widget_set(scroll, kept[5]);
+    item_list_draw::original(this);
+    for (f, k) in fields.iter().zip(kept) {
+        f.set(k);
+    }
+}
+
 /// Hook on `item_list_draw`.
 pub fn draw(this: ItemList) -> Flow {
+    if crate::render::original_look::drawing() {
+        draw_original(this);
+        return Flow::Done(());
+    }
     let Some(set) = this.sprites().get() else {
         return Flow::Done(());
     };

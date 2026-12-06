@@ -86,6 +86,9 @@ pub struct ScrollWidget {
     /// The position: the first item shown (`scroll_widget_position`).
     #[at(0x34)]
     position: i32,
+    /// Where its handle is along the track, in pixels (`scroll_widget_set` moves it).
+    #[at(0x38)]
+    handle: i32,
 }
 
 #[vtable]

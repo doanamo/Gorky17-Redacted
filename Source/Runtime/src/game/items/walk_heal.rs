@@ -638,7 +638,30 @@ pub fn after_panel_update() {
     let total = queued.unwrap_or_else(|| plan().iter().map(|h| h.amount).sum());
     let mut text = state().texts.get(crate::game::texts::HEAL_PARTY).to_vec();
     text.extend(format!("<cyan> +{total} HP").bytes());
+    *HEAL_TIP.lock().unwrap() = Some((text.clone(), TOOLTIP_TEXT.to_bytes()));
     TOOLTIP_TEXT.set(&text);
+}
+
+/// The heal button's tooltip text last written, and the text it replaced (the original's).
+static HEAL_TIP: Mutex<Option<(Vec<u8>, Vec<u8>)>> = Mutex::new(None);
+
+/// The tooltip the original shows where `text` is shown: what the heal button's tooltip
+/// replaced, when `text` is that tooltip.
+pub fn original_tooltip(text: &[u8]) -> Option<Vec<u8>> {
+    HEAL_TIP.lock().unwrap().as_ref().filter(|(heal, _)| heal == text).map(|(_, before)| before.clone())
+}
+
+/// Runs `draw` with the push button as the original has it out of battle (its shutter shut),
+/// then puts its shutter back: for a drawing in the original's look.
+pub fn as_original(draw: impl FnOnce()) {
+    if state().original_push_button || BATTLE_RUNNING.get() != 0 {
+        return draw();
+    }
+    let shutter = BUTTON_SHUTTERS.shutter(PUSH_BUTTON);
+    let frame = shutter.frame().get();
+    shutter.frame().set(shutter.closed_frame().get() as f32);
+    draw();
+    shutter.frame().set(frame);
 }
 
 /// Every location tick: the next heal of a click, when its time has come.

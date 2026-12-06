@@ -16,8 +16,8 @@
 
 use bridge::crt::{fclose, fopen};
 use bridge::fades::{FADE_LEVEL, fade_to};
-use bridge::menu::{MenuItem, ROOT_MENU, build_main_menu, load_game, menu_to_game};
-use bridge::program::{CURRENT_LEVEL, game_file_path};
+use bridge::menu::{CURRENT_MENU, LOAD_MENU, MenuItem, ROOT_MENU, SAVE_MENU, build_main_menu, load_game, menu_to_game};
+use bridge::program::{CURRENT_LEVEL, CURRENT_SCREEN, SCREEN_MENU, game_file_path};
 use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
 use bridge::{Flow, with_game_str};
 use std::time::SystemTime;
@@ -61,11 +61,27 @@ pub fn build_menu() -> Flow {
     Flow::Done(())
 }
 
+/// The button last added (the menu is built anew each time it is entered).
+static BUTTON: std::sync::Mutex<Option<MenuItem>> = std::sync::Mutex::new(None);
+
 /// Adds the button as the first item of the root menu.
 fn add_button() {
     let callback = crate::platform::kernel32::placeholder(CALLBACK);
     let (Some(item), Some(menu)) = (with_game_str(TEXT, |text| MenuItem::new_button(text, callback)), ROOT_MENU.get()) else { return };
     menu.insert_first(item);
+    *BUTTON.lock().unwrap() = Some(item);
+}
+
+/// Runs `draw` with the menu shown without the items we add first (this button, the quick save
+/// slot of the load and save menus), then puts them back: for a drawing in the original's look.
+pub fn as_original(draw: impl FnOnce()) {
+    let Some(menu) = CURRENT_MENU.get().filter(|_| CURRENT_SCREEN.get() == SCREEN_MENU) else { return draw() };
+    let first = menu.items().get().filter(|_| menu.count().get() > 0).and_then(|items| items.item(0).get());
+    let ours = first.is_some_and(|item| {
+        (Some(menu) == ROOT_MENU.get() && Some(item) == *BUTTON.lock().unwrap())
+            || ((Some(menu) == LOAD_MENU.get() || Some(menu) == SAVE_MENU.get()) && item.save_slot() == Some(crate::game::menus::quick_save::SLOT))
+    });
+    if ours { menu.without_first(draw) } else { draw() }
 }
 
 /// Whether the slot's save file exists (as the load menu checks: it opens).

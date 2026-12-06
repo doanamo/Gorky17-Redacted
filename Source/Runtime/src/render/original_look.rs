@@ -35,15 +35,42 @@ static SQUARES: AtomicBool = AtomicBool::new(false);
 /// pulses, and some of the Software Renderer's 12 patterns along the way read as lines.
 const SQUARE_OPACITY: f32 = 0.5;
 
+/// Set while the moment is drawn again in the original's look for a picture (`draw_twin`: F2 and
+/// the switch's fade), not for the window (`live_frame`).
+static TWIN: AtomicBool = AtomicBool::new(false);
+
+/// True while the moment is drawn again in the original's look for a picture: the port's
+/// messages (quick_save.rs' toast) stay out of it, though the window in the original's look shows
+/// them.
+pub fn drawing_twin() -> bool {
+    TWIN.load(Relaxed)
+}
+
 /// True while the moment is drawn again in the original's look: the port's own additions to the
 /// picture that have no switch of their own (the menu's name and version) stay out of it.
 pub fn drawing() -> bool {
     DRAWING.load(Relaxed)
 }
 
+/// The port's additions to the interface laid out as the original's while `draw` runs, then put
+/// back: the menu items we add, the item list's and the bag's order, the bag's cells, the heal
+/// button's shutter. (The state's switches are still the port's here: each checks its own.)
+fn with_original_interface(draw: impl FnOnce()) {
+    use crate::game::items::{bag_rows, item_order, walk_heal};
+    crate::game::menus::continue_game::as_original(|| {
+        item_order::as_original(|| bag_rows::as_original(|| walk_heal::as_original(draw)))
+    });
+}
+
 /// The port's drawing switches set to the original's while `with_original_look` runs, then put
-/// back: the fields of the state, then the switches kept as atomics.
+/// back: the interface (`with_original_interface`), the fields of the state, then the switches
+/// kept as atomics.
 fn with_original_look(draw: impl FnOnce()) {
+    with_original_interface(|| with_original_state(draw));
+}
+
+/// The state's switches at the original's while `draw` runs.
+fn with_original_state(draw: impl FnOnce()) {
     let s = crate::state();
     macro_rules! original {
         ($($field:ident = $value:expr),* $(,)?) => {{
@@ -80,6 +107,7 @@ fn with_original_look(draw: impl FnOnce()) {
         original_shock_end = true,
         item_stats = false,
         turn_marks = false,
+        original_push_button = true,
     );
 }
 
@@ -138,6 +166,7 @@ fn draw_twin(twin: Twin) -> bool {
     let clock = s.clock.mark();
     let metal = s.ddraw.metal.take();
     *crate::platform::ddraw::TWIN_PICTURE.lock().unwrap() = Some(twin);
+    TWIN.store(true, Relaxed);
     crate::game::widescreen::as_original(|| {
         with_original_look(|| {
             let states = bridge::software::draw_with_software(true);
@@ -149,6 +178,7 @@ fn draw_twin(twin: Twin) -> bool {
             bridge::software::restore_states(&states);
         })
     });
+    TWIN.store(false, Relaxed);
     let drawn = crate::platform::ddraw::TWIN_PICTURE.lock().unwrap().take().is_none();
     let s = crate::state();
     s.ddraw.metal = metal;

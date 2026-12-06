@@ -52,6 +52,39 @@ pub fn arrange() {
     }
 }
 
+/// Runs `draw` with the bag as the game lays it out (the rectangles down the left column, then
+/// the right; the scroll bar counting entries from the row's first), then puts back the rows:
+/// for a drawing in the original's look.
+pub fn as_original(draw: impl FnOnce()) {
+    let s = crate::state();
+    if !s.bag_rows {
+        return draw();
+    }
+    let rect = |k: u32| {
+        let r = BAG_CELLS.rect(k);
+        [r.left(), r.top(), r.right(), r.bottom()]
+    };
+    let rows: Vec<[i32; 4]> = (0..BAG_CELL_COUNT).map(|k| rect(k).map(|v| v.get())).collect();
+    for k in 0..BAG_CELL_COUNT {
+        rect(original_cell(k)).iter().zip(rows[k as usize]).for_each(|(v, value)| v.set(value));
+    }
+    let w = INVENTORY_SCROLL;
+    let fields = [w.max(), w.position(), w.handle()];
+    let kept = fields.map(|f| f.get());
+    let first = first_entry();
+    w.max().set((INVENTORY_BAG_COUNT.get() - BAG_CELL_COUNT as i32).max(0));
+    scroll_widget_set(w, first);
+    s.bag_rows = false;
+    draw();
+    crate::state().bag_rows = true;
+    for (f, k) in fields.iter().zip(kept) {
+        f.set(k);
+    }
+    for k in 0..BAG_CELL_COUNT {
+        rect(k).iter().zip(rows[k as usize]).for_each(|(v, value)| v.set(value));
+    }
+}
+
 /// Before the game's update of a scroll bar: the bag's range in rows of its current entries
 /// (the position kept within it).
 pub fn before_update(w: ScrollWidget) {

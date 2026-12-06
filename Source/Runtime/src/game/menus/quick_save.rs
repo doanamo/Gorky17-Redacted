@@ -78,8 +78,12 @@ pub fn font() -> Option<MenuFont> {
     Some(font)
 }
 
-/// Draws the toast, if one is showing (hook on `tooltip_draw`, before the tooltip).
+/// Draws the toast, if one is showing (hook on `tooltip_draw`, before the tooltip); not into a
+/// picture in the original's look (render/original_look.rs).
 pub fn draw_toast() {
+    if crate::render::original_look::drawing_twin() {
+        return;
+    }
     let Some((text, start)) = TOAST.lock().unwrap().clone() else { return };
     let age = u32::try_from(crate::state().clock.now().saturating_sub(start).as_millis()).unwrap_or(u32::MAX);
     if age >= TOAST_HOLD + TOAST_FADE {

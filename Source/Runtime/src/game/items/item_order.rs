@@ -36,8 +36,9 @@ use crate::state;
 use bridge::heroes::{ACTIVE_HERO, Hero};
 use bridge::inventory::{INVENTORY_BAG, INVENTORY_BAG_COUNT, INVENTORY_BAG_COUNTS, INVENTORY_HERO, inventory_bag_fill};
 use bridge::items::{EXPLOSIVES, Item, KIND_AMMO, KIND_PLAIN};
-use bridge::panel::{ItemList, item_list_fill_and_sort};
+use bridge::panel::{ITEM_LIST, ItemList, ItemListEntry, item_list_fill_and_sort};
 use bridge::Flow;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A hash of the order last printed (--trace).
@@ -167,12 +168,59 @@ fn places(list: &str, infos: &[Entry], hero: Option<Hero>) -> Option<Vec<usize>>
     (!original).then_some(places)
 }
 
+/// The game's own order of the item list's entries and of the bag's items with their counts,
+/// as last filled (for the original's look, `as_original`).
+static LIST_ORDER: Mutex<Vec<Option<ItemListEntry>>> = Mutex::new(Vec::new());
+static BAG_ORDER: Mutex<Vec<(Option<Item>, i32)>> = Mutex::new(Vec::new());
+
+/// Whether `now` holds the same entries as `game` (in any order).
+fn same_entries<T: PartialEq>(game: &[T], now: &[T]) -> bool {
+    game.len() == now.len() && game.iter().all(|g| now.contains(g))
+}
+
+/// Runs `draw` with the item list and the bag in the game's own order (when they still hold the
+/// entries they were filled with), then puts the new order back: for a drawing in the
+/// original's look.
+pub fn as_original(draw: impl FnOnce()) {
+    if state().original_item_order {
+        return draw();
+    }
+    let list = ITEM_LIST.entries().get().map(|e| (e, ITEM_LIST.count().get().max(0) as u32));
+    let list_now: Vec<_> = list.map_or(Vec::new(), |(e, n)| (0..n).map(|i| e.entry(i).get()).collect());
+    let list_game = LIST_ORDER.lock().unwrap().clone();
+    let list = list.filter(|_| list_game != list_now && same_entries(&list_game, &list_now));
+    let bag = INVENTORY_BAG.get().zip(INVENTORY_BAG_COUNTS.get());
+    let n = INVENTORY_BAG_COUNT.get().max(0) as u32;
+    let bag_now: Vec<_> = bag.map_or(Vec::new(), |(items, counts)| (0..n).map(|i| (items.item(i).get(), counts.count(i).get())).collect());
+    let bag_game = BAG_ORDER.lock().unwrap().clone();
+    let bag = bag.filter(|_| bag_game != bag_now && same_entries(&bag_game, &bag_now));
+    let set_list = |order: &[Option<ItemListEntry>]| {
+        if let Some((entries, _)) = list {
+            order.iter().enumerate().for_each(|(i, e)| entries.entry(i as u32).set(*e));
+        }
+    };
+    let set_bag = |order: &[(Option<Item>, i32)]| {
+        if let Some((items, counts)) = bag {
+            for (i, (item, count)) in order.iter().enumerate() {
+                items.item(i as u32).set(*item);
+                counts.count(i as u32).set(*count);
+            }
+        }
+    };
+    set_list(&list_game);
+    set_bag(&bag_game);
+    draw();
+    set_list(&list_now);
+    set_bag(&bag_now);
+}
+
 /// Hook replacing `item_list_fill_and_sort`: the original, then its entries in the new order.
 pub fn fill_item_list(list: ItemList) -> Flow<()> {
     item_list_fill_and_sort::original(list);
     let Some(entries) = list.entries().get() else { return Flow::Done(()) };
     let count = list.count().get().max(0) as u32;
     let old: Vec<_> = (0..count).map(|i| entries.entry(i).get()).collect();
+    *LIST_ORDER.lock().unwrap() = old.clone();
     let infos: Option<Vec<_>> = old.iter().map(|e| e.and_then(|e| e.item().get()).map(entry)).collect();
     if let Some(places) = infos.and_then(|infos| places("item list", &infos, ACTIVE_HERO.get())) {
         for (place, from) in places.into_iter().enumerate() {
@@ -189,6 +237,7 @@ pub fn fill_bag(tab: i32) -> Flow<()> {
     let (Some(items), Some(counts)) = (INVENTORY_BAG.get(), INVENTORY_BAG_COUNTS.get()) else { return Flow::Done(()) };
     let n = INVENTORY_BAG_COUNT.get().max(0) as u32;
     let old: Vec<_> = (0..n).map(|i| (items.item(i).get(), counts.count(i).get())).collect();
+    *BAG_ORDER.lock().unwrap() = old.clone();
     let infos: Option<Vec<_>> = old.iter().map(|(item, _)| item.map(entry)).collect();
     if let Some(places) = infos.and_then(|infos| places(&format!("bag tab {tab}"), &infos, INVENTORY_HERO.get())) {
         for (place, from) in places.into_iter().enumerate() {

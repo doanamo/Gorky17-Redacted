@@ -189,8 +189,31 @@ fn icons() -> Option<SpriteSet> {
     })
 }
 
+/// The tooltip as the game draws it, for a drawing in the original's look: the text the
+/// original's `item_tooltip_set` writes (a healing item's amount in the line, no stats row), or
+/// what the heal button's tooltip took the place of. The buffer is put back afterwards.
+fn draw_original() {
+    let shown = TOOLTIP_TEXT.to_bytes();
+    let heal = TIP.lock().unwrap().as_ref().filter(|t| t.first == shown).and_then(|t| match t.extra {
+        Extra::Heal(n) => Some([t.name.as_slice(), format!("<cyan> +{n} HP").as_bytes()].concat()),
+        Extra::Weapon { .. } => None,
+    });
+    let original = heal.or_else(|| crate::game::items::walk_heal::original_tooltip(&shown));
+    if let Some(text) = &original {
+        TOOLTIP_TEXT.set(text);
+    }
+    bridge::interface::tooltip_draw::original();
+    if original.is_some() {
+        TOOLTIP_TEXT.set(&shown);
+    }
+}
+
 /// Hook on `tooltip_draw`.
 pub fn draw() -> Flow {
+    if crate::render::original_look::drawing() {
+        draw_original();
+        return Flow::Done(());
+    }
     if TOOLTIP_TEXT.is_empty() {
         return Flow::Done(());
     }
