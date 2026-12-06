@@ -51,12 +51,22 @@ put8() { # <file> <address> <hex byte>
 
 echo "== The C's table equals the study (routines, sizes, buffers, patch spots)"
 $AN code-copies "$EXE" "$FUNCS" > "$out/CodeCopies.txt"
+# The spots of 0x43c3b0 that f_0043c920 writes for the screen's pixel format (its masks, adds,
+# tops, subtractions and shifts, through the copy's address in a stack argument, which the study
+# does not follow): offset and size.
+FORMAT_SPOTS="0xb2:4 0xbe:4 0xcc:4 0xd5:4 0xde:1 0xee:4 0xfa:4 0x108:4 0x111:4 0x11a:1 0x12a:4 0x136:4 0x144:4 0x14d:4 0x156:1"
 study() { # the study's lines for our routines, in the C's format; for 0x43be40 without the
-    # four spots the game bug at 0x43d506 writes (patcher f_0043d880, sites 0x43d880-0x43d8cf)
+    # four spots the game bug at 0x43d506 writes (patcher f_0043d880, sites 0x43d880-0x43d8cf);
+    # for 0x43c3b0 with FORMAT_SPOTS
     for r in $ROUTINES; do
         awk -v r="$r" '/^copy /{on = ($2 == r ":")} on && /^(copy |  patch )/' "$out/CodeCopies.txt" \
             | { if [ "$r" = 0x43be40 ]; then grep -v -E 'at 0x43d8[89abc][0-9a-f]:'; else cat; fi; } \
-            | sed -E 's/^(copy 0x[0-9a-f]+: [0-9]+ bytes) by .* to (0x[0-9a-f]+),.*/\1 to \2/; s/^(  patch \+0x[0-9a-f]+ \([0-9]+ bytes\)).*/\1/' | uniq
+            | sed -E 's/^(copy 0x[0-9a-f]+: [0-9]+ bytes) by .* to (0x[0-9a-f]+),.*/\1 to \2/; s/^(  patch \+0x[0-9a-f]+ \([0-9]+ bytes\)).*/\1/' | uniq \
+            | if [ "$r" = 0x43c3b0 ]; then
+                read -r head; echo "$head"
+                { cat; for s in $FORMAT_SPOTS; do echo "  patch +${s%%:*} (${s##*:} bytes)"; done; } \
+                    | while IFS= read -r line; do o="${line#  patch +0x}"; echo "$((16#${o%% *})) $line"; done | sort -n | cut -d' ' -f2-
+              else cat; fi
     done
 }
 study > "$out/table_study.txt"
@@ -109,7 +119,7 @@ for n in 1 2 3 4 5; do
     while read -r address size value; do
         if [ "$size" = 4 ]; then put32 "$dir/patched.exe" "$address" "$value"; else put8 "$dir/patched.exe" "$address" "$(printf '%02x' "$value")"; fi
     done < "$dir/span_patches.txt"
-    expect "set $n: span patch spots written" "$(wc -l < "$dir/span_patches.txt" | tr -d ' ')" 101
+    expect "set $n: span patch spots written" "$(wc -l < "$dir/span_patches.txt" | tr -d ' ')" 116
     # shellcheck disable=SC2086
     $RC translate "$dir/patched.exe" "$FUNCS" "$EXCEPTIONS" "$dir/ref.c" $ROUTINES
     # The reference really has the patched values in its code: once per surface routine; image
@@ -153,6 +163,6 @@ expect "mutation: cross-fade, no emms" "$(mutation emms 's/        mmx_emms(c);/
 
 expect "mutation: darkening applies the table once more" "$(mutation darken 's/} while (n > 0);/} while (n >= 0);/' spans | tr ',' '\n' | sed 's/:.*//' | sort -u | paste -sd, -)" "span_darken_ztest 640 pixels,span_darken_ztest random,span_darken_ztest swapped"
 expect "mutation: stipple pattern not written back" "$(mutation stipple '/void span_lit_zwrite_stipple/,/^}/s/M32(slot) = pattern;//' spans | tr ',' '\n' | sed 's/:.*//' | sort -u | paste -sd, -)" "span_lit_zwrite_stipple 640 pixels,span_lit_zwrite_stipple random,span_lit_zwrite_stipple swapped"
-expect "mutation: translucent shift off by one" "$(mutation translucent 's/0x3e0u, 0x7c20u, 0x400u, 10, f2/0x3e0u, 0x7c20u, 0x400u, 9, f2/' spans | tr ',' '\n' | sed 's/:.*//' | sort -u | paste -sd, -)" "span_translucent_ztest 640 pixels,span_translucent_ztest random"  # the short swapped span has no pixel where it shows
+expect "mutation: translucent shift off by one" "$(mutation translucent 's/M8(copy + o\[4\]) }/M8(copy + o[4]) - 1 }/' spans | tr ',' '\n' | sed 's/:.*//' | sort -u | paste -sd, -)" "span_translucent_ztest 640 pixels,span_translucent_ztest random,span_translucent_ztest swapped"
 
 expect_summary "TestCopiedCode"

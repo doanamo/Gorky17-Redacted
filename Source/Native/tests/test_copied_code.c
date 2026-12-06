@@ -185,9 +185,11 @@ enum { ZBUF = 0x30000000u, FRAME = 0x31000000u, TEXTURE = 0x32000000u, LIGHT = 0
 /* What a patch spot holds: a base (FRAME_2: the frame buffer - 2, for routines that write after
  * stepping), or a parameter. */
 typedef enum { K_ZBUF, K_FRAME, K_FRAME_2, K_TEXTURE, K_LIGHT, K_PALETTE, K_SHADE, K_PIXELS, K_TABLE,
-               K_SHIFT, K_MASK, K_KEY, K_F1, K_F2, K_F3, K_M1, K_M2, K_M3 } Kind;
+               K_SHIFT, K_MASK, K_KEY, K_F1, K_F2, K_F3, K_M1, K_M2, K_M3,
+               /* 0x43c3b0's channels: mask, add, top, sub, shift (translucent_ztest_channels) */
+               K_TM1, K_TA1, K_TT1, K_TS1, K_TH1, K_TM2, K_TA2, K_TT2, K_TS2, K_TH2, K_TM3, K_TA3, K_TT3, K_TS3, K_TH3 } Kind;
 typedef struct { uint16_t offset; uint8_t size; Kind kind; } Spot;
-typedef struct { const char *name; uint32_t original, size, buffer; int args; void (*ref)(Cpu *); int spots; Spot spot[13]; } SpanCase;
+typedef struct { const char *name; uint32_t original, size, buffer; int args; void (*ref)(Cpu *); int spots; Spot spot[32]; } SpanCase;
 static const SpanCase span_cases[] = {
     { "span_lit_zwrite", 0x43b6c0u, 297, 0x63de20u, 1, f_0043b6c0, 7, { {0x89,4,K_ZBUF}, {0x92,4,K_ZBUF}, {0x9a,1,K_SHIFT}, {0xa2,4,K_MASK}, {0xbb,4,K_TEXTURE}, {0xd4,4,K_LIGHT}, {0xe2,4,K_FRAME_2} } },
     { "span_lit_ztest", 0x43b7f0u, 290, 0x63dc20u, 1, f_0043b7f0, 6, { {0x89,4,K_ZBUF}, {0x93,1,K_SHIFT}, {0x9b,4,K_MASK}, {0xb4,4,K_TEXTURE}, {0xcd,4,K_LIGHT}, {0xdb,4,K_FRAME_2} } },
@@ -202,7 +204,7 @@ static const SpanCase span_cases[] = {
     { "span_shaded_ztest", 0x43c120u, 196, 0x63cc20u, 1, f_0043c120, 3, { {0x6c,4,K_ZBUF}, {0x8b,4,K_SHADE}, {0x97,4,K_FRAME_2} } },
     { "span_shaded_zwrite_stipple", 0x43c1f0u, 220, 0x63cb20u, 2, f_0043c1f0, 4, { {0x79,4,K_ZBUF}, {0x82,4,K_ZBUF}, {0x9e,4,K_SHADE}, {0xaa,4,K_FRAME} } },
     { "span_shaded_ztest_stipple", 0x43c2d0u, 213, 0x63ca20u, 2, f_0043c2d0, 3, { {0x79,4,K_ZBUF}, {0x9a,4,K_SHADE}, {0xa6,4,K_FRAME_2} } },
-    { "span_translucent_ztest", 0x43c3b0u, 526, 0x63c7c0u, 1, f_0043c3b0, 10, { {0x65,4,K_ZBUF}, {0x7e,1,K_SHIFT}, {0x91,4,K_TEXTURE}, {0x9a,1,K_KEY}, {0xa4,4,K_PALETTE}, {0xab,4,K_PIXELS}, {0xc4,4,K_F1}, {0x100,4,K_F2}, {0x13c,4,K_F3}, {0x16d,4,K_PIXELS} } },
+    { "span_translucent_ztest", 0x43c3b0u, 526, 0x63c7c0u, 1, f_0043c3b0, 25, { {0x65,4,K_ZBUF}, {0x7e,1,K_SHIFT}, {0x91,4,K_TEXTURE}, {0x9a,1,K_KEY}, {0xa4,4,K_PALETTE}, {0xab,4,K_PIXELS}, {0xb2,4,K_TM1}, {0xbe,4,K_TA1}, {0xc4,4,K_F1}, {0xcc,4,K_TT1}, {0xd5,4,K_TS1}, {0xde,1,K_TH1}, {0xee,4,K_TM2}, {0xfa,4,K_TA2}, {0x100,4,K_F2}, {0x108,4,K_TT2}, {0x111,4,K_TS2}, {0x11a,1,K_TH2}, {0x12a,4,K_TM3}, {0x136,4,K_TA3}, {0x13c,4,K_F3}, {0x144,4,K_TT3}, {0x14d,4,K_TS3}, {0x156,1,K_TH3}, {0x16d,4,K_PIXELS} } },
     { "span_additive_ztest", 0x43c5c0u, 448, 0x63c5c0u, 1, f_0043c5c0, 13, { {0x65,4,K_ZBUF}, {0x7e,1,K_SHIFT}, {0x91,4,K_TEXTURE}, {0x9a,1,K_KEY}, {0xa4,4,K_PALETTE}, {0xab,4,K_PIXELS}, {0xb2,4,K_M1}, {0xbc,4,K_F1}, {0xd0,4,K_M2}, {0xde,4,K_F2}, {0xf2,4,K_M3}, {0x100,4,K_F3}, {0x11f,4,K_PIXELS} } },
     { "span_additive", 0x43c780u, 322, 0x63c3c0u, 1, f_0043c780, 12, { {0x5a,1,K_SHIFT}, {0x6d,4,K_TEXTURE}, {0x76,1,K_KEY}, {0x80,4,K_PALETTE}, {0x87,4,K_PIXELS}, {0x8e,4,K_M1}, {0x98,4,K_F1}, {0xac,4,K_M2}, {0xba,4,K_F2}, {0xce,4,K_M3}, {0xdc,4,K_F3}, {0xfb,4,K_PIXELS} } },
 };
@@ -233,6 +235,20 @@ static uint32_t spot_value(Kind k) {
     case K_M1: return span_set % 2 ? 0x7c00u : 0xf800u;
     case K_M2: return span_set % 2 ? 0x3e0u : 0x7e0u;
     case K_M3: return span_set % 2 ? 0x7c1fu : 0xf81fu;
+    /* 0x43c3b0's own bytes (555), and what its patcher wrote for a 565 screen (seen in a game
+     * drawing with the Software Renderer beside Direct3D on Metal). */
+    case K_TM1: return span_set % 2 ? 0x7c00u : 0xf800u;
+    case K_TA1: case K_TS1: return span_set % 2 ? 0x400u : 0x800u;
+    case K_TT1: return span_set % 2 ? 0x8000u : 0x10000u;
+    case K_TH1: return 15;
+    case K_TM2: return span_set % 2 ? 0x3e0u : 0x7e0u;
+    case K_TA2: case K_TS2: return span_set % 2 ? 0x7c20u : 0x20u;
+    case K_TT2: return span_set % 2 ? 0x400u : 0x800u;
+    case K_TH2: return 10;
+    case K_TM3: return span_set % 2 ? 0x7c1fu : 0x1fu;
+    case K_TA3: case K_TS3: return span_set % 2 ? 0x7c01u : 0x1u;
+    case K_TT3: return span_set % 2 ? 0x7c20u : 0x20u;
+    case K_TH3: return 5;
     }
     return 0;
 }

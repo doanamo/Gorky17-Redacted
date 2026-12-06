@@ -38,7 +38,7 @@ typedef struct {
     uint32_t size;     /* bytes copied */
     Routine run;
     uint8_t patch_count;
-    Patch patches[24];
+    Patch patches[32];
 } CopiedRoutine;
 
 /* ---- Pixels for a locked surface (copied by f_0040cba0, called from f_0040d150) ----------
@@ -214,7 +214,7 @@ static const CopiedRoutine routines[] = {
     { "span_shaded_ztest",          0x43c120u, 0x63cc20u, 196, span_shaded_ztest,          3, { { 0x6c, 4 }, { 0x8b, 4 }, { 0x97, 4 } } },
     { "span_shaded_zwrite_stipple", 0x43c1f0u, 0x63cb20u, 220, span_shaded_zwrite_stipple, 4, { { 0x79, 4 }, { 0x82, 4 }, { 0x9e, 4 }, { 0xaa, 4 } } },
     { "span_shaded_ztest_stipple",  0x43c2d0u, 0x63ca20u, 213, span_shaded_ztest_stipple,  3, { { 0x79, 4 }, { 0x9a, 4 }, { 0xa6, 4 } } },
-    { "span_translucent_ztest",     0x43c3b0u, 0x63c7c0u, 526, span_translucent_ztest,     10, { { 0x65, 4 }, { 0x7e, 1 }, { 0x91, 4 }, { 0x9a, 1 }, { 0xa4, 4 }, { 0xab, 4 }, { 0xc4, 4 }, { 0x100, 4 }, { 0x13c, 4 }, { 0x16d, 4 } } },
+    { "span_translucent_ztest",     0x43c3b0u, 0x63c7c0u, 526, span_translucent_ztest,     25, { { 0x65, 4 }, { 0x7e, 1 }, { 0x91, 4 }, { 0x9a, 1 }, { 0xa4, 4 }, { 0xab, 4 }, { 0xb2, 4 }, { 0xbe, 4 }, { 0xc4, 4 }, { 0xcc, 4 }, { 0xd5, 4 }, { 0xde, 1 }, { 0xee, 4 }, { 0xfa, 4 }, { 0x100, 4 }, { 0x108, 4 }, { 0x111, 4 }, { 0x11a, 1 }, { 0x12a, 4 }, { 0x136, 4 }, { 0x13c, 4 }, { 0x144, 4 }, { 0x14d, 4 }, { 0x156, 1 }, { 0x16d, 4 } } },
     { "span_additive_ztest",        0x43c5c0u, 0x63c5c0u, 448, span_additive_ztest,        13, { { 0x65, 4 }, { 0x7e, 1 }, { 0x91, 4 }, { 0x9a, 1 }, { 0xa4, 4 }, { 0xab, 4 }, { 0xb2, 4 }, { 0xbc, 4 }, { 0xd0, 4 }, { 0xde, 4 }, { 0xf2, 4 }, { 0x100, 4 }, { 0x11f, 4 } } },
     { "span_additive",              0x43c780u, 0x63c3c0u, 322, span_additive,              12, { { 0x5a, 1 }, { 0x6d, 4 }, { 0x76, 1 }, { 0x80, 4 }, { 0x87, 4 }, { 0x8e, 4 }, { 0x98, 4 }, { 0xac, 4 }, { 0xba, 4 }, { 0xce, 4 }, { 0xdc, 4 }, { 0xfb, 4 } } },
 };

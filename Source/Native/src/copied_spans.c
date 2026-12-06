@@ -363,14 +363,31 @@ void span_shaded_ztest_stipple(Cpu *c, uint32_t copy) {
 /* ---- Blending with the pixels already there ----------------------------------------------- */
 
 /* One channel of the translucent blend (0x43c3b0), in the routine's order of operations:
- * s = texel channel * factor >> 8; result = s - add + ((top - s) * (pixel channel + add) >> shift),
- * clamped to the mask (unsigned), masked. 32-bit wrap-around throughout. */
-static uint32_t translucent_channel(uint32_t texel, uint32_t pixel, uint32_t mask, uint32_t add, uint32_t top, int shift, uint32_t factor) {
-    uint32_t b = (pixel & mask) + add;
-    uint32_t s = (((texel & mask) * factor) >> 8) & mask;
-    uint32_t r = s - add + (((top - s) * b) >> shift);
-    if (r > mask) r = mask;
-    return r & mask;
+ * s = texel channel * factor >> 8, masked; result = s - sub + ((top - s) * (pixel channel + add)
+ * >> shift), clamped to the mask (unsigned), masked. 32-bit wrap-around throughout. The mask,
+ * add, top, sub and shift are the copy's (`translucent_ztest_channels`). */
+typedef struct { uint32_t mask, add, top, sub; uint8_t shift; } Blend;
+static uint32_t translucent_channel(uint32_t texel, uint32_t pixel, Blend b, uint32_t factor) {
+    uint32_t p = (pixel & b.mask) + b.add;
+    uint32_t s = (((texel & b.mask) * factor) >> 8) & b.mask;
+    uint32_t r = s - b.sub + (((b.top - s) * p) >> (b.shift & 31));
+    if (r > b.mask) r = b.mask;
+    return r & b.mask;
+}
+
+/* The three channels' constants of 0x43c3b0 at the copy: its patcher writes them for the screen's
+ * pixel format (the original's own bytes are 555's, with the game's odd values for the last
+ * channel: mask 0x7c1f, add 0x7c01, top 0x7c20; for 565 it writes 0xf800 / 0x7e0 / 0x1f, ...).
+ * Offsets of the immediates: mask, add, top, sub, shift. */
+static const uint16_t translucent_ztest_channels[3][5] = {
+    { 0xb2, 0xbe, 0xcc, 0xd5, 0xde },
+    { 0xee, 0xfa, 0x108, 0x111, 0x11a },
+    { 0x12a, 0x136, 0x144, 0x14d, 0x156 },
+};
+
+static Blend translucent_blend(uint32_t copy, int channel) {
+    const uint16_t *o = translucent_ztest_channels[channel];
+    return (Blend){ M32(copy + o[0]), M32(copy + o[1]), M32(copy + o[2]), M32(copy + o[3]), M8(copy + o[4]) };
 }
 
 /* One channel of the additive blend: texel channel * factor >> 8, plus the pixel channel,
@@ -381,12 +398,14 @@ static uint32_t additive_channel(uint32_t texel, uint32_t pixel, uint32_t mask, 
     return r & mask;
 }
 
-/* 0x43c3b0: translucent texture over the pixels (fixed 555 masks), z test only. ret 4. */
+/* 0x43c3b0: translucent texture over the pixels (masks patched for the pixel format), z test
+ * only. ret 4. */
 void span_translucent_ztest(Cpu *c, uint32_t copy) {
     uint32_t z_test = M32(copy + 0x65), texture = M32(copy + 0x91), palette = M32(copy + 0xa4);
     uint32_t pixels = M32(copy + 0xab), pixels_out = M32(copy + 0x16d);
     uint32_t f1 = M32(copy + 0xc4), f2 = M32(copy + 0x100), f3 = M32(copy + 0x13c);
     uint8_t shift = M8(copy + 0x7e), key = M8(copy + 0x9a);
+    Blend b1 = translucent_blend(copy, 0), b2 = translucent_blend(copy, 1), b3 = translucent_blend(copy, 2);
     Span s;
     if (span_setup(c, copy, WITH_Z | WITH_UV, &s)) {
         uint32_t count = s.len;
@@ -395,9 +414,9 @@ void span_translucent_ztest(Cpu *c, uint32_t copy) {
                 uint8_t t = M8(texel_index(s.u, s.v, shift) + texture);
                 if (t != key) {
                     uint32_t texel = M32(4u * t + palette), pixel = M16(s.dst + pixels);
-                    uint32_t r = translucent_channel(texel, pixel, 0x7c00u, 0x400u, 0x8000u, 15, f1);
-                    r |= translucent_channel(texel, pixel, 0x3e0u, 0x7c20u, 0x400u, 10, f2);
-                    r |= translucent_channel(texel, pixel, 0x7c1fu, 0x7c01u, 0x7c20u, 5, f3);
+                    uint32_t r = translucent_channel(texel, pixel, b1, f1);
+                    r |= translucent_channel(texel, pixel, b2, f2);
+                    r |= translucent_channel(texel, pixel, b3, f3);
                     M16(s.dst + pixels_out) = (uint16_t)r;
                 }
             }
