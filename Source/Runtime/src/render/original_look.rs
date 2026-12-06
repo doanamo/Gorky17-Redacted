@@ -75,11 +75,10 @@ fn with_original_interface(draw: impl FnOnce()) {
 /// A tick of the game (`screen_update`): while the window shows the original's look, with its
 /// interface laid out as drawn (`with_original_interface`) and the interface switches the
 /// player's clicks meet at the original's, so a click hits what it shows: the bag's cell, the
-/// item list's row, the menu's item, the push button shut. The tick also runs as the original's
-/// with the Software Renderer, as the effects it makes depend on it: a hit's blood is the original's
-/// few drops (blood.rs), and a shot makes no smoke (with Direct3D the pistol's and the rifle's
-/// make a see-through cloud, which the Software Renderer drew as a big green blotch). Neither
-/// changes the game: a replay plays the same, rand calls included.
+/// item list's row, the menu's item, the push button shut. The effects the tick makes are the
+/// original's with the Software Renderer: a hit's blood is the original's few drops (blood.rs),
+/// and a shot makes no smoke (`renderer_is_software`). Neither changes the game: a replay plays
+/// the same, rand calls included.
 pub fn tick(update: impl FnOnce()) {
     if !live() {
         update();
@@ -93,15 +92,28 @@ pub fn tick(update: impl FnOnce()) {
             std::mem::replace(&mut s.item_stats, false),
             std::mem::replace(&mut s.original_blood, true),
         );
-        let software = bridge::software::drawing_with_software();
-        let states = bridge::software::draw_with_software(true);
+        TICK.store(true, Relaxed);
         update();
-        bridge::software::draw_with_software(software);
-        bridge::software::restore_states(&states);
+        TICK.store(false, Relaxed);
         let s = crate::state();
         (s.original_push_button, s.item_stats, s.original_blood) = kept;
     });
     RECTS_STALE.store(false, Relaxed);
+}
+
+/// Set while a tick runs in the original's look (`tick`).
+static TICK: AtomicBool = AtomicBool::new(false);
+
+/// Hook on `renderer_is_software`: yes in a tick in the original's look, so the effects it makes
+/// are the Software Renderer's (with Direct3D's answer a pistol or rifle shot made a see-through
+/// smoke, drawn by the Software Renderer as a big green blotch). Only the answer: the flag itself
+/// set for the tick made a location loaded in it measure its depth table for the Software
+/// Renderer, and back in the port's look its characters were not drawn.
+pub fn renderer_is_software() -> bridge::Flow<u32> {
+    if !TICK.load(Relaxed) {
+        return bridge::Flow::RunOriginal;
+    }
+    bridge::Flow::Done(1)
 }
 
 /// Set from a switch of the look in the window until the next tick: the characters' screen

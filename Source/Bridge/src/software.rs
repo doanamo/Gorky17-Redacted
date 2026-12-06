@@ -225,6 +225,12 @@ pub const TEXTURES: TextureRecords = TextureRecords(crate::value::fixed(0x0054_a
 #[game_function(0x0040_90c0, cdecl, guess, hook = replace)]
 pub fn texture_load(index: u32);
 
+/// Whether the game draws with the Software Renderer (true: the flag set): the question the
+/// game's code outside the drawing helpers asks (the helpers and the loaders read the flag
+/// itself); hooked (original_look.rs).
+#[game_function(0x0040_a690, cdecl, sure, hook = replace)]
+pub fn renderer_is_software() -> u32;
+
 /// Whether the game's drawing helpers draw with the Software Renderer now.
 pub fn drawing_with_software() -> bool {
     SOFTWARE_RENDERER.get() != 0

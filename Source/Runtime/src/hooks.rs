@@ -388,6 +388,7 @@ pub fn install() {
         // The original's look turns the frame's depths into the Software Renderer's (original_look.rs).
         renderer::unlock_depths::entry(crate::render::original_look::depths_written),
         software::texture_load::replace(crate::render::original_look::texture_load),
+        software::renderer_is_software::replace(crate::render::original_look::renderer_is_software),
         shadows::shadow_project_caster::replace(|this, ground, first, second, min, max, object, model| {
             studies::log_shadow_caster(ground, min, max, object);
             render::shadows::penumbra::caster(this, ground, first, second, min, max, object, model)
