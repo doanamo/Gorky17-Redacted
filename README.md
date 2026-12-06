@@ -38,8 +38,15 @@ Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor i
 
 ### Requirements
 
-- Lorem ipsum dolor sit amet
-- Consectetur adipiscing elit
+- [Rust](https://rustup.rs/) 1.85 or newer
+- An original copy of Gorky 17
+
+[FFmpeg](https://ffmpeg.org/) is downloaded and built automatically on the first build.
+
+### Optional
+
+- [innoextract](https://constexpr.org/innoextract/): lets the launcher extract the game from GOG's Windows installer
+- [Ghidra](https://ghidra-sre.org/), [OpenJDK 25](https://openjdk.org/) and Python 3: only needed to regenerate the analysis of the game's executable
 
 ### Steps
 
