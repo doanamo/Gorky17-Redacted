@@ -2,7 +2,9 @@
 # Prepares a git worktree of this project so it can build and run the game. A fresh worktree has
 # only the tracked files: no game files, no analysis output, no saves, no FFmpeg. This links the
 # main checkout's untracked inputs into the worktree (all git-ignored here too):
-#   Game/*, Soundtrack/*          links to each file (read-only input: the runtime only reads them)
+#   the game's and soundtrack's   links to each file of the folders the settings game-folder and
+#   folders                       soundtrack-folder name, when they are in the project's folder (a full
+#                                 path needs nothing; read-only input: the runtime only reads them)
 #   Tools/Analysis/Output         a link (the build reads Functions.json and Exceptions.json; too big
 #                                 to copy; note: analysis scripts run here would write into the main one)
 #   Saves                         a link: the user's own saves, shared, so a playthrough can go on
@@ -52,8 +54,17 @@ link_one() {  # links $main/$1 to $1 if it exists there and not here
     fi
 }
 
-link_entries Game
-link_entries Soundtrack
+for name in game-folder soundtrack-folder; do
+    folder="$(Tools/GameFolder.sh --value "$name" 2> /dev/null || true)"
+    if [ -z "$folder" ] && [ -f "$main/Saves/Settings.ini" ]; then  # Saves/ not linked yet
+        folder="$(sed -n "s/^[[:space:]]*$name[[:space:]]*=[[:space:]]*//p" "$main/Saves/Settings.ini" | tail -1 | sed 's/[[:space:]]*$//')"
+    fi
+    case "$folder" in
+        "") echo "$name: none chosen (the launcher asks for it)" ;;
+        /*) echo "$name: $folder (a full path: nothing to link)" ;;
+        *) [ -d "$main/$folder" ] && link_entries "$folder" || echo "$name: no $main/$folder" ;;
+    esac
+done
 link_one Tools/Analysis/Output
 link_one Saves
 mkdir -p "$main/Replays"

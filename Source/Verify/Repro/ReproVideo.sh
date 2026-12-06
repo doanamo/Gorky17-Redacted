@@ -10,12 +10,13 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 rm -rf Build/Repro/VideoSaves Build/Repro/VideoScreens
 mkdir -p Build/Repro/VideoSaves Build/Repro/VideoScreens
 set +e
 Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/VideoSaves \
     --input Source/Verify/Inputs/NewGame.txt --quit-after-frames 260 --trace \
-    --save-screens Build/Repro/VideoScreens --screens-every "${SCREENS_EVERY:-400}" "$@" Game/gorky17.exe 2>&1 \
+    --save-screens Build/Repro/VideoScreens --screens-every "${SCREENS_EVERY:-400}" "$@" --game-folder "$game" 2>&1 \
     | grep -E "^gorky17:|video layer" > Build/Repro/Video.txt
 status=${PIPESTATUS[0]}
 set -e

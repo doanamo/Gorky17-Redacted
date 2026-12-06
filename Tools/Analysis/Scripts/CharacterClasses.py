@@ -7,7 +7,7 @@ and model names.
 
 Usage: python3 -I Tools/Analysis/Scripts/CharacterClasses.py [VTABLES_JSON]
 Reads Tools/Analysis/Output/VTables.json and Functions.json (RebuildAnalysis.sh) and
-Game/gorky17.exe (read only). Ends with "RESULT classes=N".
+the game folder's gorky17.exe (read only). Ends with "RESULT classes=N".
 """
 import json
 import os
@@ -17,6 +17,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ReadPE32 import Image  # noqa: E402
+from GameFolder import game_folder  # noqa: E402
 
 CHARACTER_DRAW = 0x0042A2E0
 OUT = os.path.join(ROOT, "Tools", "Analysis", "Output")
@@ -43,7 +44,7 @@ def main():
     vtables = json.load(open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(OUT, "VTables.json")))
     functions = json.load(open(os.path.join(OUT, "Functions.json")))
     starts = sorted((int(f["entry"], 16), int(f.get("size", 0))) for f in functions)
-    img = Image(os.path.join(ROOT, "Game", "gorky17.exe"))
+    img = Image(game_folder("gorky17.exe"))
 
     def function_of(address):
         best = None

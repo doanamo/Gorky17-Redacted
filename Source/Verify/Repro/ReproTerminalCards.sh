@@ -11,6 +11,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 mkdir -p Build/Repro/TerminalSaves
 rm -rf Build/Repro/TerminalShots
 mkdir -p Build/Repro/TerminalShots
@@ -18,7 +19,7 @@ log=Build/Repro/TerminalCards.txt
 set +e
 Build/Game --background --no-metal --deterministic --skip-intro-videos --trace --saves Build/Repro/TerminalSaves \
     --level 03__museum_monitor --input Source/Verify/Inputs/BattleSqueaker.txt --quit-after-frames 3300 \
-    --save-screens Build/Repro/TerminalShots --screens-every 25 --screens-from 2575 Game/gorky17.exe > "$log" 2>&1
+    --save-screens Build/Repro/TerminalShots --screens-every 25 --screens-from 2575 --game-folder "$game" > "$log" 2>&1
 code=$?
 set -e
 echo "exit $code, fatal: $(grep -c 'fatal' "$log")"

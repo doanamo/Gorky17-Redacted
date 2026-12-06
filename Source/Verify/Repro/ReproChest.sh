@@ -11,6 +11,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 mkdir -p Build/Repro/ChestSaves
 for mode in fixed original; do
     opt=(); [ $mode = original ] && opt=(--no-keep-chest-ammo)
@@ -19,7 +20,7 @@ for mode in fixed original; do
     Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ChestSaves \
         --level 01_port_store --input Source/Verify/Inputs/StoreChest.txt --quit-after-frames 3300 \
         --repair-items "1900;delete su_am_rifle;delete su_am_chaingun" --dump-items 2900,3250 ${opt[@]+"${opt[@]}"} \
-        Game/gorky17.exe > "$log" 2>&1
+        --game-folder "$game" > "$log" 2>&1
     code=$?
     set -e
     # Sullivan's ammo from the chest after Take All.

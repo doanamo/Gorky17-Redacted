@@ -3,7 +3,7 @@
 "Healing items").
 
 Usage: python3 -I Tools/Analysis/Scripts/HealingItems.py [Game folder]
-Reads (read only) every Game/dat/<location>/other.dat. Prints one line per `classes\\ci_*.s` template that
+Reads (read only) every dat/<location>/other.dat of the game folder. Prints one line per `classes\\ci_*.s` template that
 sets `type = 20` (0x14): its item id (`nameID`), healing value (`hp`) and file; then one line per
 hero file (`*.hro` in any location) with its id and `max_hp`.
 """
@@ -12,10 +12,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from GameContent import archive, num  # noqa: E402
+from GameFolder import game_folder  # noqa: E402
 
 
 def main():
-    game = sys.argv[1] if len(sys.argv) > 1 else "Game"
+    game = sys.argv[1] if len(sys.argv) > 1 else game_folder()
     files = archive(os.path.join(game, "dat", "common", "other.dat"))
     for name, text in sorted(files.items()):
         base = name.split("\\")[-1]

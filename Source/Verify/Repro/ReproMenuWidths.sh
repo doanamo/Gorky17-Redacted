@@ -8,6 +8,7 @@
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 widths=("$@"); [ ${#widths[@]} -eq 0 ] && widths=(640 700 764 768 854 960)
 for w in "${widths[@]}"; do
     d="Build/Repro/MenuWidths/$w"
@@ -16,6 +17,6 @@ for w in "${widths[@]}"; do
     printf '%s\n' "100 move $x 300" "250 move $x 250" "300 click left" "380 move $x 300" > "$d/Input.txt"
     Build/Game --background ${RENDERER:---metal} --deterministic --skip-intro-videos --saves "$d/Saves" \
         --input "$d/Input.txt" --quit-after-frames 401 --widescreen-width "$w" \
-        --save-screens "$d" --screens-every 200 Game/gorky17.exe > "$d/Log.txt" 2>&1
+        --save-screens "$d" --screens-every 200 --game-folder "$game" > "$d/Log.txt" 2>&1
     echo "width $w: exit code $? $(grep -cE 'fatal|panic' "$d/Log.txt") errors"
 done

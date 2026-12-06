@@ -22,7 +22,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 S=Tools/Analysis/Ghidra/Scripts
 P="python3 -I Tools/Analysis/Scripts"
-EXE=Game/gorky17.exe
+EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
 AN=Tools/Analysis/Analyzer/target/release/analyzer
 num() { grep -E "$2" "$1" | head -1 | grep -oE "$3" | head -1; }
 readonly_run() {
@@ -444,7 +444,7 @@ expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT nam
 expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=537 sure=339 guess=198"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
-$P/AsfInfo.py Game/avi/*.asf > "$logs/Videos.txt"
+$P/AsfInfo.py "$(dirname "$EXE")"/avi/*.asf > "$logs/Videos.txt"
 L=$logs/Videos.txt
 expect "videos: files"                     "$(grep -c '^RESULT ' $L | tr -d ' ')" 15
 expect "videos: kinds"                     "$(grep '^RESULT ' $L | sed 's/^RESULT [^:]*: //' | sed -E 's/ [0-9]+x[0-9]+$//' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 audio MP3 2ch 44100Hz; video MPG4,14 audio WMA v1 2ch 44100Hz; video MP43"

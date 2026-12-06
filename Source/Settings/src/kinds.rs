@@ -13,7 +13,7 @@ pub enum Kind {
     Integer { min: i64, max: i64 },
     /// A number in this range, both ends included.
     Number { min: f64, max: f64 },
-    /// A folder, from the project's folder or a full path.
+    /// A folder, from the project's folder or a full path; empty while none is chosen.
     Folder,
     /// Free text the setting's own check accepts; the presets are offered to pick from.
     Text { presets: &'static [&'static str], accepts: fn(&str) -> bool },
@@ -27,7 +27,7 @@ impl Kind {
             Kind::Choice(choices) => choices.contains(&value),
             Kind::Integer { min, max } => value.parse::<i64>().is_ok_and(|v| (min..=max).contains(&v)),
             Kind::Number { min, max } => value.parse::<f64>().is_ok_and(|v| (min..=max).contains(&v)),
-            Kind::Folder => !value.is_empty(),
+            Kind::Folder => true,
             Kind::Text { accepts, .. } => accepts(value),
         }
     }

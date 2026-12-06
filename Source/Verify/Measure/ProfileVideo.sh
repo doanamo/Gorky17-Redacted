@@ -11,6 +11,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 name=$1; shift
 L=Build/Logs/Profile
 mkdir -p "$L"
@@ -21,7 +22,7 @@ rm -rf Build/Repro/ProfileVideoSaves
 mkdir -p Build/Repro/ProfileVideoSaves
 Build/Game --background --skip-intro-videos --saves Build/Repro/ProfileVideoSaves \
     --input Source/Verify/Inputs/NewGame.txt --skip-videos-after 40 --quit-after 55 --log-video-waits \
-    "$@" Game/gorky17.exe > "$L/Video-$name.txt" 2>&1 &
+    "$@" --game-folder "$game" > "$L/Video-$name.txt" 2>&1 &
 game=$!
 trap 'kill $game 2> /dev/null || true' EXIT
 sleep 10

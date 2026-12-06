@@ -7,6 +7,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 frames="${1:-800}"; shift || true
 rm -rf Build/Repro/ContinueSaves Build/Repro/ContinueScreens
 mkdir -p Build/Repro/ContinueSaves Build/Repro/ContinueScreens
@@ -14,6 +15,6 @@ cp Saves/1.sav Saves/1.sav.dat Saves/1.bmp Build/Repro/ContinueSaves/
 set +e
 Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ContinueSaves \
     --input Source/Verify/Inputs/Continue.txt --quit-after-frames "$frames" \
-    --save-screens Build/Repro/ContinueScreens --screens-every 100 Game/gorky17.exe "$@" > Build/Repro/Continue.txt 2>&1
+    --save-screens Build/Repro/ContinueScreens --screens-every 100 --game-folder "$game" "$@" > Build/Repro/Continue.txt 2>&1
 echo "exit code $?"
 grep -E "fatal|continue|LoadGame|game says" Build/Repro/Continue.txt | cut -c1-220 | head

@@ -5,7 +5,7 @@ location's drawing and the tick use: +0x20 (set-up, called when the object is ad
 tick's update), +0x50 (the 3D pass, characters and items) and +0x54 (the late pass: effects).
 The empty defaults are shown as "-" (+0x50 0x421300, +0x54 0x430ff0 or 0x421310).
 
-Usage: Tools/Analysis/Scripts/ObjectClasses.py [EXE (default Game/gorky17.exe)] [--late]
+Usage: Tools/Analysis/Scripts/ObjectClasses.py [EXE (default: the game folder's)] [--late]
 --late: only the classes with their own +0x54 (the effects pass: effects.rs).
 Prints one line per class: "0xVTABLE +0x20 X +0x24 Y +0x50 Z +0x54 W" and
 "RESULT classes=N late=L".
@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from ReadPE32 import Image  # noqa: E402
+from GameFolder import game_folder  # noqa: E402
 
 FIRST = (0x431D30, 0x431EE0)
 EMPTY = {0x50: {0x421300}, 0x54: {0x430FF0, 0x421310}}
@@ -21,7 +22,7 @@ EMPTY = {0x50: {0x421300}, 0x54: {0x430FF0, 0x421310}}
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    exe = args[0] if args else "Game/gorky17.exe"
+    exe = args[0] if args else game_folder("gorky17.exe")
     late_only = "--late" in sys.argv
     image = Image(exe)
     found = []

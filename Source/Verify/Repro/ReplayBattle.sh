@@ -24,6 +24,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 P=Build/Game
 test -x "$P" || { echo "ReplayBattle: $P missing: run Source/BuildGame.sh first" >&2; exit 1; }
 test $# -ge 1 || { sed -n '9,20p' "$0" >&2; exit 1; }
@@ -72,4 +73,4 @@ fi
 [ $settings_given = no ] && options+=(--settings "$work/Replay/Settings.ini")
 [ $then_play = no ] && options+=(--background)
 
-exec "$P" --skip-intro-videos --skip-videos-after 0 --saves "$work/Saves" --replay "$work/Replay" ${start[@]+"${start[@]}"} "${options[@]}" Game/gorky17.exe
+exec "$P" --skip-intro-videos --skip-videos-after 0 --saves "$work/Saves" --replay "$work/Replay" ${start[@]+"${start[@]}"} "${options[@]}" --game-folder "$game"

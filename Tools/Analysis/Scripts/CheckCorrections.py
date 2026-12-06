@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from GameContent import archive  # noqa: E402
 from ShowStrings import CODE_PAGES, NOT_TEXT, language  # noqa: E402
+from GameFolder import game_folder  # noqa: E402
 
 TEXTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../Source/Runtime/src/game/texts.txt")
 ARROW = " → "
@@ -30,7 +31,7 @@ def corrections(lang):
 
 
 def main():
-    game = sys.argv[1] if len(sys.argv) > 1 else "Game"
+    game = sys.argv[1] if len(sys.argv) > 1 else game_folder()
     lang = language(game)
     code_page = CODE_PAGES.get(lang, "cp1252")
     base = os.path.join(game, "dat")

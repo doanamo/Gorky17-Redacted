@@ -13,6 +13,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 OUT=Build/Logs/CompareSmooth
 SAVES=${SOLDIER_SAVES:-Build/Logs/Nato/Saves}
 mkdir -p "$OUT"
@@ -27,7 +28,7 @@ for pair in "$@"; do
         mkdir -p "$OUT/$name-soldier"
         Build/Game --background --deterministic --skip-intro-videos --skip-videos-after 3 --saves "$SAVES" \
             --input Source/Verify/Inputs/LabWalkUp.txt --quit-after-frames 2000 --metal-scale 6 \
-            --save-screens "$OUT/$name-soldier" --screens-every 2000 ${opts[@]+"${opts[@]}"} Game/gorky17.exe > "$OUT/$name-soldier.txt" 2>&1 || true
+            --save-screens "$OUT/$name-soldier" --screens-every 2000 ${opts[@]+"${opts[@]}"} --game-folder "$game" > "$OUT/$name-soldier.txt" 2>&1 || true
         sips -c 260 600 --cropOffset 520 1260 "$OUT/$name-soldier/frame_002000_full.bmp" -s format bmp --out "$OUT/${name}_soldier.bmp" > /dev/null
         soldiers+=("$OUT/${name}_soldier.bmp")
     fi

@@ -57,9 +57,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Files",
         name: "game-folder",
-        default: "Game",
+        default: "",
         kind: Kind::Folder,
-        description: "Location of the game's files (the folder with gorky17.exe): from the project's folder or a full path.",
+        description: "Location of the game's files (the folder with gorky17.exe): from the project's folder or a full path. Empty until chosen (the launcher asks for it).",
     },
     Setting {
         section: "Display",
@@ -785,9 +785,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Soundtrack",
         name: "soundtrack-folder",
-        default: "Soundtrack",
+        default: "",
         kind: Kind::Folder,
-        description: "Location of GOG's soundtrack: from the project's folder or a full path.",
+        description: "Location of GOG's soundtrack: from the project's folder or a full path. Empty: none (the game plays its own music).",
     },
     Setting {
         section: "Soundtrack",

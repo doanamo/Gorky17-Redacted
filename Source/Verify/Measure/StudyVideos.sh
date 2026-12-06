@@ -1,7 +1,7 @@
 #!/bin/bash
 # The cinematics study (RUNTIME.md, "Video layer"): checks every
 # number it documents. Decodes four videos with the built game (`--dump-video`: luma planes, in
-# Build/Video, read-only on Game/), measures them with VideoFields.py (picture rate, detail down
+# Build/Video, read-only on the game folder), measures them with VideoFields.py (picture rate, detail down
 # vs across, field shifts, grain), then plays the opening cutscene (ReproVideo.sh) and measures
 # what the game draws outside the video's rows with VideoBands.py. Then the grain the video
 # layer's denoise works on (VideoPattern.py, VideoNoiseByLevel.py) and what the denoise does
@@ -12,12 +12,13 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 source Tools/Analysis/Scripts/Expect.sh
 P="python3 -I Tools/Analysis/Scripts"
 logs=Build/Logs/Videos
 mkdir -p Build/Video "$logs"
 for v in intro guard2 topware introkon; do
-    Build/Game --dump-video "Game/avi/$v.asf" "Build/Video/$v.luma" 2>> "$logs/Dump.txt"
+    Build/Game --dump-video "$game/avi/$v.asf" "Build/Video/$v.luma" 2>> "$logs/Dump.txt"
     $P/VideoFields.py "Build/Video/$v.luma" > "$logs/VideoFields_$v.txt"
 done
 r() { grep "^RESULT $1.luma: $2" "$logs/VideoFields_$1.txt" | sed "s/^RESULT $1.luma: //"; }
@@ -59,7 +60,7 @@ expect "pattern: introkon kept"            "$(pt introkon '128' | grep -oE 'kept
 expect "pattern: guard2 kept"              "$(pt guard2 '139' | grep -oE 'kept.*')"   "kept 0.17"
 expect "pattern: introkon stretches"       "$(pt introkon stretches)" "stretches alike: correlation min 0.00, mean 0.11"
 # The colour planes carry little grain of their own: no colour-specific filter needed.
-Build/Game --dump-video Game/avi/introkon.asf Build/Video/introkon.chroma --chroma 2>> "$logs/Dump.txt"
+Build/Game --dump-video "$game/avi/introkon.asf" Build/Video/introkon.chroma --chroma 2>> "$logs/Dump.txt"
 $P/VideoChroma.py Build/Video/introkon.luma Build/Video/introkon.chroma > "$logs/Chroma.txt"
 expect "colour: grain and flicker by plane" "$(grep -oE 'luma grain.*' "$logs/Chroma.txt")" "luma grain 1.37, flicker 0.89; U grain 0.24, flicker 0.17; V grain 0.26, flicker 0.18"
 $P/VideoNoiseByLevel.py Build/Repro/VideoScreens/video_008000.bmp Build/Repro/VideoScreens/video_016000.bmp > "$logs/NoiseByLevel.txt"
@@ -74,7 +75,7 @@ expect "noise: bright scene, levels 96-255" "$(nl 016000 96-255)" "1.09"
 # moving areas: how far the look-ahead moves the picture from the same without it (smear).
 D=Build/Video/Denoise
 mkdir -p $D
-dump() { local n=$1; shift; Build/Game "$@" --dump-video Game/avi/introkon.asf "$D/$n.luma" --processed 2>> "$logs/Dump.txt"; }
+dump() { local n=$1; shift; Build/Game "$@" --dump-video "$game/avi/introkon.asf" "$D/$n.luma" --processed 2>> "$logs/Dump.txt"; }
 dump off --video-deblock 0 --video-lookahead 0 --video-nlmeans 0
 dump lookahead --video-deblock 0 --video-nlmeans 0
 dump nlmeans --video-deblock 0 --video-lookahead 0

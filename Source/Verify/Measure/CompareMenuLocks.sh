@@ -9,6 +9,7 @@
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 S=Build/Repro/LockCompare
 P=Tools/Analysis/Scripts
 rm -rf "$S"
@@ -18,7 +19,7 @@ run() { # setting mode options...
     printf '%s\n' "100 move 320 300" "250 move 320 250" "300 click left" "380 move 320 300" > "$d/Input.txt"
     Build/Game --background --metal --deterministic --skip-intro-videos --saves "$d/Saves" \
         --input "$d/Input.txt" --quit-after-frames 401 --save-screens "$d" --screens-every 200 \
-        "$@" Game/gorky17.exe > "$d/Log.txt" 2>&1
+        "$@" --game-folder "$game" > "$d/Log.txt" 2>&1
 }
 for setting in 2 3.5 3.95 wide854; do
     if [ "$setting" = wide854 ]; then opts=(--widescreen-width 854); else opts=(--metal-scale "$setting"); fi

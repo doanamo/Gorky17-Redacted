@@ -30,7 +30,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 S=Tools/Analysis/Ghidra/Scripts
 P="python3 -I Tools/Analysis/Scripts"
-EXE=Game/gorky17.exe
+EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
 
 # ghidra <log name> <analyzeHeadless arguments...>: run, keep the log, print our script output
 ghidra() {

@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from GameContent import archive  # noqa: E402
+from GameFolder import game_folder  # noqa: E402
 
 CODE_PAGES = {"pl": "cp1250", "ru": "cp1251"}
 # Files of lang.dat that are not the game's texts (Visual SourceSafe's bookkeeping).
@@ -38,7 +39,7 @@ def main():
         at = args.index("--file")
         names = [args[at + 1]]
         del args[at:at + 2]
-    game = args[0] if args else "Game"
+    game = args[0] if args else game_folder()
     pattern = re.compile(args[1], re.I) if len(args) > 1 else None
     lang = archive(os.path.join(game, "dat", "common", "lang.dat"))
     if show_all:

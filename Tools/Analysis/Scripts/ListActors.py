@@ -2,7 +2,7 @@
 """The game's animated scenery (.act objects, class 0x50868c, actor_create f_00421cf0), for the
 smooth models' list of actors to round (RUNTIME.md, "Which parts are smoothed").
 
-Each location's Game/dat/<location>/other.dat (read only) holds its files uncompressed: a list
+Each location's dat/<location>/other.dat in the game folder (read only) holds its files uncompressed: a list
 of names (`singingmutant.act`, ...) and the files' text. An actor's script begins with
 `#include actor.s` (or `Actor.s`) and sets, in its init, `meshFile="<model>"` (the model `object_draw` draws:
 its name is what the runtime sees) and often `spriteFile`, a scale, and animations
@@ -18,6 +18,8 @@ import os
 import re
 import sys
 from collections import defaultdict
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from GameFolder import game_folder  # noqa: E402
 
 MESH = re.compile(rb'meshFile\s*=\s*"([^"]*)"')
 NAME_ID = re.compile(rb"nameID\s*=\s*(\d+)")
@@ -26,7 +28,7 @@ ACT_NAME = re.compile(rb"([0-9A-Za-z_]+)\.act\b")
 
 
 def main():
-    game = sys.argv[1] if len(sys.argv) > 1 else "Game"
+    game = sys.argv[1] if len(sys.argv) > 1 else game_folder()
     base = os.path.join(game, "dat")
     models = defaultdict(lambda: {"locations": set(), "anims": set(), "ids": set(), "death": False})
     act_names = defaultdict(set)

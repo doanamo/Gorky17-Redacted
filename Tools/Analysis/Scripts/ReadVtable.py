@@ -1,17 +1,20 @@
 #!/usr/bin/env python3 -I
 """Prints the entries of a vtable in gorky17.exe (read from the file's sections, read-only).
 
-Usage: Tools/Analysis/Scripts/ReadVtable.py ADDRESS [COUNT (default 32)] [EXE (default Game/gorky17.exe)]
+Usage: Tools/Analysis/Scripts/ReadVtable.py ADDRESS [COUNT (default 32)] [EXE (default: the game folder's)]
 Prints "+0xOFF 0xTARGET" per entry.
 """
 import struct
 import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from GameFolder import game_folder  # noqa: E402
 
 
 def main():
     addr = int(sys.argv[1], 16)
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 32
-    exe = sys.argv[3] if len(sys.argv) > 3 else "Game/gorky17.exe"
+    exe = sys.argv[3] if len(sys.argv) > 3 else game_folder("gorky17.exe")
     with open(exe, "rb") as f:
         data = f.read()
     pe = struct.unpack_from("<I", data, 0x3c)[0]

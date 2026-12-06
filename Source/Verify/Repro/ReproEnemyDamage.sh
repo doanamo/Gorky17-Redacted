@@ -12,6 +12,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 mkdir -p Build/Repro/EnemyDamageSaves
 for mode in table original; do
     opt=(); [ $mode = original ] && opt=(--no-stronger-weak-enemies)
@@ -19,7 +20,7 @@ for mode in table original; do
     set +e
     Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/EnemyDamageSaves \
         --level 01__port_silos --input Source/Verify/Inputs/BattleSqueaker.txt --quit-after-frames 5100 \
-        --dump-items 900,3500,5000 ${opt[@]+"${opt[@]}"} Game/gorky17.exe > "$log" 2>&1
+        --dump-items 900,3500,5000 ${opt[@]+"${opt[@]}"} --game-folder "$game" > "$log" 2>&1
     code=$?
     set -e
     # The enemies' weapons at 900: items with a damage whose owner is a battle object (01sl_...).

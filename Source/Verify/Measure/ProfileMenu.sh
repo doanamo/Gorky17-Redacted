@@ -11,6 +11,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 name=$1; shift
 L=Build/Logs/Profile
 mkdir -p "$L"
@@ -24,7 +25,7 @@ mkdir -p Build/Repro/MenuSaves
 log=(--log-frame-timing)
 [ "${BRIDGE:-1}" = 1 ] || log=()
 Build/Game --background --skip-intro-videos ${log[@]+"${log[@]}"} --saves Build/Repro/MenuSaves "$@" \
-    Game/gorky17.exe > "$L/Menu-$name.txt" 2>&1 &
+    --game-folder "$game" > "$L/Menu-$name.txt" 2>&1 &
 trap 'pkill -f "$pattern" || true' EXIT
 sleep 6
 pid=$(pgrep -n -f "$pattern" || true)

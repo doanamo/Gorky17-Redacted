@@ -110,7 +110,7 @@
 //!                      folder, or in the --saves folder when given)
 //!   --test-picture     show a test picture (color bars, gray ramp) when the window opens and
 //!                      keep it for 15 s, to check the display (display.rs)
-//! Default exe: Game/gorky17.exe. Its folder is the game folder (read-only, files.rs).
+//! Default exe: gorky17.exe in the setting game-folder. Its folder is the game folder (read-only, files.rs).
 //!
 //! Rules for this code (Recompiler Design section 15): a hook or Windows function that calls
 //! game code holds nothing that needs cleanup across the call (no String/Vec/locks alive), as
@@ -612,7 +612,12 @@ fn game_folder() -> (String, std::path::PathBuf) {
     let (exe, game) = match &startup.exe {
         Some(exe) => (exe.clone(), exe_folder(exe)),
         None => {
-            let folder = startup.root.join(setting("--game-folder", |v| Some(v.to_string())));
+            let folder: String = setting("--game-folder", |v| Some(v.to_string()));
+            if folder.is_empty() {
+                eprintln!("gorky17: fatal: no game folder chosen: choose the folder that holds gorky17.exe in the launcher (the setting game-folder)");
+                std::process::exit(1);
+            }
+            let folder = startup.root.join(folder);
             let game = std::fs::canonicalize(&folder).unwrap_or(folder);
             (game.join("gorky17.exe").to_string_lossy().into_owned(), game)
         }
@@ -828,9 +833,11 @@ fn game() {
     let Startup { root, saves, .. } = STARTUP.get().expect("started in main");
     let (exe, game) = GAME.get().expect("found in main").clone();
     let (root, saves) = (root.clone(), saves.clone());
+    // No soundtrack folder chosen: the game's own music.
+    let soundtrack_folder: String = setting("--soundtrack-folder", |v| Some(v.to_string()));
     let soundtrack = game::menus::soundtrack::Soundtrack::new(
-        !on("--high-quality-soundtrack"),
-        &root.join(setting("--soundtrack-folder", |v| Some(v.to_string()))),
+        !on("--high-quality-soundtrack") || soundtrack_folder.is_empty(),
+        &root.join(soundtrack_folder),
         !on("--match-soundtrack-volume"),
     );
     let texts = game::texts::Texts::new(&game, !on("--fixed-texts"));

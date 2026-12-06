@@ -6,7 +6,7 @@
 # Usage: Build/Game --background --deterministic --skip-intro-videos --saves DIR
 #   --level 01__port_trabant --repair-items "1200;state Sullivan 1" (burning: the "Flame" sprite;
 #   2 frozen or 6 tranquilized: the label) --input Source/Verify/Inputs/BattleStatusScroll.txt
-#   --log-camera --quit-after-frames 1700 Game/gorky17.exe
+#   --log-camera --quit-after-frames 1700 --game-folder "$(Tools/GameFolder.sh)"
 1300 move 2 240     # the left edge: the camera scrolls left
 1450 move 637 240   # the right edge: back right
 1600 move 320 240

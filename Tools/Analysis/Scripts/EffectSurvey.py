@@ -5,7 +5,7 @@ class's draw entries (vtable +0x50 and +0x54, read from the exe) and the float t
 consecutive offsets) that change together on at least MIN drawings: the candidates for
 effects.rs's KINDS table.
 
-Usage: Tools/Analysis/Scripts/EffectSurvey.py LOG [MIN (default 3)] [EXE (default Game/gorky17.exe)]
+Usage: Tools/Analysis/Scripts/EffectSurvey.py LOG [MIN (default 3)] [EXE (default: the game folder's)]
 Prints one block per class: "class 0xVT: N objects, drawings A-B, entries +0x50 X +0x54 Y" and
 a line per triple "  triple +0xOFF: changes N, first (x,y,z) last (x,y,z)".
 """
@@ -13,6 +13,9 @@ import collections
 import re
 import struct
 import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from GameFolder import game_folder  # noqa: E402
 
 OBJ = re.compile(r"objects: draw (\d+) obj (0x[0-9a-f]+) vt (0x[0-9a-f]+)(.*)$")
 FIELD = re.compile(r" (0x[0-9a-f]+)=(0x[0-9a-f]+)>(0x[0-9a-f]+)\(")
@@ -33,7 +36,7 @@ def entries(exe, vt):
 def main():
     log = sys.argv[1]
     low = int(sys.argv[2]) if len(sys.argv) > 2 else 3
-    exe = sys.argv[3] if len(sys.argv) > 3 else "Game/gorky17.exe"
+    exe = sys.argv[3] if len(sys.argv) > 3 else game_folder("gorky17.exe")
     first_draw = None
     seen = {}
     for line in open(log, errors="replace"):

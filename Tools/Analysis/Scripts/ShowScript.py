@@ -2,7 +2,7 @@
 """Print script files of one location's other.dat (read only).
 
 Usage: python3 -I Tools/Analysis/Scripts/ShowScript.py LOCATION [PATTERN] [--names]
-  LOCATION  a folder of Game/dat (03_museum_observator, common, ...)
+  LOCATION  a folder of the game folder's dat/ (03_museum_observator, common, ...)
   PATTERN   a regular expression matched against each file's name and text (default: all files)
   --names   print only the matching files' names, with the line numbers that match
 
@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from GameContent import archive  # noqa: E402
+from GameFolder import game_folder  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
 
@@ -23,7 +24,7 @@ def main():
     names_only = "--names" in sys.argv
     if not args:
         sys.exit(__doc__)
-    path = os.path.join(ROOT, "Game", "dat", args[0], "other.dat")
+    path = game_folder("dat", args[0], "other.dat")
     pattern = re.compile(args[1] if len(args) > 1 else "", re.I)
     for name, data in sorted(archive(path).items()):
         text = data.decode("latin1")

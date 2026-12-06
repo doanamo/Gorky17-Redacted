@@ -1,13 +1,13 @@
 # The exe: analysis results
 
-What the static analysis of `Game/gorky17.exe` found. Decisions in force are in `PROJECT.md`. Every number here is checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `RunReports.sh` (see "Reproducing the analysis").
+What the static analysis of `gorky17.exe` (in the game folder chosen in the launcher) found. Decisions in force are in `PROJECT.md`. Every number here is checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `RunReports.sh` (see "Reproducing the analysis").
 
 ## Tools
 
 - **Ghidra 12.2** headless (JDK 25): function discovery, jump tables, cross-references, decompiler. Scripts in `Tools/Analysis/Ghidra/Scripts/`.
 - **Rust analyzer** `Tools/Analysis/Analyzer/` (`iced-x86`): independent cross-check, instruction inventory, code-copy study.
 - **Python scripts** in `Tools/Analysis/Scripts/` (shared PE reader `ReadPE32.py`).
-- Read-only: nothing in `Game/` changes. Output goes to `Tools/Analysis/Output/` (JSON exports, `Decompiled/*.c`, `Logs/`).
+- Read-only: nothing in the game folder changes. Output goes to `Tools/Analysis/Output/` (JSON exports, `Decompiled/*.c`, `Logs/`).
 
 ## Code map
 
@@ -116,7 +116,7 @@ The analyzer decodes each function from its entry, follows the code (stopping at
 
 **Loaded at run time** (`ShowCallArguments.py`): `winmm.dll!timeGetTime` (the game clock's fallback when there is no performance counter), `user32.dll!MessageBoxA` (error boxes) plus `GetActiveWindow`/`GetLastActivePopup` (C runtime), `DDRAW.DLL!DirectDrawEnumerateExA` (if present, else the imported `DirectDrawEnumerateA`), `KERNEL32!IsProcessorFeaturePresent` (C runtime).
 
-**COM:** one object type, `CoCreateInstance(CLSID_AMMultiMediaStream, IID_IAMMultiMediaStream)`: DirectShow's multimedia streaming into a DirectDraw surface, for the 15 `.asf` cutscenes in `Game/avi/`.
+**COM:** one object type, `CoCreateInstance(CLSID_AMMultiMediaStream, IID_IAMMultiMediaStream)`: DirectShow's multimedia streaming into a DirectDraw surface, for the 15 `.asf` cutscenes in the game's `avi/`.
 
 **Video:** always the DirectShow/ASF player; the game swaps `.avi` → `.asf` in the name, shuts Miles down around each video and restarts it at 44.1 kHz, 16-bit, stereo. The AVIFile player is dead code; the `.avi` files it names don't exist in the GOG release. Decompiled: `Decompiled/Video.c`, `VideoPlay.c`.
 

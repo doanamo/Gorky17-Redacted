@@ -16,7 +16,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 out="${1:-Build/Tests}"
 mkdir -p "$out"
-EXE=Game/gorky17.exe
+EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
 FUNCS=Tools/Analysis/Output/Functions.json
 EXCEPTIONS=Tools/Analysis/Output/Exceptions.json
 RC=Tools/Recompiler/target/release/recompiler
@@ -215,10 +215,10 @@ expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/
 expect "build: width patches"             "$(grep -oE 'width patches: [0-9]+' "$B/Objects/generate.txt" | grep -oE '[0-9]+')" 69
 expect "build: patched, x1 x2 x960 x1/2 x1920 x3840"  "$(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 2u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 960u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ rt_frame_extra() / 2u)' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 1920u \* rt_frame_extra())' | tr -d ' ') $(cat "$B/Generated"/code_*.c | grep -c '+ 3840u \* rt_frame_extra())' | tr -d ' ')" "20 21 12 10 5 1"
 printf '0x0045165a width 0x123 wrong_value\n' > "$out/bad_width.txt"
-code=0; $RC generate Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$out/BadWidth" "$out/bad_width.txt" > "$out/bad_width_out.txt" 2>&1 || code=$?
+code=0; $RC generate "$EXE" Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$out/BadWidth" "$out/bad_width.txt" > "$out/bad_width_out.txt" 2>&1 || code=$?
 expect "build: a wrong width patch stops" "$code $(grep -c 'no immediate 0x123u' "$out/bad_width_out.txt" | tr -d ' ')" "2 1"
 printf '0x0045165b width 0x280 not_an_instruction\n' > "$out/bad_width.txt"
-code=0; $RC generate Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$out/BadWidth" "$out/bad_width.txt" > "$out/bad_width_out.txt" 2>&1 || code=$?
+code=0; $RC generate "$EXE" Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$out/BadWidth" "$out/bad_width.txt" > "$out/bad_width_out.txt" 2>&1 || code=$?
 expect "build: a width patch off an instruction stops" "$code $(grep -c 'not an instruction' "$out/bad_width_out.txt" | tr -d ' ')" "2 1"
 expect "build: native.o provides"         "$(nm "$B/Objects/native.o" | grep ' T ' | sed 's/.* _//' | paste -sd, -)" rt_RaiseException,rt_RtlUnwind,rt_continue,rt_copied_code,rt_copied_code_print,rt_cpu_layout,rt_exit_thread,rt_generated_code,rt_generated_code_describe,rt_guard_low_memory,rt_nested_handler,rt_resume_pop,rt_resume_push,rt_run_thread,span_additive,span_additive_ztest,span_darken_ztest,span_keyed_ztest,span_keyed_ztest_stipple,span_lit,span_lit_stipple,span_lit_ztest,span_lit_ztest_stipple,span_lit_zwrite,span_lit_zwrite_stipple,span_shaded_ztest,span_shaded_ztest_stipple,span_shaded_zwrite,span_shaded_zwrite_stipple,span_translucent_ztest
 

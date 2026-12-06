@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """FindPointers.py: where gorky17.exe holds a 32-bit pointer to each given address (vtables).
 
-Usage: python3 -I FindPointers.py ADDRESS... [--exe Game/gorky17.exe]
+Usage: python3 -I FindPointers.py ADDRESS... [--exe EXE (default: the game folder's gorky17.exe)]
 Reads the exe's sections (read-only) and prints, per ADDRESS (hex), every 4-byte-aligned place
 in initialized data that holds it, as a virtual address. Ends with "RESULT addresses=N found=M".
 """
+import os
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from GameFolder import game_folder  # noqa: E402
+
 args = sys.argv[1:]
-exe = "Game/gorky17.exe"
+exe = None
 if "--exe" in args:
     i = args.index("--exe")
     exe = args[i + 1]
     del args[i:i + 2]
-data = open(exe, "rb").read()
+data = open(exe or game_folder("gorky17.exe"), "rb").read()
 pe = struct.unpack_from("<I", data, 0x3c)[0]
 count = struct.unpack_from("<H", data, pe + 6)[0]
 opt = struct.unpack_from("<H", data, pe + 20)[0]

@@ -10,6 +10,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 slot="$1"; frames="${2:-400}"; shift; shift || true
 kind=metal; for a in "$@"; do [ "$a" = --no-metal ] && kind=software; done
 name="$slot-$kind"
@@ -19,7 +20,7 @@ for f in "$slot.sav" "$slot.sav.dat" "$slot.bmp"; do cp "Saves/$f" "Build/Repro/
 set +e
 Build/Game --background --deterministic --skip-intro-videos --saves "Build/Repro/SaveSaves-$name" \
     --input "${SAVE_INPUT:-Source/Verify/Inputs/Continue.txt}" --quit-after-frames "$frames" \
-    --save-screens "Build/Repro/Save-$name" --screens-every "${SAVE_EVERY:-50}" Game/gorky17.exe "$@" > "Build/Repro/Save-$name.txt" 2>&1
+    --save-screens "Build/Repro/Save-$name" --screens-every "${SAVE_EVERY:-50}" --game-folder "$game" "$@" > "Build/Repro/Save-$name.txt" 2>&1
 echo "exit code $?"
 grep -E "fatal|panic" "Build/Repro/Save-$name.txt" | cut -c1-220 | head
 ls "Build/Repro/Save-$name" | tail -3

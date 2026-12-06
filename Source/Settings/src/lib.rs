@@ -316,7 +316,8 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), SETTINGS.len(), "a setting is listed twice");
         for s in SETTINGS {
-            assert!(!s.default.is_empty() && !s.description.trim().is_empty(), "{}: a default and a description", s.name);
+            // Only a folder may be empty by default: none chosen until the player picks it.
+            assert!((!s.default.is_empty() || matches!(s.kind, Kind::Folder)) && !s.description.trim().is_empty(), "{}: a default and a description", s.name);
             assert!(SECTIONS.iter().any(|x| x.name == s.section), "{}: no section {}", s.name, s.section);
         }
         for (name, _) in ORIGINAL_VALUES {

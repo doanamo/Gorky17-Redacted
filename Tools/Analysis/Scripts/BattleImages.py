@@ -2,17 +2,19 @@
 """BattleImages.py: the size of every battle's background picture (widescreen: can a battle be
 shown wider than 640 without going past its scenery?).
 
-Battle folders are Game/dat/NN__* (two underscores). Their sprite.dat is an archive: a 32-byte
+Battle folders are dat/NN__* in the game folder (two underscores). Their sprite.dat is an archive: a 32-byte
 header (the file count first), then 128 bytes per file (offset, size, 8 bytes of time, the name).
 The background is `background\\<battle>.jpg` (with `<battle>.zbf` next to it, its depths). Prints
 each battle's JPEG size (from the SOF marker, walking the segments from the start) and a summary;
-with an output folder, also saves the JPEGs there (never into Game/).
+with an output folder, also saves the JPEGs there (never into the game folder).
 Usage: python3 -I BattleImages.py [OUT_DIR]
 """
 import glob
 import os
 import struct
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from GameFolder import game_folder  # noqa: E402
 
 
 def files(d):
@@ -42,7 +44,7 @@ def jpeg_size(j):
 
 out = sys.argv[1] if len(sys.argv) > 1 else None
 sizes = {}
-battles = sorted(glob.glob("Game/dat/*__*"))
+battles = sorted(glob.glob(game_folder("dat", "*__*")))
 for folder in battles:
     battle = os.path.basename(folder)
     d = open(os.path.join(folder, "sprite.dat"), "rb").read()

@@ -14,7 +14,9 @@
 # takes a second or two. To build everything again from nothing, delete <BuildDir>/Objects.
 # Nothing in <BuildDir> is ever committed: it is the game's code in another form.
 #
-# Usage (from anywhere): Source/BuildGame.sh [BuildDir]      default: Build
+# Usage (from anywhere): Source/BuildGame.sh [--launcher-only] [BuildDir]      default: Build
+#   --launcher-only: only step 7 (RunLauncher.sh, while no game folder is chosen yet)
+# Needs the game folder chosen in the launcher (the setting game-folder, Tools/GameFolder.sh).
 # Needs Tools/Analysis/Output/Functions.json and Exceptions.json (Tools/Analysis/Scripts/RebuildAnalysis.sh and
 # RunReports.sh) and clang; for FFmpeg's first build curl, shasum, tar and make (all part of macOS
 # and its command line tools).
@@ -66,8 +68,28 @@ FFMPEG_CONFIGURE=(
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
+launcher_only=false
+if [ "${1:-}" = --launcher-only ]; then launcher_only=true; shift; fi
 build="${1:-Build}"
-EXE=Game/gorky17.exe
+
+build_launcher() {  # step 7, alone with --launcher-only (the launcher needs no game folder)
+    mkdir -p "$build"
+    echo "== The launcher (Source/Launcher)"
+    cargo build --release --offline --manifest-path Source/Launcher/Cargo.toml
+    if cmp -s Source/Launcher/target/release/launcher "$build/Launcher"; then
+        echo "launcher: $build/Launcher (unchanged)"
+    else
+        cp Source/Launcher/target/release/launcher "$build/Launcher.new"
+        mv -f "$build/Launcher.new" "$build/Launcher"
+        echo "launcher: $build/Launcher (updated)"
+    fi
+}
+if $launcher_only; then
+    build_launcher
+    exit 0
+fi
+
+EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
 FUNCS=Tools/Analysis/Output/Functions.json
 EXCEPTIONS=Tools/Analysis/Output/Exceptions.json
 RC=Tools/Recompiler/target/release/recompiler
@@ -268,12 +290,4 @@ else
 fi
 rm -f "$build/Commit.txt"
 
-echo "== The launcher (Source/Launcher)"
-cargo build --release --offline --manifest-path Source/Launcher/Cargo.toml
-if cmp -s Source/Launcher/target/release/launcher "$build/Launcher"; then
-    echo "launcher: $build/Launcher (unchanged)"
-else
-    cp Source/Launcher/target/release/launcher "$build/Launcher.new"
-    mv -f "$build/Launcher.new" "$build/Launcher"
-    echo "launcher: $build/Launcher (updated)"
-fi
+build_launcher

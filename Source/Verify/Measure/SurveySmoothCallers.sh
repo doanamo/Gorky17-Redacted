@@ -6,14 +6,15 @@
 # Usage: Source/Verify/Measure/SurveySmoothCallers.sh [BINARY] [FRAMES]   Output: Build/Logs/SmoothCallers/
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 BIN=${1:-Build/Game}
 FRAMES=${2:-400}
 OUT=Build/Logs/SmoothCallers
 mkdir -p "$OUT/Saves"
-for d in Game/dat/*/; do
+for d in "$game"/dat/*/; do
     n=$(basename "$d")
     "$BIN" --background --deterministic --skip-intro-videos --saves "$OUT/Saves" --level "$n" --log-smooth \
-        --quit-after-frames "$FRAMES" Game/gorky17.exe > "$OUT/$n.txt" 2>&1 || true
+        --quit-after-frames "$FRAMES" --game-folder "$game" > "$OUT/$n.txt" 2>&1 || true
 done
 cat "$OUT"/*.txt | grep "smooth: object .* character " | sed -E 's/.*character (true|false).* from (0x[0-9a-f]+).*/\2 \1/' | sort | uniq -c | sort -rn > "$OUT/Summary.txt"
 cat "$OUT/Summary.txt"

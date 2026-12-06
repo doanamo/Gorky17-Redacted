@@ -32,7 +32,7 @@
 # before the change. Every checkout (a worktree too) writes only to its own Build/. Without a baseline they are only
 # printed ("value"), not counted as checks. Baseline runs are temporary: never commit them.
 # Needs Tools/Analysis/Output (RebuildAnalysis.sh, RunReports.sh: Functions.json, Exceptions.json,
-# Logs/StartupPath.txt) and the game in Game/.
+# Logs/StartupPath.txt) and the game folder chosen in the launcher (Tools/GameFolder.sh).
 #
 # Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
 # once per call). `battle`, `cursor`, `aim`, `items`, `direct3d`, `rocket`, `replay` and `smoke` start from the battle save kept for repros
@@ -44,6 +44,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 out=Build/Tests/Runtime
 groups=()
 no_build=no
@@ -88,7 +89,7 @@ same() {
     fi
 }
 messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' "$1" | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -; }
-# run <log> <program options...>: runs the game on Game/gorky17.exe; sets $code.
+# run <log> <program options...>: runs the game on the chosen game folder; sets $code.
 run() {
     local log="$1"; shift
     set +e
@@ -99,7 +100,7 @@ run() {
     # TEST_OPTIONS="...": more options for every run (e.g. --no-smooth-models, to see a change's
     # old values come back).
     # shellcheck disable=SC2086
-    "$P" --background --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} Game/gorky17.exe > "$log" 2>&1
+    "$P" --background --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} --game-folder "$game" > "$log" 2>&1
     code=$?
     set -e
 }
@@ -148,7 +149,7 @@ group_smoke() {
     cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
     expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "9 passed"
-    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "9 passed"
+    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "11 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
     Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1
@@ -260,14 +261,14 @@ group_start() {
     expect "a panic leaves a crash report"     "$(grep -c -e '^panic on the game thread' -e '^## Stack' -e "^thread 'game' .* panicked at " "$report" 2>/dev/null | tr -d ' ')" 3
     # A guest null pointer read: its line, the recompiled functions in the stack, exit code 2.
     set +e
-    "$P" --background --no-metal --skip-intro-videos --crash-test fault --quit-after-frames 200 --saves "$d/FaultSaves" Game/gorky17.exe > "$d/fault.txt" 2>&1
+    "$P" --background --no-metal --skip-intro-videos --crash-test fault --quit-after-frames 200 --saves "$d/FaultSaves" --game-folder "$game" > "$d/fault.txt" 2>&1
     code=$?
     set -e
     report="$(ls "$d"/FaultSaves/Crashes/*.txt 2>/dev/null | head -1)"
     expect "a guest fault leaves a crash report" "$code $(grep -c -e '^guest memory fault' -e '_f_004012a0$' "$report" 2>/dev/null | tr -d ' ')" "2 2"
     # A crash of our own native code: the report, then the system's own end (SIGSEGV, 139).
     set +e
-    "$P" --background --no-metal --skip-intro-videos --crash-test native --quit-after-frames 200 --saves "$d/NativeSaves" Game/gorky17.exe > "$d/native.txt" 2>&1
+    "$P" --background --no-metal --skip-intro-videos --crash-test native --quit-after-frames 200 --saves "$d/NativeSaves" --game-folder "$game" > "$d/native.txt" 2>&1
     code=$?
     set -e
     report="$(ls "$d"/NativeSaves/Crashes/*.txt 2>/dev/null | head -1)"
@@ -865,7 +866,7 @@ group_native() {
     # the generator and its template writers, translated by the recompiler from the original exe.
     local T="$d/GeneratedCode"
     mkdir -p "$T"
-    Tools/Recompiler/target/release/recompiler translate Game/gorky17.exe Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$T/ref.c" \
+    Tools/Recompiler/target/release/recompiler translate "$game/gorky17.exe" Tools/Analysis/Output/Functions.json Tools/Analysis/Output/Exceptions.json "$T/ref.c" \
         0x43fae0 0x43fd60 0x43fe40 0x43ff40 0x4400b0 0x4400f0 0x4401b0 0x43ffb0 0x43fdf0 > "$T/translate.txt" 2>&1
     local CCT="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include"
     $CCT Source/Native/tests/test_generated_code.c Source/Native/src/generated_code.c "$T/ref.c" -o "$T/test"

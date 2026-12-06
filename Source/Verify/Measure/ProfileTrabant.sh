@@ -18,6 +18,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 L=Build/Logs/Profile
 mkdir -p "$L" Build/Repro
 mode=${1:?mode: bridge or sample}; shift
@@ -26,7 +27,7 @@ run() { # logfile frames options...
     rm -rf Build/Repro/TrabantSaves; mkdir -p Build/Repro/TrabantSaves
     Build/Game --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
         --level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt --metal-scale "${TRAB_SCALE:-3.5}" \
-        --quit-after-frames "$frames" "$@" Game/gorky17.exe > "$log" 2>&1
+        --quit-after-frames "$frames" "$@" --game-folder "$game" > "$log" 2>&1
 }
 case $mode in
 bridge)

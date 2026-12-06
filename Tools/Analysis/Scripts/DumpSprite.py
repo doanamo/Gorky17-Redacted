@@ -1,7 +1,9 @@
-"""Dumps the frames of a sprite set (*.spr in Game/dat/*/sprite.dat) to PNG files and prints sizes.
+"""Dumps the frames of a sprite set (*.spr in the game folder's dat/*/sprite.dat) to PNG files and prints sizes.
 Usage: python3 -I Tools/Analysis/Scripts/DumpSprite.py <name.spr> <OutputDir> [sprite.dat]
 Format: see decode_frame in Source/Runtime/src/platform/mac/cursor.rs (16-bit 565 pixels, 0 = transparent codes)."""
 import struct, sys, zlib, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from GameFolder import game_folder  # noqa: E402
 
 def png(path, w, h, rgba):
     raw = b''.join(b'\0' + bytes(rgba[y*w*4:(y+1)*w*4]) for y in range(h))
@@ -37,7 +39,7 @@ def decode(spr, dims, data):
     return w, h, px
 
 name = sys.argv[1].encode(); out = sys.argv[2]
-dat = open(sys.argv[3] if len(sys.argv) > 3 else 'Game/dat/common/sprite.dat', 'rb').read()
+dat = open(sys.argv[3] if len(sys.argv) > 3 else game_folder('dat', 'common', 'sprite.dat'), 'rb').read()
 i = dat.find(name + b'\0')
 start, size = struct.unpack_from('<II', dat, i - 16)
 spr = dat[start:start + size]

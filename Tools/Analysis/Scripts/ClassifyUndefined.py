@@ -1,6 +1,6 @@
 """Classifies the undefined ranges of .text exported by ExportUndefined.java.
 
-Usage: python3 -I Tools/Analysis/Scripts/ClassifyUndefined.py Game/gorky17.exe Tools/Analysis/Output/Undefined.json Tools/Analysis/Output/UndefinedClassified.json
+Usage: python3 -I Tools/Analysis/Scripts/ClassifyUndefined.py GAME_FOLDER/gorky17.exe Tools/Analysis/Output/Undefined.json Tools/Analysis/Output/UndefinedClassified.json
 
 For each range: trim 0x90/0xCC padding from both ends, then classify the remaining "core"
 by its bytes. Read-only on the exe; writes one JSON file.

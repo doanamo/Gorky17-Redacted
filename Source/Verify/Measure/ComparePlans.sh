@@ -12,6 +12,7 @@
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 baseline="${1:-}"
 S=Build/Repro/ComparePlans
 I=Source/Verify/Inputs
@@ -23,7 +24,7 @@ run() { # battle side program options...
     local d="$S/$1/$2" program="$3"; shift 3
     mkdir -p "$d/Saves" "$d/Replays"
     "$program" --background --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
-        "$@" Game/gorky17.exe > "$d/Log.txt" 2>&1
+        "$@" --game-folder "$game" > "$d/Log.txt" 2>&1
 }
 
 plans() { # log

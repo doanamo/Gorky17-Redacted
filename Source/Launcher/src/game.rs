@@ -1,7 +1,7 @@
 //! Where the launcher finds things and how it starts the game. The launcher runs from the
 //! project's folders: the program it starts is the `Game` beside it (`Build/`, where
-//! BuildGame.sh puts both), the root is the folder holding `Game/`, `Saves/` and `Replays/`
-//! (the project's), and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
+//! BuildGame.sh puts both), the root is the folder holding `Saves/` and `Replays/` (the
+//! project's), and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
 //! current folder as its root when no exe is given).
 
 use std::path::{Path, PathBuf};
@@ -32,14 +32,18 @@ pub fn build(program: &Path) -> Option<(String, String)> {
     Some((field("built ")?.to_string(), field("commit ")?.to_string()))
 }
 
-/// A folder setting's value as the runtime takes it: from the root, or a full path.
+/// A folder setting's value as the runtime takes it: from the root, or a full path; an empty
+/// path while none is chosen.
 pub fn folder(root: &Path, value: &str) -> PathBuf {
-    root.join(value)
+    if value.is_empty() { PathBuf::new() } else { root.join(value) }
 }
 
 /// Whether `folder` holds the game: its `gorky17.exe` (no more is checked; releases differ by
 /// store and language). Ok: a note for the player; Err: what is wrong.
 pub fn check_game(folder: &Path) -> Result<String, String> {
+    if folder.as_os_str().is_empty() {
+        return Err("Choose the installed game's folder (Browse…), or extract the game from GOG's installer.".into());
+    }
     if !folder.is_dir() {
         return Err(format!("Choose the game's folder: {} is not a folder.", folder.display()));
     }
@@ -52,6 +56,9 @@ pub fn check_game(folder: &Path) -> Result<String, String> {
 /// Whether `folder` holds GOG's soundtrack: at least one `.mp3` (the runtime takes GOG's names
 /// and players' own, soundtrack.rs; the game plays its own music for any it lacks).
 pub fn check_soundtrack(folder: &Path) -> Result<String, String> {
+    if folder.as_os_str().is_empty() {
+        return Err("No soundtrack folder chosen: the game plays its own music. Choose GOG's soundtrack (Browse…) to hear it instead.".into());
+    }
     let Ok(files) = std::fs::read_dir(folder) else {
         return Err(format!("Choose the soundtrack's folder: {} is not a folder. Without it the game plays its own music.", folder.display()));
     };
@@ -191,6 +198,8 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         assert!(check_game(&folder.join("missing")).is_err() && check_game(&folder).is_err());
         assert!(check_soundtrack(&folder).is_err());
+        assert!(check_game(&super::folder(Path::new("/root"), "")).is_err() && check_soundtrack(&super::folder(Path::new("/root"), "")).is_err());
+        assert_eq!(super::folder(Path::new("/root"), "Game"), Path::new("/root/Game"));
         std::fs::write(folder.join("gorky17.exe"), b"").unwrap();
         std::fs::write(folder.join("01 Start Menu Theme.MP3"), b"").unwrap();
         let (game, music) = (check_game(&folder), check_soundtrack(&folder));

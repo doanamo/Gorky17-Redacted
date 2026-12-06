@@ -13,6 +13,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 out=Build/Repro/VideoSkip
 rm -rf "$out"
 mkdir -p "$out"
@@ -22,7 +23,7 @@ run() {
     mkdir -p "$out/$name.saves"
     set +e
     Build/Game --background --no-metal --deterministic --saves "$out/$name.saves" \
-        --input "Source/Verify/Inputs/$input" --quit-after-frames "$frames" "$@" Game/gorky17.exe \
+        --input "Source/Verify/Inputs/$input" --quit-after-frames "$frames" "$@" --game-folder "$game" \
         > "$out/$name.txt" 2>&1
     local status=$?
     set -e

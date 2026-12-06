@@ -10,6 +10,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 save="$1"; shift
 frames="${1:-800}"; shift || true
 width="${1:-854}"; shift || true
@@ -22,7 +23,7 @@ if [ -f "Saves/$save.bmp" ]; then cp "Saves/$save.bmp" Build/Repro/WidescreenSav
 set +e
 Build/Game --background ${RENDERER:---no-metal} --deterministic --skip-intro-videos --saves Build/Repro/WidescreenSaves \
     --input "${INPUT:-Source/Verify/Inputs/Continue.txt}" --quit-after-frames "$frames" --widescreen-width "$width" --log-camera \
-    --save-screens Build/Repro/WidescreenScreens --screens-every "${SCREENS_EVERY:-100}" "$@" Game/gorky17.exe > Build/Repro/Widescreen.txt 2>&1
+    --save-screens Build/Repro/WidescreenScreens --screens-every "${SCREENS_EVERY:-100}" "$@" --game-folder "$game" > Build/Repro/Widescreen.txt 2>&1
 echo "exit code $?"
 grep -E "fatal|panic" Build/Repro/Widescreen.txt | cut -c1-220 | head
 grep "camera: draw" Build/Repro/Widescreen.txt | grep -oE "screen [0-9]+|view [0-9x]+|map [0-9x]+" | paste - - - | uniq -c

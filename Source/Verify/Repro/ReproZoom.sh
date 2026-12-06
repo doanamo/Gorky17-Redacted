@@ -8,6 +8,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 name="$1"; shift
 rm -rf "Build/Repro/ZoomSaves-$name" "Build/Repro/Zoom-$name"
 mkdir -p "Build/Repro/ZoomSaves-$name" "Build/Repro/Zoom-$name"
@@ -15,7 +16,7 @@ mkdir -p "Build/Repro/ZoomSaves-$name"; cp Build/Repro/Battle/SaveGame/* "Build/
 set +e
 Build/Game --background --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --log-camera \
     --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --save-screens "Build/Repro/Zoom-$name" --screens-every 1200 \
-    --saves "Build/Repro/ZoomSaves-$name" "$@" Game/gorky17.exe > "Build/Repro/Zoom-$name.txt" 2>&1
+    --saves "Build/Repro/ZoomSaves-$name" "$@" --game-folder "$game" > "Build/Repro/Zoom-$name.txt" 2>&1
 echo "exit code $?"
 set -e
 log="Build/Repro/Zoom-$name.txt"

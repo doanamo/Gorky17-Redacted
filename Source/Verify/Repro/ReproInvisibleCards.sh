@@ -13,6 +13,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 run() {
     local name="$1" items="$2"; shift 2
     local d="Build/Repro/Invisible/$name"
@@ -22,7 +23,7 @@ run() {
     Build/Game --background --no-metal --deterministic --skip-intro-videos --skip-dialogues --trace --saves "$d/Saves" \
         --level 05__lab_generatorentrance --repair-items "$items" --input Source/Verify/Inputs/BattleInvisible.txt \
         --quit-after-frames 1800 --save-screens "$d/Shots" --screens-every 25 --screens-from 1350 \
-        Game/gorky17.exe "$@" > "$d/Run.txt" 2>&1
+        --game-folder "$game" "$@" > "$d/Run.txt" 2>&1
     local code=$?
     set -e
     echo "$name: exit $code, fatal: $(grep -c 'fatal' "$d/Run.txt")"

@@ -2,7 +2,7 @@
 # Tests the hand-written C for code the game copies into .data and patches
 # (Source/Native/src/copied_code.c) without real x86: the reference is the recompiler's
 # translation of the original routine with the same patch values written into a copy of the exe.
-# For each set of patch values: make that patched exe in the output folder (never Game/), check
+# For each set of patch values: make that patched exe in the output folder (never the game folder), check
 # the original bytes at the patch spots first, translate the routines from it, compile
 # test_copied_code.c with the translation and copied_code.c, run. Also: the C's table of routines
 # and patch spots equals what the study (analyzer code-copies) found, and a deliberate mistake in
@@ -17,7 +17,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 out="${1:-Build/Tests/CopiedCode}"
 mkdir -p "$out"
-EXE=Game/gorky17.exe
+EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
 FUNCS=Tools/Analysis/Output/Functions.json
 EXCEPTIONS=Tools/Analysis/Output/Exceptions.json
 RC=Tools/Recompiler/target/release/recompiler

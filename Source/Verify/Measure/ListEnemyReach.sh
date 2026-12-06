@@ -11,6 +11,7 @@
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 S=Build/Repro/EnemyReach
 rm -rf "$S"
 
@@ -22,7 +23,7 @@ run() { # battle
     local d="$S/$1"
     mkdir -p "$d/Saves" "$d/Replays"
     Build/Game --background --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
-        --level "$1" --dump-reach 900 --quit-after-frames 950 Game/gorky17.exe > "$d/Log.txt" 2>&1
+        --level "$1" --dump-reach 900 --quit-after-frames 950 --game-folder "$game" > "$d/Log.txt" 2>&1
 }
 
 running=0

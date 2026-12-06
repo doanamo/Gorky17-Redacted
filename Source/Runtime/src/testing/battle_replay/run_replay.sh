@@ -10,7 +10,7 @@
 # own; the player's saves and this folder are only read. The game wrote this script with the
 # replay (RUNTIME.md, "Battle replays"); it runs Source/Verify/Repro/ReplayBattle.sh THIS-FOLDER
 # --from TURN (play: also --to TURN) --then play --skip-dialogues, with the checkout whose
-# program recorded the replay, else the one this folder is in (Replays/ beside Game/).
+# program recorded the replay, else the one this folder is in (Replays/ in its root).
 #
 # Usage: RunReplay.sh [TURN [play|watch]] [game options]
 #   TURN  `start`, `Nh` (turn N, the heroes'), `Ne` (turn N, the enemies'), `last h`, `last e`

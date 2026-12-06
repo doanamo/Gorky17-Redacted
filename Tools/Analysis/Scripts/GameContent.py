@@ -2,7 +2,7 @@
 """A catalogue of the game's content from its script files (DATAMINE.md): locations, combat
 encounters, monsters and their attacks, characters, weapons, ammo and items, and what is cut.
 
-Reads (read only) every Game/dat/<location>/other.dat and common/lang.dat. The archives hold the
+Reads (read only) every dat/<location>/other.dat of the game folder and common/lang.dat. The archives hold the
 game's scripts as text (a 32-byte header with the file count, then 128 bytes per file: offset,
 size, time, name). What the scripts tell:
 - Templates live in common/other.dat under `classes\\`: `cw_*.s` weapons, `ca_*.s` ammo, `ci_*.s`
@@ -27,6 +27,8 @@ import re
 import struct
 import sys
 from collections import Counter, defaultdict
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from GameFolder import game_folder  # noqa: E402
 
 # Our English translations of the installed (Polish) release's names, by nameID. Names that are
 # already English in string.tab (most monsters and attacks) are not listed.
@@ -202,7 +204,7 @@ def table(header, rows):
 
 
 def main():
-    game = sys.argv[1] if len(sys.argv) > 1 else "Game"
+    game = sys.argv[1] if len(sys.argv) > 1 else game_folder()
     base = os.path.join(game, "dat")
     lang = archive(os.path.join(base, "common", "lang.dat"))
     names = {}
