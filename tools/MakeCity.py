@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""Draws assets/img/city.svg: the burning town behind the page, an original drawing made from
-seeded random shapes (the same seed gives the same town).
+"""Draws the town behind the page, an original drawing made from seeded random shapes (the same
+seed gives the same town), as two pictures laid exactly over each other:
 
-Five layers, far to near, each darker and less hazy than the one behind it (atmospheric
-perspective), lit from below by the fire. The buildings are of the kinds a post-war Eastern
-European town has: prefab blocks of flats with balcony bands, tenements with pitched roofs, towers
-with stepped tops, a church with an onion dome and a bell tower, a factory with a sawtooth roof
-and chimneys, a water tower, power pylons with sagging wires and a crane. The near layer is
-ruined: broken tops, holes, rubble. The town is deserted and stopped in time, not ablaze: no window or
-street lamp is lit, and the only light is a few smouldering fires (in a handful of windows and at
-the foot of a few buildings) and the faint rim their glow leaves on the roofs. Everything is
-static except a slow pulse of those embers, which stops for reduced motion.
+  assets/img/city.svg       everything that never moves: five layers of buildings, far to near,
+                            each darker and less hazy than the one behind it
+  assets/img/city-live.svg  the few things that move, kept apart so that the browser repaints only
+                            this small picture when they do: power and telephone lines swaying in
+                            the wind, a few broken street lamps flickering, smouldering fires
+
+The town is a provincial Eastern European one, deserted and stopped in time, not ablaze: low and
+mid-rise prefab blocks of flats (stairwell boxes and TV aerials on the roofs, balcony bands),
+pre-war tenements with mansard or pitched roofs, cornices and arched windows, two churches with
+onion domes, a factory with a sawtooth roof and stacks, a water tower, two idle cranes, power
+pylons and wooden telephone poles, concrete street lamps and an iron fence, ruins and rubble in
+front. No window or lamp is lit except a few lamps that flicker; the only other light is a handful
+of smouldering fires and the faint rim their glow leaves on the roofs. The motion stops for
+reduced motion.
 
 Usage: python3 -I tools/MakeCity.py [seed]   (run from the site folder)"""
-import math, random, sys
+import random, sys
 
 W, H = 2400, 700
 rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 17)
@@ -29,11 +34,12 @@ def poly(points):
 
 class Layer:
     def __init__(self):
-        self.body, self.dark, self.lit, self.fire, self.rim = [], [], [], [], []
+        self.body, self.dark, self.fire, self.rim = [], [], [], []
 
-    def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), lit_share=0.03, fire_share=0.0,
-                dark_share=0.35, arched=False):
+    def windows(self, x, top, w, bottom, cell=(14, 20), size=(6, 9), fire_share=0.0, dark_share=0.4,
+                arched=False):
         cw, ch = cell
+
         def pane(wx, wy, ww, wh):
             if not arched:
                 return r(wx, wy, ww, wh)
@@ -44,76 +50,63 @@ class Layer:
                 v = rng.random()
                 if v < fire_share:
                     self.fire.append(pane(wx - 1, wy - 2, size[0] + 2, size[1] + 3))
-                elif v < fire_share + lit_share:
-                    self.lit.append(pane(wx, wy, *size))
-                elif v < fire_share + lit_share + dark_share:
+                elif v < fire_share + dark_share:
                     self.dark.append(pane(wx, wy, *size))
 
     def rim_line(self, x1, y, x2):
         self.rim.append(r(x1, y, x2 - x1, 2))
 
 
-def block_of_flats(L, x, w, h, details=True, lit=0.03, fire=0.0):
+def aerial(L, x, top):
+    """A TV aerial: a mast with a few cross bars, as on every block's roof."""
+    h = rng.randint(22, 40)
+    L.body.append(r(x, top - h, 2, h))
+    for k in range(rng.randint(2, 4)):
+        bw = rng.randint(8, 16)
+        L.body.append(r(x - bw / 2 + 1, top - h + 3 + k * 5, bw, 1.6))
+
+
+def block_of_flats(L, x, w, h, fire=0.0, details=True):
+    """A prefab panel block: wide, flat-roofed, a regular grid of windows and balcony bands."""
     top = H - h
     L.body.append(r(x, top, w, h))
-    L.rim_line(x, top, x + w)
-    if details:
-        # balcony bands every storey, slightly wider than the wall
-        for y in range(int(top) + 22, H - 10, 20):
-            if rng.random() < 0.5:
-                L.body.append(r(x - 2, y, w + 4, 2))
-        L.windows(x, top, w, H, lit_share=lit, fire_share=fire)
-        roof_details(L, x, w, top)
+    L.body.append(r(x - 2, top - 4, w + 4, 5))                          # roof parapet
+    L.rim_line(x, top - 4, x + w)
+    if not details:
+        return
+    for sx in range(int(x) + 20, int(x + w) - 30, rng.randint(70, 110)):   # stairwell boxes
+        if rng.random() < 0.6:
+            L.body.append(r(sx, top - 16, 22, 13))
+    for _ in range(rng.randint(1, 4)):
+        aerial(L, x + rng.uniform(0.08, 0.92) * w, top - 4)
+    for y in range(int(top) + 22, H - 10, 20):
+        if rng.random() < 0.55:
+            L.body.append(r(x - 2, y, w + 4, 2))
+    L.windows(x, top, w, H, fire_share=fire)
 
 
-def tenement(L, x, w, h, lit=0.03, fire=0.0):
+def tenement(L, x, w, h, fire=0.0):
+    """A pre-war tenement: a mansard or pitched roof, chimneys, cornice and arched windows."""
     top = H - h
-    if rng.random() < 0.5:   # a mansard roof
-        L.body.append(poly([(x, H), (x, top), (x + 8, top - 26), (x + w - 8, top - 26), (x + w, top), (x + w, H)]))
+    if rng.random() < 0.5:
+        L.body.append(poly([(x, H), (x, top), (x + 8, top - 24), (x + w - 8, top - 24), (x + w, top), (x + w, H)]))
         for dx in range(int(x) + 14, int(x + w) - 14, 22):
-            L.body.append(r(dx, top - 34, 8, 12))
+            L.body.append(r(dx, top - 32, 8, 12))
     else:
-        peak = top - rng.randint(18, 34)
+        peak = top - rng.randint(16, 30)
         L.body.append(poly([(x, H), (x, top), (x + w / 2, peak), (x + w, top), (x + w, H)]))
+    for cx in (x + w * 0.22, x + w * 0.72):
+        if rng.random() < 0.7:
+            L.body.append(r(cx, top - 30, 7, 30))
+    if rng.random() < 0.4:
+        aerial(L, x + rng.uniform(0.3, 0.7) * w, top - 18)
     L.body.append(r(x - 3, top - 2, w + 6, 5))                          # cornice
     L.body.append(r(x - 2, top + (H - top) * 0.35, w + 4, 3))           # string course
     L.rim_line(x, top - 2, x + w)
-    for cx in (x + w * 0.25, x + w * 0.7):
-        if rng.random() < 0.6:
-            L.body.append(r(cx, top - 26, 6, 26))
-    L.windows(x, top, w, H, cell=(16, 24), size=(7, 12), lit_share=lit, fire_share=fire, arched=True)
+    L.windows(x, top, w, H, cell=(16, 24), size=(7, 12), fire_share=fire, arched=True)
 
 
-def tower(L, x, w, h, lit=0.03):
-    top = H - h
-    L.body.append(r(x, top, w, h))
-    L.rim_line(x, top, x + w)
-    steps = rng.randint(1, 2)
-    sw, st = w, top
-    for _ in range(steps):
-        sw *= rng.uniform(0.55, 0.8)
-        st -= rng.randint(14, 30)
-        L.body.append(r(x + (w - sw) / 2, st, sw, top - st + 1))
-    L.body.append(r(x + w / 2 - 1, st - rng.randint(18, 40), 2, 50))
-    L.windows(x, top, w, H, cell=(12, 18), size=(5, 8), lit_share=lit)
-
-
-def roof_details(L, x, w, top):
-    roll = rng.random()
-    if roll < 0.25:
-        ax = x + rng.uniform(0.2, 0.8) * w
-        L.body.append(r(ax, top - rng.randint(28, 64), 2, 70))
-        L.body.append(r(ax - 8, top - 40, 18, 2))
-    elif roll < 0.45:
-        tx = x + rng.uniform(0.15, 0.6) * w
-        L.body.append(r(tx, top - 24, 18, 13) + r(tx + 2, top - 11, 2, 11) + r(tx + 14, top - 11, 2, 11))
-    elif roll < 0.65:
-        for _ in range(rng.randint(1, 3)):
-            cx = x + rng.uniform(0.1, 0.85) * w
-            L.body.append(r(cx, top - rng.randint(8, 20), 6, 21))
-
-
-def ruin(L, x, w, h, fire=0.015):
+def ruin(L, x, w, h, fire=0.012):
     top = H - h
     pts = [(x, H), (x, top + rng.randint(0, 25))]
     n = rng.randint(4, 8)
@@ -121,139 +114,160 @@ def ruin(L, x, w, h, fire=0.015):
         pts.append((x + w * i / n + rng.uniform(-4, 4), top + rng.randint(0, int(h * 0.45))))
     pts += [(x + w, top + rng.randint(0, int(h * 0.3))), (x + w, H)]
     L.body.append(poly(pts))
-    # blown-out holes show the fire behind
-    for _ in range(rng.randint(0, 1) if rng.random() < 0.3 else 0):
-        hx = x + rng.uniform(0.15, 0.6) * w
-        hy = top + h * rng.uniform(0.35, 0.7)
-        L.fire.append(r(hx, hy, rng.randint(10, 22), rng.randint(8, 18)))
-    L.windows(x, top + h * 0.3, w, H, cell=(13, 19), size=(6, 9), lit_share=0.0, fire_share=fire,
-              dark_share=0.5)
+    L.windows(x, top + h * 0.3, w, H, cell=(13, 19), size=(6, 9), fire_share=fire, dark_share=0.55)
 
 
 def church(L, x, scale=1.0):
     s = scale
-    nave_w, nave_h = 120 * s, 150 * s
+    nave_w, nave_h = 120 * s, 120 * s
     L.body.append(r(x, H - nave_h, nave_w, nave_h))
-    L.body.append(poly([(x - 4, H - nave_h), (x + nave_w / 2, H - nave_h - 40 * s), (x + nave_w + 4, H - nave_h)]))
-    # bell tower with an onion dome and a cross
-    tx, tw, th = x + nave_w - 10 * s, 46 * s, 250 * s
+    L.body.append(poly([(x - 4, H - nave_h), (x + nave_w / 2, H - nave_h - 36 * s), (x + nave_w + 4, H - nave_h)]))
+    tx, tw, th = x + nave_w - 10 * s, 44 * s, 200 * s                   # bell tower, onion dome, cross
     L.body.append(r(tx, H - th, tw, th))
     cx, top = tx + tw / 2, H - th
-    L.body.append(f'M{tx - 2:.0f} {top:.0f}C{tx - 6:.0f} {top - 30 * s:.0f} {cx - 4:.0f} {top - 40 * s:.0f} {cx:.0f} {top - 62 * s:.0f}'
-                  f'C{cx + 4:.0f} {top - 40 * s:.0f} {tx + tw + 6:.0f} {top - 30 * s:.0f} {tx + tw + 2:.0f} {top:.0f}Z')
-    L.body.append(r(cx - 1, top - 88 * s, 3, 28 * s) + r(cx - 8 * s, top - 80 * s, 17 * s, 3))
-    for k in range(3):
-        L.dark.append(r(tx + 12 * s, H - th + 30 * s + k * 40 * s, tw - 24 * s, 24 * s))
-    L.lit.append(r(x + 20 * s, H - 80 * s, 14 * s, 30 * s))
+    L.body.append(f'M{tx - 2:.0f} {top:.0f}C{tx - 8:.0f} {top - 28 * s:.0f} {cx - 4:.0f} {top - 40 * s:.0f} {cx:.0f} {top - 60 * s:.0f}'
+                  f'C{cx + 4:.0f} {top - 40 * s:.0f} {tx + tw + 8:.0f} {top - 28 * s:.0f} {tx + tw + 2:.0f} {top:.0f}Z')
+    L.body.append(r(cx - 1, top - 84 * s, 3, 26 * s) + r(cx - 8 * s, top - 77 * s, 17 * s, 3))
+    for k in range(2):
+        L.dark.append(r(tx + 12 * s, H - th + 28 * s + k * 40 * s, tw - 24 * s, 24 * s))
 
 
 def factory(L, x, w):
-    top = H - 140
-    L.body.append(r(x, top, w, 140))
+    top = H - 120
+    L.body.append(r(x, top, w, 120))
     teeth = int(w // 40)
     for i in range(teeth):
         sx = x + i * w / teeth
-        L.body.append(poly([(sx, top), (sx, top - 26), (sx + w / teeth, top)]))
-    for k, (cx, ch) in enumerate([(x + w * 0.2, 320), (x + w * 0.45, 380), (x + w * 0.75, 290)]):
+        L.body.append(poly([(sx, top), (sx, top - 24), (sx + w / teeth, top)]))
+    for cx, ch in ((x + w * 0.2, 280), (x + w * 0.45, 330), (x + w * 0.75, 260)):
         L.body.append(poly([(cx - 12, H), (cx - 8, H - ch), (cx + 8, H - ch), (cx + 12, H)]))
         L.body.append(r(cx - 10, H - ch + 20, 20, 4) + r(cx - 10, H - ch + 60, 20, 4))
-    L.windows(x, top + 10, w, H - 30, cell=(22, 26), size=(14, 10), lit_share=0.05, fire_share=0.005,
-              dark_share=0.4)
+    L.windows(x, top + 10, w, H - 30, cell=(22, 26), size=(14, 10), fire_share=0.006, dark_share=0.45)
 
 
 def water_tower(L, x):
-    L.body.append(poly([(x, H), (x + 10, H - 210), (x + 30, H - 210), (x + 40, H)]))
-    L.body.append(f'M{x - 18} {H - 210}h76l-8 -46h-60z')
-    L.body.append(r(x - 22, H - 262, 84, 8))
+    L.body.append(poly([(x, H), (x + 10, H - 190), (x + 30, H - 190), (x + 40, H)]))
+    L.body.append(f'M{x - 18} {H - 190}h76l-8 -42h-60z')
+    L.body.append(r(x - 22, H - 238, 84, 8))
 
 
-def pylon(L, x, h=300):
+def crane(L, x, h, flip=False):
+    """An idle tower crane: a lattice mast, a long jib and a counterweight."""
     top = H - h
-    L.body.append(poly([(x - 26, H), (x - 3, top), (x + 3, top), (x + 26, H), (x + 20, H), (x, top + 30), (x - 20, H)]))
-    for arm_y, arm_w in ((top + 20, 60), (top + 60, 48)):
-        L.body.append(r(x - arm_w / 2, arm_y, arm_w, 4))
-    return (x - 30, top + 22), (x + 30, top + 22)
-
-
-def crane(L, x, h=420):
-    top = H - h
+    d = -1 if flip else 1
     L.body.append(r(x, top, 10, h))
-    for y in range(int(top) + 12, H, 24):
+    for y in range(int(top) + 12, H, 22):
         L.body.append(r(x - 1, y, 12, 2))
-    L.body.append(r(x - 110, top + 6, 340, 8))
-    L.body.append(poly([(x - 2, top + 6), (x + 5, top - 40), (x + 12, top + 6)]))
-    L.body.append(r(x - 104, top + 14, 34, 34))
-    L.body.append(r(x + 200, top + 14, 2, 120) + r(x + 194, top + 134, 14, 10))
+    jib_from, jib_len = x + 5 - d * 110, 330
+    L.body.append(r(min(jib_from, jib_from + d * jib_len), top + 6, jib_len, 7))
+    L.body.append(poly([(x - 2, top + 6), (x + 5, top - 38), (x + 12, top + 6)]))
+    L.body.append(r(x + 5 - d * 105 - 17, top + 13, 34, 32))           # counterweight
+    hook = x + 5 + d * 190
+    L.body.append(r(hook, top + 13, 2, rng.randint(80, 160)))
+    return top
 
 
-def skyline(L, kind, x0, x1, gap, **kw):
+def pylon(L, x, h):
+    """A lattice power pylon; returns the heights of its two cross-arms and their reach."""
+    top = H - h
+    L.body.append(poly([(x - 24, H), (x - 3, top), (x + 3, top), (x + 24, H), (x + 18, H), (x, top + 30), (x - 18, H)]))
+    for y in range(int(top) + 50, H - 20, 40):
+        L.body.append(r(x - 2 - (y - top) * 0.07, y, 4 + (y - top) * 0.14, 2))
+    arms = [(top + 18, 34), (top + 52, 26)]
+    for y, reach in arms:
+        L.body.append(r(x - reach, y, reach * 2, 4))
+    return [(y + 4, reach) for y, reach in arms]
+
+
+def telephone_pole(L, x, h):
+    top = H - h
+    L.body.append(r(x, top, 5, h))
+    L.body.append(r(x - 12, top + 6, 29, 3) + r(x - 8, top + 16, 21, 3))
+    return [top + 9, top + 19]
+
+
+def street_lamp(L, x, h):
+    """A concrete street lamp with a curved arm; returns where its head hangs."""
+    top = H - h
+    L.body.append(r(x, top, 5, h) + r(x - 3, H - 10, 11, 10))
+    L.body.append(f'M{x + 5:.0f} {top + 4:.0f}q16 -14 34 -4l0 4q-18 -9 -34 4z')
+    head = (x + 38, top + 6)
+    L.body.append(f'M{head[0] - 10:.0f} {head[1]:.0f}h20l-4 6h-12z')
+    return head
+
+
+def skyline(L, x0, x1, gap, minw, maxw, minh, maxh, tenements=0.0, fire=0.0, details=True, ruins=False):
     x = x0
     while x < x1:
-        w = rng.randint(kw['minw'], kw['maxw'])
-        h = rng.randint(kw['minh'], kw['maxh'])
-        roll = rng.random()
-        if kind == 'ruin':
+        w = rng.randint(minw, maxw)
+        h = rng.randint(minh, maxh)
+        if ruins:
             ruin(L, x, w, h)
-        elif roll < kw.get('towers', 0):
-            tower(L, x, w * 0.7, h * 1.15, lit=kw.get('lit', 0.03))
-        elif roll < kw.get('towers', 0) + kw.get('tenements', 0):
-            tenement(L, x, w, h * 0.7, lit=kw.get('lit', 0.03), fire=kw.get('fire', 0))
+        elif rng.random() < tenements:
+            w = min(w, 120)
+            tenement(L, x, w, h * 0.8, fire=fire)
         else:
-            block_of_flats(L, x, w, h, details=kw.get('details', True), lit=kw.get('lit', 0.03), fire=kw.get('fire', 0))
+            block_of_flats(L, x, w, h, fire=fire, details=details)
         x += w + rng.randint(0, gap)
 
 
 layers = [Layer() for _ in range(5)]
 far2, far, mid, near, front = layers
 
-skyline(far2, 'flats', -40, W, 18, minw=50, maxw=130, minh=280, maxh=440, details=False, towers=0.1, tenements=0.5)
-church(far2, 300, 1.5)
-skyline(far, 'flats', -30, W, 10, minw=60, maxw=150, minh=260, maxh=420, details=True, towers=0.2, lit=0.02)
-crane(far, 1880)
-factory(far, 760, 360)
-
-skyline(mid, 'flats', -20, W, 14, minw=50, maxw=140, minh=170, maxh=320, towers=0.05, tenements=0.55, lit=0.035, fire=0.003)
+skyline(far2, -40, W, 20, 120, 260, 190, 300, tenements=0.25, details=False)
+church(far2, 300, 1.4)
+crane(far2, 1820, 370, flip=True)
+skyline(far, -30, W, 14, 100, 240, 160, 270, tenements=0.3)
+crane(far, 640, 340)
+factory(far, 900, 340)
+skyline(mid, -20, W, 16, 60, 200, 120, 220, tenements=0.55, fire=0.003)
 church(mid, 1260, 1.0)
-water_tower(mid, 420)
-p1 = pylon(mid, 2150, 300)
-p2 = pylon(mid, 1640, 280)
+water_tower(mid, 430)
+skyline(near, -10, W, 10, 40, 140, 70, 160, tenements=0.65, fire=0.006)
+skyline(front, -10, W, 34, 50, 140, 36, 120, ruins=True)
 
-skyline(near, 'flats', -10, W, 8, minw=40, maxw=120, minh=80, maxh=210, tenements=0.65, lit=0.03, fire=0.006)
-skyline(front, 'ruin', -10, W, 30, minw=50, maxw=140, minh=40, maxh=150)
-# rubble along the very bottom
+# Power line across the middle distance: pylons with spans of four conductors.
+wires = []   # (x1, x2, y, sag): a wire hung between two points at the same height
+
+
+def span(x1, x2, y, sag):
+    wires.append((x1, x2, y, sag))
+
+
+pylon_x = [-120, 560, 1180, 1820, 2520]
+arms = [pylon(mid, px, 250) for px in pylon_x]
+for a in range(len(pylon_x) - 1):
+    for (y, reach) in arms[a]:
+        for side in (-1, 1):
+            span(pylon_x[a] + side * (reach - 2), pylon_x[a + 1] + side * (reach - 2), y, rng.randint(38, 52))
+
+# Telephone poles and street lamps along the street in front, and rubble at its foot.
 rubble = []
 x = -10
 while x < W:
     w = rng.randint(30, 90)
     rubble.append(poly([(x, H), (x + w * 0.3, H - rng.randint(6, 26)), (x + w * 0.6, H - rng.randint(4, 18)), (x + w, H)]))
     x += w - 10
-
-# Street lamps (posts with globes, as on a pre-war boulevard) and an iron fence in front.
-lamps, globes = [], []
-for lx in range(140, W, 330):
-    lx += rng.randint(-40, 40)
-    lamps.append(r(lx, H - 120, 4, 120) + r(lx - 6, H - 8, 16, 8) + r(lx - 2, H - 60, 8, 4))
-    globes.append(f'<circle cx="{lx + 2}" cy="{H - 128}" r="7"/>')
+street = Layer()
+pole_x = list(range(-60, W + 260, 260))
+pole_heights = [telephone_pole(street, px, 150) for px in pole_x]
+for a in range(len(pole_x) - 1):
+    for y in pole_heights[a]:
+        for dx in (-10, 12):
+            span(pole_x[a] + dx, pole_x[a + 1] + dx, y, rng.randint(14, 24))
+lamp_heads = [street_lamp(street, lx + rng.randint(-30, 30), 135) for lx in range(170, W, 360)]
 fence = r(0, H - 46, W, 3) + r(0, H - 18, W, 3) + ''.join(r(fx, H - 52, 2, 52) for fx in range(0, W, 12)) \
     + ''.join(r(fx - 3, H - 58, 8, 8) for fx in range(0, W, 120))
 
-# Power lines sagging between the pylons and off the edges.
-wires = []
-for (a, b) in ((p2[1], p1[0]), (p1[1], (W + 40, p1[1][1] + 10)), ((1200, p2[0][1] + 30), p2[0])):
-    mx, my = (a[0] + b[0]) / 2, max(a[1], b[1]) + 40
-    wires.append(f'M{a[0]:.0f} {a[1]:.0f}Q{mx:.0f} {my:.0f} {b[0]:.0f} {b[1]:.0f}')
+# Smouldering fires at the foot of a few buildings.
+blazes = [(rng.uniform(200, W - 200), H - rng.uniform(50, 140), rng.randint(70, 140), rng.randint(36, 70))
+          for _ in range(3)]
 
-# Fires at the foot of buildings: soft blobs drawn with a radial gradient.
-fires = []
-for _ in range(4):
-    fx, fy = rng.uniform(80, W - 80), H - rng.uniform(40, 160)
-    fires.append(f'<ellipse cx="{fx:.0f}" cy="{fy:.0f}" rx="{rng.randint(70, 160)}" ry="{rng.randint(40, 90)}"/>')
-
-fills = [  # body gradient (top, bottom), window dark, haze over the layer: the game's olive and sepia
-    ('#4a4a3c', '#8c5e34', '#33301f', .4),   # stone, lit amber from below
-    ('#34342a', '#6e4626', '#24221a', .3),
-    ('#22231c', '#4a301c', '#15140f', .22),
-    ('#121310', '#22180f', '#0a0a08', .12),
+fills = [  # body gradient (top, bottom), dark windows, haze over the layer: the game's olive and sepia
+    ('#4a4a3c', '#7c5634', '#33301f', .38),
+    ('#34342a', '#62422a', '#24221a', .28),
+    ('#22231c', '#42301e', '#15140f', .2),
+    ('#121310', '#201810', '#0a0a08', .1),
     ('#070806', '#0c0a08', '#000', 0),
 ]
 
@@ -263,51 +277,65 @@ def gradient(i, top, bottom):
             f'<stop offset="1" stop-color="{bottom}"/></linearGradient>')
 
 
+head = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserveAspectRatio="xMidYMax slice">\n'
+
+# The still picture.
 parts = []
 for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
     parts.append(f'<path fill="url(#g{i})" d="{"".join(L.body)}"/>')
-    if i == 2:
-        parts.append(f'<path class="wire" d="{" ".join(wires)}"/>')
     if L.rim and i in (1, 2):
-        parts.append(f'<path class="rim" d="{"".join(L.rim)}"/>')
+        parts.append(f'<path fill="#c9884a" opacity=".16" d="{"".join(L.rim)}"/>')
     if L.dark:
         parts.append(f'<path fill="{dark}" opacity=".55" d="{"".join(L.dark)}"/>')
-    if L.lit:   # the town is deserted: no lights, these windows are just dark
-        parts.append(f'<path fill="{dark}" opacity=".55" d="{"".join(L.lit)}"/>')
-    if L.fire:
-        parts.append(f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>')
-    if i == 1:
-        parts.append(f'<g class="blaze">{"".join(fires[:2])}</g>')
-    if i == 3:
-        parts.append(f'<g class="blaze b">{"".join(fires[2:])}</g>')
     if haze:
         parts.append(f'<rect y="{H * 0.45:.0f}" width="{W}" height="{H * 0.55:.0f}" fill="url(#haze)" opacity="{haze}"/>')
+    if i == 3:
+        parts.append(f'<path fill="#060605" d="{"".join(street.body)}{fence}"/>')
 parts.append(f'<path fill="#050404" d="{"".join(rubble)}"/>')
-parts.append(f'<g class="glow-lamps">{"".join(globes)}</g>')
-parts.append(f'<path fill="#060605" d="{"".join(lamps)}{fence}"/>')
+still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a deserted town (the still part). -->\n<defs>\n  '
+         + ''.join(gradient(i, t, b) for i, (t, b, _, _) in enumerate(fills))
+         + '\n  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a40" stop-opacity="0"/>'
+           '<stop offset="1" stop-color="#d9773a"/></linearGradient>\n</defs>\n'
+         + '\n'.join(parts) + '\n</svg>\n')
 
-svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserveAspectRatio="xMidYMax slice">
-<!-- Made by tools/MakeCity.py: an original drawing of a burning town. -->
-<defs>
-  {"".join(gradient(i, t, b) for i, (t, b, _, _) in enumerate(fills))}
-  <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a40" stop-opacity="0"/><stop offset="1" stop-color="#ff8030"/></linearGradient>
-  <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".8"/><stop offset=".4" stop-color="#ff6a20" stop-opacity=".45"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>
-</defs>
-<style>
-  .glow-lamps {{ fill: #1a1a16; }}
-  .fire {{ fill: #d9772e; opacity: .8; animation: flicker 6s ease-in-out infinite; }}
-  .b {{ animation-duration: 5.3s; animation-delay: -2s; }}
-  .fire.b {{ animation-duration: 8s; }}
-  .rim {{ fill: #d98a4a; opacity: .18; }}
-  .wire {{ fill: none; stroke: #120c09; stroke-width: 2; }}
-  .blaze {{ fill: url(#blaze); opacity: .6; animation: blaze 9s ease-in-out infinite alternate; }}
-  .blaze.b {{ animation-duration: 12s; }}
-  @keyframes flicker {{ 0%, 100% {{ opacity: .8; }} 50% {{ opacity: .55; }} }}
-  @keyframes blaze {{ from {{ opacity: .45; }} to {{ opacity: .7; }} }}
-  @media (prefers-reduced-motion: reduce) {{ .fire, .blaze {{ animation: none; }} }}
-</style>
-{chr(10).join(parts)}
-</svg>
-'''
-open('assets/img/city.svg', 'w').write(svg)
-print(f'assets/img/city.svg: {len(svg)} bytes')
+# The moving picture: each wire sways by stretching its sag a little (scaleY from its hanging line),
+# a few lamps flicker, the fires pulse.
+live = []
+for x1, x2, y, sag in wires:
+    mx = (x1 + x2) / 2
+    dur = rng.uniform(5, 9)
+    live.append(f'<path class="wire" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s" '
+                f'd="M{x1:.0f} {y:.0f}Q{mx:.0f} {y + sag * 2:.0f} {x2:.0f} {y:.0f}"/>')
+flicker = rng.sample(range(len(lamp_heads)), 3)
+for k, (hx, hy) in enumerate(lamp_heads):
+    if k in flicker:
+        dur = rng.uniform(4, 9)
+        live.append(f'<g class="lamp" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s">'
+                    f'<path fill="url(#cone)" d="M{hx - 8:.0f} {hy + 6:.0f}L{hx - 60:.0f} {H}H{hx + 60:.0f}L{hx + 8:.0f} {hy + 6:.0f}Z"/>'
+                    f'<ellipse cx="{hx:.0f}" cy="{hy + 6:.0f}" rx="9" ry="3" fill="#ffd890"/></g>')
+fires = [f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>' for i, L in enumerate(layers) if L.fire]
+glows = ''.join(f'<ellipse cx="{x:.0f}" cy="{y:.0f}" rx="{rx}" ry="{ry}"/>' for x, y, rx, ry in blazes)
+moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->\n'
+          '<defs>\n'
+          '  <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".7"/>'
+          '<stop offset=".4" stop-color="#ff6a20" stop-opacity=".35"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>\n'
+          '  <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd890" stop-opacity=".35"/>'
+          '<stop offset="1" stop-color="#ffd890" stop-opacity="0"/></linearGradient>\n'
+          '</defs>\n<style>\n'
+          '  .wire { fill: none; stroke: #0d0c0a; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
+          '          animation: sway 7s ease-in-out infinite alternate; }\n'
+          '  @keyframes sway { from { transform: scaleY(.86); } to { transform: scaleY(1.12); } }\n'
+          '  .lamp { opacity: 0; animation: lamp 6s steps(1) infinite; }\n'
+          '  @keyframes lamp { 0% { opacity: 0; } 8% { opacity: .9; } 10% { opacity: 0; } 12% { opacity: .9; } 30% { opacity: .7; }\n'
+          '                    31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }\n'
+          '  .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }\n'
+          '  .fire.b { animation-duration: 8s; }\n'
+          '  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }\n'
+          '  @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }\n'
+          '  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .fire, .blaze { animation: none; } .lamp { opacity: 0; } }\n'
+          '</style>\n'
+          + f'<g class="blaze">{glows}</g>\n' + '\n'.join(fires) + '\n' + '\n'.join(live) + '\n</svg>\n')
+
+open('assets/img/city.svg', 'w').write(still)
+open('assets/img/city-live.svg', 'w').write(moving)
+print(f'assets/img/city.svg: {len(still)} bytes, assets/img/city-live.svg: {len(moving)} bytes, {len(wires)} wires')

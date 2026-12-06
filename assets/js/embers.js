@@ -36,7 +36,7 @@
       canvas.height = Math.round(height * scale);
       context.setTransform(scale, 0, 0, scale, 0, 0);
     };
-    const count = () => Math.round(Math.min(36, 20 * width / height));   // a few, not a blaze
+    const count = () => Math.round(Math.min(60, 34 * width / height));   // a few, not a blaze
     const spawn = (anywhere) => {
       const depth = 0.3 + Math.random() * 0.7;
       const hot = Math.random() < 0.03;

@@ -25,13 +25,14 @@ off). Preview by opening this file in a browser.
 </head>
 <body>
 <!-- Background behind the whole page, fixed to the window: the glow of a burning town, embers
-     rising, and the town itself along the window's bottom (assets/img/city.svg, drawn by
-     tools/MakeCity.py). -->
+     rising, and the town itself along the window's bottom (assets/img/city.svg, still, and
+     city-live.svg laid over it with the few things that move, both drawn by tools/MakeCity.py). -->
 <div class="backdrop" aria-hidden="true">
   <div class="backdrop-glow"></div>
   <div class="backdrop-smoke"><i></i><i></i><i></i><i></i><i></i></div>
   <canvas class="backdrop-embers"></canvas>
   <img class="backdrop-city" src="assets/img/city.svg" alt="">
+  <img class="backdrop-city" src="assets/img/city-live.svg" alt="">
 </div>
 <header class="top">
   <a class="brand" href="#about">GORKY 17 Revisited Unofficial</a>

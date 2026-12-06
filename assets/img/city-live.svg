@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 700" preserveAspectRatio="xMidYMax slice">
+<!-- Made by tools/MakeCity.py: the moving part of the town, laid over city.svg. -->
+<defs>
+  <radialGradient id="blaze"><stop offset="0" stop-color="#ffb060" stop-opacity=".7"/><stop offset=".4" stop-color="#ff6a20" stop-opacity=".35"/><stop offset="1" stop-color="#c4432b" stop-opacity="0"/></radialGradient>
+  <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd890" stop-opacity=".35"/><stop offset="1" stop-color="#ffd890" stop-opacity="0"/></linearGradient>
+</defs>
+<style>
+  .wire { fill: none; stroke: #0d0c0a; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;
+          animation: sway 7s ease-in-out infinite alternate; }
+  @keyframes sway { from { transform: scaleY(.86); } to { transform: scaleY(1.12); } }
+  .lamp { opacity: 0; animation: lamp 6s steps(1) infinite; }
+  @keyframes lamp { 0% { opacity: 0; } 8% { opacity: .9; } 10% { opacity: 0; } 12% { opacity: .9; } 30% { opacity: .7; }
+                    31% { opacity: 0; } 62% { opacity: .85; } 63% { opacity: 0; } 65% { opacity: .9; } 80% { opacity: 0; } }
+  .fire { fill: #d9772e; animation: smoulder 6s ease-in-out infinite alternate; }
+  .fire.b { animation-duration: 8s; }
+  .blaze { fill: url(#blaze); animation: smoulder 10s ease-in-out infinite alternate; }
+  @keyframes smoulder { from { opacity: .45; } to { opacity: .8; } }
+  @media (prefers-reduced-motion: reduce) { .wire, .lamp, .fire, .blaze { animation: none; } .lamp { opacity: 0; } }
+</style>
+<g class="blaze"><ellipse cx="1510" cy="593" rx="124" ry="57"/><ellipse cx="869" cy="623" rx="104" ry="43"/><ellipse cx="1229" cy="618" rx="70" ry="36"/></g>
+<path class="fire b" d="M1015 602h16v13h-16z"/>
+<path class="fire" d="M397 568v-10a4.5 4.5 0 0 1 9 0v10zM843 602h8v12h-8zM1088 618v-10a4.5 4.5 0 0 1 9 0v10zM2257 581h8v12h-8z"/>
+<path class="fire b" d="M2318 615h8v12h-8z"/>
+<path class="fire" d="M1126 670h8v12h-8zM1588 649h8v12h-8zM1835 669h8v12h-8z"/>
+<path class="wire" style="animation-duration:5.3s;animation-delay:-3.2s" d="M-152 472Q188 562 528 472"/>
+<path class="wire" style="animation-duration:8.0s;animation-delay:-6.3s" d="M-88 472Q252 572 592 472"/>
+<path class="wire" style="animation-duration:8.8s;animation-delay:-7.1s" d="M-144 506Q196 604 536 506"/>
+<path class="wire" style="animation-duration:5.5s;animation-delay:-4.7s" d="M-96 506Q244 586 584 506"/>
+<path class="wire" style="animation-duration:5.6s;animation-delay:-3.1s" d="M528 472Q838 548 1148 472"/>
+<path class="wire" style="animation-duration:8.4s;animation-delay:-0.8s" d="M592 472Q902 558 1212 472"/>
+<path class="wire" style="animation-duration:8.8s;animation-delay:-5.9s" d="M536 506Q846 596 1156 506"/>
+<path class="wire" style="animation-duration:8.0s;animation-delay:-5.4s" d="M584 506Q894 594 1204 506"/>
+<path class="wire" style="animation-duration:7.3s;animation-delay:-6.8s" d="M1148 472Q1468 574 1788 472"/>
+<path class="wire" style="animation-duration:7.0s;animation-delay:-2.1s" d="M1212 472Q1532 548 1852 472"/>
+<path class="wire" style="animation-duration:6.4s;animation-delay:-4.6s" d="M1156 506Q1476 594 1796 506"/>
+<path class="wire" style="animation-duration:8.3s;animation-delay:-5.4s" d="M1204 506Q1524 582 1844 506"/>
+<path class="wire" style="animation-duration:5.4s;animation-delay:-1.0s" d="M1788 472Q2138 550 2488 472"/>
+<path class="wire" style="animation-duration:5.8s;animation-delay:-1.4s" d="M1852 472Q2202 576 2552 472"/>
+<path class="wire" style="animation-duration:5.3s;animation-delay:-0.2s" d="M1796 506Q2146 582 2496 506"/>
+<path class="wire" style="animation-duration:7.9s;animation-delay:-0.6s" d="M1844 506Q2194 592 2544 506"/>
+<path class="wire" style="animation-duration:6.0s;animation-delay:-1.8s" d="M-70 559Q60 591 190 559"/>
+<path class="wire" style="animation-duration:5.9s;animation-delay:-0.6s" d="M-48 559Q82 603 212 559"/>
+<path class="wire" style="animation-duration:6.3s;animation-delay:-5.3s" d="M-70 569Q60 601 190 569"/>
+<path class="wire" style="animation-duration:6.1s;animation-delay:-3.3s" d="M-48 569Q82 617 212 569"/>
+<path class="wire" style="animation-duration:6.7s;animation-delay:-6.2s" d="M190 559Q320 587 450 559"/>
+<path class="wire" style="animation-duration:8.7s;animation-delay:-8.6s" d="M212 559Q342 603 472 559"/>
+<path class="wire" style="animation-duration:8.1s;animation-delay:-5.2s" d="M190 569Q320 603 450 569"/>
+<path class="wire" style="animation-duration:7.9s;animation-delay:-5.4s" d="M212 569Q342 615 472 569"/>
+<path class="wire" style="animation-duration:6.1s;animation-delay:-1.4s" d="M450 559Q580 597 710 559"/>
+<path class="wire" style="animation-duration:5.8s;animation-delay:-5.6s" d="M472 559Q602 601 732 559"/>
+<path class="wire" style="animation-duration:5.9s;animation-delay:-1.7s" d="M450 569Q580 613 710 569"/>
+<path class="wire" style="animation-duration:6.7s;animation-delay:-2.7s" d="M472 569Q602 601 732 569"/>
+<path class="wire" style="animation-duration:5.5s;animation-delay:-3.3s" d="M710 559Q840 605 970 559"/>
+<path class="wire" style="animation-duration:8.9s;animation-delay:-6.7s" d="M732 559Q862 595 992 559"/>
+<path class="wire" style="animation-duration:9.0s;animation-delay:-5.2s" d="M710 569Q840 603 970 569"/>
+<path class="wire" style="animation-duration:8.0s;animation-delay:-6.1s" d="M732 569Q862 607 992 569"/>
+<path class="wire" style="animation-duration:6.6s;animation-delay:-1.8s" d="M970 559Q1100 593 1230 559"/>
+<path class="wire" style="animation-duration:7.9s;animation-delay:-3.0s" d="M992 559Q1122 605 1252 559"/>
+<path class="wire" style="animation-duration:5.3s;animation-delay:-1.6s" d="M970 569Q1100 603 1230 569"/>
+<path class="wire" style="animation-duration:5.1s;animation-delay:-0.0s" d="M992 569Q1122 603 1252 569"/>
+<path class="wire" style="animation-duration:5.3s;animation-delay:-4.4s" d="M1230 559Q1360 601 1490 559"/>
+<path class="wire" style="animation-duration:7.6s;animation-delay:-7.3s" d="M1252 559Q1382 593 1512 559"/>
+<path class="wire" style="animation-duration:8.3s;animation-delay:-0.9s" d="M1230 569Q1360 609 1490 569"/>
+<path class="wire" style="animation-duration:7.6s;animation-delay:-4.1s" d="M1252 569Q1382 603 1512 569"/>
+<path class="wire" style="animation-duration:7.3s;animation-delay:-2.6s" d="M1490 559Q1620 605 1750 559"/>
+<path class="wire" style="animation-duration:6.6s;animation-delay:-6.2s" d="M1512 559Q1642 607 1772 559"/>
+<path class="wire" style="animation-duration:9.0s;animation-delay:-9.0s" d="M1490 569Q1620 613 1750 569"/>
+<path class="wire" style="animation-duration:8.9s;animation-delay:-8.0s" d="M1512 569Q1642 605 1772 569"/>
+<path class="wire" style="animation-duration:5.5s;animation-delay:-4.1s" d="M1750 559Q1880 603 2010 559"/>
+<path class="wire" style="animation-duration:5.4s;animation-delay:-1.0s" d="M1772 559Q1902 603 2032 559"/>
+<path class="wire" style="animation-duration:6.8s;animation-delay:-4.2s" d="M1750 569Q1880 603 2010 569"/>
+<path class="wire" style="animation-duration:8.3s;animation-delay:-3.6s" d="M1772 569Q1902 615 2032 569"/>
+<path class="wire" style="animation-duration:5.7s;animation-delay:-3.5s" d="M2010 559Q2140 597 2270 559"/>
+<path class="wire" style="animation-duration:6.5s;animation-delay:-5.7s" d="M2032 559Q2162 587 2292 559"/>
+<path class="wire" style="animation-duration:6.7s;animation-delay:-6.1s" d="M2010 569Q2140 601 2270 569"/>
+<path class="wire" style="animation-duration:6.9s;animation-delay:-0.4s" d="M2032 569Q2162 617 2292 569"/>
+<path class="wire" style="animation-duration:6.6s;animation-delay:-0.1s" d="M2270 559Q2400 599 2530 559"/>
+<path class="wire" style="animation-duration:8.6s;animation-delay:-5.7s" d="M2292 559Q2422 587 2552 559"/>
+<path class="wire" style="animation-duration:7.7s;animation-delay:-5.1s" d="M2270 569Q2400 613 2530 569"/>
+<path class="wire" style="animation-duration:5.4s;animation-delay:-0.9s" d="M2292 569Q2422 599 2552 569"/>
+<g class="lamp" style="animation-duration:5.3s;animation-delay:-3.9s"><path fill="url(#cone)" d="M531 577L479 700H599L547 577Z"/><ellipse cx="539" cy="577" rx="9" ry="3" fill="#ffd890"/></g>
+<g class="lamp" style="animation-duration:5.9s;animation-delay:-5.2s"><path fill="url(#cone)" d="M1271 577L1219 700H1339L1287 577Z"/><ellipse cx="1279" cy="577" rx="9" ry="3" fill="#ffd890"/></g>
+<g class="lamp" style="animation-duration:8.8s;animation-delay:-5.4s"><path fill="url(#cone)" d="M1991 577L1939 700H2059L2007 577Z"/><ellipse cx="1999" cy="577" rx="9" ry="3" fill="#ffd890"/></g>
+</svg>
