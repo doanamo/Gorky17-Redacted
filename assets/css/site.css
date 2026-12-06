@@ -21,9 +21,9 @@ a:hover { color: #fff; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 img, video { display: block; max-width: 100%; height: auto; }
 
-/* Bands: full-width stripes, content held to --max */
-.band { padding: clamp(36px, 5vw, 80px) max(5vw, 16px); }
-.band > * { max-width: var(--max); margin-inline: auto; }
+/* Bands: full-width stripes, content held to a centred column of --max (by the band's padding,
+   so a child's own margins can't pull it off centre) */
+.band { padding: clamp(36px, 5vw, 80px) max(5vw, 16px, (100% - var(--max)) / 2); }
 .band-alt { background: var(--panel); border-block: 1px solid var(--line); }
 
 h1, h2, h3, h4 { margin: 0 0 .5em; line-height: 1.05; text-wrap: balance; }
@@ -39,7 +39,7 @@ p, li { max-width: 68ch; }
 
 /* Header */
 .top { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between;
-  padding: 12px max(5vw, 16px); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  padding: 12px max(5vw, 16px, (100% - var(--max)) / 2); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
 .brand { font: 600 24px/1 var(--head); text-decoration: none; }
 .nav { display: flex; flex-wrap: wrap; gap: 4px 20px; font: 500 18px/1 var(--head); }
 .nav a { text-decoration: none; color: var(--muted); padding: 10px 0; }
