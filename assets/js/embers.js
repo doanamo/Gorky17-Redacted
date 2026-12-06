@@ -36,21 +36,21 @@
       canvas.height = Math.round(height * scale);
       context.setTransform(scale, 0, 0, scale, 0, 0);
     };
-    const count = () => Math.round(Math.min(220, 120 * width / height));
+    const count = () => Math.round(Math.min(36, 20 * width / height));   // a few, not a blaze
     const spawn = (anywhere) => {
       const depth = 0.3 + Math.random() * 0.7;
-      const hot = Math.random() < 0.08;
+      const hot = Math.random() < 0.03;
       return {
         x: Math.random() * width,
         y: anywhere ? height * (0.25 + Math.random() * 0.75) : height + 20 * unit,
         depth, hot,
         image: hot ? sprites.hot : depth > 0.65 ? sprites.warm : sprites.dim,
         size: (hot ? 9 : 6) * depth * (0.7 + Math.random() * 0.6),
-        speed: (hot ? 110 : 40) * depth * (0.7 + Math.random() * 0.6),
+        speed: (hot ? 60 : 22) * depth * (0.7 + Math.random() * 0.6),
         drift: (Math.random() - 0.5) * 20,
         phase: Math.random() * Math.PI * 2,
         wobble: 0.8 + Math.random() * 1.6,
-        reach: 0.4 + Math.random() * 0.55,      // fades out by this share of the window's height
+        reach: 0.25 + Math.random() * 0.4,      // fades out by this share of the window's height
         trail: [],
       };
     };

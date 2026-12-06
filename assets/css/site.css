@@ -53,16 +53,16 @@ p, li { max-width: 68ch; }
    Its sizes follow the window (vh, %), not CSS pixels, so zooming the page doesn't change it. */
 .backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .backdrop-glow { position: absolute; inset: 0; background:
-  radial-gradient(70% 45% at 50% 100%, rgb(255 150 60 / .55), transparent 70%),
-  linear-gradient(to top, rgb(200 90 40 / .5), rgb(120 60 30 / .22) 30%, transparent 65%),
+  radial-gradient(70% 40% at 50% 100%, rgb(230 140 70 / .28), transparent 70%),
+  linear-gradient(to top, rgb(170 90 50 / .28), rgb(100 60 35 / .12) 30%, transparent 60%),
   linear-gradient(rgb(20 30 28 / .6), transparent 40%);
-  animation: glow 6s ease-in-out infinite alternate; }
-@keyframes glow { 0% { opacity: .75; } 40% { opacity: 1; } 70% { opacity: .85; } 100% { opacity: .95; } }
+  animation: glow 14s ease-in-out infinite alternate; }
+@keyframes glow { from { opacity: .85; } to { opacity: 1; } }
 /* Smoke: a few large soft plumes that rise and swell slowly. They move only by transform and
    opacity, which the browser composites without repainting. */
 .backdrop-smoke i { position: absolute; bottom: 10vh; width: 70vh; height: 70vh; margin-left: -35vh; border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(30 22 20 / .55), rgb(30 22 20 / .25) 55%, transparent);
-  opacity: 0; animation: smoke 46s linear infinite; will-change: transform, opacity; }
+  background: radial-gradient(closest-side, rgb(40 38 34 / .4), rgb(40 38 34 / .18) 55%, transparent);
+  opacity: 0; animation: smoke 80s linear infinite; will-change: transform, opacity; }
 .backdrop-smoke i:nth-child(1) { left: 12%; animation-delay: 0s; }
 .backdrop-smoke i:nth-child(2) { left: 38%; animation-delay: -9s; animation-duration: 52s; }
 .backdrop-smoke i:nth-child(3) { left: 61%; animation-delay: -21s; }

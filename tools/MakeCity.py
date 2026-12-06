@@ -7,10 +7,10 @@ perspective), lit from below by the fire. The buildings are of the kinds a post-
 European town has: prefab blocks of flats with balcony bands, tenements with pitched roofs, towers
 with stepped tops, a church with an onion dome and a bell tower, a factory with a sawtooth roof
 and chimneys, a water tower, power pylons with sagging wires and a crane. The near layer is
-ruined: broken tops, holes, rubble. The town is deserted, so no window or street lamp is lit; the
-only light is fire, burning in some windows and at the foot of some buildings, and the orange rim
-where its glow catches the roofs. Everything is static except a slow flicker of the fires, which
-stops for reduced motion.
+ruined: broken tops, holes, rubble. The town is deserted and stopped in time, not ablaze: no window or
+street lamp is lit, and the only light is a few smouldering fires (in a handful of windows and at
+the foot of a few buildings) and the faint rim their glow leaves on the roofs. Everything is
+static except a slow pulse of those embers, which stops for reduced motion.
 
 Usage: python3 -I tools/MakeCity.py [seed]   (run from the site folder)"""
 import math, random, sys
@@ -113,7 +113,7 @@ def roof_details(L, x, w, top):
             L.body.append(r(cx, top - rng.randint(8, 20), 6, 21))
 
 
-def ruin(L, x, w, h, fire=0.06):
+def ruin(L, x, w, h, fire=0.015):
     top = H - h
     pts = [(x, H), (x, top + rng.randint(0, 25))]
     n = rng.randint(4, 8)
@@ -122,7 +122,7 @@ def ruin(L, x, w, h, fire=0.06):
     pts += [(x + w, top + rng.randint(0, int(h * 0.3))), (x + w, H)]
     L.body.append(poly(pts))
     # blown-out holes show the fire behind
-    for _ in range(rng.randint(0, 2)):
+    for _ in range(rng.randint(0, 1) if rng.random() < 0.3 else 0):
         hx = x + rng.uniform(0.15, 0.6) * w
         hy = top + h * rng.uniform(0.35, 0.7)
         L.fire.append(r(hx, hy, rng.randint(10, 22), rng.randint(8, 18)))
@@ -157,7 +157,7 @@ def factory(L, x, w):
     for k, (cx, ch) in enumerate([(x + w * 0.2, 320), (x + w * 0.45, 380), (x + w * 0.75, 290)]):
         L.body.append(poly([(cx - 12, H), (cx - 8, H - ch), (cx + 8, H - ch), (cx + 12, H)]))
         L.body.append(r(cx - 10, H - ch + 20, 20, 4) + r(cx - 10, H - ch + 60, 20, 4))
-    L.windows(x, top + 10, w, H - 30, cell=(22, 26), size=(14, 10), lit_share=0.05, fire_share=0.04,
+    L.windows(x, top + 10, w, H - 30, cell=(22, 26), size=(14, 10), lit_share=0.05, fire_share=0.005,
               dark_share=0.4)
 
 
@@ -212,13 +212,13 @@ skyline(far, 'flats', -30, W, 10, minw=60, maxw=150, minh=260, maxh=420, details
 crane(far, 1880)
 factory(far, 760, 360)
 
-skyline(mid, 'flats', -20, W, 14, minw=50, maxw=140, minh=170, maxh=320, towers=0.05, tenements=0.55, lit=0.035, fire=0.01)
+skyline(mid, 'flats', -20, W, 14, minw=50, maxw=140, minh=170, maxh=320, towers=0.05, tenements=0.55, lit=0.035, fire=0.003)
 church(mid, 1260, 1.0)
 water_tower(mid, 420)
 p1 = pylon(mid, 2150, 300)
 p2 = pylon(mid, 1640, 280)
 
-skyline(near, 'flats', -10, W, 8, minw=40, maxw=120, minh=80, maxh=210, tenements=0.65, lit=0.03, fire=0.03)
+skyline(near, 'flats', -10, W, 8, minw=40, maxw=120, minh=80, maxh=210, tenements=0.65, lit=0.03, fire=0.006)
 skyline(front, 'ruin', -10, W, 30, minw=50, maxw=140, minh=40, maxh=150)
 # rubble along the very bottom
 rubble = []
@@ -245,7 +245,7 @@ for (a, b) in ((p2[1], p1[0]), (p1[1], (W + 40, p1[1][1] + 10)), ((1200, p2[0][1
 
 # Fires at the foot of buildings: soft blobs drawn with a radial gradient.
 fires = []
-for _ in range(9):
+for _ in range(4):
     fx, fy = rng.uniform(80, W - 80), H - rng.uniform(40, 160)
     fires.append(f'<ellipse cx="{fx:.0f}" cy="{fy:.0f}" rx="{rng.randint(70, 160)}" ry="{rng.randint(40, 90)}"/>')
 
@@ -277,9 +277,9 @@ for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
     if L.fire:
         parts.append(f'<path class="fire{" b" if i % 2 else ""}" d="{"".join(L.fire)}"/>')
     if i == 1:
-        parts.append(f'<g class="blaze">{"".join(fires[:5])}</g>')
+        parts.append(f'<g class="blaze">{"".join(fires[:2])}</g>')
     if i == 3:
-        parts.append(f'<g class="blaze b">{"".join(fires[5:])}</g>')
+        parts.append(f'<g class="blaze b">{"".join(fires[2:])}</g>')
     if haze:
         parts.append(f'<rect y="{H * 0.45:.0f}" width="{W}" height="{H * 0.55:.0f}" fill="url(#haze)" opacity="{haze}"/>')
 parts.append(f'<path fill="#050404" d="{"".join(rubble)}"/>')
@@ -295,15 +295,15 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserve
 </defs>
 <style>
   .glow-lamps {{ fill: #1a1a16; }}
-  .fire {{ fill: #ff8a2e; animation: flicker 1.9s steps(3) infinite; }}
+  .fire {{ fill: #d9772e; opacity: .8; animation: flicker 6s ease-in-out infinite; }}
   .b {{ animation-duration: 5.3s; animation-delay: -2s; }}
-  .fire.b {{ animation-duration: 2.6s; }}
-  .rim {{ fill: #ff9a4a; opacity: .35; }}
+  .fire.b {{ animation-duration: 8s; }}
+  .rim {{ fill: #d98a4a; opacity: .18; }}
   .wire {{ fill: none; stroke: #120c09; stroke-width: 2; }}
-  .blaze {{ fill: url(#blaze); animation: blaze 2.3s ease-in-out infinite alternate; }}
-  .blaze.b {{ animation-duration: 3.1s; }}
-  @keyframes flicker {{ 0%, 100% {{ opacity: .9; }} 40% {{ opacity: .5; }} 70% {{ opacity: 1; }} }}
-  @keyframes blaze {{ from {{ opacity: .65; }} to {{ opacity: 1; }} }}
+  .blaze {{ fill: url(#blaze); opacity: .6; animation: blaze 9s ease-in-out infinite alternate; }}
+  .blaze.b {{ animation-duration: 12s; }}
+  @keyframes flicker {{ 0%, 100% {{ opacity: .8; }} 50% {{ opacity: .55; }} }}
+  @keyframes blaze {{ from {{ opacity: .45; }} to {{ opacity: .7; }} }}
   @media (prefers-reduced-motion: reduce) {{ .fire, .blaze {{ animation: none; }} }}
 </style>
 {chr(10).join(parts)}
