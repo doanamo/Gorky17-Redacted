@@ -11,7 +11,7 @@ seed gives the same town), as two pictures laid exactly over each other:
 The town is a provincial Eastern European one, deserted and stopped in time, not ablaze: low and
 mid-rise prefab blocks of flats (stairwell boxes and TV aerials on the roofs, balcony bands),
 pre-war tenements with mansard or pitched roofs, cornices and arched windows, a church with an
-onion dome, a factory with a sawtooth roof and stacks, a water tower, two idle cranes, power
+onion dome, a factory with a sawtooth roof and stacks, a water tower, an idle crane, power
 pylons and wooden telephone poles, concrete street lamps and an iron fence, bombed-out shells, cottages, sheds and rubble in
 front. Only a scattering of windows is lit, each flickering now and then, and the street lamps; the only other light is a handful
 of smouldering fires and the faint rim their glow leaves on the roofs. The motion stops for
@@ -298,9 +298,9 @@ layers = [Layer() for _ in range(5)]
 far2, far, mid, near, front = layers
 
 skyline(far2, -40, W, 20, 120, 260, 190, 300, tenements=0.25, details=False)
-crane(far2, 1820, 370, flip=True)
+crane(far2, 1820, 320, flip=True)
 skyline(far, -30, W, 14, 100, 240, 160, 270, tenements=0.3)
-crane(far, 640, 340)
+rng.randint(80, 160)   # stands for the left crane that was taken out, so the rest keeps its layout
 factory(far, 900, 340)
 skyline(mid, -20, W, 16, 60, 200, 120, 220, tenements=0.55, fire=0.003)
 church(mid, 1260, 1.0)
