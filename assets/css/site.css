@@ -107,13 +107,13 @@ p, li { max-width: 68ch; }
   0% { transform: translate(0, 10vh) scale(.5); opacity: 0; }
   15% { opacity: 1; }
   100% { transform: translate(-14vh, -75vh) scale(1.6); opacity: 0; } }
-/* A column of black smoke from the fire on the town's left, behind the nearer houses like the fire
+/* A column of black smoke from the fire a little left of the town's middle (where a phone still shows it), behind the nearer houses like the fire
    itself: thick where it comes up over their roofs, it rises a little, then leans away to the left
    with the wind, widening and thinning. A chain of soft puffs follows one path one after another;
    they move only by transform and opacity. The fire's place is given in the town picture's own
    units (--u is one of them on screen, as the picture is fitted). */
 .backdrop { --u: max(48vh / 700, 100vw / 2400); }
-.backdrop-plume, .backdrop-fire { position: absolute; left: calc(50% - 490 * var(--u)); bottom: calc(80 * var(--u)); }
+.backdrop-plume, .backdrop-fire { position: absolute; left: calc(50% - 200 * var(--u)); bottom: calc(80 * var(--u)); }
 /* The fire itself, between the far rows of the town and the nearer ones (city-front.svg), whose houses
    stand dark against it, as a lens would catch it: a hot core in a warm halo and a thin streak of flare to
    both sides. Halo and streak flicker at paces of their own, by opacity and size only. */
