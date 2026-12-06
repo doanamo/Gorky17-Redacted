@@ -198,10 +198,21 @@ fn twin_kept() -> Option<Vec<u16>> {
     draw_twin(Twin::Keep).then(|| crate::platform::ddraw::TWIN_KEPT.lock().unwrap().take()).flatten()
 }
 
+/// The Software Renderer made ready beside Direct3D (`prepare_alongside`, which does its work
+/// once): without Metal, as the drawing that follows. Its Lock of the render target only asks for
+/// the picture's size; with Metal it read the twin back into memory, which then counted as the
+/// interface's, and the frame's background was painted with the sharp filter instead of MetalFX.
+fn prepare() -> bool {
+    let metal = crate::state().ddraw.metal.take();
+    let ready = bridge::software::prepare_alongside();
+    crate::state().ddraw.metal = metal;
+    ready
+}
+
 /// Draws the moment again in the original's look, its Flip doing `twin` with the picture; false
 /// when it could not be drawn.
 fn draw_twin(twin: Twin) -> bool {
-    if !bridge::software::prepare_alongside() {
+    if !prepare() {
         eprintln!("gorky17: original look: the render target did not lock");
         return false;
     }
@@ -369,13 +380,13 @@ pub fn fade_frame() {
 /// The render states are put back for when the port's look returns. False when it could not be
 /// drawn (then the port's drawing runs).
 pub fn live_frame() -> bool {
-    if !bridge::software::prepare_alongside() {
+    if !prepare() {
         return false;
     }
     let metal = crate::state().ddraw.metal.take();
     with_original_look(|| {
         let software = bridge::software::drawing_with_software();
-            let states = bridge::software::draw_with_software(true);
+        let states = bridge::software::draw_with_software(true);
         prepare_depths();
         REMAP_DUE.store(true, Relaxed);
         game_draw_screen::original();

@@ -222,7 +222,7 @@ fn look_shift(original: bool) {
         if width() <= NARROW || CURRENT_SCREEN.get() != SCREEN_LOCATION || ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) {
             return;
         }
-        let shift = crate::platform::mac::display::shown_width().saturating_sub(NARROW) / 2;
+        let shift = location_width().saturating_sub(NARROW) / 2;
         LOOK_SHIFT.store(shift, Ordering::Relaxed);
         shift as i32
     } else {
@@ -239,7 +239,11 @@ fn look_shift(original: bool) {
 /// without the fit's zoom; camera and zoom are put back afterwards.
 pub fn as_original(draw: impl FnOnce()) {
     use bridge::camera::{camera_build_projection, camera_move_to, camera_set_scale};
-    let extra = crate::platform::mac::display::shown_width().saturating_sub(NARROW);
+    // The width the port draws the location at, not the width of the frame the window shows:
+    // the window still shows the original's 640 picture when the first frames after the switch
+    // back are drawn, and their original pictures showed the wide frame's left 640 instead of
+    // its middle, half the extra width off, until the first wide frame was on screen.
+    let extra = location_width().saturating_sub(NARROW);
     let shift = if ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) { 0 } else { extra / 2 };
     if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION || (shift == 0 && base() == 1.0) {
         draw();

@@ -2421,9 +2421,15 @@ impl Renderer {
             self.drop_interface_layer();
         }
         let drew = index.is_some_and(|i| self.targets[i].newer);
-        // Any other Lock of a twin that lags behind memory (an interface painted over it
-        // without a read-back) gets the picture first, as one the GPU drew into.
-        let color_newer = drew || index.is_some_and(|i| self.targets[i].lagging && !background);
+        let lagging = index.is_some_and(|i| self.targets[i].lagging);
+        // A Lock of a twin the GPU drew into gets the picture first, and so does one of a twin
+        // that lags behind memory (an interface painted over it without a read-back). But for the
+        // background's Lock of a lagging twin: memory's colours are `MARK`ed and the game writes
+        // them all, so each is painted, also where the GPU drew after the interface pass (the
+        // toast's text, quick_save.rs). Read back there, the twin counted as the interface's and
+        // the background was painted with the sharp filter while a toast showed, each frame
+        // waiting for the GPU.
+        let color_newer = if background && lagging { false } else { drew || lagging };
         // The location's interface pass after the 3D: the game only writes over the picture
         // (the lock study), so it is not shrunk into memory; memory keeps the background it
         // wrote before the 3D, with `MARK` flipped so that any write counts, and the Unlock

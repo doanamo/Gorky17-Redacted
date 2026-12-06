@@ -168,6 +168,9 @@ static FRAME: Mutex<Option<(Frame, Option<(Vec<u16>, f32)>)>> = Mutex::new(None)
 /// path's choice of resolution (render/renderer.rs).
 pub static PICTURE_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
 pub static PICTURE_HEIGHT: AtomicU32 = AtomicU32::new(HEIGHT as u32);
+/// The frame width in game pixels `PICTURE_WIDTH` and `PICTURE_HEIGHT` are for: the last
+/// Direct3D frame's shown (`Presenter::present`), or the frame's shown when the window was sized.
+static PICTURE_FOR: AtomicU32 = AtomicU32::new(WIDTH as u32);
 /// The width in game pixels of the frame shown last (640, or wider in full screen:
 /// widescreen.rs): where `fit` puts the picture, and so the mouse (window.rs).
 static SHOWN_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
@@ -1613,6 +1616,7 @@ impl Display {
         let (_, _, w, h) = fit(size.width, size.height);
         PICTURE_WIDTH.store(w, Ordering::Relaxed);
         PICTURE_HEIGHT.store(h, Ordering::Relaxed);
+        PICTURE_FOR.store(shown_width(), Ordering::Relaxed);
         DRAWABLE.store(((size.width as u64) << 32 | size.height as u64) as _, Ordering::Relaxed);
         // SAFETY: plain layer setters on the main thread (the presenter takes drawables of the
         // size set last).
@@ -1657,11 +1661,14 @@ impl Presenter {
             l.width
         });
         let changed = SHOWN_WIDTH.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32;
-        if changed {
-            // The picture's rectangle in the window changes shape (the Direct3D path sizes its
-            // drawing from it).
+        if finished.is_some() && PICTURE_FOR.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32 {
+            // The rectangle of the Direct3D path's frames in the window changes shape (it sizes
+            // its drawing from it). Only its own frames count: the 640 pictures of the original's
+            // look (render/original_look.rs) or a video between wide frames left the rectangle of
+            // a 640 frame behind, and the first wide frame after them made the twins anew at
+            // that size, the next one again at their own.
             let d = DRAWABLE.load(Ordering::Relaxed);
-            let (_, _, w, h) = fit((d >> 32) as u32, d as u32);
+            let (_, _, w, h) = fit_picture(columns.width as u32, (d >> 32) as u32, d as u32);
             PICTURE_WIDTH.store(w, Ordering::Relaxed);
             PICTURE_HEIGHT.store(h, Ordering::Relaxed);
         }
