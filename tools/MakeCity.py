@@ -22,13 +22,14 @@ Now and then the lamps of one street sink one after another, as if something pas
 The motion stops for reduced motion.
 
 Usage: python3 -I tools/MakeCity.py [seed]   (run from the site folder)"""
-import random, sys
+import math, random, sys
 
 W, H = 2400, 700
 SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 17
 rng = random.Random(SEED)
 lamp_rng = random.Random(SEED + 3000)  # the lamps of the deeper streets, likewise
 tone_rng = random.Random(SEED + 5000)  # each building's shade, its stains and its glinting panes
+scene_rng = random.Random(SEED + 6000)  # the distant works, the trees, the poles' lean
 far_rng = random.Random(SEED + 1000)  # the far row's small details, apart so they don't move the rest
 front_rng = random.Random(SEED + 2000)  # the front row, likewise
 
@@ -290,11 +291,40 @@ def pylon(L, x, h):
     return [(y + 4, reach) for y, reach in arms]
 
 
-def telephone_pole(L, x, h):
+def telephone_pole(L, x, h, lean=0.0):
+    """A wooden pole with two cross-arms, leaning by an angle (radians, to the right if positive);
+    returns the four points its wires hang from."""
     top = H - h
-    L.body.append(r(x, top, 5, h))
-    L.body.append(r(x - 12, top + 6, 29, 3) + r(x - 8, top + 16, 21, 3))
-    return [top + 9, top + 19]
+
+    def turned(points):
+        c, k = math.cos(lean), math.sin(lean)
+        return [(x + 2.5 + (px - x - 2.5) * c - (py - H) * k, H + (px - x - 2.5) * k + (py - H) * c) for px, py in points]
+
+    def box(bx, by, bw, bh):
+        return poly(turned([(bx, by), (bx + bw, by), (bx + bw, by + bh), (bx, by + bh)]))
+    L.body.append(box(x, top, 5, h) + box(x - 12, top + 6, 29, 3) + box(x - 8, top + 16, 21, 3))
+    return turned([(x - 10, top + 9), (x + 12, top + 9), (x - 10, top + 19), (x + 12, top + 19)])
+
+
+def cooling_tower(x, w, h):
+    """A cooling tower's outline: wide at the foot, a waist high up, flaring a little at the rim."""
+    top, waist = H - h, w * 0.2
+    return (f'M{x:.0f} {H}Q{x + waist * 1.5:.0f} {H - h * 0.62:.0f} {x + waist:.0f} {top:.0f}h{w - 2 * waist:.0f}'
+            f'Q{x + w - waist * 1.5:.0f} {H - h * 0.62:.0f} {x + w:.0f} {H}Z')
+
+
+def bare_tree(out, x, h, rand):
+    """A dead tree: a trunk forking into ever thinner bare branches, as line segments by thickness."""
+    def branch(bx, by, angle, length, depth):
+        ex, ey = bx + math.sin(angle) * length, by - math.cos(angle) * length
+        mx, my = (bx + ex) / 2 + rand.uniform(-.12, .12) * length, (by + ey) / 2
+        out[depth].append(f'M{bx:.1f} {by:.1f}Q{mx:.1f} {my:.1f} {ex:.1f} {ey:.1f}')
+        if depth < 4:
+            for _ in range(rand.choice((2, 2, 3))):
+                branch(ex, ey, angle + rand.uniform(-.75, .75) + rand.uniform(-.1, .1) * depth, length * rand.uniform(.55, .78), depth + 1)
+            if depth and rand.random() < 0.5:   # a twig off the middle
+                branch(mx, my, angle + rand.choice((-1, 1)) * rand.uniform(.5, 1), length * .45, min(4, depth + 2))
+    branch(x, H, rand.uniform(-.12, .12), h * rand.uniform(.3, .4), 0)
 
 
 def street_lamp(L, x, h, s=1.0):
@@ -346,7 +376,7 @@ wires = []   # (x1, x2, y, sag): a wire hung between two points at the same heig
 
 
 def span(x1, x2, y, sag):
-    wires.append((x1, x2, y, sag))
+    wires.append((x1, x2, y, sag, y))
 
 
 pylon_x = [-120, 560, 1180, 1820, 2520]
@@ -365,11 +395,20 @@ while x < W:
     x += w - 10
 street = Layer()
 pole_x = list(range(-60, W + 260, 260))
-pole_heights = [telephone_pole(street, px, 150) for px in pole_x]
+# The poles lean a little, each its own way, and two of them badly. Between two poles half the lines
+# have snapped and hang down.
+leans = [scene_rng.uniform(-.03, .03) for _ in pole_x]
+leans[2], leans[7] = -.11, .08
+pole_points = [telephone_pole(street, px, 150, lean) for px, lean in zip(pole_x, leans)]
+SNAPPED = 5
+dangling = []   # (x, y, side) of a snapped line's end on its pole, side 1 if it hung to the right
 for a in range(len(pole_x) - 1):
-    for y in pole_heights[a]:
-        for dx in (-10, 12):
-            span(pole_x[a] + dx, pole_x[a + 1] + dx, y, rng.randint(14, 24))
+    for k, ((x1, y1), (x2, y2)) in enumerate(zip(pole_points[a], pole_points[a + 1])):
+        sag = rng.randint(14, 24)
+        if a == SNAPPED and k in (1, 2):
+            dangling += [(x1, y1, 1), (x2, y2, -1)]
+        else:
+            wires.append((x1, x2, y1, sag, y2))
 for lx in range(170, W, 360):
     rng.randint(-30, 30)   # stands for the front street's lamps, taken out, so the rest keeps its layout
 lamps = []   # (head x, head y, size, where its light ends)
@@ -402,6 +441,33 @@ for _ in range(3):   # stands for the draws of the fires as they were, so the re
 blaze_rng = random.Random(SEED + 4000)
 blazes = [(W * (k + blaze_rng.uniform(0.2, 0.8)) / 5, H - blaze_rng.uniform(50, 140), blaze_rng.randint(60, 130),
            blaze_rng.randint(32, 64), blaze_rng.uniform(7, 14)) for k in range(5)]
+
+# Far off in the mist, the works the town was built for: dead cooling towers, tall stacks and a guyed
+# radio mast, its warning lights still on.
+distant = [cooling_tower(150, 210, 330), cooling_tower(385, 180, 290), cooling_tower(1010, 150, 250)]
+for cx, ch in ((640, 400), (705, 345), (1560, 370)):
+    distant.append(poly([(cx - 9, H), (cx - 5, H - ch), (cx + 5, H - ch), (cx + 9, H)]))
+MAST = (2085, 440)
+distant.append(poly([(MAST[0] - 4, H), (MAST[0] - 1.5, H - MAST[1]), (MAST[0] + 1.5, H - MAST[1]), (MAST[0] + 4, H)]))
+guys = ''.join(f'M{MAST[0]} {H - MAST[1] * k:.0f}L{MAST[0] + side * MAST[1] * k * .42:.0f} {H}' for k in (.95, .62) for side in (-1, 1))
+beacons += [(MAST[0], H - MAST[1] - 3, .7), (MAST[0], H - MAST[1] * .62, .55)]
+
+# Dead trees: a few among the houses of the nearer row, more along the street in front.
+near_trees, front_trees = [[] for _ in range(5)], [[] for _ in range(5)]
+for _ in range(7):
+    x = scene_rng.uniform(0, W)
+    if not 1200 < x < 1460:   # not in front of the church's clock
+        bare_tree(near_trees, x, scene_rng.uniform(120, 190), scene_rng)
+x = scene_rng.uniform(40, 200)
+while x < W:
+    bare_tree(front_trees, x, scene_rng.uniform(80, 150), scene_rng)
+    x += scene_rng.choice((scene_rng.uniform(40, 90), scene_rng.uniform(180, 420)))
+
+
+def tree_paths(trees, colour):
+    return ''.join(f'<path stroke-width="{width}" d="{"".join(d)}"/>' for width, d in zip((5, 3.2, 2, 1.3, .9), trees) if d) \
+        .join((f'<g fill="none" stroke="{colour}" stroke-linecap="round">', '</g>'))
+
 
 fills = [  # each row's stone (top, bottom), its dark windows and the mist over it: the game's olive and sepia
     ('#2b2f27', '#454538', '#171812', .3),   # stone under a cold night, paler and mistier with distance
@@ -439,7 +505,8 @@ head = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserveA
 # The still picture. Each row: its buildings in three shades, the moon's light along the roofs, damp
 # streaks, dark windows and a few panes that catch the moon, then the mist that thickens downwards
 # over it, lit amber around the lamps of its street.
-parts = []
+parts = [f'<path fill="#252d29" opacity=".5" d="{"".join(distant)}"/>'
+         f'<path fill="none" stroke="#252d29" stroke-width="1" opacity=".4" d="{guys}"/>']
 for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
     for t in range(3):
         if L.tones[t]:
@@ -457,6 +524,8 @@ for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
         parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{cr:.1f}" fill="#8f8a6c" opacity=".34"/>'
                      f'<path stroke="#0c0d0a" stroke-width="1.6" fill="none" d="M{cx:.1f} {cy:.1f}l{-cr * .3:.1f} {-cr * .5:.1f}'
                      f'M{cx:.1f} {cy:.1f}l{cr * .68:.1f} {cr * .3:.1f}"/>')
+    if i == 3:
+        parts.append(tree_paths(near_trees, '#0b0d0a'))
     if haze:
         parts.append(f'<rect y="{H * 0.48:.0f}" width="{W}" height="{H * 0.52:.0f}" fill="url(#haze)" opacity="{haze}"/>')
     pools = ''.join(f'<ellipse cx="{hx:.0f}" cy="{hy + 46 * s:.0f}" rx="{150 * s:.0f}" ry="{120 * s:.0f}"/>'
@@ -465,6 +534,7 @@ for i, (L, (top, bottom, dark, haze)) in enumerate(zip(layers, fills)):
         parts.append(f'<g fill="url(#pool)" opacity="{.5 if i == 2 else .38}">{pools}</g>')
     if i == 3:
         parts.append(f'<path fill="#050605" d="{"".join(street.body)}{fence}"/>')
+parts.append(tree_paths(front_trees, '#040504'))
 parts.append(f'<path fill="#040404" d="{"".join(rubble)}"/>')
 still = (head + '<!-- Made by tools/MakeCity.py: an original drawing of a deserted town (the still part). -->\n<defs>\n  '
          + ''.join(gradient(f'g{i}{t}', a, b) for i, (top, bottom, _, _) in enumerate(fills)
@@ -483,11 +553,16 @@ def clear(i, x, y):
 # The moving picture: each wire sways by stretching its sag a little (scaleY from its hanging line),
 # the lamps and windows burn and sometimes fail, a light walks along one floor, the fires pulse.
 live = []
-for x1, x2, y, sag in wires:
+for x1, x2, y, sag, y2 in wires:
     mx = (x1 + x2) / 2
     dur = rng.uniform(3, 5.5)
     live.append(f'<path class="wire" style="animation-duration:{dur:.1f}s;animation-delay:-{rng.uniform(0, dur):.1f}s" '
-                f'd="M{x1:.0f} {y:.0f}Q{mx:.0f} {y + sag * 2:.0f} {x2:.0f} {y:.0f}"/>')
+                f'd="M{x1:.1f} {y:.1f}Q{mx:.0f} {(y + y2) / 2 + sag * 2:.0f} {x2:.1f} {y2:.1f}"/>')
+# The snapped lines hang from their poles and stir a little.
+for x, y, side in dangling:
+    reach = H - 14 - scene_rng.uniform(0, 30) - y
+    live.append(f'<path class="wire dangle{" l" if side < 0 else ""}" style="animation-duration:{scene_rng.uniform(5, 8):.1f}s" '
+                f'd="M{x:.1f} {y:.1f}q{side * 3:.0f} {reach * .5:.0f} {side * 16:.0f} {reach:.0f}"/>')
 # Every lamp is lit, its light falling to the ground or to the roofs in front. Most burn steadily;
 # one in three fails now and then, each on a long cycle of its own: a short stutter, or going out for
 # a while and coming back with a few blinks. And every minute and a half something crosses the town
@@ -555,6 +630,9 @@ moving = (head + '<!-- Made by tools/MakeCity.py: the moving part of the town, l
           '  .wire { fill: none; stroke: #090a08; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;\n'
           '          animation: sway 7s ease-in-out infinite alternate; }\n'
           '  @keyframes sway { from { transform: scaleY(.7); } to { transform: scaleY(1.3); } }\n'
+          '  .dangle { transform-origin: 0 0; animation-name: stir; }\n'
+          '  .dangle.l { transform-origin: 100% 0; }\n'
+          '  @keyframes stir { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }\n'
           '  .lamp { opacity: .55; }\n'
           '  .lamp.stutter { animation: stutter 40s steps(1) infinite; }\n'
           '  .lamp.dying { animation: dying 40s steps(1) infinite; }\n'

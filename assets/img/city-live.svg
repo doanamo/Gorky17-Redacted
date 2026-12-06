@@ -10,6 +10,9 @@
   .wire { fill: none; stroke: #090a08; stroke-width: 1.6; transform-box: fill-box; transform-origin: 50% 0;
           animation: sway 7s ease-in-out infinite alternate; }
   @keyframes sway { from { transform: scaleY(.7); } to { transform: scaleY(1.3); } }
+  .dangle { transform-origin: 0 0; animation-name: stir; }
+  .dangle.l { transform-origin: 100% 0; }
+  @keyframes stir { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
   .lamp { opacity: .55; }
   .lamp.stutter { animation: stutter 40s steps(1) infinite; }
   .lamp.dying { animation: dying 40s steps(1) infinite; }
@@ -43,63 +46,65 @@
 <path class="fire b" d="M1015 602h16v13h-16z"/>
 <path class="fire" d="M397 568v-10a4.5 4.5 0 0 1 9 0v10zM843 602h8v12h-8zM1088 618v-10a4.5 4.5 0 0 1 9 0v10zM2257 581h8v12h-8z"/>
 <path class="fire b" d="M2318 615h8v12h-8z"/>
-<g class="beacon" style="animation-duration:3.4s;animation-delay:-0.0s"><circle cx="1825.0" cy="339.0" r="16.0" fill="url(#warn)"/><circle cx="1825.0" cy="339.0" r="2.1" fill="#ff5a3c"/></g><g class="beacon" style="animation-duration:4.3s;animation-delay:-1.3s"><circle cx="1053.0" cy="366.0" r="20.0" fill="url(#warn)"/><circle cx="1053.0" cy="366.0" r="2.6" fill="#ff5a3c"/></g>
-<path class="wire" style="animation-duration:4.0s;animation-delay:-1.4s" d="M-152 472Q188 568 528 472"/>
-<path class="wire" style="animation-duration:3.4s;animation-delay:-1.9s" d="M-88 472Q252 550 592 472"/>
-<path class="wire" style="animation-duration:4.9s;animation-delay:-4.1s" d="M-144 506Q196 592 536 506"/>
-<path class="wire" style="animation-duration:3.7s;animation-delay:-3.0s" d="M-96 506Q244 602 584 506"/>
-<path class="wire" style="animation-duration:4.3s;animation-delay:-0.5s" d="M528 472Q838 562 1148 472"/>
-<path class="wire" style="animation-duration:4.4s;animation-delay:-0.2s" d="M592 472Q902 570 1212 472"/>
-<path class="wire" style="animation-duration:4.6s;animation-delay:-4.5s" d="M536 506Q846 586 1156 506"/>
-<path class="wire" style="animation-duration:4.7s;animation-delay:-4.1s" d="M584 506Q894 582 1204 506"/>
-<path class="wire" style="animation-duration:5.4s;animation-delay:-2.5s" d="M1148 472Q1468 568 1788 472"/>
-<path class="wire" style="animation-duration:3.2s;animation-delay:-1.0s" d="M1212 472Q1532 576 1852 472"/>
-<path class="wire" style="animation-duration:4.6s;animation-delay:-2.9s" d="M1156 506Q1476 600 1796 506"/>
-<path class="wire" style="animation-duration:5.5s;animation-delay:-4.6s" d="M1204 506Q1524 588 1844 506"/>
-<path class="wire" style="animation-duration:4.7s;animation-delay:-3.5s" d="M1788 472Q2138 574 2488 472"/>
-<path class="wire" style="animation-duration:4.4s;animation-delay:-1.9s" d="M1852 472Q2202 572 2552 472"/>
-<path class="wire" style="animation-duration:5.1s;animation-delay:-3.2s" d="M1796 506Q2146 582 2496 506"/>
-<path class="wire" style="animation-duration:4.9s;animation-delay:-2.9s" d="M1844 506Q2194 582 2544 506"/>
-<path class="wire" style="animation-duration:3.3s;animation-delay:-3.3s" d="M-70 559Q60 593 190 559"/>
-<path class="wire" style="animation-duration:3.4s;animation-delay:-1.9s" d="M-48 559Q82 607 212 559"/>
-<path class="wire" style="animation-duration:4.5s;animation-delay:-2.1s" d="M-70 569Q60 597 190 569"/>
-<path class="wire" style="animation-duration:4.7s;animation-delay:-3.3s" d="M-48 569Q82 611 212 569"/>
-<path class="wire" style="animation-duration:4.5s;animation-delay:-3.2s" d="M190 559Q320 607 450 559"/>
-<path class="wire" style="animation-duration:3.9s;animation-delay:-3.8s" d="M212 559Q342 601 472 559"/>
-<path class="wire" style="animation-duration:3.9s;animation-delay:-0.3s" d="M190 569Q320 615 450 569"/>
-<path class="wire" style="animation-duration:3.6s;animation-delay:-1.1s" d="M212 569Q342 605 472 569"/>
-<path class="wire" style="animation-duration:3.6s;animation-delay:-0.2s" d="M450 559Q580 593 710 559"/>
-<path class="wire" style="animation-duration:4.4s;animation-delay:-3.4s" d="M472 559Q602 599 732 559"/>
-<path class="wire" style="animation-duration:3.3s;animation-delay:-3.3s" d="M450 569Q580 615 710 569"/>
-<path class="wire" style="animation-duration:4.8s;animation-delay:-0.8s" d="M472 569Q602 611 732 569"/>
-<path class="wire" style="animation-duration:4.6s;animation-delay:-1.6s" d="M710 559Q840 599 970 559"/>
-<path class="wire" style="animation-duration:4.8s;animation-delay:-4.7s" d="M732 559Q862 603 992 559"/>
-<path class="wire" style="animation-duration:4.6s;animation-delay:-2.6s" d="M710 569Q840 607 970 569"/>
-<path class="wire" style="animation-duration:5.0s;animation-delay:-2.1s" d="M732 569Q862 603 992 569"/>
-<path class="wire" style="animation-duration:5.2s;animation-delay:-3.7s" d="M970 559Q1100 587 1230 559"/>
-<path class="wire" style="animation-duration:4.3s;animation-delay:-0.5s" d="M992 559Q1122 607 1252 559"/>
-<path class="wire" style="animation-duration:4.9s;animation-delay:-1.4s" d="M970 569Q1100 615 1230 569"/>
-<path class="wire" style="animation-duration:3.4s;animation-delay:-1.3s" d="M992 569Q1122 603 1252 569"/>
-<path class="wire" style="animation-duration:5.5s;animation-delay:-0.6s" d="M1230 559Q1360 597 1490 559"/>
-<path class="wire" style="animation-duration:3.1s;animation-delay:-1.1s" d="M1252 559Q1382 605 1512 559"/>
-<path class="wire" style="animation-duration:4.2s;animation-delay:-0.4s" d="M1230 569Q1360 605 1490 569"/>
-<path class="wire" style="animation-duration:4.5s;animation-delay:-3.2s" d="M1252 569Q1382 611 1512 569"/>
-<path class="wire" style="animation-duration:3.0s;animation-delay:-0.1s" d="M1490 559Q1620 607 1750 559"/>
-<path class="wire" style="animation-duration:3.9s;animation-delay:-0.2s" d="M1512 559Q1642 597 1772 559"/>
-<path class="wire" style="animation-duration:3.7s;animation-delay:-2.3s" d="M1490 569Q1620 605 1750 569"/>
-<path class="wire" style="animation-duration:4.0s;animation-delay:-3.3s" d="M1512 569Q1642 609 1772 569"/>
-<path class="wire" style="animation-duration:5.0s;animation-delay:-1.0s" d="M1750 559Q1880 593 2010 559"/>
-<path class="wire" style="animation-duration:3.9s;animation-delay:-2.9s" d="M1772 559Q1902 597 2032 559"/>
-<path class="wire" style="animation-duration:3.9s;animation-delay:-0.7s" d="M1750 569Q1880 599 2010 569"/>
-<path class="wire" style="animation-duration:4.4s;animation-delay:-2.8s" d="M1772 569Q1902 615 2032 569"/>
-<path class="wire" style="animation-duration:4.7s;animation-delay:-4.3s" d="M2010 559Q2140 603 2270 559"/>
-<path class="wire" style="animation-duration:3.8s;animation-delay:-0.0s" d="M2032 559Q2162 589 2292 559"/>
-<path class="wire" style="animation-duration:3.8s;animation-delay:-0.3s" d="M2010 569Q2140 603 2270 569"/>
-<path class="wire" style="animation-duration:4.0s;animation-delay:-1.7s" d="M2032 569Q2162 609 2292 569"/>
-<path class="wire" style="animation-duration:3.7s;animation-delay:-0.1s" d="M2270 559Q2400 601 2530 559"/>
-<path class="wire" style="animation-duration:5.2s;animation-delay:-2.2s" d="M2292 559Q2422 599 2552 559"/>
-<path class="wire" style="animation-duration:3.4s;animation-delay:-2.7s" d="M2270 569Q2400 597 2530 569"/>
-<path class="wire" style="animation-duration:4.0s;animation-delay:-1.9s" d="M2292 569Q2422 607 2552 569"/>
+<g class="beacon" style="animation-duration:3.4s;animation-delay:-0.0s"><circle cx="1825.0" cy="339.0" r="16.0" fill="url(#warn)"/><circle cx="1825.0" cy="339.0" r="2.1" fill="#ff5a3c"/></g><g class="beacon" style="animation-duration:4.3s;animation-delay:-1.3s"><circle cx="1053.0" cy="366.0" r="20.0" fill="url(#warn)"/><circle cx="1053.0" cy="366.0" r="2.6" fill="#ff5a3c"/></g><g class="beacon" style="animation-duration:5.2s;animation-delay:-2.6s"><circle cx="2085.0" cy="257.0" r="14.0" fill="url(#warn)"/><circle cx="2085.0" cy="257.0" r="1.8" fill="#ff5a3c"/></g><g class="beacon" style="animation-duration:6.1s;animation-delay:-3.9s"><circle cx="2085.0" cy="427.2" r="11.0" fill="url(#warn)"/><circle cx="2085.0" cy="427.2" r="1.4" fill="#ff5a3c"/></g>
+<path class="wire" style="animation-duration:4.0s;animation-delay:-1.4s" d="M-152.0 472.0Q188 568 528.0 472.0"/>
+<path class="wire" style="animation-duration:3.4s;animation-delay:-1.9s" d="M-88.0 472.0Q252 550 592.0 472.0"/>
+<path class="wire" style="animation-duration:4.9s;animation-delay:-4.1s" d="M-144.0 506.0Q196 592 536.0 506.0"/>
+<path class="wire" style="animation-duration:3.7s;animation-delay:-3.0s" d="M-96.0 506.0Q244 602 584.0 506.0"/>
+<path class="wire" style="animation-duration:4.3s;animation-delay:-0.5s" d="M528.0 472.0Q838 562 1148.0 472.0"/>
+<path class="wire" style="animation-duration:4.4s;animation-delay:-0.2s" d="M592.0 472.0Q902 570 1212.0 472.0"/>
+<path class="wire" style="animation-duration:4.6s;animation-delay:-4.5s" d="M536.0 506.0Q846 586 1156.0 506.0"/>
+<path class="wire" style="animation-duration:4.7s;animation-delay:-4.1s" d="M584.0 506.0Q894 582 1204.0 506.0"/>
+<path class="wire" style="animation-duration:5.4s;animation-delay:-2.5s" d="M1148.0 472.0Q1468 568 1788.0 472.0"/>
+<path class="wire" style="animation-duration:3.2s;animation-delay:-1.0s" d="M1212.0 472.0Q1532 576 1852.0 472.0"/>
+<path class="wire" style="animation-duration:4.6s;animation-delay:-2.9s" d="M1156.0 506.0Q1476 600 1796.0 506.0"/>
+<path class="wire" style="animation-duration:5.5s;animation-delay:-4.6s" d="M1204.0 506.0Q1524 588 1844.0 506.0"/>
+<path class="wire" style="animation-duration:4.7s;animation-delay:-3.5s" d="M1788.0 472.0Q2138 574 2488.0 472.0"/>
+<path class="wire" style="animation-duration:4.4s;animation-delay:-1.9s" d="M1852.0 472.0Q2202 572 2552.0 472.0"/>
+<path class="wire" style="animation-duration:5.1s;animation-delay:-3.2s" d="M1796.0 506.0Q2146 582 2496.0 506.0"/>
+<path class="wire" style="animation-duration:4.9s;animation-delay:-2.9s" d="M1844.0 506.0Q2194 582 2544.0 506.0"/>
+<path class="wire" style="animation-duration:3.3s;animation-delay:-3.3s" d="M-70.4 559.0Q61 593 192.9 558.8"/>
+<path class="wire" style="animation-duration:3.4s;animation-delay:-1.9s" d="M-48.4 559.0Q83 607 214.9 559.2"/>
+<path class="wire" style="animation-duration:4.5s;animation-delay:-2.1s" d="M-70.4 569.0Q61 597 192.7 568.8"/>
+<path class="wire" style="animation-duration:4.7s;animation-delay:-3.3s" d="M-48.4 569.0Q83 611 214.7 569.2"/>
+<path class="wire" style="animation-duration:4.5s;animation-delay:-3.2s" d="M192.9 558.8Q314 608 434.6 561.2"/>
+<path class="wire" style="animation-duration:3.9s;animation-delay:-3.8s" d="M214.9 559.2Q336 601 456.5 558.8"/>
+<path class="wire" style="animation-duration:3.9s;animation-delay:-0.3s" d="M192.7 568.8Q314 616 435.7 571.2"/>
+<path class="wire" style="animation-duration:3.6s;animation-delay:-1.1s" d="M214.7 569.2Q336 605 457.6 568.7"/>
+<path class="wire" style="animation-duration:3.6s;animation-delay:-0.2s" d="M434.6 561.2Q573 594 712.1 558.8"/>
+<path class="wire" style="animation-duration:4.4s;animation-delay:-3.4s" d="M456.5 558.8Q595 599 734.1 559.2"/>
+<path class="wire" style="animation-duration:3.3s;animation-delay:-3.3s" d="M435.7 571.2Q574 616 711.9 568.8"/>
+<path class="wire" style="animation-duration:4.8s;animation-delay:-0.8s" d="M457.6 568.7Q596 611 733.9 569.2"/>
+<path class="wire" style="animation-duration:4.6s;animation-delay:-1.6s" d="M712.1 558.8Q841 599 970.1 559.0"/>
+<path class="wire" style="animation-duration:4.8s;animation-delay:-4.7s" d="M734.1 559.2Q863 603 992.1 559.0"/>
+<path class="wire" style="animation-duration:4.6s;animation-delay:-2.6s" d="M711.9 568.8Q841 607 970.1 569.0"/>
+<path class="wire" style="animation-duration:5.0s;animation-delay:-2.1s" d="M733.9 569.2Q863 603 992.1 569.0"/>
+<path class="wire" style="animation-duration:5.2s;animation-delay:-3.7s" d="M970.1 559.0Q1099 587 1227.5 559.2"/>
+<path class="wire" style="animation-duration:4.3s;animation-delay:-0.5s" d="M992.1 559.0Q1121 607 1249.5 558.9"/>
+<path class="wire" style="animation-duration:4.9s;animation-delay:-1.4s" d="M970.1 569.0Q1099 615 1227.7 569.2"/>
+<path class="wire" style="animation-duration:3.4s;animation-delay:-1.3s" d="M992.1 569.0Q1121 603 1249.7 568.9"/>
+<path class="wire" style="animation-duration:5.5s;animation-delay:-0.6s" d="M1227.5 559.2Q1359 597 1489.9 559.0"/>
+<path class="wire" style="animation-duration:3.1s;animation-delay:-1.1s" d="M1249.7 568.9Q1381 611 1511.9 569.0"/>
+<path class="wire" style="animation-duration:4.2s;animation-delay:-0.4s" d="M1489.9 559.0Q1626 607 1761.3 558.5"/>
+<path class="wire" style="animation-duration:4.5s;animation-delay:-3.2s" d="M1511.9 559.0Q1648 598 1783.2 560.2"/>
+<path class="wire" style="animation-duration:3.0s;animation-delay:-0.1s" d="M1489.9 569.0Q1625 605 1760.5 568.4"/>
+<path class="wire" style="animation-duration:3.9s;animation-delay:-0.2s" d="M1511.9 569.0Q1647 610 1782.4 570.2"/>
+<path class="wire" style="animation-duration:3.7s;animation-delay:-2.3s" d="M1761.3 558.5Q1885 593 2007.8 559.2"/>
+<path class="wire" style="animation-duration:4.0s;animation-delay:-3.3s" d="M1783.2 560.2Q1907 598 2029.8 558.9"/>
+<path class="wire" style="animation-duration:5.0s;animation-delay:-1.0s" d="M1760.5 568.4Q1884 599 2007.9 569.2"/>
+<path class="wire" style="animation-duration:3.9s;animation-delay:-2.9s" d="M1782.4 570.2Q1906 616 2029.9 568.9"/>
+<path class="wire" style="animation-duration:3.9s;animation-delay:-0.7s" d="M2007.8 559.2Q2140 603 2272.7 558.8"/>
+<path class="wire" style="animation-duration:4.4s;animation-delay:-2.8s" d="M2029.8 558.9Q2162 589 2294.7 559.2"/>
+<path class="wire" style="animation-duration:4.7s;animation-delay:-4.3s" d="M2007.9 569.2Q2140 603 2272.5 568.8"/>
+<path class="wire" style="animation-duration:3.8s;animation-delay:-0.0s" d="M2029.9 568.9Q2162 609 2294.5 569.2"/>
+<path class="wire" style="animation-duration:3.8s;animation-delay:-0.3s" d="M2272.7 558.8Q2402 601 2532.2 558.8"/>
+<path class="wire" style="animation-duration:4.0s;animation-delay:-1.7s" d="M2294.7 559.2Q2424 599 2554.2 559.2"/>
+<path class="wire" style="animation-duration:3.7s;animation-delay:-0.1s" d="M2272.5 568.8Q2402 597 2532.1 568.8"/>
+<path class="wire" style="animation-duration:5.2s;animation-delay:-2.2s" d="M2294.5 569.2Q2424 607 2554.1 569.2"/>
+<path class="wire dangle" style="animation-duration:7.5s" d="M1249.5 558.9q3 63 16 126"/>
+<path class="wire dangle l" style="animation-duration:6.4s" d="M1511.9 559.0q-3 63 -16 126"/>
+<path class="wire dangle" style="animation-duration:5.8s" d="M1227.7 569.2q3 52 16 104"/>
+<path class="wire dangle l" style="animation-duration:5.0s" d="M1489.9 569.0q-3 48 -16 96"/>
 <g class="pass" style="animation-delay:49.71s"><g class="lamp"><path fill="url(#cone)" d="M236.5 566.0L225.3 591H256.5L245.3 566.0Z"/><ellipse cx="240.9" cy="566.0" rx="14.3" ry="7.2" fill="url(#halo)"/><ellipse cx="240.9" cy="566.0" rx="4.4" ry="1.4" fill="#f6cf8c"/></g></g>
 <g class="pass" style="animation-delay:50.95s"><g class="lamp"><path fill="url(#cone)" d="M412.5 566.0L395.9 605H437.9L421.3 566.0Z"/><ellipse cx="416.9" cy="566.0" rx="14.3" ry="7.2" fill="url(#halo)"/><ellipse cx="416.9" cy="566.0" rx="4.4" ry="1.4" fill="#f6cf8c"/></g></g>
 <g class="pass" style="animation-delay:52.06s"><g class="lamp dying" style="animation-duration:65.4s;animation-delay:-17.4s"><path fill="url(#cone)" d="M568.5 566.0L549.8 610H596.0L577.3 566.0Z"/><ellipse cx="572.9" cy="566.0" rx="14.3" ry="7.2" fill="url(#halo)"/><ellipse cx="572.9" cy="566.0" rx="4.4" ry="1.4" fill="#f6cf8c"/></g></g>
@@ -117,9 +122,9 @@
 <g class="lamp stutter" style="animation-duration:63.2s;animation-delay:-5.3s"><path fill="url(#cone)" d="M1788.6 539.6L1780.2 558H1803.7L1795.3 539.6Z"/><ellipse cx="1792.0" cy="539.6" rx="10.9" ry="5.5" fill="url(#halo)"/><ellipse cx="1792.0" cy="539.6" rx="3.4" ry="1.1" fill="#f6cf8c"/></g>
 <g class="lamp"><path fill="url(#cone)" d="M2236.6 539.6L2226.0 564H2253.9L2243.3 539.6Z"/><ellipse cx="2240.0" cy="539.6" rx="10.9" ry="5.5" fill="url(#halo)"/><ellipse cx="2240.0" cy="539.6" rx="3.4" ry="1.1" fill="#f6cf8c"/></g>
 <g class="lamp"><path fill="url(#cone)" d="M2392.6 539.6L2383.3 561H2408.6L2399.3 539.6Z"/><ellipse cx="2396.0" cy="539.6" rx="10.9" ry="5.5" fill="url(#halo)"/><ellipse cx="2396.0" cy="539.6" rx="3.4" ry="1.1" fill="#f6cf8c"/></g>
-<g opacity="0.5"><path class="room r" style="animation-duration:43.2s;animation-delay:-19.8s" d="M1976 492h4v6h-4z"/><path class="room" style="animation-duration:27.9s;animation-delay:-16.4s" d="M1715 487h4v6h-4z"/><path class="room" style="animation-duration:36.5s;animation-delay:-11.8s" d="M1966 450h4v6h-4z"/></g>
-<g opacity="0.65"><path class="room" style="animation-duration:34.4s;animation-delay:-17.9s" d="M790 486h6v9h-6z"/><path class="room" style="animation-duration:33.3s;animation-delay:-29.3s" d="M-24 497h6v9h-6z"/><path class="room" style="animation-duration:28.6s;animation-delay:-21.8s" d="M4 517h6v9h-6z"/><path class="room busy" style="animation-duration:6.3s;animation-delay:-2.3s" d="M2392 503h6v9h-6z"/></g>
-<g opacity="0.85"><path class="room" style="animation-duration:44.1s;animation-delay:-34.4s" d="M1595 515h6v9h-6z"/><path class="room" style="animation-duration:37.1s;animation-delay:-25.8s" d="M1926 541h6v9h-6z"/><path class="room" style="animation-duration:23.1s;animation-delay:-11.5s" d="M671 500h6v9h-6z"/><path class="room busy" style="animation-duration:6.8s;animation-delay:-4.1s" d="M1999 580v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room" style="animation-duration:20.8s;animation-delay:-19.5s" d="M2152 564v-8a3.5 3.5 0 0 1 7 0v8z"/></g>
+<g opacity="0.5"><path class="room" style="animation-duration:30.1s;animation-delay:-14.1s" d="M1015 416h4v6h-4z"/><path class="room r" style="animation-duration:43.2s;animation-delay:-19.8s" d="M699 414h4v6h-4z"/><path class="room" style="animation-duration:27.9s;animation-delay:-16.4s" d="M1705 459h4v6h-4z"/></g>
+<g opacity="0.65"><path class="room" style="animation-duration:27.0s;animation-delay:-26.3s" d="M2420 483h6v9h-6z"/><path class="room" style="animation-duration:43.2s;animation-delay:-32.7s" d="M2448 523h6v9h-6z"/><path class="room" style="animation-duration:33.0s;animation-delay:-19.6s" d="M1245 470h6v9h-6z"/><path class="room busy" style="animation-duration:7.5s;animation-delay:-2.6s" d="M1023 549h6v9h-6z"/></g>
+<g opacity="0.85"><path class="room" style="animation-duration:31.7s;animation-delay:-22.2s" d="M1567 515h6v9h-6z"/><path class="room" style="animation-duration:39.5s;animation-delay:-21.4s" d="M844 544h6v9h-6z"/><path class="room r" style="animation-duration:37.4s;animation-delay:-24.1s" d="M1595 515h6v9h-6z"/><path class="room busy" style="animation-duration:6.0s;animation-delay:-4.2s" d="M1926 541h6v9h-6z"/><path class="room r" style="animation-duration:35.0s;animation-delay:-19.6s" d="M671 500h6v9h-6z"/></g>
 <g opacity="1"><path class="room" style="animation-duration:21.0s;animation-delay:-3.6s" d="M1877 650h6v9h-6z"/><path class="room" style="animation-duration:37.1s;animation-delay:-27.5s" d="M1210 631h6v9h-6z"/><path class="room r" style="animation-duration:33.7s;animation-delay:-2.4s" d="M1272 677v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room busy" style="animation-duration:7.0s;animation-delay:-0.2s" d="M1316 622v-8a3.5 3.5 0 0 1 7 0v8z"/><path class="room" style="animation-duration:43.8s;animation-delay:-13.2s" d="M128 679v-8a3.5 3.5 0 0 1 7 0v8z"/></g>
 <g opacity="0.85"><path class="walk" style="animation-delay:0.0s" d="M872 544h6v9h-6z"/><path class="walk" style="animation-delay:3.2s" d="M886 544h6v9h-6z"/><path class="walk" style="animation-delay:6.4s" d="M900 544h6v9h-6z"/><path class="walk" style="animation-delay:9.6s" d="M914 544h6v9h-6z"/></g>
 </svg>
