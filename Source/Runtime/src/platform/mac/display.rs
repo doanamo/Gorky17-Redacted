@@ -92,6 +92,9 @@ pub struct Layer {
     pub width: usize,
     /// The frame's width in game pixels the panel is scaled to.
     pub frame_width: usize,
+    /// The pixel fonts' letters taken out of the panel's picture (render/fonts.rs), in its
+    /// pixels, drawn again over the layer.
+    pub letters: Arc<Shown>,
 }
 
 /// The layer for the frame being drawn now (game thread), handed over with it at its Flip.
@@ -119,7 +122,7 @@ pub fn edit_layer(f: impl FnOnce(&mut Layer)) {
 
 /// A copy of the panel layer of the frame being drawn (`--save-screens`: the picture as shown).
 pub fn layer_copy() -> Option<Layer> {
-    NEXT_LAYER.lock().unwrap().as_ref().map(|l| Layer { pixels: l.pixels.clone(), width: l.width, frame_width: l.frame_width })
+    NEXT_LAYER.lock().unwrap().as_ref().map(|l| Layer { pixels: l.pixels.clone(), width: l.width, frame_width: l.frame_width, letters: l.letters.clone() })
 }
 
 /// `picture` (`width` × 480, RGB 565) with the panel layer drawn over it as the window does, but
@@ -835,10 +838,17 @@ pub fn set_fade(picture: Vec<u16>, alpha: f32) {
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
 /// The game's queue signals `ready` with `frame` once the texture holds it (`Metal`).
 /// `columns`: the game pixels it covers across, and the frame's share of them.
+/// The panel layer of the last frame `submit_texture` handed over, for `--save-screens`
+/// (`save_shown`, which runs after the Flip).
+static SHOWN_LAYER: Mutex<Option<Layer>> = Mutex::new(None);
+
 /// `letters`: the pixel fonts' letters the window draws again (render/fonts.rs).
 pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>) {
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
+    if crate::state().save_screens.is_some() {
+        *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: l.pixels.clone(), width: l.width, frame_width: l.frame_width, letters: l.letters.clone() });
+    }
     let fade = FADE.lock().unwrap().take();
     *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade));
     wake_presenter();
@@ -877,14 +887,21 @@ pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, vi
 /// would show it in a `width` × `height` picture (the final upscale, render/scale.rs), as a
 /// 24-bit BMP at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
 /// has one. Drawn with a GPU side of its own on the calling thread.
-/// `letters`: the frame's letters drawn again (render/fonts.rs).
+/// `letters`: the frame's letters drawn again (render/fonts.rs). The frame's panel layer, if it
+/// had one (`SHOWN_LAYER`), goes over it as in the window.
 pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) {
     thread_local! {
         static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no shown pictures: {e}")).ok();
     }
     GPU.with(|gpu| {
         let Some(gpu) = gpu else { return };
-        let result = gpu.render_offscreen_overlay(width, height, columns.width, None, None, Some((texture, columns.of)), interface, letters, false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
+        // The panel layer as the window draws it, its letters with it.
+        let layer = SHOWN_LAYER.lock().unwrap().take().filter(|l| l.frame_width == columns.width).map(|l| {
+            gpu.upload_layer(&l.pixels, l.width);
+            *gpu.layer_letters.borrow_mut() = Some(l.letters.clone());
+            l.width
+        });
+        let result = gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
         if let Err(e) = result {
             eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
@@ -979,20 +996,21 @@ pub struct Gpu {
     /// atlas of their bitmaps.
     text: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     atlas: std::cell::RefCell<Atlas>,
+    /// The letters of the panel layer uploaded last (`upload_layer`), drawn over it.
+    layer_letters: std::cell::RefCell<Option<Arc<Shown>>>,
 }
 
-/// The replacement fonts' letters (render/fonts.rs) rasterized at one size (window pixels a
-/// game pixel), packed in rows into a texture of one byte a texel. Made anew for another size,
-/// the pixel fonts measured otherwise, or when full (a new texture: frames still on the GPU
-/// keep the old one).
+/// The replacement fonts' letters (render/fonts.rs) rasterized at the sizes drawn (window
+/// pixels a game pixel: the frame's, the scaled panel's), packed in rows into a texture of one
+/// byte a texel. Made anew when the pixel fonts are measured otherwise or when full (a new
+/// texture: frames still on the GPU keep the old one; a window resized often fills it).
 #[derive(Default)]
 struct Atlas {
     texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
-    scale: f32,
     metrics: Vec<Option<crate::render::fonts::Metrics>>,
-    /// Each letter's bitmap: its place in the texture (x, y) and the bitmap's measures (its
-    /// coverage dropped); None for a letter with nothing to draw.
-    letters: std::collections::HashMap<(u8, u8), Option<(usize, usize, crate::render::fonts::Bitmap)>>,
+    /// Each letter's bitmap by font, code and size (its bits): its place in the texture (x, y)
+    /// and the bitmap's measures (its coverage dropped); None for a letter with nothing to draw.
+    letters: std::collections::HashMap<(u8, u8, u32), Option<(usize, usize, crate::render::fonts::Bitmap)>>,
     /// The row being filled: its top, height and the next free column.
     row: (usize, usize, usize),
 }
@@ -1156,7 +1174,7 @@ impl Gpu {
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default(), layer_letters: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1294,9 +1312,15 @@ impl Gpu {
                 encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
+            drop(textures);
+            // Its letters, scaled with it (frame width / width), bottom edges together.
+            if let Some(panel) = self.layer_letters.borrow().as_ref().filter(|l| !l.letters.is_empty()) {
+                let scale = h as f32 / HEIGHT as f32 * columns.width as f32 / width as f32;
+                self.draw_letters(&encoder, target, panel, (x as f32, (y + h) as f32 - HEIGHT as f32 * scale, scale));
+            }
         }
         if let Some(letters) = letters.filter(|l| !l.letters.is_empty()) {
-            self.draw_letters(&encoder, target, letters, (x, y, w, h));
+            self.draw_letters(&encoder, target, letters, (x as f32, y as f32, h as f32 / HEIGHT as f32));
         }
         if let Some(alpha) = fade {
             // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
@@ -1314,23 +1338,22 @@ impl Gpu {
         Some(commands)
     }
 
-    /// The pixel fonts' letters drawn again (render/fonts.rs) into the frame's rectangle
-    /// (`x`, `y`, `w`, `h` in `target`'s pixels), each from the atlas onto whole pixels, cut to its
-    /// clip rectangle, in its colour.
-    fn draw_letters(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, letters: &Shown, (x, y, _, h): (u32, u32, u32, u32)) {
+    /// The pixel fonts' letters drawn again (render/fonts.rs) into `target`: their picture's
+    /// corner at `x`, `y` and `scale` of `target`'s pixels a pixel of it; each from the atlas onto
+    /// whole pixels, cut to its clip rectangle, in its colour.
+    fn draw_letters(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, letters: &Shown, (x, y, scale): (f32, f32, f32)) {
         use crate::render::fonts;
-        let scale = h as f32 / HEIGHT as f32;
         let mut atlas = self.atlas.borrow_mut();
         let metrics: Vec<_> = (0..crate::render::fonts::FONTS).map(fonts::metrics).collect();
-        if atlas.texture.is_none() || atlas.scale != scale || atlas.metrics != metrics {
-            *atlas = Atlas { scale, metrics, ..Atlas::default() };
+        if atlas.texture.is_none() || atlas.metrics != metrics {
+            *atlas = Atlas { metrics, ..Atlas::default() };
         }
         let mut vertices: Vec<[f32; 8]> = Vec::with_capacity(letters.letters.len() * 6);
         let pens = fonts::pens(&letters.letters);
         for (l, pen) in letters.letters.iter().zip(pens) {
             let Some(pen) = pen else { continue };
-            let Some(Some((ax, ay, bitmap))) = self.atlas_letter(&mut atlas, l) else { continue };
-            let Some(p) = fonts::place(l, pen, x as f32, y as f32, scale, bitmap) else { continue };
+            let Some(Some((ax, ay, bitmap))) = self.atlas_letter(&mut atlas, l, scale) else { continue };
+            let Some(p) = fonts::place(l, pen, x, y, scale, bitmap) else { continue };
             // The bitmap's rectangle in the window, cut to the clip.
             let (x0, y0) = (p.x.max(p.clip[0]), p.y.max(p.clip[1]));
             let (x1, y1) = ((p.x + bitmap.width as i32).min(p.clip[2]), (p.y + bitmap.height as i32).min(p.clip[3]));
@@ -1368,11 +1391,11 @@ impl Gpu {
     /// Letter `l`'s place in the atlas and its bitmap's measures, rasterized and packed at its
     /// first use (None inside: nothing to draw); None when the atlas is full (made anew at the
     /// next frame).
-    fn atlas_letter<'a>(&self, atlas: &'a mut Atlas, l: &crate::render::fonts::Letter) -> Option<&'a Option<(usize, usize, crate::render::fonts::Bitmap)>> {
-        let key = (l.font, l.code);
+    fn atlas_letter<'a>(&self, atlas: &'a mut Atlas, l: &crate::render::fonts::Letter, scale: f32) -> Option<&'a Option<(usize, usize, crate::render::fonts::Bitmap)>> {
+        let key = (l.font, l.code, scale.to_bits());
         if !atlas.letters.contains_key(&key) {
             let metrics = (*atlas.metrics.get(l.font as usize)?)?;
-            let bitmap = crate::render::fonts::rasterize(l.font, metrics, atlas.scale, l.char);
+            let bitmap = crate::render::fonts::rasterize(l.font, metrics, scale, l.char);
             let placed = match bitmap {
                 None => None,
                 Some(mut b) => {
@@ -1797,6 +1820,7 @@ impl Presenter {
         });
         let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
             self.gpu.upload_layer(&l.pixels, l.width);
+            *self.gpu.layer_letters.borrow_mut() = Some(l.letters.clone());
             l.width
         });
         let changed = SHOWN_WIDTH.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32;

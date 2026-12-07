@@ -1250,6 +1250,8 @@ fn draw_scaled(original: impl FnOnce()) {
     let to = |p: Pixels| p.moved(locked, room).offset(side as i32);
     saved.narrow(to).apply();
     let shown = hide_popups();
+    // Its letters drawn again in the smooth fonts over the layer (render/fonts.rs).
+    crate::render::fonts::panel_begin(room, pitch);
     original();
     if side > 0 {
         // The closed buttons, into the scratch's picture `pw` wide (its target from column 0).
@@ -1257,6 +1259,7 @@ fn draw_scaled(original: impl FnOnce()) {
         CAMERA.view_width().set(pw as i32);
         panel_sides(side, pw);
     }
+    let letters = crate::render::fonts::panel_end();
     saved.apply();
     // Under the panel, as the original draws them first.
     draw_popups(shown, w);
@@ -1287,7 +1290,8 @@ fn draw_scaled(original: impl FnOnce()) {
     // The first frame row the layer covers (the item list may rise above the panel).
     let first = (top..HEIGHT).find(|&y| (0..pw).any(|x| pixels[(y * pw + x) as usize] != 0)).unwrap_or(HEIGHT);
     let first = (HEIGHT as f32 - (HEIGHT - first) as f32 * w as f32 / pw as f32).floor().max(1.0) as u32 - 1;
-    crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels, width: pw as usize, frame_width: w as usize });
+    let letters = std::sync::Arc::new(letters);
+    crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels, width: pw as usize, frame_width: w as usize, letters });
     *PANEL_PLACE.lock().unwrap() = Some(PanelPlace { locked, pitch, w, pw, first });
 }
 

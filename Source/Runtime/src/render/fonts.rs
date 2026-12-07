@@ -176,6 +176,8 @@ fn letter_of(glyph: Glyph) -> Option<(u8, u8)> {
 pub struct Drawn {
     /// The bytes a row of the picture it went into.
     pub pitch: u32,
+    /// It went into the scaled panel's own picture (`panel_begin`), not the locked one.
+    pub panel: bool,
     pub letter: Letter,
     /// The pixels it wrote, from the cell's corner (x, y), each with the pixel that was there.
     pub ink: Vec<(i16, i16, u16)>,
@@ -212,7 +214,7 @@ pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow
     }
     let Some(drawn) = note(this, x, y, glyph, colour) else { return Flow::RunOriginal };
     glyph_blit::original(this, x, y, glyph, colour);
-    let mut all = DRAWN.lock().unwrap();
+    let mut all = if drawn.panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
         all.clear();
     }
@@ -231,13 +233,23 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
     measure(font as u32)?;
     let pixels = canvas.pixels().get()?;
     let pitch = canvas.pitch().get();
-    // The canvas's pixels as columns and rows of the locked picture (the panel's own picture,
-    // widescreen.rs, is none).
-    let locked = LOCKED_PIXELS.get()?;
-    if pitch != LOCKED_PITCH.get() || pitch == 0 || !pixels.within(locked, pitch * LOCKED_HEIGHT.get()) || pixels.bytes_after(locked) % 2 != 0 {
+    // The canvas's pixels as columns and rows of the picture drawn into: the scaled panel's own
+    // (`panel_begin`) or the locked one.
+    let panel = PANEL.lock().unwrap().filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
+    let (start, panel) = match panel {
+        Some((room, _)) => (room, true),
+        None => {
+            let locked = LOCKED_PIXELS.get()?;
+            if pitch != LOCKED_PITCH.get() || !pixels.within(locked, pitch * LOCKED_HEIGHT.get()) {
+                return None;
+            }
+            (locked, false)
+        }
+    };
+    if pitch == 0 || pixels.bytes_after(start) % 2 != 0 {
         return None;
     }
-    let offset = pixels.bytes_after(locked);
+    let offset = pixels.bytes_after(start);
     let (row, column) = ((offset / pitch) as i32, (offset % pitch / 2) as i32);
     let (w, h, key) = (glyph.width().get(), glyph.height().get(), glyph.key().get() as u8);
     let (x, y) = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
@@ -259,7 +271,40 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
     }
     let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
     let letter = Letter { x: x + column, y: y + row, width: w, height: h, clip, font, code, char, colour: colour as u16 };
-    Some(Drawn { pitch, letter, ink })
+    Some(Drawn { pitch, letter, ink, panel })
+}
+
+/// The rows of the scaled panel's own picture (a 480-row screen).
+const PANEL_ROWS: u32 = 480;
+
+/// The scaled panel's own picture while the game draws the panel into it (widescreen.rs,
+/// `draw_scaled`): its first pixel and the bytes a row.
+static PANEL: Mutex<Option<(bridge::renderer::Pixels, u32)>> = Mutex::new(None);
+
+/// The letters drawn into the scaled panel's picture since `panel_begin`.
+static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
+
+/// The game starts drawing the panel into its own picture (`room`, `pitch`-byte rows of 480):
+/// its letters are noted apart (widescreen.rs, `draw_scaled`).
+pub fn panel_begin(room: bridge::renderer::Pixels, pitch: u32) {
+    *PANEL.lock().unwrap() = enabled().then_some((room, pitch));
+    PANEL_DRAWN.lock().unwrap().clear();
+}
+
+/// The game has drawn the panel into its own picture: its letters that nothing drew over are
+/// taken out of it (as `Shown::unlock` does for a twin) and returned, in the picture's pixels,
+/// for the window to draw over the panel's layer.
+pub fn panel_end() -> Shown {
+    let Some((room, pitch)) = PANEL.lock().unwrap().take() else { return Shown::default() };
+    let drawn = std::mem::take(&mut *PANEL_DRAWN.lock().unwrap());
+    let columns = (pitch / 2) as usize;
+    let intact = room.with_slice(columns * PANEL_ROWS as usize, |picture| strip(&drawn, picture, columns));
+    let mut shown = Shown::default();
+    for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
+        shown.letters.push(d.letter);
+        shown.ink.push(d.ink.iter().map(|&(dx, dy, _)| (dx, dy)).collect());
+    }
+    shown
 }
 
 /// Takes the letters drawn into the locked picture, `pitch`-byte rows of `columns` × `rows`
@@ -295,33 +340,8 @@ impl Shown {
     /// (their pixels given back what was under them) and kept; a kept letter most of whose
     /// pixels the game wrote again is dropped.
     pub fn unlock(&mut self, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
-        // Each written pixel: what was under the first letter that wrote it, the colour the last
-        // one wrote and whether every letter writing it keeps its drawing.
-        let mut pixels: HashMap<usize, (u16, u16, bool)> = HashMap::new();
+        let intact = strip(&drawn, after, columns);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
-        for d in &drawn {
-            for &(dx, dy, under) in &d.ink {
-                let p = pixels.entry(index(&d.letter, dx, dy)).or_insert((under, 0, true));
-                p.1 = d.letter.colour;
-            }
-        }
-        // A letter is intact while each of its pixels shows the last colour a letter wrote there.
-        let intact: Vec<bool> = drawn.iter().map(|d| d.ink.iter().all(|&(dx, dy, _)| {
-            let i = index(&d.letter, dx, dy);
-            after.get(i).is_some_and(|&v| v == pixels[&i].1)
-        })).collect();
-        for (d, &ok) in drawn.iter().zip(&intact) {
-            if !ok {
-                for &(dx, dy, _) in &d.ink {
-                    pixels.get_mut(&index(&d.letter, dx, dy)).expect("written pixel").2 = false;
-                }
-            }
-        }
-        for (&i, &(under, _, keep)) in &pixels {
-            if keep && i < after.len() {
-                after[i] = under;
-            }
-        }
         // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
         // again (then they come back among `drawn`) or covered them. One partly covered later
         // stays whole over what covers it (a tooltip's icon over a stack count's edge): the twin
@@ -359,6 +379,39 @@ impl Shown {
         self.letters.clear();
         self.ink.clear();
     }
+}
+
+/// Takes the letters `drawn` that nothing drew over out of `picture` (`columns` wide): their
+/// pixels get back what was under them. Whether each was intact (and taken out).
+fn strip(drawn: &[Drawn], picture: &mut [u16], columns: usize) -> Vec<bool> {
+    // Each written pixel: what was under the first letter that wrote it, the colour the last
+    // one wrote and whether every letter writing it keeps its drawing.
+    let mut pixels: HashMap<usize, (u16, u16, bool)> = HashMap::new();
+    let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
+    for d in drawn {
+        for &(dx, dy, under) in &d.ink {
+            let p = pixels.entry(index(&d.letter, dx, dy)).or_insert((under, 0, true));
+            p.1 = d.letter.colour;
+        }
+    }
+    // A letter is intact while each of its pixels shows the last colour a letter wrote there.
+    let intact: Vec<bool> = drawn.iter().map(|d| d.ink.iter().all(|&(dx, dy, _)| {
+        let i = index(&d.letter, dx, dy);
+        picture.get(i).is_some_and(|&v| v == pixels[&i].1)
+    })).collect();
+    for (d, &ok) in drawn.iter().zip(&intact) {
+        if !ok {
+            for &(dx, dy, _) in &d.ink {
+                pixels.get_mut(&index(&d.letter, dx, dy)).expect("written pixel").2 = false;
+            }
+        }
+    }
+    for (&i, &(under, _, keep)) in &pixels {
+        if keep && i < picture.len() {
+            picture[i] = under;
+        }
+    }
+    intact
 }
 
 /// A letter as the window draws it: where its bitmap goes in the window (whole pixels from the
