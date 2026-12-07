@@ -27,7 +27,8 @@
 
 use ab_glyph::{Font, FontRef, ScaleFont, VariableFont};
 use bridge::Flow;
-use bridge::canvas::{Glyph, TEXT_FONT_COUNT, TextCanvas, glyph_blit, text_font};
+use bridge::canvas::{Glyph, SPRITE_FONT_COUNT, SPRITE_FONTS, SpriteFont, TEXT_FONT_COUNT, TextCanvas, glyph_blit, sprite_font_draw, text_font};
+use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET};
 use bridge::renderer::{LOCKED_HEIGHT, LOCKED_PITCH, LOCKED_PIXELS};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -43,12 +44,15 @@ pub struct Replacement {
     bold: f32,
 }
 
-/// The number of pixel fonts.
-pub const FONTS: u8 = TEXT_FONT_COUNT as u8;
+/// The first number of the sprite fonts here: the text fonts (`TextFont`) come first, then the
+/// sprite fonts (`SpriteFont`).
+pub const SPRITE: u8 = TEXT_FONT_COUNT as u8;
+/// The number of pixel fonts, text and sprite.
+pub const FONTS: u8 = SPRITE + SPRITE_FONT_COUNT as u8;
 
-/// The replacement of each pixel font (`TextFont` numbers): 0 "01_credits", 1 "02_dialog",
-/// 2 "03_small", 3 "04_system".
-const REPLACEMENTS: [Option<Replacement>; TEXT_FONT_COUNT as usize] = [
+/// The replacement of each pixel font: the text fonts 0 "01_credits", 1 "02_dialog",
+/// 2 "03_small", 3 "04_system", then the sprite fonts 4 "01_inv", 5 "02_HP", 6 "03_sejf".
+const REPLACEMENTS: [Option<Replacement>; FONTS as usize] = [
     None,
     // The dialogue's thin, squarish sans.
     Some(Replacement { data: JURA, weight: Some(500.0), bold: 0.0 }),
@@ -56,6 +60,12 @@ const REPLACEMENTS: [Option<Replacement>; TEXT_FONT_COUNT as usize] = [
     Some(Replacement { data: JURA, weight: Some(600.0), bold: 0.0 }),
     // The system font's bold one: Jura's boldest, a little bolder still.
     Some(Replacement { data: JURA, weight: Some(700.0), bold: 0.25 }),
+    // The small green letters and digits (the level-up screen's counters).
+    Some(Replacement { data: JURA, weight: Some(700.0), bold: 0.0 }),
+    // The large, thin teal digits (the level-up screen's points).
+    Some(Replacement { data: JURA, weight: Some(400.0), bold: 0.0 }),
+    // The italic segment digits keep their own look.
+    None,
 ];
 
 /// Jura (a variable font, weights 300-700): Latin with its accented letters and Cyrillic, every
@@ -64,8 +74,8 @@ const REPLACEMENTS: [Option<Replacement>; TEXT_FONT_COUNT as usize] = [
 const JURA: &[u8] = include_bytes!("../../fonts/Jura/Jura[wght].ttf");
 
 /// The replacement fonts, ready to use (None for a font without one).
-fn faces() -> &'static [Option<FontRef<'static>>; TEXT_FONT_COUNT as usize] {
-    static FACES: OnceLock<[Option<FontRef<'static>>; TEXT_FONT_COUNT as usize]> = OnceLock::new();
+fn faces() -> &'static [Option<FontRef<'static>>; FONTS as usize] {
+    static FACES: OnceLock<[Option<FontRef<'static>>; FONTS as usize]> = OnceLock::new();
     FACES.get_or_init(|| {
         std::array::from_fn(|i| {
             let r = REPLACEMENTS[i].as_ref()?;
@@ -89,8 +99,9 @@ fn enabled() -> bool {
 }
 
 /// What a pixel font's letters measure, in game pixels from the top of a letter's cell: where
-/// the baseline lies (below the capital H), how tall its capitals and its small letters (x) are,
-/// and how wide its letters run against its replacement's of that height (`width_ratio`).
+/// the baseline lies (below the capital H), how tall its capitals and its small letters (x) are
+/// (0: no small letters, the size follows the capitals), and how wide its letters run against
+/// its replacement's of that height (`width_ratio`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub baseline: f32,
@@ -99,9 +110,16 @@ pub struct Metrics {
     pub width: f32,
 }
 
-/// Each pixel font's `Metrics`, measured from its H when first drawn, and that H (a font loaded
-/// again is measured again).
-static METRICS: Mutex<[Option<(Glyph, Metrics)>; TEXT_FONT_COUNT as usize]> = Mutex::new([None; TEXT_FONT_COUNT as usize]);
+/// What a font's metrics were measured from: a text font's H, a sprite font itself (a font
+/// loaded again is measured again).
+#[derive(Clone, Copy, PartialEq)]
+enum Measured {
+    Text(Glyph),
+    Sprite(SpriteFont),
+}
+
+/// Each pixel font's `Metrics`, measured when first drawn.
+static METRICS: Mutex<[Option<(Measured, Metrics)>; FONTS as usize]> = Mutex::new([None; FONTS as usize]);
 
 /// Pixel font `font`'s metrics (window side: those measured last).
 pub fn metrics(font: u8) -> Option<Metrics> {
@@ -115,35 +133,71 @@ fn inked_rows(glyph: Glyph) -> Option<(i32, i32)> {
     Some(((0..rows).find(|&y| inked(y))?, (0..rows).rev().find(|&y| inked(y))?))
 }
 
-/// Measures pixel font `font` from its H and x: the rows with ink.
+/// Measures text font `font` from its H and x: the rows with ink.
 fn measure(font: u32) -> Option<Metrics> {
     let h = text_font(font).glyph(b'H' as u32).get()?;
-    let mut metrics = METRICS.lock().unwrap();
-    if let Some((_, m)) = metrics[font as usize].filter(|&(measured, _)| measured == h) {
+    if let Some(m) = measured(font as u8, Measured::Text(h)) {
         return Some(m);
     }
     let (top, bottom) = inked_rows(h)?;
     let (x_top, _) = text_font(font).glyph(b'x' as u32).get().and_then(inked_rows).unwrap_or((top, bottom));
     let mut m = Metrics { baseline: (bottom + 1) as f32, cap_height: (bottom + 1 - top) as f32, x_height: (bottom + 1 - x_top) as f32, width: 1.0 };
-    m.width = width_ratio(font, m)?;
-    metrics[font as usize] = Some((h, m));
+    // `draw_text` sets each letter its width less 1 on.
+    m.width = width_ratio(font as u8, m, |c| text_font(font).glyph(c as u32).get().map(|g| (g.width().get() - 1) as f32))?;
+    METRICS.lock().unwrap()[font as usize] = Some((Measured::Text(h), m));
     Some(m)
 }
 
+/// Sprite font `number`'s metrics, from its H (or its 0, for a font of digits) and x: their
+/// rectangles' heights; a letter's cell starts where its baseline's row lies its height above
+/// the baseline.
+fn measure_sprite(number: u32) -> Option<Metrics> {
+    let font = SPRITE_FONTS.font(number).get()?;
+    let id = SPRITE + number as u8;
+    if let Some(m) = measured(id, Measured::Sprite(font)) {
+        return Some(m);
+    }
+    let height = |c: u8| {
+        let l = font.letter(c as u32);
+        (l.right().get() > l.left().get()).then(|| (l.baseline().get() - l.top().get() + 1) as f32)
+    };
+    let cap = height(b'H').or_else(|| height(b'0'))?;
+    let mut m = Metrics { baseline: cap, cap_height: cap, x_height: height(b'x').unwrap_or(0.0), width: 1.0 };
+    let spacing = font.spacing().get();
+    m.width = width_ratio(id, m, |c| {
+        let l = font.letter(c as u32);
+        (l.right().get() > l.left().get()).then(|| (l.advance().get() + spacing) as f32)
+    })?;
+    METRICS.lock().unwrap()[id as usize] = Some((Measured::Sprite(font), m));
+    Some(m)
+}
+
+/// Font `font`'s metrics if they were measured from `from`.
+fn measured(font: u8, from: Measured) -> Option<Metrics> {
+    METRICS.lock().unwrap()[font as usize].filter(|&(m, _)| m == from).map(|(_, m)| m)
+}
+
 /// How wide pixel font `font`'s letters run against its replacement's at the size `metrics`
-/// give: their advances as `draw_text` sets them (the width less 1) over the replacement's, for
-/// the letters A-Z and a-z. The replacement is drawn that much narrower or wider (`px_scale`),
-/// so a word keeps the pixel word's width with the font's own spacing: Jura at the dialogue
-/// font's height runs about a quarter wider, and its words squeezed to fit set letters against
-/// each other. Kept between 0.7 and 1.1, so a font's shapes stay recognisable.
-fn width_ratio(font: u32, metrics: Metrics) -> Option<f32> {
-    let face = face(font as u8)?;
+/// give: their advances as the game sets them (`advance`) over the replacement's, for the
+/// letters A-Z and a-z it has (or the digits). The replacement is drawn that much narrower or
+/// wider (`px_scale`), so a word keeps the pixel word's width with the font's own spacing: Jura
+/// at the dialogue font's height runs about a quarter wider, and its words squeezed to fit set
+/// letters against each other. Kept between 0.7 and 1.1, so a font's shapes stay recognisable.
+fn width_ratio(font: u8, metrics: Metrics, advance: impl Fn(char) -> Option<f32>) -> Option<f32> {
+    let face = face(font)?;
     let scaled = face.as_scaled(px_scale(face, Metrics { width: 1.0, ..metrics }, 1.0)?);
     let (mut pixel, mut replacement) = (0.0, 0.0);
     for c in ('A'..='Z').chain('a'..='z') {
-        let Some(g) = text_font(font).glyph(c as u32).get() else { continue };
-        pixel += (g.width().get() - 1) as f32;
+        let Some(a) = advance(c) else { continue };
+        pixel += a;
         replacement += scaled.h_advance(face.glyph_id(c));
+    }
+    if replacement == 0.0 {
+        for c in '0'..='9' {
+            let Some(a) = advance(c) else { continue };
+            pixel += a;
+            replacement += scaled.h_advance(face.glyph_id(c));
+        }
     }
     Some(if replacement > 0.0 { (pixel / replacement).clamp(0.7, 1.1) } else { 1.0 })
 }
@@ -233,24 +287,7 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
     measure(font as u32)?;
     let pixels = canvas.pixels().get()?;
     let pitch = canvas.pitch().get();
-    // The canvas's pixels as columns and rows of the picture drawn into: the scaled panel's own
-    // (`panel_begin`) or the locked one.
-    let panel = PANEL.lock().unwrap().filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
-    let (start, panel) = match panel {
-        Some((room, _)) => (room, true),
-        None => {
-            let locked = LOCKED_PIXELS.get()?;
-            if pitch != LOCKED_PITCH.get() || !pixels.within(locked, pitch * LOCKED_HEIGHT.get()) {
-                return None;
-            }
-            (locked, false)
-        }
-    };
-    if pitch == 0 || pixels.bytes_after(start) % 2 != 0 {
-        return None;
-    }
-    let offset = pixels.bytes_after(start);
-    let (row, column) = ((offset / pitch) as i32, (offset % pitch / 2) as i32);
+    let (panel, row, column) = in_picture(pixels, pitch)?;
     let (w, h, key) = (glyph.width().get(), glyph.height().get(), glyph.key().get() as u8);
     let (x, y) = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
     let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
@@ -272,6 +309,111 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
     let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
     let letter = Letter { x: x + column, y: y + row, width: w, height: h, clip, font, code, char, colour: colour as u16 };
     Some(Drawn { pitch, letter, ink, panel })
+}
+
+/// Where 2D drawing into `pixels` (`pitch`-byte rows) lands: in the scaled panel's own picture
+/// (`panel_begin`) or the locked one, and at which row and column of it. None for any other.
+fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32, i32)> {
+    let panel = PANEL.lock().unwrap().filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
+    let (start, panel) = match panel {
+        Some((room, _)) => (room, true),
+        None => {
+            let locked = LOCKED_PIXELS.get()?;
+            if pitch != LOCKED_PITCH.get() || !pixels.within(locked, pitch * LOCKED_HEIGHT.get()) {
+                return None;
+            }
+            (locked, false)
+        }
+    };
+    if pitch == 0 || pixels.bytes_after(start) % 2 != 0 {
+        return None;
+    }
+    let offset = pixels.bytes_after(start);
+    Some((panel, (offset / pitch) as i32, (offset % pitch / 2) as i32))
+}
+
+/// Hook on `sprite_font_draw` (f_0047a6e0): the game's drawing, noting the letter (`Drawn`)
+/// when its font has a replacement with the character: the pixels it changed (in the letter's
+/// rectangle at the truncated position), and its colour, the mean of its brighter pixels (the
+/// sprite letters have shaded edges).
+pub fn sprite_letter(x: f32, y: f32, code: u32, font: u32) -> Flow<i32> {
+    let Some(before) = sprite_before(x, y, code, font) else { return Flow::RunOriginal };
+    let advance = sprite_font_draw::original(x, y, code, font);
+    let (letter, picture_place, under) = before;
+    let (panel, pitch) = picture_place;
+    let mut ink = Vec::new();
+    let mut colours = Vec::new();
+    for (dx, dy, px, py, was) in under {
+        let Some(now) = SPRITE_TARGET.pixel(px, py).map(|v| v.get()) else { continue };
+        if now != was {
+            ink.push((dx, dy, was));
+            colours.push(now);
+        }
+    }
+    if !ink.is_empty() {
+        let luma = |c: u16| ((c >> 11) & 31) as u32 * 2 * 3 + ((c >> 5) & 63) as u32 * 6 + (c & 31) as u32 * 2;
+        let top = colours.iter().map(|&c| luma(c)).max().unwrap_or(0);
+        let bright: Vec<u16> = colours.iter().copied().filter(|&c| luma(c) * 10 >= top * 7).collect();
+        let mean = |shift: u32, bits: u16| (bright.iter().map(|&c| ((c >> shift) & bits) as u32).sum::<u32>() / bright.len() as u32) as u16;
+        let letter = Letter { colour: (mean(11, 31) << 11) | (mean(5, 63) << 5) | mean(0, 31), ..letter };
+        let drawn = Drawn { pitch, letter, ink, panel };
+        let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
+        if all.len() >= MAX_DRAWN {
+            all.clear();
+        }
+        all.push(drawn);
+    }
+    Flow::Done(advance)
+}
+
+/// What `sprite_letter` notes before the drawing: the letter (its colour still unknown), whether
+/// it goes into the scaled panel's picture and the pitch, and each pixel of its rectangle
+/// within the clip (from the letter's corner, on the target, and its value now). None when it
+/// isn't replaced.
+#[allow(clippy::type_complexity)]
+fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (bool, u32), Vec<(i16, i16, i32, i32, u16)>)> {
+    if !enabled() || number >= SPRITE_FONT_COUNT || code > 255 {
+        return None;
+    }
+    let id = SPRITE + number as u8;
+    let char = crate::state().texts.character(code as u8)?;
+    if face(id)?.glyph_id(char).0 == 0 {
+        return None;
+    }
+    let metrics = measure_sprite(number)?;
+    let font = SPRITE_FONTS.font(number).get()?;
+    let l = font.letter(code);
+    let (w, h) = (l.right().get() - l.left().get() + 1, l.bottom().get() - l.top().get() + 1);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let pitch = SPRITE_TARGET.pitch().get();
+    let (panel, row, column) = in_picture(SPRITE_TARGET.start()?, pitch)?;
+    // The game truncates the position (ftol).
+    let (x0, y0) = (x as i32, y as i32);
+    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
+    // The letter's cell: its top where its baseline's row lies the font's baseline above.
+    let cell_y = y0 + (l.baseline().get() - l.top().get() + 1) - metrics.baseline as i32;
+    let mut under = Vec::new();
+    for py in y0.max(clip[1])..(y0 + h).min(clip[3] + 1) {
+        for px in x0.max(clip[0])..(x0 + w).min(clip[2] + 1) {
+            let was = SPRITE_TARGET.pixel(px, py)?.get();
+            under.push(((px - x0) as i16, (py - cell_y) as i16, px, py, was));
+        }
+    }
+    let advance = l.advance().get() + font.spacing().get();
+    let letter = Letter {
+        x: x0 + column,
+        y: cell_y + row,
+        width: advance + 1,
+        height: h,
+        clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
+        font: id,
+        code: code as u8,
+        char,
+        colour: 0,
+    };
+    Some((letter, (panel, pitch), under))
 }
 
 /// The rows of the scaled panel's own picture (a 480-row screen).
@@ -442,7 +584,8 @@ fn px_scale(face: &FontRef<'static>, metrics: Metrics, scale: f32) -> Option<ab_
     // letters' (in font units).
     let height = |c: char| face.outline(face.glyph_id(c)).map(|o| (o.bounds.max.y - o.bounds.min.y).abs()).filter(|&h| h > 0.0);
     let (cap, x) = (height('H')?, height('x')?);
-    let size = (metrics.cap_height / cap * metrics.x_height / x).sqrt() * scale * face.height_unscaled();
+    let units = if metrics.x_height > 0.0 { (metrics.cap_height / cap * metrics.x_height / x).sqrt() } else { metrics.cap_height / cap };
+    let size = units * scale * face.height_unscaled();
     Some(ab_glyph::PxScale { x: size * metrics.width, y: size })
 }
 

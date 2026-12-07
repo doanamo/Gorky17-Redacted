@@ -331,6 +331,7 @@ pub fn install() {
         interface::item_tooltip_set::replace(item_tooltip::show),
         canvas::draw_menu_char::replace(text_edges::draw_char),
         canvas::glyph_blit::replace(fonts::blit),
+        canvas::sprite_font_draw::replace(fonts::sprite_letter),
         canvas::menu_font_new::replace(text_edges::font_new),
         // Drawn after the panel: a hole in the scaled panel's layer where they draw (widescreen.rs).
         interface::tooltip_draw::replace(|| {

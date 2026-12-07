@@ -151,6 +151,55 @@ pub fn load_text_fonts();
 #[game_function(0x0043_4d10, thiscall, guess, hook = replace)]
 pub fn glyph_blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32);
 
+/// A letter of a sprite font: its rectangle in the font's frame of fonts.spr (inclusive), its
+/// advance and its baseline's row (its last row above the baseline; the font's letters are
+/// drawn with that row on the line's).
+#[game_struct]
+pub struct SpriteLetter {
+    #[at(0x0)]
+    left: i32,
+    #[at(0x4)]
+    top: i32,
+    #[at(0x8)]
+    right: i32,
+    #[at(0xc)]
+    bottom: i32,
+    #[at(0x10)]
+    advance: i32,
+    #[at(0x14)]
+    baseline: i32,
+}
+
+/// A sprite font (0x1808 bytes; `load_interface_sprites` makes three from fonts.spr: 0 "01_inv",
+/// 1 "02_HP", 2 "03_sejf"): its 256 letters, the frame of fonts.spr they are cut from and the
+/// pixels added to each advance.
+#[game_struct]
+pub struct SpriteFont {
+    #[at(0x0, stride = 0x18)]
+    letter: [SpriteLetter],
+    #[at(0x1800)]
+    frame: u32,
+    #[at(0x1804)]
+    spacing: i32,
+}
+
+/// The sprite fonts made so far, by number.
+#[game_struct]
+pub struct SpriteFonts {
+    #[at(0x0)]
+    font: [Option<SpriteFont>],
+}
+
+pub const SPRITE_FONTS: SpriteFonts = SpriteFonts(fixed(0x0069_629c));
+/// The number of sprite fonts the game makes.
+pub const SPRITE_FONT_COUNT: u32 = 3;
+
+/// Draws a letter of sprite font `font` with its rectangle's corner at x, y (cdecl; the callers
+/// put the letter's baseline row on the line's): draw_sprite_frame with fonts.spr's frame and the
+/// letter's rectangle; returns the advance plus the font's spacing; hooked (render/fonts.rs).
+#[game_function(0x0047_a6e0, cdecl, guess, hook = replace)]
+pub fn sprite_font_draw(x: f32, y: f32, code: u32, font: u32) -> i32;
+
 /// A screen_rect_copy picture: its header's width.
 #[game_struct]
 pub struct ScreenPicture {

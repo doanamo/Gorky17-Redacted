@@ -58,6 +58,10 @@ pub const SPRITE_TARGET: SpriteTarget = SpriteTarget(fixed(0x0054_c14c));
 pub const SPRITE_CLIP: Rect = Rect(fixed(0x0054_c170));
 
 impl SpriteTarget {
+    /// The picture's first pixel, as the 2D drawing's pixels.
+    pub fn start(self) -> Option<crate::renderer::Pixels> {
+        Some(crate::renderer::Pixels(self.pixels().get()?.0))
+    }
     /// The pixel at x, y of the picture (no bounds check: within the clip rectangle).
     pub fn pixel(self, x: i32, y: i32) -> Option<Var<u16>> {
         let pixels = self.pixels().get()?;
