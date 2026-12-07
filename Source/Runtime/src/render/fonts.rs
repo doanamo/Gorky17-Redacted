@@ -29,7 +29,7 @@ use ab_glyph::{Font, FontRef, ScaleFont, VariableFont};
 use bridge::Flow;
 use bridge::canvas::{Glyph, SPRITE_FONT_COUNT, SPRITE_FONTS, SpriteFont, TEXT_FONT_COUNT, TextCanvas, glyph_blit, sprite_font_draw, text_font};
 use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET};
-use bridge::renderer::{LOCKED_HEIGHT, LOCKED_PITCH, LOCKED_PIXELS};
+use bridge::renderer::{LOCKED_HEIGHT, LOCKED_PITCH};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -318,7 +318,9 @@ fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32
     let (start, panel) = match panel {
         Some((room, _)) => (room, true),
         None => {
-            let locked = LOCKED_PIXELS.get()?;
+            // The picture's own start: a 640 interface centred in a wide frame is drawn with
+            // LOCKED_PIXELS moved within it (widescreen.rs).
+            let locked = crate::game::widescreen::picture_start()?;
             if pitch != LOCKED_PITCH.get() || !pixels.within(locked, pitch * LOCKED_HEIGHT.get()) {
                 return None;
             }

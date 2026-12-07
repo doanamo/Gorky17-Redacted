@@ -857,6 +857,18 @@ struct Target {
     locked: Option<Pixels>,
     locked_width: u32,
     canvas: Option<Pixels>,
+    /// The locked picture's own start when this target is moved within it (`narrow`).
+    picture: Option<Pixels>,
+}
+
+/// The locked picture's own start while the drawing target is moved within it (`Target::narrow`):
+/// LOCKED_PIXELS then points into it.
+static PICTURE_START: Mutex<Option<Pixels>> = Mutex::new(None);
+
+/// The locked picture's own first pixel, also while 2D drawing is moved within it (a 640
+/// interface centred in a wide frame): render/fonts.rs places letters by it.
+pub fn picture_start() -> Option<Pixels> {
+    (*PICTURE_START.lock().unwrap()).or(LOCKED_PIXELS.get())
 }
 
 impl Target {
@@ -869,6 +881,7 @@ impl Target {
             locked: LOCKED_PIXELS.get(),
             locked_width: LOCKED_WIDTH.get(),
             canvas: CANVAS_PIXELS.get(),
+            picture: *PICTURE_START.lock().unwrap(),
         }
     }
     fn apply(self) {
@@ -879,6 +892,7 @@ impl Target {
         LOCKED_PIXELS.set(self.locked);
         LOCKED_WIDTH.set(self.locked_width);
         CANVAS_PIXELS.set(self.canvas);
+        *PICTURE_START.lock().unwrap() = self.picture;
     }
     /// This target 640 wide, its pictures moved by `to`.
     fn narrow(self, to: impl Fn(Pixels) -> Pixels) -> Target {
@@ -890,6 +904,7 @@ impl Target {
             locked: self.locked.map(&to),
             locked_width: NARROW.min(self.locked_width),
             canvas: self.canvas.map(&to),
+            picture: self.picture.or(self.locked),
         }
     }
 }
