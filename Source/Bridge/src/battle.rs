@@ -630,6 +630,12 @@ pub const ENEMY_TURN_EXPLOSIONS: Var<u32> = Var::at(0x006c_12c8);
 pub const EXPLOSION_SQUARE_X: Var<i32> = Var::at(0x006c_12c4);
 /// The square of the last time bomb or mine `enemy_turn_update` went to (y).
 pub const EXPLOSION_SQUARE_Y: Var<i32> = Var::at(0x006c_12c0);
+/// The square the acting enemy attacks (x), which `enemy_turn_camera` frames with the enemy while
+/// its attack shows: set by `enemy_plan_commit` and the Messiah's own commit (0x4df8e0) from
+/// `PLAN_TARGET_X`; the Schizo's (0x4e0d70) and the Puppet's (0x4e17b0) leave it as it was.
+pub const ENEMY_CAMERA_TARGET_X: Var<i32> = Var::at(0x006c_4eb0);
+/// The square the acting enemy attacks (y; `ENEMY_CAMERA_TARGET_X`).
+pub const ENEMY_CAMERA_TARGET_Y: Var<i32> = Var::at(0x006c_4eb4);
 /// After an enemy whose plan ends in an attack, before the next enemy (80).
 pub const ENEMY_TURN_AFTER_ATTACK_WAIT: Var<i32> = Var::at(0x006c_4ea4);
 /// After each start- or end-of-turn effect shown on a unit (60).
@@ -871,7 +877,7 @@ pub fn enemy_turn_text();
 #[game_function(0x0045_4c80, thiscall, sure, hook = replace)]
 pub fn enemy_turn_mode_update(mode: BattleMode) -> u32;
 
-/// The camera in the enemies' turn (cdecl, no arguments; each tick): on the square of the time bomb or mine that just exploded while ENEMY_TURN_EXPLOSIONS is 2, else eases between ACTING_ENEMY and its target square (0x6c4eb0, 0x6c4eb4) while the attack framing countdown 0x6c4eac runs, else follows ACTING_ENEMY (camera_follow); hooked (enemy_moves.rs: the attacking or walking enemy while several act).
+/// The camera in the enemies' turn (cdecl, no arguments; each tick): on the square of the time bomb or mine that just exploded while ENEMY_TURN_EXPLOSIONS is 2, else eases between ACTING_ENEMY and its target square (ENEMY_CAMERA_TARGET_X, _Y) while the attack framing countdown 0x6c4eac runs, else follows ACTING_ENEMY (camera_follow); hooked (enemy_moves.rs: the attacking or walking enemy while several act).
 #[game_function(0x0045_4cb0, cdecl, sure, hook = replace)]
 pub fn enemy_turn_camera();
 
@@ -1087,7 +1093,7 @@ pub fn enemy_turn_end();
 #[game_function(0x0049_8650, cdecl, sure, hook = replace)]
 pub fn enemy_turn_update() -> u32;
 
-/// Fastcall (enemy): plans the enemy's move and attack (`RUNTIME.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2; hooked (fire_combo.rs: notes the flammable heroes while it runs).
+/// Fastcall (enemy): plans the enemy's move and attack (`RUNTIME.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2; hooked (fire_combo.rs: notes the flammable heroes while it runs; attack_camera.rs: the camera's target square after it).
 #[game_function(0x0049_8d30, fastcall, sure, hook = replace)]
 pub fn enemy_plan(unit: Unit);
 

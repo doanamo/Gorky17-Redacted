@@ -539,6 +539,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "fix-boss-attack-camera",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The camera shows the Mutated Dobrovsky's and the Puppet's attacks between the boss and its target. Off: as the original, it swings toward the top of the room, away from the attack.",
+    },
+    Setting {
+        section: "Fixes",
         name: "items-to-leader",
         default: "true",
         kind: Kind::Switch,

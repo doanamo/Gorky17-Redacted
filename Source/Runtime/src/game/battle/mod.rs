@@ -3,6 +3,7 @@
 
 pub mod aim;
 pub mod aim_ahead;
+pub mod attack_camera;
 pub mod attack_cards;
 pub mod attack_preview;
 pub mod death_wait;

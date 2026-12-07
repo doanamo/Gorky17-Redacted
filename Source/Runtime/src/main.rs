@@ -222,6 +222,10 @@ pub struct State {
     /// --no-fix-weapon-effects: the heroes' flamethrower and Ion Rifle shots start at a fixed
     /// height above the shooter's feet, as the original, not at the gun (gun_height.rs).
     pub shots_from_the_gun: bool,
+    /// --no-fix-boss-attack-camera: the Mutated Dobrovsky's and the Puppet's attacks are framed
+    /// with whatever square an earlier attack left, as the original (attack_camera.rs; by
+    /// default with the square they attack).
+    pub boss_attack_camera: bool,
     /// --no-flammable-combo: enemies plan as the original, a flammable hero counting as any
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
@@ -931,6 +935,7 @@ fn game() {
         stun_guns: on("--stun-gun-darts"),
         double_hits: on("--split-double-hits"),
         shots_from_the_gun: on("--fix-weapon-effects"),
+        boss_attack_camera: on("--fix-boss-attack-camera"),
         fire_combo: on("--flammable-combo"),
         soldier_gun_falloff: on("--soldier-gun-falloff"),
         soldier_best_shots: on("--soldier-best-shots"),
