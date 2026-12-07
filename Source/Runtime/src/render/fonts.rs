@@ -17,8 +17,9 @@
 //! an interface pass starts (it is drawn afresh each frame) or the twin is drawn anew.
 //!
 //! **Drawn again:** the frame shown takes its twin's letters along, and the window draws each in
-//! the replacement font over everything else (display.rs, `Text`): its baseline on the pixel
-//! letter's, its capitals as tall, centred in the pixel letter's advance, clipped as the game
+//! the replacement font over everything else (display.rs, `draw_letters`): on the pixel
+//! letter's baseline, sized between the pixel font's capitals and small letters, each word set
+//! with the font's own advances fitted to the pixel word's width (`pens`), clipped as the game
 //! clipped it.
 //!
 //! The replacements are fonts under the SIL Open Font License (`Source/Runtime/fonts`, each with
@@ -364,16 +365,64 @@ pub fn rasterize(font: u8, metrics: Metrics, scale: f32, char: char) -> Option<B
     Some(Bitmap { width, height, left: bounds.min.x as i32, top: bounds.min.y as i32, coverage })
 }
 
+/// Where each letter's pen starts across, in game pixels: each word (letters of one font side by
+/// side on one line, as `draw_text` sets them: the next one's cell starts a pixel before the
+/// last one's ends; a space ends a word) is set with the replacement font's own advances and
+/// kerning, evenly fitted to the pixel word's width, so words and the spaces between them stay
+/// where the game put them. Centred letter by letter in the pixel font's cells, narrow letters
+/// (ll, i) stood too close to their neighbours; with the font's own advances alone, Jura's
+/// wider words ran into each other. None for a letter of a font
+/// without a replacement or metrics.
+pub fn pens(letters: &[Letter]) -> Vec<Option<f32>> {
+    let mut pens = vec![None; letters.len()];
+    let mut start = 0;
+    while start < letters.len() {
+        let first = letters[start];
+        let mut end = start + 1;
+        if first.char != ' ' {
+            while end < letters.len() {
+                let (prev, next) = (letters[end - 1], letters[end]);
+                if next.char == ' ' || next.font != first.font || next.y != first.y || next.x != prev.x + prev.width - 1 {
+                    break;
+                }
+                end += 1;
+            }
+        }
+        if let (Some(face), Some(metrics)) = (face(first.font), metrics(first.font)) {
+            // Advances at 1 window pixel a game pixel: the font's proportions don't depend on it.
+            if let Some(px) = px_scale(face, metrics, 1.0) {
+                let scaled = face.as_scaled(px);
+                let word = &letters[start..end];
+                let mut at = Vec::with_capacity(word.len());
+                let mut pen = 0.0;
+                for (k, l) in word.iter().enumerate() {
+                    let id = face.glyph_id(l.char);
+                    if k > 0 {
+                        pen += scaled.kern(face.glyph_id(word[k - 1].char), id);
+                    }
+                    at.push(pen);
+                    pen += scaled.h_advance(id);
+                }
+                // The advances stretched or squeezed evenly to the pixel word's width (its last
+                // letter's advance less the overlap: the space after it keeps its width).
+                let span: i32 = word.iter().map(|l| l.width - 1).sum();
+                let fit = if pen > 0.0 { span as f32 / pen } else { 1.0 };
+                for (k, a) in at.into_iter().enumerate() {
+                    pens[start + k] = Some(first.x as f32 + a * fit);
+                }
+            }
+        }
+        start = end;
+    }
+    pens
+}
+
 /// Where letter `l` goes in the window: the frame's rectangle starts at (`left`, `top`) and has
-/// `scale` window pixels a game pixel. The pen starts in the middle of the pixel letter's
-/// advance (its width less the one pixel `draw_text` overlaps letters by) less half the
-/// replacement's, on the pixel letter's baseline. None for a letter of a font without metrics.
-pub fn place(l: &Letter, left: f32, top: f32, scale: f32, bitmap: &Bitmap) -> Option<Placed> {
-    let face = face(l.font)?;
+/// `scale` window pixels a game pixel; its pen starts at `pen` game pixels across (`pens`), on
+/// the pixel letter's baseline. None for a letter of a font without metrics.
+pub fn place(l: &Letter, pen: f32, left: f32, top: f32, scale: f32, bitmap: &Bitmap) -> Option<Placed> {
     let metrics = metrics(l.font)?;
-    let px = px_scale(face, metrics, scale)?;
-    let advance = face.as_scaled(px).h_advance(face.glyph_id(l.char));
-    let pen_x = left + l.x as f32 * scale + ((l.width - 1) as f32 * scale - advance) / 2.0;
+    let pen_x = left + pen * scale;
     let pen_y = top + (l.y as f32 + metrics.baseline) * scale;
     let clip = [
         (left + l.clip[0] as f32 * scale).round() as i32,

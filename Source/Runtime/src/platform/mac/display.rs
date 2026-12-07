@@ -1326,9 +1326,11 @@ impl Gpu {
             *atlas = Atlas { scale, metrics, ..Atlas::default() };
         }
         let mut vertices: Vec<[f32; 8]> = Vec::with_capacity(letters.letters.len() * 6);
-        for l in &letters.letters {
+        let pens = fonts::pens(&letters.letters);
+        for (l, pen) in letters.letters.iter().zip(pens) {
+            let Some(pen) = pen else { continue };
             let Some(Some((ax, ay, bitmap))) = self.atlas_letter(&mut atlas, l) else { continue };
-            let Some(p) = fonts::place(l, x as f32, y as f32, scale, bitmap) else { continue };
+            let Some(p) = fonts::place(l, pen, x as f32, y as f32, scale, bitmap) else { continue };
             // The bitmap's rectangle in the window, cut to the clip.
             let (x0, y0) = (p.x.max(p.clip[0]), p.y.max(p.clip[1]));
             let (x1, y1) = ((p.x + bitmap.width as i32).min(p.clip[2]), (p.y + bitmap.height as i32).min(p.clip[3]));
