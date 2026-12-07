@@ -1008,9 +1008,9 @@ pub struct Gpu {
 struct Atlas {
     texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     metrics: Vec<Option<crate::render::fonts::Metrics>>,
-    /// Each letter's bitmap by font, code and size (its bits): its place in the texture (x, y)
+    /// Each letter's bitmap by font, code, size and narrowing (`fonts::pens`; their bits): its place in the texture (x, y)
     /// and the bitmap's measures (its coverage dropped); None for a letter with nothing to draw.
-    letters: std::collections::HashMap<(u8, u8, u32), Option<(usize, usize, crate::render::fonts::Bitmap)>>,
+    letters: std::collections::HashMap<(u8, u8, u32, u32), Option<(usize, usize, crate::render::fonts::Bitmap)>>,
     /// The row being filled: its top, height and the next free column.
     row: (usize, usize, usize),
 }
@@ -1351,8 +1351,8 @@ impl Gpu {
         let mut vertices: Vec<[f32; 8]> = Vec::with_capacity(letters.letters.len() * 6);
         let pens = fonts::pens(&letters.letters);
         for (l, pen) in letters.letters.iter().zip(pens) {
-            let Some(pen) = pen else { continue };
-            let Some(Some((ax, ay, bitmap))) = self.atlas_letter(&mut atlas, l, scale) else { continue };
+            let Some((pen, narrow)) = pen else { continue };
+            let Some(Some((ax, ay, bitmap))) = self.atlas_letter(&mut atlas, l, scale, narrow) else { continue };
             let Some(p) = fonts::place(l, pen, x, y, scale, bitmap) else { continue };
             // The bitmap's rectangle in the window, cut to the clip.
             let (x0, y0) = (p.x.max(p.clip[0]), p.y.max(p.clip[1]));
@@ -1391,10 +1391,11 @@ impl Gpu {
     /// Letter `l`'s place in the atlas and its bitmap's measures, rasterized and packed at its
     /// first use (None inside: nothing to draw); None when the atlas is full (made anew at the
     /// next frame).
-    fn atlas_letter<'a>(&self, atlas: &'a mut Atlas, l: &crate::render::fonts::Letter, scale: f32) -> Option<&'a Option<(usize, usize, crate::render::fonts::Bitmap)>> {
-        let key = (l.font, l.code, scale.to_bits());
+    fn atlas_letter<'a>(&self, atlas: &'a mut Atlas, l: &crate::render::fonts::Letter, scale: f32, narrow: f32) -> Option<&'a Option<(usize, usize, crate::render::fonts::Bitmap)>> {
+        let key = (l.font, l.code, scale.to_bits(), narrow.to_bits());
         if !atlas.letters.contains_key(&key) {
             let metrics = (*atlas.metrics.get(l.font as usize)?)?;
+            let metrics = crate::render::fonts::Metrics { width: metrics.width * narrow, ..metrics };
             let bitmap = crate::render::fonts::rasterize(l.font, metrics, scale, l.char);
             let placed = match bitmap {
                 None => None,

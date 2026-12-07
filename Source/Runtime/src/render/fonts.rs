@@ -641,8 +641,8 @@ fn embolden(coverage: &[u8], width: usize, height: usize, by: f32) -> (usize, Ve
 /// near 1. Centred letter by letter in the pixel font's cells, narrow letters (ll, i) stood too
 /// close to their neighbours; words fitted one by one squeezed Jura's letters together, or
 /// left uneven spaces between words. None for a letter of a font without a replacement or
-/// metrics.
-pub fn pens(letters: &[Letter]) -> Vec<Option<f32>> {
+/// metrics; else the pen and how much narrower than the font's width the run is drawn.
+pub fn pens(letters: &[Letter]) -> Vec<Option<(f32, f32)>> {
     let mut pens = vec![None; letters.len()];
     let mut start = 0;
     while start < letters.len() {
@@ -673,15 +673,20 @@ pub fn pens(letters: &[Letter]) -> Vec<Option<f32>> {
                     at.push(pen);
                     pen += scaled.h_advance(id);
                 }
-                // The advances stretched or squeezed evenly to the pixel run's width (its last
-                // letter's advance less the overlap), within reason; what remains is shared by
-                // either side.
+                // A run much wider than the pixel one (narrow pixel digits and points: a badge's
+                // "Poz.14" against its cell's edge) is drawn narrower, in steps of 5 %, down to
+                // 0.7; then the advances are stretched or squeezed evenly to the pixel run's
+                // width (its last letter's advance less the overlap), within reason; what
+                // remains is shared by either side.
                 let last = word[word.len() - 1];
                 let span = (last.x + last.width - 1 - first.x) as f32;
-                let fit = if pen > 0.0 { (span / pen).clamp(0.85, 1.15) } else { 1.0 };
+                let need = if pen > 0.0 { span / pen } else { 1.0 };
+                let narrow = if need < 0.95 { ((need / 0.05).round() * 0.05).max(0.7) } else { 1.0 };
+                let pen = pen * narrow;
+                let fit = if pen > 0.0 { (span / pen).clamp(0.9, 1.15) } else { 1.0 };
                 let left = first.x as f32 + (span - pen * fit) / 2.0;
                 for (k, a) in at.into_iter().enumerate() {
-                    pens[start + k] = Some(left + a * fit);
+                    pens[start + k] = Some((left + a * narrow * fit, narrow));
                 }
             }
         }
