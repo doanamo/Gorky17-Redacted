@@ -89,12 +89,14 @@ fn enabled() -> bool {
 }
 
 /// What a pixel font's letters measure, in game pixels from the top of a letter's cell: where
-/// the baseline lies (below the capital H), how tall its capitals and its small letters (x) are.
+/// the baseline lies (below the capital H), how tall its capitals and its small letters (x) are,
+/// and how wide its letters run against its replacement's of that height (`width_ratio`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub baseline: f32,
     pub cap_height: f32,
     pub x_height: f32,
+    pub width: f32,
 }
 
 /// Each pixel font's `Metrics`, measured from its H when first drawn, and that H (a font loaded
@@ -122,9 +124,28 @@ fn measure(font: u32) -> Option<Metrics> {
     }
     let (top, bottom) = inked_rows(h)?;
     let (x_top, _) = text_font(font).glyph(b'x' as u32).get().and_then(inked_rows).unwrap_or((top, bottom));
-    let m = Metrics { baseline: (bottom + 1) as f32, cap_height: (bottom + 1 - top) as f32, x_height: (bottom + 1 - x_top) as f32 };
+    let mut m = Metrics { baseline: (bottom + 1) as f32, cap_height: (bottom + 1 - top) as f32, x_height: (bottom + 1 - x_top) as f32, width: 1.0 };
+    m.width = width_ratio(font, m)?;
     metrics[font as usize] = Some((h, m));
     Some(m)
+}
+
+/// How wide pixel font `font`'s letters run against its replacement's at the size `metrics`
+/// give: their advances as `draw_text` sets them (the width less 1) over the replacement's, for
+/// the letters A-Z and a-z. The replacement is drawn that much narrower or wider (`px_scale`),
+/// so a word keeps the pixel word's width with the font's own spacing: Jura at the dialogue
+/// font's height runs about a quarter wider, and its words squeezed to fit set letters against
+/// each other. Kept between 0.7 and 1.1, so a font's shapes stay recognisable.
+fn width_ratio(font: u32, metrics: Metrics) -> Option<f32> {
+    let face = face(font as u8)?;
+    let scaled = face.as_scaled(px_scale(face, Metrics { width: 1.0, ..metrics }, 1.0)?);
+    let (mut pixel, mut replacement) = (0.0, 0.0);
+    for c in ('A'..='Z').chain('a'..='z') {
+        let Some(g) = text_font(font).glyph(c as u32).get() else { continue };
+        pixel += (g.width().get() - 1) as f32;
+        replacement += scaled.h_advance(face.glyph_id(c));
+    }
+    Some(if replacement > 0.0 { (pixel / replacement).clamp(0.7, 1.1) } else { 1.0 })
 }
 
 /// Which pixel font and code each letter is (`TextFont`): looked up again whenever a letter
@@ -362,14 +383,14 @@ pub struct Bitmap {
 
 /// The size of a replacement font for a pixel font of `metrics` at `scale` window pixels a game
 /// pixel: between the sizes that make its capitals and its small letters as tall as the pixel
-/// font's (the geometric mean), as their proportions differ.
+/// font's (the geometric mean), as their proportions differ; `metrics.width` times as wide.
 fn px_scale(face: &FontRef<'static>, metrics: Metrics, scale: f32) -> Option<ab_glyph::PxScale> {
     // The H and x stand on the baseline: their bounds' heights are the capitals' and the small
     // letters' (in font units).
     let height = |c: char| face.outline(face.glyph_id(c)).map(|o| (o.bounds.max.y - o.bounds.min.y).abs()).filter(|&h| h > 0.0);
     let (cap, x) = (height('H')?, height('x')?);
     let size = (metrics.cap_height / cap * metrics.x_height / x).sqrt() * scale * face.height_unscaled();
-    Some(ab_glyph::PxScale::from(size))
+    Some(ab_glyph::PxScale { x: size * metrics.width, y: size })
 }
 
 /// Character `char` of pixel font `font`'s replacement at `scale` window pixels a game
@@ -414,31 +435,30 @@ fn embolden(coverage: &[u8], width: usize, height: usize, by: f32) -> (usize, Ve
     (wider, out)
 }
 
-/// Where each letter's pen starts across, in game pixels: each word (letters of one font side by
-/// side on one line, as `draw_text` sets them: the next one's cell starts a pixel before the
-/// last one's ends; a space ends a word) is set with the replacement font's own advances and
-/// kerning, evenly fitted to the pixel word's width, so words and the spaces between them stay
-/// where the game put them. Centred letter by letter in the pixel font's cells, narrow letters
-/// (ll, i) stood too close to their neighbours; with the font's own advances alone, Jura's
-/// wider words ran into each other. None for a letter of a font
-/// without a replacement or metrics.
+/// Where each letter's pen starts across, in game pixels: each run of letters (of one font, side
+/// by side on one line as `draw_text` sets them: the next one's cell starts a pixel before the
+/// last one's ends; spaces included) is set with the replacement font's own advances and
+/// kerning, evenly fitted to the pixel run's width, so a line starts and ends where the game's
+/// does. The replacement is drawn at the pixel font's width (`width_ratio`), so the fit stays
+/// near 1. Centred letter by letter in the pixel font's cells, narrow letters (ll, i) stood too
+/// close to their neighbours; words fitted one by one squeezed Jura's letters together, or
+/// left uneven spaces between words. None for a letter of a font without a replacement or
+/// metrics.
 pub fn pens(letters: &[Letter]) -> Vec<Option<f32>> {
     let mut pens = vec![None; letters.len()];
     let mut start = 0;
     while start < letters.len() {
         let first = letters[start];
         let mut end = start + 1;
-        if first.char != ' ' {
-            while end < letters.len() {
-                let (prev, next) = (letters[end - 1], letters[end]);
-                // Side by side: the next cell starts where `draw_text`'s advance puts it, a pixel
-                // more or less (a text drawn with other spacing).
-                let gap = next.x - (prev.x + prev.width - 1);
-                if next.char == ' ' || next.font != first.font || next.y != first.y || !(-1..=1).contains(&gap) {
-                    break;
-                }
-                end += 1;
+        while end < letters.len() {
+            let (prev, next) = (letters[end - 1], letters[end]);
+            // Side by side: the next cell starts where `draw_text`'s advance puts it, a pixel
+            // more or less (a text drawn with other spacing).
+            let gap = next.x - (prev.x + prev.width - 1);
+            if next.font != first.font || next.y != first.y || !(-1..=1).contains(&gap) {
+                break;
             }
+            end += 1;
         }
         if let (Some(face), Some(metrics)) = (face(first.font), metrics(first.font)) {
             // Advances at 1 window pixel a game pixel: the font's proportions don't depend on it.
@@ -455,13 +475,15 @@ pub fn pens(letters: &[Letter]) -> Vec<Option<f32>> {
                     at.push(pen);
                     pen += scaled.h_advance(id);
                 }
-                // The advances stretched or squeezed evenly to the pixel word's width (its last
-                // letter's advance less the overlap: the space after it keeps its width).
+                // The advances stretched or squeezed evenly to the pixel run's width (its last
+                // letter's advance less the overlap), within reason; what remains is shared by
+                // either side.
                 let last = word[word.len() - 1];
-                let span = last.x + last.width - 1 - first.x;
-                let fit = if pen > 0.0 { span as f32 / pen } else { 1.0 };
+                let span = (last.x + last.width - 1 - first.x) as f32;
+                let fit = if pen > 0.0 { (span / pen).clamp(0.85, 1.15) } else { 1.0 };
+                let left = first.x as f32 + (span - pen * fit) / 2.0;
                 for (k, a) in at.into_iter().enumerate() {
-                    pens[start + k] = Some(first.x as f32 + a * fit);
+                    pens[start + k] = Some(left + a * fit);
                 }
             }
         }
@@ -491,7 +513,7 @@ mod tests {
     use super::*;
 
     /// The dialogue font's measures (02_dialog: H on rows 2-12, x on 6-12 of 18).
-    const DIALOG: Metrics = Metrics { baseline: 13.0, cap_height: 11.0, x_height: 7.0 };
+    const DIALOG: Metrics = Metrics { baseline: 13.0, cap_height: 11.0, x_height: 7.0, width: 0.8 };
 
     #[test]
     fn replacements_draw_letters_about_as_tall_as_the_pixel_fonts() {
