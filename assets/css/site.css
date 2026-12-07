@@ -13,6 +13,11 @@ LAYOUT: title band, wide exhibit, card grids, alternating bands, one column unde
   --body: Barlow, system-ui, sans-serif;
   --max: 1240px;
 }
+/* The page is dark in either scheme; this rule only says so to dark-mode extensions. Noir (Safari)
+   ignores the color-scheme meta tag and leaves a page alone only when one of its stylesheets has a
+   prefers-color-scheme: dark rule and the system is dark. Without it, Noir recolours the town's
+   inline SVG (assets/js/title.js) and turns its dark power lines white. */
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; } }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; scroll-padding-top: 72px; }
 html { background: var(--bg); }
