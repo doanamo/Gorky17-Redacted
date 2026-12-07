@@ -358,9 +358,11 @@ fn dolly_exact(ran: bool, n: (i32, i32)) -> Option<(f64, f64)> {
     exact_if((at(CAMERA_DOLLY.start_x().get(), CAMERA_DOLLY.goal_x().get()), at(CAMERA_DOLLY.start_y().get(), CAMERA_DOLLY.goal_y().get())), n)
 }
 
-/// Replacement hook for `camera_glide_update`: notes where this tick puts the camera (the
-/// game's formula, before its truncation), then runs the original.
+/// Replacement hook for `camera_glide_update`: moves a glide made in the other look
+/// (`widescreen::glide_tick`), notes where this tick puts the camera (the game's formula, before
+/// its truncation), then runs the original.
 pub fn glide_update(this: CameraGlide) -> Flow {
+    crate::game::widescreen::glide_tick(this);
     let p = this.progress().get();
     let (gx, gy) = (this.goal_x().get() as f64, this.goal_y().get() as f64);
     let at = if p + this.step().get() > 1.0 {

@@ -219,14 +219,21 @@ static LOOK_SHIFT: AtomicU32 = AtomicU32::new(0);
 /// the middle of the wide one (unless `--no-centred-camera`), and back by as much. The follow
 /// code's centre changes with it (`camera_centre_sync`, which the original's drawing never runs):
 /// left at the wide frame's middle, the camera following the party eased back by the half width
-/// after the switch.
+/// after the switch. In the original's look the projection is 640 wide, as the original's
+/// (`before_draw`, which sets the wide one, does not run): a DOLLY puts its point at the middle of
+/// `PROJECTION_WIDTH` (`dolly_start`), and left wide its camera stopped half the extra width left
+/// of the 640 frame's middle (the new game's arrival cutscene). Back in the port's look the next
+/// `before_draw`, in the same `draw_screen`, sets it again.
 pub fn look_switched(original: bool) {
+    if original && width() > NARROW {
+        PROJECTION_WIDTH.set(NARROW as i32);
+    }
     camera_centre_sync();
     look_shift(original);
 }
 
 fn look_shift(original: bool) {
-    use bridge::camera::camera_move_to;
+    use bridge::camera::{CAMERA_DOLLY, CAMERA_DOLLY_ON, camera_move_to, camera_update_view};
     let shift = if original {
         if width() <= NARROW || CURRENT_SCREEN.get() != SCREEN_LOCATION || ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) {
             return;
@@ -238,8 +245,39 @@ fn look_shift(original: bool) {
         -(LOOK_SHIFT.swap(0, Ordering::Relaxed) as i32)
     };
     if shift != 0 && CURRENT_SCREEN.get() == SCREEN_LOCATION {
+        // The view first gets the new look's width: `camera_move_to` clamps the position to the
+        // map by the view the camera last worked out, the other look's until the next tick. With
+        // the wide one, a camera at the map's right edge (the new game's arrival cutscene) could
+        // not move right, and the 640 frame showed the wide one's left part.
+        camera_update_view(CAMERA, 0);
         camera_move_to(CAMERA, CAMERA.x().get() + shift, CAMERA.y().get());
+        // A DOLLY under way puts the camera on its line again at the next tick: its line moves
+        // with the camera (a glide under way: `glide_tick`).
+        if CAMERA_DOLLY_ON.get() != 0 {
+            CAMERA_DOLLY.start_x().set(CAMERA_DOLLY.start_x().get() + shift);
+            CAMERA_DOLLY.goal_x().set(CAMERA_DOLLY.goal_x().get() + shift);
+        }
     }
+}
+
+/// The glide made last (a script's camera move, `camera_glide`) and `LOOK_SHIFT` when it was made
+/// or last moved.
+static GLIDE: std::sync::Mutex<Option<(CameraGlide, u32)>> = std::sync::Mutex::new(None);
+
+/// Before a glide's tick (motion/camera.rs, `glide_update`): a glide under way when the looks
+/// switched moves with the camera, start and goal, as a DOLLY does (`look_shift`); left, it put
+/// the camera back on its line for the other look's frame.
+pub fn glide_tick(this: CameraGlide) {
+    let mut glide = GLIDE.lock().unwrap();
+    let Some((made, shift)) = glide.as_mut() else { return };
+    let now = LOOK_SHIFT.load(Ordering::Relaxed);
+    if *made != this || *shift == now {
+        return;
+    }
+    let by = now as i32 - *shift as i32;
+    *shift = now;
+    this.goal_x().set(this.goal_x().get() + by);
+    this.start_x().set(this.start_x().get() + by as f32);
 }
 
 /// For a drawing in the original's look (render/original_look.rs): the location as the original
@@ -261,14 +299,16 @@ pub fn as_original(draw: impl FnOnce()) {
         draw();
         return;
     }
-    let (x, y, zoom) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get());
+    let (x, y, zoom, projection) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get(), PROJECTION_WIDTH.get());
     let unzoomed = zoom / base();
     DRAWN_AS_ORIGINAL.store(true, Ordering::Relaxed);
+    PROJECTION_WIDTH.set(NARROW as i32);
     ZOOM.set(unzoomed);
     camera_set_scale(CAMERA, unzoomed, 0);
     camera_move_to(CAMERA, x + shift as i32, y);
     draw();
     DRAWN_AS_ORIGINAL.store(false, Ordering::Relaxed);
+    PROJECTION_WIDTH.set(projection);
     ZOOM.set(zoom);
     camera_set_scale(CAMERA, zoom, 0);
     CAMERA.x().set(x);
@@ -564,8 +604,9 @@ fn script_move_x(x: i32, y: i32, what: &str) -> i32 {
 
 /// Replacement hook for `camera_glide_init`: in a wide frame the x argument moves left by half the
 /// extra width; the original then runs, its distance check included. Not with
-/// `--no-centred-camera`.
+/// `--no-centred-camera`. The glide is noted for `glide_tick`.
 pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
+    *GLIDE.lock().unwrap() = Some((this, LOOK_SHIFT.load(Ordering::Relaxed)));
     let moved = script_move_x(x, y, "move");
     if moved == x {
         return Flow::RunOriginal;
