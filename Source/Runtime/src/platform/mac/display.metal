@@ -194,8 +194,8 @@ fragment float4 fragment_upscale(Corner c [[stage_in]], texture2d<float> picture
 }
 
 // The pixel fonts' letters drawn again (render/fonts.rs): quads in window pixels over the frame,
-// their coverage from the atlas (one byte a texel, read at whole texels: the quads lie on whole
-// pixels) times the letter's colour, blended over the picture.
+// their colour and coverage from the atlas (read at whole texels: the quads lie on whole pixels;
+// a replacement's letters white there) times the letter's colour, blended over the picture.
 struct TextVertex { float2 position; float2 texel; float4 colour; };
 struct TextCorner { float4 position [[position]]; float2 texel; float4 colour; };
 vertex TextCorner vertex_text(uint id [[vertex_id]], const device TextVertex *v [[buffer(0)]],
@@ -207,5 +207,6 @@ vertex TextCorner vertex_text(uint id [[vertex_id]], const device TextVertex *v 
     return c;
 }
 fragment float4 fragment_text(TextCorner c [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
-    return float4(c.colour.rgb, c.colour.a * atlas.read(uint2(c.texel)).r);
+    float4 t = atlas.read(uint2(c.texel));
+    return float4(t.rgb * c.colour.rgb, t.a * c.colour.a);
 }

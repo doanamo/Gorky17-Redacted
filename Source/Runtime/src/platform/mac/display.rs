@@ -1001,15 +1001,14 @@ pub struct Gpu {
 }
 
 /// The replacement fonts' letters (render/fonts.rs) rasterized at the sizes drawn (window
-/// pixels a game pixel: the frame's, the scaled panel's), packed in rows into a texture of one
-/// byte a texel. Made anew when the pixel fonts are measured otherwise or when full (a new
+/// pixels a game pixel: the frame's, the scaled panel's), packed in rows into a BGRA texture. Made anew when the pixel fonts are measured otherwise or when full (a new
 /// texture: frames still on the GPU keep the old one; a window resized often fills it).
 #[derive(Default)]
 struct Atlas {
     texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     metrics: Vec<Option<crate::render::fonts::Metrics>>,
     /// Each letter's bitmap by font, code, size and narrowing (`fonts::pens`; their bits): its place in the texture (x, y)
-    /// and the bitmap's measures (its coverage dropped); None for a letter with nothing to draw.
+    /// and the bitmap's measures (its pixels dropped); None for a letter with nothing to draw.
     letters: std::collections::HashMap<(u8, u8, u32, u32), Option<(usize, usize, crate::render::fonts::Bitmap)>>,
     /// The row being filled: its top, height and the next free column.
     row: (usize, usize, usize),
@@ -1362,6 +1361,7 @@ impl Gpu {
             }
             let (u0, v0) = ((*ax as i32 + x0 - p.x) as f32, (*ay as i32 + y0 - p.y) as f32);
             let (u1, v1) = (u0 + (x1 - x0) as f32, v0 + (y1 - y0) as f32);
+            // The atlas holds white (or a bevel's shades) for the letter's colour to tint.
             let c = l.colour;
             let colour = [((c >> 11) & 31) as f32 / 31.0, ((c >> 5) & 63) as f32 / 63.0, (c & 31) as f32 / 31.0, 1.0];
             let corner = |px: i32, py: i32, u: f32, v: f32| [px as f32, py as f32, u, v, colour[0], colour[1], colour[2], colour[3]];
@@ -1394,9 +1394,7 @@ impl Gpu {
     fn atlas_letter<'a>(&self, atlas: &'a mut Atlas, l: &crate::render::fonts::Letter, scale: f32, narrow: f32) -> Option<&'a Option<(usize, usize, crate::render::fonts::Bitmap)>> {
         let key = (l.font, l.code, scale.to_bits(), narrow.to_bits());
         if !atlas.letters.contains_key(&key) {
-            let metrics = (*atlas.metrics.get(l.font as usize)?)?;
-            let metrics = crate::render::fonts::Metrics { width: metrics.width * narrow, ..metrics };
-            let bitmap = crate::render::fonts::rasterize(l.font, metrics, scale, l.char);
+            let bitmap = crate::render::fonts::bitmap(l, scale, narrow);
             let placed = match bitmap {
                 None => None,
                 Some(mut b) => {
@@ -1415,7 +1413,7 @@ impl Gpu {
                         None => {
                             // SAFETY: plain descriptor setters.
                             let t = unsafe {
-                                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R8Unorm, ATLAS_SIZE, ATLAS_SIZE, false);
+                                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, ATLAS_SIZE, ATLAS_SIZE, false);
                                 d.setUsage(MTLTextureUsage::ShaderRead);
                                 d.setStorageMode(MTLStorageMode::Shared);
                                 self.device.newTextureWithDescriptor(&d)?
@@ -1425,11 +1423,11 @@ impl Gpu {
                         }
                     };
                     let region = MTLRegion { origin: MTLOrigin { x: column, y: top, z: 0 }, size: MTLSize { width: b.width, height: b.height, depth: 1 } };
-                    // SAFETY: the region lies in the texture (checked above), the coverage is
-                    // `height` rows of `width` bytes; no frame on the GPU reads this part yet.
-                    unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(b.coverage.as_mut_ptr() as *mut _).unwrap(), b.width) };
+                    // SAFETY: the region lies in the texture (checked above), the pixels are
+                    // `height` rows of `width` × 4 bytes; no frame on the GPU reads this part yet.
+                    unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(b.bgra.as_mut_ptr() as *mut _).unwrap(), b.width * 4) };
                     atlas.row = (top, height.max(b.height), column + b.width + 1);
-                    b.coverage = Vec::new();
+                    b.bgra = Vec::new();
                     Some((column, top, b))
                 }
             };

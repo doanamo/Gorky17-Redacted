@@ -42,6 +42,10 @@ pub struct Replacement {
     /// How much bolder its strokes are drawn, in game pixels (a font without a bold weight):
     /// each letter smeared that far to the right, as a synthetic bold.
     bold: f32,
+    /// Drawn with a bevel (`bevel`), as the game's shaded sprite letters.
+    shaded: bool,
+    /// Characters drawn with another's glyph (`glyph`).
+    instead: &'static [(char, char)],
 }
 
 /// The first number of the sprite fonts here: the text fonts (`TextFont`) come first, then the
@@ -55,15 +59,17 @@ pub const FONTS: u8 = SPRITE + SPRITE_FONT_COUNT as u8;
 const REPLACEMENTS: [Option<Replacement>; FONTS as usize] = [
     None,
     // The dialogue's thin, squarish sans.
-    Some(Replacement { data: JURA, weight: Some(500.0), bold: 0.0 }),
+    Some(Replacement { data: JURA, weight: Some(500.0), bold: 0.0, shaded: false, instead: &[] }),
     // The small font's squarish sans of one-pixel strokes: Jura a little heavier.
-    Some(Replacement { data: JURA, weight: Some(600.0), bold: 0.0 }),
+    Some(Replacement { data: JURA, weight: Some(600.0), bold: 0.0, shaded: false, instead: &[] }),
     // The system font's bold one: Jura's boldest, a little bolder still.
-    Some(Replacement { data: JURA, weight: Some(700.0), bold: 0.25 }),
+    Some(Replacement { data: JURA, weight: Some(700.0), bold: 0.25, shaded: false, instead: &[] }),
     // The small green letters and digits (the level-up screen's counters).
-    Some(Replacement { data: JURA, weight: Some(700.0), bold: 0.0 }),
-    // The large, thin teal digits (the level-up screen's points).
-    Some(Replacement { data: JURA, weight: Some(400.0), bold: 0.0 }),
+    Some(Replacement { data: JURA, weight: Some(700.0), bold: 0.0, shaded: false, instead: &[] }),
+    // The large, thin teal digits (the level-up screen's points, the give dialogue's count):
+    // Josefin Sans, the same tall, thin geometric digits (an oval zero), with their bevel; its
+    // one has a flag, the game's is a plain bar: its I, as tall as its digits. Smoothed in their own shapes, they stayed blurred or blocky.
+    Some(Replacement { data: JOSEFIN, weight: Some(400.0), bold: 0.0, shaded: true, instead: &[('1', 'I')] }),
     // The italic segment digits keep their own look.
     None,
 ];
@@ -72,6 +78,9 @@ const REPLACEMENTS: [Option<Replacement>; FONTS as usize] = [
 /// language of the GOG releases (Share Tech, closer to the small fonts, has no Polish or
 /// Russian letters).
 const JURA: &[u8] = include_bytes!("../../fonts/Jura/Jura[wght].ttf");
+
+/// Josefin Sans (a variable font, weights 100-700): only its digits are used.
+const JOSEFIN: &[u8] = include_bytes!("../../fonts/JosefinSans/JosefinSans[wght].ttf");
 
 /// The replacement fonts, ready to use (None for a font without one).
 fn faces() -> &'static [Option<FontRef<'static>>; FONTS as usize] {
@@ -93,6 +102,12 @@ pub fn face(font: u8) -> Option<&'static FontRef<'static>> {
     faces().get(font as usize)?.as_ref()
 }
 
+/// The glyph font `font`'s replacement draws `char` with (`Replacement::instead`).
+fn glyph(font: u8, face: &FontRef<'static>, char: char) -> ab_glyph::GlyphId {
+    let instead = REPLACEMENTS.get(font as usize).and_then(|r| r.as_ref()).and_then(|r| r.instead.iter().find(|&&(c, _)| c == char));
+    face.glyph_id(instead.map_or(char, |&(_, g)| g))
+}
+
 /// On: Direct3D on Metal draws the port's look, not `--no-smooth-fonts`.
 fn enabled() -> bool {
     !crate::state().original_fonts && crate::state().direct3d && !crate::render::original_look::live()
@@ -100,14 +115,15 @@ fn enabled() -> bool {
 
 /// What a pixel font's letters measure, in game pixels from the top of a letter's cell: where
 /// the baseline lies (below the capital H), how tall its capitals and its small letters (x) are
-/// (0: no small letters, the size follows the capitals), and how wide its letters run against
-/// its replacement's of that height (`width_ratio`).
+/// (0: no small letters, the size follows the capitals; a font of digits: its 0, `digits`),
+/// and how wide its letters run against its replacement's of that height (`width_ratio`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub baseline: f32,
     pub cap_height: f32,
     pub x_height: f32,
     pub width: f32,
+    pub digits: bool,
 }
 
 /// What a font's metrics were measured from: a text font's H, a sprite font itself (a font
@@ -141,7 +157,7 @@ fn measure(font: u32) -> Option<Metrics> {
     }
     let (top, bottom) = inked_rows(h)?;
     let (x_top, _) = text_font(font).glyph(b'x' as u32).get().and_then(inked_rows).unwrap_or((top, bottom));
-    let mut m = Metrics { baseline: (bottom + 1) as f32, cap_height: (bottom + 1 - top) as f32, x_height: (bottom + 1 - x_top) as f32, width: 1.0 };
+    let mut m = Metrics { baseline: (bottom + 1) as f32, cap_height: (bottom + 1 - top) as f32, x_height: (bottom + 1 - x_top) as f32, width: 1.0, digits: false };
     // `draw_text` sets each letter its width less 1 on.
     m.width = width_ratio(font as u8, m, |c| text_font(font).glyph(c as u32).get().map(|g| (g.width().get() - 1) as f32))?;
     METRICS.lock().unwrap()[font as usize] = Some((Measured::Text(h), m));
@@ -161,8 +177,11 @@ fn measure_sprite(number: u32) -> Option<Metrics> {
         let l = font.letter(c as u32);
         (l.right().get() > l.left().get()).then(|| (l.baseline().get() - l.top().get() + 1) as f32)
     };
-    let cap = height(b'H').or_else(|| height(b'0'))?;
-    let mut m = Metrics { baseline: cap, cap_height: cap, x_height: height(b'x').unwrap_or(0.0), width: 1.0 };
+    let (cap, digits) = match height(b'H') {
+        Some(h) => (h, false),
+        None => (height(b'0')?, true),
+    };
+    let mut m = Metrics { baseline: cap, cap_height: cap, x_height: height(b'x').unwrap_or(0.0), width: 1.0, digits };
     let spacing = font.spacing().get();
     m.width = width_ratio(id, m, |c| {
         let l = font.letter(c as u32);
@@ -190,13 +209,13 @@ fn width_ratio(font: u8, metrics: Metrics, advance: impl Fn(char) -> Option<f32>
     for c in ('A'..='Z').chain('a'..='z') {
         let Some(a) = advance(c) else { continue };
         pixel += a;
-        replacement += scaled.h_advance(face.glyph_id(c));
+        replacement += scaled.h_advance(glyph(font, face, c));
     }
     if replacement == 0.0 {
         for c in '0'..='9' {
             let Some(a) = advance(c) else { continue };
             pixel += a;
-            replacement += scaled.h_advance(face.glyph_id(c));
+            replacement += scaled.h_advance(glyph(font, face, c));
         }
     }
     Some(if replacement > 0.0 { (pixel / replacement).clamp(0.7, 1.1) } else { 1.0 })
@@ -233,8 +252,9 @@ pub struct Drawn {
     /// It went into the scaled panel's own picture (`panel_begin`), not the locked one.
     pub panel: bool,
     pub letter: Letter,
-    /// The pixels it wrote, from the cell's corner (x, y), each with the pixel that was there.
-    pub ink: Vec<(i16, i16, u16)>,
+    /// The pixels it wrote, from the cell's corner (x, y), each with the pixel that was there and
+    /// the one written (a text font's letter writes its colour, a sprite letter its shades).
+    pub ink: Vec<(i16, i16, u16, u16)>,
 }
 
 /// A letter of a pixel font where the game drew it: its cell's corner and size in the pixels of
@@ -303,7 +323,7 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
                 continue;
             }
             let under = pixels.bytes(py * pitch as i32 + px * 2).with_slice(1, |p| p[0]);
-            ink.push((dx as i16, dy as i16, under));
+            ink.push((dx as i16, dy as i16, under, colour as u16));
         }
     }
     let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
@@ -348,7 +368,7 @@ pub fn sprite_letter(x: f32, y: f32, code: u32, font: u32) -> Flow<i32> {
     for (dx, dy, px, py, was) in under {
         let Some(now) = SPRITE_TARGET.pixel(px, py).map(|v| v.get()) else { continue };
         if now != was {
-            ink.push((dx, dy, was));
+            ink.push((dx, dy, was, now));
             colours.push(now);
         }
     }
@@ -382,7 +402,7 @@ fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (boo
     if face(id)?.glyph_id(char).0 == 0 {
         return None;
     }
-    let metrics = measure_sprite(number)?;
+    let baseline = measure_sprite(number)?.baseline;
     let font = SPRITE_FONTS.font(number).get()?;
     let l = font.letter(code);
     let (w, h) = (l.right().get() - l.left().get() + 1, l.bottom().get() - l.top().get() + 1);
@@ -395,7 +415,7 @@ fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (boo
     let (x0, y0) = (x as i32, y as i32);
     let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
     // The letter's cell: its top where its baseline's row lies the font's baseline above.
-    let cell_y = y0 + (l.baseline().get() - l.top().get() + 1) - metrics.baseline as i32;
+    let cell_y = y0 + (l.baseline().get() - l.top().get() + 1) - baseline as i32;
     let mut under = Vec::new();
     for py in y0.max(clip[1])..(y0 + h).min(clip[3] + 1) {
         for px in x0.max(clip[0])..(x0 + w).min(clip[2] + 1) {
@@ -446,7 +466,7 @@ pub fn panel_end() -> Shown {
     let mut shown = Shown::default();
     for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
         shown.letters.push(d.letter);
-        shown.ink.push(d.ink.iter().map(|&(dx, dy, _)| (dx, dy)).collect());
+        shown.ink.push(d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect());
     }
     shown
 }
@@ -514,7 +534,7 @@ impl Shown {
                 self.ink.remove(k);
             }
             self.letters.push(d.letter);
-            self.ink.push(d.ink.iter().map(|&(dx, dy, _)| (dx, dy)).collect());
+            self.ink.push(d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect());
         }
     }
 
@@ -533,19 +553,19 @@ fn strip(drawn: &[Drawn], picture: &mut [u16], columns: usize) -> Vec<bool> {
     let mut pixels: HashMap<usize, (u16, u16, bool)> = HashMap::new();
     let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
     for d in drawn {
-        for &(dx, dy, under) in &d.ink {
+        for &(dx, dy, under, written) in &d.ink {
             let p = pixels.entry(index(&d.letter, dx, dy)).or_insert((under, 0, true));
-            p.1 = d.letter.colour;
+            p.1 = written;
         }
     }
     // A letter is intact while each of its pixels shows the last colour a letter wrote there.
-    let intact: Vec<bool> = drawn.iter().map(|d| d.ink.iter().all(|&(dx, dy, _)| {
+    let intact: Vec<bool> = drawn.iter().map(|d| d.ink.iter().all(|&(dx, dy, _, _)| {
         let i = index(&d.letter, dx, dy);
         picture.get(i).is_some_and(|&v| v == pixels[&i].1)
     })).collect();
     for (d, &ok) in drawn.iter().zip(&intact) {
         if !ok {
-            for &(dx, dy, _) in &d.ink {
+            for &(dx, dy, _, _) in &d.ink {
                 pixels.get_mut(&index(&d.letter, dx, dy)).expect("written pixel").2 = false;
             }
         }
@@ -568,24 +588,30 @@ pub struct Placed {
     pub clip: [i32; 4],
 }
 
-/// A letter's bitmap at a size: its coverage (one byte a pixel, `width` × `height`) and the
-/// offset of its corner from the pen's position on the baseline.
+/// A letter's bitmap at a size: its pixels (B, G, R, A, `width` × `height`: a replacement's
+/// white, to take the letter's colour, shaded for a bevel) and the offset of its
+/// corner from the pen's position on the baseline.
 pub struct Bitmap {
     pub width: usize,
     pub height: usize,
     pub left: i32,
     pub top: i32,
-    pub coverage: Vec<u8>,
+    pub bgra: Vec<u8>,
+}
+
+/// White pixels of coverage `coverage`, as a bitmap's.
+fn white(coverage: &[u8]) -> Vec<u8> {
+    coverage.iter().flat_map(|&a| [255, 255, 255, a]).collect()
 }
 
 /// The size of a replacement font for a pixel font of `metrics` at `scale` window pixels a game
 /// pixel: between the sizes that make its capitals and its small letters as tall as the pixel
 /// font's (the geometric mean), as their proportions differ; `metrics.width` times as wide.
 fn px_scale(face: &FontRef<'static>, metrics: Metrics, scale: f32) -> Option<ab_glyph::PxScale> {
-    // The H and x stand on the baseline: their bounds' heights are the capitals' and the small
-    // letters' (in font units).
+    // The H (a font of digits: the 0) and x stand on the baseline: their bounds' heights are
+    // the capitals' and the small letters' (in font units).
     let height = |c: char| face.outline(face.glyph_id(c)).map(|o| (o.bounds.max.y - o.bounds.min.y).abs()).filter(|&h| h > 0.0);
-    let (cap, x) = (height('H')?, height('x')?);
+    let (cap, x) = (height(if metrics.digits { '0' } else { 'H' })?, height('x')?);
     let units = if metrics.x_height > 0.0 { (metrics.cap_height / cap * metrics.x_height / x).sqrt() } else { metrics.cap_height / cap };
     let size = units * scale * face.height_unscaled();
     Some(ab_glyph::PxScale { x: size * metrics.width, y: size })
@@ -595,9 +621,17 @@ fn px_scale(face: &FontRef<'static>, metrics: Metrics, scale: f32) -> Option<ab_
 /// pixel, as a bitmap; None for a character without one or nothing to draw (a space).
 pub fn rasterize(font: u8, metrics: Metrics, scale: f32, char: char) -> Option<Bitmap> {
     let face = face(font)?;
-    let px = px_scale(face, metrics, scale)?;
-    let glyph = face.glyph_id(char).with_scale_and_position(px, ab_glyph::point(0.0, 0.0));
-    let outlined = face.outline_glyph(glyph)?;
+    let mut px = px_scale(face, metrics, scale)?;
+    let drawn = glyph(font, face, char);
+    if drawn != face.glyph_id(char) {
+        // Another character's glyph, as tall as the character's own (an I for a 1).
+        let height = |id: ab_glyph::GlyphId| face.outline(id).map(|o| (o.bounds.max.y - o.bounds.min.y).abs()).filter(|&h| h > 0.0);
+        if let (Some(own), Some(other)) = (height(face.glyph_id(char)), height(drawn)) {
+            px.y *= own / other;
+        }
+    }
+    let id = drawn.with_scale_and_position(px, ab_glyph::point(0.0, 0.0));
+    let outlined = face.outline_glyph(id)?;
     let bounds = outlined.px_bounds();
     let (width, height) = (bounds.width() as usize, bounds.height() as usize);
     if width == 0 || height == 0 {
@@ -611,7 +645,48 @@ pub fn rasterize(font: u8, metrics: Metrics, scale: f32, char: char) -> Option<B
     });
     let bold = REPLACEMENTS[font as usize].as_ref().map_or(0.0, |r| r.bold) * scale;
     let (width, coverage) = if bold > 0.0 { embolden(&coverage, width, height, bold) } else { (width, coverage) };
-    Some(Bitmap { width, height, left: bounds.min.x as i32, top: bounds.min.y as i32, coverage })
+    let shaded = REPLACEMENTS[font as usize].as_ref().is_some_and(|r| r.shaded);
+    let bgra = if shaded { bevel(&coverage, width, height, scale) } else { white(&coverage) };
+    Some(Bitmap { width, height, left: bounds.min.x as i32, top: bounds.min.y as i32, bgra })
+}
+
+/// Coverage `coverage` (`width` × `height`, at `scale` window pixels a game pixel) shaded as the
+/// game's sprite digits are: their strokes about three pixels wide, lit from the top left (the
+/// side facing it about 1.15 times the middle's brightness, the other about 0.75; the letter's
+/// colour is about 1.1 times the middle's). The slope of the coverage blurred over about a
+/// stroke's width says which way each pixel faces.
+fn bevel(coverage: &[u8], width: usize, height: usize, scale: f32) -> Vec<u8> {
+    let r = (scale * 1.5).round().max(1.0) as i32;
+    let at = |x: i32, y: i32| if x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height { coverage[y as usize * width + x as usize] as f32 / 255.0 } else { 0.0 };
+    // A box blur, across then down.
+    let mut across = vec![0.0f32; width * height];
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            across[y as usize * width + x as usize] = (-r..=r).map(|d| at(x + d, y)).sum::<f32>() / (2 * r + 1) as f32;
+        }
+    }
+    let a = |x: i32, y: i32| if x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height { across[y as usize * width + x as usize] } else { 0.0 };
+    let mut blur = vec![0.0f32; width * height];
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            blur[y as usize * width + x as usize] = (-r..=r).map(|d| a(x, y + d)).sum::<f32>() / (2 * r + 1) as f32;
+        }
+    }
+    let b = |x: i32, y: i32| if x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height { blur[y as usize * width + x as usize] } else { 0.0 };
+    // The light comes from the left, a little from above (unit vector).
+    let (lx, ly) = (-0.8f32, -0.6f32);
+    let mut out = Vec::with_capacity(width * height * 4);
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            // The way out of the stroke (down the slope), in coverage a stroke's width.
+            let (gx, gy) = ((b(x + 1, y) - b(x - 1, y)) * r as f32, (b(x, y + 1) - b(x, y - 1)) * r as f32);
+            let facing = (-(gx * lx + gy * ly)).clamp(-1.0, 1.0);
+            let shade = (0.9 + facing * if facing > 0.0 { 0.15 } else { 0.25 }).clamp(0.0, 1.0);
+            let v = (shade * 255.0).round() as u8;
+            out.extend_from_slice(&[v, v, v, coverage[y as usize * width + x as usize]]);
+        }
+    }
+    out
 }
 
 /// `coverage` (`width` × `height`) smeared `by` pixels to the right: each pixel the most of
@@ -631,6 +706,13 @@ fn embolden(coverage: &[u8], width: usize, height: usize, by: f32) -> (usize, Ve
         }
     }
     (wider, out)
+}
+
+/// Letter `l`'s bitmap at `scale` window pixels a game pixel, `narrow` times its font's width
+/// (`pens`): its replacement's character.
+pub fn bitmap(l: &Letter, scale: f32, narrow: f32) -> Option<Bitmap> {
+    let metrics = metrics(l.font)?;
+    rasterize(l.font, Metrics { width: metrics.width * narrow, ..metrics }, scale, l.char)
 }
 
 /// Where each letter's pen starts across, in game pixels: each run of letters (of one font, side
@@ -666,9 +748,9 @@ pub fn pens(letters: &[Letter]) -> Vec<Option<(f32, f32)>> {
                 let mut at = Vec::with_capacity(word.len());
                 let mut pen = 0.0;
                 for (k, l) in word.iter().enumerate() {
-                    let id = face.glyph_id(l.char);
+                    let id = glyph(l.font, face, l.char);
                     if k > 0 {
-                        pen += scaled.kern(face.glyph_id(word[k - 1].char), id);
+                        pen += scaled.kern(glyph(l.font, face, word[k - 1].char), id);
                     }
                     at.push(pen);
                     pen += scaled.h_advance(id);
@@ -699,9 +781,9 @@ pub fn pens(letters: &[Letter]) -> Vec<Option<(f32, f32)>> {
 /// `scale` window pixels a game pixel; its pen starts at `pen` game pixels across (`pens`), on
 /// the pixel letter's baseline. None for a letter of a font without metrics.
 pub fn place(l: &Letter, pen: f32, left: f32, top: f32, scale: f32, bitmap: &Bitmap) -> Option<Placed> {
-    let metrics = metrics(l.font)?;
+    let baseline = metrics(l.font)?.baseline;
     let pen_x = left + pen * scale;
-    let pen_y = top + (l.y as f32 + metrics.baseline) * scale;
+    let pen_y = top + (l.y as f32 + baseline) * scale;
     let clip = [
         (left + l.clip[0] as f32 * scale).round() as i32,
         (top + l.clip[1] as f32 * scale).round() as i32,
@@ -716,7 +798,7 @@ mod tests {
     use super::*;
 
     /// The dialogue font's measures (02_dialog: H on rows 2-12, x on 6-12 of 18).
-    const DIALOG: Metrics = Metrics { baseline: 13.0, cap_height: 11.0, x_height: 7.0, width: 0.8 };
+    const DIALOG: Metrics = Metrics { baseline: 13.0, cap_height: 11.0, x_height: 7.0, width: 0.8, digits: false };
 
     #[test]
     fn replacements_draw_letters_about_as_tall_as_the_pixel_fonts() {
@@ -736,7 +818,9 @@ mod tests {
         let letters = ('!'..='~').chain('À'..='ÿ').chain("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".chars()).chain('А'..='я').chain(['Ё', 'ё']);
         for font in 0..FONTS {
             let Some(face) = face(font) else { continue };
-            for c in letters.clone().filter(|&c| c != '×' && c != '÷') {
+            // 02_HP has only digits.
+            let needed: Vec<char> = if font == SPRITE + 1 { ('0'..='9').collect() } else { letters.clone().filter(|&c| c != '×' && c != '÷').collect() };
+            for c in needed {
                 assert_ne!(face.glyph_id(c).0, 0, "font {font} lacks {c}");
             }
         }
