@@ -38,6 +38,9 @@ pub struct Replacement {
     data: &'static [u8],
     /// The weight, for a variable font (its `wght` axis).
     weight: Option<f32>,
+    /// How much bolder its strokes are drawn, in game pixels (a font without a bold weight):
+    /// each letter smeared that far to the right, as a synthetic bold.
+    bold: f32,
 }
 
 /// The number of pixel fonts.
@@ -48,10 +51,17 @@ pub const FONTS: u8 = TEXT_FONT_COUNT as u8;
 const REPLACEMENTS: [Option<Replacement>; TEXT_FONT_COUNT as usize] = [
     None,
     // The dialogue's thin, squarish sans.
-    Some(Replacement { data: include_bytes!("../../fonts/Jura/Jura[wght].ttf"), weight: Some(500.0) }),
-    None,
-    None,
+    Some(Replacement { data: JURA, weight: Some(500.0), bold: 0.0 }),
+    // The small font's squarish sans of one-pixel strokes: Jura a little heavier.
+    Some(Replacement { data: JURA, weight: Some(600.0), bold: 0.0 }),
+    // The system font's bold one: Jura's boldest, a little bolder still.
+    Some(Replacement { data: JURA, weight: Some(700.0), bold: 0.25 }),
 ];
+
+/// Jura (a variable font, weights 300-700): Latin with its accented letters and Cyrillic, every
+/// language of the GOG releases (Share Tech, closer to the small fonts, has no Polish or
+/// Russian letters).
+const JURA: &[u8] = include_bytes!("../../fonts/Jura/Jura[wght].ttf");
 
 /// The replacement fonts, ready to use (None for a font without one).
 fn faces() -> &'static [Option<FontRef<'static>>; TEXT_FONT_COUNT as usize] {
@@ -254,13 +264,15 @@ pub fn drop_drawn() {
 #[derive(Clone, Default)]
 pub struct Shown {
     pub letters: Vec<Letter>,
+    /// Each letter's pixels (from its cell's corner), for `unlock`.
+    ink: Vec<Vec<(i16, i16)>>,
 }
 
 impl Shown {
     /// An Unlock of the twin (`before`: guest memory at the Lock, `after`: now, `columns` wide):
     /// the letters drawn since (`drawn`) that nothing drew over are taken out of `after`
-    /// (their pixels given back what was under them) and kept; a kept letter whose cell
-    /// changed is dropped.
+    /// (their pixels given back what was under them) and kept; a kept letter most of whose
+    /// pixels the game wrote again is dropped.
     pub fn unlock(&mut self, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
         // Each written pixel: what was under the first letter that wrote it, the colour the last
         // one wrote and whether every letter writing it keeps its drawing.
@@ -289,26 +301,42 @@ impl Shown {
                 after[i] = under;
             }
         }
-        // Kept letters whose cell the game wrote into since go (it drew something else there,
-        // or drew them again: then they come back among `drawn`).
-        let changed = |l: &Letter| {
-            if before.len() != after.len() {
-                return true;
-            }
-            let (x0, y0) = (l.x.max(l.clip[0]), l.y.max(l.clip[1]));
-            let (x1, y1) = ((l.x + l.width - 1).min(l.clip[2]), (l.y + l.height - 1).min(l.clip[3]));
-            (y0..=y1).any(|y| (x0..=x1).any(|x| {
-                let i = y as usize * columns + x as usize;
+        // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
+        // again (then they come back among `drawn`) or covered them. One partly covered later
+        // stays whole over what covers it (a tooltip's icon over a stack count's edge): the twin
+        // no longer has its pixel letter, so dropped it would vanish.
+        let changed = |l: &Letter, ink: &[(i16, i16)]| {
+            let written = ink.iter().filter(|&&(dx, dy)| {
+                let i = index(l, dx, dy);
                 before.get(i) != after.get(i)
-            }))
+            });
+            before.len() != after.len() || written.count() * 2 > ink.len()
         };
-        self.letters.retain(|l| !changed(l));
-        self.letters.extend(drawn.iter().zip(&intact).filter(|(_, ok)| **ok).map(|(d, _)| d.letter));
+        let mut k = 0;
+        while k < self.letters.len() {
+            if changed(&self.letters[k], &self.ink[k]) {
+                self.letters.remove(k);
+                self.ink.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        // A letter drawn again where it was replaces the kept one, so each is drawn once and in
+        // the game's order (a shadow under its text).
+        for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
+            if let Some(k) = self.letters.iter().position(|l| *l == d.letter) {
+                self.letters.remove(k);
+                self.ink.remove(k);
+            }
+            self.letters.push(d.letter);
+            self.ink.push(d.ink.iter().map(|&(dx, dy, _)| (dx, dy)).collect());
+        }
     }
 
     /// The game drew a new interface or the twin anew: no letter is shown any more.
     pub fn clear(&mut self) {
         self.letters.clear();
+        self.ink.clear();
     }
 }
 
@@ -362,7 +390,28 @@ pub fn rasterize(font: u8, metrics: Metrics, scale: f32, char: char) -> Option<B
             *v = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
     });
+    let bold = REPLACEMENTS[font as usize].as_ref().map_or(0.0, |r| r.bold) * scale;
+    let (width, coverage) = if bold > 0.0 { embolden(&coverage, width, height, bold) } else { (width, coverage) };
     Some(Bitmap { width, height, left: bounds.min.x as i32, top: bounds.min.y as i32, coverage })
+}
+
+/// `coverage` (`width` × `height`) smeared `by` pixels to the right: each pixel the most of
+/// those within that distance on its left, the last fraction weighted. Its new width and
+/// coverage.
+fn embolden(coverage: &[u8], width: usize, height: usize, by: f32) -> (usize, Vec<u8>) {
+    let whole = by.floor() as usize;
+    let part = by - whole as f32;
+    let wider = width + whole + usize::from(part > 0.0);
+    let at = |x: isize, y: usize| if x >= 0 && (x as usize) < width { coverage[y * width + x as usize] as f32 } else { 0.0 };
+    let mut out = vec![0u8; wider * height];
+    for y in 0..height {
+        for x in 0..wider {
+            let mut v = (0..=whole).map(|k| at(x as isize - k as isize, y)).fold(0.0, f32::max);
+            v = v.max(at(x as isize - whole as isize - 1, y) * part);
+            out[y * wider + x] = v.round() as u8;
+        }
+    }
+    (wider, out)
 }
 
 /// Where each letter's pen starts across, in game pixels: each word (letters of one font side by
@@ -382,7 +431,10 @@ pub fn pens(letters: &[Letter]) -> Vec<Option<f32>> {
         if first.char != ' ' {
             while end < letters.len() {
                 let (prev, next) = (letters[end - 1], letters[end]);
-                if next.char == ' ' || next.font != first.font || next.y != first.y || next.x != prev.x + prev.width - 1 {
+                // Side by side: the next cell starts where `draw_text`'s advance puts it, a pixel
+                // more or less (a text drawn with other spacing).
+                let gap = next.x - (prev.x + prev.width - 1);
+                if next.char == ' ' || next.font != first.font || next.y != first.y || !(-1..=1).contains(&gap) {
                     break;
                 }
                 end += 1;
@@ -405,7 +457,8 @@ pub fn pens(letters: &[Letter]) -> Vec<Option<f32>> {
                 }
                 // The advances stretched or squeezed evenly to the pixel word's width (its last
                 // letter's advance less the overlap: the space after it keeps its width).
-                let span: i32 = word.iter().map(|l| l.width - 1).sum();
+                let last = word[word.len() - 1];
+                let span = last.x + last.width - 1 - first.x;
                 let fit = if pen > 0.0 { span as f32 / pen } else { 1.0 };
                 for (k, a) in at.into_iter().enumerate() {
                     pens[start + k] = Some(first.x as f32 + a * fit);
@@ -451,5 +504,16 @@ mod tests {
         assert!(rasterize(1, DIALOG, 3.0, ' ').is_none(), "a space draws nothing");
         assert!(rasterize(1, DIALOG, 3.0, 'ż').is_some(), "Polish letters");
         assert!(rasterize(1, DIALOG, 3.0, 'Ж').is_some(), "Russian letters");
+    }
+
+    #[test]
+    fn replacements_have_the_letters_of_every_release() {
+        let letters = ('!'..='~').chain('À'..='ÿ').chain("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".chars()).chain('А'..='я').chain(['Ё', 'ё']);
+        for font in 0..FONTS {
+            let Some(face) = face(font) else { continue };
+            for c in letters.clone().filter(|&c| c != '×' && c != '÷') {
+                assert_ne!(face.glyph_id(c).0, 0, "font {font} lacks {c}");
+            }
+        }
     }
 }

@@ -131,7 +131,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "235 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "236 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -855,11 +855,11 @@ group_direct3d() {
     # F1 at 1140 and 1220 (BattleLookSwitch.txt): the window fades to the original's look (0.4 s;
     # the fade itself is the window's, display.rs' unit test), shows it alone by 1200 (frames
     # flipped as with the Software Renderer: no full-size GPU picture saved with them), and the
-    # port's again after.
+    # port's again after, with its letters drawn again in the smooth fonts (`_shown`, fonts.rs).
     use_battle_save "$d/BattleLookSwitch"; mkdir -p "$d/LookSwitchScreens"
     run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch"
     expect "look switch: original's, then port's" "$(grep -oE 'the window switches to the [a-z]+.s look' "$d/look_switch.txt" | paste -sd, -)" "the window switches to the original's look,the window switches to the port's look"
-    expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001200.bmp,frame_001280.bmp,frame_001280_full.bmp"
+    expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001200.bmp,frame_001280.bmp,frame_001280_full.bmp,frame_001280_shown.bmp"
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"
