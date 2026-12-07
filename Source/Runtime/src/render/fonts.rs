@@ -1,0 +1,406 @@
+//! The pixel fonts' letters drawn again at the window's resolution in a matching font (Direct3D on
+//! Metal; `--no-smooth-fonts` for the game's own). The game draws its texts (dialogues, tooltips,
+//! the inventory, the battle panel...) with four pixel fonts of one byte a pixel (`TextFont`),
+//! a letter at a time (`glyph_blit`, f_00434d10) into the 640 picture, where the window can only
+//! magnify their pixels.
+//!
+//! **Recording:** the hook on `glyph_blit` runs the original and notes the letter (font, code,
+//! colour, its cell and the canvas's clip) with the pixels it wrote and what was under them
+//! (`Drawn`), for the letters of a font with a replacement (`REPLACEMENTS`) that has the
+//! character.
+//!
+//! **Out of the picture:** at the Unlock of the twin the letters went into, the renderer gives the
+//! written pixels back what was under them where nothing drew over the letter since (`strip`), so
+//! neither the twin nor the interface layer shows the pixel letters; guest memory keeps them,
+//! as the game drew. A letter something drew over stays as the game drew it. The renderer keeps
+//! the letters it took out for each twin (`Shown`) until the game writes into their cells again,
+//! an interface pass starts (it is drawn afresh each frame) or the twin is drawn anew.
+//!
+//! **Drawn again:** the frame shown takes its twin's letters along, and the window draws each in
+//! the replacement font over everything else (display.rs, `Text`): its baseline on the pixel
+//! letter's, its capitals as tall, centred in the pixel letter's advance, clipped as the game
+//! clipped it.
+//!
+//! The replacements are fonts under the SIL Open Font License (`Source/Runtime/fonts`, each with
+//! its licence).
+
+use ab_glyph::{Font, FontRef, ScaleFont, VariableFont};
+use bridge::Flow;
+use bridge::canvas::{Glyph, TEXT_FONT_COUNT, TextCanvas, glyph_blit, text_font};
+use bridge::renderer::{LOCKED_HEIGHT, LOCKED_PITCH, LOCKED_PIXELS};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// A replacement for one of the game's pixel fonts.
+pub struct Replacement {
+    /// The font file.
+    data: &'static [u8],
+    /// The weight, for a variable font (its `wght` axis).
+    weight: Option<f32>,
+}
+
+/// The number of pixel fonts.
+pub const FONTS: u8 = TEXT_FONT_COUNT as u8;
+
+/// The replacement of each pixel font (`TextFont` numbers): 0 "01_credits", 1 "02_dialog",
+/// 2 "03_small", 3 "04_system".
+const REPLACEMENTS: [Option<Replacement>; TEXT_FONT_COUNT as usize] = [
+    None,
+    // The dialogue's thin, squarish sans.
+    Some(Replacement { data: include_bytes!("../../fonts/Jura/Jura[wght].ttf"), weight: Some(500.0) }),
+    None,
+    None,
+];
+
+/// The replacement fonts, ready to use (None for a font without one).
+fn faces() -> &'static [Option<FontRef<'static>>; TEXT_FONT_COUNT as usize] {
+    static FACES: OnceLock<[Option<FontRef<'static>>; TEXT_FONT_COUNT as usize]> = OnceLock::new();
+    FACES.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let r = REPLACEMENTS[i].as_ref()?;
+            let mut face = FontRef::try_from_slice(r.data).map_err(|e| eprintln!("gorky17: warning: replacement font {i}: {e}")).ok()?;
+            if let Some(weight) = r.weight {
+                face.set_variation(b"wght", weight);
+            }
+            Some(face)
+        })
+    })
+}
+
+/// The replacement font for pixel font `font`, if it has one.
+pub fn face(font: u8) -> Option<&'static FontRef<'static>> {
+    faces().get(font as usize)?.as_ref()
+}
+
+/// On: Direct3D on Metal draws the port's look, not `--no-smooth-fonts`.
+fn enabled() -> bool {
+    !crate::state().original_fonts && crate::state().direct3d && !crate::render::original_look::live()
+}
+
+/// What a pixel font's letters measure, in game pixels from the top of a letter's cell: where
+/// the baseline lies (below the capital H), how tall its capitals and its small letters (x) are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub baseline: f32,
+    pub cap_height: f32,
+    pub x_height: f32,
+}
+
+/// Each pixel font's `Metrics`, measured from its H when first drawn, and that H (a font loaded
+/// again is measured again).
+static METRICS: Mutex<[Option<(Glyph, Metrics)>; TEXT_FONT_COUNT as usize]> = Mutex::new([None; TEXT_FONT_COUNT as usize]);
+
+/// Pixel font `font`'s metrics (window side: those measured last).
+pub fn metrics(font: u8) -> Option<Metrics> {
+    METRICS.lock().unwrap().get(font as usize).copied().flatten().map(|(_, m)| m)
+}
+
+/// The first and last rows of `glyph` with ink.
+fn inked_rows(glyph: Glyph) -> Option<(i32, i32)> {
+    let (w, rows, key) = (glyph.width().get(), glyph.height().get(), glyph.key().get() as u8);
+    let inked = |y: i32| (0..w).any(|x| glyph.pixel((y * w + x) as u32).get() != key);
+    Some(((0..rows).find(|&y| inked(y))?, (0..rows).rev().find(|&y| inked(y))?))
+}
+
+/// Measures pixel font `font` from its H and x: the rows with ink.
+fn measure(font: u32) -> Option<Metrics> {
+    let h = text_font(font).glyph(b'H' as u32).get()?;
+    let mut metrics = METRICS.lock().unwrap();
+    if let Some((_, m)) = metrics[font as usize].filter(|&(measured, _)| measured == h) {
+        return Some(m);
+    }
+    let (top, bottom) = inked_rows(h)?;
+    let (x_top, _) = text_font(font).glyph(b'x' as u32).get().and_then(inked_rows).unwrap_or((top, bottom));
+    let m = Metrics { baseline: (bottom + 1) as f32, cap_height: (bottom + 1 - top) as f32, x_height: (bottom + 1 - x_top) as f32 };
+    metrics[font as usize] = Some((h, m));
+    Some(m)
+}
+
+/// Which pixel font and code each letter is (`TextFont`): looked up again whenever a letter
+/// isn't there or has moved (a font loaded again).
+static LETTERS: Mutex<Option<HashMap<Glyph, (u8, u8)>>> = Mutex::new(None);
+
+/// The pixel font and code of `glyph`, if it is one of the fonts' letters.
+fn letter_of(glyph: Glyph) -> Option<(u8, u8)> {
+    let mut letters = LETTERS.lock().unwrap();
+    let still = |&(font, code): &(u8, u8)| text_font(font as u32).glyph(code as u32).get() == Some(glyph);
+    if let Some(found) = letters.as_ref().and_then(|l| l.get(&glyph)).copied().filter(still) {
+        return Some(found);
+    }
+    let mut map = HashMap::new();
+    for font in 0..TEXT_FONT_COUNT {
+        for code in 0..256 {
+            if let Some(g) = text_font(font).glyph(code).get() {
+                map.entry(g).or_insert((font as u8, code as u8));
+            }
+        }
+    }
+    let found = map.get(&glyph).copied();
+    *letters = Some(map);
+    found
+}
+
+/// A letter the game drew with `glyph_blit`, not yet handed to the renderer.
+pub struct Drawn {
+    /// The bytes a row of the picture it went into.
+    pub pitch: u32,
+    pub letter: Letter,
+    /// The pixels it wrote, from the cell's corner (x, y), each with the pixel that was there.
+    pub ink: Vec<(i16, i16, u16)>,
+}
+
+/// A letter of a pixel font where the game drew it: its cell's corner and size in the pixels of
+/// the picture it went into (the one locked, `LOCKED_PIXELS`), the clip rectangle (inclusive),
+/// the font, the code and the character it stands for, and the colour (RGB 565).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Letter {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub clip: [i32; 4],
+    pub font: u8,
+    pub code: u8,
+    pub char: char,
+    pub colour: u16,
+}
+
+/// The letters drawn since the renderer last took them.
+static DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
+
+/// At most this many letters wait for the renderer: letters drawn into a picture that is no
+/// twin (none takes them) are dropped past it.
+const MAX_DRAWN: usize = 8192;
+
+/// Hook on `glyph_blit` (f_00434d10): the game's drawing, noting the letter (`Drawn`) when its
+/// font has a replacement with the character.
+pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow {
+    if !enabled() {
+        return Flow::RunOriginal;
+    }
+    let Some(drawn) = note(this, x, y, glyph, colour) else { return Flow::RunOriginal };
+    glyph_blit::original(this, x, y, glyph, colour);
+    let mut all = DRAWN.lock().unwrap();
+    if all.len() >= MAX_DRAWN {
+        all.clear();
+    }
+    all.push(drawn);
+    Flow::Done(())
+}
+
+/// The letter `glyph_blit` is about to draw and the pixels under the ones it will write; None
+/// when it isn't replaced.
+fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option<Drawn> {
+    let (font, code) = letter_of(glyph)?;
+    let char = crate::state().texts.character(code)?;
+    if face(font)?.glyph_id(char).0 == 0 || canvas.pixel_bytes().get() != 2 || glyph.pixel_bytes().get() != 1 {
+        return None;
+    }
+    measure(font as u32)?;
+    let pixels = canvas.pixels().get()?;
+    let pitch = canvas.pitch().get();
+    // The canvas's pixels as columns and rows of the locked picture (the panel's own picture,
+    // widescreen.rs, is none).
+    let locked = LOCKED_PIXELS.get()?;
+    if pitch != LOCKED_PITCH.get() || pitch == 0 || !pixels.within(locked, pitch * LOCKED_HEIGHT.get()) || pixels.bytes_after(locked) % 2 != 0 {
+        return None;
+    }
+    let offset = pixels.bytes_after(locked);
+    let (row, column) = ((offset / pitch) as i32, (offset % pitch / 2) as i32);
+    let (w, h, key) = (glyph.width().get(), glyph.height().get(), glyph.key().get() as u8);
+    let (x, y) = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
+    let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
+    let mut ink = Vec::new();
+    for dy in 0..h {
+        let py = y + dy;
+        if py < clip[1] || py > clip[3] {
+            continue;
+        }
+        for dx in 0..w {
+            let px = x + dx;
+            if px < clip[0] || px > clip[2] || glyph.pixel((dy * w + dx) as u32).get() == key {
+                continue;
+            }
+            let under = pixels.bytes(py * pitch as i32 + px * 2).with_slice(1, |p| p[0]);
+            ink.push((dx as i16, dy as i16, under));
+        }
+    }
+    let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
+    let letter = Letter { x: x + column, y: y + row, width: w, height: h, clip, font, code, char, colour: colour as u16 };
+    Some(Drawn { pitch, letter, ink })
+}
+
+/// Takes the letters drawn into the locked picture, `pitch`-byte rows of `columns` × `rows`
+/// pixels (the clip cut to it).
+pub fn take_drawn(pitch: u32, columns: usize, rows: usize) -> Vec<Drawn> {
+    let all = std::mem::take(&mut *DRAWN.lock().unwrap());
+    all.into_iter()
+        .filter(|d| d.pitch == pitch)
+        .map(|mut d| {
+            let c = &mut d.letter.clip;
+            *c = [c[0].max(0), c[1].max(0), c[2].min(columns as i32 - 1), c[3].min(rows as i32 - 1)];
+            d
+        })
+        .collect()
+}
+
+/// Drops the letters waiting for the renderer (a frame shown without them).
+pub fn drop_drawn() {
+    DRAWN.lock().unwrap().clear();
+}
+
+/// The letters a twin shows drawn again, and what they are measured by.
+#[derive(Clone, Default)]
+pub struct Shown {
+    pub letters: Vec<Letter>,
+}
+
+impl Shown {
+    /// An Unlock of the twin (`before`: guest memory at the Lock, `after`: now, `columns` wide):
+    /// the letters drawn since (`drawn`) that nothing drew over are taken out of `after`
+    /// (their pixels given back what was under them) and kept; a kept letter whose cell
+    /// changed is dropped.
+    pub fn unlock(&mut self, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
+        // Each written pixel: what was under the first letter that wrote it, the colour the last
+        // one wrote and whether every letter writing it keeps its drawing.
+        let mut pixels: HashMap<usize, (u16, u16, bool)> = HashMap::new();
+        let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
+        for d in &drawn {
+            for &(dx, dy, under) in &d.ink {
+                let p = pixels.entry(index(&d.letter, dx, dy)).or_insert((under, 0, true));
+                p.1 = d.letter.colour;
+            }
+        }
+        // A letter is intact while each of its pixels shows the last colour a letter wrote there.
+        let intact: Vec<bool> = drawn.iter().map(|d| d.ink.iter().all(|&(dx, dy, _)| {
+            let i = index(&d.letter, dx, dy);
+            after.get(i).is_some_and(|&v| v == pixels[&i].1)
+        })).collect();
+        for (d, &ok) in drawn.iter().zip(&intact) {
+            if !ok {
+                for &(dx, dy, _) in &d.ink {
+                    pixels.get_mut(&index(&d.letter, dx, dy)).expect("written pixel").2 = false;
+                }
+            }
+        }
+        for (&i, &(under, _, keep)) in &pixels {
+            if keep && i < after.len() {
+                after[i] = under;
+            }
+        }
+        // Kept letters whose cell the game wrote into since go (it drew something else there,
+        // or drew them again: then they come back among `drawn`).
+        let changed = |l: &Letter| {
+            if before.len() != after.len() {
+                return true;
+            }
+            let (x0, y0) = (l.x.max(l.clip[0]), l.y.max(l.clip[1]));
+            let (x1, y1) = ((l.x + l.width - 1).min(l.clip[2]), (l.y + l.height - 1).min(l.clip[3]));
+            (y0..=y1).any(|y| (x0..=x1).any(|x| {
+                let i = y as usize * columns + x as usize;
+                before.get(i) != after.get(i)
+            }))
+        };
+        self.letters.retain(|l| !changed(l));
+        self.letters.extend(drawn.iter().zip(&intact).filter(|(_, ok)| **ok).map(|(d, _)| d.letter));
+    }
+
+    /// The game drew a new interface or the twin anew: no letter is shown any more.
+    pub fn clear(&mut self) {
+        self.letters.clear();
+    }
+}
+
+/// A letter as the window draws it: where its bitmap goes in the window (whole pixels from the
+/// drawable's corner) and the clip.
+pub struct Placed {
+    /// The bitmap's corner in the window (pixels), before clipping.
+    pub x: i32,
+    pub y: i32,
+    /// The clip rectangle in the window (pixels, x0, y0, x1, y1 exclusive).
+    pub clip: [i32; 4],
+}
+
+/// A letter's bitmap at a size: its coverage (one byte a pixel, `width` × `height`) and the
+/// offset of its corner from the pen's position on the baseline.
+pub struct Bitmap {
+    pub width: usize,
+    pub height: usize,
+    pub left: i32,
+    pub top: i32,
+    pub coverage: Vec<u8>,
+}
+
+/// The size of a replacement font for a pixel font of `metrics` at `scale` window pixels a game
+/// pixel: between the sizes that make its capitals and its small letters as tall as the pixel
+/// font's (the geometric mean), as their proportions differ.
+fn px_scale(face: &FontRef<'static>, metrics: Metrics, scale: f32) -> Option<ab_glyph::PxScale> {
+    // The H and x stand on the baseline: their bounds' heights are the capitals' and the small
+    // letters' (in font units).
+    let height = |c: char| face.outline(face.glyph_id(c)).map(|o| (o.bounds.max.y - o.bounds.min.y).abs()).filter(|&h| h > 0.0);
+    let (cap, x) = (height('H')?, height('x')?);
+    let size = (metrics.cap_height / cap * metrics.x_height / x).sqrt() * scale * face.height_unscaled();
+    Some(ab_glyph::PxScale::from(size))
+}
+
+/// Character `char` of pixel font `font`'s replacement at `scale` window pixels a game
+/// pixel, as a bitmap; None for a character without one or nothing to draw (a space).
+pub fn rasterize(font: u8, metrics: Metrics, scale: f32, char: char) -> Option<Bitmap> {
+    let face = face(font)?;
+    let px = px_scale(face, metrics, scale)?;
+    let glyph = face.glyph_id(char).with_scale_and_position(px, ab_glyph::point(0.0, 0.0));
+    let outlined = face.outline_glyph(glyph)?;
+    let bounds = outlined.px_bounds();
+    let (width, height) = (bounds.width() as usize, bounds.height() as usize);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut coverage = vec![0u8; width * height];
+    outlined.draw(|x, y, c| {
+        if let Some(v) = coverage.get_mut(y as usize * width + x as usize) {
+            *v = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    });
+    Some(Bitmap { width, height, left: bounds.min.x as i32, top: bounds.min.y as i32, coverage })
+}
+
+/// Where letter `l` goes in the window: the frame's rectangle starts at (`left`, `top`) and has
+/// `scale` window pixels a game pixel. The pen starts in the middle of the pixel letter's
+/// advance (its width less the one pixel `draw_text` overlaps letters by) less half the
+/// replacement's, on the pixel letter's baseline. None for a letter of a font without metrics.
+pub fn place(l: &Letter, left: f32, top: f32, scale: f32, bitmap: &Bitmap) -> Option<Placed> {
+    let face = face(l.font)?;
+    let metrics = metrics(l.font)?;
+    let px = px_scale(face, metrics, scale)?;
+    let advance = face.as_scaled(px).h_advance(face.glyph_id(l.char));
+    let pen_x = left + l.x as f32 * scale + ((l.width - 1) as f32 * scale - advance) / 2.0;
+    let pen_y = top + (l.y as f32 + metrics.baseline) * scale;
+    let clip = [
+        (left + l.clip[0] as f32 * scale).round() as i32,
+        (top + l.clip[1] as f32 * scale).round() as i32,
+        (left + (l.clip[2] + 1) as f32 * scale).round() as i32,
+        (top + (l.clip[3] + 1) as f32 * scale).round() as i32,
+    ];
+    Some(Placed { x: pen_x.round() as i32 + bitmap.left, y: pen_y.round() as i32 + bitmap.top, clip })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dialogue font's measures (02_dialog: H on rows 2-12, x on 6-12 of 18).
+    const DIALOG: Metrics = Metrics { baseline: 13.0, cap_height: 11.0, x_height: 7.0 };
+
+    #[test]
+    fn replacements_draw_letters_about_as_tall_as_the_pixel_fonts() {
+        for scale in [1.0, 2.25, 3.0, 4.5] {
+            let b = rasterize(1, DIALOG, scale, 'H').expect("an H");
+            let tall = b.height as f32 / scale;
+            assert!((tall - DIALOG.cap_height).abs() <= 1.5, "H {tall} game pixels tall at {scale}");
+            assert_eq!(b.top + b.height as i32, 0, "H stands on the baseline at {scale}");
+        }
+        assert!(rasterize(1, DIALOG, 3.0, ' ').is_none(), "a space draws nothing");
+        assert!(rasterize(1, DIALOG, 3.0, 'ż').is_some(), "Polish letters");
+        assert!(rasterize(1, DIALOG, 3.0, 'Ж').is_some(), "Russian letters");
+    }
+}

@@ -9,6 +9,7 @@ pub mod scale;
 // Unsafe: pthread_set_qos_class_self_np for its worker thread's priority.
 #[allow(unsafe_code)]
 pub mod text_edges;
+pub mod fonts;
 pub mod depth_calibration;
 pub mod empty_locks;
 pub mod zoom;

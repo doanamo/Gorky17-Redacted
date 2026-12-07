@@ -39,6 +39,8 @@ raw-window-handle = "0.6"
 objc2-app-kit = { version = "0.2", features = ["NSCursor", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
 # Sound output (audio.rs): Core Audio on its own audio thread.
 cpal = "0.18"
+# The replacement fonts' glyphs (game/fonts): outlines read and rasterized in Rust, on every system.
+ab_glyph = "0.2"
 
 # Line numbers in the stack of a crash report (crash_report.rs): line tables only, so the code
 # is the same as without them.

@@ -238,6 +238,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "smooth-fonts",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Draws the game's small pixel texts (dialogues) in matching smooth fonts at the screen's resolution. Off: the game's blocky pixel letters.",
+    },
+    Setting {
+        section: "Picture",
         name: "clean-edges",
         default: "true",
         kind: Kind::Switch,

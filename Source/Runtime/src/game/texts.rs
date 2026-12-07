@@ -73,6 +73,8 @@ struct Correction {
 
 /// The texts of one language, in the game's code page.
 pub struct Texts {
+    /// The character each byte of the game's texts stands for (`code_page_char`).
+    characters: [Option<char>; 256],
     texts: HashMap<&'static str, Vec<u8>>,
     /// The corrections of the game's texts in this language.
     corrections: Vec<Correction>,
@@ -114,7 +116,13 @@ impl Texts {
                 }
             }
         }
-        Texts { texts, corrections }
+        Texts { characters: std::array::from_fn(|b| code_page_char(language, b as u8)), texts, corrections }
+    }
+
+    /// The character a byte of the game's texts stands for in the release's code page; None
+    /// for a code without one (render/fonts.rs draws the game's letters in other fonts).
+    pub fn character(&self, byte: u8) -> Option<char> {
+        self.characters[byte as usize]
     }
 
     /// The text for `key` in the game's code page (the key itself if `texts.txt` lacks it).
@@ -224,6 +232,20 @@ fn code_page_byte(language: &str, c: char) -> Option<u8> {
         },
         // Windows-1252: Latin-1's letters and signs at their own codes.
         _ => (0xa0..=0xff).contains(&code).then_some(code as u8),
+    }
+}
+
+/// The character `byte` stands for in the code page of `language`'s release, if any: the
+/// inverse of `code_page_byte`; control codes have none.
+fn code_page_char(language: &str, byte: u8) -> Option<char> {
+    match byte {
+        0x20..=0x7e => Some(byte as char),
+        0x80..=0xff => match language {
+            // The Polish letters lie in Latin Extended-A, the Russian ones in Cyrillic.
+            "pl" | "ru" => ('\u{a0}'..='\u{17f}').chain('\u{400}'..='\u{45f}').find(|&c| code_page_byte(language, c) == Some(byte)),
+            _ => code_page_byte(language, byte as char).map(|_| byte as char),
+        },
+        _ => None,
     }
 }
 

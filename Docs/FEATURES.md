@@ -39,7 +39,8 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX, the interface with the sharp filter. `render/renderer.rs`, `display.rs`. Off: `--no-metal` (`--msaa`, `--filter`, `--no-perspective-textures`).
 - **Render scale**: 3D drawn at about 1440 lines (960 in Low Power Mode), upscaled bicubic; the interface stays native. `render/scale.rs`. Off: `--render-scale off` (`auto|RATIO|HEIGHTp`, `--metal-scale`, `--upscale-filter`, `--upscale-sharpness`).
 - **Upscaled textures**: 3D textures 4x by MetalFX with mipmaps. `render/textures/upscale.rs`. Off: `--no-upscale-textures` (`--texture-scale 1|2|4`).
-- **Sharp 3D text**: turn texts, floating battle texts and status labels with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall; the pixel fonts stay. `text_edges.rs`. Off: `--no-crisp-text`.
+- **Sharp 3D text**: turn texts, floating battle texts and status labels with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall. `text_edges.rs`. Off: `--no-crisp-text`.
+- **Smooth fonts**: the dialogues' pixel letters drawn again at the screen's resolution in a matching font (Jura), in the same places, sizes and colours; F1 shows the original's. `render/fonts.rs`. Off: `--no-smooth-fonts`.
 - **New facing-arrow texture**: smooth and symmetrical, in the game's style. `render/textures/arrow.rs`. Off: `--no-smooth-arrows`.
 - **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `render/renderer.rs`. Off: `--no-clean-edges`.
 - **Blood spray**: many small drops, a mist and heavy drops; solid splats (no rim) fade over ten seconds, under the texts and effects that come after them. `blood.rs`. Off: `--no-blood-mist`.

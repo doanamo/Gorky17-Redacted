@@ -59,7 +59,8 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::{Mutex, OnceLock};
+use crate::render::fonts::Shown;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use winit::window::Window;
 
@@ -75,7 +76,8 @@ enum Frame {
     /// covers across, of which the frame shows the first `width` (widescreen.rs); the panel
     /// layer; and the interface pass's pixels (`columns.of` × 480, 0xAARRGGBB, alpha where the
     /// game wrote) drawn at the window's resolution over it (render scale, render/renderer.rs).
-    Texture(SharedTexture, u64, Columns, Option<Layer>, Option<Vec<u32>>),
+    /// And the letters the window draws again over it all (render/fonts.rs).
+    Texture(SharedTexture, u64, Columns, Option<Layer>, Option<Vec<u32>>, Arc<Shown>),
 }
 
 /// The location's panel as its own layer over a wide frame (widescreen.rs, `draw_scaled`): the
@@ -833,11 +835,12 @@ pub fn set_fade(picture: Vec<u16>, alpha: f32) {
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
 /// The game's queue signals `ready` with `frame` once the texture holds it (`Metal`).
 /// `columns`: the game pixels it covers across, and the frame's share of them.
-pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>) {
+/// `letters`: the pixel fonts' letters the window draws again (render/fonts.rs).
+pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>) {
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
     let fade = FADE.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface), fade));
+    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade));
     wake_presenter();
 }
 
@@ -874,13 +877,14 @@ pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, vi
 /// would show it in a `width` × `height` picture (the final upscale, render/scale.rs), as a
 /// 24-bit BMP at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
 /// has one. Drawn with a GPU side of its own on the calling thread.
-pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, width: usize, height: usize) {
+/// `letters`: the frame's letters drawn again (render/fonts.rs).
+pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) {
     thread_local! {
         static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no shown pictures: {e}")).ok();
     }
     GPU.with(|gpu| {
         let Some(gpu) = gpu else { return };
-        let result = gpu.render_offscreen_overlay(width, height, columns.width, None, None, Some((texture, columns.of)), interface, false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
+        let result = gpu.render_offscreen_overlay(width, height, columns.width, None, None, Some((texture, columns.of)), interface, letters, false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
         if let Err(e) = result {
             eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
@@ -971,7 +975,30 @@ pub struct Gpu {
     /// the original's picture (RGB 565, the texture's first 640 columns).
     fade: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     fade_texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    /// The pixel fonts' letters drawn again (`draw_letters`): the pipeline (blended) and the
+    /// atlas of their bitmaps.
+    text: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    atlas: std::cell::RefCell<Atlas>,
 }
+
+/// The replacement fonts' letters (render/fonts.rs) rasterized at one size (window pixels a
+/// game pixel), packed in rows into a texture of one byte a texel. Made anew for another size,
+/// the pixel fonts measured otherwise, or when full (a new texture: frames still on the GPU
+/// keep the old one).
+#[derive(Default)]
+struct Atlas {
+    texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    scale: f32,
+    metrics: Vec<Option<crate::render::fonts::Metrics>>,
+    /// Each letter's bitmap: its place in the texture (x, y) and the bitmap's measures (its
+    /// coverage dropped); None for a letter with nothing to draw.
+    letters: std::collections::HashMap<(u8, u8), Option<(usize, usize, crate::render::fonts::Bitmap)>>,
+    /// The row being filled: its top, height and the next free column.
+    row: (usize, usize, usize),
+}
+
+/// The atlas texture's size, each way.
+const ATLAS_SIZE: usize = 2048;
 
 /// MetalFX for the video layer: the scaler for the picture's and the rectangle's sizes, and its
 /// output texture (reused: the window's queue runs its command buffers in order). `failed`:
@@ -1118,11 +1145,18 @@ impl Gpu {
         let fade = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        let vertex = library.newFunctionWithName(&NSString::from_str("vertex_text")).ok_or("no vertex_text")?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_text")).ok_or("no fragment_text")?;
+        descriptor.setVertexFunction(Some(&vertex));
+        descriptor.setFragmentFunction(Some(&fragment));
+        let text = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
         let fade_texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1190,7 +1224,9 @@ impl Gpu {
     /// (`upload_interface`) goes over the picture, under the panel layer.
     /// `video`: a video picture the frame shows line-doubled, drawn as the video layer instead
     /// (`draw_video`; not with `--no-enhanced-videos`).
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, interface: bool, video: Option<&VideoPicture>, fade: Option<f32>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    /// `letters`: the pixel fonts' letters drawn again over it all but the fade (`draw_letters`).
+    #[allow(clippy::too_many_arguments)]
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, interface: bool, letters: Option<&Shown>, video: Option<&VideoPicture>, fade: Option<f32>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         if let (Some(video), None) = (video.filter(|_| !ORIGINAL_VIDEO_LINES.load(Ordering::Relaxed)), finished) {
             return self.draw_video(target, columns, video);
         }
@@ -1259,6 +1295,9 @@ impl Gpu {
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
         }
+        if let Some(letters) = letters.filter(|l| !l.letters.is_empty()) {
+            self.draw_letters(&encoder, target, letters, (x, y, w, h));
+        }
         if let Some(alpha) = fade {
             // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
             // width, black beside it.
@@ -1273,6 +1312,104 @@ impl Gpu {
         }
         encoder.endEncoding();
         Some(commands)
+    }
+
+    /// The pixel fonts' letters drawn again (render/fonts.rs) into the frame's rectangle
+    /// (`x`, `y`, `w`, `h` in `target`'s pixels), each from the atlas onto whole pixels, cut to its
+    /// clip rectangle, in its colour.
+    fn draw_letters(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, letters: &Shown, (x, y, _, h): (u32, u32, u32, u32)) {
+        use crate::render::fonts;
+        let scale = h as f32 / HEIGHT as f32;
+        let mut atlas = self.atlas.borrow_mut();
+        let metrics: Vec<_> = (0..crate::render::fonts::FONTS).map(fonts::metrics).collect();
+        if atlas.texture.is_none() || atlas.scale != scale || atlas.metrics != metrics {
+            *atlas = Atlas { scale, metrics, ..Atlas::default() };
+        }
+        let mut vertices: Vec<[f32; 8]> = Vec::with_capacity(letters.letters.len() * 6);
+        for l in &letters.letters {
+            let Some(Some((ax, ay, bitmap))) = self.atlas_letter(&mut atlas, l) else { continue };
+            let Some(p) = fonts::place(l, x as f32, y as f32, scale, bitmap) else { continue };
+            // The bitmap's rectangle in the window, cut to the clip.
+            let (x0, y0) = (p.x.max(p.clip[0]), p.y.max(p.clip[1]));
+            let (x1, y1) = ((p.x + bitmap.width as i32).min(p.clip[2]), (p.y + bitmap.height as i32).min(p.clip[3]));
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let (u0, v0) = ((*ax as i32 + x0 - p.x) as f32, (*ay as i32 + y0 - p.y) as f32);
+            let (u1, v1) = (u0 + (x1 - x0) as f32, v0 + (y1 - y0) as f32);
+            let c = l.colour;
+            let colour = [((c >> 11) & 31) as f32 / 31.0, ((c >> 5) & 63) as f32 / 63.0, (c & 31) as f32 / 31.0, 1.0];
+            let corner = |px: i32, py: i32, u: f32, v: f32| [px as f32, py as f32, u, v, colour[0], colour[1], colour[2], colour[3]];
+            let (a, b, cc, d) = (corner(x0, y0, u0, v0), corner(x1, y0, u1, v0), corner(x0, y1, u0, v1), corner(x1, y1, u1, v1));
+            vertices.extend_from_slice(&[a, b, cc, b, d, cc]);
+        }
+        let Some(texture) = atlas.texture.clone() else { return };
+        if vertices.is_empty() {
+            return;
+        }
+        let bytes = vertices.len() * std::mem::size_of::<[f32; 8]>();
+        // SAFETY: the buffer is made from the vertices' bytes (shared storage, copied now).
+        let Some(buffer) = (unsafe { self.device.newBufferWithBytes_length_options(std::ptr::NonNull::new(vertices.as_ptr() as *mut _).unwrap(), bytes, objc2_metal::MTLResourceOptions::MTLResourceStorageModeShared) }) else { return };
+        let size = [target.width() as f32, target.height() as f32];
+        encoder.setRenderPipelineState(&self.text);
+        encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
+        // SAFETY: buffer 0 is the shader's `TextVertex` array (8 floats each), buffer 1 its
+        // `size` (8 bytes), texture 0 the atlas; 6 vertices a letter.
+        unsafe {
+            encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
+            encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&size).cast(), 8, 1);
+            encoder.setFragmentTexture_atIndex(Some(&texture), 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, vertices.len());
+        }
+    }
+
+    /// Letter `l`'s place in the atlas and its bitmap's measures, rasterized and packed at its
+    /// first use (None inside: nothing to draw); None when the atlas is full (made anew at the
+    /// next frame).
+    fn atlas_letter<'a>(&self, atlas: &'a mut Atlas, l: &crate::render::fonts::Letter) -> Option<&'a Option<(usize, usize, crate::render::fonts::Bitmap)>> {
+        let key = (l.font, l.code);
+        if !atlas.letters.contains_key(&key) {
+            let metrics = (*atlas.metrics.get(l.font as usize)?)?;
+            let bitmap = crate::render::fonts::rasterize(l.font, metrics, atlas.scale, l.char);
+            let placed = match bitmap {
+                None => None,
+                Some(mut b) => {
+                    let (top, height, mut column) = atlas.row;
+                    let (mut top, mut height) = (top, height);
+                    if column + b.width > ATLAS_SIZE {
+                        (top, height, column) = (top + height + 1, 0, 0);
+                    }
+                    if top + b.height > ATLAS_SIZE || b.width > ATLAS_SIZE {
+                        // Full: made anew next frame.
+                        atlas.metrics.clear();
+                        return None;
+                    }
+                    let texture = match &atlas.texture {
+                        Some(t) => t.clone(),
+                        None => {
+                            // SAFETY: plain descriptor setters.
+                            let t = unsafe {
+                                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R8Unorm, ATLAS_SIZE, ATLAS_SIZE, false);
+                                d.setUsage(MTLTextureUsage::ShaderRead);
+                                d.setStorageMode(MTLStorageMode::Shared);
+                                self.device.newTextureWithDescriptor(&d)?
+                            };
+                            atlas.texture = Some(t.clone());
+                            t
+                        }
+                    };
+                    let region = MTLRegion { origin: MTLOrigin { x: column, y: top, z: 0 }, size: MTLSize { width: b.width, height: b.height, depth: 1 } };
+                    // SAFETY: the region lies in the texture (checked above), the coverage is
+                    // `height` rows of `width` bytes; no frame on the GPU reads this part yet.
+                    unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(b.coverage.as_mut_ptr() as *mut _).unwrap(), b.width) };
+                    atlas.row = (top, height.max(b.height), column + b.width + 1);
+                    b.coverage = Vec::new();
+                    Some((column, top, b))
+                }
+            };
+            atlas.letters.insert(key, placed);
+        }
+        atlas.letters.get(&key)
     }
 
     /// The fps overlay (fps_overlay.rs) into `target`'s top right corner, in a render pass of
@@ -1462,14 +1599,14 @@ impl Gpu {
     }
 
     fn render_offscreen_full(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>) -> Result<Vec<u8>, String> {
-        self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, false, None)
+        self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, None, false, None)
     }
 
     /// The same, with the fps overlay's picture (`set_overlay`) over it if `overlay`; `twin`: a
     /// Direct3D twin (its texture and the game pixels it covers across) shown as the window
     /// would, and `interface` the frame's interface layer over it (`save_shown`).
     #[allow(clippy::too_many_arguments)]
-    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, overlay: bool, fade: Option<f32>) -> Result<Vec<u8>, String> {
+    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, letters: Option<&Shown>, overlay: bool, fade: Option<f32>) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
             let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
@@ -1481,7 +1618,7 @@ impl Gpu {
         if let Some(pixels) = interface {
             self.upload_interface(pixels);
         }
-        let commands = self.draw(&target, twin.map(|(t, _)| (t, 0)), columns, layer, interface.is_some(), video, fade).ok_or("cannot record the drawing")?;
+        let commands = self.draw(&target, twin.map(|(t, _)| (t, 0)), columns, layer, interface.is_some(), letters, video, fade).ok_or("cannot record the drawing")?;
         if overlay {
             self.draw_overlay_picture(&commands, &target);
         }
@@ -1644,12 +1781,12 @@ impl Presenter {
     fn present(&mut self) -> bool {
         PENDING.store(false, Ordering::Release);
         let Some((frame, fade)) = FRAME.lock().unwrap().take() else { return false };
-        let (finished, columns, layer, interface, video) = match frame {
+        let (finished, columns, layer, interface, video, letters) = match frame {
             Frame::Picture(picture, width, layer, video) => {
                 self.gpu.upload_sized(&picture, width);
-                (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, None, video)
+                (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, None, video, None)
             }
-            Frame::Texture(t, n, columns, layer, interface) => (Some((t.0, n)), columns, layer, interface, None),
+            Frame::Texture(t, n, columns, layer, interface, letters) => (Some((t.0, n)), columns, layer, interface, None, Some(letters)),
         };
         let interface = interface.map(|pixels| self.gpu.upload_interface(&pixels)).is_some();
         let fade = fade.map(|(picture, alpha)| {
@@ -1689,7 +1826,7 @@ impl Presenter {
             }
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
-            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, interface, video.as_ref(), fade)?;
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, interface, letters.as_deref(), video.as_ref(), fade)?;
             self.gpu.draw_overlay(&commands, &target);
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
             Some(commands)
@@ -1792,7 +1929,7 @@ mod tests {
         gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854); // green
         gpu.upload_fade(&vec![0xf800u16; WIDTH * HEIGHT]); // red
         let (w, h) = (854usize, 480usize);
-        let p = gpu.render_offscreen_overlay(w, h, 854, None, None, None, None, false, Some(0.5)).expect("render");
+        let p = gpu.render_offscreen_overlay(w, h, 854, None, None, None, None, None, false, Some(0.5)).expect("render");
         let rgb = |x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])
@@ -1846,7 +1983,7 @@ mod tests {
         let (pixels, ow, oh) = crate::testing::fps_overlay::rasterize(&["FPS 60".to_string()]);
         gpu.set_overlay(1, &pixels, ow, oh);
         let (w, h) = (1280usize, 960usize);
-        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, None, None, true, None).expect("render");
+        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, None, None, None, true, None).expect("render");
         let rgb = |x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])

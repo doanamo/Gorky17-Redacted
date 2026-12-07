@@ -9,7 +9,7 @@
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
-use crate::render::{self, depth_calibration, empty_locks, text_edges};
+use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, save_info, scroll_pan, soundtrack, version_label, video_skip};
@@ -330,6 +330,7 @@ pub fn install() {
         models::set_model_transform::replace(effects::transform),
         interface::item_tooltip_set::replace(item_tooltip::show),
         canvas::draw_menu_char::replace(text_edges::draw_char),
+        canvas::glyph_blit::replace(fonts::blit),
         canvas::menu_font_new::replace(text_edges::font_new),
         // Drawn after the panel: a hole in the scaled panel's layer where they draw (widescreen.rs).
         interface::tooltip_draw::replace(|| {

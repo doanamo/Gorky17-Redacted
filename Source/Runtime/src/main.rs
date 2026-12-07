@@ -408,6 +408,9 @@ pub struct State {
     /// --no-crisp-text: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
+    /// --no-smooth-fonts: the pixel fonts' letters magnified as the game drew them, not drawn
+    /// again in matching fonts at the window's resolution (render/fonts.rs).
+    pub original_fonts: bool,
     /// --no-frozen-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
@@ -997,6 +1000,7 @@ fn game() {
         original_push_button: !on("--auto-heal-button"),
         original_blood: !on("--blood-mist"),
         original_text_edges: !on("--crisp-text"),
+        original_fonts: !on("--smooth-fonts"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),

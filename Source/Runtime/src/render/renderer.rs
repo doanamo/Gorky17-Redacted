@@ -270,6 +270,9 @@ struct Target {
     interface: bool,
     /// The world shift `painted` was painted with: another one paints every pixel again.
     painted_shift: [f32; 2],
+    /// The pixel fonts' letters taken out of this twin, which the window draws again in their
+    /// replacement fonts (fonts.rs).
+    letters: crate::render::fonts::Shown,
 }
 
 /// A part of a twin the GPU drew over, in game pixels (`Renderer::drawn_over`).
@@ -540,6 +543,8 @@ pub struct Renderer {
     interface_on: bool,
     /// `--save-screens`: the layer of the frame just flipped (`save_twin`).
     saved_interface: Option<Vec<u32>>,
+    /// The letters of the last frame shown, for `--save-screens` (fonts.rs).
+    saved_letters: Option<std::sync::Arc<crate::render::fonts::Shown>>,
     /// The next colour Lock is the location's interface pass (empty_locks.rs).
     interface_next: bool,
     /// The rectangles sprite_shadow_draw darkened in the interface Lock being painted
@@ -782,6 +787,7 @@ impl Renderer {
             interface_layer: Vec::new(),
             interface_on: false,
             saved_interface: None,
+            saved_letters: None,
             interface_next: false,
             shadows: Vec::new(),
             background_next: false,
@@ -870,7 +876,7 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2] });
+            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
         }
         let index = self.target_index(target.surface).expect("target");
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -1856,6 +1862,10 @@ impl Renderer {
             for r in rects {
                 self.drawn_over(target.surface, r.map(|v| v as f32));
             }
+            // A cleared picture shows no letters (fonts.rs).
+            if let Some(i) = self.target_index(target.surface) {
+                self.targets[i].letters.clear();
+            }
         }
     }
 
@@ -2101,6 +2111,7 @@ impl Renderer {
             t.lagging = true;
             t.interface = false;
             t.painted_shift = [f32::NAN; 2];
+            t.letters.clear();
         }
         self.whole_paints.clear();
         self.upscale_key.clear();
@@ -2448,6 +2459,8 @@ impl Renderer {
             t.interface = true;
             t.newer = false;
             t.lagging = true;
+            // The interface is drawn afresh over the new 3D picture, its letters with it.
+            t.letters.clear();
             self.overlay_locked.insert(surface.surface);
         } else if color_newer || (is_depth && self.depth_newer) {
             if is_depth && skip_depth_shrink {
@@ -2556,7 +2569,13 @@ impl Renderer {
             std::mem::swap(&mut self.shadows, &mut *SHADOWS.lock().unwrap());
         }
         let Some(before) = self.locked.remove(&surface.surface) else { return };
-        let after = self.read_pooled(surface);
+        let mut after = self.read_pooled(surface);
+        let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
+        if let (Some(i), false) = (self.target_index(surface.surface), is_depth) {
+            // The pixel fonts' letters drawn since go out of the picture the twin gets (fonts.rs).
+            let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
+            self.targets[i].letters.unlock(drawn, &before, &mut after, cols());
+        }
         self.unlock_with(surface, target, depth, overlay, &before, &after);
         self.recycle([before, after]);
     }
@@ -2695,15 +2714,16 @@ impl Renderer {
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
             copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0);
         }
-        // With a fixed `--metal-scale` and a render scale the twin is smaller than the output:
-        // the window's final upscale of it too (`frame_N_shown.bmp`, render/scale.rs).
+        // With a fixed `--metal-scale`, when the twin is smaller than the output (a render
+        // scale) or the window draws letters over it (fonts.rs): the frame as the window shows
+        // it too (`frame_N_shown.bmp`, render/scale.rs).
         if let Some(s) = self.fixed_scale {
             let s = s.clamp(1.0, 8.0);
             let (width, height) = ((crate::game::widescreen::active() as f32 * s).round() as usize, (H as f32 * s).round() as usize);
-            if height != h {
+            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.letters.is_empty()) {
                 let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
-                crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), width, height);
+                crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
             }
         }
         let row = (w * 3 + 3) & !3;
@@ -2794,7 +2814,11 @@ impl Renderer {
         let interface = self.interface_on.then(|| std::mem::replace(&mut self.interface_layer, vec![0; cols() * H]));
         self.interface_on = false;
         self.saved_interface = interface.clone().filter(|_| crate::state().save_screens.is_some());
-        crate::platform::mac::display::submit_texture(shown, frame, columns, interface);
+        // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
+        let letters = std::sync::Arc::new(self.targets[i].letters.clone());
+        crate::render::fonts::drop_drawn();
+        self.saved_letters = Some(letters.clone()).filter(|_| crate::state().save_screens.is_some());
+        crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
         self.follow_window(front, back, depth);
         self.follow_power(front, back, depth);
     }
@@ -2881,6 +2905,7 @@ impl Renderer {
         self.light_low = None;
         self.targets.clear();
         self.size = wanted;
+        crate::render::fonts::drop_drawn();
         self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");
         self.depth_ready = false;
         self.depth_mixed.fill(false);

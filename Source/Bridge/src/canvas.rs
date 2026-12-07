@@ -83,6 +83,11 @@ pub struct TextCanvas {
     /// Bytes from one row to the next.
     #[at(0x8)]
     pitch: u32,
+    /// Where its (0, 0) lies in the pixels: added to every position drawn at.
+    #[at(0xc)]
+    origin_x: i32,
+    #[at(0x10)]
+    origin_y: i32,
     /// Its clip rectangle, inclusive.
     #[at(0x14)]
     left: i32,
@@ -98,6 +103,53 @@ pub struct TextCanvas {
     #[at(0x28)]
     pixel_bytes: u32,
 }
+
+/// A letter of a pixel font (`TEXT_FONTS`): its size, one byte a pixel from +0x10, the
+/// transparent value.
+#[game_struct]
+pub struct Glyph {
+    #[at(0x0)]
+    width: i32,
+    #[at(0x4)]
+    height: i32,
+    /// Bytes a pixel: 1 in the game's fonts (`glyph_blit` draws the others as nothing).
+    #[at(0x8)]
+    pixel_bytes: u32,
+    /// The value of a pixel left transparent.
+    #[at(0xc)]
+    key: u32,
+    #[at(0x10)]
+    pixel: [u8],
+}
+
+/// A pixel font: a letter (`Glyph`) or none for each of the 256 codes. The game loads four
+/// (`load_text_fonts` from other.dat's `<name>_1.fnt`, with the language's variant over it):
+/// 0 "01_credits", 1 "02_dialog", 2 "03_small", 3 "04_system"; `draw_text` takes the number.
+#[game_struct]
+pub struct TextFont {
+    #[at(0x0)]
+    glyph: [Option<Glyph>],
+}
+
+/// The number of pixel fonts `draw_text` takes.
+pub const TEXT_FONT_COUNT: u32 = 4;
+
+/// Pixel font `number` (below TEXT_FONT_COUNT).
+pub fn text_font(number: u32) -> TextFont {
+    assert!(number < TEXT_FONT_COUNT, "text font {number}");
+    TextFont(fixed(0x0068_b1e8 + number * 0x404))
+}
+
+/// Loads the four pixel fonts (`TextFont`) and puts the language's letters over each.
+#[game_function(0x0047_b490, cdecl, guess)]
+pub fn load_text_fonts();
+
+/// Thiscall on the text canvas (x, y, letter, colour; ret 10h): draws a one-byte-a-pixel letter
+/// at x, y (plus the canvas's origin), its pixels that are not the key in the colour (the
+/// screen's pixel format), clipped to the canvas; the pixel fonts' letters (f_00435820, for
+/// draw_text); hooked (render/fonts.rs).
+#[game_function(0x0043_4d10, thiscall, guess, hook = replace)]
+pub fn glyph_blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32);
 
 /// A screen_rect_copy picture: its header's width.
 #[game_struct]

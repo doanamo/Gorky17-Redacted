@@ -168,6 +168,7 @@ fn with_original_state(draw: impl FnOnce()) {
         frame_shake = true,
         original_picture_edges = true,
         original_text_edges = true,
+        original_fonts = true,
         original_status_label = true,
         original_unit_info = true,
         original_blood = true,
