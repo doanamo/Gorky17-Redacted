@@ -219,14 +219,14 @@ static LOOK_SHIFT: AtomicU32 = AtomicU32::new(0);
 /// the middle of the wide one (unless `--no-centred-camera`), and back by as much. The follow
 /// code's centre changes with it (`camera_centre_sync`, which the original's drawing never runs):
 /// left at the wide frame's middle, the camera following the party eased back by the half width
-/// after the switch. In the original's look the projection is 640 wide, as the original's
-/// (`before_draw`, which sets the wide one, does not run): a DOLLY puts its point at the middle of
-/// `PROJECTION_WIDTH` (`dolly_start`), and left wide its camera stopped half the extra width left
-/// of the 640 frame's middle (the new game's arrival cutscene). Back in the port's look the next
-/// `before_draw`, in the same `draw_screen`, sets it again.
+/// after the switch. In the original's look the projection is the 640 frame's (`set_projection`;
+/// `before_draw`, which sets the wide one, does not run): a DOLLY also puts its point at the
+/// middle of `PROJECTION_WIDTH` (`dolly_start`), and left wide its camera stopped half the extra
+/// width left of the 640 frame's middle (the new game's arrival cutscene). Back in the port's
+/// look the next `before_draw`, in the same `draw_screen`, sets the wide one again.
 pub fn look_switched(original: bool) {
     if original && width() > NARROW {
-        PROJECTION_WIDTH.set(NARROW as i32);
+        set_projection(NARROW);
     }
     camera_centre_sync();
     look_shift(original);
@@ -302,13 +302,13 @@ pub fn as_original(draw: impl FnOnce()) {
     let (x, y, zoom, projection) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get(), PROJECTION_WIDTH.get());
     let unzoomed = zoom / base();
     DRAWN_AS_ORIGINAL.store(true, Ordering::Relaxed);
-    PROJECTION_WIDTH.set(NARROW as i32);
+    set_projection(NARROW);
     ZOOM.set(unzoomed);
     camera_set_scale(CAMERA, unzoomed, 0);
     camera_move_to(CAMERA, x + shift as i32, y);
     draw();
     DRAWN_AS_ORIGINAL.store(false, Ordering::Relaxed);
-    PROJECTION_WIDTH.set(projection);
+    set_projection(projection as u32);
     ZOOM.set(zoom);
     camera_set_scale(CAMERA, zoom, 0);
     CAMERA.x().set(x);
@@ -415,8 +415,19 @@ pub fn before_draw() {
         _ => NARROW,
     };
     ACTIVE.store(w, Ordering::Relaxed);
-    PROJECTION_WIDTH.set(w as i32);
+    set_projection(w);
     camera_centre_sync();
+    set_shadow_grid(w);
+    set_below_map(w);
+}
+
+/// The 3D projection built for a frame `w` wide: its size (`PROJECTION_WIDTH`), the renderer
+/// object's width and the 3D picture's centre and scale (`set_view_x`). The port's drawing sets
+/// them each frame (`before_draw`); the original's look sets them for its 640 frame
+/// (`look_switched`, `as_original`), where they otherwise stayed the wide frame's: the 3D
+/// characters stood half the extra width right of the scenery, or, zoomed in, apart from it.
+fn set_projection(w: u32) {
+    PROJECTION_WIDTH.set(w as i32);
     // The renderer object's width (+8, the display mode's 640): the render APIs' view set-ups
     // (four copies: `f_0040a4c0`, `f_0040b300`, `f_0040d610`, `f_0040e0b0`, run while drawing)
     // work the 3D picture's centre and scale out from it, and a clip (`f_0040be60`) and a row
@@ -430,8 +441,6 @@ pub fn before_draw() {
         }
     }
     set_view_x(w);
-    set_shadow_grid(w);
-    set_below_map(w);
 }
 
 /// How far the location's camera may scroll below the map's bottom while the panel is shown
