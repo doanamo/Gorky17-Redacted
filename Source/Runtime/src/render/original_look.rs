@@ -49,11 +49,16 @@ const SQUARE_OPACITY: f32 = 0.5;
 /// the switch's fade), not for the window (`live_frame`).
 static TWIN: AtomicBool = AtomicBool::new(false);
 
-/// True while the moment is drawn again in the original's look for a picture: the port's
-/// messages (quick_save.rs' toast) stay out of it, though the window in the original's look shows
-/// them.
+/// True while the moment is drawn again in the original's look for a picture (F2 or the fade).
 pub fn drawing_twin() -> bool {
     TWIN.load(Relaxed)
+}
+
+/// True while the moment is drawn again for a screenshot (F2): the port's messages (quick_save.rs'
+/// toast) stay out of it. The fade's picture has them, as the window in the original's look does:
+/// left out, the message the switch shows was faded out under it and came back at its end.
+pub fn drawing_shot() -> bool {
+    SHOT.load(Relaxed)
 }
 
 /// True while the moment is drawn again in the original's look: the port's own additions to the

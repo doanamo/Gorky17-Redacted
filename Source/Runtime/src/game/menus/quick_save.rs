@@ -84,11 +84,11 @@ pub fn font() -> Option<MenuFont> {
 /// A toast drawn with Direct3D while the render target was locked, to draw after the unlock.
 static AFTER_UNLOCK: AtomicBool = AtomicBool::new(false);
 
-/// Draws the toast, if one is showing (hook on `tooltip_draw`, before the tooltip); not into a
-/// picture in the original's look (render/original_look.rs), though into the window in it. With
-/// Direct3D and the render target locked, after the unlock (`unlocked`).
+/// Draws the toast, if one is showing (hook on `tooltip_draw`, before the tooltip); not into an
+/// F2 screenshot of the original's look (render/original_look.rs), though into the window and the
+/// fade in it. With Direct3D and the render target locked, after the unlock (`unlocked`).
 pub fn draw_toast() {
-    if crate::render::original_look::drawing_twin() {
+    if crate::render::original_look::drawing_shot() {
         return;
     }
     if !bridge::software::drawing_with_software() && bridge::software::target_locked() {
