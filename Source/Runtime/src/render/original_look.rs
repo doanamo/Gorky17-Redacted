@@ -379,8 +379,12 @@ pub fn switch() -> bool {
         RECTS_STALE.store(true, Relaxed);
         crate::state().ddraw.forget_painted();
         crate::game::widescreen::look_switched(false);
+        crate::game::motion::camera::cut_next_drawing();
         start += RETURN_HOLD;
     }
+    // The original draws the camera on the game's whole pixel, the port's look up to a pixel off
+    // it (camera.rs): the port's picture goes onto it while the original's fades in.
+    crate::game::motion::camera::settle_for_original(to_original);
     *FADE.lock().unwrap() = Some((start, from, if to_original { 1.0 } else { 0.0 }));
     to_original
 }

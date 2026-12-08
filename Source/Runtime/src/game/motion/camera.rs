@@ -76,6 +76,10 @@ const MIN_SPEED: f64 = 0.05;
 /// How far a mover's position, worked out here in f64, may lie outside the camera's pixel: the
 /// game's x87 arithmetic can truncate a value this close to a whole pixel the other way.
 const EXACT_SLACK: f64 = 1e-3;
+/// How far a still camera goes toward the game's whole pixel each tick while the window fades to
+/// the original's look (`settle_for_original`): any rest of a pixel within 10 ticks, inside F1's
+/// 0.4 s fade (12 ticks).
+const SETTLE_STEP: f64 = 0.1;
 
 /// What an axis's position follows.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -114,8 +118,10 @@ impl Axis {
     /// changes), never back and never from rest; once the move has ended it stays where it is,
     /// up to a pixel off the whole one (going back onto it would move the still picture).
     /// `exact`: the position the mover meant, when known (a DOLLY, a glide). `pinned`: at the
-    /// map's edge (or at 0), where the picture can't move further: the whole pixel.
-    fn tick(&mut self, n: i32, last: i32, pinned: bool, exact: Option<f64>) {
+    /// map's edge (or at 0), where the picture can't move further: the whole pixel. `settle`:
+    /// the window fades to the original's look, which draws the whole pixel: a still camera goes
+    /// onto it, SETTLE_STEP a tick.
+    fn tick(&mut self, n: i32, last: i32, pinned: bool, exact: Option<f64>, settle: bool) {
         let whole = n as f64;
         let moved = n != last;
         self.still = if moved { 0 } else { self.still + 1 };
@@ -128,6 +134,12 @@ impl Axis {
         }
         if pinned {
             *self = Axis { still: self.still, dir: self.dir, ..Axis::at(n) };
+            return;
+        }
+        if settle && !moved {
+            self.mode = Mode::Stopped;
+            self.vel = 0.0;
+            self.pos += (whole - self.pos).clamp(-SETTLE_STEP, SETTLE_STEP);
             return;
         }
         // An exact move ends where it was meant to; a tracked one when the pixel stays.
@@ -190,6 +202,10 @@ struct Track {
     /// The map's size at the last drawing: another map is a cut.
     map: (i32, i32),
     draws: u64,
+    /// The window fades to the original's look (`settle_for_original`).
+    settle: bool,
+    /// The next drawing is a cut (`cut_next_drawing`).
+    cut_next: bool,
 }
 
 impl Track {
@@ -216,8 +232,8 @@ impl Track {
         self.source = if dolly.is_some() { "dolly" } else if glide.is_some() { "glide" } else { "tracked" };
         let exact = dolly.or(glide);
         let pinned = pinned(now);
-        self.axes[0].tick(now.0, self.game.0, pinned.0, exact.map(|e| e.0));
-        self.axes[1].tick(now.1, self.game.1, pinned.1, exact.map(|e| e.1));
+        self.axes[0].tick(now.0, self.game.0, pinned.0, exact.map(|e| e.0), self.settle);
+        self.axes[1].tick(now.1, self.game.1, pinned.1, exact.map(|e| e.1), self.settle);
         self.before = self.previous;
         self.previous = self.current;
         self.current = (self.axes[0].pos, self.axes[1].pos);
@@ -254,7 +270,7 @@ impl Track {
         // fit at 854, widescreen.rs) blending to 1.0, as the camera jumped.
         let map = (CAMERA.map_width().get(), CAMERA.map_height().get());
         let jump = (now.0 - self.game.0).abs() > JUMP || (now.1 - self.game.1).abs() > JUMP;
-        if self.tick.is_some() && (jump || (self.zoom_current - self.zoom_previous).abs() > ZOOM_JUMP || map != self.map) {
+        if self.tick.is_some() && (std::mem::take(&mut self.cut_next) || jump || (self.zoom_current - self.zoom_previous).abs() > ZOOM_JUMP || map != self.map) {
             self.cut(now);
             self.zoom_previous = self.zoom_current;
         }
@@ -389,6 +405,20 @@ fn pinned(n: (i32, i32)) -> (bool, bool) {
     let right = CAMERA.map_width().get() - CAMERA.view_width().get() + left;
     let bottom = below + CAMERA.map_height().get() - CAMERA.view_height().get() + top;
     (n.0 <= 0 || n.0 >= right, n.1 <= 0 || n.1 >= bottom)
+}
+
+/// F1 (original_look.rs, `switch`): while the window fades to the original's look (`on`), a
+/// still camera goes onto the game's whole pixel, where the original draws it: left up to a
+/// pixel off it (`Axis`), the scenery and the characters moved by that much (about 5 screen
+/// pixels in full screen on a Retina display) as the original's picture faded in over them.
+pub fn settle_for_original(on: bool) {
+    TRACK.with(|c| c.set(Track { settle: on, ..c.get() }));
+}
+
+/// Back from the original's look in the window (original_look.rs, `switch`): the next drawing
+/// starts on the game's whole pixel, where the original's last picture showed the camera.
+pub fn cut_next_drawing() {
+    TRACK.with(|c| c.set(Track { cut_next: true, ..c.get() }));
 }
 
 /// Before `draw_screen`'s original runs: sets the camera to the blended position, and the
@@ -564,7 +594,7 @@ mod tests {
             .iter()
             .map(|&m| {
                 let n = m as i32;
-                axis.tick(n, last, false, None);
+                axis.tick(n, last, false, None, false);
                 last = n;
                 assert!(axis.pos >= n as f64 && axis.pos < n as f64 + 1.0, "{} outside pixel {n}", axis.pos);
                 axis.pos
@@ -607,11 +637,11 @@ mod tests {
         let mut axis = Axis::at(500);
         for k in 1..=100 {
             let x = 500.0 + 0.3 * k as f64;
-            axis.tick(x as i32, (x - 0.3) as i32, false, Some(x));
+            axis.tick(x as i32, (x - 0.3) as i32, false, Some(x), false);
             assert_eq!(axis.pos, x);
         }
         for _ in 0..20 {
-            axis.tick(530, 530, false, None);
+            axis.tick(530, 530, false, None, false);
             assert_eq!(axis.pos, 530.0);
         }
     }
@@ -619,8 +649,29 @@ mod tests {
     #[test]
     fn at_the_map_edge_the_whole_pixel() {
         let mut axis = Axis::at(500);
-        axis.tick(501, 500, false, None);
-        axis.tick(502, 501, true, None);
+        axis.tick(501, 500, false, None, false);
+        axis.tick(502, 501, true, None, false);
         assert_eq!(axis.pos, 502.0);
+    }
+
+    #[test]
+    fn a_still_camera_settles_onto_its_pixel_for_the_original_look() {
+        // A scroll of whole pixels a tick that stops: the tracker rests ahead of the pixel.
+        let mut axis = Axis::at(500);
+        for n in 501..=520 {
+            axis.tick(n, n - 1, false, None, false);
+        }
+        for _ in 0..30 {
+            axis.tick(520, 520, false, None, false);
+        }
+        assert!(axis.pos > 520.5, "{}", axis.pos);
+        // The fade to the original's look: onto the whole pixel within 10 ticks, never past it.
+        let mut last = axis.pos;
+        for _ in 0..10 {
+            axis.tick(520, 520, false, None, true);
+            assert!(axis.pos <= last && axis.pos >= 520.0);
+            last = axis.pos;
+        }
+        assert_eq!(axis.pos, 520.0);
     }
 }
