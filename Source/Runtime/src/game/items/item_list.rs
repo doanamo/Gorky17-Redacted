@@ -492,6 +492,7 @@ pub fn draw(this: ItemList) -> Flow {
             draw_portrait(Some(rect), Some(sprite), ITEM_FRAME);
             fit_sprite_in_rect(rect, Some(sprite), ITEM_FRAME);
         });
+        crate::render::fonts::keep_inside(r.0, r.1, r.2, r.3);
         let owned = entry.count().get();
         if item.kind_number() == KIND_AMMO || owned > 1 {
             let colour = number_colour();

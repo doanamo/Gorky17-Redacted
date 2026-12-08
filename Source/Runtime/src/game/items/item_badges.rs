@@ -133,10 +133,12 @@ fn slot_item(rect: Rect) -> Option<(Item, Option<Hero>, bool)> {
 /// After `fit_sprite_in_rect` drew `sprite` in `rect`: the badges, when the rectangle is an item
 /// slot showing that item's picture.
 pub fn after_fit(rect: Rect, sprite: Option<SpriteSet>) {
+    let Some((item, hero, hand)) = slot_item(rect) else { return };
+    // The bag's count, drawn next, and the badges stay inside the picture.
+    crate::render::fonts::keep_inside(rect.left().get(), rect.top().get(), rect.right().get(), rect.bottom().get());
     if ORIGINAL_ITEM_BADGES.load(Ordering::Relaxed) {
         return;
     }
-    let Some((item, hero, hand)) = slot_item(rect) else { return };
     if sprite.is_none() || item.sprite().get() != sprite {
         return;
     }

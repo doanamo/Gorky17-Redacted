@@ -271,6 +271,34 @@ pub struct Letter {
     pub code: u8,
     pub char: char,
     pub colour: u16,
+    /// The last column its run's replacement may reach (`keep_inside`; i32::MAX: none).
+    pub limit: i32,
+}
+
+/// How far inside an item's picture its numbers stay, in game pixels: the game sets a stack's
+/// count and the level badges against the picture's right edge, its pixel digits a pixel or
+/// two from the scroll bar beside the bag and the item list; Jura's, as wide but brighter and
+/// sharper, looked as if they ran into it.
+const INSIDE: i32 = 4;
+
+/// The item pictures drawn this frame (left, top, right, bottom, in the target's pixels): text
+/// drawn in one is kept `INSIDE` its right edge.
+static BOXES: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
+
+/// An item's picture is drawn in rectangle left, top, right, bottom (item_badges.rs,
+/// item_list.rs): the numbers drawn in it stay inside its right edge.
+pub fn keep_inside(left: i32, top: i32, right: i32, bottom: i32) {
+    if enabled() {
+        let mut boxes = BOXES.lock().unwrap();
+        if boxes.len() < 256 {
+            boxes.push([left, top, right, bottom]);
+        }
+    }
+}
+
+/// The last column a letter whose cell starts at `x`, `y` (the target's pixels) may reach.
+fn limit_at(x: i32, y: i32) -> i32 {
+    BOXES.lock().unwrap().iter().rev().find(|b| (b[0]..=b[2]).contains(&x) && (b[1]..=b[3]).contains(&y)).map_or(i32::MAX, |b| b[2] - INSIDE)
 }
 
 /// The letters drawn since the renderer last took them.
@@ -309,7 +337,10 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
     let pitch = canvas.pitch().get();
     let (panel, row, column) = in_picture(pixels, pitch)?;
     let (w, h, key) = (glyph.width().get(), glyph.height().get(), glyph.key().get() as u8);
-    let (x, y) = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
+    let (ox, oy) = (canvas.origin_x().get(), canvas.origin_y().get());
+    // Item pictures are drawn at the coordinates text is (before the canvas's origin).
+    let limit = limit_at(x, y).saturating_add(ox + column);
+    let (x, y) = (x + ox, y + oy);
     let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
     let mut ink = Vec::new();
     for dy in 0..h {
@@ -327,7 +358,7 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
         }
     }
     let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
-    let letter = Letter { x: x + column, y: y + row, width: w, height: h, clip, font, code, char, colour: colour as u16 };
+    let letter = Letter { x: x + column, y: y + row, width: w, height: h, clip, font, code, char, colour: colour as u16, limit };
     Some(Drawn { pitch, letter, ink, panel })
 }
 
@@ -434,6 +465,7 @@ fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (boo
         code: code as u8,
         char,
         colour: 0,
+        limit: limit_at(x0, y0).saturating_add(column),
     };
     Some((letter, (panel, pitch), under))
 }
@@ -488,6 +520,7 @@ pub fn take_drawn(pitch: u32, columns: usize, rows: usize) -> Vec<Drawn> {
 /// Drops the letters waiting for the renderer (a frame shown without them).
 pub fn drop_drawn() {
     DRAWN.lock().unwrap().clear();
+    BOXES.lock().unwrap().clear();
 }
 
 /// The letters a twin shows drawn again, and what they are measured by.
@@ -766,7 +799,18 @@ pub fn pens(letters: &[Letter]) -> Vec<Option<(f32, f32)>> {
                 let narrow = if need < 0.95 { ((need / 0.05).round() * 0.05).max(0.7) } else { 1.0 };
                 let pen = pen * narrow;
                 let fit = if pen > 0.0 { (span / pen).clamp(0.9, 1.15) } else { 1.0 };
-                let left = first.x as f32 + (span - pen * fit) / 2.0;
+                let mut left = first.x as f32 + (span - pen * fit) / 2.0;
+                // In an item's picture: the last letter's ink kept inside its right edge, and
+                // no further right than the pixel run's (a wider run grew both ways).
+                let limit = word.iter().map(|l| l.limit).min().unwrap_or(i32::MAX);
+                let limit = if limit < i32::MAX { limit.min(first.x + span as i32) } else { limit };
+                if let (true, Some(&a), Some(l)) = (limit < i32::MAX, at.last(), word.last()) {
+                    let id = glyph(l.font, face, l.char);
+                    if let Some(o) = face.outline(id) {
+                        let right = left + (a + o.bounds.max.x * scaled.h_scale_factor()) * narrow * fit;
+                        left -= (right - (limit + 1) as f32).max(0.0);
+                    }
+                }
                 for (k, a) in at.into_iter().enumerate() {
                     pens[start + k] = Some((left + a * narrow * fit, narrow));
                 }
