@@ -258,6 +258,20 @@ fn draw_twin(twin: Twin) -> bool {
     let metal = s.ddraw.metal.take();
     *crate::platform::ddraw::TWIN_PICTURE.lock().unwrap() = Some(twin);
     TWIN.store(true, Relaxed);
+    // The game's cursor at the mouse's point of the 640 frame: the game's mouse is the wide
+    // frame's point (or, just back from the original's look, the 640 frame's until the window
+    // gives it again), and the cursor in the original's picture fading over the wide frame
+    // showed half the extra width off the Mac's, a ghost.
+    let mouse = (bridge::input::MOUSE_X.get(), bridge::input::MOUSE_Y.get());
+    let (x, y) = crate::platform::mac::window::mouse_in_narrow().map_or_else(
+        || {
+            let half = (crate::platform::mac::display::shown_width().saturating_sub(crate::game::widescreen::NARROW) / 2) as i32;
+            ((mouse.0 - half).clamp(0, crate::game::widescreen::NARROW as i32 - 1), mouse.1)
+        },
+        |(x, y)| (x as i32, y as i32),
+    );
+    bridge::input::MOUSE_X.set(x);
+    bridge::input::MOUSE_Y.set(y);
     crate::game::widescreen::as_original(|| {
         with_original_look(|| {
             let software = bridge::software::drawing_with_software();
@@ -271,6 +285,8 @@ fn draw_twin(twin: Twin) -> bool {
         })
     });
     TWIN.store(false, Relaxed);
+    bridge::input::MOUSE_X.set(mouse.0);
+    bridge::input::MOUSE_Y.set(mouse.1);
     let drawn = crate::platform::ddraw::TWIN_PICTURE.lock().unwrap().take().is_none();
     let s = crate::state();
     s.ddraw.metal = metal;

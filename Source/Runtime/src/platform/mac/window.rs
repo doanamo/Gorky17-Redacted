@@ -166,6 +166,16 @@ fn saved_position() -> Option<(i32, i32)> {
 static PROXY: OnceLock<EventLoopProxy<Request>> = OnceLock::new();
 /// Events not yet read by the game thread. Locked only for a moment on either side.
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+/// The mouse's last point as a point of a 640 frame shown in the window (`mouse_in_narrow`).
+static NARROW_MOUSE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+/// The mouse's last point in the window as a point of a 640 frame (the original's look),
+/// whatever the width of the frame shown: where the original's picture, which fades over a wide
+/// frame in its middle 640 at the same scale, has the cursor (render/original_look.rs). None
+/// before the mouse moved over the window (and in background runs).
+pub fn mouse_in_narrow() -> Option<(u32, u32)> {
+    *NARROW_MOUSE.lock().unwrap()
+}
 /// Signalled whenever an event joins EVENTS (`wait_events`).
 static EVENT_POSTED: Condvar = Condvar::new();
 static FOCUSED: AtomicBool = AtomicBool::new(false);
@@ -300,7 +310,9 @@ impl App {
         // Within the trap's margin (trap.rs, INSET) of an edge counts as the edge.
         let snap = (crate::platform::mac::trap::INSET + 1.0) * w.scale_factor();
         let edge = |v: f64, len: u32| if !crate::platform::mac::trap::holding() { v } else if v <= snap { 0.0 } else if v >= len as f64 - snap { len as f64 } else { v };
-        let (x, y) = to_picture(edge(x, size.width), edge(y, size.height), size.width, size.height);
+        let (x, y) = (edge(x, size.width), edge(y, size.height));
+        *NARROW_MOUSE.lock().unwrap() = Some(to_picture_of(crate::game::widescreen::NARROW, x, y, size.width, size.height));
+        let (x, y) = to_picture(x, y, size.width, size.height);
         self.post(Event::MouseMove(x, y));
     }
 
