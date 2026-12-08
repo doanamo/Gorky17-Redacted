@@ -296,9 +296,26 @@ pub fn keep_inside(left: i32, top: i32, right: i32, bottom: i32) {
     }
 }
 
-/// The last column a letter whose cell starts at `x`, `y` (the target's pixels) may reach.
+/// The last column a letter whose cell starts at `x`, `y` (the target's pixels) may reach: in an
+/// item picture noted this frame, or in a row of the weapon skills popup (its weapons' levels,
+/// drawn by the game at the row's upper right).
 fn limit_at(x: i32, y: i32) -> i32 {
-    BOXES.lock().unwrap().iter().rev().find(|b| (b[0]..=b[2]).contains(&x) && (b[1]..=b[3]).contains(&y)).map_or(i32::MAX, |b| b[2] - INSIDE)
+    let inside = |b: [i32; 4]| (b[0]..=b[2]).contains(&x) && (b[1]..=b[3]).contains(&y);
+    if let Some(b) = BOXES.lock().unwrap().iter().rev().find(|&&b| inside(b)) {
+        return b[2] - INSIDE;
+    }
+    use bridge::panel::{WEAPON_SKILL_ROW_COUNT, WEAPON_SKILL_ROWS, WEAPON_SKILLS, WEAPON_SKILLS_OPEN};
+    if WEAPON_SKILLS_OPEN.get() {
+        let (dx, dy) = (WEAPON_SKILLS.x().get() as i32, WEAPON_SKILLS.y().get() as i32);
+        for i in 0..WEAPON_SKILL_ROW_COUNT {
+            let r = WEAPON_SKILL_ROWS.rect(i);
+            let b = [r.left().get() + dx, r.top().get() + dy, r.right().get() + dx, r.bottom().get() + dy];
+            if inside(b) {
+                return b[2] - INSIDE;
+            }
+        }
+    }
+    i32::MAX
 }
 
 /// The letters drawn since the renderer last took them.
