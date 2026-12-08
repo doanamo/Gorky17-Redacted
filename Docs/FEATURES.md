@@ -77,7 +77,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Input
 - **Music off and on**: Cmd+M fades the music out or back in over a quarter of a second; effects, speech and videos keep playing. `audio.rs`. Off: `--no-music-toggle`.
 - **Quick save and load**: F5/Cmd+S and F9/Cmd+L, slot 31, with a fading toast, in the release's language. `quick_save.rs`. Off: `--no-quick-save` (no slot 31 either).
-- **Comparison screenshots**: F2 saves the moment as you see it and as the original draws it (software renderer, 640×480, original interface, even squares) into `Saves/Screenshots/`; F1 fades the screen to the other look. `comparison_shots.rs`, `original_look.rs`. Off: `--no-comparison-shots`.
+- **Comparison screenshots**: F2 saves the moment as you see it and as the original draws it (software renderer, 640×480, original interface, even squares) into `Saves/Screenshots/`; F1 fades to the other look. `original_look.rs`. Off: `--no-comparison-shots` (`--start-in-original-look`).
 - **Trackpad scrolling**: two fingers on the trackpad (or a mouse wheel) scroll the list under the pointer, following the fingers a row at a time: load and save menus, the bag, the item grid, weapon skills, the battle summary. `scroll_pan.rs`. Off: `--no-trackpad-scrolling`.
 
 ## Interface

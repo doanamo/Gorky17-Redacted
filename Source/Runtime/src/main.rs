@@ -827,6 +827,9 @@ fn main() {
     platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
     game::menus::comparison_shots::ENABLED.store(on("--comparison-shots"), Relaxed);
+    if on("--start-in-original-look") {
+        render::original_look::start_live();
+    }
     // The game draws the cursor into the picture with --deterministic or --background, so their
     // pictures hold it; --hardware-cursor forces the Mac's even then (tests).
     let hardware_cursor = flag("--hardware-cursor") || (on("--mac-cursor") && !flag("--deterministic") && !flag("--background"));

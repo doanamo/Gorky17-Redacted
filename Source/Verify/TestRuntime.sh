@@ -852,6 +852,12 @@ group_direct3d() {
     expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "original.bmp,revisited.bmp"
     expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{revisited,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
     expect "comparison shots: no trace but the toast" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d/Screens/frame_001200_full.bmp" "$d/ComparisonScreens/frame_001200_full.bmp" /dev/null 0 2>&1 | grep -oE 'box [0-9]+,[0-9]+-[0-9]+,[0-9]+|RESULT' | awk -F'[,-]' '/RESULT/ { done = 1 } /box/ { if ($4 > 60) bad = 1 } END { print !done ? "not compared" : bad ? "elsewhere" : "only the toast" }')" "only the toast"
+    # The battle started in the original's look (`start-in-original-look`, BattleStartOriginal.txt):
+    # its frame 1200 is flipped as with the Software Renderer (no full-size GPU
+    # picture saved with it, as in the look switch below), with no switch made.
+    use_battle_save "$d/BattleStartOriginal"; mkdir -p "$d/StartOriginalScreens"
+    run "$d/start_original.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --start-in-original-look --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartOriginalScreens" --screens-every 1200 --saves "$d/BattleStartOriginal"
+    expect "start in the original's look: frames saved" "$(ls "$d/StartOriginalScreens" | paste -sd, -) $(grep -c 'the window switches' "$d/start_original.txt")" "frame_001200.bmp 0"
     # F1 at 1140 and 1220 (BattleLookSwitch.txt): the window fades to the original's look (0.4 s;
     # the fade itself is the window's, display.rs' unit test), shows it alone by 1200 (frames
     # flipped as with the Software Renderer: no full-size GPU picture saved with them), and the

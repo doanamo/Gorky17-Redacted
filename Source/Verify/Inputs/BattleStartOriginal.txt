@@ -1,0 +1,9 @@
+# Battle.txt's walk into the first battle, for a game started in the original's look
+# (`start-in-original-look`; TestRuntime.sh, direct3d group): run with --load 1 from the battle
+# save, as the original's main menu has no Continue entry and Battle.txt's menu clicks miss there.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+200 move 120 340    # south-west of the party
+210 click left
+270 click left
+1100 move 250 330   # in the battle: a tile in reach (green)
+1110 click left     # Cole Sullivan walks there

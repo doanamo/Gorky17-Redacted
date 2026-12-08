@@ -763,6 +763,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Input",
+        name: "start-in-original-look",
+        default: "false",
+        kind: Kind::Switch,
+        description: "Starts the game in the original game's look, as if F1 had been pressed at the start; F1 switches to the port's look.",
+    },
+    Setting {
+        section: "Input",
         name: "trackpad-scrolling",
         default: "true",
         kind: Kind::Switch,
