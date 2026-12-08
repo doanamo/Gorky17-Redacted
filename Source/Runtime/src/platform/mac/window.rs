@@ -264,7 +264,7 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
             std::process::exit(0);
         })
         .expect("cannot start the game thread");
-    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None, saved_width: None, saved_position: None, saved_fullscreen: None };
+    let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None, saved_width: None, saved_position: None, saved_fullscreen: None, mouse: None };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("gorky17: the window's event loop failed: {e}");
     }
@@ -287,9 +287,23 @@ struct App {
     saved_position: Option<(i32, i32)>,
     /// The full-screen state last written to the registry.
     saved_fullscreen: Option<bool>,
+    /// The mouse's last point in the window (pixels), to give the game again when the frame's
+    /// width changes (`mouse_moved`).
+    mouse: Option<(f64, f64)>,
 }
 
 impl App {
+    /// The mouse at the window's point `(x, y)` (pixels): its point of the picture to the game.
+    fn mouse_moved(&self, x: f64, y: f64) {
+        let Some(w) = &self.window else { return };
+        let size = w.inner_size();
+        // Within the trap's margin (trap.rs, INSET) of an edge counts as the edge.
+        let snap = (crate::platform::mac::trap::INSET + 1.0) * w.scale_factor();
+        let edge = |v: f64, len: u32| if !crate::platform::mac::trap::holding() { v } else if v <= snap { 0.0 } else if v >= len as f64 - snap { len as f64 } else { v };
+        let (x, y) = to_picture(edge(x, size.width), edge(y, size.height), size.width, size.height);
+        self.post(Event::MouseMove(x, y));
+    }
+
     /// Makes the Mac cursor for the picture at the window's present scale: as many screen
     /// pixels per game pixel as the picture has (display.rs, `fit`), sized in points so a
     /// Retina screen shows it at full resolution; the hotspot at the mouse point.
@@ -501,7 +515,16 @@ impl ApplicationHandler<Request> for App {
                 self.cursor = picture;
                 self.make_cursor();
             }
-            Request::FrameWidthChanged => self.make_cursor(),
+            Request::FrameWidthChanged => {
+                self.make_cursor();
+                // The picture sits elsewhere in the window now (F1's switch of the look, a
+                // location in widescreen): the mouse, which has not moved, is at another point
+                // of it. Left at the game's old point until the mouse moved, the game's cursor
+                // showed off by the frames' difference.
+                if let Some((x, y)) = self.mouse {
+                    self.mouse_moved(x, y);
+                }
+            }
             Request::ToggleFullscreen => self.toggle_fullscreen(),
             Request::Destroy => {
                 self.display = None;
@@ -548,14 +571,8 @@ impl ApplicationHandler<Request> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let started = std::time::Instant::now();
                 self.set_cursor();
-                if let Some(w) = &self.window {
-                    let size = w.inner_size();
-                    // Within the trap's margin (trap.rs, INSET) of an edge counts as the edge.
-                    let snap = (crate::platform::mac::trap::INSET + 1.0) * w.scale_factor();
-                    let edge = |v: f64, len: u32| if !crate::platform::mac::trap::holding() { v } else if v <= snap { 0.0 } else if v >= len as f64 - snap { len as f64 } else { v };
-                    let (x, y) = to_picture(edge(position.x, size.width), edge(position.y, size.height), size.width, size.height);
-                    self.post(Event::MouseMove(x, y));
-                }
+                self.mouse = Some((position.x, position.y));
+                self.mouse_moved(position.x, position.y);
                 crate::testing::pacing::mouse_move(started.elapsed());
             }
             WindowEvent::MouseWheel { delta, .. } => {

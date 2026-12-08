@@ -113,6 +113,7 @@ Hard facts about running the recompiled game on macOS that the code doesn't show
 ### Mouse and keyboard
 - **The game reads input only from window messages** (no DirectInput) and identifies keys by **Windows scan code** in lParam, so messages must carry real set-1 scan codes and Windows' lParam bits; keys map from Mac keys by position (`keys.rs`, checked against the game's key table).
 - **Double-clicks** must be synthesised (the class has `CS_DBLCLKS`): Windows' 500 ms / 2 px rule. `TranslateMessage` produces `WM_CHAR` for ASCII and Latin-1. The window is the whole screen, so screen and client coordinates coincide.
+- **The mouse's point** is the window's point turned into the shown frame's pixels (`window.rs`, by where `display::fit_picture` puts a frame of that width). When the shown frame's width changes (F1's switch of the look, a wide location in full screen) the mouse's last point is turned again and given to the game: Windows sends a move only when the mouse moves, and left at the old frame's point the game's cursor showed off by the frames' difference (in the original's look, drawn by the game) until it moved. A point on the black bars beside a 640 frame goes to the picture's edge, and the cursor trap (`trap.rs`) puts the Mac's cursor there.
 - **Check:** golden run (`GoldenRun.txt`, `TestRuntime.sh` `golden` group): menu navigation, input messages, picture hashes, identical logs.
 
 ### New game and the loading thread
