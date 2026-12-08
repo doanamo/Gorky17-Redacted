@@ -483,6 +483,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "short-boss-stuns",
+        default: "false",
+        kind: Kind::Switch,
+        description: "The same for bosses only: they are stunned for their next turn only, other enemies for two (unless short-stuns is on). Off: as the original, two turns.",
+    },
+    Setting {
+        section: "Difficulty",
         name: "stun-resistance",
         default: "true",
         kind: Kind::Switch,

@@ -13,8 +13,9 @@
 //! **The hook** (`replace` on `fighter_start_state`): when it starts frozen or tranquilized on
 //! an enemy in the player's turn, the count is set to 1. Heroes, and states started in the
 //! enemies' turn (the enemies' own weapons), keep the original's counts. Any stun started on a
-//! fighter that is not a hero then goes to stun_resistance.rs, which shares this hook. An opt-in:
-//! `--short-stuns`.
+//! fighter that is not a hero then goes to stun_resistance.rs, which shares this hook. Opt-ins:
+//! `--short-stuns` for every enemy, `--short-boss-stuns` for the bosses only (enemy_health.rs
+//! notes them at the battle's start), the others keeping the original's two turns.
 
 use bridge::battle::ENEMY_TURN_RUNNING;
 use bridge::characters::Character;
@@ -25,7 +26,7 @@ use bridge::{Flow, place};
 /// then one turn for a stunned enemy, and the stun noted for its resistance (stun_resistance.rs).
 pub fn start(target: Character, kind: u32, attacker: u32) -> Flow<u32> {
     let state = crate::state();
-    if !(state.short_stuns || state.stun_resistance) || !matches!(kind, STATE_FROZEN | STATE_TRANQUILIZED) {
+    if !(state.short_stuns || state.short_boss_stuns || state.stun_resistance) || !matches!(kind, STATE_FROZEN | STATE_TRANQUILIZED) {
         return Flow::RunOriginal;
     }
     if super::stun_resistance::resisted_start(target, kind) {
@@ -35,9 +36,11 @@ pub fn start(target: Character, kind: u32, attacker: u32) -> Flow<u32> {
     if started == 0 || target.object().is_hero_class() {
         return Flow::Done(started);
     }
-    if state.short_stuns && ENEMY_TURN_RUNNING.get() == 0 {
+    let short = state.short_stuns || (state.short_boss_stuns && super::enemy_health::is_boss(target));
+    if short && ENEMY_TURN_RUNNING.get() == 0 {
         let (count, what) = if kind == STATE_FROZEN { (target.frozen(), "frozen") } else { (target.tranquilized(), "tranquilized") };
-        eprintln!("gorky17: stun turns: {:x} {what} {} -> 1 turn", place(target), count.get());
+        let boss = if state.short_stuns { "" } else { " (boss)" };
+        eprintln!("gorky17: stun turns: {:x}{boss} {what} {} -> 1 turn", place(target), count.get());
         count.set(1);
     }
     super::stun_resistance::stunned(target, kind);

@@ -12,7 +12,8 @@
 //! battle the bosses are the enemies with the highest maximum health (one monster, or both
 //! Incubi); the others are minions and are scaled as any enemy. The last battle
 //! (`05__lab_thelastbattle`) is not marked, so its monster, the fighter `schizo` (Mutated
-//! Dobrovsky), is a boss by name.
+//! Dobrovsky), is a boss by name. The bosses are noted for the battle (`is_boss`, which
+//! stun_turns.rs asks), whatever the health scales.
 //!
 //! **Only enemies:** a fighter is scaled when the game puts it on the enemies' side
 //! (`WorldObject::is_enemy`, which `enemy_turn_update` asks for the enemies' turn). Everyone else
@@ -38,15 +39,19 @@
 //! instead of its 75, to stand the enemies' extra health and harder hits (`enemy_damage.rs`),
 //! unless `--no-tougher-enemies`.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bridge::battle::BATTLE_RUNNING;
 use bridge::characters::Character;
 use bridge::program::CURRENT_LEVEL;
-use bridge::Var;
+use bridge::{Place, Var, place};
 
 /// A level was made since the last tick: its battle (if it is one) is not scaled yet.
 static NEW_LEVEL: AtomicBool = AtomicBool::new(false);
+
+/// The bosses of the current battle. Locked only briefly, never across a call into game code.
+static BOSSES: Mutex<Vec<Place>> = Mutex::new(Vec::new());
 
 /// The most enemies one battle scales (the largest has 9). A fixed array, not a Vec: the
 /// fighters' methods are game code, which an exception may leave by longjmp.
@@ -64,9 +69,15 @@ const TERMINAL_HEALTH: i32 = 150;
 /// Entry hook on `level_init`: a level is being made.
 pub fn level_made() {
     NEW_LEVEL.store(true, Ordering::Relaxed);
+    BOSSES.lock().unwrap().clear();
 }
 
-/// In the location's tick: the first tick of a new battle scales its enemies.
+/// True when the fighter is a boss of the current battle.
+pub fn is_boss(fighter: Character) -> bool {
+    BOSSES.lock().unwrap().contains(&place(fighter))
+}
+
+/// In the location's tick: the first tick of a new battle notes its bosses and scales its enemies.
 pub fn tick() {
     if NEW_LEVEL.swap(false, Ordering::Relaxed) && BATTLE_RUNNING.get() != 0 {
         let state = crate::state();
@@ -75,9 +86,6 @@ pub fn tick() {
 }
 
 fn scale(enemy_scale: f32, boss_scale: f32, terminal_health: bool) {
-    if enemy_scale == 1.0 && boss_scale == 1.0 && !terminal_health {
-        return;
-    }
     let Some(level) = CURRENT_LEVEL.get() else { return };
     let boss_battle = level.boss_battle().get_checked().is_some_and(|v| v.get() != 0);
     let mut enemies: [Option<Enemy>; MOST] = [None; MOST];
@@ -106,6 +114,12 @@ fn scale(enemy_scale: f32, boss_scale: f32, terminal_health: bool) {
             continue;
         }
         let boss = (boss_battle && old_max == strongest) || object.is_named(b"schizo");
+        if boss {
+            BOSSES.lock().unwrap().push(place(fighter));
+        }
+        if enemy_scale == 1.0 && boss_scale == 1.0 {
+            continue;
+        }
         let factor = if boss { boss_scale } else { enemy_scale };
         let (new_health, new_max) = (scaled(old_health, factor), scaled(old_max, factor));
         health.set(new_health);

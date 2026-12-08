@@ -206,6 +206,9 @@ pub struct State {
     /// --short-stuns: the player's freezing and tranquilizing weapons stun an enemy for one
     /// turn (stun_turns.rs; by default two, as the original).
     pub short_stuns: bool,
+    /// --short-boss-stuns: the same for the bosses only (stun_turns.rs; the other enemies keep
+    /// the original's two turns unless --short-stuns).
+    pub short_boss_stuns: bool,
     /// --no-stun-resistance: an enemy can be frozen and tranquilized again and again, as the
     /// original (stun_resistance.rs; by default once each a battle).
     pub stun_resistance: bool,
@@ -933,6 +936,7 @@ fn game() {
         enemy_gap: setting("--enemy-gap", |v| v.parse().ok().filter(|v: &u32| *v <= 100)),
         aggressive_enemies: on("--aggressive-enemies"),
         short_stuns: on("--short-stuns"),
+        short_boss_stuns: on("--short-boss-stuns"),
         stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
         stun_guns: on("--stun-gun-darts"),
