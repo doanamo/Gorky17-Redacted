@@ -88,7 +88,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Item list stays open** when the active hero changes. `panel_hero.rs`. Off: `--no-keep-item-list`.
 - **Next bandage stays picked** after an item is used out of battle. `item_reuse.rs`. Off: `--no-keep-item-picked`.
 - **Item tooltips** show damage, level, shields or HP. `item_tooltip.rs`. Off: `--no-item-stats` (the original's name, level or HP).
-- **Weapon badges** on item pictures (inventory, battle panel's weapon slot, item grid): damage in red at the upper left (none for the Decoy, which deals none), the hero's level in yellow at the lower right; the hand slots also show how many the hero has, as the bag does. `item_badges.rs`. Off: `--no-item-badges`.
+- **Weapon badges** on item pictures (inventory, battle panel's weapon slot, item grid): damage in red at the upper left (none for the Decoy, which deals none), the hero's level in yellow at the lower right; the hand slots also show how many the hero has, as the bag does; stack counts read "x13", apart from the ammo, charges, damage and level numbers. `item_badges.rs`. Off: `--no-item-badges`.
 - **Tooltip at the right edge** goes left of the cursor, not over it. `item_tooltip.rs`. Off: `--no-tooltip-left-at-edge`.
 - **Turn marks** on the battle panel's portraits, as the inventory has them: bars once a hero has moved or acted, greyed when out of action points. `portrait.rs`. Off: `--no-turn-marks`.
 - **Click cancels a target mode** without the panel acting on it. `aim.rs`. Off: `--no-click-cancels-aim`.

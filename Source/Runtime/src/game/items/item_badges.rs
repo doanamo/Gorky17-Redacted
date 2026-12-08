@@ -30,6 +30,7 @@ use crate::game::items::item_list::number_colour;
 use crate::game::items::item_order::DECOY_CLASS;
 use crate::game::items::item_tooltip::{damage_colour, level_text, weapon_damage};
 use bridge::canvas::{draw_text, text_width};
+use bridge::{Flow, GameStr};
 use bridge::heroes::{ACTIVE_HERO, Hero};
 use bridge::inventory::{BAG_CELL_COUNT, BAG_CELLS, HAND_SLOT, INVENTORY_BAG, INVENTORY_BAG_COUNT, INVENTORY_HERO};
 use bridge::items::{Item, KIND_AMMO, PLACE_BAG};
@@ -82,6 +83,36 @@ pub fn draw(item: Item, hero: Option<Hero>, left: i32, top: i32, right: i32, bot
     }
 }
 
+/// Draws stack count `count` (its digits) as "x13", the digits where the game puts them (their
+/// left edge at `x`) and the x before them, so a count reads apart from the ammo, charges,
+/// damage and level numbers; the game's plain digits with `--no-item-badges`.
+pub fn draw_count(x: i32, y: i32, count: &[u8], colour: u32) {
+    if ORIGINAL_ITEM_BADGES.load(Ordering::Relaxed) {
+        with_game_str(count, |text| draw_text::original(COUNT_FONT, x, y, text, colour, true));
+        return;
+    }
+    let marked = [b"x", count].concat();
+    let shift = with_game_str(&marked, |text| text_width(COUNT_FONT, text)) - with_game_str(count, |text| text_width(COUNT_FONT, text));
+    with_game_str(&marked, |text| draw_text::original(COUNT_FONT, x - shift, y, text, colour, true));
+}
+
+/// Where the inventory screen's draw sets a bag cell's stack count (`COUNT_FONT`): its left
+/// edge this far from the cell's right, `COUNT_DY` below its top.
+const BAG_COUNT_DX: i32 = 10;
+
+/// Hook on `draw_text`: the bag's stack counts (`BAG_COUNT_DX`), drawn by `draw_count`.
+pub fn text(font: u32, x: i32, y: i32, text: GameStr, colour: u32, shadow: bool) -> Flow {
+    let count = font == COUNT_FONT
+        && shadow
+        && (0..BAG_CELL_COUNT).map(|i| BAG_CELLS.rect(i)).any(|r| x == r.right().get() - BAG_COUNT_DX && y == r.top().get() + COUNT_DY);
+    let digits = if count { text.to_bytes() } else { Vec::new() };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return Flow::RunOriginal;
+    }
+    draw_count(x, y, &digits, colour);
+    Flow::Done(())
+}
+
 /// How many of a hand item's sort its hero has: the one in the hand and those in the bag with
 /// the same item id (for ammo, the counts), as `item_list_fill_and_sort` counts the bag's.
 fn hand_count(item: Item, hero: Hero) -> i32 {
@@ -107,7 +138,7 @@ fn draw_hand_count(item: Item, hero: Hero, top: i32, right: i32) {
     if item.kind_number() != KIND_AMMO && count < 2 {
         return;
     }
-    with_game_str(count.to_string().as_bytes(), |text| draw_text(COUNT_FONT, right - COUNT_DX, top + COUNT_DY, text, number_colour(), true));
+    draw_count(right - COUNT_DX, top + COUNT_DY, count.to_string().as_bytes(), number_colour());
 }
 
 /// The item and its hero shown in `rect`, when it is one of the game's item slots, and whether

@@ -45,7 +45,7 @@
 
 use crate::state;
 use bridge::battle::{BATTLE_RUNNING, enter_aim_mode, enter_battle_give_item_mode, enter_battle_use_item_mode, enter_give_item_mode, enter_use_item_mode};
-use bridge::canvas::{draw_text, draw_text_centred};
+use bridge::canvas::draw_text_centred;
 use bridge::heroes::{ACTIVE_HERO, Hero, draw_portrait, hero_update_held, hero_weapon_listed};
 use bridge::input::{LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, mouse_button_pressed};
 use bridge::interface::item_tooltip_set;
@@ -95,8 +95,7 @@ const KEEP_BOTTOM: i32 = 40;
 const SCROLL_DX: i32 = 81;
 const SCROLL_DY: i32 = 26;
 const SCROLL_TRACK: i32 = 175 - 29;
-/// The fonts of the counts in the cells and of the charges and ammo.
-const COUNT_FONT: u32 = 3;
+/// The font of the charges and ammo (the counts': item_badges.rs, `draw_count`).
 const CHARGES_FONT: u32 = 2;
 /// Where a cell's count is (from its right and its top), its battery or ammo frame and the
 /// charges' or ammo's number (from its left and its top: the panel's places in its weapon slot).
@@ -496,7 +495,7 @@ pub fn draw(this: ItemList) -> Flow {
         let owned = entry.count().get();
         if item.kind_number() == KIND_AMMO || owned > 1 {
             let colour = number_colour();
-            with_game_str(owned.to_string().as_bytes(), |text| draw_text(COUNT_FONT, r.2 - COUNT_DX, r.1 + COUNT_DY, text, colour, true));
+            crate::game::items::item_badges::draw_count(r.2 - COUNT_DX, r.1 + COUNT_DY, owned.to_string().as_bytes(), colour);
         }
         draw_charges(item, r);
         if let Some(hero) = ACTIVE_HERO.get() {

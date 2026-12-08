@@ -252,7 +252,7 @@ pub fn menu_font_new(this: MenuFont, name: GameStr, width: u32, height: u32, siz
 pub fn draw_menu_text(this: MenuFont, x: f32, y: f32, text: GameStr, scale: f32, colour: u32, flag: u32);
 
 /// Draws a text in a font on the text canvas (text_canvas) at x, y in a colour (the screen's pixel format), with a shadow when asked (f_00435820 twice).
-#[game_function(0x0047_b4e0, cdecl, guess)]
+#[game_function(0x0047_b4e0, cdecl, guess, hook = replace)]
 pub fn draw_text(font: u32, x: i32, y: i32, text: GameStr, colour: u32, shadow: bool);
 
 /// The width of a text in a font, in pixels.
