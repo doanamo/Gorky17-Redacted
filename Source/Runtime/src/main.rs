@@ -83,6 +83,9 @@
 //!   --level <name>     start in a location or battle (a folder of dat/, e.g. 03_museum or
 //!                      04__city_hotelentrance) instead of the main menu: a new game, then
 //!                      that place, as the developer console's `level` (console.rs)
+//!   --skip-videos      no video at all: the start-up videos are hidden as with
+//!                      --skip-intro-videos and every other one ends at once, as with
+//!                      --skip-videos-after 0 (a setting, skip-videos)
 //!   --skip-videos-after <seconds>  every video ends after that long, as if it ended there
 //!                      (its duration is reported shorter): the game plays every video and goes
 //!                      on as after its end; for quicker test runs (amstream.rs). (Escape would
@@ -206,8 +209,8 @@ pub struct State {
     /// --short-stuns: the player's freezing and tranquilizing weapons stun an enemy for one
     /// turn (stun_turns.rs; by default two, as the original).
     pub short_stuns: bool,
-    /// --short-boss-stuns: the same for the bosses only (stun_turns.rs; the other enemies keep
-    /// the original's two turns unless --short-stuns).
+    /// --no-short-boss-stuns: a boss's stun lasts two turns, as the original (stun_turns.rs; by
+    /// default one for the bosses, while the other enemies keep two unless --short-stuns).
     pub short_boss_stuns: bool,
     /// --no-stun-resistance: an enemy can be frozen and tranquilized again and again, as the
     /// original (stun_resistance.rs; by default once each a battle).
@@ -541,7 +544,8 @@ pub struct State {
     pub crash_test: Option<String>,
     /// --save-sound <file>: the game's sound, mixed, saved as WAV at the end (miles.rs).
     pub save_sound: Option<std::path::PathBuf>,
-    /// --skip-videos-after <seconds>: every video ends after that long (amstream.rs).
+    /// --skip-videos-after <seconds>: every video ends after that long (amstream.rs); 0 with
+    /// --skip-videos.
     pub skip_videos_after: Option<std::time::Duration>,
     stop_at_winmain: bool,
     pub k32: platform::kernel32::Kernel32,
@@ -1061,13 +1065,13 @@ fn game() {
         quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
         crash_test: value("--crash-test").filter(|k| ["panic", "fault", "fatal", "native", "abort"].contains(&k.as_str())),
         save_sound: value("--save-sound").map(std::path::PathBuf::from),
-        skip_videos_after: value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64),
+        skip_videos_after: if on("--skip-videos") { Some(std::time::Duration::ZERO) } else { value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64) },
         stop_at_winmain: flag("--stop-at-winmain"),
         k32: platform::kernel32::Kernel32::new(),
         files: {
             platform::files::move_old_saves(&saves);
             let mut files = platform::files::Files::new(game, saves);
-            if on("--skip-intro-videos") {
+            if on("--skip-intro-videos") || on("--skip-videos") {
                 files.hidden = platform::files::INTRO_VIDEOS.to_vec();
             }
             files

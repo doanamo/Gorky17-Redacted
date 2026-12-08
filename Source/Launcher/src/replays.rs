@@ -136,7 +136,7 @@ pub fn start(program: &Path, root: &Path, game: &Path, replay: &Replay, turn: &T
     copy_folder(&replay.folder, &copy).map_err(|e| format!("copying the replay: {e}"))?;
     std::fs::create_dir_all(work.join("Saves")).map_err(|e| e.to_string())?;
     let mut command = Command::new(program);
-    command.current_dir(root).args(["--skip-intro-videos", "--skip-videos-after", "0", "--skip-dialogues"]);
+    command.current_dir(root).args(["--skip-videos", "--skip-dialogues"]);
     command.arg("--saves").arg(work.join("Saves")).arg("--replay").arg(&copy).arg("--settings").arg(copy.join("Settings.ini"));
     command.arg("--game-folder").arg(game);
     if replay.new_game {

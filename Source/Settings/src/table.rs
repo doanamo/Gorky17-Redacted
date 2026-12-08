@@ -484,9 +484,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Difficulty",
         name: "short-boss-stuns",
-        default: "false",
+        default: "true",
         kind: Kind::Switch,
-        description: "The same for bosses only: they are stunned for their next turn only, other enemies for two (unless short-stuns is on). Off: as the original, two turns.",
+        description: "Darts, stun grenades, the Stun Gun and the nitrogen thrower stun a boss for its next turn only; other enemies for two, unless short-stuns is on. Off: as the original, two turns.",
     },
     Setting {
         section: "Difficulty",
@@ -837,6 +837,13 @@ pub const SETTINGS: &[Setting] = &[
         default: "false",
         kind: Kind::Switch,
         description: "Skips the start-up videos.",
+    },
+    Setting {
+        section: "Video",
+        name: "skip-videos",
+        default: "false",
+        kind: Kind::Switch,
+        description: "Skips every video: the start-up videos and the story's cutscenes. Off: they play (start-up videos as skip-intro-videos says).",
     },
     Setting {
         section: "Video",

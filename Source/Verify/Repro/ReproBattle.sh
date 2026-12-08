@@ -48,4 +48,4 @@ fi
 rm -rf Build/Repro/Saves
 mkdir -p Build/Repro/Saves
 for f in $FILES; do cp "$KEPT/$f" Build/Repro/Saves/; done
-exec "$P" --skip-intro-videos --saves Build/Repro/Saves --input "${INPUT:-Source/Verify/Inputs/Battle.txt}" "$@" --game-folder "$game"
+exec "$P" --skip-videos --saves Build/Repro/Saves --input "${INPUT:-Source/Verify/Inputs/Battle.txt}" "$@" --game-folder "$game"

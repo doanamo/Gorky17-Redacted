@@ -353,11 +353,11 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             // (this, out STREAM_TIME): 100 ns units, 64 bits.
             let st = am.stream(this).expect("stream");
             let (mut duration, started) = (st.video.as_ref().map_or(0.0, |v| v.duration), st.started);
-            // --skip-videos-after: a shorter duration. The game's player (play_video,
+            // --skip-videos-after (0 with --skip-videos): a shorter duration. The game's player (play_video,
             // f_00436ae0) ends a video when GetTime reaches GetDuration, as at its real end.
             if let Some(after) = s.skip_videos_after.map(|d| d.as_secs_f64()).filter(|&a| a < duration) {
                 if method == "GetDuration" && trace {
-                    eprintln!("  video ends after {after:.1} s of {duration:.1} s (--skip-videos-after)");
+                    eprintln!("  video ends after {after:.1} s of {duration:.1} s (--skip-videos-after or --skip-videos)");
                 }
                 duration = after;
             }

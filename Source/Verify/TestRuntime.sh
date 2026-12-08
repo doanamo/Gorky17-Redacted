@@ -772,18 +772,18 @@ group_aim() {
         --repair-items "$stun_items" --saves "$d/StunOriginalLoad" --no-stun-resistance --short-stuns
     expect "aim: stunned again, one turn each"      "$(stun_lines "$d/stun_original.txt")" \
         "stun turns: tranquilized 2 -> 1 turn|stun turns: tranquilized 2 -> 1 turn"
-    # --short-boss-stuns cuts a boss's stun only: the battle save's spider, frozen through
-    # --repair-items (fighter_start_state, as a hit) once BattleStunTwice.txt has started the
-    # battle, keeps its two turns; in the Incubi's boss
-    # fight, an Incubus frozen the same way gets one.
+    # By default (short-boss-stuns) only a boss's stun is cut: the battle save's spider, frozen
+    # through --repair-items (fighter_start_state, as a hit) once BattleStunTwice.txt has started
+    # the battle, keeps its two turns; in the Incubi's boss fight, an Incubus frozen the same way
+    # gets one.
     use_battle_save "$d/StunBossOnlyLoad"
     run "$d/stun_boss_only.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-frames 1040 \
-        --repair-items "1000;state 01b_sfinks 2" --saves "$d/StunBossOnlyLoad" --no-stun-resistance --short-boss-stuns
+        --repair-items "1000;state 01b_sfinks 2" --saves "$d/StunBossOnlyLoad" --no-stun-resistance
     expect "aim: a minion's stun as the original"  "$(grep -E '^gorky17: (stun turns|repair): ' "$d/stun_boss_only.txt" | sed -E 's/^gorky17: //; s/: [0-9a-f]+ /: /' | paste -sd'|' -)" \
         "repair: 01b_sfinks: state 2 started"
     mkdir -p "$d/StunBossSaves"
-    run "$d/stun_boss.txt" --deterministic --skip-intro-videos --skip-dialogues --level 05__lab_incubus --quit-after-frames 900 \
-        --repair-items "800;state incubus 2" --saves "$d/StunBossSaves" --no-stun-resistance --short-boss-stuns
+    run "$d/stun_boss.txt" --deterministic --skip-videos --skip-dialogues --level 05__lab_incubus --quit-after-frames 900 \
+        --repair-items "800;state incubus 2" --saves "$d/StunBossSaves" --no-stun-resistance
     expect "aim: a boss's stun cut to one turn"    "$(grep -E '^gorky17: (stun turns|repair): ' "$d/stun_boss.txt" | sed -E 's/^gorky17: //; s/: [0-9a-f]+ /: /' | paste -sd'|' -)" \
         "stun turns: (boss) frozen 2 -> 1 turn|repair: incubus: state 2 started"
 }

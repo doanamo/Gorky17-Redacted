@@ -77,8 +77,8 @@ pub struct Files {
     /// File mappings: the file handle they map.
     mappings: Vec<Option<u32>>,
     /// File names (lowercase, without folder) CreateFileA reports as not found: the start-up
-    /// videos with --skip-intro-videos (main.rs), so the game skips them the way it skips the
-    /// ones GOG's version lacks.
+    /// videos with --skip-intro-videos or --skip-videos (main.rs), so the game skips them the
+    /// way it skips the ones GOG's version lacks.
     pub hidden: Vec<&'static str>,
 }
 
@@ -261,7 +261,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
             });
             if crate::state().trace {
                 let what = match (result == INVALID_HANDLE_VALUE, *last_error) {
-                    (true, ERROR_FILE_NOT_FOUND) if hidden => "not found (hidden: --skip-intro-videos)".to_string(),
+                    (true, ERROR_FILE_NOT_FOUND) if hidden => "not found (hidden: --skip-intro-videos or --skip-videos)".to_string(),
                     (true, ERROR_FILE_NOT_FOUND) => "not found".to_string(),
                     (true, e) => format!("error {e}"),
                     (false, _) if write => "opened for writing".to_string(),
