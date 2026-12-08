@@ -108,6 +108,48 @@ const LOCKED_PITCH: u32 = 0x0053_d664;
 const LOCKED_WIDTH: crate::Var<u32> = crate::Var::at(0x0053_d52c);
 const LOCKED_ROWS: crate::Var<u32> = crate::Var::at(0x0053_d530);
 const LOCKED_ROW_BYTES: crate::Var<u32> = crate::Var::at(0x0053_d534);
+/// The render target lock_render_target locked (its surface; 0 again once unlock_render_target
+/// released it).
+const LOCKED_TARGET: crate::Var<u32> = crate::Var::at(0x0054_b1a4);
+/// The pixels of the locked render target (lock_render_target sets them).
+const CANVAS_PIXELS: crate::Var<u32> = crate::Var::at(0x0054_b1e4);
+/// The rasterizer's target: depths, pixels and pitch (`rasterizer_target`). Unlocking leaves them,
+/// so outside a lock they are 0 or the last lock's.
+const RASTER_TARGET: [crate::Var<u32>; 3] = [crate::Var::at(0x0063_e094), crate::Var::at(0x0063_e090), crate::Var::at(0x0063_e08c)];
+
+/// Sets the rasterizer's target (the depth copy, the pixels, the pitch). `draw_sprite` sets it for
+/// a sprite at a depth of its own and otherwise draws into the one an earlier drawing set.
+#[game_function(0x0043_8b40, cdecl, sure)]
+fn rasterizer_target(depths: u32, pixels: u32, pitch: u32);
+
+/// Runs `draw`, the port's own drawing through the game's helpers, where the Software Renderer
+/// may find no target: the game points the rasterizer at the locked render target before it draws
+/// with it, but a hook may draw where the game draws nothing with it (the inventory screen draws
+/// its pictures through the canvas alone and never sets the rasterizer's target: a sprite there
+/// wrote through a null pointer, a fatal error). With the Software Renderer the target is locked
+/// unless a lock is held and the rasterizer pointed at it for `draw` (as `draw_sprite` does for a
+/// sprite at a depth of its own), then both are put back. With Direct3D `draw` runs as it is.
+/// Nothing is drawn if the lock fails.
+pub fn with_target_locked(draw: impl FnOnce()) {
+    if !drawing_with_software() {
+        draw();
+        return;
+    }
+    let lock_here = LOCKED_TARGET.get() == 0;
+    if lock_here && !crate::renderer::lock_render_target(LOCKED_POINTER, LOCKED_PITCH, 0, 0) {
+        return;
+    }
+    let kept = RASTER_TARGET.map(|v| v.get());
+    rasterizer_target(DEPTH_COPY.get(), CANVAS_PIXELS.get(), DEPTH_COPY_PITCH.get());
+    draw();
+    for (v, k) in RASTER_TARGET.iter().zip(kept) {
+        v.set(k);
+    }
+    if lock_here {
+        crate::renderer::unlock_render_target();
+    }
+}
+
 /// The render states the drawing helpers remember (current texture 0x51c9d4, texture addressing
 /// 0x51c9a4, the depth settings apply_device sets to 1 for the Software Renderer, ...): a drawing
 /// with the Software Renderer changes them without telling Direct3D, so they are put back after.

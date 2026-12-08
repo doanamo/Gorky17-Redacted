@@ -860,6 +860,11 @@ group_direct3d() {
     run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch"
     expect "look switch: original's, then port's" "$(grep -oE 'the window switches to the [a-z]+.s look' "$d/look_switch.txt" | paste -sd, -)" "the window switches to the original's look,the window switches to the port's look"
     expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001200.bmp,frame_001280.bmp,frame_001280_full.bmp,frame_001280_shown.bmp"
+    # F1 in the inventory (InventoryLookSwitch.txt): the original's look and its message drawn
+    # with the Software Renderer on a screen that never set the rasterizer's target, to the end.
+    use_battle_save "$d/InventoryLookSwitch"
+    run "$d/inventory_look_switch.txt" --deterministic --skip-intro-videos --metal --load 1 --input Source/Verify/Inputs/InventoryLookSwitch.txt --quit-after-frames 360 --saves "$d/InventoryLookSwitch"
+    expect "look switch in the inventory: to the end" "$code $(grep -oE "the window switches to the [a-z]+.s look|fatal" "$d/inventory_look_switch.txt" | paste -sd, -)" "4 the window switches to the original's look"
     use_battle_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
     same "direct3d: --texture-scale 1" "$(frames "$d/direct3d_textures1.txt" | grep -E '^  frame 1200:' | awk '{print $NF}')"

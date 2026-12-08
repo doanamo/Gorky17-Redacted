@@ -79,7 +79,7 @@ pub fn font() -> Option<MenuFont> {
 }
 
 /// Draws the toast, if one is showing (hook on `tooltip_draw`, before the tooltip); not into a
-/// picture in the original's look (render/original_look.rs).
+/// picture in the original's look (render/original_look.rs), though into the window in it.
 pub fn draw_toast() {
     if crate::render::original_look::drawing_twin() {
         return;
@@ -99,7 +99,9 @@ pub fn draw_toast() {
         let x: f32 = TOAST_X + width * TOAST_SCALE / 2.0;
         push_blend_mode();
         set_blend_mode(BLEND_ADD);
-        draw_menu_text(font, x, TOAST_Y, text, TOAST_SCALE, colour, 0);
+        // The window in the original's look draws with the Software Renderer, and some screens
+        // call `tooltip_draw` with the render target unlocked (the inventory).
+        bridge::software::with_target_locked(|| draw_menu_text(font, x, TOAST_Y, text, TOAST_SCALE, colour, 0));
         pop_blend_mode();
     });
 }

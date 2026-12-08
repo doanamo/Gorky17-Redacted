@@ -1323,8 +1323,11 @@ impl Gpu {
         }
         if let Some(alpha) = fade {
             // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
-            // width, black beside it.
+            // width, black beside it. In the picture's rectangle again: the letters are drawn
+            // over the whole target, and after them the fade stretched the original's picture
+            // across a full screen wider than 4:3.
             let params = [alpha, crate::game::widescreen::NARROW as f32 / columns.width as f32, (h as f32 / HEIGHT as f32).floor().max(1.0), 0.0];
+            encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
             encoder.setRenderPipelineState(&self.fade);
             // SAFETY: as above, with the fade's texture and its 16-byte `FadeParams`.
             unsafe {
@@ -1339,7 +1342,8 @@ impl Gpu {
 
     /// The pixel fonts' letters drawn again (render/fonts.rs) into `target`: their picture's
     /// corner at `x`, `y` and `scale` of `target`'s pixels a pixel of it; each from the atlas onto
-    /// whole pixels, cut to its clip rectangle, in its colour.
+    /// whole pixels, cut to its clip rectangle, in its colour. Leaves the viewport on the whole
+    /// target.
     fn draw_letters(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, letters: &Shown, (x, y, scale): (f32, f32, f32)) {
         use crate::render::fonts;
         let mut atlas = self.atlas.borrow_mut();
