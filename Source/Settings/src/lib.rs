@@ -4,9 +4,11 @@
 //!
 //! **The player's file** is `Settings.ini` in the saves folder (`Saves/Settings.ini`). Nothing
 //! tracks it: the game (in a run that isn't in the background) and the launcher write it from
-//! the table (`file_text`), every setting with its description, keeping the player's values
-//! (`Document`). A setting it leaves out or empty takes its default, so a file written by an
-//! older version gets each newer setting at its default; a setting this version doesn't know is
+//! the table (`file_text`), every setting with its description and default, keeping the player's
+//! values (`Document`). Only a setting that differs from its default is given a value: one left
+//! out or empty takes its default, so a file written by an older version gets each newer setting,
+//! and each changed default, as this version has it (a value an older version wrote for every
+//! setting, its default then, is emptied when it equals this version's); a setting this version doesn't know is
 //! kept at the end (a newer version's, such as a worktree's sharing `Saves/`) and warned of.
 //! Without the file, the game starts with the defaults and writes it.
 //!
@@ -71,10 +73,11 @@ const HEADER: &str = "\
 ; Gorky 17 for macOS: your settings
 ;
 ; The game and the launcher write this file: every setting, with what it does and its
-; value. Change a value here or in the launcher, then start the game. true turns an
-; improvement of the port on; false brings back the original game's behaviour. A setting
-; left out or empty takes its default; a changed one shows its default above it. Comments
-; of your own are not kept. Each setting is also a command-line switch, which wins over
+; default. A setting left empty (or left out) takes its default, so it follows the game's
+; defaults as they change, and a new feature comes on by itself; only a setting you change
+; gets a value. Change one here or in the launcher, then start the game. true turns an
+; improvement of the port on; false brings back the original game's behaviour; emptying a
+; value goes back to the default. Comments of your own are not kept. Each setting is also a command-line switch, which wins over
 ; this file: --name (true), --no-name (false) or --name VALUE. What the game remembers
 ; itself (window, options menu) is in Registry.ini.
 ";
@@ -150,8 +153,9 @@ fn parse_lines(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
 }
 
 /// A settings file's text written from the table: each section with its description, each
-/// setting with its description (and its default, when `value` differs from it) and the value
-/// `value` gives it; then `others`, the settings this version doesn't know, as they were.
+/// setting with its description and its default, and the value `value` gives it, left empty when
+/// that is the default (so the setting follows a later version's default); then `others`, the
+/// settings this version doesn't know, as they were.
 pub fn file_text(value: impl Fn(&str) -> String, others: &[(String, String)]) -> String {
     let mut out = String::from(HEADER);
     // A description as comment lines, its words wrapped at `WIDTH` columns.
@@ -181,10 +185,14 @@ pub fn file_text(value: impl Fn(&str) -> String, others: &[(String, String)]) ->
             let v = value(s.name);
             out.push('\n');
             comment(&mut out, s.description);
-            if v != s.default {
+            if !s.default.is_empty() {
                 out.push_str(&format!("; (default: {})\n", s.default));
             }
-            out.push_str(&format!("{} = {v}\n", s.name));
+            if v == s.default {
+                out.push_str(&format!("{} =\n", s.name));
+            } else {
+                out.push_str(&format!("{} = {v}\n", s.name));
+            }
         }
     }
     if !others.is_empty() {
@@ -326,8 +334,8 @@ mod tests {
         assert_eq!(setting("smooth-camera").unwrap().label(), "Smooth camera");
         assert_eq!(setting("msaa").unwrap().label(), "MSAA");
         let text = file_text(|n| default(n).unwrap().to_string(), &[]);
-        assert_eq!(parse(&text).0, defaults(), "the file lists every setting, in order");
-        assert_eq!(switches(&text), (Vec::new(), Vec::new()), "the defaults give no switches");
+        let names: Vec<_> = parse(&text).0.into_iter().map(|(n, v)| { assert!(v.is_empty(), "{n}: a default is written empty"); n }).collect();
+        assert_eq!(names, SETTINGS.iter().map(|s| s.name).collect::<Vec<_>>(), "the file lists every setting, in order");
     }
 
     #[test]
@@ -382,14 +390,15 @@ mod tests {
         assert_eq!(player(&path, &legacy, true), (Vec::new(), Vec::new()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), file_text(|n| default(n).unwrap().to_string(), &[]));
         // An older file: its values kept, the settings it lacks at their defaults, others kept.
-        std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nfuture-thing = 3\n").unwrap();
+        std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nstun-resistance = true\nfuture-thing = 3\n").unwrap();
         let (switches, problems) = player(&path, &legacy, false);
         assert!(switches.len() == 3 && switches.contains(&"--fps".into()) && switches.windows(2).any(|w| w == ["--msaa", "8"]), "left out or empty: the default, not off: {switches:?}");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(std::fs::read_to_string(&path).unwrap().starts_with("msaa = 8"), "not written without write");
         player(&path, &legacy, true);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("; (default: 4)\nmsaa = 8\n") && text.contains("\nfuture-thing = 3\n"), "{text}");
+        assert!(text.contains("; (default: 4)\nmsaa = 8\n") && text.contains("\nfps = true\n") && text.contains("\nfuture-thing = 3\n"), "{text}");
+        assert!(text.contains("; (default: true)\nstun-resistance =\n") && text.contains("\nlow-power =\n"), "a value at its default written empty, to follow a later default: {text}");
         // The legacy file is read only while the player's is missing.
         std::fs::remove_file(&path).unwrap();
         std::fs::write(&legacy, "turn-speed = 200\n").unwrap();
