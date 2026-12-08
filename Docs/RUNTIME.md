@@ -216,7 +216,7 @@ The game's Direct3D 6 drawing runs on Metal (`render/renderer.rs`) at the window
 ### Picture edges
 - **Edge slivers:** Direct3D 6 covers an edge pixel whole or not at all, by its centre; finer sampling sees the uncovered part. The main menu's meshes end at 0.64/639.36 and 0.48/479.52 (a light line along the edges) and the location fade misses the top row and left column. Vertices within a pixel of the picture's edge are therefore snapped just past it, inside interpolated from the triangle's plane.
 - **Columns past a 640 frame** in a wide surface are ignored: the game writes into columns 640–643 itself (the flare), which lit the last column. Repro: `ReproWidescreen.sh` with `WideEscapeMenu.txt`.
-- **The main menu's black frame** is not drawn by either renderer (`TODO.md`, original bugs 4). On the Software Renderer the bottom and right lines stay black only because the mesh leaves them uncovered. A location's dark bottom row is the panel's own edge.
+- **The main menu's black frame** (four lines the game draws each frame) is not drawn with Metal, whose frame is drawn whole each time. The Software Renderer (and so the original's look) draws it as the game does: its mesh leaves the bottom and right lines uncovered, and without the frame nothing cleared them, so the flare cursor's pixels stayed there. A location's dark bottom row is the panel's own edge.
 - Studies: `MenuEdge.txt`, `EdgeProfile.py`.
 
 ### Locks that skip the read-back

@@ -139,7 +139,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Battle replays**: every battle is recorded in `Replays/` (start, actions, combat state each turn; newest 10 kept, 0: all) to play back from any turn; its `RunReplay.sh` starts the game at a turn you pick, to play on from there or to watch the replay play itself to its end. `battle_replay`. Off: `--no-record-battles` (`--keep-replays N`, `--replay`, `--replays`).
 
 ## Less work for the same result
-- **Empty locks skipped and the menu border not drawn**. `empty_locks.rs`. Off: `--no-skip-empty-locks`, `--no-skip-menu-border`.
+- **Empty locks skipped and the menu border not drawn** (with Metal). `empty_locks.rs`. Off: `--no-skip-empty-locks`, `--no-skip-menu-border`.
 - **Unlock paints only changed pixels**. `render/renderer.rs`. Off: `--no-paint-changes-only`.
 - **Depth lock without a read-back**. `render/renderer.rs`. Off: `--no-skip-depth-lock`.
 - **Interface lock without a read-back**. `render/renderer.rs`. Off: `--no-skip-interface-lock`.

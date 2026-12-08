@@ -14,17 +14,18 @@
 //!   visible item's does, the lock is skipped (as if it failed: the game then skips the pass).
 //!   The load and save menus keep it.
 //! - `draw_main_menu` then locks to draw the picture's 1-pixel black border (four
-//!   `canvas_draw_line`, `f_00435200`, colour 0, at the frame's edges). That lock is skipped
-//!   with either renderer, so the border is not drawn (TODO, original bugs, 4); with
+//!   `canvas_draw_line`, `f_00435200`, colour 0, at the frame's edges). With Metal that lock is
+//!   skipped, so the border is not drawn: the GPU's frame is drawn whole each time. With
 //!   `--no-skip-menu-border` and Metal the border is a Direct3D target clear of the same four
-//!   rectangles (guest memory and twin), and the Software Renderer draws it as the game does.
+//!   rectangles (guest memory and twin). The Software Renderer always draws it as the game does:
+//!   its mesh leaves the bottom and right lines uncovered and nothing else clears them, so the
+//!   flare cursor's pixels stayed there (also in the original's look, drawn without Metal).
 //! - `draw_screen` (`f_00405e10`) locks on every screen for `console_lines_draw`
 //!   (`f_00417f40`), which draws only while the console shows lines: skipped otherwise.
 //!   (Without this the menu's shrink would only move to this lock.)
 //!
 //! A skipped lock returns 0 without touching the pointer, pitch or size it would set: the
-//! callers test the result and use none of them then. The Software Renderer keeps every lock
-//! but the border's. `--no-skip-empty-locks` keeps them all, the border's excepted (that one is
+//! callers test the result and use none of them then. The Software Renderer keeps every lock. `--no-skip-empty-locks` keeps them all, the border's excepted (that one is
 //! `--no-skip-menu-border`).
 
 use bridge::console::CONSOLE;
@@ -48,9 +49,10 @@ pub static ORIGINAL_BORDER: AtomicBool = AtomicBool::new(false);
 /// read-back, the background before it is the whole picture.
 pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> Flow<bool> {
     let from = caller();
-    let skip = if from == LOCK_FOR_MENU_BORDER && !ORIGINAL_BORDER.load(Ordering::Relaxed) {
-        true // no border to draw: either renderer
-    } else if ORIGINAL_LOCKS.load(Ordering::Relaxed) || crate::state().ddraw.metal.is_none() {
+    let metal = crate::state().ddraw.metal.is_some();
+    let skip = if from == LOCK_FOR_MENU_BORDER && metal && !ORIGINAL_BORDER.load(Ordering::Relaxed) {
+        true // no border to draw on the GPU's frame
+    } else if ORIGINAL_LOCKS.load(Ordering::Relaxed) || !metal {
         return Flow::RunOriginal;
     } else {
         match from {
