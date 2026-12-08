@@ -58,14 +58,27 @@ const TOAST_Y: f32 = 24.0;
 const TOAST_SCALE: f32 = 0.5;
 const TOAST_HOLD: u32 = 1500;
 const TOAST_FADE: u32 = 1000;
-/// The text (in the game's code page) and when it started (`Clock::now`, which, unlike
-/// `GetTickCount`'s reading, leaves the deterministic clock where it is).
-static TOAST: Mutex<Option<(Vec<u8>, Duration)>> = Mutex::new(None);
+/// The text (in the game's code page), when it started (`Clock::now`, which, unlike
+/// `GetTickCount`'s reading, leaves the deterministic clock where it is) and whether it keeps to
+/// the 640 frame (`look_toast`).
+static TOAST: Mutex<Option<(Vec<u8>, Duration, bool)>> = Mutex::new(None);
 
-/// Shows the text of `key` (texts.txt).
+/// Shows the text of `key` (texts.txt) at the frame's top left.
 pub fn toast(key: &str) {
+    show(key, false);
+}
+
+/// Shows the text of `key` at the 640 frame's top left, in a wide frame too: F1's message, which
+/// both looks draw while they fade into each other (render/original_look.rs). The original's
+/// picture shows in the wide frame's middle 640: at the wide frame's own top left, the two
+/// pictures' messages stood half the extra width apart, and every switch jumped between them.
+pub fn look_toast(key: &str) {
+    show(key, true);
+}
+
+fn show(key: &str, narrow: bool) {
     let state = crate::state();
-    *TOAST.lock().unwrap() = Some((state.texts.get(key).to_vec(), state.clock.now()));
+    *TOAST.lock().unwrap() = Some((state.texts.get(key).to_vec(), state.clock.now(), narrow));
 }
 
 /// Our own copy of the menu's font (the menu's is only there while the menu is), made the way
@@ -108,7 +121,7 @@ pub fn unlocked() -> Flow {
 }
 
 fn draw_now() {
-    let Some((text, start)) = TOAST.lock().unwrap().clone() else { return };
+    let Some((text, start, narrow)) = TOAST.lock().unwrap().clone() else { return };
     let age = u32::try_from(crate::state().clock.now().saturating_sub(start).as_millis()).unwrap_or(u32::MAX);
     if age >= TOAST_HOLD + TOAST_FADE {
         *TOAST.lock().unwrap() = None;
@@ -120,7 +133,9 @@ fn draw_now() {
     let colour = grey << 16 | grey << 8 | grey;
     with_game_str(&text, |text| {
         let width = menu_text_width(font, text) as f32;
-        let x: f32 = TOAST_X + width * TOAST_SCALE / 2.0;
+        // The frame's extra width is 0 in the original's look and in its picture drawn alongside.
+        let inset = if narrow { (crate::game::widescreen::frame_extra() / 2) as f32 } else { 0.0 };
+        let x: f32 = inset + TOAST_X + width * TOAST_SCALE / 2.0;
         push_blend_mode();
         set_blend_mode(BLEND_ADD);
         // The window in the original's look draws with the Software Renderer, and some screens

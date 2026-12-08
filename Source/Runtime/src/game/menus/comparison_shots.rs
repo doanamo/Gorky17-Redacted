@@ -46,7 +46,7 @@ pub fn before_draw() {
     if SWITCH.swap(false, Ordering::Relaxed) {
         let original = crate::render::original_look::switch();
         eprintln!("gorky17: the window switches to the {} look", if original { "original's" } else { "port's" });
-        crate::game::menus::quick_save::toast(if original { "original_look" } else { "revisited_look" });
+        crate::game::menus::quick_save::look_toast(if original { "original_look" } else { "revisited_look" });
     }
 }
 

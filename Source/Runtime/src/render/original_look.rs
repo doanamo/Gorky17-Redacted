@@ -366,14 +366,17 @@ const FADE_TIME: Duration = Duration::from_millis(400);
 /// opacity then, and where it goes (1: the original's look, 0: the port's).
 static FADE: std::sync::Mutex<Option<(Duration, f32, f32)>> = std::sync::Mutex::new(None);
 
-/// The original's opacity now: 1 while it is shown, 0 while the port's is, between while fading.
 /// Back from the original's look in the window, its picture stays whole this long before it
 /// fades, over the port's first frames after the switch.
 const RETURN_HOLD: Duration = Duration::from_millis(60);
 
+/// The original's opacity now: 1 while it is shown, 0 while the port's is, between while fading.
+/// The fade goes at one speed, the whole way in FADE_TIME: a fade turned back near its end takes
+/// only the short way back (spread over the whole FADE_TIME, F1 pressed again and again left
+/// the picture hanging between the looks).
 fn opacity(now: Duration) -> f32 {
     match *FADE.lock().unwrap() {
-        Some((start, from, to)) => from + (to - from) * (now.saturating_sub(start).as_secs_f32() / FADE_TIME.as_secs_f32()).min(1.0),
+        Some((start, from, to)) => from + (to - from).signum() * (now.saturating_sub(start).as_secs_f32() / FADE_TIME.as_secs_f32()).min((to - from).abs()),
         None if live() => 1.0,
         None => 0.0,
     }
