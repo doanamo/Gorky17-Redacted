@@ -29,6 +29,8 @@
 //!   waits play in full (the camera goes to the attack, the reach and the hit area show), then
 //!   the hold ends and it fires. Other attacks are not held ahead: Jet Elmer's rockets, fired
 //!   from the body, do not look right held.
+//! - An enemy that acts twice (the Incubus) whose earlier attack's animation still plays when its
+//!   second attack's animation step comes has it started again (`restart_animation`).
 //!
 //! An attack whose steps are not the usual ones plays as the original.
 
@@ -63,6 +65,8 @@ struct Aim {
     /// Once its animation step has played: the animation, the waits' ticks to the hit and the
     /// ticks the animation has run (the blend into it included; not while held).
     animation: Option<Animation>,
+    /// The animation of the same enemy's earlier attack this turn (an enemy that acts twice).
+    earlier: Option<Animation>,
     hit: i32,
     ran: i32,
 }
@@ -75,6 +79,10 @@ impl Aim {
 }
 
 static AIMS: Mutex<Vec<Aim>> = Mutex::new(Vec::new());
+
+/// The animation of each enemy's last attack this turn, which may still play when an enemy that
+/// acts twice starts its second (`restart_animation`).
+static ATTACKED: Mutex<Vec<(Character, Animation)>> = Mutex::new(Vec::new());
 
 /// The queue place `steps` after `index`.
 fn after(index: u32, steps: u32) -> u32 {
@@ -136,9 +144,10 @@ pub fn begin(unit: Unit, start: u32, held: bool) -> Option<u32> {
     }
     let play = after(start, u32::from(turn.is_some()));
     let mut aims = AIMS.lock().unwrap();
-    // An earlier attack's (an enemy that acts twice) is over.
+    // An earlier attack's (an enemy that acts twice) is over; its animation may still play.
+    let earlier = ATTACKED.lock().unwrap().iter().find(|(c, _)| *c == character).map(|&(_, animation)| animation);
     aims.retain(|aim| aim.character != character);
-    aims.push(Aim { unit, character, held, shot: false, play, wait, waits, animation: None, hit: 0, ran: 0 });
+    aims.push(Aim { unit, character, held, shot: false, play, wait, waits, animation: None, earlier, hit: 0, ran: 0 });
     Some(front)
 }
 
@@ -151,13 +160,17 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
     let playing = {
         let aims = AIMS.lock().unwrap();
         let aim = aims.iter().find(|aim| aim.character == character && !aim.shot && (aim.play == next || aim.wait == next))?;
-        aim.play == next
+        (aim.play == next).then_some(aim.earlier)
     };
-    if playing {
+    if let Some(earlier) = playing {
+        restart_animation(character, earlier);
         bridge::battle::unit_action_start::original(unit);
         let mut aims = AIMS.lock().unwrap();
         let aim = aims.iter_mut().find(|aim| aim.character == character)?;
         aim.animation = character.animation().animation().get();
+        let mut attacked = ATTACKED.lock().unwrap();
+        attacked.retain(|(c, _)| *c != character);
+        attacked.extend(aim.animation.map(|animation| (character, animation)));
         aim.hit = (0..aim.waits).map(|k| character.queued(after(aim.wait, k)).count().get()).sum();
         // The animation's first tick comes later in this `character_update`.
         aim.ran = 1;
@@ -186,6 +199,28 @@ pub fn action_start(unit: Unit, next: u32) -> Option<Flow<()>> {
     }
     release(character);
     Some(Flow::RunOriginal)
+}
+
+/// Before an attack's animation step: an enemy that acts twice (the Incubus) can start its second
+/// attack while the animation of its first still plays, the turn's pauses being cut, and the
+/// game's step leaves the animation that plays to go on (`animation_player_set`). The players are
+/// made to forget it, so the step starts it again, blended in from the pose of the moment, as
+/// after the original's pauses: otherwise the second attack's hit comes in the first's
+/// follow-through (the Incubus's mine held where its flung hands are, far off) and the throw
+/// starts from the idle stance that follows.
+fn restart_animation(character: Character, earlier: Option<Animation>) {
+    let body = character.animation();
+    if earlier.is_none() || body.animation().get() != earlier {
+        return;
+    }
+    eprintln!("gorky17: aim ahead: {}'s earlier attack animation still plays (frame {}), started again", character.object().name_text(), body.frame().get());
+    body.animation().set(None);
+    for i in 0..4 {
+        let attachment = character.attachment(i);
+        if attachment.animated() {
+            attachment.animation().animation().set(None);
+        }
+    }
 }
 
 /// Ends a character's hold (the body's as `fighter_update` sets it: held only while frozen).
@@ -255,6 +290,7 @@ pub fn character_update(this: Character) -> Flow<()> {
 
 /// The enemies' turn has ended or the battle changed: no one winds up on.
 pub fn clear() {
+    ATTACKED.lock().unwrap().clear();
     for aim in AIMS.lock().unwrap().drain(..) {
         release(aim.character);
     }
