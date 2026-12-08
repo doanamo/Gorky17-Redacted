@@ -122,6 +122,12 @@ const RASTER_TARGET: [crate::Var<u32>; 3] = [crate::Var::at(0x0063_e094), crate:
 #[game_function(0x0043_8b40, cdecl, sure)]
 fn rasterizer_target(depths: u32, pixels: u32, pitch: u32);
 
+/// Whether the game holds the render target locked (`lock_render_target` until
+/// `unlock_render_target`).
+pub fn target_locked() -> bool {
+    LOCKED_TARGET.get() != 0
+}
+
 /// Runs `draw`, the port's own drawing through the game's helpers, where the Software Renderer
 /// may find no target: the game points the rasterizer at the locked render target before it draws
 /// with it, but a hook may draw where the game draws nothing with it (the inventory screen draws
@@ -135,7 +141,7 @@ pub fn with_target_locked(draw: impl FnOnce()) {
         draw();
         return;
     }
-    let lock_here = LOCKED_TARGET.get() == 0;
+    let lock_here = !target_locked();
     if lock_here && !crate::renderer::lock_render_target(LOCKED_POINTER, LOCKED_PITCH, 0, 0) {
         return;
     }

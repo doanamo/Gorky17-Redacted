@@ -388,6 +388,8 @@ pub fn install() {
         battle::screen_to_ground::replace(widescreen::screen_to_ground),
         models::set_view_frustum::replace(wide_menu::set_view_frustum),
         renderer::lock_render_target::replace(empty_locks::lock),
+        // A toast held back while the game drew with the render target locked (quick_save.rs).
+        renderer::unlock_render_target::replace(quick_save::unlocked),
         renderer::measure_zbuffer_depths::replace(depth_calibration::measure),
         // The original's look turns the frame's depths into the Software Renderer's (original_look.rs).
         renderer::unlock_depths::entry(crate::render::original_look::depths_written),

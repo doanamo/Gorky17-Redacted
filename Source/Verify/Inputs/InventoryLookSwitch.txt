@@ -1,10 +1,11 @@
 # F1 in the inventory screen (TestRuntime.sh, direct3d group): run with --load 1 from the battle
-# save. Opens the inventory with the backpack button and switches the window to the original's
-# look (comparison_shots.rs), which draws with the Software Renderer from about 25 frames on.
-# The look's message ("original look", quick_save.rs' toast) is drawn with the menu's font there
-# while the inventory never set the rasterizer's target: it wrote through a null pointer, a fatal
-# error, until `with_target_locked` (bridge::software) pointed it at the render target.
+# save. Opens the inventory with the backpack button, switches the window to the original's look
+# (comparison_shots.rs), which draws with the Software Renderer from about 25 frames on, and back.
+# The look's message (quick_save.rs' toast) is drawn on a screen that draws with the render target
+# locked and never sets the rasterizer's target: in the original's look it wrote through a null
+# pointer, a fatal error; in the port's look the unlock painted over it, so it showed for two frames.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 150 move 20 450     # the backpack button
 160 click left      # the inventory opens (screen 2)
 300 key f1          # to the original's look
+400 key f1          # back to the port's

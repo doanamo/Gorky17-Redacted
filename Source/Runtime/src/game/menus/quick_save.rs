@@ -20,7 +20,10 @@
 //! so we make our own the same way; x, y with the text centred on x, text, scale, colour
 //! 0x00GGGGGG, a flag). The menu blends its text additively, so the fade is the grey going down to
 //! black. Drawn from `tooltip_draw` (`f_0045bef0`, every frame of the game screen), before the
-//! tooltip.
+//! tooltip. Some screens (the inventory) call it with the render target locked: there a
+//! Direct3D toast waits for the unlock, as the renderer's unlock paints every pixel the game
+//! wrote since the lock over the picture (render/renderer.rs), the toast's place among them
+//! (the lock reads the picture back with the toast, then the game draws the screen over it).
 //!
 //! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
 //! swallows them; the request is carried out in the game thread at the start of the next frame's
@@ -38,7 +41,7 @@ use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
 use bridge::{Flow, GameStr, with_game_str};
 use crate::game::texts;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 use winit::keyboard::KeyCode;
 
@@ -78,12 +81,33 @@ pub fn font() -> Option<MenuFont> {
     Some(font)
 }
 
+/// A toast drawn with Direct3D while the render target was locked, to draw after the unlock.
+static AFTER_UNLOCK: AtomicBool = AtomicBool::new(false);
+
 /// Draws the toast, if one is showing (hook on `tooltip_draw`, before the tooltip); not into a
-/// picture in the original's look (render/original_look.rs), though into the window in it.
+/// picture in the original's look (render/original_look.rs), though into the window in it. With
+/// Direct3D and the render target locked, after the unlock (`unlocked`).
 pub fn draw_toast() {
     if crate::render::original_look::drawing_twin() {
         return;
     }
+    if !bridge::software::drawing_with_software() && bridge::software::target_locked() {
+        AFTER_UNLOCK.store(true, Ordering::Relaxed);
+        return;
+    }
+    draw_now();
+}
+
+/// Hook on `unlock_render_target`: the unlock, then a toast `draw_toast` held back for it.
+pub fn unlocked() -> Flow {
+    bridge::renderer::unlock_render_target::original();
+    if AFTER_UNLOCK.swap(false, Ordering::Relaxed) {
+        draw_toast();
+    }
+    Flow::Done(())
+}
+
+fn draw_now() {
     let Some((text, start)) = TOAST.lock().unwrap().clone() else { return };
     let age = u32::try_from(crate::state().clock.now().saturating_sub(start).as_millis()).unwrap_or(u32::MAX);
     if age >= TOAST_HOLD + TOAST_FADE {
