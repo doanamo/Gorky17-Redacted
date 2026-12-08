@@ -119,7 +119,7 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - One language, no switching: the launcher's "Extract from GOG installer" extracts one GOG release of any language (through innoextract, which the player installs).
 - Release prebuilt binaries that run on the user's own copy of the game, taken as it is: no checksum check (releases differ by store and language). The launcher (`Source/Launcher`) is egui on OpenGL (eframe): one Rust UI for every system, its look egui's own. It reads and writes `Settings.ini` and starts the built game from the project's folders; where a release keeps the settings, saves and replays is decided with the packaging.
 - The launcher's title is our own lettering, a redesign of the game's logo and not a copy of it (the game's picture is too low-resolution). Its player-facing texts, such as the Start tab's introduction (`Source/Launcher/src/intro.txt`), are written by the user.
-- Open source, probably MIT, our code only. LGPL code only as unmodified, dynamically linked libraries.
+- MIT licence (`LICENSE`, and `license` in every crate), our code only: never the game, its generated C or its name. Dependencies only under licences that allow that (MIT, Apache, BSD, Zlib, OFL and the like; no GPL); LGPL code only as unmodified, dynamically linked libraries. Release builds ship the licence notices of the crates and fonts built in (MIT, Apache, BSD and OFL require it).
 - Fonts the port draws with are free for redistribution (SIL OFL or Apache 2.0), committed in `Source/Runtime/fonts/` with their licence files and built into the program; they replace the game's pixel fonts only in the port's look (rasterized by `ab_glyph`, no system fonts, for other platforms later).
 
 **Code and tools**

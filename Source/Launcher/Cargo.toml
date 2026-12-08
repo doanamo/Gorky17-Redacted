@@ -2,6 +2,7 @@
 name = "launcher"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Gorky 17 Launcher: shows and edits Settings.ini, starts the game and its battle replays"
 
 # BuildGame.sh copies it to Build/Launcher (a capitalized crate name would warn).

@@ -2,6 +2,7 @@
 name = "recompiler"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Static recompiler: translates gorky17.exe's x86 functions into C"
 publish = false
 

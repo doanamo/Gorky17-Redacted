@@ -2,6 +2,7 @@
 name = "runtime"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Gorky 17 for macOS: the runtime around the recompiled game (Source/Native, Build/Objects)"
 
 # The executable: the recompiled game (game.o) + our C (native.o) + this runtime.

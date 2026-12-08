@@ -2,6 +2,7 @@
 name = "bridge_macros"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Gorky 17 for macOS: the bridge's declaration attributes (game_function, game_struct, vtable); runs in the compiler only"
 
 [lib]

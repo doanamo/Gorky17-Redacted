@@ -2,6 +2,7 @@
 name = "settings"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Gorky 17: the port's settings (Settings.ini), shared by the runtime and the launcher"
 
 [dependencies]

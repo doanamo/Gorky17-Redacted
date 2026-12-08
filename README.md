@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/doanamo/Gorky17-Revisited/actions"><img src="https://img.shields.io/badge/build-placeholder-lightgrey" alt="Build"></a>
   <a href="https://github.com/doanamo/Gorky17-Revisited/releases"><img src="https://img.shields.io/badge/version-0.1-blue" alt="Version"></a>
-  <a href="#license"><img src="https://img.shields.io/badge/license-TBD-lightgrey" alt="License"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
 </p>
 
 <p align="center">
@@ -80,4 +80,4 @@ Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor i
 
 ## License
 
-Lorem ipsum dolor sit amet (to be decided).
+The port's own code is under the [MIT License](LICENSE). It does not cover the original game, its files or its name: those belong to their owners, and you need your own copy of the game. The fonts in `Source/Runtime/fonts/` keep their own licences (SIL Open Font License), next to them.

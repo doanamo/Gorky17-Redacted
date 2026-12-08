@@ -2,6 +2,7 @@
 name = "bindings"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Generates the runtime's Rust declarations of C libraries (FFmpeg) with bindgen; the output is committed"
 publish = false
 
