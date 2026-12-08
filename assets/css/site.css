@@ -230,7 +230,13 @@ p, li { max-width: 68ch; }
   background: var(--accent); color: #fff; border: 2px solid var(--accent); }
 .btn:hover { background: #d9553b; border-color: #d9553b; }
 .ico { width: 20px; height: 20px; flex: none; fill: currentColor; }
-.btn-off { background: var(--panel-2); border-color: var(--line); color: var(--muted); cursor: not-allowed; }
+.btn-off, .btn-off:hover { background: var(--panel-2); border-color: var(--line); color: var(--muted); cursor: not-allowed; }
+/* A platform without a download yet: struck-through label and a tooltip that shows at once (a title would wait). */
+.btn-off { position: relative; text-decoration: line-through; text-decoration-thickness: 2px; }
+.btn-off[data-tip]::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
+  padding: 6px 10px; white-space: nowrap; font: 600 15px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  text-decoration: none; pointer-events: none; visibility: hidden; z-index: 5; }
+.btn-off[data-tip]:hover::after, .btn-off[data-tip]:focus::after, .btn-off[data-tip]:active::after { visibility: visible; }
 .btn-ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 .btn-ghost:hover { background: var(--panel-2); border-color: var(--muted); }
 
