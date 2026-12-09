@@ -30,9 +30,9 @@ For screenshots, features and how to download/install and play this port, see th
 - Optional difficulty and balance changes.
 - Many quality of life changes.
 
-In order to play the game with features provided by this project, you will need to obtain a legally purchased copy. You can buy the game on either [GOG](https://www.gog.com/game/gorky_17) or [Steam](https://store.steampowered.com/app/253920/Gorky_17).
+In order to play the game with features provided by this project, you will need to obtain a legally purchased copy. You can acquire one from either [GOG](https://www.gog.com/game/gorky_17) or [Steam](https://store.steampowered.com/app/253920/Gorky_17).
 
-You can read about project's [AI use disclosure](#ai-use-disclosure) below.
+Read about project's [AI use disclosure](#ai-use-disclosure) below.
 
 ## Building from source
 
