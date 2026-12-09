@@ -5,22 +5,22 @@
 <h3 align="center">Revisited Unofficial</h3>
 
 <p align="center">
-  <a href="https://github.com/doanamo/Gorky17-Revisited/actions"><img src="https://img.shields.io/badge/build-placeholder-lightgrey" alt="Build"></a>
+  <a href="https://github.com/doanamo/Gorky17-Revisited/actions"><img src="https://img.shields.io/badge/build-wip-lightgrey" alt="Build"></a>
   <a href="https://github.com/doanamo/Gorky17-Revisited/releases"><img src="https://img.shields.io/badge/version-0.1-blue" alt="Version"></a>
   <a href="#legal-and-license"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
 </p>
 
 <p align="center">
   <a href="https://doanamo.github.io/Gorky17-Revisited/"><b>Website</b></a> ·
-  <a href="https://github.com/doanamo/Gorky17-Revisited/releases">Downloads</a> ·
-  <a href="https://github.com/doanamo/Gorky17-Revisited/issues">Report an issue</a>
+  <a href="https://github.com/doanamo/Gorky17-Revisited/releases">Releases</a> ·
+  <a href="https://github.com/doanamo/Gorky17-Revisited/issues">Issues</a>
 </p>
 
 ## About
 
 Welcome to **Gorky 17 Revisited** - an unofficial native recompilation project to revive and modernize an old Polish game from 1999 called [Gorky 17](https://en.wikipedia.org/wiki/Gorky_17) (also known as *Odium*) by *Metropolis Software* studio.
 
-For screenshots, features and how to install and play this port, see the [website](https://doanamo.github.io/Gorky17-Revisited/). This project aims to deliver on following high-level goals:
+For screenshots, features and how to download/install and play this port, see the [website](https://doanamo.github.io/Gorky17-Revisited/). This project aims to deliver on following high-level goals:
 - Native support on modern architectures (currently macOS, but other platforms to follow soon).
 - Support for high resolution and widescreen displays.
 - Modern and improved graphics rendering.
@@ -32,15 +32,9 @@ For screenshots, features and how to install and play this port, see the [websit
 
 In order to play the game with features provided by this project, you will need to obtain a legally purchased copy. You can buy the game on either [GOG](https://www.gog.com/game/gorky_17) or [Steam](https://store.steampowered.com/app/253920/Gorky_17).
 
-## AI use disclaimer
-
-I believe in responsible use of AI that is properly disclosed. Players should not be mislead about how exactly AI had been used in a game and in which areas of its development. This readme, website and majority of other user facing text has been written by a hand - communication between people should not be delegated to AI.
-
-However, the original goal of this project was to learn more about agentic development workflows and their limitations. Software development and game industry by extension are now changing extremely fast - I wanted to learn first hand about how frontier AI models will affect development/production and quality assurance of games in the near future, for better and worse. As such, almost **all features in this project have been vibe coded** as limits test, although under heavy human guidance and verification.
-
-I wish only to ask players to hold projects using AI to higher standards, including this one, because justifying supposed time savings and productivity improvements only makes sense if players and the game as a product are benefiting from AI adoption the most.
-
 ## Building from source
+
+Players interested in only playing the game should download latest [binary release](https://github.com/doanamo/Gorky17-Revisited/releases) suitable for their platform.
 
 ### Requirements
 
@@ -59,6 +53,14 @@ Execute `RunLauncher.sh` which invokes a build script that will incrementally re
 ## Reporting problems
 
 Feel free to report any problem you encounter on the [issue tracker](https://github.com/doanamo/Gorky17-Revisited/issues). You may provide as much information as you can to make reproducing and fixing an issue easier for me. You may be asked to provide system info, saves, settings, replays, crash reports, logs or other artifacts in case a bug appears elusive.
+
+## AI use disclosure
+
+I believe in responsible use of AI that is properly disclosed. Players should not be mislead about how exactly AI had been used in a game and in which areas of its development. This readme, website and majority of other user facing text has been written by a hand - communication between people should not be delegated to AI.
+
+However, the original goal of this project was to learn more about agentic development workflows and their limitations. Software development and game industry by extension are now changing extremely fast - I wanted to learn first hand about how frontier AI models will affect development/production and quality assurance of games in the near future, for better and worse. As such, almost **all features in this project are vibe coded** for the purpose of limit testing, although under heavy human guidance and verification.
+
+I wish only to ask players to hold projects using AI to higher standards, including this one, because justifying supposed time savings and productivity improvements only makes sense if players and the game as a product are benefiting from AI adoption the most.
 
 ## Legal and license
 
