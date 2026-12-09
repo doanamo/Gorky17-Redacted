@@ -32,6 +32,8 @@ For screenshots, features and how to download/install and play this port, see th
 
 In order to play the game with features provided by this project, you will need to obtain a legally purchased copy. You can buy the game on either [GOG](https://www.gog.com/game/gorky_17) or [Steam](https://store.steampowered.com/app/253920/Gorky_17).
 
+You can read about project's [AI use disclosure](#ai-use-disclosure) below.
+
 ## Building from source
 
 Players interested in only playing the game should download latest [binary release](https://github.com/doanamo/Gorky17-Revisited/releases) suitable for their platform.
