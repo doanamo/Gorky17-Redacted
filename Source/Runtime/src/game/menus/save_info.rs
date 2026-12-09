@@ -64,7 +64,7 @@ pub fn save(path: GameStr, name: GameStr) -> Flow {
 }
 
 /// The program's build: when it was built and from which commit (`Build.txt` beside the program,
-/// written by BuildGame.sh; "unknown" when missing).
+/// written by Build.sh; "unknown" when missing).
 pub fn build() -> (String, String) {
     let info = std::env::current_exe().ok().and_then(|e| std::fs::read_to_string(e.with_file_name("Build.txt")).ok()).unwrap_or_default();
     let field = |key: &str| info.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).filter(|v| !v.is_empty()).unwrap_or("unknown").to_string();

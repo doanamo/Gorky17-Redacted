@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests the recompiler: translates test functions, compiles them with clang (all warnings are
 # errors) and runs the hand-written C tests in Source/Native/tests/; checks the coverage report; runs
-# BuildGame.sh into its own folder and checks the result. Prints "ok"/"DIFF" lines like the
+# Build.sh into its own folder and checks the result. Prints "ok"/"DIFF" lines like the
 # analysis scripts; exit code 1 if anything differs.
 #
 # Usage (from the project folder): Tools/Recompiler/TestRecompiler.sh [OutputDir]
@@ -199,9 +199,9 @@ expect "locals: bug caught: x87 push leaves a register empty" "$(locals_mutation
 expect "locals: bug caught: edx not written back" "$(locals_mutation guest 's/c->eax = r.eax; c->ecx = r.ecx; c->edx = r.edx;/c->eax = r.eax; c->ecx = r.ecx;/')" mul_ecx,imul_ecx,cdq
 expect "locals: bug caught: registers not read after a helper" "$(locals_mutation snippets '/snippet_local_idiv_ecx/,/^}/s/ GPR_IN();//')" idiv_ecx
 
-echo "== The whole game: BuildGame.sh into a build folder of this test run"
-rm -rf "$out/Build/Generated" "$out/Build/Objects"  # a fresh build (FFmpeg is kept): BuildGame.sh would otherwise reuse them
-Source/BuildGame.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
+echo "== The whole game: Build.sh into a build folder of this test run"
+rm -rf "$out/Build/Generated" "$out/Build/Objects"  # a fresh build (FFmpeg is kept): Build.sh would otherwise reuse them
+Source/Build.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
 B=$out/Build
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 30
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0

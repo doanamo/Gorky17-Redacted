@@ -10,7 +10,7 @@
 # Game options go to the program (main.rs). Input frames are deterministic-run frames; without
 # --deterministic the game runs in real time in its window, where you can play on.
 # INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
-# Needs the built program (BuildGame.sh: Build/Game) and the game folder chosen in the launcher.
+# Needs the built program (Build.sh: Build/Game) and the game folder chosen in the launcher.
 # The save is kept in Build/Repro/Battle (each checkout makes its own; never in Saves/, the player's); every
 # run starts from a fresh copy in Build/Repro/Saves, so the kept save never changes.
 set -euo pipefail
@@ -21,7 +21,7 @@ game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the settin
 P=Build/Game
 KEPT=Build/Repro/Battle/SaveGame
 FILES="1.sav 1.sav.dat 1.bmp"
-test -x "$P" || { echo "ReproBattle: $P missing: run Source/BuildGame.sh first" >&2; exit 1; }
+test -x "$P" || { echo "ReproBattle: $P missing: run Source/Build.sh first" >&2; exit 1; }
 
 new_save=no
 if [ "${1:-}" = "--new-save" ]; then new_save=yes; shift; fi

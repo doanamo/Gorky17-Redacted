@@ -46,7 +46,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs with a revert per setting, the game and soundtrack folders checked, Play, the battle replays (`RUNTIME.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
 | `Source/Version.txt` | The port's version, its one source: `settings::VERSION` reads it for the game's and the launcher's title bars | Yes |
-| `Source/BuildGame.sh` | Builds the game: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
+| `Source/Build.sh` | Builds the game and the launcher: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
 | `RunGame.sh` | Builds when anything changed, then runs `Build/Game` with the given options | Yes |
 | `RunLauncher.sh` | Builds when anything changed, then runs `Build/Launcher` | Yes |
 | `README.md` | The project's introduction (the user writes it; leave it to them) | Yes |
@@ -61,8 +61,8 @@ Tools/GameFolder.sh                           # prints the game folder chosen in
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
 Tools/Analysis/Scripts/AnalysisData.sh update # after both: copies Functions.json and Exceptions.json into Tools/Analysis/Data with the exe's hash
-Source/BuildGame.sh                           # the game, incremental (cargo --offline); needs the game folder chosen, with the exe Tools/Analysis/Data was made from
-./RunGame.sh [options]                        # builds when anything changed, then runs Build/Game (build log: Build/Logs/BuildGame.txt)
+Source/Build.sh                               # the game and the launcher, incremental (cargo --offline); needs the game folder chosen (not with --launcher-only), with the exe Tools/Analysis/Data was made from
+./RunGame.sh [options]                        # builds when anything changed, then runs Build/Game (build log: Build/Logs/Build.txt)
 ./RunLauncher.sh                              # builds when anything changed (only the launcher while no game folder is chosen), then runs Build/Launcher
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
@@ -72,13 +72,13 @@ Tools/RepairSaveHealth.sh SAVES              # one-off: puts back character heal
 Tools/RepairSaveStunGun.sh SAVES             # one-off: the observatory's Stun Gun out of the newest save, 5 darts to its owner, quick-saves slot 31
 ```
 All checking scripts print `ok`/`DIFF` (or `skip`) for each documented number (helper `Expect.sh`) and exit 1 on any difference.
-**Building while playing:** `Source/BuildGame.sh` may run while a game is open. It writes `Build/Game.new` and renames it over `Build/Game`. Never overwrite the program in place: macOS kills the running game.
+**Building while playing:** `Source/Build.sh` may run while a game is open. It writes `Build/Game.new` and renames it over `Build/Game`. Never overwrite the program in place: macOS kills the running game.
 In a worktree, analysis scripts write into the main checkout's `Tools/Analysis/Output` (a link).
 
 ## Conventions
 
 - **Names:** top-level and project folders are capitalized. Script and document files use PascalCase (`RunReports.sh`, `PrintStats.java`). Exceptions are the all-caps `AGENTS.md`, `README.md` and the `Docs/` files `PROJECT.md`, `TODO.md`, `FEATURES.md`, `ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md` and `PERFORMANCE.md`. Inside a C or Rust project, files and folders follow that language's style (`include/guest.h`, `src/main.rs`). File names have no phase or milestone abbreviations (`test_mov_ret.c`, not `M1Test.c`).
-- **Where things go:** the root holds only `RunGame.sh`, `RunLauncher.sh`, `AGENTS.md` and `README.md`. The game port goes in `Source/`, the tools that make it in `Tools/`. Ghidra scripts go in `Tools/Analysis/Ghidra/Scripts/`, other analysis code in `Tools/Analysis/Scripts/`. Generated output goes to `Tools/Analysis/Output/` or `Build/`, never next to the source.
+- **Where things go:** the root holds only `RunGame.sh`, `RunLauncher.sh`, `AGENTS.md`, `README.md` and `LICENSE`. The game port goes in `Source/`, the tools that make it in `Tools/`. Ghidra scripts go in `Tools/Analysis/Ghidra/Scripts/`, other analysis code in `Tools/Analysis/Scripts/`. Generated output goes to `Tools/Analysis/Output/` or `Build/`, never next to the source.
 - **Languages:** Java only for Ghidra scripts. Python for analysis helpers, run with `python3 -I`. Rust for the recompiler, the runtime and the tools. C for the generated code and the hand-written C it needs (`Source/Native/`). Save every helper as a script; never leave a step only as an inline command.
 - **Bindings** (`Source/Runtime/src/platform/mac/ffmpeg_bindings.rs`) are generated by `Tools/Bindings` and committed. Change the tool and run it again; never edit them by hand.
 - **Game function names:** whenever we learn or can guess what a game function does, declare it in the bridge right away, in the area module it belongs to: a first `///` line saying what it does, `#[game_function(ADDRESS, CONVENTION, sure|guess)]` (CONVENTION `untyped` until the signature is known) and `pub fn lowercase_with_underscores_name(...);` (format: `Source/Bridge/macros/src/lib.rs`). `CheckFunctionNames.py` checks the declarations in `RunReports.sh` (update the counts there); the analysis scripts read them through `FunctionNames.py`. In messages and documents, write the name with the address: `renderer_setup` (`f_004377b0`). Use the bare address only for unnamed functions. The generated C keeps the address names.

@@ -524,7 +524,7 @@ if [ -d Build/Generated ]; then
     $P/FindCallers.py 004b1d50 > "$logs/PanelDrawCallers.txt"
     expect "interface: callers of battle_panel_draw" "$(grep -c 'called by' "$logs/PanelDrawCallers.txt" | tr -d ' ')" 14
 else
-    skip "screen size and interface" 8 "no Build/Generated (run Source/BuildGame.sh)"
+    skip "screen size and interface" 8 "no Build/Generated (run Source/Build.sh)"
 fi
 # The battle summary (RUNTIME.md, "Screen texts and boxes"): the victory mode's vtable (its
 # update plays "victory") and the summary's (its start).

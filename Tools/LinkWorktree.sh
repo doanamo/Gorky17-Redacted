@@ -22,7 +22,7 @@
 #   */target                      cargo's build folders of the runtime, recompiler and bindings
 #                                 (cargo checks its own fingerprints; crates.io crates are reused)
 # Each is cloned only if the worktree doesn't have it yet; without them (or on a disk without
-# clones) Source/BuildGame.sh builds from nothing.
+# clones) Source/Build.sh builds from nothing.
 # Usage (from anywhere inside the worktree): Tools/LinkWorktree.sh   (safe to run again; it also undoes
 # the older layout: links under Build/ are removed, an old copy of Saves/ is left for you to delete)
 set -euo pipefail

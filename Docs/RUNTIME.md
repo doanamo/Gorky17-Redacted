@@ -583,7 +583,7 @@ Entry point `video_skip.rs`.
 - **`window.rs`:** never activated, window never shown, no sound device, Mac input ignored, game treated as active. All `TestRuntime.sh` and repro runs use it.
 
 ### FFmpeg build
-`Source/BuildGame.sh`; FFmpeg source never enters the repository.
+`Source/Build.sh`; FFmpeg source never enters the repository.
 - **Pinned tarball by SHA-256;** GPG isn't available, so the checksum proves consistency, not authenticity of the first download.
 - **Minimal LGPL 2.1+ build:** only ASF, the two MS-MPEG-4 decoders, WMA v1, MP3, plus libswscale/libswresample; shared, `@rpath` libraries so users can replace them.
 - **`configure` links CoreFoundation, CoreVideo, CoreMedia on every Mac** even with autodetect off.

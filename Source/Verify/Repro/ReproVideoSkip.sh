@@ -9,7 +9,7 @@
 #             click skip nothing, Space skips the intro (the last one)
 #   space     a new game: Space during its cutscene does not skip it (VideoSkipInGame.txt)
 #   escape    a new game: Escape skips the cutscene (VideoSkipEscape.txt)
-# Prints each run's video lines; logs in Build/Repro/VideoSkip/. Needs Build/Game (BuildGame.sh).
+# Prints each run's video lines; logs in Build/Repro/VideoSkip/. Needs Build/Game (Build.sh).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"

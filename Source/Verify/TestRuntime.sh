@@ -35,7 +35,7 @@
 # Tools/Analysis/Data was made from (Tools/Analysis/Scripts/AnalysisData.sh). One check of `start`
 # also reads Tools/Analysis/Output/Logs/StartupPath.txt (RunReports.sh) and is skipped without it.
 #
-# Every group but `build` and `native` uses the program BuildGame.sh makes in Build/ (built first,
+# Every group but `build` and `native` uses the program Build.sh makes in Build/ (built first,
 # once per call). `battle`, `cursor`, `aim`, `items`, `direct3d`, `rocket`, `replay` and `smoke` start from the battle save kept for repros
 # (Build/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
 # `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
@@ -127,7 +127,7 @@ group_smoke() {
     local d="$out/smoke"; rm -rf "$d"; mkdir -p "$d"
     expect "program built"                     "$(test -x "$P" && echo yes)" yes
     # The runtime's unit tests (cargo test: free ranges, heap, virtual memory, registry, files,
-    # clock, dialog, ddraw, ffmpeg, display, ...), on the objects BuildGame.sh made.
+    # clock, dialog, ddraw, ffmpeg, display, ...), on the objects Build.sh made.
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
@@ -176,8 +176,8 @@ group_smoke() {
 group_build() {
     local d="$out/build"; mkdir -p "$d"
     local B="$d/Build" PB="$d/Build/Game"
-    rm -rf "$B/Generated" "$B/Objects"  # a fresh build (FFmpeg is kept): BuildGame.sh would otherwise reuse them
-    Source/BuildGame.sh "$B" > "$d/build_game.txt" 2>&1 || true
+    rm -rf "$B/Generated" "$B/Objects"  # a fresh build (FFmpeg is kept): Build.sh would otherwise reuse them
+    Source/Build.sh "$B" > "$d/build_game.txt" 2>&1 || true
     expect "fresh build in its own folder"     "$(test -x "$PB" && echo yes)" yes
     expect "program finds FFmpeg next to itself" "$(otool -l "$PB" | grep -A2 LC_RPATH | grep -c ' path @executable_path/FFmpeg/lib ' | tr -d ' ')" 1
     # The report of a crash names the native function with dladdr, which reads the export table.
@@ -951,11 +951,11 @@ group_native() {
         "gorky17: crash: Segmentation fault: 11 at native address 0x0 in host_crash+"
 }
 
-# Builds Build/Game (BuildGame.sh), unless a group is only `build`/`native` or `all` built it.
+# Builds Build/Game (Build.sh), unless a group is only `build`/`native` or `all` built it.
 build_program() {
     [ $no_build = yes ] && return 0
-    echo "== Build the game (BuildGame.sh, Build/)"
-    Source/BuildGame.sh > "$out/build_game.txt" 2>&1 || { echo "TestRuntime: BuildGame.sh failed (log: $out/build_game.txt)" >&2; tail -5 "$out/build_game.txt" >&2; exit 1; }
+    echo "== Build the game (Build.sh, Build/)"
+    Source/Build.sh > "$out/build_game.txt" 2>&1 || { echo "TestRuntime: Build.sh failed (log: $out/build_game.txt)" >&2; tail -5 "$out/build_game.txt" >&2; exit 1; }
 }
 
 if [ "${groups[*]}" = all ]; then

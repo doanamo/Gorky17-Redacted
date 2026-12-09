@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the game from the user's own gorky17.exe:
+# Builds the game from the user's own gorky17.exe, and the launcher:
 #   1. the recompiler translates every function into C   -> <BuildDir>/Generated/
 #   2. clang compiles each C file (all CPU cores)           -> <BuildDir>/Objects/*.o
 #      (code_NNN.c: the functions; dispatch.c: guest address -> function, for indirect calls)
@@ -14,7 +14,7 @@
 # takes a second or two. To build everything again from nothing, delete <BuildDir>/Objects.
 # Nothing in <BuildDir> is ever committed: it is the game's code in another form.
 #
-# Usage (from anywhere): Source/BuildGame.sh [--launcher-only] [BuildDir]      default: Build
+# Usage (from anywhere): Source/Build.sh [--launcher-only] [BuildDir]      default: Build
 #   --launcher-only: only step 7 (RunLauncher.sh, while no game folder is chosen yet)
 # Needs the game folder chosen in the launcher (the setting game-folder, Tools/GameFolder.sh).
 # Needs Tools/Analysis/Data (committed: Functions.json and Exceptions.json, made by Ghidra from GOG's
@@ -198,7 +198,7 @@ build_ffmpeg() (
     actual="$(shasum -a 256 "$tarball" | cut -d' ' -f1)"
     if [ -z "$FFMPEG_SHA256" ]; then
         echo "first download: SHA-256 $actual"
-        echo "Record it as FFMPEG_SHA256= in Source/BuildGame.sh, then run again."
+        echo "Record it as FFMPEG_SHA256= in Source/Build.sh, then run again."
         exit 1
     fi
     if [ "$actual" != "$FFMPEG_SHA256" ]; then

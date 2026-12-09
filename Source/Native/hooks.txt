@@ -1,4 +1,4 @@
-# Width patches: BuildGame.sh passes this file to `recompiler generate`, with the bridge's
+# Width patches: Build.sh passes this file to `recompiler generate`, with the bridge's
 # declarations (Source/Bridge/src), whose hooked functions (`hook = replace` or `hook = entry`,
 # Source/Bridge/macros/src/lib.rs) get the call to our code at their start.
 # One instruction per line whose immediate is a fixed screen width or edge (the game's 640).

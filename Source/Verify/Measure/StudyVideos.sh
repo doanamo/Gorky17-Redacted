@@ -6,7 +6,7 @@
 # what the game draws outside the video's rows with VideoBands.py. Then the grain the video
 # layer's denoise works on (VideoPattern.py, VideoNoiseByLevel.py) and what the denoise does
 # (`--dump-video --processed` of the opening with each part off and on: VideoFlicker.py,
-# VideoSmear.py), and the compression's block edges before and after deblocking (VideoBlocks.py). Logs in Build/Logs/Videos/. Needs Build/Game (BuildGame.sh). About ten
+# VideoSmear.py), and the compression's block edges before and after deblocking (VideoBlocks.py). Logs in Build/Logs/Videos/. Needs Build/Game (Build.sh). About ten
 # minutes.
 # Usage: Source/Verify/Measure/StudyVideos.sh
 set -euo pipefail

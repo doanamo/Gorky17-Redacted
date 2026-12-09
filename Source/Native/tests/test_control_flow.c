@@ -1,5 +1,5 @@
 /* test_control_flow.c: runs translated game code that needs the M3 control-flow features, linked
- * against the whole recompiled game (game.o from BuildGame.sh).
+ * against the whole recompiled game (game.o from Build.sh).
  *
  * The exe's sections are loaded into guest memory at their original addresses, the way the
  * runtime will (switch tables and constants are read from there). Then:

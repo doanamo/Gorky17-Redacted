@@ -1,6 +1,6 @@
 //! Where the launcher finds things and how it starts the game. The launcher runs from the
 //! project's folders: the program it starts is the `Game` beside it (`Build/`, where
-//! BuildGame.sh puts both), the root is the folder holding `Saves/` and `Replays/` (the
+//! Build.sh puts both), the root is the folder holding `Saves/` and `Replays/` (the
 //! project's), and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
 //! current folder as its root when no exe is given).
 
@@ -24,7 +24,7 @@ pub fn program() -> PathBuf {
     std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(&name))).unwrap_or_else(|| PathBuf::from(name))
 }
 
-/// The game program's build, from `Build.txt` beside it (Source/BuildGame.sh writes it): when it
+/// The game program's build, from `Build.txt` beside it (Source/Build.sh writes it): when it
 /// was built, from which commit and the port's version ("2026-12-05 18-00-46", "ec91529b5e",
 /// "0.1"; the version empty in a Build.txt written before it was noted).
 pub fn build(program: &Path) -> Option<(String, String, String)> {
@@ -92,7 +92,7 @@ pub fn open_folder(folder: &Path) -> Result<(), String> {
 /// Starts the game from `root`, in full screen or a window, with `options` (a save to load).
 pub fn start(program: &Path, root: &Path, fullscreen: bool, options: &[&str]) -> Result<(), String> {
     if !program.exists() {
-        return Err(format!("{} is missing: build the game first (Source/BuildGame.sh)", program.display()));
+        return Err(format!("{} is missing: build the game first (Source/Build.sh)", program.display()));
     }
     let mut command = Command::new(program);
     command.current_dir(root).args(options);

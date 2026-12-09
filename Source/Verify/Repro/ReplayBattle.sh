@@ -25,7 +25,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 P=Build/Game
-test -x "$P" || { echo "ReplayBattle: $P missing: run Source/BuildGame.sh first" >&2; exit 1; }
+test -x "$P" || { echo "ReplayBattle: $P missing: run Source/Build.sh first" >&2; exit 1; }
 test $# -ge 1 || { sed -n '9,20p' "$0" >&2; exit 1; }
 
 replay="$1"
