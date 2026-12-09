@@ -1,5 +1,3 @@
-<!-- Template: replace every "Lorem ipsum" block and placeholder link. -->
-
 <p align="center">
   <img src="https://raw.githubusercontent.com/doanamo/Gorky17-Revisited/site/assets/logo/title.png" alt="Gorky 17" width="480">
 </p>
@@ -9,30 +7,38 @@
 <p align="center">
   <a href="https://github.com/doanamo/Gorky17-Revisited/actions"><img src="https://img.shields.io/badge/build-placeholder-lightgrey" alt="Build"></a>
   <a href="https://github.com/doanamo/Gorky17-Revisited/releases"><img src="https://img.shields.io/badge/version-0.1-blue" alt="Version"></a>
-  <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
+  <a href="#legal-and-license"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
 </p>
 
 <p align="center">
   <a href="https://doanamo.github.io/Gorky17-Revisited/"><b>Website</b></a> ·
   <a href="https://github.com/doanamo/Gorky17-Revisited/releases">Downloads</a> ·
-  <a href="https://github.com/doanamo/Gorky17-Revisited/issues">Report a problem</a>
+  <a href="https://github.com/doanamo/Gorky17-Revisited/issues">Report an issue</a>
 </p>
 
 ## About
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.
+Welcome to **Gorky 17 Revisited** - an unofficial native recompilation project to revive and modernize an old Polish game from 1999 called [Gorky 17](https://en.wikipedia.org/wiki/Gorky_17) (also known as *Odium*) by *Metropolis Software* studio.
 
-For screenshots, features and how to install and play, see the [website](https://doanamo.github.io/Gorky17-Revisited/).
+For screenshots, features and how to install and play this port, see the [website](https://doanamo.github.io/Gorky17-Revisited/). This project aims to deliver on following high-level goals:
+- Native support on modern architectures (currently macOS, but other platforms to follow soon).
+- Support for high resolution and widescreen displays.
+- Modern and improved graphics rendering.
+- High performance and low battery usage.
+- Bug fixes for common and game breaking issues.
+- Every feature can be toggled and customized.
+- Optional difficulty and balance changes.
+- Many quality of life changes.
 
-### Goals
-
-- Lorem ipsum dolor sit amet
-- Consectetur adipiscing elit
-- Sed do eiusmod tempor incididunt
+In order to play the game with features provided by this project, you will need to obtain a legally purchased copy. You can buy the game on either [GOG](https://www.gog.com/game/gorky_17) or [Steam](https://store.steampowered.com/app/253920/Gorky_17).
 
 ## AI use disclaimer
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.
+I believe in responsible use of AI that is properly disclosed. Players should not be mislead about how exactly AI had been used in a game and in which areas of its development. This readme, website and majority of other player facing text has been written by a hand - communication between people should not ever be delegated to AI.
+
+However, the original goal of this project was to learn more about agentic development workflows and their limitations. Software development and game industry by extension are now changing extremely fast - I wanted to learn first hand about how frontier AI models will affect development/production and quality assurance of games in the near future, for better and worse. As such, almost **all features in this project have been vibe coded**, although under heavy human guidance and testing.
+
+I wish only to ask players to hold projects using AI to higher standards, including this one, because justifying supposed time savings and productivity improvements only makes sense if players and the product itself are benefiting from it the most.
 
 ## Building from source
 
@@ -41,43 +47,19 @@ Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor i
 - [Rust](https://rustup.rs/) 1.85 or newer
 - An original copy of Gorky 17
 
-[FFmpeg](https://ffmpeg.org/) is downloaded and built automatically on the first build.
-
 ### Optional
 
-- [innoextract](https://constexpr.org/innoextract/): lets the launcher extract the game from GOG's Windows installer
-- [Ghidra](https://ghidra-sre.org/), [OpenJDK 25](https://openjdk.org/) and Python 3: only needed to regenerate the analysis of the game's executable
+- [innoextract](https://constexpr.org/innoextract/) -  Lets the launcher extract the game from GOG installer on non-Windows platforms. Not necessary if you have game files in already installed format.
+- [Ghidra](https://ghidra-sre.org/), [OpenJDK 25](https://openjdk.org/) and Python 3 -  Only needed to regenerate the reverse engineering analysis of the game's original executable that is used for native recompilation.
 
-### Steps
+### Compilation
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit.
-
-```bash
-# Lorem ipsum
-```
-
-```bash
-# Lorem ipsum
-```
+Execute `RunLauncher.sh` which invoke a build script that will incrementally recompile both. `RunGame.sh` behaves similarly, but will work only after initial setup in the launcher has been completed. [FFmpeg](https://ffmpeg.org/) is downloaded once and built automatically on the first build.
 
 ## Reporting problems
 
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Report problems on the [issue tracker](https://github.com/doanamo/Gorky17-Revisited/issues).
+Feel free to report any problem you encounter on the [issue tracker](https://github.com/doanamo/Gorky17-Revisited/issues). You may provide as much information as you can to make reproducing and fixing an issue easier for me. You may be asked to provide system info, saves, settings, replays, crash reports, logs or other artifacts in case a bug appears elusive.
 
-When reporting, include:
+## Legal and license
 
-- Lorem ipsum dolor sit amet
-- Consectetur adipiscing elit
-- Sed do eiusmod tempor incididunt
-
-## Legal
-
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.
-
-- Lorem ipsum dolor sit amet (unofficial)
-- Consectetur adipiscing elit (not associated with Metropolis)
-- Sed do eiusmod tempor (requires the original game files)
-
-## License
-
-The port's own code is under the [MIT License](LICENSE). It does not cover the original game, its files or its name: those belong to their owners, and you need your own copy of the game. The fonts in `Source/Runtime/fonts/` keep their own licences (SIL Open Font License), next to them.
+This project's own code is under the [MIT License](LICENSE.txt). It does not cover the original game, its files or its name - those belong to their respective owners. This project does not distribute any of the original game files - you need your own legally purchased copy.
