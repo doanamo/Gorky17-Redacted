@@ -54,7 +54,7 @@ I wish only to ask players to hold projects using AI to higher standards, includ
 
 ### Compilation
 
-Execute `RunLauncher.sh` which invoke a build script that will incrementally recompile both. `RunGame.sh` behaves similarly, but will work only after initial setup in the launcher has been completed. [FFmpeg](https://ffmpeg.org/) is downloaded once and built automatically on the first build.
+Execute `RunLauncher.sh` which invokes a build script that will incrementally recompile both. `RunGame.sh` behaves similarly, but will work only after initial setup in the launcher has been completed. [FFmpeg](https://ffmpeg.org/) is downloaded once and compiled automatically on the first build.
 
 ## Reporting problems
 
