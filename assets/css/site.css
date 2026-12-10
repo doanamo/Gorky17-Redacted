@@ -54,6 +54,9 @@ p, li { max-width: 68ch; }
 .nav { display: flex; flex-wrap: wrap; gap: 4px 26px; font: 500 22px/1 var(--head); letter-spacing: .02em; }
 .nav a { text-decoration: none; color: var(--muted); padding: 10px 0; }
 .nav a:hover { color: var(--ink); }
+/* Download stands out from the other links: a filled button in the accent colour */
+.nav a.nav-cta { color: #fff; background: var(--accent); padding: 10px 16px; margin-left: 6px; transition: background .15s; }
+.nav a.nav-cta:hover { color: #fff; background: #d9553b; }
 
 /* The title screen: as tall as the window, the logo and one line over the town, and a cue to scroll */
 /* --vh is one hundredth of the window's height as the page opened, and every height of the title
