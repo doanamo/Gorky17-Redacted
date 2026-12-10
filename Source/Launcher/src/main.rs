@@ -404,13 +404,7 @@ impl Launcher {
             }
             ui.add_space(8.0);
         }
-        ui.heading("Startup");
-        ui.separator();
-        self.fullscreen_ui(ui);
-        let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
-        for entry in &start {
-            self.setting_ui(ui, entry);
-        }
+        ui.heading("All settings");
         ui.separator();
         let changed = self.entries.iter().filter(|e| self.modified(e)).count();
         ui.label(match changed {
@@ -426,6 +420,14 @@ impl Launcher {
                 self.original_game();
             }
         });
+        ui.add_space(8.0);
+        ui.heading("Startup");
+        ui.separator();
+        self.fullscreen_ui(ui);
+        let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
+        for entry in &start {
+            self.setting_ui(ui, entry);
+        }
     }
 
     /// Extracting the game from GOG's installer (the button beside the game folder's Browse…):
