@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/doanamo/Gorky17-Redacted/site/assets/logo/title.png" alt="Gorky 17" width="480">
 </p>
 
-<h3 align="center">Redacted Unofficial</h3>
+<h3 align="center">GORKY 17 Redacted Unofficial</h3>
 
 <p align="center">
   <a href="https://github.com/doanamo/Gorky17-Redacted/actions"><img src="https://img.shields.io/badge/build-wip-lightgrey" alt="Build"></a>
