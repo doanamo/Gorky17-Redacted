@@ -285,6 +285,9 @@ mod tests {
         assert_eq!(Texts::for_language("ru").get(FROZEN), b"\xe7\xe0\xec\xee\xf0\xee\xe6\xe5\xed");
         assert_eq!(Texts::for_language("en").get(FROZEN), b"frozen");
         assert_eq!(Texts::for_language("xx").get(FROZEN), b"frozen");
+        // The looks' names: "original" translated, "redacted" (the port's name) the same everywhere.
+        assert_eq!(Texts::for_language("pl").get("original_look"), b"gorky 17 orygina\xb3");
+        assert_eq!(Texts::for_language("pl").get("redacted_look"), b"gorky 17 redacted");
         assert_eq!(Texts::for_language("en").get("no such key"), b"no such key");
     }
 
