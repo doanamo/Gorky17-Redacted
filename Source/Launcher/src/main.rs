@@ -51,11 +51,16 @@ const PICTURE_HEIGHT: f32 = 120.0;
 /// recognise the place.
 const SAVE_PICTURE_HEIGHT: f32 = 150.0;
 
-/// The title's height, in points (its letters and the room for the glow around them).
+/// The title's height, in points (its letters and the room for the glow around them: the subtitle
+/// hangs a little below that), and how many pixels to a point it is drawn with, for sharp letters
+/// on high-resolution screens.
 const TITLE_HEIGHT: f32 = 160.0;
+const TITLE_DETAIL: f32 = 2.0;
 
-/// The title's text, and its height in pixels when exported without one.
+/// The title's text, the subtitle across its bottom right, and the title's height in pixels (as
+/// `TITLE_HEIGHT`) when exported without one.
 const TITLE: &str = "GOЯKY 17";
+const SUBTITLE: &str = "REDACTED";
 const EXPORT_HEIGHT: usize = 512;
 
 /// The launcher's name on the Mac: the Dock, the menu bar and the app switcher.
@@ -94,12 +99,13 @@ fn main() -> eframe::Result {
 }
 
 /// The picture `option` asks to export (none when it is no export option), as straight-alpha
-/// RGBA: the title `height` pixels high (`EXPORT_HEIGHT` unless given) or the icon.
+/// RGBA: the title with its letters and their glow `height` pixels high (`EXPORT_HEIGHT` unless
+/// given) or the icon.
 fn export_picture(option: &str, height: Option<&String>) -> Option<(usize, usize, Vec<u8>)> {
     match option {
         "--export-title" => {
             let height = height.and_then(|height| height.parse().ok()).filter(|&height| height > 0).unwrap_or(EXPORT_HEIGHT);
-            let (width, height, mut rgba) = lettering::text_picture(TITLE, height);
+            let (width, height, mut rgba) = lettering::text_picture(TITLE, Some(SUBTITLE), height);
             lettering::unpremultiply(&mut rgba);
             Some((width, height, rgba))
         }
@@ -182,8 +188,7 @@ impl Launcher {
             extracting: None,
             extracted: None,
             title: {
-                // Drawn at twice the size shown, for sharp letters on high-resolution screens.
-                let (width, height, rgba) = lettering::text_picture(TITLE, (TITLE_HEIGHT * 2.0) as usize);
+                let (width, height, rgba) = lettering::text_picture(TITLE, Some(SUBTITLE), (TITLE_HEIGHT * TITLE_DETAIL) as usize);
                 ctx.load_texture("title", egui::ColorImage::from_rgba_premultiplied([width, height], &rgba), egui::TextureOptions::LINEAR)
             },
         }
@@ -244,10 +249,11 @@ impl Launcher {
         }
     }
 
-    /// The title: "GOЯKY 17" in our steel letters (the game's logo is too small a picture).
+    /// The title: "GOЯKY 17" in our steel letters (the game's logo is too small a picture), with
+    /// "REDACTED" on a marker's bar across its bottom right.
     fn title_ui(&self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
-            let size = self.title.resolution_vec2() * (TITLE_HEIGHT / self.title.resolution_vec2().y);
+            let size = self.title.resolution_vec2() / TITLE_DETAIL;
             ui.add(egui::Image::new((self.title.id(), size)));
         });
     }

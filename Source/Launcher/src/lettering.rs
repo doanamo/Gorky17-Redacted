@@ -4,7 +4,10 @@
 //! one shape: one or more rings (an outline and its holes, even-odd) in letter units, 100 high, y
 //! down. A pixel is shaded from its place in the letter and its distance to the nearest edge (the
 //! bevel, the outline and the halo around the letters), and pixels on an edge take the share of
-//! their 4 × 4 samples inside, which gives smooth edges at any size.
+//! their 4 × 4 samples inside, which gives smooth edges at any size. The title also carries a
+//! subtitle on a marker's bar (subtitle.rs).
+
+mod subtitle;
 
 type Point = (f32, f32);
 type Ring = Vec<Point>;
@@ -342,22 +345,41 @@ fn paint(shapes: &[Shape], scale: f32, origin: Point, x: usize, y: usize, halo: 
     ([0, 1, 2].map(|i| metal[i] * ink + around[i] * (1.0 - ink)), ink + around_opacity * (1.0 - ink))
 }
 
-/// `text` as an RGBA picture `height` pixels high (premultiplied: transparent around the letters
-/// and their glow, which take `MARGIN` on every side).
-pub fn text_picture(text: &str, height: usize) -> (usize, usize, Vec<u8>) {
+/// `text` as an RGBA picture (premultiplied: transparent around the letters and their glow, which
+/// take `MARGIN` on every side), the letters with their margins `height` pixels high. With a
+/// `subtitle` (subtitle.rs) across the letters' bottom right, the picture is as much higher as the
+/// subtitle hangs below that.
+pub fn text_picture(text: &str, subtitle: Option<&str>, height: usize) -> (usize, usize, Vec<u8>) {
     let (shapes, width_units) = layout(text);
     let scale = height as f32 / (HEIGHT + 2.0 * MARGIN);
-    let width = ((width_units + 2.0 * MARGIN) * scale).ceil() as usize;
+    let subtitle = subtitle.map(subtitle::Subtitle::new);
+    let bounds = subtitle.as_ref().map(|subtitle| subtitle.bounds());
+    // The picture's right and bottom edges, in letter units from the letters' top left.
+    let (right, bottom) = bounds.map_or((0.0, 0.0), |(_, to)| (to.0 + 1.0, to.1 + 1.0));
+    let (right, bottom) = (right.max(width_units + MARGIN), bottom.max(HEIGHT + MARGIN));
+    let (width, height) = (((right + MARGIN) * scale).ceil() as usize, ((bottom + MARGIN) * scale).ceil() as usize);
+    let origin = (MARGIN * scale, MARGIN * scale);
     let mut rgba = vec![0u8; width * height * 4];
     // The rows are shared out among the processor's cores: the launcher draws this as it starts.
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let shapes = &shapes;
+    let (shapes, subtitle) = (&shapes, &subtitle);
     std::thread::scope(|scope| {
         for (part, rows) in rgba.chunks_mut(height.div_ceil(threads) * width * 4).enumerate() {
             scope.spawn(move || {
                 for (i, pixel) in rows.chunks_exact_mut(4).enumerate() {
                     let (x, y) = (i % width, part * height.div_ceil(threads) + i / width);
-                    let (colour, opacity) = paint(shapes, scale, (MARGIN * scale, MARGIN * scale), x, y, &GLOW);
+                    let (mut colour, mut opacity) = paint(shapes, scale, origin, x, y, &GLOW);
+                    // The subtitle lies over the letters: the marker, then the print on it.
+                    let unit = ((x as f32 + 0.5 - origin.0) / scale, (y as f32 + 0.5 - origin.1) / scale);
+                    if let (Some(subtitle), Some((from, to))) = (subtitle, bounds)
+                        && unit.0 > from.0 - 1.0 && unit.0 < to.0 + 1.0 && unit.1 > from.1 - 1.0 && unit.1 < to.1 + 1.0
+                    {
+                        let (marker, letters) = subtitle.cover(scale, origin, x, y);
+                        for (cover, layer) in [(marker * subtitle::INK_OPACITY, subtitle::INK), (letters * subtitle::PRINT_OPACITY, subtitle::PRINT)] {
+                            colour = [0, 1, 2].map(|c| colour[c] * (1.0 - cover) + layer[c] * cover);
+                            opacity += cover * (1.0 - opacity);
+                        }
+                    }
                     pixel.copy_from_slice(&[colour[0] as u8, colour[1] as u8, colour[2] as u8, (opacity * 255.0) as u8]);
                 }
             });
@@ -423,7 +445,7 @@ mod tests {
         for c in "GOЯKY17".chars() {
             assert!(letter(c).0.is_some(), "{c}");
         }
-        let (width, height, rgba) = text_picture("GOЯKY 17", 116);
+        let (width, height, rgba) = text_picture("GOЯKY 17", None, 116);
         assert_eq!(height, 116);
         assert!(width > 300 && rgba.chunks(4).any(|p| p[3] == 255) && rgba[3] == 0, "{width}");
         // One pixel is one letter unit, the letters `MARGIN` in. The O (second letter, from 51)
@@ -431,6 +453,23 @@ mod tests {
         let pixel = |x: usize, y: usize| &rgba[((y + MARGIN as usize) * width + x + MARGIN as usize) * 4..][..4];
         assert!(pixel(58, 30)[3] == 255 && pixel(58, 30)[1] > 90, "{:?}", pixel(58, 30));
         assert!(pixel(74, 30)[1] < 60, "{:?}", pixel(74, 30));
+    }
+
+    #[test]
+    fn a_subtitle_lies_over_the_title_and_hangs_below_it() {
+        let (plain_width, _, plain) = text_picture("GOЯKY 17", None, 116);
+        let (width, height, rgba) = text_picture("GOЯKY 17", Some("REDACTED"), 116);
+        assert!(width == plain_width && height > 116 && height < 130, "{width} {height}");
+        // The title's left half is untouched. Below the 7's foot, where the plain title is clear,
+        // there is the marker (dark, three quarters opaque), and across the letters' feet its off-white
+        // print (warmer than the steel, which is blue).
+        let row = |rgba: &[u8], width: usize, y: usize| rgba[y * width * 4..][..width * 2].to_vec();
+        assert_eq!(row(&plain, plain_width, 60), row(&rgba, width, 60));
+        let below: Vec<&[u8]> = (width / 2..width).map(|x| &rgba[(112 * width + x) * 4..][..4]).collect();
+        assert!(plain[(112 * plain_width + width * 3 / 4) * 4 + 3] < 40);
+        assert!(below.iter().filter(|p| p[3] > 170 && p[3] < 210 && p[1] < 40).count() > 40, "the marker");
+        let print = (width / 2..width).map(|x| &rgba[(100 * width + x) * 4..][..4]).filter(|p| p[3] > 240 && p[1] > 190 && p[0] > p[2] + 8);
+        assert!(print.count() > 20, "the print");
     }
 
     #[test]
