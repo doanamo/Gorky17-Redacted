@@ -863,8 +863,8 @@ group_direct3d() {
     # rows (DiffBmp.py's boxes: x0,y0-x1,y1).
     use_battle_save "$d/BattleComparison"; mkdir -p "$d/ComparisonScreens"
     run "$d/comparison.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleComparison.txt --quit-after-frames 1200 --save-screens "$d/ComparisonScreens" --screens-every 1200 --saves "$d/BattleComparison"
-    expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "original.bmp,revisited.bmp"
-    expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{revisited,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
+    expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "original.bmp,redacted.bmp"
+    expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{redacted,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
     expect "comparison shots: no trace but the toast" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d/Screens/frame_001200_full.bmp" "$d/ComparisonScreens/frame_001200_full.bmp" /dev/null 0 2>&1 | grep -oE 'box [0-9]+,[0-9]+-[0-9]+,[0-9]+|RESULT' | awk -F'[,-]' '/RESULT/ { done = 1 } /box/ { if ($4 > 60) bad = 1 } END { print !done ? "not compared" : bad ? "elsewhere" : "only the toast" }')" "only the toast"
     # The battle started in the original's look (`start-in-original-look`, BattleStartOriginal.txt):
     # its frame 1200 is flipped as with the Software Renderer (no full-size GPU

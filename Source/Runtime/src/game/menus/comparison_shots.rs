@@ -2,7 +2,7 @@
 //! the original: the frame as the player sees it (the launch settings: Direct3D on Metal at the
 //! window's resolution, widescreen, every improvement) and that moment drawn again as the original
 //! game draws it (render/original_look.rs: the game's own Software Renderer, 640×480, the port's
-//! drawing features off). Into `Screenshots/` in the saves folder, as `<date>_<time>_revisited.bmp`
+//! drawing features off). Into `Screenshots/` in the saves folder, as `<date>_<time>_redacted.bmp`
 //! and `_original.bmp`, with a short message on screen (quick_save.rs' toast).
 //!
 //! F1 switches the window between the port's look and the original's, fading in 0.4 s
@@ -46,7 +46,7 @@ pub fn before_draw() {
     if SWITCH.swap(false, Ordering::Relaxed) {
         let original = crate::render::original_look::switch();
         eprintln!("gorky17: the window switches to the {} look", if original { "original's" } else { "port's" });
-        crate::game::menus::quick_save::look_toast(if original { "original_look" } else { "revisited_look" });
+        crate::game::menus::quick_save::look_toast(if original { "original_look" } else { "redacted_look" });
     }
 }
 
@@ -68,11 +68,11 @@ pub fn after_draw() {
     }
     let d = crate::platform::clock::mac_local_time();
     let stem = format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}-{:03}", d.year, d.month, d.day, d.hour, d.minute, d.second, d.milliseconds);
-    let revisited = folder.join(format!("{stem}_revisited.bmp"));
+    let redacted = folder.join(format!("{stem}_redacted.bmp"));
     let original = folder.join(format!("{stem}_original.bmp"));
-    let saved = crate::platform::ddraw::save_shown_frame(&revisited) && crate::render::original_look::twin_picture(original.clone());
+    let saved = crate::platform::ddraw::save_shown_frame(&redacted) && crate::render::original_look::twin_picture(original.clone());
     if saved {
-        eprintln!("gorky17: comparison shots saved: {} and {}", revisited.display(), original.display());
+        eprintln!("gorky17: comparison shots saved: {} and {}", redacted.display(), original.display());
         crate::game::menus::quick_save::toast("comparison_saved");
     }
 }

@@ -1,26 +1,26 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/doanamo/Gorky17-Revisited/site/assets/logo/title.png" alt="Gorky 17" width="480">
+  <img src="https://raw.githubusercontent.com/doanamo/Gorky17-Redacted/site/assets/logo/title.png" alt="Gorky 17" width="480">
 </p>
 
-<h3 align="center">Revisited Unofficial</h3>
+<h3 align="center">Redacted Unofficial</h3>
 
 <p align="center">
-  <a href="https://github.com/doanamo/Gorky17-Revisited/actions"><img src="https://img.shields.io/badge/build-wip-lightgrey" alt="Build"></a>
-  <a href="https://github.com/doanamo/Gorky17-Revisited/releases"><img src="https://img.shields.io/badge/version-0.1-blue" alt="Version"></a>
+  <a href="https://github.com/doanamo/Gorky17-Redacted/actions"><img src="https://img.shields.io/badge/build-wip-lightgrey" alt="Build"></a>
+  <a href="https://github.com/doanamo/Gorky17-Redacted/releases"><img src="https://img.shields.io/badge/version-0.1-blue" alt="Version"></a>
   <a href="#legal-and-license"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
 </p>
 
 <p align="center">
-  <a href="https://doanamo.github.io/Gorky17-Revisited/"><b>Website</b></a> ·
-  <a href="https://github.com/doanamo/Gorky17-Revisited/releases">Releases</a> ·
-  <a href="https://github.com/doanamo/Gorky17-Revisited/issues">Issues</a>
+  <a href="https://doanamo.github.io/Gorky17-Redacted/"><b>Website</b></a> ·
+  <a href="https://github.com/doanamo/Gorky17-Redacted/releases">Releases</a> ·
+  <a href="https://github.com/doanamo/Gorky17-Redacted/issues">Issues</a>
 </p>
 
 ## About
 
-Welcome to **Gorky 17 Revisited** - an unofficial native recompilation project to revive and modernize an old Polish game from 1999 called [Gorky 17](https://en.wikipedia.org/wiki/Gorky_17) (also known as *Odium*) by *Metropolis Software* studio.
+Welcome to **Gorky 17 Redacted** - an unofficial native recompilation project to revive and modernize an old Polish game from 1999 called [Gorky 17](https://en.wikipedia.org/wiki/Gorky_17) (also known as *Odium*) by *Metropolis Software* studio.
 
-For screenshots, features and how to download/install and play this port, see the [website](https://doanamo.github.io/Gorky17-Revisited/). This project aims to deliver on following high-level goals:
+For screenshots, features and how to download/install and play this port, see the [website](https://doanamo.github.io/Gorky17-Redacted/). This project aims to deliver on following high-level goals:
 - Native support on modern architectures (currently macOS, but other platforms to follow soon).
 - Support for high resolution and widescreen displays.
 - Modern and improved graphics rendering.
@@ -36,7 +36,7 @@ Read about project's [AI use disclosure](#ai-use-disclosure) below.
 
 ## Building from source
 
-Players interested in only playing the game should download latest [binary release](https://github.com/doanamo/Gorky17-Revisited/releases) suitable for their platform.
+Players interested in only playing the game should download latest [binary release](https://github.com/doanamo/Gorky17-Redacted/releases) suitable for their platform.
 
 ### Requirements
 
@@ -54,7 +54,7 @@ Execute `RunLauncher.sh` which invokes a build script that will incrementally re
 
 ## Reporting problems
 
-Feel free to report any problem you encounter on the [issue tracker](https://github.com/doanamo/Gorky17-Revisited/issues). You may provide as much information as you can to make reproducing and fixing an issue easier for me. You may be asked to provide system info, saves, settings, replays, crash reports, logs or other artifacts in case a bug appears elusive.
+Feel free to report any problem you encounter on the [issue tracker](https://github.com/doanamo/Gorky17-Redacted/issues). You may provide as much information as you can to make reproducing and fixing an issue easier for me. You may be asked to provide system info, saves, settings, replays, crash reports, logs or other artifacts in case a bug appears elusive.
 
 ## AI use disclosure
 

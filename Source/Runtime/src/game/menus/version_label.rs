@@ -1,4 +1,4 @@
-//! version_label.rs: "revisited unofficial" in the bottom left corner and the version ("v0.1") in
+//! version_label.rs: "redacted unofficial" in the bottom left corner and the version ("v0.1") in
 //! the bottom right corner of the menu screen (the main menu, its submenus and the Escape menu),
 //! so the port and its version show in full screen too, where the window's title bar does not.
 //!
@@ -25,7 +25,7 @@ use bridge::with_game_str;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const NAME: &str = "revisited unofficial";
+const NAME: &str = "redacted unofficial";
 /// Both labels: scale, margin from the frame's sides and bottom, y (the text's line: at this
 /// scale the letters end 2 pixels above it, as measured on screenshots), grey (additive, so
 /// darker is fainter).
