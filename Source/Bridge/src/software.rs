@@ -7,6 +7,11 @@ pub const SPAN_PATCH_SLIP: crate::Caller = crate::Caller(0x0043_d50b);
 /// The two right calls of patch_span_lit_ztest_stipple (0x43cfc3 and 0x43d453, in draw_triangle_spans): they patch the copy of its own routine, 0x43bd00.
 pub const SPAN_PATCH_RIGHT: [crate::Caller; 2] = [crate::Caller(0x0043_cfc8), crate::Caller(0x0043_d458)];
 
+/// Sets the rasterizer's target (the depth copy, the pixels, the pitch). `draw_sprite` sets it for
+/// a sprite at a depth of its own and otherwise draws into the one an earlier drawing set.
+#[game_function(0x0043_8b40, cdecl, sure)]
+pub fn rasterizer_target(depths: u32, pixels: u32, pitch: u32);
+
 /// The Software Renderer's translucency: an opacity (float) picks the stipple pattern at 0x51fdf4: below 0 nothing (0x63e064), above 11 opaque (0x51fdd4), else one of the patterns at 0x51fe00 (12, of 8 rows of 32 bits; the sixth a checkerboard); hooked (original_look.rs).
 #[game_function(0x0043_8d50, cdecl, sure, hook = replace)]
 pub fn set_stipple_opacity(opacity: f32);
@@ -18,6 +23,11 @@ pub fn set_software_depth_test();
 /// The Software Renderer's depth write on or off (byte 0x51fdf8; set_depth_write, pop_depth_write).
 #[game_function(0x0043_8e60, untyped, sure)]
 pub fn set_software_depth_write();
+
+/// Patches the rasterizer's three pixel routines (copies at 0x63e0d8..0x63e0e0) with the screen's
+/// colour masks; apply_device calls it only for the Software Renderer.
+#[game_function(0x0043_c8d0, cdecl, guess)]
+pub fn software_pixel_format_setup(red: u32, green: u32, blue: u32);
 
 /// The software rasterizer: splits a triangle into lines drawn by the span routines.
 #[game_function(0x0043_ca40, untyped, sure)]
@@ -91,7 +101,7 @@ pub fn copy_pixels_32();
 #[game_function(0x0044_048c, untyped, sure)]
 pub fn copy_pixels_keyed();
 
-/// The Software Renderer flag (apply_device sets it from the chosen device; is_software_renderer
+/// The Software Renderer flag (apply_device sets it from the chosen device; renderer_is_software
 /// reads it): every drawing helper that branches between Direct3D and the game's own span code
 /// reads it at the time it draws, so a game set up for Direct3D can draw one frame with it.
 const SOFTWARE_RENDERER: crate::Var<u32> = crate::Var::at(0x0054_b150);
@@ -116,11 +126,6 @@ const CANVAS_PIXELS: crate::Var<u32> = crate::Var::at(0x0054_b1e4);
 /// The rasterizer's target: depths, pixels and pitch (`rasterizer_target`). Unlocking leaves them,
 /// so outside a lock they are 0 or the last lock's.
 const RASTER_TARGET: [crate::Var<u32>; 3] = [crate::Var::at(0x0063_e094), crate::Var::at(0x0063_e090), crate::Var::at(0x0063_e08c)];
-
-/// Sets the rasterizer's target (the depth copy, the pixels, the pitch). `draw_sprite` sets it for
-/// a sprite at a depth of its own and otherwise draws into the one an earlier drawing set.
-#[game_function(0x0043_8b40, cdecl, sure)]
-fn rasterizer_target(depths: u32, pixels: u32, pitch: u32);
 
 /// Whether the game holds the render target locked (`lock_render_target` until
 /// `unlock_render_target`).
@@ -160,11 +165,6 @@ pub fn with_target_locked(draw: impl FnOnce()) {
 /// 0x51c9a4, the depth settings apply_device sets to 1 for the Software Renderer, ...): a drawing
 /// with the Software Renderer changes them without telling Direct3D, so they are put back after.
 const REMEMBERED_STATES: (u32, u32) = (0x0051_c990, 0x0051_c9e0);
-
-/// Patches the rasterizer's three pixel routines (copies at 0x63e0d8..0x63e0e0) with the screen's
-/// colour masks; apply_device calls it only for the Software Renderer.
-#[game_function(0x0043_c8d0, cdecl, guess)]
-fn software_pixel_format_setup(red: u32, green: u32, blue: u32);
 
 /// Readies the Software Renderer in a game set up for Direct3D, as apply_device does when the
 /// Software Renderer is chosen: the pixel routines patched for the screen and the depth copy made
@@ -236,48 +236,6 @@ pub fn remap_depth_copy(remap: &[u16]) {
         }
     }
 }
-
-
-
-/// A texture's file header as the loader read it (0x60 bytes).
-#[bridge_macros::game_struct]
-pub struct TextureHeader {
-    /// Non-zero once read: `texture_load` then reads only the pixels.
-    #[at(0x0)]
-    read: u32,
-}
-
-/// A texture's record (`TEXTURES`).
-#[bridge_macros::game_struct]
-pub struct TextureRecord {
-    /// Its file's header.
-    #[at(0x28)]
-    header: Option<TextureHeader>,
-}
-
-/// The textures' records, by the index `texture_load` takes.
-#[bridge_macros::game_struct]
-pub struct TextureRecords {
-    #[at(0x0)]
-    record: [Option<TextureRecord>],
-}
-
-/// The textures' records.
-pub const TEXTURES: TextureRecords = TextureRecords(crate::value::fixed(0x0054_a6cc));
-
-/// Loads texture `index` for the renderer the Software Renderer flag picks: the file (with the
-/// flag, the software variant where there is one: another file), its header once (then only the
-/// pixels; a header read from the other renderer's file makes the read run past the file's end,
-/// a fatal error), its form for that renderer (record +8 Direct3D, +0x20 software); hooked
-/// (original_look.rs).
-#[game_function(0x0040_90c0, cdecl, guess, hook = replace)]
-pub fn texture_load(index: u32);
-
-/// Whether the game draws with the Software Renderer (true: the flag set): the question the
-/// game's code outside the drawing helpers asks (the helpers and the loaders read the flag
-/// itself); hooked (original_look.rs).
-#[game_function(0x0040_a690, cdecl, sure, hook = replace)]
-pub fn renderer_is_software() -> u32;
 
 /// Whether the game's drawing helpers draw with the Software Renderer now.
 pub fn drawing_with_software() -> bool {

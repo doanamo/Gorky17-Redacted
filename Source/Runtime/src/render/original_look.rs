@@ -492,11 +492,11 @@ static HEADERS: std::sync::Mutex<Option<std::collections::HashMap<u32, bool>>> =
 /// effect after F1). So a header read with the other renderer is read again. A game that never
 /// draws in the other renderer reads each header once, as the original.
 pub fn texture_load(index: u32) -> bridge::Flow<()> {
-    use bridge::software::{TEXTURES, drawing_with_software};
+    use bridge::{renderer::TEXTURE_SLOTS, software::drawing_with_software};
     let software = drawing_with_software();
     let mut headers = HEADERS.lock().unwrap();
     let headers = headers.get_or_insert_with(Default::default);
-    if let Some(header) = TEXTURES.record(index).get().and_then(|r| r.header().get())
+    if let Some(header) = TEXTURE_SLOTS.slot(index).get().and_then(|r| r.header().get())
         && header.read().get() != 0
         && headers.get(&index) != Some(&software)
     {

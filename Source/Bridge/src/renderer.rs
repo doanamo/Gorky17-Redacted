@@ -175,6 +175,13 @@ pub fn unlock_screen();
 #[game_function(0x0040_81e0, cdecl, sure, hook = replace)]
 pub fn unlock_render_target();
 
+/// Ends the drawing of depths: Unlock of the Z-buffer (Direct3D), nothing with the Software
+/// Renderer, whose depth copy the game wrote straight into. Called after the location's
+/// background and objects wrote their depths, from measure_zbuffer_depths' converted pictures;
+/// entry hooked (render/original_look.rs).
+#[game_function(0x0040_8470, cdecl, sure, hook = entry)]
+pub fn unlock_depths();
+
 /// The hardware zoom: if the driver can stretch-blit (0x54b17c, DDCAPS_BLTSTRETCH, set in apply_device unless "Disable hardware zoom") creates a 640x480 video-memory surface (0x54b1a0) that location_frame draws into while zoomed.
 #[game_function(0x0040_8500, untyped, sure)]
 pub fn create_zoom_surface();
@@ -240,8 +247,13 @@ pub const BLEND_ADD: u32 = 1;
 /// The blend mode that darkens the picture by the source (the menu's shadows: their text drawn white in it).
 pub const BLEND_SHADOW: u32 = 3;
 
-/// Loads a texture by its number (cdecl): reads its file (name at the slot record +0x24), makes its surface and Direct3D texture (record +8); set_texture calls it at a texture's first use; called ahead for the fonts (text_edges.rs).
-#[game_function(0x0040_90c0, cdecl, guess)]
+/// Loads a texture by its number for the renderer the Software Renderer flag picks: its file (name
+/// at the slot record +0x24; with the flag, the software variant where there is one: another
+/// file), its header once (then only the pixels; a header read from the other renderer's file
+/// makes the read run past the file's end, a fatal error), its form for that renderer (record +8
+/// the Direct3D texture, +0x20 the software one); set_texture calls it at a texture's first use;
+/// called ahead for the fonts (text_edges.rs); hooked (original_look.rs).
+#[game_function(0x0040_90c0, cdecl, guess, hook = replace)]
 pub fn texture_load(number: u32);
 
 /// The texture slots: a record per texture number (`TEXTURE_SLOT_COUNT` of them).
@@ -260,6 +272,17 @@ pub struct TextureRecord {
     /// Its file's name.
     #[at(0x24)]
     name: Option<GameStr>,
+    /// Its file's header.
+    #[at(0x28)]
+    header: Option<TextureHeader>,
+}
+
+/// A texture's file header as the loader read it (0x60 bytes).
+#[game_struct]
+pub struct TextureHeader {
+    /// Non-zero once read: `texture_load` then reads only the pixels.
+    #[at(0x0)]
+    read: u32,
 }
 
 pub const TEXTURE_SLOTS: TextureSlots = TextureSlots(fixed(0x0054_a6cc));
@@ -289,9 +312,11 @@ pub fn set_specular();
 #[game_function(0x0040_a4c0, untyped, sure)]
 pub fn view_setup_a();
 
-/// Whether the Software Renderer draws (flag 0x54b150).
-#[game_function(0x0040_a690, cdecl, sure)]
-pub fn is_software_renderer() -> bool;
+/// Whether the game draws with the Software Renderer (non-zero: the flag 0x54b150 set): the
+/// question the game's code outside the drawing helpers asks (the helpers and the loaders read the
+/// flag itself); hooked (original_look.rs).
+#[game_function(0x0040_a690, cdecl, sure, hook = replace)]
+pub fn renderer_is_software() -> u32;
 
 /// Another copy of view_setup_a's centre and scale set-up (from the renderer's width and height).
 #[game_function(0x0040_b300, untyped, sure)]
@@ -304,13 +329,6 @@ pub fn view_setup_b();
 /// instead, so the table differs: render/original_look.rs measures both.
 #[game_function(0x0040_bba0, cdecl, sure, hook = replace)]
 pub fn measure_zbuffer_depths(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, offset_high: u32, last: u32) -> u32;
-
-/// Ends the drawing of depths: Unlock of the Z-buffer (Direct3D), nothing with the Software
-/// Renderer, whose depth copy the game wrote straight into. Called after the location's
-/// background and objects wrote their depths, from measure_zbuffer_depths' converted pictures;
-/// entry hooked (render/original_look.rs).
-#[game_function(0x0040_8470, cdecl, sure, hook = entry)]
-pub fn unlock_depths();
 
 /// The bytes of measure_zbuffer_depths' table (65536 16-bit values).
 pub const DEPTH_TABLE_BYTES: u32 = 0x2_0000;

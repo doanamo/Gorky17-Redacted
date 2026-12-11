@@ -19,7 +19,7 @@
 use bridge::canvas::{MenuFont, draw_menu_text, menu_text_width};
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::menu::{MENU_SHADOW_LIMIT, MENU_SHADOW_STRENGTH};
-use bridge::renderer::{BLEND_ADD, BLEND_SHADOW, is_software_renderer, pop_blend_mode, push_blend_mode, set_blend_mode};
+use bridge::renderer::{BLEND_ADD, BLEND_SHADOW, pop_blend_mode, renderer_is_software, push_blend_mode, set_blend_mode};
 use bridge::sprites::draw_sprite;
 use bridge::with_game_str;
 use std::sync::Mutex;
@@ -109,7 +109,7 @@ fn draw_label(font: MenuFont, text: &str, left: f32, right: bool) {
     let left = if right { left - total } else { left };
     let (dx, dy) = shadow_offset(left + total / 2.0, Y);
     // The Software Renderer's menu has no shadows (draw_main_menu skips them), nor do we.
-    let shadow = !is_software_renderer();
+    let shadow = renderer_is_software() == 0;
     for (mode, level, (sx, sy)) in [(BLEND_SHADOW, 0xff, (dx, dy)), (BLEND_ADD, GREY, (0.0, 0.0))] {
         if mode == BLEND_SHADOW && !shadow {
             continue;

@@ -967,6 +967,13 @@ pub fn battle_push(grid: Var<Option<BattleGrid>>, from_x: i32, from_y: i32, x: i
 #[game_function(0x0047_c120, thiscall, sure, hook = replace)]
 pub fn attack_start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> u32;
 
+/// Draws one battle square see-through in a colour (x, y; red, green and blue 0-1; raised by
+/// `height`; a flag): the move range, the overlays and the battle modes' squares all go through
+/// it; with the Software Renderer its translucency is a stipple pattern (`set_stipple_opacity`).
+/// Hooked (original_look.rs).
+#[game_function(0x0047_d0e0, cdecl, guess, hook = replace)]
+pub fn battle_square_draw(x: i32, y: i32, red: f32, green: f32, blue: f32, height: f32, flag: u32);
+
 /// Queues an attack's steps on the attacker (attacker, weapon, from x, y, to x, y), by the weapon's class: `ACTION_ATTACK_BEGIN`, a turn to the target, the animation (`ACTION_PLAY`, such as the soldiers' "attack_sniper"), an `ACTION_WAIT` of a tuning variable's ticks, the hit (`ACTION_CALL` of attack_effect_start with the attack kind, the squares and the weapon), the effects (`ACTION_EFFECT`, the muzzle flash) and waits around it, `ACTION_ATTACK_END`. The Invisible's (class 0x78): "short_attack", a call that makes it opaque (`fighter_set_opacity`, 255), `ACTION_DRAW_STATE` 6 (its fade-in), the wait to the hit (tuning variable at 0x6b5cd4), the hit, a wait of 40 ticks, `ACTION_DRAW_STATE` 6 (its fade-out, over in about 17 ticks), a wait of 80 ticks, `ACTION_END_STATE`, a call that makes it unseen (`fighter_set_opacity`, 0).
 #[game_function(0x0048_96b0, untyped, sure)]
 pub fn attack_queue_steps();
@@ -1067,13 +1074,6 @@ pub fn screen_to_world(x: Var<f32>, y: Var<f32>, z: Var<f32>, ground: f32);
 /// Battle tile picking (cdecl: pointers to a screen x, y, overwritten with the ground point): adds the camera's view, unprojects via f_00496790; ignores the zoom (widescreen.rs undoes it first).
 #[game_function(0x0049_7b90, cdecl, guess, hook = replace)]
 pub fn screen_to_ground(x: Var<i32>, y: Var<i32>) -> u32;
-
-/// Draws one battle square see-through in a colour (x, y; red, green and blue 0-1; raised by
-/// `height`; a flag): the move range, the overlays and the battle modes' squares all go through
-/// it; with the Software Renderer its translucency is a stipple pattern (`set_stipple_opacity`).
-/// Hooked (original_look.rs).
-#[game_function(0x0047_d0e0, cdecl, guess, hook = replace)]
-pub fn battle_square_draw(x: i32, y: i32, red: f32, green: f32, blue: f32, height: f32, flag: u32);
 
 /// Draws the battle's square overlays switched on (SHOW_REACH, SHOW_AREA, SHOW_MOVE_RANGE) from
 /// their lists (`Overlay`), each in its own colour, raised by `height`; called by the battle's

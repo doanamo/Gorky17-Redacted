@@ -140,17 +140,6 @@ pub fn text_font(number: u32) -> TextFont {
     TextFont(fixed(0x0068_b1e8 + number * 0x404))
 }
 
-/// Loads the four pixel fonts (`TextFont`) and puts the language's letters over each.
-#[game_function(0x0047_b490, cdecl, guess)]
-pub fn load_text_fonts();
-
-/// Thiscall on the text canvas (x, y, letter, colour; ret 10h): draws a one-byte-a-pixel letter
-/// at x, y (plus the canvas's origin), its pixels that are not the key in the colour (the
-/// screen's pixel format), clipped to the canvas; the pixel fonts' letters (f_00435820, for
-/// draw_text); hooked (render/fonts.rs).
-#[game_function(0x0043_4d10, thiscall, guess, hook = replace)]
-pub fn glyph_blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32);
-
 /// A letter of a sprite font: its rectangle in the font's frame of fonts.spr (inclusive), its
 /// advance and its baseline's row (its last row above the baseline; the font's letters are
 /// drawn with that row on the line's).
@@ -194,12 +183,6 @@ pub const SPRITE_FONTS: SpriteFonts = SpriteFonts(fixed(0x0069_629c));
 /// The number of sprite fonts the game makes.
 pub const SPRITE_FONT_COUNT: u32 = 3;
 
-/// Draws a letter of sprite font `font` with its rectangle's corner at x, y (cdecl; the callers
-/// put the letter's baseline row on the line's): draw_sprite_frame with fonts.spr's frame and the
-/// letter's rectangle; returns the advance plus the font's spacing; hooked (render/fonts.rs).
-#[game_function(0x0047_a6e0, cdecl, guess, hook = replace)]
-pub fn sprite_font_draw(x: f32, y: f32, code: u32, font: u32) -> i32;
-
 /// A screen_rect_copy picture: its header's width.
 #[game_struct]
 pub struct ScreenPicture {
@@ -219,6 +202,13 @@ pub fn screen_rect_copy();
 #[game_function(0x0043_4930, thiscall, sure, hook = replace)]
 pub fn screen_rect_draw(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture);
 
+/// Thiscall on the text canvas (x, y, letter, colour; ret 10h): draws a one-byte-a-pixel letter
+/// at x, y (plus the canvas's origin), its pixels that are not the key in the colour (the
+/// screen's pixel format), clipped to the canvas; the pixel fonts' letters (f_00435820, for
+/// draw_text); hooked (render/fonts.rs).
+#[game_function(0x0043_4d10, thiscall, guess, hook = replace)]
+pub fn glyph_blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32);
+
 /// Copies a rectangle of a surface into the canvas (this): x, y, surface, source x, y, width, height (ret 1Ch); the slot picture.
 #[game_function(0x0043_4f70, thiscall, guess, hook = replace)]
 pub fn blit_surface_rect(this: Surface, x: i32, y: i32, surface: Option<Surface>, source_x: i32, source_y: i32, width: i32, height: i32);
@@ -235,6 +225,12 @@ pub fn canvas_printf();
 #[game_function(0x0045_ba60, cdecl, sure)]
 pub fn get_string(id: u32) -> GameStr;
 
+/// Draws a letter of sprite font `font` with its rectangle's corner at x, y (cdecl; the callers
+/// put the letter's baseline row on the line's): draw_sprite_frame with fonts.spr's frame and the
+/// letter's rectangle; returns the advance plus the font's spacing; hooked (render/fonts.rs).
+#[game_function(0x0047_a6e0, cdecl, guess, hook = replace)]
+pub fn sprite_font_draw(x: f32, y: f32, code: u32, font: u32) -> i32;
+
 /// The width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances.
 #[game_function(0x0047_ab90, thiscall, sure)]
 pub fn menu_text_width(this: MenuFont, text: GameStr) -> f64;
@@ -250,6 +246,10 @@ pub fn menu_font_new(this: MenuFont, name: GameStr, width: u32, height: u32, siz
 /// Draws a text in the menu font (thiscall; x, y floats centred on x, text, scale, colour 0x00GGGGGG, flag), one character at a time; the menu draws it with additive blending.
 #[game_function(0x0047_b160, thiscall, sure, hook = replace)]
 pub fn draw_menu_text(this: MenuFont, x: f32, y: f32, text: GameStr, scale: f32, colour: u32, flag: u32);
+
+/// Loads the four pixel fonts (`TextFont`) and puts the language's letters over each.
+#[game_function(0x0047_b490, cdecl, guess)]
+pub fn load_text_fonts();
 
 /// Draws a text in a font on the text canvas (text_canvas) at x, y in a colour (the screen's pixel format), with a shadow when asked (f_00435820 twice).
 #[game_function(0x0047_b4e0, cdecl, guess, hook = replace)]
