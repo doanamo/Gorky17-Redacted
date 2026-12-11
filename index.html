@@ -6,6 +6,7 @@ off). Preview by opening this file in a browser.
 - Pictures and clips: a path in this site (assets/...), or the full address of a file attached to
   a GitHub release, which keeps big files out of git. assets/placeholders/ holds stand-ins.
 - A before/after slider is a <figure class="compare"> block: copy one and change its two pictures.
+  One slider can hold several pairs to choose from (see the first one).
   A single screenshot of the Redacted version is a <figure class="shot">, labelled the same way.
 -->
 <html lang="en">
@@ -83,16 +84,28 @@ off). Preview by opening this file in a browser.
     <p class="ph">Placeholder: how AI was used in making this project, and what was written or checked by people.</p>
   </aside>
 
+  <!-- Several pairs in one slider: each <div class="compare-pair"> is one, in the order of the
+       numbered buttons under it, with its caption the <span> in the same place in the figcaption. -->
   <figure class="compare" style="--ratio: 16/9">
     <div class="compare-frame">
-      <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe the scene" loading="lazy">
-      <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+      <div class="compare-pair">
+        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 1" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+      </div>
+      <div class="compare-pair">
+        <img class="compare-after" src="assets/placeholders/port.svg" alt="Placeholder: describe scene 2" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+      </div>
+      <div class="compare-pair">
+        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 3" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+      </div>
       <span class="tag tag-before">Original</span>
       <span class="tag tag-after">Redacted</span>
       <span class="compare-handle" aria-hidden="true"></span>
       <input class="compare-range" type="range" min="0" max="100" step="any" value="50" aria-label="Move the split between Original and Redacted">
     </div>
-    <figcaption class="ph">Placeholder: what the comparison shows.</figcaption>
+    <figcaption class="ph"><span>Placeholder: what the first comparison shows.</span><span>Placeholder: what the second comparison shows.</span><span>Placeholder: what the third comparison shows.</span></figcaption>
   </figure>
 </section>
 

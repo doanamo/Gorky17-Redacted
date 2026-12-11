@@ -264,6 +264,18 @@ p, li { max-width: 68ch; }
 .tag-hidden { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .tag { transition: none; } }
 figcaption { margin-top: 8px; font-size: 15px; color: var(--muted); }
+/* A slider with several pairs: they lie on top of each other, the one not chosen faded out (not
+   display: none, so their lazy pictures load with the figure and a switch shows no empty frame). */
+.compare-pair { position: absolute; inset: 0; transition: opacity .2s; }
+.compare-pair[aria-hidden="true"] { opacity: 0; }
+.compare-pick { display: flex; gap: 6px; margin-top: 8px; }
+.compare-pick button { min-width: 36px; height: 36px; padding: 0 8px; font: 600 17px/1 var(--head); color: var(--muted); background: var(--panel);
+  border: 1px solid var(--line); cursor: pointer; }
+.compare-pick button:hover { color: var(--ink); border-color: var(--muted); }
+.compare-pick button[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+.compare-pick button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.compare figcaption > span[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .compare-pair { transition: none; } }
 
 /* Feature cards */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 24px; }
