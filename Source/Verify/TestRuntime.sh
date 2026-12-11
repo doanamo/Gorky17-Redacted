@@ -4,8 +4,8 @@
 #
 # Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
 #   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime, bridge, settings, launcher), the bridge's
-#                     boundary (CheckBoundary.sh), start to WinMain, the main menu, a save loaded
-#                     into the first location
+#                     boundary (CheckBoundary.sh), the game function names (CheckFunctionNames.py), start to
+#                     WinMain, the main menu, a save loaded into the first location
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
 #   start    the start up to WinMain in detail, the deterministic clock, the real-time start (window)
 #   golden   the golden run: start (intro videos hidden), main menu with scripted input, sound, twice
@@ -159,6 +159,15 @@ group_smoke() {
     boundary=$(grep -E '^  DIFF ' "$d/boundary.txt" | sed -E 's/^  DIFF +//; s/ +got / got /' | paste -sd';' - || true)
     grep -qE '^CheckBoundary: all [0-9]+ checks ok' "$d/boundary.txt" || boundary="${boundary:-did not finish (log: $d/boundary.txt)}"
     expect "bridge boundary kept (CheckBoundary.sh)"  "$boundary" ""
+    # The game function names declared in the bridge (CheckFunctionNames.py): its problems, if any,
+    # and its counts, which RunReports.sh's expect must follow.
+    set +e
+    python3 -I -B Tools/Analysis/Scripts/CheckFunctionNames.py Source/Bridge/src Tools/Analysis/Data/Functions.json > "$d/function_names.txt" 2>&1
+    set -e
+    expect "function names: well-formed, real, unique, sorted" "$(grep -v '^RESULT ' "$d/function_names.txt" | paste -sd';' - || true)" ""
+    expect "function names: counts as RunReports.sh expects" \
+        "$(grep -oE 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+' "$d/function_names.txt")" \
+        "$(grep -oE '"names=[0-9]+ sure=[0-9]+ guess=[0-9]+"' Tools/Analysis/Scripts/RunReports.sh | tr -d '"')"
     run "$d/to_winmain.txt" --stop-at-winmain --saves "$d/Saves"
     expect "starts, stops at WinMain"          "$code $(grep -c '^gorky17: entered win_main (0x004012a0)$' "$d/to_winmain.txt" | tr -d ' ')" "0 1"
     # The main menu's first picture (start-up videos hidden).
