@@ -211,8 +211,22 @@ pub fn sync_zoom() {
     BASE.store(wanted.to_bits(), Ordering::Relaxed);
 }
 
-/// How far `look_switched` moved the camera right when the window went to the original's look.
+/// How far `look_switched` moved the camera right when the window went to the original's look
+/// (or, while `SHIFT_PENDING`, the move the location's camera stands for).
 static LOOK_SHIFT: AtomicU32 = AtomicU32::new(0);
+/// The window went to the original's look with no location (F1 in the main menu, or the setting
+/// `start-in-original-look`): a location loaded meanwhile has its camera where the game puts it
+/// for the 640 frame, which `look_switched` never moved, so the way back moves it by the half
+/// extra width of the frame it returns to. Left unmoved, the wide frame kept the 640 one's left
+/// edge, the first frames showed the view off by half the extra width (past the map's edge at
+/// its right side), and the camera then jumped or eased to its place.
+static SHIFT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// The window shows the original's look from the game's first frame (`start-in-original-look`):
+/// no location yet, as after F1 in the main menu.
+pub fn look_started() {
+    SHIFT_PENDING.store(true, Ordering::Relaxed);
+}
 
 /// The window switched to the original's look (`original`, render/original_look.rs: widescreen
 /// off) or back: on the location the camera moves by half the extra width, so the 640 frame shows
@@ -234,15 +248,27 @@ pub fn look_switched(original: bool) {
 
 fn look_shift(original: bool) {
     use bridge::camera::{CAMERA_DOLLY, CAMERA_DOLLY_ON, camera_move_to, camera_update_view};
+    let centred = width() > NARROW && !ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed);
     let shift = if original {
-        if width() <= NARROW || CURRENT_SCREEN.get() != SCREEN_LOCATION || ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) {
+        if !centred {
+            return;
+        }
+        if CURRENT_SCREEN.get() != SCREEN_LOCATION {
+            // A glide made before the location's camera moves back also moves (`glide_tick`).
+            LOOK_SHIFT.store(wanted().saturating_sub(NARROW) / 2, Ordering::Relaxed);
+            SHIFT_PENDING.store(true, Ordering::Relaxed);
             return;
         }
         let shift = location_width().saturating_sub(NARROW) / 2;
         LOOK_SHIFT.store(shift, Ordering::Relaxed);
         shift as i32
     } else {
-        -(LOOK_SHIFT.swap(0, Ordering::Relaxed) as i32)
+        let shifted = LOOK_SHIFT.swap(0, Ordering::Relaxed);
+        if SHIFT_PENDING.swap(false, Ordering::Relaxed) {
+            if centred { -((location_width().saturating_sub(NARROW) / 2) as i32) } else { 0 }
+        } else {
+            -(shifted as i32)
+        }
     };
     if shift != 0 && CURRENT_SCREEN.get() == SCREEN_LOCATION {
         // The view first gets the new look's width: `camera_move_to` clamps the position to the

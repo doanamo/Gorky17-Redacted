@@ -30,9 +30,11 @@ pub fn live() -> bool {
 
 /// The setting `start-in-original-look` (main.rs): the window shows the original's look from the
 /// game's first frame, as after F1 in the main menu, without a fade. Set before the game runs: no
-/// location is loaded yet, so the camera and the projection need no switch (`switch`).
+/// location is loaded yet, so the camera and the projection need no switch (`switch`); the way
+/// back moves the camera of a location loaded meanwhile (`widescreen::look_started`).
 pub fn start_live() {
     LIVE.store(true, Relaxed);
+    crate::game::widescreen::look_started();
 }
 
 /// Whether the window shows the original's look or is fading to it: a video then shows the
