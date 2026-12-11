@@ -876,10 +876,14 @@ group_direct3d() {
     # the fade itself is the window's, display.rs' unit test), shows it alone by 1200 (frames
     # flipped as with the Software Renderer: no full-size GPU picture saved with them), and the
     # port's again after, with its letters drawn again in the smooth fonts (`_shown`, fonts.rs).
+    # F3 at 1130 and 1210 saves one picture each, of the look shown: the port's frame at the GPU's
+    # size, then the original's 640x480.
     use_battle_save "$d/BattleLookSwitch"; mkdir -p "$d/LookSwitchScreens"
     run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch"
     expect "look switch: original's, then port's" "$(grep -oE 'the window switches to the [a-z]+.s look' "$d/look_switch.txt" | paste -sd, -)" "the window switches to the original's look,the window switches to the port's look"
     expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001200.bmp,frame_001280.bmp,frame_001280_full.bmp,frame_001280_shown.bmp"
+    expect "screenshot of the look shown: one each" "$(grep -c '^gorky17: screenshot saved' "$d/look_switch.txt" | tr -d ' ') $(ls "$d/BattleLookSwitch/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "2 redacted.bmp,original.bmp"
+    expect "screenshot of the look shown: sizes" "$(for f in "$d"/BattleLookSwitch/Screenshots/*.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
     # F1 in the inventory and back (InventoryLookSwitch.txt): the original's look and its message
     # drawn with the Software Renderer on a screen that never sets the rasterizer's target, to the
     # end; back in the port's look the message shows 20 frames on (most of its place differs from

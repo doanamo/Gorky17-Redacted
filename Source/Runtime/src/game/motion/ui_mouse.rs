@@ -30,14 +30,16 @@ pub fn drawing() -> bool {
 /// features between ticks around it.
 pub fn draw_screen() -> Flow {
     // F1's switch of the look; while the original's is shown, it is drawn instead (unless F2
-    // wants both pictures of this frame) (comparison_shots.rs, original_look.rs).
+    // wants both pictures of this frame; F3's picture of it is saved after it) (comparison_shots.rs,
+    // original_look.rs).
     crate::game::menus::comparison_shots::before_draw();
     crate::render::original_look::fade_frame();
     if crate::render::original_look::live() && !crate::game::menus::comparison_shots::requested() && crate::render::original_look::live_frame() {
+        crate::game::menus::comparison_shots::after_draw();
         return Flow::Done(());
     }
     let s = crate::state();
-    if s.tick_mouse && s.tick_camera && s.tick_characters && s.tick_effects && s.original_popup_slide && s.frame_arrows && s.frame_shake && !s.log_camera && s.log_objects.is_none() && s.fraction_at_draw && !crate::game::widescreen::enabled() && !s.study_draw_twice && !crate::game::menus::comparison_shots::requested() {
+    if s.tick_mouse && s.tick_camera && s.tick_characters && s.tick_effects && s.original_popup_slide && s.frame_arrows && s.frame_shake && !s.log_camera && s.log_objects.is_none() && s.fraction_at_draw && !crate::game::widescreen::enabled() && !s.study_draw_twice && !crate::game::menus::comparison_shots::pending() {
         return Flow::RunOriginal;
     }
     let tick = (MOUSE_X.get(), MOUSE_Y.get());
@@ -60,7 +62,7 @@ pub fn draw_screen() -> Flow {
         crate::game::motion::camera::after_draw();
         crate::game::motion::frame_time::after_draw();
     }
-    // F2's pictures of the frame just shown (comparison_shots.rs).
+    // F2's and F3's pictures of the frame just shown (comparison_shots.rs).
     crate::game::menus::comparison_shots::after_draw();
     MOUSE_X.set(tick.0);
     MOUSE_Y.set(tick.1);

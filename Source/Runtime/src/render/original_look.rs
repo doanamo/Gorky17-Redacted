@@ -52,16 +52,16 @@ static SQUARES: AtomicBool = AtomicBool::new(false);
 /// pulses, and some of the Software Renderer's 12 patterns along the way read as lines.
 const SQUARE_OPACITY: f32 = 0.5;
 
-/// Set while the moment is drawn again in the original's look for a picture (`draw_twin`: F2 and
+/// Set while the moment is drawn again in the original's look for a picture (`draw_twin`: F2, F3 and
 /// the switch's fade), not for the window (`live_frame`).
 static TWIN: AtomicBool = AtomicBool::new(false);
 
-/// True while the moment is drawn again in the original's look for a picture (F2 or the fade).
+/// True while the moment is drawn again in the original's look for a picture (F2, F3 or the fade).
 pub fn drawing_twin() -> bool {
     TWIN.load(Relaxed)
 }
 
-/// True while the moment is drawn again for a screenshot (F2): the port's messages (quick_save.rs'
+/// True while the moment is drawn again for a screenshot (F2, F3): the port's messages (quick_save.rs'
 /// toast) stay out of it. The fade's picture has them, as the window in the original's look does:
 /// left out, the message the switch shows was faded out under it and came back at its end.
 pub fn drawing_shot() -> bool {
@@ -226,7 +226,7 @@ pub fn twin_picture(path: std::path::PathBuf) -> bool {
     drawn
 }
 
-/// Set while the moment is drawn again for a screenshot (F2, `twin_picture`): only then do the
+/// Set while the moment is drawn again for a screenshot (F2, F3, `twin_picture`): only then do the
 /// battle's squares take the steady pattern; in the window they pulse, as in the original.
 static SHOT: AtomicBool = AtomicBool::new(false);
 
