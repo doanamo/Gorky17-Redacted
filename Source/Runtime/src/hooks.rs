@@ -130,6 +130,14 @@ pub fn install() {
         bridge::heroes::set_active_hero::replace(battle_replay::select),
         battle::end_turn_mode_update::replace(battle_replay::end_turn_update),
         location::change_location::replace(battle_replay::location_changing),
+        // The r-files show the location's sprite pack: nothing copied into the cache (files.rs).
+        location::location_data_load::replace(|_pack, cache_name, sprite_path, _, _, _| {
+            if let (Some(cache_name), Some(path)) = (cache_name, sprite_path) {
+                let pack = crate::platform::files::SpritePack { cache_name: cache_name.to_bytes(), path: path.to_string_lossy() };
+                state().files.show_sprite_pack(pack);
+            }
+            Flow::RunOriginal
+        }),
         // The animations' calls apart in a battle (battle_replay), then the counter-attack roll
         // made ahead (enemy_moves.rs).
         bridge::crt::rand::replace(|| match battle_replay::rand() {

@@ -18,6 +18,12 @@
 //!   is changed ("copy on write"); from then on the copy is the file;
 //! - deleting works only on files in `Saves/`: an original can't be deleted (access denied, with
 //!   a warning). Only a developer tool of the game deletes files.
+//!
+//! The game's hard-disk cache of location sprite packs, the r-files `dat\r1.dat` to `r7.dat`, is
+//! never written nor read from the game folder: once a location starts loading
+//! (`show_sprite_pack`), `dat\r1.dat` reads as that location's `sprite.dat` followed by the 300
+//! bytes that name it, so the game finds the pack already cached and maps it; the other r-files
+//! are missing (`SpritePack`, `open_cache`).
 
 use bridge::windows::errors::{
     ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER,
@@ -68,10 +74,108 @@ const HANDLE_RANGE: u32 = 1 << 16;
 /// A folder entry as FindFirstFileA reports it: name, is a folder, size, last-write time (FILETIME).
 type Entry = (String, bool, u64, u64);
 
+/// The location whose sprite pack the r-files show: the name the game gives the pack in its
+/// cache (`dat\01_port\sprite.kdt`) and the pack's path (`C:\GORKY17\dat\01_port\sprite.dat`).
+pub struct SpritePack {
+    pub cache_name: Vec<u8>,
+    pub path: String,
+}
+
+/// How many bytes end an r-file: the name of the pack it holds, then zeros.
+const CACHE_NAME_SIZE: usize = 300;
+
+/// An open file: a file of the Mac's, or the r-file that shows a sprite pack (read only).
+enum OpenFile {
+    Disk(File),
+    /// The pack's file (none before the first location), its size, the bytes that follow it
+    /// (the cache name) and the position.
+    Pack { file: Option<File>, size: u64, tail: Vec<u8>, position: u64 },
+}
+
+impl OpenFile {
+    fn len(&self) -> std::io::Result<u64> {
+        match self {
+            OpenFile::Disk(file) => Ok(file.metadata()?.len()),
+            OpenFile::Pack { size, tail, .. } => Ok(size + tail.len() as u64),
+        }
+    }
+
+    fn set_len(&mut self, len: u64) -> std::io::Result<()> {
+        match self {
+            OpenFile::Disk(file) => file.set_len(len),
+            OpenFile::Pack { .. } => Err(std::io::ErrorKind::PermissionDenied.into()),
+        }
+    }
+}
+
+impl Read for OpenFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            OpenFile::Disk(file) => file.read(buf),
+            OpenFile::Pack { file, size, tail, position } => {
+                let n = if let Some(file) = file.as_mut().filter(|_| *position < *size) {
+                    let n = buf.len().min((*size - *position) as usize);
+                    file.seek(SeekFrom::Start(*position))?;
+                    file.read(&mut buf[..n])?
+                } else {
+                    let rest = tail.get((*position - *size) as usize..).unwrap_or_default();
+                    let n = buf.len().min(rest.len());
+                    buf[..n].copy_from_slice(&rest[..n]);
+                    n
+                };
+                *position += n as u64;
+                Ok(n)
+            }
+        }
+    }
+}
+
+impl Write for OpenFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            OpenFile::Disk(file) => file.write(buf),
+            OpenFile::Pack { .. } => Err(std::io::ErrorKind::PermissionDenied.into()),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            OpenFile::Disk(file) => file.flush(),
+            OpenFile::Pack { .. } => Ok(()),
+        }
+    }
+}
+
+impl Seek for OpenFile {
+    fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
+        let len = self.len()?;
+        match self {
+            OpenFile::Disk(file) => file.seek(from),
+            OpenFile::Pack { position, .. } => {
+                let to = match from {
+                    SeekFrom::Start(p) => Some(p),
+                    SeekFrom::Current(d) => position.checked_add_signed(d),
+                    SeekFrom::End(d) => len.checked_add_signed(d),
+                };
+                *position = to.ok_or(std::io::ErrorKind::InvalidInput)?;
+                Ok(*position)
+            }
+        }
+    }
+}
+
+/// The number of an r-file (`dat\r1.dat` to `r7.dat`, any case), if `parts` names one.
+fn cache_slot(parts: &[String]) -> Option<u8> {
+    let [folder, name] = parts else { return None };
+    let name = name.to_ascii_lowercase();
+    let digit = name.strip_prefix('r')?.strip_suffix(".dat")?.parse().ok()?;
+    (folder.eq_ignore_ascii_case("dat") && (1..=7).contains(&digit)).then_some(digit)
+}
+
 pub struct Files {
     /// Searched in this order: Saves/, then Game/.
     folders: Vec<PathBuf>,
-    open: Vec<Option<File>>,
+    open: Vec<Option<OpenFile>>,
     /// One folder search: the matching entries and the next one to return.
     finds: Vec<Option<(Vec<Entry>, usize)>>,
     /// File mappings: the file handle they map.
@@ -80,6 +184,8 @@ pub struct Files {
     /// videos with --skip-intro-videos or --skip-videos (main.rs), so the game skips them the
     /// way it skips the ones GOG's version lacks.
     pub hidden: Vec<&'static str>,
+    /// The sprite pack `dat\r1.dat` shows: the one of the location loading or last loaded.
+    sprite_pack: Option<SpritePack>,
 }
 
 /// The start-up videos (game_init, f_0040fa10), in the order they play; the new game's
@@ -88,7 +194,29 @@ pub const INTRO_VIDEOS: [&str; 3] = ["topware.asf", "logo.asf", "intro.asf"];
 
 impl Files {
     pub fn new(game: PathBuf, saves: PathBuf) -> Files {
-        Files { folders: vec![saves, game], open: Vec::new(), finds: Vec::new(), mappings: Vec::new(), hidden: Vec::new() }
+        Files { folders: vec![saves, game], open: Vec::new(), finds: Vec::new(), mappings: Vec::new(), hidden: Vec::new(), sprite_pack: None }
+    }
+
+    /// A location starts loading (location_data_load): from now on the r-files show its
+    /// sprite pack.
+    pub fn show_sprite_pack(&mut self, pack: SpritePack) {
+        self.sprite_pack = Some(pack);
+    }
+
+    /// Opening the r-file `slot` for reading: `dat\r1.dat` is the sprite pack, the others are
+    /// missing. Before the first location (or with the pack's file missing) `dat\r1.dat` is only
+    /// its 300 zero bytes, an r-file holding nothing: the game folder's r-files are never read.
+    fn open_cache(&self, slot: u8) -> Result<OpenFile, u32> {
+        if slot != 1 {
+            return Err(ERROR_FILE_NOT_FOUND);
+        }
+        let pack = self.sprite_pack.as_ref();
+        let file = pack.and_then(|pack| self.locate(&pack.path)).filter(|p| p.is_file()).and_then(|p| File::open(p).ok());
+        let size = file.as_ref().and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
+        let mut tail = pack.filter(|_| file.is_some()).map(|pack| pack.cache_name.clone()).unwrap_or_default();
+        tail.truncate(CACHE_NAME_SIZE - 1);
+        tail.resize(CACHE_NAME_SIZE, 0);
+        Ok(OpenFile::Pack { file, size, tail, position: 0 })
     }
 
     /// The path relative to the install folder, as parts: `C:\GORKY17\dat\x.dat` and
@@ -178,6 +306,10 @@ impl Files {
     /// Returns the handle, or the Windows error code.
     pub fn open(&mut self, windows_path: &str, write: bool, disposition: u32) -> Result<u32, u32> {
         let parts = Self::parts(windows_path).ok_or(ERROR_PATH_NOT_FOUND)?;
+        if let Some(slot) = cache_slot(&parts).filter(|_| !write) {
+            self.open.push(Some(self.open_cache(slot)?));
+            return Ok(FILE_HANDLES + 4 * (self.open.len() as u32 - 1));
+        }
         let found = self.locate(windows_path).filter(|p| p.is_file());
         if found.as_ref().is_some_and(|_| disposition == CREATE_NEW) {
             return Err(ERROR_FILE_EXISTS);
@@ -207,7 +339,7 @@ impl Files {
                 ERROR_ACCESS_DENIED
             })?
         };
-        self.open.push(Some(file));
+        self.open.push(Some(OpenFile::Disk(file)));
         Ok(FILE_HANDLES + 4 * (self.open.len() as u32 - 1))
     }
 
@@ -238,7 +370,7 @@ impl Files {
         std::fs::create_dir_all(self.saves_path(&parts)).map_err(|_| ERROR_ACCESS_DENIED)
     }
 
-    fn file(&mut self, handle: u32) -> Option<&mut File> {
+    fn file(&mut self, handle: u32) -> Option<&mut OpenFile> {
         let i = handle.checked_sub(FILE_HANDLES)? / 4;
         self.open.get_mut(i as usize)?.as_mut()
     }
@@ -265,7 +397,11 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
                     (true, ERROR_FILE_NOT_FOUND) => "not found".to_string(),
                     (true, e) => format!("error {e}"),
                     (false, _) if write => "opened for writing".to_string(),
-                    (false, _) => "opened".to_string(),
+                    (false, _) => match f.file(result) {
+                        Some(OpenFile::Pack { file: None, .. }) => "opened: no sprite pack".to_string(),
+                        Some(OpenFile::Pack { tail, .. }) => format!("opened: the sprite pack {}", String::from_utf8_lossy(tail.split(|&b| b == 0).next().unwrap_or_default())),
+                        _ => "opened".to_string(),
+                    },
                 };
                 eprintln!("  CreateFileA(\"{name}\") -> {what}");
             }
@@ -375,7 +511,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         "GetFileSize" => {
             // (handle, address of the high 32 bits or 0)
             let handle = c.arg(0);
-            let size = f.file(handle).and_then(|file| file.metadata().ok()).map(|m| m.len());
+            let size = f.file(handle).and_then(|file| file.len().ok());
             let result = match size {
                 Some(size) => {
                     c.set_out(1, (size >> 32) as u32);
@@ -409,7 +545,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
             let i = mapping.wrapping_sub(MAPPING_HANDLES) / 4;
             let file_handle = f.mappings.get(i as usize).copied().flatten();
             let data = file_handle.and_then(|h| f.file(h)).and_then(|file| {
-                let size = file.metadata().ok()?.len();
+                let size = file.len().ok()?;
                 let n = if wanted == 0 { size.saturating_sub(offset) } else { wanted as u64 };
                 let mut data = vec![0u8; n as usize];
                 file.seek(SeekFrom::Start(offset)).ok()?;
@@ -675,6 +811,33 @@ mod tests {
         assert_eq!(f.create_folder("dat\\new"), Ok(())); // parent only in Game/: fine
         assert!(saves.join("dat/new").is_dir());
         assert_eq!(f.create_folder("no\\such"), Err(ERROR_PATH_NOT_FOUND));
+    }
+
+    #[test]
+    fn r_files_show_the_sprite_pack() {
+        let (mut f, game, saves) = folders("pack");
+        // Before the first location, the r-file holds nothing: only its zero name.
+        let before = f.open("dat\\r1.dat", false, OPEN_EXISTING).unwrap();
+        assert_eq!(f.file(before).unwrap().len().unwrap(), CACHE_NAME_SIZE as u64);
+        std::fs::create_dir_all(game.join("dat/01_port")).unwrap();
+        std::fs::write(game.join("dat/01_port/sprite.dat"), "sprites").unwrap();
+        f.show_sprite_pack(SpritePack { cache_name: b"dat\\01_port\\sprite.kdt".to_vec(), path: "C:\\GORKY17\\dat\\01_port\\sprite.dat".into() });
+        let h = f.open("DAT\\R1.DAT", false, OPEN_EXISTING).unwrap();
+        let file = f.file(h).unwrap();
+        assert_eq!(file.len().unwrap(), 7 + CACHE_NAME_SIZE as u64);
+        // The cache name as the game reads it: from 300 bytes before the end.
+        file.seek(SeekFrom::End(-(CACHE_NAME_SIZE as i64))).unwrap();
+        let mut name = [0u8; 24];
+        file.read_exact(&mut name).unwrap();
+        assert_eq!(&name, b"dat\\01_port\\sprite.kdt\0\0");
+        // The whole r-file, as a view maps it: the pack, then its name, across the boundary.
+        file.seek(SeekFrom::Start(3)).unwrap();
+        let mut all = Vec::new();
+        file.read_to_end(&mut all).unwrap();
+        assert_eq!((&all[..8], all.len()), (b"itesdat\\" as &[u8], 4 + CACHE_NAME_SIZE));
+        assert_eq!(f.open("dat\\r2.dat", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
+        assert!(f.file(h).unwrap().write_all(b"x").is_err());
+        assert!(!saves.join("dat").exists());
     }
 
     #[test]

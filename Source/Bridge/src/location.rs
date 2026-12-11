@@ -60,6 +60,10 @@ pub fn loading_animation_thread();
 #[game_function(0x0041_10a0, cdecl, sure, hook = replace)]
 pub fn stop_loading_animation();
 
+/// Loads a location's data (change_location, f_00411940): maps its sprite pack `sprite_path` (`C:\GORKY17\dat\<folder>\sprite.dat`) into `pack` through the hard-disk cache of r-files (`dat\r1.dat` to `r7.dat`, each ending in 300 bytes naming the pack it holds, `cache_name`: `dat\<folder>\sprite.kdt`; a pack none holds is copied into the least recently used one big enough, whose order the registry's `rlist` keeps), converts it when its pixel format (its entry `1.bin`) is not the screen's, then sets up the location; hooked (files.rs: the r-files show the pack itself).
+#[game_function(0x0041_dca0, cdecl, sure, hook = replace)]
+pub fn location_data_load(pack: u32, cache_name: Option<GameStr>, sprite_path: Option<GameStr>, a: u32, b: u32, c: u32) -> u32;
+
 /// (name, 0, 0): leaves the location for the folder `name` of dat/ (none: the start of a new game, new_game_start) (a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in. Entering a battle (a name of more than 5 characters with "__" at its third, `NN__name`) from a loaded location outside battle first saves the game as `SaveGame\battle.sav`, titled with the battle's name; hooked (battle_replay).
 #[game_function(0x0041_f090, cdecl, sure, hook = replace)]
 pub fn change_location(name: Option<GameStr>, a: u32, b: u32);

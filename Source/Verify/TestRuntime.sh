@@ -131,7 +131,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "237 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "238 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -458,13 +458,15 @@ group_battle() {
     # Loaded from the menu (which sorts the saves with CompareFileTime and shows the save's picture),
     # then a walk south-west: the game autosaves (battle.sav), loads the battle location behind a
     # JPEG loading picture, converted to the screen's format by code the game generates at run time
-    # (generated_code.c), and the battle starts; at frame 1110 Cole Sullivan walks one tile.
+    # (generated_code.c), and the battle starts; at frame 1110 Cole Sullivan walks one tile. The
+    # location's sprite pack is read through dat\r1.dat (its cache name read, then the pack
+    # mapped), and no r-file is written (files.rs).
     use_battle_save "$d/BattleLoad"
     run "$d/battle.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1400 --saves "$d/BattleLoad"
     local R="$d/battle.txt"
     expect "battle: ends at frame 1400, nothing missing" "$code $(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" "4 0"
     expect "battle: menu sorts saves by time"  "$(grep -c '^call KERNEL32.DLL!CompareFileTime ' "$R" | tr -d ' ')" 1
-    expect "battle: autosave, location, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' "$R" | paste -sd, -),$(grep -c '^  CreateFileA("C:\\GORKY17\\dat\\01__port_bulldozer\\sprite.dat") -> opened' "$R" | tr -d ' ')" "316:,344:,1"
+    expect "battle: autosave, location, loading picture" "$(awk '/^  frame [0-9]+:/{f=$2} /^  CreateFileA\("SaveGame\\battle.sav.dat"\) -> opened for writing|^gorky17: game says: JPEG/{print f}' "$R" | paste -sd, -),$(grep -c '^  CreateFileA("dat\\r1.dat") -> opened: the sprite pack dat\\01__port_bulldozer\\sprite.kdt$' "$R" | tr -d ' '),$(grep -c '^  CreateFileA("dat\\r[1-7].dat") -> opened for writing' "$R" | tr -d ' ')" "316:,344:,2,0"
     expect "battle: generated converters (save picture, JPEG)" "$(grep '^call generated code ' "$R" | sed -E 's/^call generated code 0x[0-9a-f]+ \(//; s/; hand-written C.*//' | sort | uniq -c | sed 's/^ *//' | paste -sd'|' -)" \
         "1 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff0000 >> 16 >> 3) & 0x1f|2 pixel converter 3 -> 2 bytes per pixel, start 0: (pixel & 0xff0000 >> 16 << 8) & 0xf800 (pixel & 0xff00 >> 8 << 3) & 0x7e0 (pixel & 0xff >> 3) & 0x1f"
     same "battle: pictures at 1000, 1400" "$(frames "$R" | grep -E '^  frame (1000|1400):' | awk '{print $NF}' | paste -sd, -)"

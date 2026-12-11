@@ -123,6 +123,8 @@ expect "facing arrows: the step" "$($P/ReadValue.py "$EXE" 0x5247a0 | grep -oE '
 expect "facing arrows: the phase, used by" "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x651c9c 0x5247a0 | grep -oE 'function 0x[0-9a-f]+' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 function 0x00453040,3 function 0x00453380"
 expect "facing arrows: phase += step per drawing" "$(grep -c '_DAT_00651c9c = _DAT_005247a0 + _DAT_00651c9c;' "$FA" | tr -d ' ')" 1
 expect "facing arrows: size from the phase's sine" "$(grep -c 'fsin((float10)_DAT_00651c9c)' "$FA" | tr -d ' ')" 1
+# The sprite packs: one pixel format in all (RUNTIME.md, "Files in `Saves/`": the r-files).
+expect "sprite packs: their pixel formats" "$($P/SpritePackFormats.py "$(dirname "$EXE")" | tail -1)" "68 packs, formats: 1"
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
 expect "video: .avi -> .asf swap in FUN_0045d620" "$(grep -c 's__asf_\|DAT_005252e8' "$out/Decompiled/VideoPlay.c" | tr -d ' ')" 1

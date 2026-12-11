@@ -14,6 +14,7 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 - **Game and soundtrack folders**: the game's files and GOG's soundtrack may lie anywhere, chosen in the launcher (from the project's folder or a full path; none until chosen); the saves and settings stay put. `main.rs`. Off: none (`--game-folder`, `--soundtrack-folder`).
 - **Crash reports**: a game that stops on an error or crashes writes `Saves/Crashes/<date>_<time>.txt` (what happened, the stack, the build, the battle, its last output); the launcher keeps the game's output in `Saves/Logs/Game.txt`. `crash_report.rs`. Off: none.
 - **Saves in one folder**: the saves lie directly in `Saves/`, not in a `SaveGame` folder inside it (older ones are moved up at start). `files.rs`. Off: none.
+- **No sprite cache on disk**: each location's sprites are read straight from the game folder instead of being copied first into the game's cache files (`dat\r1.dat` to `r7.dat`), so `Saves/` gets no 5–19 MB copies and the game folder needs no cache files. `files.rs`. Off: none.
 
 ## Display
 - **Display-paced frames**: frames follow the display's refreshes, at most 120 a second on AC power, 60 on battery (with 2x multisampling at most), 30 in Low Power Mode (which also drops multisampling), 60 at most in the menus. `vsync.rs`. Off: `--no-vsync` (`--low-power`, `--battery-msaa`).
