@@ -4,6 +4,9 @@
 // layout and stays a compositor-only change (see .compare-before in site.css).
 // A slider with several .compare-pair blocks gets a row of numbered buttons under its frame to
 // choose the pair shown; the split stays where it is, and the figcaption shows the pair's <span>.
+// With data-cycle on its figure it also gets a "Cycle automatically" box (on unless the visitor
+// asks for reduced motion): the next pair fades in every 6 seconds while the slider is on screen,
+// until the visitor touches the slider or a button, which turns the box off.
 {
   for (const frame of document.querySelectorAll('.compare-frame')) {
     const range = frame.querySelector('.compare-range');
@@ -41,12 +44,44 @@
       pick.append(button);
       return button;
     });
+    let current = 0;
     const show = (index) => {
+      current = index;
       pairs.forEach((pair, i) => pair.setAttribute('aria-hidden', i !== index));
       buttons.forEach((button, i) => button.setAttribute('aria-pressed', i === index));
       captions.forEach((caption, i) => caption.hidden = i !== index);
     };
     frame.after(pick);
     show(0);
+
+    if (!frame.closest('[data-cycle]')) continue;
+    const label = document.createElement('label');
+    label.className = 'compare-cycle';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    label.append(box, 'Cycle automatically');
+    pick.append(label);
+    let timer = 0, onScreen = false;
+    // The 6 seconds start again whenever the slider comes back on screen or the tab is shown again.
+    const schedule = () => {
+      clearInterval(timer);
+      if (box.checked && onScreen && !document.hidden)
+        timer = setInterval(() => show((current + 1) % pairs.length), 6000);
+    };
+    const stop = () => {
+      box.checked = false;
+      schedule();
+    };
+    box.addEventListener('change', schedule);
+    frame.addEventListener('pointerdown', stop);
+    range.addEventListener('keydown', stop);
+    range.addEventListener('input', stop);
+    for (const button of buttons) button.addEventListener('click', stop);
+    document.addEventListener('visibilitychange', schedule);
+    new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      schedule();
+    }).observe(frame);
   }
 }

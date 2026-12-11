@@ -266,15 +266,18 @@ p, li { max-width: 68ch; }
 figcaption { margin-top: 8px; font-size: 15px; color: var(--muted); }
 /* A slider with several pairs: they lie on top of each other, the one not chosen faded out (not
    display: none, so their lazy pictures load with the figure and a switch shows no empty frame). */
-.compare-pair { position: absolute; inset: 0; transition: opacity .2s; }
+.compare-pair { position: absolute; inset: 0; transition: opacity .5s; }
 .compare-pair[aria-hidden="true"] { opacity: 0; }
-.compare-pick { display: flex; gap: 6px; margin-top: 8px; }
+.compare-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .compare-pick button { min-width: 36px; height: 36px; padding: 0 8px; font: 600 17px/1 var(--head); color: var(--muted); background: var(--panel);
   border: 1px solid var(--line); cursor: pointer; }
 .compare-pick button:hover { color: var(--ink); border-color: var(--muted); }
 .compare-pick button[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
 .compare-pick button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .compare figcaption > span[hidden] { display: none; }
+.compare-cycle { display: inline-flex; align-items: center; gap: 8px; margin-left: 10px; font-size: 15px; color: var(--muted); cursor: pointer; }
+.compare-cycle:hover { color: var(--ink); }
+.compare-cycle input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .compare-pair { transition: none; } }
 
 /* Feature cards */
