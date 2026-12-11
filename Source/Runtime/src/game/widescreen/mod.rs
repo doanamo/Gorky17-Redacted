@@ -287,6 +287,7 @@ pub fn glide_tick(this: CameraGlide) {
 /// is the original's (`camera_update_view` as is, 640 wide, `DRAWN_AS_ORIGINAL`): with the
 /// wide one, a picture taken while the game's own zoom was above 1 (an attack's zoom) stretched
 /// the wide frame's visible rectangle into the 640 one, squeezed sideways with black at the right.
+/// The menu is drawn with the 640 frame's projection, as `look_switched` sets it for the window.
 pub fn as_original(draw: impl FnOnce()) {
     use bridge::camera::{camera_build_projection, camera_move_to, camera_set_scale};
     // The width the port draws the location at, not the width of the frame the window shows:
@@ -295,6 +296,16 @@ pub fn as_original(draw: impl FnOnce()) {
     // its middle, half the extra width off, until the first wide frame was on screen.
     let extra = location_width().saturating_sub(NARROW);
     let shift = if ORIGINAL_CAMERA_CENTRE.load(Ordering::Relaxed) { 0 } else { extra / 2 };
+    if enabled() && CURRENT_SCREEN.get() == SCREEN_MENU && PROJECTION_WIDTH.get() > NARROW as i32 {
+        // The menu: its background mesh is drawn through the projection, which the wide frame
+        // left wide; it showed zoomed and off centre in F1's fade, until the switch set the 640
+        // projection at its end and the background jumped.
+        let projection = PROJECTION_WIDTH.get();
+        set_projection(NARROW);
+        draw();
+        set_projection(projection as u32);
+        return;
+    }
     if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION || (shift == 0 && base() == 1.0) {
         draw();
         return;
