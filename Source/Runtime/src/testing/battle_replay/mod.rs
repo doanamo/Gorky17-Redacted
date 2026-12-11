@@ -37,6 +37,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
+/// The replay's start save: the game's `battle.sav` as the battle was entered, one archive.
+pub const START_SAVE: &str = "start.sav";
+
 /// True while playback turns a hero or plays a `select` (play.rs): its call is noted as the
 /// player's.
 static PLAYING: AtomicBool = AtomicBool::new(false);

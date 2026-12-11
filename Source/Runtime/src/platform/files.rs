@@ -3,13 +3,19 @@
 //! Two folders, looked at in this order:
 //!   1. `Saves/` (project root): everything the game writes, so what it wrote wins over the
 //!      original. The game's saves folder, `SaveGame\`, is `Saves/` itself, so the saves lie
-//!      directly in it (`SaveGame\1.sav` is `Saves/1.sav`); its other files keep their paths
-//!      (`game.log`, `dat\...`). A `Saves/SaveGame/` of older builds is emptied into `Saves/`
-//!      at start (`move_old_saves`);
+//!      in it; its other files keep their paths (`game.log`, `dat\...`). A `Saves/SaveGame/`
+//!      of older builds is emptied into `Saves/` at start (`move_old_saves`);
 //!   2. `Game/`: the original game, opened for reading only, never written.
 //! The game's current folder is its install folder, so `dat\Common\lang.dat` and
 //! `C:\GORKY17\dat\Common\lang.dat` both mean `dat/Common/lang.dat` in those folders. Like on
 //! Windows, upper and lower case don't matter.
+//!
+//! A save is one zip archive in `Saves/` (`3 - Lab.sav`, `battle.sav`; the crate `save_file`),
+//! which the game sees as its loose files (`SaveGame\3.sav`, `3.sav.dat`, `3.bmp`): a file of a
+//! save opens as that part of its archive, held in memory, and a file of a save written goes
+//! into the archive as it is closed (`Files::store`; the game writes a save's `.sav` first, which
+//! starts the archive anew). A save's loose files (the original game's) are read as they are
+//! until the game writes that save; they are packed at start (`save_file::convert_loose`).
 //!
 //! Writing always goes to `Saves/`:
 //! - a new file is created there, with any missing folders on its way (the game expects its
@@ -38,6 +44,7 @@ use bridge::windows::types::{FIND_DATA_SIZE, FindData, MAX_PATH};
 use bridge::windows::{Buffer, WinCall};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use save_file::{Part, Stored};
 use std::path::{Path, PathBuf};
 
 /// The game's install folder as Windows paths name it (what GetModuleFileNameA reports).
@@ -84,12 +91,16 @@ pub struct SpritePack {
 /// How many bytes end an r-file: the name of the pack it holds, then zeros.
 const CACHE_NAME_SIZE: usize = 300;
 
-/// An open file: a file of the Mac's, or the r-file that shows a sprite pack (read only).
+/// An open file: a file of the Mac's, the r-file that shows a sprite pack (read only), or a
+/// file of a save (a part of its archive).
 enum OpenFile {
     Disk(File),
     /// The pack's file (none before the first location), its size, the bytes that follow it
     /// (the cache name) and the position.
     Pack { file: Option<File>, size: u64, tail: Vec<u8>, position: u64 },
+    /// The save's name as the game gives it ("3", "battle"), the part, its contents and the
+    /// position; `write`: opened for writing, so the contents go into the archive on closing.
+    Member { save: String, part: Part, data: Vec<u8>, position: u64, write: bool },
 }
 
 impl OpenFile {
@@ -97,13 +108,18 @@ impl OpenFile {
         match self {
             OpenFile::Disk(file) => Ok(file.metadata()?.len()),
             OpenFile::Pack { size, tail, .. } => Ok(size + tail.len() as u64),
+            OpenFile::Member { data, .. } => Ok(data.len() as u64),
         }
     }
 
     fn set_len(&mut self, len: u64) -> std::io::Result<()> {
         match self {
             OpenFile::Disk(file) => file.set_len(len),
-            OpenFile::Pack { .. } => Err(std::io::ErrorKind::PermissionDenied.into()),
+            OpenFile::Member { data, write: true, .. } => {
+                data.resize(len as usize, 0);
+                Ok(())
+            }
+            OpenFile::Pack { .. } | OpenFile::Member { .. } => Err(std::io::ErrorKind::PermissionDenied.into()),
         }
     }
 }
@@ -126,6 +142,13 @@ impl Read for OpenFile {
                 *position += n as u64;
                 Ok(n)
             }
+            OpenFile::Member { data, position, .. } => {
+                let rest = data.get(*position as usize..).unwrap_or_default();
+                let n = buf.len().min(rest.len());
+                buf[..n].copy_from_slice(&rest[..n]);
+                *position += n as u64;
+                Ok(n)
+            }
         }
     }
 }
@@ -134,14 +157,24 @@ impl Write for OpenFile {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             OpenFile::Disk(file) => file.write(buf),
-            OpenFile::Pack { .. } => Err(std::io::ErrorKind::PermissionDenied.into()),
+            OpenFile::Member { data, position, write: true, .. } => {
+                // Past the end, the gap fills with zeros (as a file's does).
+                let (at, end) = (*position as usize, *position as usize + buf.len());
+                if data.len() < end {
+                    data.resize(end, 0);
+                }
+                data[at..end].copy_from_slice(buf);
+                *position = end as u64;
+                Ok(buf.len())
+            }
+            OpenFile::Pack { .. } | OpenFile::Member { .. } => Err(std::io::ErrorKind::PermissionDenied.into()),
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         match self {
             OpenFile::Disk(file) => file.flush(),
-            OpenFile::Pack { .. } => Ok(()),
+            OpenFile::Pack { .. } | OpenFile::Member { .. } => Ok(()),
         }
     }
 }
@@ -151,7 +184,7 @@ impl Seek for OpenFile {
         let len = self.len()?;
         match self {
             OpenFile::Disk(file) => file.seek(from),
-            OpenFile::Pack { position, .. } => {
+            OpenFile::Pack { position, .. } | OpenFile::Member { position, .. } => {
                 let to = match from {
                     SeekFrom::Start(p) => Some(p),
                     SeekFrom::Current(d) => position.checked_add_signed(d),
@@ -283,9 +316,67 @@ impl Files {
     }
 
     /// The Mac path of an existing game file (Saves/ first, then Game/), for code that opens
-    /// files itself (FFmpeg for the videos, amstream.rs). Read only.
+    /// files itself (FFmpeg for the videos, amstream.rs). Read only. Not for a save's files:
+    /// `save` finds those.
     pub fn host_path(&self, windows_path: &str) -> Option<PathBuf> {
         self.locate(windows_path).filter(|p| p.is_file())
+    }
+
+    /// The save `name` (as the game names it: "3", "battle"), and where it lies.
+    pub fn save(&self, name: &str) -> Option<Stored> {
+        save_file::find(self.saves_folder(), name)
+    }
+
+    /// The save and the part `parts` names, if it is a file of a save in the saves folder
+    /// (`SaveGame\3.sav.dat`: "3", Data).
+    fn save_part(parts: &[String]) -> Option<(&str, Part)> {
+        let [folder, file] = parts else { return None };
+        folder.eq_ignore_ascii_case(SAVES_FOLDER).then(|| Part::split(file)).flatten()
+    }
+
+    /// Opens a part of the save `save` (its archive, or none yet): the contents in memory, as
+    /// `open` would open a file.
+    fn open_part(&mut self, save: &str, part: Part, stored: Option<Stored>, write: bool, disposition: u32) -> Result<OpenFile, u32> {
+        let current = match &stored {
+            Some(stored) => stored.read(part).map_err(|e| {
+                eprintln!("gorky17: warning: cannot read {}: {e}", stored.path().display());
+                ERROR_ACCESS_DENIED
+            })?,
+            None => None,
+        };
+        let empty = match disposition {
+            CREATE_NEW if current.is_some() => return Err(ERROR_FILE_EXISTS),
+            OPEN_EXISTING | TRUNCATE_EXISTING if current.is_none() => return Err(ERROR_FILE_NOT_FOUND),
+            CREATE_NEW | CREATE_ALWAYS | TRUNCATE_EXISTING => true,
+            OPEN_EXISTING | OPEN_ALWAYS => current.is_none(),
+            _ => return Err(ERROR_INVALID_PARAMETER),
+        };
+        let data = if empty { Vec::new() } else { current.unwrap_or_default() };
+        Ok(OpenFile::Member { save: save.to_string(), part, data, position: 0, write })
+    }
+
+    /// Puts `data` into the save `save`'s archive as `part`, and names the archive after the
+    /// save (`save_file::archive_name`). A `.sav` starts the archive anew: the game writes it
+    /// first, then the save's other files. The archive is written whole (a temporary file
+    /// renamed); one of another name it replaces is deleted.
+    pub fn store(&self, save: &str, part: Part, data: Vec<u8>) -> std::io::Result<()> {
+        let folder = self.saves_folder();
+        let old = match self.save(save) {
+            Some(Stored::Archive(path)) => Some(path),
+            _ => None,
+        };
+        let mut archive = match (&old, part) {
+            (Some(path), Part::Data | Part::Picture | Part::Screen | Part::Info) => save_file::Archive::read(path)?,
+            _ => save_file::Archive::default(),
+        };
+        archive.set(save, part, data);
+        let path = folder.join(save_file::archive_name(save, archive.get(Part::Save).unwrap_or_default()));
+        std::fs::create_dir_all(folder)?;
+        archive.write(&path, std::time::SystemTime::now())?;
+        match old {
+            Some(old) if old != path => std::fs::remove_file(old),
+            _ => Ok(()),
+        }
     }
 
     /// Where `parts` goes in Saves/: existing folders and files matched without regard to
@@ -309,6 +400,28 @@ impl Files {
         if let Some(slot) = cache_slot(&parts).filter(|_| !write) {
             self.open.push(Some(self.open_cache(slot)?));
             return Ok(FILE_HANDLES + 4 * (self.open.len() as u32 - 1));
+        }
+        if let Some((save, part)) = Self::save_part(&parts) {
+            let stored = self.save(save);
+            // A save of the game's loose files is read as it is, and only written anew: as the
+            // game writes its .sav, the loose files move to Backup/ and an archive starts.
+            let loose = match &stored {
+                Some(Stored::Loose(_)) if write && part == Part::Save => {
+                    let files = stored.as_ref().map(Stored::files).unwrap_or_default();
+                    match save_file::backup(self.saves_folder(), &files) {
+                        Ok(to) => eprintln!("gorky17: save {save}: its loose files moved to {}", to.display()),
+                        Err(e) => eprintln!("gorky17: warning: save {save}: cannot move its loose files to Backup/: {e}"),
+                    }
+                    false
+                }
+                Some(Stored::Loose(_)) => true,
+                _ => false,
+            };
+            if !loose {
+                let file = self.open_part(&save.to_string(), part, stored.filter(|s| matches!(s, Stored::Archive(_))), write, disposition)?;
+                self.open.push(Some(file));
+                return Ok(FILE_HANDLES + 4 * (self.open.len() as u32 - 1));
+            }
         }
         let found = self.locate(windows_path).filter(|p| p.is_file());
         if found.as_ref().is_some_and(|_| disposition == CREATE_NEW) {
@@ -368,6 +481,19 @@ impl Files {
             return Err(ERROR_PATH_NOT_FOUND);
         }
         std::fs::create_dir_all(self.saves_path(&parts)).map_err(|_| ERROR_ACCESS_DENIED)
+    }
+
+    /// CloseHandle on a file: a file of a save written goes into its archive (`store`). False
+    /// for no open file.
+    fn close(&mut self, handle: u32) -> bool {
+        let i = handle.wrapping_sub(FILE_HANDLES) / 4;
+        let closed = if handle >= FILE_HANDLES { self.open.get_mut(i as usize).and_then(|slot| slot.take()) } else { None };
+        if let Some(OpenFile::Member { save, part, data, write: true, .. }) = &closed {
+            if let Err(e) = self.store(save, *part, data.clone()) {
+                eprintln!("gorky17: warning: cannot write save {save}'s {}: {e}", part.suffix());
+            }
+        }
+        closed.is_some()
     }
 
     fn file(&mut self, handle: u32) -> Option<&mut OpenFile> {
@@ -585,8 +711,7 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
                 c.ret(1, ok as u32);
                 return true;
             }
-            let i = handle.wrapping_sub(FILE_HANDLES) / 4;
-            let ok = handle >= FILE_HANDLES && f.open.get_mut(i as usize).and_then(|slot| slot.take()).is_some();
+            let ok = f.close(handle);
             if !ok {
                 *last_error = ERROR_INVALID_HANDLE;
             }
@@ -600,7 +725,13 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
         }
         "GetFileAttributesA" => {
             let name = String::from_utf8_lossy(&c.arg_str(0).unwrap_or_default()).into_owned();
+            let parts = Files::parts(&name).unwrap_or_default();
+            let in_archive = Files::save_part(&parts).and_then(|(save, part)| match f.save(save)? {
+                Stored::Archive(path) => save_file::Archive::read_part(&path, part).ok().flatten(),
+                Stored::Loose(_) => None,
+            });
             let result = match f.locate(&name) {
+                _ if in_archive.is_some() => FILE_ATTRIBUTE_ARCHIVE,
                 Some(p) if p.is_dir() => FILE_ATTRIBUTE_DIRECTORY,
                 Some(_) => FILE_ATTRIBUTE_ARCHIVE,
                 None => {
@@ -634,6 +765,18 @@ pub fn call(c: &mut WinCall, function: &str, last_error: &mut u32) -> bool {
                     let meta = e.metadata().ok();
                     let time = meta.as_ref().and_then(|m| m.modified().ok()).map_or(0, filetime);
                     entries.push((name, meta.as_ref().is_some_and(|m| m.is_dir()), meta.map_or(0, |m| m.len()), time));
+                }
+            }
+            // The saves folder also lists each archive's save under the game's name (`3.sav`), with
+            // the archive's size and time: the game finds its newest save by that time.
+            if parts.as_ref().and_then(|p| p.first()).is_some_and(|first| first.eq_ignore_ascii_case(SAVES_FOLDER)) && parts.as_ref().is_some_and(|p| p.len() == 1) {
+                for (save, stored) in save_file::list(f.saves_folder()) {
+                    let name = format!("{save}.sav");
+                    let Stored::Archive(path) = stored else { continue };
+                    let Ok(meta) = std::fs::metadata(&path) else { continue };
+                    if !entries.iter().any(|e| e.0.eq_ignore_ascii_case(&name)) {
+                        entries.push((name, false, meta.len(), meta.modified().map_or(0, filetime)));
+                    }
                 }
             }
             if found_folder {
@@ -754,17 +897,83 @@ mod tests {
     #[test]
     fn new_files_go_to_saves_with_their_folders() {
         let (mut f, game, saves) = folders("new");
-        let h = f.open("SaveGame\\1.sav", true, CREATE_ALWAYS).unwrap();
-        f.file(h).unwrap().write_all(b"saved").unwrap();
-        assert_eq!(std::fs::read(saves.join("1.sav")).unwrap(), b"saved"); // the saves folder is Saves/
+        let h = f.open("SaveGame\\game.log", true, CREATE_ALWAYS).unwrap();
+        f.file(h).unwrap().write_all(b"logged").unwrap();
+        assert_eq!(std::fs::read(saves.join("game.log")).unwrap(), b"logged"); // the saves folder is Saves/
         assert!(!game.join("SaveGame").exists());
         // Found again, in any case, with the full Windows path too.
-        let again = f.open("C:\\GORKY17\\savegame\\1.SAV", false, OPEN_EXISTING).unwrap();
-        assert_eq!(contents(&mut f, again), "saved");
-        assert_eq!(f.open("SaveGame\\1.sav", true, CREATE_NEW), Err(ERROR_FILE_EXISTS));
-        assert_eq!(f.open("SaveGame\\2.sav", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
+        let again = f.open("C:\\GORKY17\\savegame\\GAME.LOG", false, OPEN_EXISTING).unwrap();
+        assert_eq!(contents(&mut f, again), "logged");
+        assert_eq!(f.open("SaveGame\\game.log", true, CREATE_NEW), Err(ERROR_FILE_EXISTS));
         assert_eq!(f.open("D:\\elsewhere.txt", true, CREATE_ALWAYS), Err(ERROR_PATH_NOT_FOUND));
         assert_eq!(f.create_folder("SaveGame"), Err(ERROR_ALREADY_EXISTS)); // it is Saves/
+    }
+
+    /// The game's save `plain` as it encodes it (each byte XORed with its offset × 0x65).
+    fn encoded(plain: &[u8]) -> Vec<u8> {
+        plain.iter().enumerate().map(|(i, b)| b ^ (i as u8).wrapping_mul(0x65)).collect()
+    }
+
+    /// Writes `data` to the game's file `path` as the game does, and closes it.
+    fn write_file(f: &mut Files, path: &str, data: &[u8]) {
+        let h = f.open(path, true, CREATE_ALWAYS).unwrap();
+        f.file(h).unwrap().write_all(data).unwrap();
+        assert!(f.close(h));
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn saves_are_one_archive() {
+        let (mut f, _, saves) = folders("archive");
+        // A save as the game writes it: the .sav first, then its other files.
+        write_file(&mut f, "SaveGame\\3.sav", &encoded(b"Lab\r\n04_city\r\n"));
+        write_file(&mut f, "SaveGame\\3.sav.dat", b"data");
+        write_file(&mut f, "SaveGame\\3.bmp", b"picture");
+        f.store("3", Part::Info, b"saved now".to_vec()).unwrap();
+        assert_eq!(names(&saves), ["3 - Lab.sav"]);
+        let archive = save_file::Archive::read(&saves.join("3 - Lab.sav")).unwrap();
+        assert_eq!(archive.files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["3.sav", "3.sav.dat", "3.bmp", "3.sav.txt"]);
+        // Read back as the game's files.
+        let h = f.open("SaveGame\\3.sav.dat", false, OPEN_EXISTING).unwrap();
+        assert_eq!((contents(&mut f, h), f.file(h).unwrap().len().unwrap()), ("data".to_string(), 4));
+        assert!(f.file(h).unwrap().write_all(b"x").is_err()); // opened for reading
+        assert_eq!(f.open("SaveGame\\3.wide.bmp", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
+        assert_eq!(f.open("SaveGame\\3.sav", true, CREATE_NEW), Err(ERROR_FILE_EXISTS));
+        assert_eq!(f.open("SaveGame\\2.sav", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
+        // Saving the slot again starts the archive anew, named after the new name.
+        write_file(&mut f, "SaveGame\\3.sav", &encoded(b"Port\r\n01_port\r\n"));
+        assert_eq!(names(&saves), ["3 - Port.sav"]);
+        assert_eq!(f.open("SaveGame\\3.bmp", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
+        // A part opened to change keeps what it had.
+        write_file(&mut f, "SaveGame\\3.sav.dat", b"data");
+        let h = f.open("SaveGame\\3.sav.dat", true, OPEN_EXISTING).unwrap();
+        f.file(h).unwrap().seek(SeekFrom::End(0)).unwrap();
+        f.file(h).unwrap().write_all(b"!").unwrap();
+        f.close(h);
+        assert_eq!(f.save("3").unwrap().read(Part::Data).unwrap(), Some(b"data!".to_vec()));
+        // The quick save and the battle autosave.
+        write_file(&mut f, "SaveGame\\31.sav", &encoded(b"quick save\r\n"));
+        write_file(&mut f, "SaveGame\\battle.sav", &encoded(b"Bulldozer\r\n"));
+        assert_eq!(names(&saves), ["3 - Port.sav", "31 - quick.sav", "battle.sav"]);
+    }
+
+    #[test]
+    fn loose_saves_are_read_until_written() {
+        let (mut f, _, saves) = folders("loose");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("2.sav"), encoded(b"Old\r\n")).unwrap();
+        std::fs::write(saves.join("2.bmp"), b"old picture").unwrap();
+        let h = f.open("SaveGame\\2.bmp", false, OPEN_EXISTING).unwrap();
+        assert_eq!(contents(&mut f, h), "old picture");
+        write_file(&mut f, "SaveGame\\2.sav", &encoded(b"New\r\n"));
+        assert_eq!(names(&saves), ["2 - New.sav", "Backup"]);
+        assert_eq!(names(&saves.join("Backup")), ["2.bmp", "2.sav"]);
+        assert_eq!(f.open("SaveGame\\2.bmp", false, OPEN_EXISTING), Err(ERROR_FILE_NOT_FOUND));
     }
 
     #[test]

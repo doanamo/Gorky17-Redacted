@@ -1,8 +1,8 @@
 //! record.rs: writes the battle being fought as a replay folder (RUNTIME.md, "Battle replays"):
 //! `replay.txt` (the header, each turn's line, the actions), `base/` (the state at the battle's
 //! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
-//! differs from the base: snapshot.rs), `start.sav` and `start.sav.dat` (the game's own
-//! `battle.sav`, saved as the battle was entered), `picture.bmp` (the first frame shown in the
+//! differs from the base: snapshot.rs), `start.sav` (the game's own `battle.sav`, saved as the
+//! battle was entered, as one archive: the crate `save_file`), `picture.bmp` (the first frame shown in the
 //! first heroes' turn once the location has faded in), `Settings.ini` (every setting in force)
 //! and `RunReplay.sh` (starts the game at a turn the player picks, to play on from there or
 //! watch the replay play on to its end).
@@ -90,10 +90,9 @@ pub fn begin(level: &str, saved: bool) {
     prune(&config.folder, config.keep, RECENT);
     let mut entered = if saved { "save" } else { "new-game" };
     if saved {
-        let copied = ["sav", "sav.dat"].iter().all(|ext| {
-            crate::state().files.host_path(&format!("SaveGame\\battle.{ext}")).is_some_and(|from| std::fs::copy(from, dir.join(format!("start.{ext}"))).is_ok())
-        });
-        if !copied {
+        // The autosave as one archive, whether the game's loose files or the port's archive.
+        let start = crate::state().files.save("battle").map(|battle| battle.load().and_then(|archive| archive.write(&dir.join(super::START_SAVE), std::time::SystemTime::now())));
+        if !matches!(start, Some(Ok(()))) {
             eprintln!("gorky17: replay: no battle.sav to copy; the replay starts as a new game");
             entered = "new-game";
         }

@@ -98,7 +98,7 @@ pub fn load(dir: &Path, config: &super::Config) {
     let (from, to) = (point(&config.from, "--replay-from").filter(|p| *p != Point::START), point(&config.to, "--replay-to"));
     let level = format::header(&lines, "level").map(|l| format::words(l).concat()).unwrap_or_else(|| fail("replay.txt names no level"));
     let from_save = format::header(&lines, "entered") == Some("save");
-    if from_save && !dir.join("start.sav").is_file() {
+    if from_save && save_file::find(&dir, "start").is_none() {
         fail("the replay was entered from a save, but start.sav is missing");
     }
     eprintln!(
@@ -132,11 +132,17 @@ pub fn menu() -> Flow<()> {
         put(p);
         return Flow::RunOriginal;
     }
+    // The start save as the save `replay`, one archive (a replay recorded before saves were
+    // archives has the game's loose start.sav and start.sav.dat): what was `replay` goes first.
     let saves = crate::state().files.saves_folder().to_path_buf();
-    for ext in ["sav", "sav.dat"] {
-        if let Err(e) = std::fs::copy(p.dir.join(format!("start.{ext}")), saves.join(format!("replay.{ext}"))) {
-            fail(&format!("cannot copy start.{ext} into {}: {e}", saves.display()));
+    while let Some(old) = save_file::find(&saves, "replay") {
+        if let Err(e) = old.files().iter().try_for_each(std::fs::remove_file) {
+            fail(&format!("cannot delete {}: {e}", old.path().display()));
         }
+    }
+    let copied = save_file::find(&p.dir, "start").map(|start| start.load().and_then(|archive| archive.write(&saves.join("replay.sav"), std::time::SystemTime::now())));
+    if let Some(Err(e)) = copied {
+        fail(&format!("cannot copy the start save into {}: {e}", saves.display()));
     }
     p.stage = Stage::Loading(0);
     put(p);

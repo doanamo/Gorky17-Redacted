@@ -31,4 +31,4 @@ set +e
     --repair-items "600;replace 03mob_shocker01 78 5" --quit-after-frames 900 > Build/Logs/RepairSaveStunGun.txt 2>&1
 set -e
 grep -E '^gorky17: (repair:|quick save|.*fatal)' Build/Logs/RepairSaveStunGun.txt | sed 's/^gorky17: //'
-ls -l "$saves/31.sav"
+ls -l "$saves/31 - quick.sav"

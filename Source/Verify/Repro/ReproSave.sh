@@ -16,7 +16,7 @@ kind=metal; for a in "$@"; do [ "$a" = --no-metal ] && kind=software; done
 name="$slot-$kind"
 rm -rf "Build/Repro/SaveSaves-$name" "Build/Repro/Save-$name"
 mkdir -p "Build/Repro/SaveSaves-$name" "Build/Repro/Save-$name"
-for f in "$slot.sav" "$slot.sav.dat" "$slot.bmp"; do cp "Saves/$f" "Build/Repro/SaveSaves-$name/"; done
+Tools/CopySave.sh Saves "$slot" "Build/Repro/SaveSaves-$name"
 set +e
 Build/Game --background --deterministic --skip-intro-videos --saves "Build/Repro/SaveSaves-$name" \
     --input "${SAVE_INPUT:-Source/Verify/Inputs/Continue.txt}" --quit-after-frames "$frames" \

@@ -15,6 +15,8 @@ path = "src/main.rs"
 bridge = { path = "../Bridge" }
 # The settings file (Source/Settings), shared with the launcher.
 settings = { path = "../Settings" }
+# The saves' archives (Source/SaveFile), shared with the launcher.
+save_file = { path = "../SaveFile" }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # Metal, to show the frames (display.rs); the versions winit 0.30 uses (objc2 0.5).
 objc2 = "0.5"

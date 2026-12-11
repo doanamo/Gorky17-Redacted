@@ -14,12 +14,9 @@ game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the settin
 save="$1"; shift
 frames="${1:-800}"; shift || true
 width="${1:-854}"; shift || true
-test -f "Saves/$save.sav" || { echo "ReproWidescreen: no Saves/$save.sav" >&2; exit 1; }
 rm -rf Build/Repro/WidescreenSaves Build/Repro/WidescreenScreens
 mkdir -p Build/Repro/WidescreenSaves Build/Repro/WidescreenScreens
-cp "Saves/$save.sav" Build/Repro/WidescreenSaves/1.sav
-cp "Saves/$save.sav.dat" Build/Repro/WidescreenSaves/1.sav.dat
-if [ -f "Saves/$save.bmp" ]; then cp "Saves/$save.bmp" Build/Repro/WidescreenSaves/1.bmp; else cp Saves/1.bmp Build/Repro/WidescreenSaves/1.bmp; fi
+Tools/CopySave.sh Saves "$save" Build/Repro/WidescreenSaves 1
 set +e
 Build/Game --background ${RENDERER:---no-metal} --deterministic --skip-intro-videos --saves Build/Repro/WidescreenSaves \
     --input "${INPUT:-Source/Verify/Inputs/Continue.txt}" --quit-after-frames "$frames" --widescreen-width "$width" --log-camera \

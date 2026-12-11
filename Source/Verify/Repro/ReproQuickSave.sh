@@ -10,7 +10,7 @@ game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the settin
 script="${1:-QuickSave}"; frames="${2:-800}"; shift || true; shift || true
 rm -rf Build/Repro/QuickSaves Build/Repro/QuickSaveScreens
 mkdir -p Build/Repro/QuickSaves Build/Repro/QuickSaveScreens
-cp Saves/1.sav Saves/1.sav.dat Saves/1.bmp Build/Repro/QuickSaves/
+Tools/CopySave.sh Saves 1 Build/Repro/QuickSaves
 set +e
 Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/QuickSaves \
     --input "Source/Verify/Inputs/$script.txt" --quit-after-frames "$frames" \

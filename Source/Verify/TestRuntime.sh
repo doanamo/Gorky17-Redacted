@@ -3,7 +3,7 @@
 # differs.
 #
 # Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
-#   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime, bridge, settings, launcher), the bridge's
+#   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime, bridge, settings, save file, launcher), the bridge's
 #                     boundary (CheckBoundary.sh), the game function names (CheckFunctionNames.py), start to
 #                     WinMain, the main menu, a save loaded into the first location
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
@@ -37,7 +37,7 @@
 #
 # Every group but `build` and `native` uses the program Build.sh makes in Build/ (built first,
 # once per call). `battle`, `cursor`, `aim`, `items`, `direct3d`, `rocket`, `replay` and `smoke` start from the battle save kept for repros
-# (Build/Repro/Battle, as ReproBattle.sh; made first if missing); under `all` they wait for the
+# (Build/Repro/BattleSave, as ReproBattle.sh; made first if missing); under `all` they wait for the
 # `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
 # the game (about 8.5 ms per frame, mostly the Software Renderer): fewer frames is the only way
 # to make a test quicker.
@@ -70,8 +70,7 @@ export LC_COLLATE=C
 source Tools/Analysis/Scripts/Expect.sh
 
 P=Build/Game
-KEPT_SAVE=Build/Repro/Battle/SaveGame
-SAVE_FILES="1.sav 1.sav.dat 1.bmp"
+KEPT_SAVE=Build/Repro/BattleSave
 
 frames() { grep -oE '^  frame [0-9]+: flags 0x[0-9a-f]+, picture [0-9a-f]+' "$1"; }
 # same <label> <value>: a value that depends on the game's files (picture hashes), recorded in
@@ -107,14 +106,14 @@ run() {
 }
 # The battle save for groups that start from it: copied into <dir>, the saves folder.
 use_battle_save() {
-    local from="${BATTLE_SAVE:-$KEPT_SAVE}" f
-    if [ -z "${BATTLE_SAVE:-}" ]; then
-        for f in $SAVE_FILES; do
-            test -f "$KEPT_SAVE/$f" || { make_battle_save "$out/kept_save" >/dev/null; mkdir -p "$KEPT_SAVE"; cp "$out/kept_save/BattleSaves/"1.* "$KEPT_SAVE/"; break; }
-        done
+    local from="${BATTLE_SAVE:-$KEPT_SAVE}"
+    rm -rf "$1"
+    if [ -z "${BATTLE_SAVE:-}" ] && ! Tools/CopySave.sh "$KEPT_SAVE" 1 "$1" 2>/dev/null; then
+        make_battle_save "$out/kept_save" >/dev/null
+        rm -rf "$KEPT_SAVE"; Tools/CopySave.sh "$out/kept_save/BattleSaves" 1 "$KEPT_SAVE"
     fi
     rm -rf "$1"; mkdir -p "$1"
-    cp "$from/"1.* "$1/"
+    Tools/CopySave.sh "$from" 1 "$1"
 }
 # A new game up to a save in slot 1 ("battle"), made where the player first gets control.
 make_battle_save() {
@@ -131,7 +130,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "238 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "240 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -143,13 +142,16 @@ group_smoke() {
     cargo test --offline --quiet --manifest-path Source/Bridge/macros/Cargo.toml > "$d/macro_tests.txt" 2>&1
     set -e
     expect "bridge macro tests passed"         "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/macro_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "1 passed"
-    # The settings' shared crate (their table, the player's file, a replay's file) and the launcher's
-    # own tests (the folders' checks, replays, the window's full screen).
+    # The settings' shared crate (their table, the player's file, a replay's file), the saves' (their
+    # archives, names and the packing of loose saves) and the launcher's own tests (the folders'
+    # checks, replays, saves, the window's full screen).
     set +e
     cargo test --offline --quiet --manifest-path Source/Settings/Cargo.toml > "$d/settings_tests.txt" 2>&1
+    cargo test --offline --quiet --manifest-path Source/SaveFile/Cargo.toml > "$d/save_file_tests.txt" 2>&1
     cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
     expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "9 passed"
+    expect "save file tests passed"            "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/save_file_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "3 passed"
     expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "14 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
@@ -452,7 +454,10 @@ group_save() {
     local d="$out/save"; mkdir -p "$d"
     make_battle_save "$d"
     local R="$d/battle_save.txt"
-    expect "battle save: made in slot 1"       "$code $(cd "$d/BattleSaves" && ls 1.* | paste -sd, -)" "4 1.bmp,1.sav,1.sav.dat,1.sav.txt,1.wide.bmp"
+    # One archive (save_file) with the game's three files and the port's two.
+    # One archive (save_file) with the game's three files and the port's two (the picture last:
+    # the save menu writes it after the save), which the system's unzip reads.
+    expect "battle save: made in slot 1"       "$code $(cd "$d/BattleSaves" && ls -- *.sav | paste -sd, -) $(unzip -Z1 "$d/BattleSaves/1 - battle.sav" | paste -sd, -) $(unzip -tq "$d/BattleSaves/1 - battle.sav")" "4 1 - battle.sav 1.sav,1.sav.dat,1.sav.txt,1.wide.bmp,1.bmp No errors detected in compressed data of $d/BattleSaves/1 - battle.sav."
     # The cutscene is skipped with Escape, scripted to wait for the video (input.rs, "video"): the
     # game's player stops on Escape, Space or a mouse button (play_video, f_00436ae0).
     expect "battle save: Escape skips the cutscene" "$(grep -E '^  script at frame 200, in a video: |^gorky17: video "' "$R" | sed -E 's/^gorky17: video "[^"]*\\([a-z]+\.asf)".*/\1/; s/^  script at frame 200, in a video: //' | paste -sd, -)" "introkon.asf,Key(Escape, true),Key(Escape, false)"
@@ -555,7 +560,7 @@ group_replay() {
     run "$d/record.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleReplay.txt --quit-after-frames 3000 \
         --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/saves"
     local rec; rec="$(find "$d/saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
-    expect "first battle recorded: entered from its save, start save copied" "$(grep '^entered ' "$rec/replay.txt") $(ls "$rec" | grep -c '^start\.')" "entered save 2"
+    expect "first battle recorded: entered from its save, start save copied" "$(grep '^entered ' "$rec/replay.txt") $(ls "$rec" | grep '^start\.' | paste -sd, -) $(unzip -Z1 "$rec/start.sav" | paste -sd, -)" "entered save start.sav battle.sav,battle.sav.dat"
     expect "first battle recorded: turns" "$(grep '^turn ' "$rec/replay.txt" | cut -d' ' -f2-3 | paste -sd, -)" "start seed,1 heroes,1 enemies,2 heroes,2 enemies,3 heroes"
     expect "first battle recorded: actions" "$(grep -E '^[a-z]' "$rec/replay.txt" | grep -vE '^(turn|version|level|entered|recorded|built|commit|port-version) ' | cut -d' ' -f1-2 | paste -sd, -)" \
         "walk sullivan,attack sullivan,end seed,defend sullivan,end seed"

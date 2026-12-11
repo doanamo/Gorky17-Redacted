@@ -11,7 +11,7 @@
 # --deterministic the game runs in real time in its window, where you can play on.
 # INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
 # Needs the built program (Build.sh: Build/Game) and the game folder chosen in the launcher.
-# The save is kept in Build/Repro/Battle (each checkout makes its own; never in Saves/, the player's); every
+# The save is kept in Build/Repro/BattleSave (each checkout makes its own; never in Saves/, the player's); every
 # run starts from a fresh copy in Build/Repro/Saves, so the kept save never changes.
 set -euo pipefail
 
@@ -19,14 +19,13 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 P=Build/Game
-KEPT=Build/Repro/Battle/SaveGame
-FILES="1.sav 1.sav.dat 1.bmp"
+KEPT=Build/Repro/BattleSave
 test -x "$P" || { echo "ReproBattle: $P missing: run Source/Build.sh first" >&2; exit 1; }
 
 new_save=no
 if [ "${1:-}" = "--new-save" ]; then new_save=yes; shift; fi
 missing=no
-for f in $FILES; do test -f "$KEPT/$f" || missing=yes; done
+Tools/CopySave.sh "$KEPT" 1 Build/Repro/Saves 2>/dev/null || missing=yes
 
 if [ $new_save = yes ] || [ $missing = yes ]; then
     echo "ReproBattle: making the battle save (a deterministic new game in the background)"
@@ -37,15 +36,11 @@ if [ $new_save = yes ] || [ $missing = yes ]; then
         --saves Build/Repro/MakeSave --game-folder "$game" > Build/Repro/MakeSave.txt 2>&1
     code=$?
     set -e
-    for f in $FILES; do
-        test -f "Build/Repro/MakeSave/$f" || { echo "ReproBattle: no $f made (exit code $code; log: Build/Repro/MakeSave.txt)" >&2; exit 1; }
-    done
-    mkdir -p "$KEPT"
-    for f in $FILES; do cp "Build/Repro/MakeSave/$f" "$KEPT/$f"; done
+    rm -rf "$KEPT"
+    Tools/CopySave.sh Build/Repro/MakeSave 1 "$KEPT" || { echo "ReproBattle: no save made (exit code $code; log: Build/Repro/MakeSave.txt)" >&2; exit 1; }
     echo "ReproBattle: saved in $KEPT"
 fi
 
 rm -rf Build/Repro/Saves
-mkdir -p Build/Repro/Saves
-for f in $FILES; do cp "$KEPT/$f" Build/Repro/Saves/; done
+Tools/CopySave.sh "$KEPT" 1 Build/Repro/Saves
 exec "$P" --skip-videos --saves Build/Repro/Saves --input "${INPUT:-Source/Verify/Inputs/Battle.txt}" "$@" --game-folder "$game"

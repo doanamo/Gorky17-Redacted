@@ -488,10 +488,10 @@ impl Launcher {
         let now = std::time::SystemTime::now();
         let (mut load, mut delete, mut ask, mut cancel) = (None, None, None, false);
         for (index, save) in self.saves.iter().enumerate() {
-            let picture = self.pictures.entry(save.picture.clone()).or_insert_with(|| {
-                replays::bmp(&save.picture).map(|p| {
+            let picture = self.pictures.entry(save.file().to_path_buf()).or_insert_with(|| {
+                save.picture().and_then(|data| replays::bmp_data(&data)).map(|p| {
                     ui.ctx().load_texture(
-                        save.picture.to_string_lossy(),
+                        save.file().to_string_lossy(),
                         egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba),
                         egui::TextureOptions::LINEAR,
                     )
@@ -499,7 +499,7 @@ impl Launcher {
             });
             // As in the replays' list: the picture as high as the row beside it, but no lower
             // than SAVE_PICTURE_HEIGHT.
-            let row = *self.row_heights.get(&save.picture).unwrap_or(&PICTURE_HEIGHT);
+            let row = *self.row_heights.get(save.file()).unwrap_or(&PICTURE_HEIGHT);
             let height = row.max(SAVE_PICTURE_HEIGHT);
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -555,7 +555,7 @@ impl Launcher {
                     });
                     let measured = column.response.rect.height();
                     if (measured - row).abs() > 0.5 {
-                        self.row_heights.insert(save.picture.clone(), measured);
+                        self.row_heights.insert(save.file().to_path_buf(), measured);
                         ui.ctx().request_discard("a save row's height changed");
                     }
                 });
@@ -570,7 +570,7 @@ impl Launcher {
         if let Some(index) = delete {
             let folder = self.root.join("Saves");
             let save = &self.saves[index];
-            self.status = Some(match saves::delete(&folder, save) {
+            self.status = Some(match saves::delete(save) {
                 Ok(()) => (format!("Deleted {}.", if save.typed.is_empty() { &save.label } else { &save.typed }), false),
                 Err(e) => (e, true),
             });

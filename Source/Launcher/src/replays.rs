@@ -104,7 +104,11 @@ pub fn picture(replay: &Replay) -> Option<Picture> {
 
 /// A 24-bit BMP file (rows bottom-up or top-down: the replays' pictures, the saves'), as RGBA.
 pub fn bmp(path: &Path) -> Option<Picture> {
-    let data = std::fs::read(path).ok()?;
+    bmp_data(&std::fs::read(path).ok()?)
+}
+
+/// The same for a BMP file's bytes.
+pub fn bmp_data(data: &[u8]) -> Option<Picture> {
     let u32_at = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
     if data.get(..2)? != b"BM" || u16::from_le_bytes(data.get(28..30)?.try_into().ok()?) != 24 {
         return None;

@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 # The settings file: its settings, defaults, kinds and an editor that keeps its comments.
 settings = { path = "../Settings" }
+# The saves' archives (Source/SaveFile), shared with the runtime.
+save_file = { path = "../SaveFile" }
 # The window and its widgets: egui, drawn with OpenGL (glow; lighter to build than wgpu).
 # wayland and x11 are for Linux only.
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }

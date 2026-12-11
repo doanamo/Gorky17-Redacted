@@ -35,13 +35,12 @@ const FADE_STEP: f32 = -0.05;
 
 /// The newest numbered save slot (1-30), by last-write time; None without saves.
 pub fn newest_slot() -> Option<u32> {
-    let files = &crate::state().files;
     let mut best: Option<(u32, SystemTime)> = None;
-    for n in 1..=SLOTS {
-        let Some(path) = files.host_path(&format!("SaveGame\\{n}.sav")) else { continue };
-        let Ok(time) = std::fs::metadata(path).and_then(|m| m.modified()) else { continue };
+    for (save, stored) in save_file::list(crate::state().files.saves_folder()) {
+        let Some(n) = save.parse::<u32>().ok().filter(|n| (1..=SLOTS).contains(n)) else { continue };
+        let Ok(time) = stored.written() else { continue };
         // Strictly newer, like the game's CompareFileTime == 1: the lowest slot wins a tie.
-        if best.is_none_or(|(_, t)| time > t) {
+        if best.is_none_or(|(b, t)| time > t || (time == t && n < b)) {
             best = Some((n, time));
         }
     }
@@ -89,9 +88,9 @@ pub fn slot_exists(slot: u32) -> bool {
     save_exists(&slot.to_string())
 }
 
-/// Whether the save `SaveGame\<name>.sav` exists.
+/// Whether the save `SaveGame\<name>.sav` exists (its archive, or the game's loose files).
 pub fn save_exists(name: &str) -> bool {
-    crate::state().files.host_path(&format!("SaveGame\\{name}.sav")).is_some_and(|p| p.is_file())
+    crate::state().files.save(name).is_some()
 }
 
 /// Does what a click on the slot in the load menu does (`f_00415470`): sound, fade, load, and

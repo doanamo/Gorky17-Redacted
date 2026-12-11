@@ -937,6 +937,11 @@ pub fn save_bmp_bgra(path: &std::path::Path, bgra: &[u8], width: usize, height: 
 /// Saves a `width`×480 RGB 565 picture as a 24-bit BMP file (`--save-screens`, for looking at
 /// what the game shows without a screen; `sips -s format png` turns it into PNG).
 pub fn save_bmp_sized(path: &std::path::Path, picture: &[u16], width: usize) -> std::io::Result<()> {
+    std::fs::write(path, bmp_sized(picture, width))
+}
+
+/// A `width`×480 RGB 565 picture as the bytes of a 24-bit BMP file.
+pub fn bmp_sized(picture: &[u16], width: usize) -> Vec<u8> {
     let (w, h) = (width as u32, HEIGHT as u32);
     let row = (w * 3 + 3) & !3; // rows padded to 4 bytes
     let mut out = Vec::with_capacity(54 + (row * h) as usize);
@@ -957,7 +962,7 @@ pub fn save_bmp_sized(path: &std::path::Path, picture: &[u16], width: usize) -> 
         }
         out.resize(out.len() + (row - w * 3) as usize, 0);
     }
-    std::fs::write(path, out)
+    out
 }
 
 /// The GPU side: the device, the shader, and the RGB 565 texture the frames go into (as wide as

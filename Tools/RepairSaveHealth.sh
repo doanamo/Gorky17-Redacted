@@ -57,4 +57,4 @@ set +e
     --repair-items "600;$actions" --quit-after-frames 900 > Build/Logs/RepairSaveHealth.txt 2>&1
 set -e
 grep -E '^gorky17: (repair:|quick save|.*fatal)' Build/Logs/RepairSaveHealth.txt | sed 's/^gorky17: //'
-ls -l "$saves/31.sav"
+ls -l "$saves/31 - quick.sav"

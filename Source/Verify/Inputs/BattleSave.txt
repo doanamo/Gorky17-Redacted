@@ -52,4 +52,4 @@
 2450 key t
 2460 key l
 2470 key e
-2500 key enter      # saves SaveGame\1.sav (with 1.sav.dat, 1.bmp) and returns to the game
+2500 key enter      # saves SaveGame\1.sav with 1.sav.dat and 1.bmp (one archive, 1 - battle.sav) and returns to the game

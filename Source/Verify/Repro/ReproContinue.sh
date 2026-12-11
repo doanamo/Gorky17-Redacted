@@ -11,7 +11,7 @@ game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the settin
 frames="${1:-800}"; shift || true
 rm -rf Build/Repro/ContinueSaves Build/Repro/ContinueScreens
 mkdir -p Build/Repro/ContinueSaves Build/Repro/ContinueScreens
-cp Saves/1.sav Saves/1.sav.dat Saves/1.bmp Build/Repro/ContinueSaves/
+Tools/CopySave.sh Saves 1 Build/Repro/ContinueSaves
 set +e
 Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ContinueSaves \
     --input Source/Verify/Inputs/Continue.txt --quit-after-frames "$frames" \

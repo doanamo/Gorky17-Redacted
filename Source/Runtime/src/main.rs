@@ -1070,6 +1070,9 @@ fn game() {
         k32: platform::kernel32::Kernel32::new(),
         files: {
             platform::files::move_old_saves(&saves);
+            for line in save_file::convert_loose(&saves) {
+                eprintln!("gorky17: {line}");
+            }
             let mut files = platform::files::Files::new(game, saves);
             if on("--skip-intro-videos") || on("--skip-videos") {
                 files.hidden = platform::files::INTRO_VIDEOS.to_vec();
