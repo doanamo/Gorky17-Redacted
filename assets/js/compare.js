@@ -5,7 +5,7 @@
 // A slider with several .compare-pair blocks gets a row of numbered buttons under its frame to
 // choose the pair shown; the split stays where it is, and the figcaption shows the pair's <span>.
 // With data-cycle on its figure it also gets a "Cycle automatically" box (on unless the visitor
-// asks for reduced motion): the next pair fades in every 6 seconds while the slider is on screen,
+// asks for reduced motion): the next pair fades in every 4 seconds while the slider is on screen,
 // until the visitor touches the slider or a button, which turns the box off.
 {
   for (const frame of document.querySelectorAll('.compare-frame')) {
@@ -63,11 +63,11 @@
     label.append(box, 'Cycle automatically');
     pick.append(label);
     let timer = 0, onScreen = false;
-    // The 6 seconds start again whenever the slider comes back on screen or the tab is shown again.
+    // The 4 seconds start again whenever the slider comes back on screen or the tab is shown again.
     const schedule = () => {
       clearInterval(timer);
       if (box.checked && onScreen && !document.hidden)
-        timer = setInterval(() => show((current + 1) % pairs.length), 6000);
+        timer = setInterval(() => show((current + 1) % pairs.length), 4000);
     };
     const stop = () => {
       box.checked = false;

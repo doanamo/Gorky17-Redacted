@@ -264,10 +264,15 @@ p, li { max-width: 68ch; }
 .tag-hidden { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .tag { transition: none; } }
 figcaption { margin-top: 8px; font-size: 15px; color: var(--muted); }
-/* A slider with several pairs: they lie on top of each other, the one not chosen faded out (not
-   display: none, so their lazy pictures load with the figure and a switch shows no empty frame). */
-.compare-pair { position: absolute; inset: 0; transition: opacity .5s; }
+/* A slider with several pairs: they lie on top of each other, the ones not chosen faded out (not
+   display: none, so their lazy pictures load with the figure and a switch shows no empty frame).
+   A crossfade: the chosen pair rises above the others and fades in over the one left, which goes
+   out only once the fade is over, so the frame never darkens halfway. The labels, handle and range
+   stay above all pairs. */
+.compare-pair { position: absolute; inset: 0; transition: opacity 0s 1.2s; }
 .compare-pair[aria-hidden="true"] { opacity: 0; }
+.compare-pair[aria-hidden="false"] { z-index: 1; transition: opacity 1.2s; }
+.compare-frame > .tag, .compare-handle, .compare-range { z-index: 2; }
 .compare-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .compare-pick button { min-width: 36px; height: 36px; padding: 0 8px; font: 600 17px/1 var(--head); color: var(--muted); background: var(--panel);
   border: 1px solid var(--line); cursor: pointer; }
