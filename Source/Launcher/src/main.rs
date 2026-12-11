@@ -88,7 +88,7 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     settings::app_name::set_process_name(NAME);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(format!("Gorky 17 Redacted Unofficial Launcher v{}", settings::VERSION)).with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_title(format!("Gorky 17 Redacted Launcher v{}", settings::VERSION)).with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native(NAME, options, Box::new(|cc| {
