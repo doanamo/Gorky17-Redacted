@@ -959,7 +959,7 @@ mod tests {
         // The quick save and the battle autosave.
         write_file(&mut f, "SaveGame\\31.sav", &encoded(b"quick save\r\n"));
         write_file(&mut f, "SaveGame\\battle.sav", &encoded(b"Bulldozer\r\n"));
-        assert_eq!(names(&saves), ["3 - Port.sav", "31 - quick.sav", "battle.sav"]);
+        assert_eq!(names(&saves), ["3 - Port.sav", "battle.sav", "quick.sav"]);
     }
 
     #[test]

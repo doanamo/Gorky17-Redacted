@@ -9,7 +9,7 @@
 //! build).
 //!
 //! **The port** keeps all of a save's files in one zip archive in `Saves/`, named after the save
-//! and the name typed for it: `3 - Lab.sav`, the quick save `31 - quick.sav` (the port's slot),
+//! and the name typed for it: `3 - Lab.sav`; the quick save (the port's slot 31) is `quick.sav`,
 //! the battle autosave `battle.sav`. The archive holds the files under the game's own names, so
 //! unpacked into the original game's `SaveGame` folder it is a save the original loads. An
 //! archive is told from the game's own `.sav` by its first bytes (a zip's `PK\3\4`; the game's
@@ -23,6 +23,8 @@ use std::time::SystemTime;
 
 /// The quick save's slot (the runtime's quick_save.rs).
 pub const QUICK_SLOT: u32 = 31;
+/// The quick save's archive name without `.sav`: it has no number, as the battle autosave.
+const QUICK_NAME: &str = "quick";
 /// Where `convert_loose` moves the loose files it packed, inside the saves folder.
 pub const BACKUP_FOLDER: &str = "Backup";
 /// The longest name typed for a save that goes into its archive's name (in characters).
@@ -67,9 +69,12 @@ impl Part {
 }
 
 /// The save an archive's file name holds, as the game names it: `3 - Lab.sav` is "3",
-/// `battle.sav` "battle". None for a name that is no `.sav`.
+/// `quick.sav` "31", `battle.sav` "battle". None for a name that is no `.sav`.
 pub fn name_of(file: &str) -> Option<&str> {
     let (stem, Part::Save) = Part::split(file)? else { return None };
+    if stem.eq_ignore_ascii_case(QUICK_NAME) {
+        return Some("31");
+    }
     Some(match stem.split_once(" - ") {
         Some((slot, _)) if !slot.is_empty() && slot.bytes().all(|b| b.is_ascii_digit()) => slot,
         _ => stem,
@@ -78,10 +83,10 @@ pub fn name_of(file: &str) -> Option<&str> {
 
 /// The archive's file name for the save `name` (the game's: "3", "battle") with the game's
 /// save `save`: a slot with the name typed for it (`3 - Lab.sav`, or `3.sav` without one), the
-/// quick save `31 - quick.sav`, any other the game's name (`battle.sav`).
+/// quick save `quick.sav`, any other the game's name (`battle.sav`).
 pub fn archive_name(name: &str, save: &[u8]) -> String {
     match name.parse::<u32>() {
-        Ok(QUICK_SLOT) => format!("{QUICK_SLOT} - quick.sav"),
+        Ok(QUICK_SLOT) => format!("{QUICK_NAME}.sav"),
         Ok(_) => match file_safe(&header(save).0) {
             typed if typed.is_empty() => format!("{name}.sav"),
             typed => format!("{name} - {typed}.sav"),
@@ -543,12 +548,13 @@ mod tests {
         assert_eq!(Part::split("3.WIDE.BMP"), Some(("3", Part::Screen)));
         assert_eq!(Part::split("battle.sav"), Some(("battle", Part::Save)));
         assert_eq!(Part::split(".sav"), None);
-        assert_eq!((name_of("3 - Lab.sav"), name_of("31 - quick.sav"), name_of("battle.sav"), name_of("3.sav"), name_of("3.bmp")), (Some("3"), Some("31"), Some("battle"), Some("3"), None));
+        assert_eq!((name_of("3 - Lab.sav"), name_of("quick.sav"), name_of("battle.sav"), name_of("3.sav"), name_of("3.bmp")), (Some("3"), Some("31"), Some("battle"), Some("3"), None));
         // "Łódź\r\n04_city" in Windows-1250, the Polish release's code page.
         let save = encoded(b"\xa3\xf3d\x9f\r\n04_city\r\n[04_city_tenement]\r\n");
         assert_eq!(header(&save), ("Łódź".to_string(), "04_city".to_string()));
         assert_eq!(archive_name("3", &save), "3 - Łódź.sav");
-        assert_eq!(archive_name("31", &save), "31 - quick.sav");
+        assert_eq!(archive_name("31", &save), "quick.sav");
+        assert_eq!(name_of("31 - quick.sav"), Some("31")); // as a slot's archive, too
         assert_eq!(archive_name("battle", &save), "battle.sav");
         assert_eq!(archive_name("4", &encoded(b"a/b: c?.\r\n")), "4 - a_b_ c_.sav");
         assert_eq!(archive_name("5", &encoded(b" \r\n")), "5.sav");
@@ -598,7 +604,7 @@ mod tests {
         assert_eq!(find(&folder, "2").unwrap().read(Part::Screen).unwrap(), Some(b"wide".to_vec()));
         let report = convert_loose(&folder);
         assert_eq!(report.len(), 4, "{report:?}");
-        assert_eq!(names(&folder), ["2 - Lab.sav", "31 - quick.sav", "5 - Lab.sav", "Backup", "battle.sav", "notes.txt"]);
+        assert_eq!(names(&folder), ["2 - Lab.sav", "5 - Lab.sav", "Backup", "battle.sav", "notes.txt", "quick.sav"]);
         assert_eq!(names(&folder.join("Backup")), ["2.bmp", "2.sav", "2.sav.dat", "2.wide.bmp", "31.sav", "31.sav.dat", "5.sav", "battle.sav"]);
         // The archive keeps the save's time and every file under the game's name.
         let two = find(&folder, "2").unwrap();
@@ -614,7 +620,7 @@ mod tests {
         std::fs::write(folder.join("31.sav"), &save).unwrap();
         set_time(&folder.join("31.sav"), 0);
         convert_loose(&folder);
-        assert_eq!(names(&folder.join("Backup/2")), ["31 - quick.sav", "31.sav"]);
+        assert_eq!(names(&folder.join("Backup/2")), ["31.sav", "quick.sav"]);
         assert_eq!(convert_loose(&folder), Vec::<String>::new());
         std::fs::remove_dir_all(&folder).unwrap();
     }
