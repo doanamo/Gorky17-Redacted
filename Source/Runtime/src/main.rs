@@ -401,6 +401,9 @@ pub struct State {
     /// --no-panel-returns: the panel hidden with Space stays hidden through battles, cutscenes and
     /// location changes, as in the original (hud_restore.rs).
     pub original_hud: bool,
+    /// --no-space-hides-interface: Space hides only the panel, as the original (bare_screen.rs;
+    /// by default the cursor, brackets, squares, labels and messages go with it).
+    pub space_hides_panel_only: bool,
     /// --no-keep-item-picked: out of battle the use mode (a bandage on a hero) ends after one
     /// use, as in the original, instead of picking the next item of the same kind (item_reuse.rs).
     pub original_item_use: bool,
@@ -1019,6 +1022,7 @@ fn game() {
         original_item_list_entries: !on("--usable-items-only"),
         original_item_order: !on("--sorted-items"),
         original_hud: !on("--panel-returns"),
+        space_hides_panel_only: !on("--space-hides-interface"),
         original_item_use: !on("--keep-item-picked"),
         original_push_button: !on("--auto-heal-button"),
         original_blood: !on("--blood-mist"),

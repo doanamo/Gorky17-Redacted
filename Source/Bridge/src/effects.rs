@@ -458,6 +458,11 @@ pub fn disturb_update(rings: Disturb);
 #[game_function(0x004a_a970, untyped, guess)]
 pub fn disturb_create();
 
+/// 3D draw (+0x50) of class 0x509884: the ring (disturb.3df) the walk mode's ground click puts
+/// where the party is sent (made by f_004c8560 with the "setway" sound); hooked (bare_screen.rs).
+#[game_function(0x004c_8120, thiscall, guess, hook = replace)]
+pub fn walk_target_draw(this: u32);
+
 /// Tick of a sprite particle (smoke and other sprites: BitmapEffect 0x508f4c, P2PBitmapEffect 0x5090d4): x, y, z +0x2d0 += velocity +0x2dc, frame from +0x2f8, alpha +0x304 fades, size +0x2f0 grows.
 #[game_function(0x004c_b800, untyped, guess)]
 pub fn sprite_particle_update();

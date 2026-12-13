@@ -595,6 +595,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "space-hides-interface",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Space hides the whole interface for clean screenshots: with the panel go the cursor, the brackets around the active hero, the battle's squares and arrows, unit info and cards, tooltips, state labels and damage numbers. Off: Space hides only the panel.",
+    },
+    Setting {
+        section: "General",
         name: "smooth-mouse",
         default: "true",
         kind: Kind::Switch,

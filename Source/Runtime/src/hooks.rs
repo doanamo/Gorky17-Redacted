@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
@@ -35,6 +35,9 @@ fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> F
 /// The tooltip: the quick save's toast, then the item tooltip (item_tooltip.rs) or the game's.
 fn tooltip() {
     quick_save::draw_toast();
+    if bare_screen::cursor_hidden() {
+        return;
+    }
     if let Flow::RunOriginal = item_tooltip::draw() {
         interface::tooltip_draw::original();
     }
@@ -97,7 +100,12 @@ pub fn install() {
         battle::enemy_turn_camera::replace(enemy_moves::camera),
         battle::battle_overlays_draw::replace(enemy_moves::overlays_draw),
         // In the original's look, the battle's squares in one steady pattern (original_look.rs).
-        battle::battle_square_draw::replace(crate::render::original_look::square_draw),
+        battle::battle_square_draw::replace(|x, y, red, green, blue, height, flag| {
+            if bare_screen::hidden() {
+                return Flow::Done(());
+            }
+            crate::render::original_look::square_draw(x, y, red, green, blue, height, flag)
+        }),
         bridge::software::set_stipple_opacity::replace(crate::render::original_look::stipple_opacity),
         battle::unit_busy::replace(enemy_moves::busy),
         battle::unit_action_start::replace(enemy_moves::action_start),
@@ -197,7 +205,7 @@ pub fn install() {
         battle::aim_mode_draw::replace(attack_preview::aim_draw),
         // While an attack plays, its targets keep cards (attack_cards.rs).
         battle::attack_start::replace(attack_cards::start),
-        location::location_mode_draw::replace(attack_cards::mode_draw),
+        location::location_mode_draw::replace(|| bare_screen::mode_draw(attack_cards::mode_draw)),
         battle::target_ground_mode_update::replace(|mode| aim::update(mode, &aim::TARGET_GROUND)),
         battle::facing_mode_update::replace(|mode| aim::update(mode, &aim::FACING)),
         battle::give_item_mode_update::replace(|mode| aim::update(mode, &aim::GIVE_ITEM)),
@@ -268,6 +276,9 @@ pub fn install() {
         panel::stats_popup_draw::replace(widescreen::level_up_draw),
         battle::game_over_start::replace(widescreen::game_over_start),
         canvas::draw_menu_text::replace(|this, x, y, text, scale, colour, flag| {
+            if bare_screen::label_hidden() {
+                return Flow::Done(());
+            }
             blood::before_text();
             let moved = widescreen::game_over_text_x(x);
             let line = status_label::line_with_frozen(text);
@@ -278,7 +289,7 @@ pub fn install() {
             }
             Flow::Done(())
         }),
-        characters::character_status_draw::replace(|this| screen_rects::status(this, status_label::status_draw)),
+        characters::character_status_draw::replace(|this| bare_screen::status_draw(|| screen_rects::status(this, status_label::status_draw))),
         characters::character_draw::replace(shock_fade::draw),
         characters::character_turn_step::replace(turn_speed::step),
         menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),
@@ -339,7 +350,18 @@ pub fn install() {
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),
-        battle::facing_arrows_draw::replace(facing_arrows::draw),
+        battle::square_marks_draw::replace(|_, _| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        bridge::effects::walk_target_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        location::active_area_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        battle::walk_mode_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        battle::selection_marks_draw::replace(|| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        battle::square_frame_draw::replace(|_, _, _, _, _| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        battle::facing_arrows_draw::replace(|field_x, field_y| {
+            if bare_screen::hidden() {
+                return Flow::Done(());
+            }
+            facing_arrows::draw(field_x, field_y)
+        }),
         battle::selection_brackets_draw::replace(screen_rects::brackets),
         sprites::sprite_draw_world::replace(effects::sprite),
         models::model_transform_matrix::replace(effects::model),
@@ -356,7 +378,7 @@ pub fn install() {
             Flow::Done(())
         }),
         interface::cursor_text_draw::replace(|unit| {
-            if unit_cards::hover_info(unit) {
+            if bare_screen::hidden() || unit_cards::hover_info(unit) {
                 return Flow::Done(());
             }
             match widescreen::over_panel_with(|| interface::cursor_text_draw::original(unit)) {
@@ -373,7 +395,12 @@ pub fn install() {
             widescreen::battle_summary_place(this);
             Flow::RunOriginal
         }),
-        battle::message_draw::replace(widescreen::message_draw),
+        battle::message_draw::replace(|this| {
+            if bare_screen::hidden() {
+                return Flow::Done(());
+            }
+            widescreen::message_draw(this)
+        }),
         canvas::screen_rect_draw::replace(widescreen::game_over_picture),
         dialogue::dialogue_tick::replace(dialogue_skip::tick),
         dialogue::dialogue_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_draw::original(this))),

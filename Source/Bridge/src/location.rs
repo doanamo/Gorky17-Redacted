@@ -124,9 +124,9 @@ pub fn level_init();
 #[game_function(0x004b_d510, untyped, guess)]
 pub fn active_area_update();
 
-/// Late draw of an active area: sets AREA_MARKER_PULSE from the clock (QueryPerformanceCounter), then while its marker shows, strzalki.3df (four arrows pointing in) centred on its point less the camera, whole pixels wide and high (the pulse times AREA_MARKER_SIZE, truncated), dimmer as it grows, through draw_sprite (AREA_MARKER_SPRITE); area_markers.rs.
-#[game_function(0x004b_d640, untyped, sure)]
-pub fn active_area_draw();
+/// Late draw of an active area: sets AREA_MARKER_PULSE from the clock (QueryPerformanceCounter), then while its marker shows, strzalki.3df (four arrows pointing in) centred on its point less the camera, whole pixels wide and high (the pulse times AREA_MARKER_SIZE, truncated), dimmer as it grows, through draw_sprite (AREA_MARKER_SPRITE); area_markers.rs; hooked (bare_screen.rs).
+#[game_function(0x004b_d640, thiscall, sure, hook = replace)]
+pub fn active_area_draw(this: u32);
 
 /// The active areas' marker pulse: (sin(seconds × a rate set at start) + 1) / 2 lifted into 0.5..1, set by every active_area_draw.
 pub const AREA_MARKER_PULSE: Var<f32> = Var::at(0x0052_b66c);

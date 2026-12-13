@@ -698,6 +698,12 @@ pub fn use_item_mode_cancel(mode: BattleMode);
 #[game_function(0x0045_1240, untyped, sure)]
 pub fn walk_mode_update();
 
+/// The walk mode's draw (thiscall on the mode, vtable +8): the brackets, the panel while shown,
+/// and over an object the player can use, the cursor from the set at 0x651b4c (centred on the
+/// mouse) and its name; hooked (bare_screen.rs).
+#[game_function(0x0045_12b0, thiscall, guess, hook = replace)]
+pub fn walk_mode_draw(mode: BattleMode);
+
 /// Stdcall (x, y): the screen point (only x < 640, y < 480) to a 3D pick (f_00496640) and a map point, then acts on it (f_00427780) with a sound for yes or no; its 640 is fixed (widescreen: clicks right of 640 ignored).
 #[game_function(0x0045_1630, untyped, guess)]
 pub fn ground_point_act();
@@ -948,7 +954,7 @@ pub fn push_mode_enter();
 #[game_function(0x0045_b490, cdecl, sure)]
 pub fn end_turn_button();
 
-/// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle (character_screen_rect); called by mode draws; hooked (selection_brackets.rs).
+/// The four corner brackets around the active hero (ACTIVE_HERO): frames 0-3 of the sprite set at 0x651ab0, at the hero's screen rectangle (character_screen_rect); called by mode draws; hooked (screen_rects.rs).
 #[game_function(0x0045_b920, cdecl, sure, hook = replace)]
 pub fn selection_brackets_draw();
 /// Cdecl (hero): the hero's counter-attack in the enemies' turn (enemy_turn_update, for a hero with counter_pending): the camera on it, its "defend_end" animation, then the aim mode with its weapon (or its fists), so the player picks the target.
@@ -967,12 +973,28 @@ pub fn battle_push(grid: Var<Option<BattleGrid>>, from_x: i32, from_y: i32, x: i
 #[game_function(0x0047_c120, thiscall, sure, hook = replace)]
 pub fn attack_start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: i32, to_y: i32, weapon: Option<Item>, flag: u32) -> u32;
 
+/// Draws the frame of a battle square (x, y) in a colour (red, green and blue 0-1): the normal
+/// mode's draw, at the square under the mouse in the colour at 0x651a7c; hooked (bare_screen.rs).
+#[game_function(0x0047_cf70, cdecl, guess, hook = replace)]
+pub fn square_frame_draw(x: i32, y: i32, red: f32, green: f32, blue: f32);
+
 /// Draws one battle square see-through in a colour (x, y; red, green and blue 0-1; raised by
 /// `height`; a flag): the move range, the overlays and the battle modes' squares all go through
 /// it; with the Software Renderer its translucency is a stipple pattern (`set_stipple_opacity`).
 /// Hooked (original_look.rs).
 #[game_function(0x0047_d0e0, cdecl, guess, hook = replace)]
 pub fn battle_square_draw(x: i32, y: i32, red: f32, green: f32, blue: f32, height: f32, flag: u32);
+
+/// Works out the orange corner marks around a battle square (x, y), the active hero's (the
+/// battle modes' draws): their points into 0x6979f8 on, pulsing; `selection_marks_draw` draws
+/// them. Hooked (bare_screen.rs).
+#[game_function(0x0047_d9a0, cdecl, guess, hook = replace)]
+pub fn square_marks_draw(x: i32, y: i32);
+
+/// Draws the marks `square_marks_draw` worked out, with the texture sel.3df (loaded at its first
+/// call), each frame from the battle modes' draws; hooked (bare_screen.rs).
+#[game_function(0x0047_de60, cdecl, guess, hook = replace)]
+pub fn selection_marks_draw();
 
 /// Queues an attack's steps on the attacker (attacker, weapon, from x, y, to x, y), by the weapon's class: `ACTION_ATTACK_BEGIN`, a turn to the target, the animation (`ACTION_PLAY`, such as the soldiers' "attack_sniper"), an `ACTION_WAIT` of a tuning variable's ticks, the hit (`ACTION_CALL` of attack_effect_start with the attack kind, the squares and the weapon), the effects (`ACTION_EFFECT`, the muzzle flash) and waits around it, `ACTION_ATTACK_END`. The Invisible's (class 0x78): "short_attack", a call that makes it opaque (`fighter_set_opacity`, 255), `ACTION_DRAW_STATE` 6 (its fade-in), the wait to the hit (tuning variable at 0x6b5cd4), the hit, a wait of 40 ticks, `ACTION_DRAW_STATE` 6 (its fade-out, over in about 17 ticks), a wait of 80 ticks, `ACTION_END_STATE`, a call that makes it unseen (`fighter_set_opacity`, 0).
 #[game_function(0x0048_96b0, untyped, sure)]

@@ -175,6 +175,11 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
     if dx > 0 || dy > 0 || -dx >= f.width as i32 || -dy >= f.height as i32 {
         return Flow::RunOriginal;
     }
+    // Space hid the interface (game/battle/bare_screen.rs): no cursor, so the Mac's is hidden at
+    // the flip too.
+    if crate::game::battle::bare_screen::cursor_hidden() {
+        return Flow::Done(());
+    }
     if CHECK.load(Ordering::Relaxed) {
         expect_drawing(&mut s, &f, x, y);
     }

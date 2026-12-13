@@ -453,6 +453,9 @@ fn draw_card(card: &Card, at: Box) {
 /// below its unit, clear of each other; none for a unit the game does not draw (`opacity` 0).
 /// The mouse and TOOLTIP_TEXT are as before afterwards.
 pub fn draw_cards(mut units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
+    if super::bare_screen::hidden() {
+        return;
+    }
     super::attack_cards::add_targets(&mut units);
     // An unseen unit (the Invisible between its appearances) gets no card, so aiming at it, or
     // an attack that leaves it unseen, does not give it away.

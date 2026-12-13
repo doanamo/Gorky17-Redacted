@@ -24,6 +24,7 @@
 //! exactly; the interface pass is not, so the brackets stay up to a pixel off while the camera
 //! moves. `--no-smooth-brackets` and `--no-smooth-status` turn each off (the original). With
 //! `--log-camera` a line per draw: the tick's rectangle and the one drawn.
+//! While Space has hidden the interface (bare_screen.rs) the brackets are not drawn.
 
 use bridge::Flow;
 use bridge::battle::selection_brackets_draw;
@@ -77,6 +78,9 @@ fn with_drawn_rect(character: Character, name: &str, draw: impl FnOnce()) {
 
 /// Hook on `selection_brackets_draw`: draws the brackets at the rectangle this drawing shows.
 pub fn brackets() -> Flow {
+    if crate::game::battle::bare_screen::hidden() {
+        return Flow::Done(());
+    }
     let again = crate::render::original_look::redraw_rects();
     if !again && (crate::state().tick_brackets || !crate::game::motion::ui_mouse::drawing()) {
         return Flow::RunOriginal;
