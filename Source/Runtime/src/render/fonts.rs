@@ -381,7 +381,7 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
 
 /// Where 2D drawing into `pixels` (`pitch`-byte rows) lands: in the scaled panel's own picture
 /// (`panel_begin`) or the locked one, and at which row and column of it. None for any other.
-fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32, i32)> {
+pub(crate) fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32, i32)> {
     let panel = PANEL.lock().unwrap().filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
     let (start, panel) = match panel {
         Some((room, _)) => (room, true),
@@ -500,19 +500,24 @@ static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 /// The game starts drawing the panel into its own picture (`room`, `pitch`-byte rows of 480):
 /// its letters are noted apart (widescreen.rs, `draw_scaled`).
 pub fn panel_begin(room: bridge::renderer::Pixels, pitch: u32) {
-    *PANEL.lock().unwrap() = enabled().then_some((room, pitch));
+    *PANEL.lock().unwrap() = Some((room, pitch));
+    crate::render::portraits::panel_begin();
     PANEL_DRAWN.lock().unwrap().clear();
 }
 
-/// The game has drawn the panel into its own picture: its letters that nothing drew over are
-/// taken out of it (as `Shown::unlock` does for a twin) and returned, in the picture's pixels,
-/// for the window to draw over the panel's layer.
+/// The game has drawn the panel into its own picture: its letters and portraits
+/// (render/portraits.rs) that nothing drew over are taken out of it (as `Shown::unlock` does for
+/// a twin) and returned, in the picture's pixels, for the window to draw over the panel's layer.
 pub fn panel_end() -> Shown {
     let Some((room, pitch)) = PANEL.lock().unwrap().take() else { return Shown::default() };
     let drawn = std::mem::take(&mut *PANEL_DRAWN.lock().unwrap());
+    let portraits = crate::render::portraits::take_panel_drawn();
     let columns = (pitch / 2) as usize;
-    let intact = room.with_slice(columns * PANEL_ROWS as usize, |picture| strip(&drawn, picture, columns));
     let mut shown = Shown::default();
+    let intact = room.with_slice(columns * PANEL_ROWS as usize, |picture| {
+        shown.pictures = crate::render::portraits::strip(portraits, picture, columns);
+        strip(&drawn, picture, columns)
+    });
     for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
         shown.letters.push(d.letter);
         shown.ink.push(d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect());
@@ -540,10 +545,11 @@ pub fn drop_drawn() {
     BOXES.lock().unwrap().clear();
 }
 
-/// The letters a twin shows drawn again, and what they are measured by.
+/// The letters and portraits (render/portraits.rs) a twin shows drawn again.
 #[derive(Clone, Default)]
 pub struct Shown {
     pub letters: Vec<Letter>,
+    pub pictures: Vec<crate::render::portraits::Picture>,
     /// Each letter's pixels (from its cell's corner), for `unlock`.
     ink: Vec<Vec<(i16, i16)>>,
 }
@@ -553,7 +559,9 @@ impl Shown {
     /// the letters drawn since (`drawn`) that nothing drew over are taken out of `after`
     /// (their pixels given back what was under them) and kept; a kept letter most of whose
     /// pixels the game wrote again is dropped.
-    pub fn unlock(&mut self, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
+    /// The portraits drawn since (`portraits`) go the same way (`portraits::unlock`).
+    pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
+        crate::render::portraits::unlock(&mut self.pictures, portraits, before, after, columns);
         let intact = strip(&drawn, after, columns);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
         // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
@@ -588,9 +596,15 @@ impl Shown {
         }
     }
 
-    /// The game drew a new interface or the twin anew: no letter is shown any more.
+    /// Nothing to draw again.
+    pub fn is_empty(&self) -> bool {
+        self.letters.is_empty() && self.pictures.is_empty()
+    }
+
+    /// The game drew a new interface or the twin anew: no letter or portrait is shown any more.
     pub fn clear(&mut self) {
         self.letters.clear();
+        self.pictures.clear();
         self.ink.clear();
     }
 }

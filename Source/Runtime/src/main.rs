@@ -424,6 +424,9 @@ pub struct State {
     /// --no-smooth-fonts: the pixel fonts' letters magnified as the game drew them, not drawn
     /// again in matching fonts at the window's resolution (render/fonts.rs).
     pub original_fonts: bool,
+    /// --no-upscale-portraits: the portraits magnified as the game drew them, not drawn again
+    /// upscaled by MetalFX at the window's resolution (render/portraits.rs).
+    pub upscale_portraits: bool,
     /// --no-frozen-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
@@ -1021,6 +1024,7 @@ fn game() {
         original_blood: !on("--blood-mist"),
         original_text_edges: !on("--crisp-text"),
         original_fonts: !on("--smooth-fonts"),
+        upscale_portraits: on("--upscale-portraits"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),

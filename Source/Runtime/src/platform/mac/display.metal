@@ -210,3 +210,12 @@ fragment float4 fragment_text(TextCorner c [[stage_in]], texture2d<float> atlas 
     float4 t = atlas.read(uint2(c.texel));
     return float4(t.rgb * c.colour.rgb, t.a * c.colour.a);
 }
+
+// The portraits drawn again (render/portraits.rs): the same quads on whole pixels, their texels
+// the share of the portrait's textures, its colours and its shape (into alpha) upscaled to the
+// pixels drawn (bilinear only where MetalFX made none: at pixel centres it reads texels as they are).
+fragment float4 fragment_picture(TextCorner c [[stage_in]], texture2d<float> colour [[texture(0)]],
+                                 texture2d<float> shape [[texture(1)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    return float4(colour.sample(s, c.texel).rgb, saturate(shape.sample(s, c.texel).r));
+}

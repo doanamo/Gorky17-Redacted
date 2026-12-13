@@ -270,8 +270,8 @@ struct Target {
     interface: bool,
     /// The world shift `painted` was painted with: another one paints every pixel again.
     painted_shift: [f32; 2],
-    /// The pixel fonts' letters taken out of this twin, which the window draws again in their
-    /// replacement fonts (fonts.rs).
+    /// The pixel fonts' letters and the portraits taken out of this twin, which the window draws
+    /// again in their replacement fonts and upscaled (fonts.rs, portraits.rs).
     letters: crate::render::fonts::Shown,
 }
 
@@ -2572,9 +2572,11 @@ impl Renderer {
         let mut after = self.read_pooled(surface);
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
         if let (Some(i), false) = (self.target_index(surface.surface), is_depth) {
-            // The pixel fonts' letters drawn since go out of the picture the twin gets (fonts.rs).
+            // The pixel fonts' letters and the portraits drawn since go out of the picture the
+            // twin gets (fonts.rs, portraits.rs).
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
-            self.targets[i].letters.unlock(drawn, &before, &mut after, cols());
+            let portraits = crate::render::portraits::take_drawn(surface.pitch, cols(), H);
+            self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols());
         }
         self.unlock_with(surface, target, depth, overlay, &before, &after);
         self.recycle([before, after]);
@@ -2720,7 +2722,7 @@ impl Renderer {
         if let Some(s) = self.fixed_scale {
             let s = s.clamp(1.0, 8.0);
             let (width, height) = ((crate::game::widescreen::active() as f32 * s).round() as usize, (H as f32 * s).round() as usize);
-            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.letters.is_empty()) {
+            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) {
                 let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
                 crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
@@ -2817,6 +2819,7 @@ impl Renderer {
         // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
         let letters = std::sync::Arc::new(self.targets[i].letters.clone());
         crate::render::fonts::drop_drawn();
+        crate::render::portraits::drop_drawn();
         self.saved_letters = Some(letters.clone()).filter(|_| crate::state().save_screens.is_some());
         crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
         self.follow_window(front, back, depth);
@@ -2906,6 +2909,7 @@ impl Renderer {
         self.targets.clear();
         self.size = wanted;
         crate::render::fonts::drop_drawn();
+        crate::render::portraits::drop_drawn();
         self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");
         self.depth_ready = false;
         self.depth_mixed.fill(false);

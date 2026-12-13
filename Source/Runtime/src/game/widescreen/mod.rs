@@ -1302,7 +1302,7 @@ fn draw_scaled(original: impl FnOnce()) {
     let to = |p: Pixels| p.moved(locked, room).offset(side as i32);
     saved.narrow(to).apply();
     let shown = hide_popups();
-    // Its letters drawn again in the smooth fonts over the layer (render/fonts.rs).
+    // Its letters and portraits drawn again over the layer (render/fonts.rs, portraits.rs).
     crate::render::fonts::panel_begin(room, pitch);
     original();
     if side > 0 {

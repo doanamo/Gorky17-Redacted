@@ -1003,7 +1003,23 @@ pub struct Gpu {
     atlas: std::cell::RefCell<Atlas>,
     /// The letters of the panel layer uploaded last (`upload_layer`), drawn over it.
     layer_letters: std::cell::RefCell<Option<Arc<Shown>>>,
+    /// The portraits drawn again (`draw_pictures`): the pipeline (blended) and their textures.
+    picture: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    portraits: std::cell::RefCell<Portraits>,
 }
+
+/// The portraits' textures (render/portraits.rs) by their frame's key and the size drawn: its
+/// colours and its shape, upscaled by MetalFX to that size (as they are where it can't), made
+/// at a portrait's first drawing at that size; None for one that can't be made. And MetalFX's
+/// scalers by input and output size (None: it made none).
+#[derive(Default)]
+struct Portraits {
+    textures: std::collections::HashMap<(u64, usize, usize), Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)>>,
+    scalers: std::collections::HashMap<((usize, usize), (usize, usize)), Option<crate::render::renderer::Upscaler>>,
+}
+
+/// At most this many portraits' textures, and scalers, are kept (all dropped past it).
+const PORTRAITS_KEPT: usize = 128;
 
 /// The replacement fonts' letters (render/fonts.rs) rasterized at the sizes drawn (window
 /// pixels a game pixel: the frame's, the scaled panel's), packed in rows into a BGRA texture. Made anew when the pixel fonts are measured otherwise or when full (a new
@@ -1174,11 +1190,16 @@ impl Gpu {
         let text = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        let fragment = library.newFunctionWithName(&NSString::from_str("fragment_picture")).ok_or("no fragment_picture")?;
+        descriptor.setFragmentFunction(Some(&fragment));
+        let picture = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .map_err(|e| format!("no render pipeline: {e}"))?;
         let fade_texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default(), layer_letters: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default(), layer_letters: Default::default(), picture, portraits: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1318,13 +1339,13 @@ impl Gpu {
             }
             drop(textures);
             // Its letters, scaled with it (frame width / width), bottom edges together.
-            if let Some(panel) = self.layer_letters.borrow().as_ref().filter(|l| !l.letters.is_empty()) {
+            if let Some(panel) = self.layer_letters.borrow().as_ref().filter(|l| !l.is_empty()) {
                 let scale = h as f32 / HEIGHT as f32 * columns.width as f32 / width as f32;
-                self.draw_letters(&encoder, target, panel, (x as f32, (y + h) as f32 - HEIGHT as f32 * scale, scale));
+                self.draw_shown(&encoder, target, panel, (x as f32, (y + h) as f32 - HEIGHT as f32 * scale, scale));
             }
         }
-        if let Some(letters) = letters.filter(|l| !l.letters.is_empty()) {
-            self.draw_letters(&encoder, target, letters, (x as f32, y as f32, h as f32 / HEIGHT as f32));
+        if let Some(letters) = letters.filter(|l| !l.is_empty()) {
+            self.draw_shown(&encoder, target, letters, (x as f32, y as f32, h as f32 / HEIGHT as f32));
         }
         if let Some(alpha) = fade {
             // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
@@ -1343,6 +1364,107 @@ impl Gpu {
         }
         encoder.endEncoding();
         Some(commands)
+    }
+
+    /// What a picture shows drawn again (fonts.rs, `Shown`): its portraits, then its letters.
+    fn draw_shown(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, shown: &Shown, place: (f32, f32, f32)) {
+        if !shown.pictures.is_empty() {
+            self.draw_pictures(encoder, target, &shown.pictures, place);
+        }
+        if !shown.letters.is_empty() {
+            self.draw_letters(encoder, target, shown, place);
+        }
+    }
+
+    /// The portraits drawn again (render/portraits.rs) into `target`: their picture's corner at
+    /// `x`, `y` and `scale` of `target`'s pixels a pixel of it; each upscaled to the whole pixels
+    /// it covers and drawn onto them one to one, over the pixels of its cell the window draws.
+    /// Leaves the viewport on the whole target.
+    fn draw_pictures(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, pictures: &[crate::render::portraits::Picture], (x, y, scale): (f32, f32, f32)) {
+        let size = [target.width() as f32, target.height() as f32];
+        encoder.setRenderPipelineState(&self.picture);
+        encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
+        for p in pictures {
+            let (w, h) = (p.frame.width, p.frame.height);
+            // The whole pixels the portrait covers: its corner and size rounded.
+            let (left, top) = ((x + p.x as f32 * scale).round(), (y + p.y as f32 * scale).round());
+            let out = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
+            let Some((colour, shape)) = self.portrait_textures(p, out) else { continue };
+            // A cell column or row's edge on the drawn pixels, and its texel coordinate there.
+            let edge = |c: usize, n: usize, of: usize| (c * of + n / 2) / n;
+            let corner = |cx: usize, cy: usize| {
+                let (px, py) = (edge(cx, w, out.0), edge(cy, h, out.1));
+                [left + px as f32, top + py as f32, px as f32 / out.0 as f32, py as f32 / out.1 as f32, 1.0, 1.0, 1.0, 1.0]
+            };
+            let mut vertices: Vec<[f32; 8]> = Vec::new();
+            for [x0, y0, x1, y1] in crate::render::portraits::shown_rects(p) {
+                let (a, b, c, d) = (corner(x0, y0), corner(x1, y0), corner(x0, y1), corner(x1, y1));
+                vertices.extend_from_slice(&[a, b, c, b, d, c]);
+            }
+            if vertices.is_empty() {
+                continue;
+            }
+            let bytes = vertices.len() * std::mem::size_of::<[f32; 8]>();
+            // SAFETY: the buffer is made from the vertices' bytes (shared storage, copied now).
+            let Some(buffer) = (unsafe { self.device.newBufferWithBytes_length_options(std::ptr::NonNull::new(vertices.as_ptr() as *mut _).unwrap(), bytes, objc2_metal::MTLResourceOptions::MTLResourceStorageModeShared) }) else { continue };
+            // SAFETY: buffer 0 is the shader's `TextVertex` array (8 floats each), buffer 1 its
+            // `size` (8 bytes), textures 0 and 1 the colours and the shape; 6 vertices a rectangle.
+            unsafe {
+                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
+                encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&size).cast(), 8, 1);
+                encoder.setFragmentTexture_atIndex(Some(&colour), 0);
+                encoder.setFragmentTexture_atIndex(Some(&shape), 1);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, vertices.len());
+            }
+        }
+    }
+
+    /// A portrait's textures at `out` pixels (`Portraits`), made at its first drawing at that
+    /// size: the upscales are committed on the window's queue before the frame's command buffer.
+    fn portrait_textures(&self, p: &crate::render::portraits::Picture, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
+        let mut cache = self.portraits.borrow_mut();
+        if let Some(made) = cache.textures.get(&(p.key, out.0, out.1)) {
+            return made.clone();
+        }
+        if cache.textures.len() >= PORTRAITS_KEPT {
+            cache.textures.clear();
+        }
+        if cache.scalers.len() >= PORTRAITS_KEPT {
+            cache.scalers.clear();
+        }
+        let (w, h) = (p.frame.width, p.frame.height);
+        // Drawn at the frame's own size, there is nothing to upscale.
+        let scaler = cache.scalers.entry(((w, h), out)).or_insert_with(|| {
+            if out == (w, h) {
+                return None;
+            }
+            let made = crate::render::renderer::Upscaler::new(&self.device, (w as u32, h as u32), (out.0 as u32, out.1 as u32));
+            made.map_err(|e| eprintln!("gorky17: warning: portraits {w}x{h} drawn at {}x{} without MetalFX: {e}", out.0, out.1)).ok()
+        });
+        let usage = scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |s| s.input_usage);
+        let (colour, shape) = crate::render::portraits::upscaler_input(&p.frame);
+        let upload = |bytes: &[u8]| {
+            let t = crate::render::renderer::shared_texture(&self.device, w, h, usage).ok()?;
+            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+            // SAFETY: the region is the whole texture, the bytes `h` rows of `w` × 4; no command
+            // buffer reads it yet.
+            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(bytes.as_ptr() as *mut _).unwrap(), w * 4) };
+            Some(t)
+        };
+        let made = upload(&colour).zip(upload(&shape)).map(|(colour, shape)| {
+            let upscaled = scaler.as_ref().and_then(|scaler| {
+                let output = || crate::render::renderer::private_texture(&self.device, out.0, out.1, scaler.output_usage, false).ok();
+                let (colour_out, shape_out) = (output()?, output()?);
+                let commands = self.queue.commandBuffer()?;
+                scaler.encode_into(&commands, &colour, &colour_out);
+                scaler.encode_into(&commands, &shape, &shape_out);
+                commands.commit();
+                Some((colour_out, shape_out))
+            });
+            upscaled.unwrap_or((colour, shape))
+        });
+        cache.textures.insert((p.key, out.0, out.1), made.clone());
+        made
     }
 
     /// The pixel fonts' letters drawn again (render/fonts.rs) into `target`: their picture's
