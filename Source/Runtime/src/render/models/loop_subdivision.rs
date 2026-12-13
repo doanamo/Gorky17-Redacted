@@ -14,7 +14,7 @@
 //! (1 − nβ) itself + β each of its n neighbours (β = 3/16 for three, else 3/(8n)). Sharp edges
 //! (`--smooth-crease`, a part's border, edges of more than two faces) follow Hoppe et al. (1994): a
 //! point on two sharp edges moves along them only (3/4 itself, 1/8 each end), a point on three or
-//! more stays put, a point on one is moved as a smooth one. Sharp edges stay sharp in their
+//! more stays put, and so does a corner where a model sets one (two that turn by more than its angle), a point on one is moved as a smooth one. Sharp edges stay sharp in their
 //! halves. Every new point is a fixed weighted sum of the part's original positions: worked out
 //! once per part (`LoopLayout`, at its first drawing, its sharp edges from that pose), each frame
 //! only sums them. Each new triangle stays inside its original face: its corners keep their
@@ -94,7 +94,7 @@ fn pair(a: u32, b: u32) -> (u32, u32) {
 }
 
 /// The subdivision of `faces` (`steps` times; sharp from `crease_cos`).
-pub fn build(faces: &[Face], crease_cos: f32, steps: u32) -> LoopLayout {
+pub fn build(faces: &[Face], crease_cos: f32, corner: Option<f32>, steps: u32) -> LoopLayout {
     let mut slot_of: QuickMap<u32, u32> = QuickMap::default();
     let mut slots: Vec<(u32, u8)> = Vec::new();
     for (f, face) in faces.iter().enumerate() {
@@ -130,6 +130,29 @@ pub fn build(faces: &[Face], crease_cos: f32, steps: u32) -> LoopLayout {
             crease.insert(e, ());
         }
     }
+    // Corners (Hoppe's; `corner`, a model's own): a point on two sharp edges where they turn by
+    // more than that stays put like a point on three. Moved along its edges, it was cut off, and
+    // the size kept pushed its neighbours out past the original sides instead (the pontoon's
+    // collars bulged).
+    let corner_cos = corner.map_or(-2.0, |c| c.to_radians().cos());
+    let at = |v: u32| -> [f32; 3] {
+        let (f, k) = slots[v as usize];
+        faces[f as usize].at[k as usize]
+    };
+    let mut sharp_near: Vec<Vec<u32>> = vec![Vec::new(); slots.len()];
+    for &(a, b) in crease.keys() {
+        sharp_near[a as usize].push(b);
+        sharp_near[b as usize].push(a);
+    }
+    let is_corner: Vec<bool> = (0..slots.len() as u32)
+        .map(|v| match sharp_near[v as usize].as_slice() {
+            &[a, b] => match (normalize(sub(at(v), at(a))), normalize(sub(at(b), at(v)))) {
+                (Some(into), Some(out)) => dot(into, out) < corner_cos,
+                _ => false,
+            },
+            _ => false,
+        })
+        .collect();
     let sharp_faces: Vec<[bool; 3]> = tris.iter().map(|t| std::array::from_fn(|k| crease.contains_key(&pair(t.1[k], t.1[(k + 1) % 3])))).collect();
     let shade = shade_layout(faces, &|(a, b)| crease.contains_key(&pair(slot_of[&a], slot_of[&b])), sharp_faces, 0.0);
     for _ in 0..steps {
@@ -164,7 +187,7 @@ pub fn build(faces: &[Face], crease_cos: f32, steps: u32) -> LoopLayout {
                     let beta = if m == 3 { 3.0 / 16.0 } else { 3.0 / (8.0 * m as f32) };
                     std::iter::once((v as u32, 1.0 - m as f32 * beta)).chain(near[v].iter().map(|&u| (u, beta))).collect()
                 }
-                2 => vec![(v as u32, 0.75), (near_sharp[v][0], 0.125), (near_sharp[v][1], 0.125)],
+                2 if !is_corner.get(v).copied().unwrap_or(false) => vec![(v as u32, 0.75), (near_sharp[v][0], 0.125), (near_sharp[v][1], 0.125)],
                 _ => vec![(v as u32, 1.0)],
             };
             next.push(combine(&rule, &stencils));
@@ -383,7 +406,7 @@ mod tests {
     fn a_subdivided_cube_has_no_cracks_and_stays_inside() {
         let (faces, vertices, drawn) = cube_draw();
         for (crease, steps) in [(60.0f32, 1), (60.0, 2), (150.0, 1), (150.0, 2), (150.0, 3)] {
-            let layout = build(&faces, crease.to_radians().cos(), steps);
+            let layout = build(&faces, crease.to_radians().cos(), None, steps);
             let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0).expect("subdivided");
             assert_eq!(i.len() / 3, faces.len() * 4usize.pow(steps));
             // Every edge, by its ends' exact bits, is shared by exactly two triangles.
@@ -403,6 +426,25 @@ mod tests {
             assert_eq!(corner, crease < 90.0, "crease {crease}, steps {steps}");
         }
     }
+    #[test]
+    fn an_open_box_keeps_its_rim_corners() {
+        // The cube without its top (z = 1): its rim is a border turning 90° at each corner, which
+        // must stay put (a corner), with or without the size kept (the pontoon's collars bulged).
+        let (faces, vertices, drawn) = cube_draw();
+        let open: Vec<usize> = (0..faces.len()).filter(|&f| faces[f].at.iter().any(|p| p[2] < 0.0)).collect();
+        let faces: Vec<Face> = open.iter().map(|&f| faces[f]).collect();
+        let drawn: Vec<[u16; 3]> = open.iter().map(|&f| drawn[f]).collect();
+        for keep in [0.0, 3.0] {
+            let layout = build(&faces, 150f32.to_radians().cos(), Some(60.0), 1);
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("subdivided");
+            for (x, y) in [(200.0, 200.0), (200.0, 400.0), (400.0, 200.0), (400.0, 400.0)] {
+                assert!(v.iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01 && (p.z - 3.0).abs() < 0.0001), "keep {keep}: corner {x}, {y} moved");
+            }
+            // Plain Loop stays inside (the size kept pushes the closed bottom's corners out).
+            assert!(keep > 0.0 || v.iter().all(|p| (199.99..=400.01).contains(&p.x) && (199.99..=400.01).contains(&p.y)), "outside");
+        }
+    }
+
     /// A barrel like `beczka`: an eight-sided prism of radius 1 and height -1..1 along y, its two
     /// lids fanned from their first corner, wound outward: 16 side and 12 lid triangles.
     fn barrel() -> (Vec<Face>, Vec<Vertex>, Vec<[u16; 3]>) {
@@ -497,7 +539,7 @@ mod tests {
         };
         let (welded_faces, welded_vertices) = weld_uv(&faces, &drawn, &vertices, 0.02, |_| 0);
         for (steps, keep) in [(1, 0.0), (2, 0.0), (2, 3.0)] {
-            let layout = build(&faces, 60f32.to_radians().cos(), steps);
+            let layout = build(&faces, 60f32.to_radians().cos(), None, steps);
             let (plain, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let (welded, _) = smooth(&welded_faces, &drawn, &welded_vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let ((plain_jump, _), (jump, du)) = (measure(&plain), measure(&welded));
@@ -549,7 +591,7 @@ mod tests {
         let (faces, vertices, drawn) = barrel();
         assert_eq!(faces.len(), 28);
         for (steps, keep) in [(1, 0.0), (1, 3.0), (2, 3.0)] {
-            let layout = build(&faces, 60f32.to_radians().cos(), steps);
+            let layout = build(&faces, 60f32.to_radians().cos(), None, steps);
             let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let (mut lid, mut side, mut rmin, mut rmax, mut lmin, mut lmax) = (0, 0, f32::MAX, 0.0f32, f32::MAX, 0.0f32);
             for x in &v {

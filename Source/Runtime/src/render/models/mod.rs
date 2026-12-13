@@ -134,6 +134,8 @@ struct Part {
     keep: Option<f32>,
     /// Texture corners this close joined where faces meet (`weld_uv`), from `SMOOTH_MODELS`.
     weld: Option<f32>,
+    /// Loop's corners (`loop_subdivision::build`), from `SMOOTH_MODELS`.
+    corner: Option<f32>,
 }
 
 /// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
@@ -242,9 +244,9 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     }
     let object = drawn_object();
     // A character's (or named actor's) own model only, not the weapon in its hands.
-    let model_crease = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
-    let smoothed = BODY.get() && (model_crease.is_some() || smoothed_object(object));
-    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: model_crease.map(|x| x.0), keep: model_crease.and_then(|x| x.1), weld: model_crease.and_then(|x| x.2), ..p })) } else { None });
+    let named = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
+    let smoothed = BODY.get() && (named.is_some() || smoothed_object(object));
+    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), ..p })) } else { None });
 }
 
 /// The object whose part is drawn: for a character's body the character itself (`BODY_OF`),
@@ -323,30 +325,56 @@ fn log_object(faces: i32) {
 // Props stay as they are: pipes, logs, machines (`automat`), barriers, bathtubs, smoke.
 const SMOOTH_ACTORS: [&str; 10] = ["ponton", "singingmutant", "thief_", "01ps_hound", "nato", "l_nato", "specnaz", "01ps_trup", "05ge_a_corpse", "05in_a_corpse"];
 
+/// A model smoothed with settings of its own (`SMOOTH_MODELS`; None: the general one).
+#[derive(Clone, Copy)]
+struct Named {
+    /// The start of its name.
+    name: &'static str,
+    /// Its sharp-edge angle (degrees; `--smooth-crease`).
+    crease: Option<f32>,
+    /// Loop's size correction (`--smooth-keep`).
+    keep: Option<f32>,
+    /// Texture corners this close joined where faces meet (`weld_uv`; None: not joined).
+    weld: Option<f32>,
+    /// Loop's corners: a point on two sharp edges that turn by more than this (degrees) stays
+    /// put (`loop_subdivision::build`; None: moved along them).
+    corner: Option<f32>,
+}
+
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
-/// sharp-edge angle: `beczka` (Polish: barrel), the exploding barrels in battles (the crates'
+/// settings: `beczka` (Polish: barrel), the exploding barrels in battles (the crates'
 /// class, `.obs`, e.g. `05g3_barrel1`); 60°: their sides (about
 /// 50° apart) round into a cylinder, their rims (90°) stay edges, rounded along a band.
 /// Also models whose large plates swell when curved past 90° (the default `--smooth-crease` is
 /// 150°, so boxes such as boots round off): `sfinks`, the sphinx (`01b_sfinks`: else its head
 /// and hind paws grow and their texture stretches), with Loop's size correction at one round
 /// (`--smooth-keep`; at three its large convex head still grows a little).
+/// The pontoon (`ponton`, the inflatable boat at the port): its tubes, collars and floor are open
+/// shells whose rings and outline are coarse (sides up to 15 units long). Its collars' and
+/// floor's borders turn 80–100° at their corners, which moved along the border were cut off
+/// while the size correction pushed the rest out past the sides, so they stay put (corners past
+/// 60°; its rings turn about 45° and round off). And a surface made to pass through its corners
+/// bowed out between them, past its ends and long sides (none shrank it inside them), so the
+/// size correction is half a round.
 /// The barrel's texture corners also disagree by up to 0.013 where its faces meet (an artist's
 /// slips; its real seams are 0.1 and more apart): on facets the jumps read as edges, on the
 /// curved sides as broken bands, so corners within 0.02 are joined (`weld_uv`).
-const SMOOTH_MODELS: [(&str, f32, Option<f32>, Option<f32>); 2] = [("beczka", 60.0, None, Some(0.02)), ("sfinks", 90.0, Some(1.0), None)];
+const SMOOTH_MODELS: [Named; 3] = [
+    Named { name: "beczka", crease: Some(60.0), keep: None, weld: Some(0.02), corner: None },
+    Named { name: "sfinks", crease: Some(90.0), keep: Some(1.0), weld: None, corner: None },
+    Named { name: "ponton", crease: None, keep: Some(0.5), weld: None, corner: Some(60.0) },
+];
 
-/// A model named in `SMOOTH_MODELS`: its sharp-edge angle, size correction and texture weld (the
-/// name read once per model).
-fn smoothed_model(model: Model) -> Option<(f32, Option<f32>, Option<f32>)> {
+/// A model named in `SMOOTH_MODELS`: its own settings (the name read once per model).
+fn smoothed_model(model: Model) -> Option<Named> {
     thread_local! {
-        static MODELS: RefCell<QuickMap<Place, Option<(f32, Option<f32>, Option<f32>)>>> = RefCell::new(QuickMap::default());
+        static MODELS: RefCell<QuickMap<Place, Option<Named>>> = RefCell::new(QuickMap::default());
     }
     if let Some(answer) = MODELS.with_borrow(|m| m.get(&place(model)).copied()) {
         return answer;
     }
     let name = model_name(Some(model));
-    let answer = SMOOTH_MODELS.iter().find(|x| name.starts_with(x.0)).map(|x| (x.1, x.2, x.3));
+    let answer = SMOOTH_MODELS.iter().find(|x| name.starts_with(x.name)).copied();
     MODELS.with_borrow_mut(|m| m.insert(place(model), answer));
     answer
 }
@@ -380,7 +408,7 @@ fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
     }
     let ((a, ta), (b, tb)) = (crate::render::shadows::map::transform_values(VIEW_TRANSFORM), crate::render::shadows::map::transform_values(MESH_TRANSFORM));
     let transform = Transform { a, ta, b, tb };
-    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None, weld: None })
+    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None, weld: None, corner: None })
 }
 
 /// `--log-smooth`: how finely a new layout is cut (some parts, the feet and
@@ -504,7 +532,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             let ids = ids_hash(faces);
             let steps = st.smooth_steps;
             if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
-                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, steps));
+                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.corner, steps));
             }
             loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
         })
