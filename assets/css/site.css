@@ -40,8 +40,8 @@ h3 { font: 600 24px/1.1 var(--head); color: var(--muted); margin-top: 1.6em; }
 h4 { font: 600 22px/1.15 var(--head); margin-top: .8em; }
 p, li { max-width: 68ch; }
 
-/* Placeholder text: shown dimmed and underlined until replaced */
-.ph { color: var(--muted); text-decoration: underline dashed var(--olive); text-underline-offset: 4px; }
+/* Placeholder text: shown dimmed until replaced */
+.ph { color: var(--muted); }
 
 /* Header */
 .top { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between;
