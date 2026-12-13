@@ -195,7 +195,7 @@ static SINCE_LOOK: AtomicU32 = AtomicU32::new(0);
 const LOOK_EVERY: u32 = 90;
 
 /// Whether Low Power Mode is in force for the game (the display link asked for 60 a second, or
-/// `--low-power`): render/renderer.rs then also draws without multisampling and with the sharp filter.
+/// `--low-power`): render/renderer.rs then also draws without multisampling.
 pub fn low_power_active() -> bool {
     FORCE_LOW_POWER.load(Ordering::Relaxed) || CAPPED.load(Ordering::Relaxed)
 }

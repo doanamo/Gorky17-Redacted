@@ -457,8 +457,8 @@ pub struct Renderer {
     /// Samples per pixel (multisampling, `--msaa`); 1 = off.
     samples: usize,
     /// What `new` was asked for (`--no-perspective-textures`, `--msaa`, `--filter`), and the power
-    /// the renderer was made for (`follow_power`): Low Power Mode (no multisampling, sharp
-    /// filter), on battery (multisampling at most `battery-msaa`).
+    /// the renderer was made for (`follow_power`): Low Power Mode (no multisampling), on battery
+    /// (multisampling at most `battery-msaa`). The filter is always the one asked.
     asked: (bool, u32, Filter),
     power: Power,
     /// How the game's own pixels are scaled into the twins (`--filter`).
@@ -2824,7 +2824,7 @@ impl Renderer {
     }
 
     /// The power changed (vsync.rs): the renderer is made again for it. In Low Power Mode
-    /// without multisampling and with the sharp filter (about half the GPU's work at 60 Hz), on
+    /// without multisampling, on
     /// battery with at most `battery-msaa` samples (2: about a fifth less GPU time than 4), as
     /// asked otherwise.
     /// Multisampling is part of the pipelines, so everything is made again; the twins are shrunk
@@ -2839,10 +2839,10 @@ impl Renderer {
             Power::Standard
         };
         let (affine, samples, filter) = self.asked;
-        let (samples, filter) = match power {
-            Power::Low => (1, Filter::Sharp),
-            Power::Battery => (samples.min(crate::state().battery_msaa), filter),
-            Power::Standard => (samples, filter),
+        let samples = match power {
+            Power::Low => 1,
+            Power::Battery => samples.min(crate::state().battery_msaa),
+            Power::Standard => samples,
         };
         // Nothing to make again when the renderer has these already (a battery limit at or
         // above the multisampling asked).
@@ -2871,7 +2871,7 @@ impl Renderer {
         next.exact_depth = self.exact_depth.take();
         *self = next;
         match power {
-            Power::Low => eprintln!("gorky17: Direct3D on Metal: Low Power Mode: no multisampling, sharp filter"),
+            Power::Low => eprintln!("gorky17: Direct3D on Metal: Low Power Mode: no multisampling"),
             Power::Battery => eprintln!("gorky17: Direct3D on Metal: on battery: {samples}x multisampling"),
             Power::Standard => eprintln!("gorky17: Direct3D on Metal: settings as asked"),
         }
