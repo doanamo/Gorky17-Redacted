@@ -222,7 +222,8 @@ p, li { max-width: 68ch; }
 /* About follows the header straight away, so it needs less room above its heading */
 #about { padding-top: clamp(24px, 2.5vw, 36px); }
 .about-text { margin: 0 0 32px; text-align: justify; hyphens: auto; }
-.about-text p { max-width: none; margin: 0 0 1em; }
+.about-text p, .about-text li { max-width: none; }
+.about-text p { margin: 0 0 1em; }
 .notice { margin: 0 0 36px; padding: 16px 20px; background: var(--panel-2); border: 1px solid var(--line); }
 .notice h4 { margin: 0 0 6px; font-size: 20px; text-transform: uppercase; letter-spacing: .04em; }
 .notice p { max-width: none; margin: 0; }
