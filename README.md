@@ -20,7 +20,7 @@
 
 Welcome to **Gorky 17 Redacted** - an unofficial native recompilation project to revive and modernize an old Polish game from 1999 called [Gorky 17](https://en.wikipedia.org/wiki/Gorky_17) (also known as *Odium*) by *Metropolis Software* studio.
 
-For screenshots, features and how to download/install and play this port, see the [website](https://doanamo.github.io/Gorky17-Redacted/). This project aims to deliver on following high-level goals:
+For screenshots, features and how to download/install and play this port, see the [website](https://doanamo.github.io/Gorky17-Redacted/). This project aims to deliver on the following high-level technical goals:
 - Native support on modern architectures (currently macOS, but other platforms to follow soon).
 - Support for high resolution and widescreen displays.
 - Modern and improved graphics rendering.
