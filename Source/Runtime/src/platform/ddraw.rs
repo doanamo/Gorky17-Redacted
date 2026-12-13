@@ -1297,6 +1297,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         if dd.texture_set == 1 {
                             crate::game::motion::shock_fade::dim_pass(&mut v);
                         }
+                        crate::game::motion::area_markers::scale(&mut v);
                         if s.log_shadow {
                             crate::testing::studies::log_shadow_draw(kind, &v, indices.as_deref(), &dd.render_states);
                         }

@@ -34,6 +34,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--no-smooth-projectiles`.
 - **Zoom** (Lucky's critical hits): the game's hardware zoom drawn on Metal at the window's size, blended. `zoom.rs`. Off: `--no-sharp-zoom`, `--no-smooth-camera`.
 - **Facing arrows** pulse by game time. `facing_arrows.rs`. Off: `--no-steady-arrow-pulse`.
+- **Interaction markers**: the pulsing arrows on places to examine or use grow and shrink smoothly, centred on their place (Metal). `area_markers.rs`. Off: `--no-smooth-markers`.
 - **Screen shake** by game time. `screen_shake.rs`. Off: `--no-steady-shakes`.
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--no-smooth-popups`.
 

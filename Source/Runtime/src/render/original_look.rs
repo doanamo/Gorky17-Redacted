@@ -178,6 +178,7 @@ fn with_original_state(draw: impl FnOnce()) {
         original_popup_slide = true,
         software_zoom = true,
         frame_arrows = true,
+        whole_pixel_markers = true,
         original_arrows = true,
         frame_shake = true,
         original_picture_edges = true,

@@ -13,7 +13,7 @@ use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, save_info, scroll_pan, soundtrack, version_label, video_skip};
-use crate::game::motion::{blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
+use crate::game::motion::{area_markers, blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
 use crate::game::{span_patch, texts};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
@@ -292,6 +292,10 @@ pub fn install() {
         menu::menu_shadow_offset::replace(wide_menu::shadow_offset),
         canvas::blit_surface_rect::replace(wide_menu::slot_picture),
         sprites::draw_sprite::replace(|x, y, width, height, colour, u0, v0, u1, v1, flag| {
+            if bridge::caller() == bridge::location::AREA_MARKER_SPRITE {
+                area_markers::draw(x, y, width, || sprites::draw_sprite::original(x, y, width, height, colour, u0, v0, u1, v1, flag));
+                return Flow::Done(());
+            }
             if version_label::capture((x, y, width, height, colour, u0, v0, u1, v1, flag)) {
                 return Flow::Done(());
             }

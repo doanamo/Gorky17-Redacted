@@ -119,3 +119,18 @@ pub fn location_mode_overlay_draw();
 /// Thiscall: the constructor of a level (class 0x50b888, for every .lev: object_load, f_00473cd0): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).
 #[game_function(0x004b_4620, untyped, sure, hook = entry)]
 pub fn level_init();
+
+/// Tick of an active area (class 0x50e118, a place in a location to examine or use, or an exit: its script's funcID, isLevelSwitch, noHint, noExamine): every 10 ticks shows its marker (+0x2e8) while a hero stands within 250 units of its point (+0x2e0, +0x2e4, map pixels); hidden when its script says so or while 0x45bf90 answers yes.
+#[game_function(0x004b_d510, untyped, guess)]
+pub fn active_area_update();
+
+/// Late draw of an active area: sets AREA_MARKER_PULSE from the clock (QueryPerformanceCounter), then while its marker shows, strzalki.3df (four arrows pointing in) centred on its point less the camera, whole pixels wide and high (the pulse times AREA_MARKER_SIZE, truncated), dimmer as it grows, through draw_sprite (AREA_MARKER_SPRITE); area_markers.rs.
+#[game_function(0x004b_d640, untyped, sure)]
+pub fn active_area_draw();
+
+/// The active areas' marker pulse: (sin(seconds × a rate set at start) + 1) / 2 lifted into 0.5..1, set by every active_area_draw.
+pub const AREA_MARKER_PULSE: Var<f32> = Var::at(0x0052_b66c);
+/// The markers' largest size in pixels (a constant, 35): the drawn size is AREA_MARKER_PULSE times it.
+pub const AREA_MARKER_SIZE: Var<f32> = Var::at(0x0050_e1e0);
+/// active_area_draw's call of draw_sprite for the marker.
+pub const AREA_MARKER_SPRITE: Caller = Caller(0x004b_d738);

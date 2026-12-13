@@ -276,6 +276,9 @@ pub struct State {
     /// --no-steady-arrow-pulse: the arrows around a hero being turned pulse once per drawn frame, as the
     /// original (facing_arrows.rs; by default once per tick, blended between ticks).
     pub frame_arrows: bool,
+    /// --no-smooth-markers: the pulsing markers on places to examine or use drawn in whole
+    /// pixels, as the original (area_markers.rs; by default at the pulse's exact size).
+    pub whole_pixel_markers: bool,
     /// --no-smooth-arrows: the facing arrows drawn with the game's own texture (facing_arrows.rs;
     /// by default our smooth, symmetrical one, render/textures/arrow.rs).
     pub original_arrows: bool,
@@ -964,6 +967,7 @@ fn game() {
         ),
         software_zoom: !on("--sharp-zoom"),
         frame_arrows: !on("--steady-arrow-pulse"),
+        whole_pixel_markers: !on("--smooth-markers"),
         original_arrows: !on("--smooth-arrows"),
         frame_shake: !on("--steady-shakes"),
         timer_flip: !on("--vsync"),

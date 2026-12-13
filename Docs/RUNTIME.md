@@ -334,6 +334,12 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 - **Smooth models:** an arrow's quad must never be taken for a pending character part; the general leak of a noted part is a bug in `TODO.md`.
 - **Repros:** `Source/Verify/Inputs/TrabantFacing.txt` (frame 1330); `Source/Verify/Inputs/BattleFacing.txt` via `ReproBattle.sh` (frame 1170).
 
+### The interaction markers
+
+- **Original:** an active area (class 0x50e118: a place to examine or use, or an exit) shows its marker, `strzalki.3df` (four arrows pointing in), while a hero stands within 250 units of its point, looked at every 10 ticks (`active_area_update`). Its late draw (`active_area_draw`) takes the pulse from the clock (QueryPerformanceCounter) on every drawn frame, in 0.5..1, and draws the marker with `draw_sprite` in whole pixels of the 640×480 picture: the pulse × 35 truncated (17 to 35), its corner the point less half that, dimmer as it grows. Its brightness changes each frame, but its size about every 30 ms, so at 60 fps or more it grows in steps about 30 times a second, each several screen pixels at the window's size, and an odd size puts it half a pixel off its point.
+- **Port** (`area_markers.rs`): the game's draw runs as it is; ddraw.rs stretches the quad of the marked `draw_sprite` call about the area's point to the pulse's exact size (Metal only). A quad clipped at the screen's edge is left as it is.
+- **Checking:** `--level 01_port --skip-dialogues`: the marker by the first location's scaffolding, about 2300 frames in a real-time background run; `--save-screens` with `--screens-every 1` shows its size change every frame. `--no-smooth-markers` gives the original.
+
 ### The screen shake
 
 - **Sources:** the scriptlet `EARTHQUAKE(n)` (tunnel blast, and probably Sullivan's rocket at the hotel doors) and the Squeaker's attack.

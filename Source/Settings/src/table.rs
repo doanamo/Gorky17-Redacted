@@ -385,6 +385,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
+        name: "smooth-markers",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Makes the pulsing markers on places to examine or use grow and shrink smoothly. Off: as the original, in whole-pixel steps about 30 times a second.",
+    },
+    Setting {
+        section: "Motion",
         name: "steady-shakes",
         default: "true",
         kind: Kind::Switch,
