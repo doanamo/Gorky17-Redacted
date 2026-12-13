@@ -227,6 +227,7 @@ p, li { max-width: 68ch; }
 .notice { margin: 0 0 36px; padding: 16px 20px; background: var(--panel-2); border: 1px solid var(--line); }
 .notice h4 { margin: 0 0 6px; font-size: 20px; text-transform: uppercase; letter-spacing: .04em; }
 .notice p { max-width: none; margin: 0; }
+.notice p + p { margin-top: .75em; }
 .lede { max-width: 90ch; margin: 0; font-size: clamp(18px, 2vw, 21px); text-wrap: balance; }
 .note { font-size: 15px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
