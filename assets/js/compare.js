@@ -5,9 +5,8 @@
 // A slider with several .compare-pair blocks gets a row of numbered buttons under its frame to
 // choose the pair shown; the split stays where it is, and the figcaption shows the pair's <span>.
 // With data-cycle on its figure it also gets a "Cycle automatically" box (on unless the visitor
-// asks for reduced motion): the next pair fades in every 4 seconds, from when the whole frame is in
-// view below the sticky header (or fills the view, if it is taller) until it is off screen again,
-// and until the visitor touches the slider or a button, which turns the box off.
+// asks for reduced motion): the next pair fades in every 4 seconds while the slider is on screen,
+// until the visitor touches the slider or a button, which turns the box off.
 {
   for (const frame of document.querySelectorAll('.compare-frame')) {
     const range = frame.querySelector('.compare-range');
@@ -80,16 +79,9 @@
     range.addEventListener('input', stop);
     for (const button of buttons) button.addEventListener('click', stop);
     document.addEventListener('visibilitychange', schedule);
-    // Many thresholds, so that a frame taller than the view also reports when it fills the view.
-    const header = document.querySelector('.top')?.offsetHeight ?? 0;
     new IntersectionObserver(([entry]) => {
-      const seen = entry.intersectionRect.height, was = onScreen;
-      if (!entry.isIntersecting) onScreen = false;
-      else if (seen >= entry.boundingClientRect.height - 1 || seen >= entry.rootBounds.height - 1) onScreen = true;
-      if (onScreen !== was) schedule();
-    }, {
-      rootMargin: `-${header}px 0px 0px 0px`,
-      threshold: Array.from({ length: 21 }, (_, i) => i / 20),
+      onScreen = entry.isIntersecting;
+      schedule();
     }).observe(frame);
   }
 }
