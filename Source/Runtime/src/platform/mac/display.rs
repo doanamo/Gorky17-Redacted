@@ -1389,7 +1389,9 @@ impl Gpu {
             // The whole pixels the portrait covers: its corner and size rounded.
             let (left, top) = ((x + p.x as f32 * scale).round(), (y + p.y as f32 * scale).round());
             let out = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
-            let Some((colour, shape)) = self.portrait_textures(p, out) else { continue };
+            // The finer picture where the cell has at least its pixels (MetalFX only enlarges).
+            let source = p.detail.as_deref().filter(|d| out.0 >= d.width && out.1 >= d.height).unwrap_or(&p.frame);
+            let Some((colour, shape)) = self.portrait_textures(p.key, source, out) else { continue };
             // A cell column or row's edge on the drawn pixels, and its texel coordinate there.
             let edge = |c: usize, n: usize, of: usize| (c * of + n / 2) / n;
             let corner = |cx: usize, cy: usize| {
@@ -1419,11 +1421,12 @@ impl Gpu {
         }
     }
 
-    /// A portrait's textures at `out` pixels (`Portraits`), made at its first drawing at that
-    /// size: the upscales are committed on the window's queue before the frame's command buffer.
-    fn portrait_textures(&self, p: &crate::render::portraits::Picture, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
+    /// A portrait's textures at `out` pixels (`Portraits`) from `frame` (its picture or its finer
+    /// one, which `key` and `out` decide), made at its first drawing at that size: the upscales
+    /// are committed on the window's queue before the frame's command buffer.
+    fn portrait_textures(&self, key: u64, frame: &crate::platform::mac::cursor::Frame, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
         let mut cache = self.portraits.borrow_mut();
-        if let Some(made) = cache.textures.get(&(p.key, out.0, out.1)) {
+        if let Some(made) = cache.textures.get(&(key, out.0, out.1)) {
             return made.clone();
         }
         if cache.textures.len() >= PORTRAITS_KEPT {
@@ -1432,7 +1435,7 @@ impl Gpu {
         if cache.scalers.len() >= PORTRAITS_KEPT {
             cache.scalers.clear();
         }
-        let (w, h) = (p.frame.width, p.frame.height);
+        let (w, h) = (frame.width, frame.height);
         // Drawn at the frame's own size, there is nothing to upscale.
         let scaler = cache.scalers.entry(((w, h), out)).or_insert_with(|| {
             if out == (w, h) {
@@ -1442,7 +1445,7 @@ impl Gpu {
             made.map_err(|e| eprintln!("gorky17: warning: portraits {w}x{h} drawn at {}x{} without MetalFX: {e}", out.0, out.1)).ok()
         });
         let usage = scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |s| s.input_usage);
-        let (colour, shape) = crate::render::portraits::upscaler_input(&p.frame);
+        let (colour, shape) = crate::render::portraits::upscaler_input(frame);
         let upload = |bytes: &[u8]| {
             let t = crate::render::renderer::shared_texture(&self.device, w, h, usage).ok()?;
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
@@ -1463,7 +1466,7 @@ impl Gpu {
             });
             upscaled.unwrap_or((colour, shape))
         });
-        cache.textures.insert((p.key, out.0, out.1), made.clone());
+        cache.textures.insert((key, out.0, out.1), made.clone());
         made
     }
 

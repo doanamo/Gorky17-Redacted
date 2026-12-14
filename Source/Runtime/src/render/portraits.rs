@@ -8,6 +8,13 @@
 //! (86×90 for dialogues, 51×70, 39×47 normal and greyed) or a speaker's or monster's one (86×90
 //! or 92×85). The items' pictures there have two frames.
 //!
+//! **Finer small frames:** a hero's 39×47 frames (the battle panel, normal and greyed) are a
+//! coarser, separately coloured drawing of the dialogue frame's head. The window draws, in their
+//! place, the dialogue frame's part that frames the head as they do (`DETAIL_CROP`, the same
+//! for every hero), greyed for the greyed frame as the game greys it (`greyed`), where the
+//! window gives the cell at least that part's pixels; below that, the frame itself. The 51×70
+//! frame is the dialogue frame cut at its own scale, so it has nothing finer.
+//!
 //! **Recording:** the hook draws the frame and notes it (`Drawn`): where it went, the frame
 //! decoded, and each pixel of its cell within the clip as it was before and after.
 //!
@@ -37,6 +44,13 @@ use crate::platform::mac::cursor::{Frame, guest_frame};
 const HERO_FRAMES: [(usize, usize); 4] = [(86, 90), (51, 70), (39, 47), (39, 47)];
 const ONE_FRAME: [(usize, usize); 2] = [(86, 90), (92, 85)];
 
+/// The part of a hero's dialogue frame (x, y, width, height) the window draws for the 39×47
+/// frames: their framing of the head, at 39×47's proportions (fitted to every hero's frames).
+const DETAIL_CROP: (usize, usize, usize, usize) = (8, 4, 63, 76);
+/// A hero's 39×47 frames: normal and greyed.
+const SMALL_FRAME: u32 = 2;
+const GREYED_FRAME: u32 = 3;
+
 /// On: Direct3D on Metal draws the port's look, not `--no-upscale-portraits`.
 fn enabled() -> bool {
     crate::state().upscale_portraits && crate::state().direct3d && !crate::render::original_look::live()
@@ -62,6 +76,9 @@ pub struct Picture {
     pub clip: [i32; 4],
     pub frame: Arc<Frame>,
     pub key: u64,
+    /// A finer picture of the whole cell (a hero's small frame cut from the dialogue frame),
+    /// drawn instead where the window gives the cell at least its pixels.
+    pub detail: Option<Arc<Frame>>,
     /// Per pixel of the cell (rows of the frame's width): the window draws it.
     pub shown: Vec<bool>,
 }
@@ -130,6 +147,7 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         shown: vec![false; f.pixels.len()],
         frame: Arc::new(f),
         key,
+        detail: detail(set, frame, key),
     };
     let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -137,6 +155,67 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
     }
     all.push(Drawn { pitch, picture, cell });
     Flow::Done(())
+}
+
+/// The finer pictures made so far, by their frame's key (None: the frame has none).
+static DETAILS: Mutex<Vec<(u64, Option<Arc<Frame>>)>> = Mutex::new(Vec::new());
+
+/// The finer picture of `set`'s `frame` (its pixels' `key`), if it is a hero's small one.
+fn detail(set: SpriteSet, frame: u32, key: u64) -> Option<Arc<Frame>> {
+    if set.frame_count().get() != 4 || !matches!(frame, SMALL_FRAME | GREYED_FRAME) {
+        return None;
+    }
+    let mut made = DETAILS.lock().unwrap();
+    if let Some((_, d)) = made.iter().find(|(k, _)| *k == key) {
+        return d.clone();
+    }
+    let d = guest_frame(set, 0).and_then(|large| {
+        let cut = crop(&large, DETAIL_CROP);
+        if frame == SMALL_FRAME {
+            return Some(cut);
+        }
+        Some(greyed(&cut, &guest_frame(set, SMALL_FRAME)?, &guest_frame(set, GREYED_FRAME)?))
+    });
+    let d = d.map(Arc::new);
+    if made.len() >= MAX_DRAWN {
+        made.clear();
+    }
+    made.push((key, d.clone()));
+    d
+}
+
+/// The part of `frame` at `x`, `y`, `width` × `height` (transparent beyond the frame).
+fn crop(frame: &Frame, (x, y, width, height): (usize, usize, usize, usize)) -> Frame {
+    let at = |cx: usize, cy: usize| if cx < frame.width && cy < frame.height { frame.pixels[cy * frame.width + cx] } else { None };
+    Frame { width, height, pixels: (0..width * height).map(|i| at(x + i % width, y + i / width)).collect() }
+}
+
+/// A 565 colour's red, green and blue on 0-255.
+fn rgb(c: u16) -> [f32; 3] {
+    [((c >> 11) & 31) as f32 * 255.0 / 31.0, ((c >> 5) & 63) as f32 * 255.0 / 63.0, (c & 31) as f32 * 255.0 / 31.0]
+}
+
+fn luminance(c: u16) -> f32 {
+    let [r, g, b] = rgb(c);
+    0.299 * r + 0.587 * g + 0.114 * b
+}
+
+/// `picture` greyed as the game greyed `normal` into `grey`: each hero's greyed frame is its
+/// normal one's luminance, brightened and its contrast changed by the hero's own amounts, which
+/// a line fitted through their pixels gives back (within a few of 255).
+fn greyed(picture: &Frame, normal: &Frame, grey: &Frame) -> Frame {
+    let pairs: Vec<(f32, f32)> = normal.pixels.iter().zip(&grey.pixels).filter_map(|(n, g)| Some((luminance((*n)?), rgb((*g)?)[1]))).collect();
+    let count = pairs.len().max(1) as f32;
+    let (mean_x, mean_y) = pairs.iter().fold((0.0, 0.0), |(x, y), (a, b)| (x + a / count, y + b / count));
+    let (sxx, sxy) = pairs.iter().fold((0.0, 0.0), |(xx, xy), (a, b)| (xx + (a - mean_x) * (a - mean_x), xy + (a - mean_x) * (b - mean_y)));
+    let slope = if sxx > 0.0 { sxy / sxx } else { 1.0 };
+    let offset = mean_y - slope * mean_x;
+    let shade = |c: u16| {
+        let v = (slope * luminance(c) + offset).clamp(0.0, 255.0);
+        let (five, six) = ((v * 31.0 / 255.0).round() as u16, (v * 63.0 / 255.0).round() as u16);
+        five << 11 | six << 5 | five
+    };
+    Frame { width: picture.width, height: picture.height, pixels: picture.pixels.iter().map(|p| p.map(shade)).collect() }
 }
 
 /// Takes the portraits drawn into the locked picture, `pitch`-byte rows of `columns` × `rows`
@@ -230,7 +309,6 @@ pub fn unlock(kept: &mut Vec<Picture>, drawn: Vec<Drawn>, before: &[u16], after:
 /// beyond), and the shape (white where drawn, black elsewhere).
 pub fn upscaler_input(frame: &Frame) -> (Vec<u8>, Vec<u8>) {
     let (w, h) = (frame.width, frame.height);
-    let rgb = |c: u16| [((c >> 11) & 31) as f32 * 255.0 / 31.0, ((c >> 5) & 63) as f32 * 255.0 / 63.0, (c & 31) as f32 * 255.0 / 31.0];
     let mut colours: Vec<Option<[f32; 3]>> = frame.pixels.iter().map(|p| p.map(rgb)).collect();
     for _ in 0..4 {
         let last = colours.clone();
@@ -311,7 +389,7 @@ mod tests {
 
     fn picture(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Picture {
         let frame = Arc::new(Frame { width, height, pixels });
-        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7 }
+        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, detail: None }
     }
 
     /// A 2×2 portrait at 1, 1 of a 4×4 picture of 9s, its top right pixel transparent.
@@ -361,6 +439,27 @@ mod tests {
         let mut p = picture(3, 3, vec![Some(1); 9]);
         p.shown = vec![true, true, true, true, true, true, true, false, true];
         assert_eq!(shown_rects(&p), vec![[0, 0, 3, 2], [0, 2, 1, 3], [2, 2, 3, 3]]);
+    }
+
+    #[test]
+    fn a_crop_is_transparent_beyond_the_frame() {
+        let frame = Frame { width: 2, height: 2, pixels: vec![Some(1), Some(2), Some(3), None] };
+        let cut = crop(&frame, (1, 0, 2, 2));
+        assert_eq!(cut.pixels, vec![Some(2), None, None, None]);
+    }
+
+    #[test]
+    fn greying_follows_the_games_own() {
+        // The game's greyed frame: half the luminance, plus 64.
+        let grey = |v: f32| {
+            let (five, six) = ((v * 31.0 / 255.0).round() as u16, (v * 63.0 / 255.0).round() as u16);
+            five << 11 | six << 5 | five
+        };
+        let normal = Frame { width: 3, height: 1, pixels: vec![Some(0), Some(0xffff), None] };
+        let greyed_by_game = Frame { width: 3, height: 1, pixels: vec![Some(grey(64.0)), Some(grey(191.5)), None] };
+        let picture = Frame { width: 2, height: 1, pixels: vec![Some(0xffff), None] };
+        let out = greyed(&picture, &normal, &greyed_by_game);
+        assert_eq!(out.pixels, vec![Some(grey(191.5)), None]);
     }
 
     #[test]

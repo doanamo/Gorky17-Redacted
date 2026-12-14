@@ -248,7 +248,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "upscale-portraits",
         default: "true",
         kind: Kind::Switch,
-        description: "Draws the characters' portraits (dialogues, the battle panel, the inventory) enlarged and sharpened (MetalFX) at the screen's resolution. Off: the game's blocky pixels.",
+        description: "Draws the characters' portraits (dialogues, the battle panel, the inventory) enlarged and sharpened (MetalFX) at the screen's resolution, the battle panel's cut from the finer dialogue portraits. Off: the game's blocky pixels.",
     },
     Setting {
         section: "Picture",
