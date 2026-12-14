@@ -238,11 +238,19 @@ pub fn look_started() {
 /// middle of `PROJECTION_WIDTH` (`dolly_start`), and left wide its camera stopped half the extra
 /// width left of the 640 frame's middle (the new game's arrival cutscene). Back in the port's
 /// look the next `before_draw`, in the same `draw_screen`, sets the wide one again.
+/// The fit's zoom (a map narrower than the wide frame, as most battles') comes out or back here
+/// too, the camera's scale with it: left to the location's tick (`sync_zoom`), the frames drawn
+/// before it showed the other look's zoom, a two-frame flash zoomed in where the original's look
+/// took over.
 pub fn look_switched(original: bool) {
     if original && width() > NARROW {
         set_projection(NARROW);
     }
     camera_centre_sync();
+    if width() > NARROW && CURRENT_SCREEN.get() == SCREEN_LOCATION {
+        sync_zoom();
+        bridge::camera::camera_set_scale(CAMERA, ZOOM.get(), 0);
+    }
     look_shift(original);
 }
 
