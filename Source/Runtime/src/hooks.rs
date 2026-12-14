@@ -407,7 +407,15 @@ pub fn install() {
         }),
         canvas::screen_rect_draw::replace(widescreen::game_over_picture),
         dialogue::dialogue_tick::replace(dialogue_skip::tick),
-        dialogue::dialogue_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_draw::original(this))),
+        // The speaker's portrait fades out at its frame's sides (render/portraits.rs).
+        dialogue::dialogue_draw::replace(|this| {
+            crate::render::portraits::dialogue(|| {
+                if let Flow::RunOriginal = widescreen::dialogue_draw(this, || dialogue::dialogue_draw::original(this)) {
+                    dialogue::dialogue_draw::original(this);
+                }
+            });
+            Flow::Done(())
+        }),
         dialogue::dialogue_box_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_box_draw::original(this))),
         heroes::party_refresh::replace(party::refresh),
         world::world_object_remove::replace(party::removed),
