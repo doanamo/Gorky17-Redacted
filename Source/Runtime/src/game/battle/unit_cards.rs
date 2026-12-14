@@ -28,8 +28,11 @@
 //! picking run backwards: the game's own `screen_to_world` gives the ground under a screen
 //! point, its offset from the grid's origin divided onto the grid's axes gives the place in
 //! tiles before `screen_to_ground` truncates it, and Newton's method finds the screen point of
-//! the tile's middle from the unit's screen rectangle's bottom middle (which also stands in when
-//! that fails), the widescreen zoom undone and put back around it. Cards stay within the screen and above the battle panel;
+//! the tile's middle, the widescreen zoom put back around it. It starts from the picture's middle,
+//! never from the unit's screen rectangle: the picking takes whole pixels, so the search ends
+//! within a pixel or so of where it began its last step, and a start that moves with the
+//! animation frames (a large monster's rectangle changes with each) would move the card with them.
+//! The rectangle's bottom middle stands in when the search fails. Cards stay within the screen and above the battle panel;
 //! one that would overlap a card placed before it (they are placed top to bottom) is moved the
 //! least it takes to clear it. While an attack plays, its targets' cards join the others
 //! (attack_cards.rs).
@@ -46,7 +49,7 @@ use bridge::camera::CAMERA;
 use bridge::canvas::{draw_text, get_string, text_width};
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::interface::{HEALTH_BAR_SPRITES, TOOLTIP_TEXT, cursor_text_draw};
-use bridge::renderer::SCREEN_FORMAT;
+use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH, SCREEN_FORMAT};
 use crate::platform::mac::cursor::guest_frame;
 use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet};
 use bridge::with_game_str;
@@ -93,7 +96,7 @@ const FEET_GAP: i32 = 2;
 const FEET_DROP: f64 = 0.5;
 /// Finding a tile's middle on the screen: Newton's steps, the pixels apart the slope is measured
 /// over, and the farthest from the screen's origin a point may go before the search gives up.
-const NEWTON_STEPS: usize = 3;
+const NEWTON_STEPS: usize = 4;
 const SLOPE_STEP: i32 = 8;
 const FAR: f64 = 10_000.0;
 /// How many tiles each way from a unit's tile its other tiles are looked for.
@@ -252,8 +255,8 @@ fn feet(unit: Unit) -> (i32, i32) {
     let Some(((x0, y0), (x1, y1))) = footprint(unit).or_else(|| super::attack_cards::last_tiles(unit)) else { return fallback };
     let middle = ((x0 + x1 + 1) as f64 / 2.0, (y0 + y1 + 1) as f64 / 2.0);
     let half = ((x1 - x0 + 1) as f64 / 2.0, (y1 - y0 + 1) as f64 / 2.0);
-    let guess = crate::game::widescreen::unzoom_point(fallback.0, fallback.1);
-    let Some(((x, y), slope)) = grid_to_screen(middle, (guess.0 as f64, guess.1 as f64)) else { return fallback };
+    let guess = (PROJECTION_WIDTH.get() as f64 / 2.0, PROJECTION_HEIGHT.get() as f64 / 2.0);
+    let Some(((x, y), slope)) = grid_to_screen(middle, guess) else { return fallback };
     // Screen y per tile across and down: the slope inverted.
     let det = slope[0] * slope[3] - slope[2] * slope[1];
     let per_tile_y = [-slope[1] / det, slope[0] / det];
