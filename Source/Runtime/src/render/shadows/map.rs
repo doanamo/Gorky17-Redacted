@@ -998,7 +998,7 @@ struct ShadowParams {
     body: f32,
     light_at: [f32; 4],
     /// Not 0 while the background's depths are upscaled (background_plane.rs): a pixel is a
-    /// character only in front of the scenery's depths around it, not just its game pixel's.
+    /// character in front of the upscaled scenery's depth there, as the depth twin got it.
     fine_scenery: u32,
     unused: [u32; 3],
 }

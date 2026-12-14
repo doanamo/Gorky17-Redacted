@@ -384,6 +384,14 @@ pub const MARK: u16 = 0x0821;
 /// about 180 MB; a bigger scale is reached by sampling between its pixels.
 const PLANE_LIMIT: usize = 8192;
 
+/// `recut_depths`: how far around (game pixels) a fine pixel looks for the scenery's edge, how
+/// alike two colours must be to count (RGB distance, 0..1: about one spread apart counts a third
+/// as much), how close (game pixels), and how much the game's own side counts before any colour.
+const RECUT_RADIUS: i32 = 8;
+const RECUT_COLOUR: f32 = 0.08;
+const RECUT_SPACE: f32 = 4.0;
+const RECUT_PRIOR: f32 = 0.5;
+
 /// What guest memory's picture is filled with while the background is drawn as a plane
 /// (`plane_colours`): the background sprites' pixels are what differs from it, and the
 /// interface's Lock flips it into `PLANE_FILL ^ MARK`, magenta (0xf81f), a colour the game's
@@ -481,7 +489,7 @@ struct BackgroundMap {
     /// The depth picture as the game's 16-bit values (R16 unorm, the map's size), and a copy for
     /// the CPU's few readers (`scenery_depth`). None: the location has none of the map's size.
     depths: Option<(Texture, Vec<u16>)>,
-    /// The depths upscaled as the colours (`upscale_depths`), which the depth twin gets.
+    /// The depths upscaled as the colours (`recut_depths`), which the depth twin gets.
     fine_depths: Option<Texture>,
 }
 
@@ -497,6 +505,8 @@ struct PlaneDepths {
     objects: Option<Buffer>,
     /// Bumped whenever the scenery's depths may differ (`scenery_values`' version).
     version: u64,
+    /// The `Plane` it was drawn with (the shadow pass reads the same depths).
+    params: [f32; 14],
 }
 
 pub struct Renderer {
@@ -525,8 +535,9 @@ pub struct Renderer {
     plane_depth: Pipeline,
     /// The scenery's depths for the shadow pass from the map (`scenery_values`).
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-    /// The background's depths upscaled, guided by its colours (`make_background_map`).
-    depth_upscale: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    /// The background's depths upscaled and their edges cut along its upscaled colours
+    /// (`make_background_map`): `depth_range_x`, `depth_range_y`, `recut_depths`.
+    depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 3],
     paint_overlay: Pipeline,
     /// The interface over the 3D scene from MetalFX's upscales of it (render/interface.rs).
     paint_overlay_upscaled: Pipeline,
@@ -760,9 +771,10 @@ impl Renderer {
         let plane_scenery = device
             .newComputePipelineStateWithFunction_error(&*function(&library, "plane_scenery")?)
             .map_err(|e| format!("no pipeline plane_scenery: {e}"))?;
-        let depth_upscale = device
-            .newComputePipelineStateWithFunction_error(&*function(&library, "upscale_depths")?)
-            .map_err(|e| format!("no pipeline upscale_depths: {e}"))?;
+        let kernel = |name: &str| {
+            device.newComputePipelineStateWithFunction_error(&*function(&library, name)?).map_err(|e| format!("no pipeline {name}: {e}"))
+        };
+        let depth_upscale = [kernel("depth_range_x")?, kernel("depth_range_y")?, kernel("recut_depths")?];
         let overlay_pipeline = |fragment: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -2015,6 +2027,13 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(facing), 2);
             encoder.setFragmentTexture_atIndex(Some(owner), 3);
             encoder.setFragmentTexture_atIndex(Some(min_map), 4);
+            // The background's upscaled and game depths and where the plane drew them, for
+            // `fine_scenery`; else stand-ins the shader doesn't read.
+            let fine = self.plane_depth_state.as_ref().zip(self.background_map.as_ref()).and_then(|(p, m)| Some((m.fine_depths.clone()?, m.depths.as_ref()?.0.clone(), p.params)));
+            let (fine_depths, low_depths, plane) = fine.unwrap_or_else(|| (self.shrunk_color.clone(), self.shrunk_color.clone(), [0.0; 14]));
+            encoder.setFragmentTexture_atIndex(Some(&fine_depths), 5);
+            encoder.setFragmentTexture_atIndex(Some(&low_depths), 6);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&plane).cast(), std::mem::size_of_val(&plane), 6);
             encoder.setFragmentBuffer_offset_atIndex(Some(scenery), 0, 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::new(params.as_ptr() as *mut std::ffi::c_void).unwrap(), params.len(), 1);
             match &feet_buffer {
@@ -2765,13 +2784,14 @@ impl Renderer {
         }
         let same = self.plane_depth_state.as_ref().is_some_and(|p| p.camera == camera && p.clip == clip && p.objects.is_none() && !locked);
         self.plane_versions += (!same) as u64;
-        self.plane_depth_state = Some(PlaneDepths { camera, clip, locked: locked.then_some(depth.surface), objects: None, version: self.plane_versions });
+        self.plane_depth_state = Some(PlaneDepths { camera, clip, locked: locked.then_some(depth.surface), objects: None, version: self.plane_versions, params });
         let encoder = self.encoder(target, Some(depth));
         self.encode_plane(&encoder, &self.plane_depth, &map, &params, self.depth_state(8, true));
         true
     }
 
-    /// Whether the depth twin's background depths this frame are upscaled (the shadow pass).
+    /// Whether the depth twin's background depths this frame are upscaled (the shadow pass then
+    /// tells characters from them by those depths: texture 5, 6 and buffer 6 of `shadow_pass`).
     pub fn fine_scenery(&self) -> bool {
         self.plane_depth_state.is_some() && self.background_map.as_ref().is_some_and(|m| m.fine_depths.is_some())
     }
@@ -2796,28 +2816,42 @@ impl Renderer {
     }
 
     /// Encodes the upscale of the depth picture `low` (R16, the map's size) `scale` times into
-    /// `commands`, guided by the colours as the game has them (`colours`) and as MetalFX upscaled
-    /// them (`fine_colours`): `upscale_depths`. None if no texture for it.
-    fn encode_depth_upscale(&self, commands: &CommandBuffer, low: &Texture, colours: &Texture, fine_colours: &Texture, scale: usize) -> Option<Texture> {
-        let (w, h) = (low.width() * scale, low.height() * scale);
+    /// `commands`, its edges cut again along the colours MetalFX upscaled (`fine_colours`):
+    /// each game pixel's depth range within `RECUT_RADIUS` (`depth_range_x`, `_y`), then
+    /// `recut_depths`. None if no texture for it.
+    fn encode_depth_upscale(&self, commands: &CommandBuffer, low: &Texture, fine_colours: &Texture, scale: usize) -> Option<Texture> {
+        let (lw, lh) = (low.width(), low.height());
+        let (w, h) = (lw * scale, lh * scale);
+        let ranges = [0, 1].map(|_| texture(&self.device, MTLPixelFormat::RG32Float, lw, lh, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok());
+        let [Some(across), Some(range)] = ranges else { return None };
         let out = texture(&self.device, MTLPixelFormat::R16Unorm, w, h, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
-        // `DepthUpscale`: the scale, the depths one surface spans (two of the depth picture's
-        // steps on a floor, as the shadow pass's smoothing takes them), the place's weight against
-        // the colours' (a tie-break).
+        let radius = RECUT_RADIUS;
+        // `Recut`: the scale; the depths one surface spans (two of the depth picture's steps on a
+        // floor, as the shadow pass's smoothing takes them); the window; the colours' and the
+        // place's spread (squared: colour distance in 0..1 RGB, place in game pixels); the game's
+        // own side's head start.
         #[repr(C)]
-        struct Params(u32, f32, f32, f32);
-        let params = Params(scale as u32, 2.0 * 220.0 / 65535.0, 0.02, 0.0);
+        struct Params(u32, f32, i32, f32, f32, f32, f32, f32);
+        let params = Params(scale as u32, 2.0 * 220.0 / 65535.0, radius, RECUT_COLOUR * RECUT_COLOUR, RECUT_SPACE * RECUT_SPACE, RECUT_PRIOR, 0.0, 0.0);
         let encoder = commands.computeCommandEncoder()?;
-        encoder.setComputePipelineState(&self.depth_upscale);
-        // SAFETY: the kernel's textures 0 to 3 and buffer 0.
+        let threads = MTLSize { width: 16, height: 16, depth: 1 };
+        // SAFETY: each kernel's textures and buffer 0, as its signature has them.
         unsafe {
+            for (k, (from, to)) in [(low, &across), (&across, &range)].into_iter().enumerate() {
+                encoder.setComputePipelineState(&self.depth_upscale[k]);
+                encoder.setTexture_atIndex(Some(from), 0);
+                encoder.setTexture_atIndex(Some(to), 1);
+                encoder.setBytes_length_atIndex(NonNull::from(&radius).cast(), 4, 0);
+                encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: lw, height: lh, depth: 1 }, threads);
+            }
+            encoder.setComputePipelineState(&self.depth_upscale[2]);
             encoder.setTexture_atIndex(Some(low), 0);
-            encoder.setTexture_atIndex(Some(colours), 1);
+            encoder.setTexture_atIndex(Some(&range), 1);
             encoder.setTexture_atIndex(Some(fine_colours), 2);
             encoder.setTexture_atIndex(Some(&out), 3);
             encoder.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
+            encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, threads);
         }
-        encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
         encoder.endEncoding();
         Some(out)
     }
@@ -2862,7 +2896,7 @@ impl Renderer {
         blit.endEncoding();
         upscaler.encode_into(&commands, &source, &output);
         // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
-        // and upscaled as the colours, guided by them (`upscale_depths`), for the depth twin.
+        // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
         let depths = depths.filter(|d| d.len() == w * h).and_then(|d| {
             let t = texture(&self.device, MTLPixelFormat::R16Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
@@ -2871,7 +2905,7 @@ impl Renderer {
             Some((t, d))
         });
         let fine_depths = match (&depths, scale > 1) {
-            (Some((low, _)), true) => self.encode_depth_upscale(&commands, low, &input, &output, scale),
+            (Some((low, _)), true) => self.encode_depth_upscale(&commands, low, &output, scale),
             _ => None,
         };
         commands.commit();

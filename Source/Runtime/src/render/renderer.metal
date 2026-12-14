@@ -223,7 +223,7 @@ fragment Depth fragment_paint_depth(Plain in [[stage_in]], const device float *d
 // The location's background's depths drawn from its whole depth map (background_plane.rs): at
 // the camera's whole-pixel position `camera`, moved with the world, inside the blit's clip
 // rectangle and the map only (the colour plane's `Plane`), each twin pixel's depth from `depths`
-// (the map's depths upscaled by `upscale_depths`, or the game's own values), nearest.
+// (the map's depths upscaled by `recut_depths`, or the game's own values), nearest.
 fragment Depth fragment_plane_depth(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
                                     texture2d<float> depths [[texture(0)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
@@ -235,47 +235,94 @@ fragment Depth fragment_plane_depth(Plain in [[stage_in]], constant Plane &p [[b
     return o;
 }
 
-// The background's depths upscaled `scale` times, once per location (background_plane.rs), guided
-// by its colours upscaled by MetalFX (`fine_colours`, the same size as `out`): each fine pixel
-// sits among the 2 x 2 nearest game pixels. Where their depths lie within `near` of each other (one
-// surface: a floor, a wall) it gets their bilinear blend, which also smooths the depth picture's
-// steps; across an edge (an object in front of what is behind it) the depth of the one whose
-// colour (`colours`, the game's) is nearest the fine pixel's, the nearer in place on a tie, so the
-// depth's edge follows the colours' edge as MetalFX drew it. Never a depth outside the four's range.
-struct DepthUpscale { uint scale; float near; float spatial; float unused; };
-kernel void upscale_depths(texture2d<float> depths [[texture(0)]], texture2d<float> colours [[texture(1)]],
-                           texture2d<float> fine_colours [[texture(2)]], texture2d<float, access::write> out [[texture(3)]],
-                           constant DepthUpscale &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
+// The depth picture's lowest and highest depth within `radius` game pixels across (x), then down
+// (y): where `recut_depths` must look for an edge.
+kernel void depth_range_x(texture2d<float> depths [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
+                          constant int &radius [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    if (g.x >= out.get_width() || g.y >= out.get_height()) return;
+    int last = int(depths.get_width()) - 1;
+    float lo = 1.0, hi = 0.0;
+    for (int x = int(g.x) - radius; x <= int(g.x) + radius; x++) {
+        float d = depths.read(uint2(clamp(x, 0, last), g.y)).r;
+        lo = min(lo, d);
+        hi = max(hi, d);
+    }
+    out.write(float4(lo, hi, 0.0, 0.0), g);
+}
+kernel void depth_range_y(texture2d<float> across [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
+                          constant int &radius [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    if (g.x >= out.get_width() || g.y >= out.get_height()) return;
+    int last = int(across.get_height()) - 1;
+    float lo = 1.0, hi = 0.0;
+    for (int y = int(g.y) - radius; y <= int(g.y) + radius; y++) {
+        float2 r = across.read(uint2(g.x, clamp(y, 0, last))).rg;
+        lo = min(lo, r.x);
+        hi = max(hi, r.y);
+    }
+    out.write(float4(lo, hi, 0.0, 0.0), g);
+}
+
+// The background's depths upscaled `scale` times, once per location (background_plane.rs), their
+// edges cut again along the colours MetalFX upscaled (`fine_colours`, the size of `out`): the
+// game's depth picture is a rough hull of its scenery, blocky and off by several pixels. Each fine
+// pixel sits among the 2 x 2 nearest game pixels. With no depth edge within `radius` game pixels
+// (`range`, their lowest and highest depth), the four's bilinear blend: one surface, its depth
+// steps smoothed. Near an edge, the window's game pixels are split into a near and a far side
+// (by the middle of its range) and each votes for its side with a weight for how alike its
+// colour is (the fine colour at its centre, against this pixel's) and how close it is; the side
+// with more weight wins, the game's own side a little ahead (`prior`: where colours tell
+// nothing, the hull stays). The depth: the four nearest on that side, blended, else the
+// weighted mean of the window's on that side.
+struct Recut { uint scale; float near; int radius; float colour; float space; float prior; float unused0; float unused1; };
+kernel void recut_depths(texture2d<float> depths [[texture(0)]], texture2d<float> range [[texture(1)]],
+                         texture2d<float> fine_colours [[texture(2)]], texture2d<float, access::write> out [[texture(3)]],
+                         constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
     if (q.x >= out.get_width() || q.y >= out.get_height()) return;
     int2 last = int2(depths.get_width() - 1, depths.get_height() - 1);
-    float2 t = (float2(q) + 0.5) / float(p.scale) - 0.5;
+    uint2 fine_last = uint2(fine_colours.get_width() - 1, fine_colours.get_height() - 1);
+    float s = float(p.scale);
+    float2 pg = (float2(q) + 0.5) / s;
+    int2 gp = clamp(int2(floor(pg)), int2(0), last);
+    float2 t = pg - 0.5;
     int2 i = int2(floor(t));
     float2 f = t - floor(t);
-    uint2 at[4] = { uint2(clamp(i, int2(0), last)), uint2(clamp(i + int2(1, 0), int2(0), last)),
-                    uint2(clamp(i + int2(0, 1), int2(0), last)), uint2(clamp(i + int2(1, 1), int2(0), last)) };
+    int2 at[4] = { clamp(i, int2(0), last), clamp(i + int2(1, 0), int2(0), last),
+                   clamp(i + int2(0, 1), int2(0), last), clamp(i + int2(1, 1), int2(0), last) };
     float w[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
     float d[4];
-    float lo = 1.0, hi = 0.0;
-    for (int k = 0; k < 4; k++) {
-        d[k] = depths.read(at[k]).r;
-        lo = min(lo, d[k]);
-        hi = max(hi, d[k]);
+    for (int k = 0; k < 4; k++) d[k] = depths.read(uint2(at[k])).r;
+    float2 r = range.read(uint2(gp)).rg;
+    if (r.y - r.x <= p.near) {
+        out.write(float4(w[0] * d[0] + w[1] * d[1] + w[2] * d[2] + w[3] * d[3]), q);
+        return;
     }
-    float z = 0.0;
-    if (hi - lo <= p.near) {
-        for (int k = 0; k < 4; k++) z += w[k] * d[k];
-    } else {
-        float3 c = fine_colours.read(q).rgb;
-        float best = 1e9;
-        for (int k = 0; k < 4; k++) {
-            float3 e = colours.read(at[k]).rgb - c;
-            float score = dot(e, e) + p.spatial * (1.0 - w[k]);
-            if (score < best) {
-                best = score;
-                z = d[k];
-            }
+    float split = 0.5 * (r.x + r.y);
+    float3 c = fine_colours.read(q).rgb;
+    float score[2] = { 0.0, 0.0 }, depth[2] = { 0.0, 0.0 };
+    for (int dy = -p.radius; dy <= p.radius; dy++) {
+        for (int dx = -p.radius; dx <= p.radius; dx++) {
+            int2 n = gp + int2(dx, dy);
+            if (any(n < int2(0)) || any(n > last)) continue;
+            float dn = depths.read(uint2(n)).r;
+            float2 centre = float2(n) + 0.5;
+            float2 away = centre - pg;
+            float3 e = fine_colours.read(min(uint2(centre * s), fine_last)).rgb - c;
+            float weight = exp(-dot(e, e) / p.colour - dot(away, away) / p.space);
+            int side = dn < split ? 0 : 1;
+            score[side] += weight;
+            depth[side] += weight * dn;
         }
     }
+    int own = depths.read(uint2(gp)).r < split ? 0 : 1;
+    int side = score[0] + (own == 0 ? p.prior : 0.0) >= score[1] + (own == 1 ? p.prior : 0.0) ? 0 : 1;
+    float z = 0.0, total = 0.0;
+    for (int k = 0; k < 4; k++) {
+        if ((d[k] < split ? 0 : 1) == side) {
+            z += w[k] * d[k];
+            total += w[k];
+        }
+    }
+    z = total > 0.0 ? z / total : depth[side] / max(score[side], 1e-12);
     out.write(float4(z), q);
 }
 
@@ -373,6 +420,7 @@ constant float BELOW = 1.5;
 // `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
 // needs more registers and runs slower even where they aren't taken).
 static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map, const device float *scenery,
+                           texture2d<float> fine, texture2d<float> low, constant Plane &plane,
                            constant ShadowParams &s, constant float4 *feet, constant Fit &f,
                            const device float *smooth, texture2d<float> facing, texture2d<ushort> owners,
                            texture2d<float> min_map, uint debug) {
@@ -387,13 +435,15 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     // In front of the scenery's own depth: a character (its depth is the camera depth).
     float zs = scenery[gp.y * GAME_COLS + gp.x];
     if (s.fine_scenery != 0) {
-        // Upscaled scenery depths lie within the range of the game pixels around (blended on a
-        // surface, a neighbour's at an edge): a character only in front of all of them.
-        for (int y = -1; y <= 1; y++)
-            for (int x = -1; x <= 1; x++) {
-                uint2 n = uint2(clamp(int2(gp) + int2(x, y), int2(0), int2(GAME_LAST, 479)));
-                zs = min(zs, scenery[n.y * GAME_COLS + n.x]);
-            }
+        // The scenery's depth as the depth twin got it from the upscaled map (`fragment_plane_depth`,
+        // edges cut along the colours), unless a background sprite wrote its own here (the
+        // scenery's game-pixel depth is then not the map's).
+        float2 at = plane.camera + g;
+        if (all(g >= plane.clip_from) && all(g < plane.clip_to) && all(at >= 0.0) && all(at < plane.map_size)
+                && abs(zs - low.read(uint2(at)).r) < 1e-6) {
+            float2 scale = float2(fine.get_width(), fine.get_height()) / plane.map_size;
+            zs = fine.read(min(uint2(at * scale), uint2(fine.get_width() - 1, fine.get_height() - 1))).r;
+        }
     }
     bool character = d < zs - 0.0002;
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
@@ -613,18 +663,19 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
 #define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
     const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], \
     constant float4 *feet [[buffer(2)]], constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]], \
-    texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]], texture2d<float> min_map [[texture(4)]]
+    texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]], texture2d<float> min_map [[texture(4)]], \
+    texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]], constant Plane &plane [[buffer(6)]]
 
 // `--shadow-debug`: drawn straight into the twin (its colours), the twin times the result.
 fragment float4 fragment_shadow(Plain in [[stage_in]], SHADOW_INPUTS) {
-    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map, s.debug);
+    return shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, s.debug);
 }
 
 // The light alone, into a one-sample texture the twin's size (`Renderer::shadow_pass`): the twin
 // itself is multiplied by it in its next pass (`fragment_apply_light`), which loads and stores the
 // multisampled twin anyway.
 fragment float fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
-    return shadow_light(in.position.xy, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map, 0).x;
+    return shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x;
 }
 
 // `--shadow-light-scale N`: the light at every Nth twin pixel (texel i: twin pixel N i + N / 2),
@@ -632,7 +683,7 @@ fragment float fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
 fragment float2 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
     float d = DEPTH_READ(uint2(pixel), 0);
-    return float2(shadow_light(pixel + 0.5, depth, map, scenery, s, feet, f, smooth, facing, owners, min_map, 0).x, d);
+    return float2(shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d);
 }
 
 // The low light scaled up to every twin pixel: the 2 x 2 nearest low texels, bilinear, each only
