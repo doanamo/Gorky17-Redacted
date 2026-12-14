@@ -255,6 +255,18 @@ pub(crate) fn pop_st0() -> f64 {
     }
 }
 
+/// Leaves the current game thread's x87 stack as the game's MMX copies do (`copy_pixels_mmx`
+/// ends in `emms`: top 0, every register empty), for a hook that skips one, so the game's code
+/// after it finds the x87 state it always found.
+pub fn emms() {
+    let c = current();
+    // SAFETY: as `pop_st0`.
+    unsafe {
+        (*c).fpu.top = 0;
+        (*c).fpu.full = 0;
+    }
+}
+
 /// Puts a float result on the current game thread's x87 stack, as `fld` does.
 pub(crate) fn push_st0(value: f64) {
     let c = current();

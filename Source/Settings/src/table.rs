@@ -265,6 +265,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Draws the characters' portraits (dialogues, the battle panel, the inventory) enlarged and sharpened (MetalFX) at the screen's resolution, fading out where the frame cuts off the shoulders, the battle panel's cut from the finer dialogue portraits. Off: the game's blocky pixels.",
     },
     Setting {
+        section: "Picture",
+        name: "upscale-whole-map",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Draws each location's scenery from its whole map, enlarged and sharpened (MetalFX) once when the location loads, so it stays steady while the camera moves. Off: the visible part is enlarged again in every frame where it changes.",
+    },
+    Setting {
         section: "Textures",
         name: "perspective-textures",
         default: "true",

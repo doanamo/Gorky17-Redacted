@@ -433,6 +433,10 @@ pub struct State {
     /// --no-upscale-portraits: the portraits magnified as the game drew them, not drawn again
     /// upscaled by MetalFX at the window's resolution (render/portraits.rs).
     pub upscale_portraits: bool,
+    /// --no-upscale-whole-map: the location's background blitted by the game into each frame
+    /// and upscaled with the frame, not drawn from its whole map upscaled once
+    /// (render/background_plane.rs).
+    pub upscale_whole_map: bool,
     /// --no-frozen-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
@@ -1033,6 +1037,7 @@ fn game() {
         upscale_interface: on("--upscale-interface"),
         upscale_cursor: on("--upscale-cursor"),
         upscale_portraits: on("--upscale-portraits"),
+        upscale_whole_map: on("--upscale-whole-map"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),

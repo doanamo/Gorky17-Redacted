@@ -61,9 +61,56 @@ pub const CAMERA_DOLLY: CameraDolly = CameraDolly(fixed(0x0059_2768));
 /// Set while a DOLLY's move runs (`dolly_start` sets it, `zoom_step` clears it at the goal).
 pub const CAMERA_DOLLY_ON: Var<i32> = Var::at(0x0059_284c);
 
+/// `Camera::background_kind` when the background is one whole picture (a decoded .jpg): its
+/// rows `map_width` pixels apart. Any other value is the .bkg file's own type word, and the
+/// background is drawn as its pieces.
+pub const WHOLE_BACKGROUND: u32 = 0x457;
+
+/// One piece of a background drawn in pieces (a .bkg: mostly 256 × 256): where it lies in the
+/// map, its size, and where its pixels start (rows `width` pixels apart) after the file's start.
+#[game_struct]
+pub struct BackgroundPiece {
+    #[at(0x0)]
+    x: i32,
+    #[at(0x4)]
+    y: i32,
+    #[at(0x8)]
+    width: i32,
+    #[at(0xc)]
+    height: i32,
+    #[at(0x10)]
+    offset: u32,
+}
+
+/// A background's pieces, one after another.
+#[game_struct]
+pub struct BackgroundPieces {
+    #[at(0x0, stride = 0x14)]
+    piece: [BackgroundPiece],
+}
+
 /// The camera (one object): the view's scale and place in the map, and the map's size.
 #[game_struct]
 pub struct Camera {
+    /// The location's background (scenery colours, RGB 565, the map's size; `f_00430310` loads
+    /// it from the location's `background\` .jpg or .bkg and nothing changes it until the next
+    /// location): one whole picture when `background_kind` is WHOLE_BACKGROUND, else
+    /// `background_piece_count` pieces in `background_pieces`, their pixels after
+    /// `background_file`. The depth picture (fields 0x2c to 0x3c) is laid out the same way.
+    #[at(0x18)]
+    background: Option<Pixels>,
+    #[at(0x1c)]
+    background_kind: u32,
+    #[at(0x20)]
+    background_piece_count: i32,
+    #[at(0x24)]
+    background_pieces: Option<BackgroundPieces>,
+    #[at(0x28)]
+    background_file: Option<Pixels>,
+    /// Not 0: the background's blit (`camera_blit`) also clips each row to a span of its own
+    /// (8 bytes a row); what sets it is not known.
+    #[at(0x40)]
+    row_spans: u32,
     /// Its own zoom buffer (640 x 480 in the original): the frame is drawn there while zoomed.
     #[at(0x44)]
     zoom_buffer: Option<Pixels>,
@@ -171,6 +218,22 @@ pub fn camera_move_to(this: Camera, x: i32, y: i32);
 /// Sets the camera's scale (the zoom) and calls camera_update_view, which clamps the position when `clamp` is not 0.
 #[game_function(0x0043_02b0, thiscall, guess)]
 pub fn camera_set_scale(this: Camera, scale: f32, clamp: u32);
+
+/// Camera object 0x54c100 (this): loads the location's background and depth pictures (`background\<name>` .jpg or .bkg, .zbf, .cfg) into its fields; called by change_location's loading.
+#[game_function(0x0043_0310, untyped, guess)]
+pub fn camera_load_background();
+
+/// Camera object 0x54c100 (this): writes the background's depths into the locked Z-buffer (location_frame's depth pass), whole or piece by piece through camera_blit; called a second time, into the colour picture, while the debug key U is held.
+#[game_function(0x0043_07b0, untyped, sure)]
+pub fn camera_draw_depths();
+
+/// Camera object 0x54c100 (this): blits the background's colours into what it draws into (+0x50, the locked render target or the zoom buffer), whole or piece by piece through camera_blit (location_frame's colour pass, before the world objects' sprites); hooked (background_plane.rs: drawn on the GPU instead).
+#[game_function(0x0043_0830, thiscall, sure, hook = replace)]
+pub fn camera_draw_background(this: Camera);
+
+/// Camera object 0x54c100 (this): (x, y, width, height, source, target, target pitch) copies a picture's rectangle at map x, y to the target, moved by the camera's position and clipped to its clip rectangle (and to row spans while +0x40 is set); opaque, MMX copies when allowed.
+#[game_function(0x0043_08b0, untyped, sure)]
+pub fn camera_blit();
 
 /// Per tick: the camera on a unit (its point on the map minus CAMERA_CENTRE_X and 240, truncated), then the unit's vtable +0x5c.
 #[game_function(0x0045_ba90, untyped, guess)]

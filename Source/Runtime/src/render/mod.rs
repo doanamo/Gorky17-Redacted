@@ -18,5 +18,6 @@ pub mod empty_locks;
 pub mod zoom;
 pub mod models;
 pub mod original_look;
+pub mod background_plane;
 pub mod shadows;
 pub mod textures;

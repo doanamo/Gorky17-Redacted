@@ -434,6 +434,7 @@ pub fn install() {
             blood::draw_order();
             ui_mouse::draw_screen()
         }),
+        bridge::camera::camera_draw_background::replace(crate::render::background_plane::draw),
         bridge::camera::camera_update_view::replace(|this, clamp| widescreen::update_view(this, clamp as u8 != 0)),
         bridge::camera::zoom_to::replace(widescreen::zoom_to),
         battle::screen_to_ground::replace(widescreen::screen_to_ground),

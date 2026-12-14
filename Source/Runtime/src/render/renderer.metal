@@ -168,6 +168,25 @@ fragment float4 fragment_paint_upscaled(Plain in [[stage_in]], const device uint
     return float4(upscaled.sample(linear, (in.position.xy - f.shift * f.size / float2(GAME_W, 480.0)) / size).rgb, 1.0);
 }
 
+// The location's background drawn from its whole map (background_plane.rs), upscaled once:
+// each twin pixel's place in the game's picture (`Fit`, moved with the world) seen from the
+// camera's whole-pixel position `camera`, sampled bilinear from `map` (the map's `map_size`
+// pixels, upscaled). Only inside the blit's clip rectangle (`clip_from` to `clip_to` in game
+// pixels, the end exclusive; the frame's width at most): outside it the game keeps what is there
+// (the panel's rows, which it redraws only when they change), and so it does outside the map
+// (the camera may go 50 rows below it, where the panel lies).
+struct Plane { float2 size; float prescale; float smooth; float2 shift; float2 camera; float2 map_size; float2 clip_from; float2 clip_to; };
+
+fragment float4 fragment_background_plane(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
+                                          texture2d<float> map [[texture(0)]]) {
+    float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
+    float2 at = p.camera + game;
+    if (any(game < p.clip_from) || any(game >= p.clip_to)) discard_fragment();
+    if (any(at < 0.0) || any(at > p.map_size)) discard_fragment();
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
+    return float4(map.sample(linear, at / p.map_size).rgb, 1.0);
+}
+
 // The hardware zoom (ddraw.rs, Blt): the rectangle `rect` (x1, y1, x2, y2 in game pixels,
 // fractions allowed) of a 640x480 picture stretched over the whole twin, with the same filters
 // as the painting. The picture's pixels outside the rectangle repeat its edge (`stretch`).
