@@ -1006,6 +1006,20 @@ pub struct Gpu {
     /// The portraits drawn again (`draw_pictures`): the pipeline (blended) and their textures.
     picture: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     portraits: std::cell::RefCell<Portraits>,
+    /// The panel layer upscaled by MetalFX (`upscale-interface`, `draw_panel_upscaled`).
+    panel: std::cell::RefCell<PanelUpscale>,
+}
+
+/// The panel layer of a wide frame as MetalFX upscales it (render/interface.rs makes the input):
+/// the layer uploaded last (`upload_layer`: its pixels and width), and its upscale (its colours
+/// and its shape) for the rows it was made from and the size it was made at, until the layer
+/// changes; and MetalFX's scaler for its input and output sizes (None: it made none).
+#[derive(Default)]
+struct PanelUpscale {
+    pixels: Vec<u32>,
+    width: usize,
+    made: Option<((usize, usize, usize), Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)>)>,
+    scaler: Option<((usize, usize), (usize, usize), Option<crate::render::renderer::Upscaler>)>,
 }
 
 /// The portraits' textures (render/portraits.rs) by their frame's key and the size drawn: its
@@ -1199,7 +1213,7 @@ impl Gpu {
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default(), layer_letters: Default::default(), picture, portraits: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default(), layer_letters: Default::default(), picture, portraits: Default::default(), panel: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1251,6 +1265,13 @@ impl Gpu {
     /// Puts a panel layer (`width` × 480, 0xAARRGGBB) into a layer texture's first columns.
     pub fn upload_layer(&self, pixels: &[u32], width: usize) {
         self.layer_textures.borrow_mut().upload(&self.device, pixels, width);
+        let mut panel = self.panel.borrow_mut();
+        if panel.width != width || panel.pixels[..] != pixels[..] {
+            panel.pixels.clear();
+            panel.pixels.extend_from_slice(pixels);
+            panel.width = width;
+            panel.made = None;
+        }
     }
 
     /// Puts an interface layer (`columns.of` × 480, 0xAARRGGBB) into an interface texture.
@@ -1324,7 +1345,10 @@ impl Gpu {
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
         }
-        if let Some(width) = layer {
+        // The panel upscaled by MetalFX (`upscale-interface`) on the Direct3D path, as the
+        // interface over the 3D scene is (render/interface.rs).
+        let panel_upscaled = layer.is_some_and(|width| finished.is_some() && crate::state().upscale_interface && self.draw_panel_upscaled(&encoder, target, (x, y, w, h), width, columns.width));
+        if let Some(width) = layer.filter(|_| !panel_upscaled) {
             // The panel's pixels on the screen: w / width each way, sharp bilinear from the
             // whole number below it; `used`: width / the frame's width.
             let params = [(w as f32 / width as f32).floor().max(1.0), width as f32 / columns.width as f32, width as f32, 0.0];
@@ -1337,8 +1361,9 @@ impl Gpu {
                 encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
-            drop(textures);
-            // Its letters, scaled with it (frame width / width), bottom edges together.
+        }
+        if let Some(width) = layer {
+            // The panel's letters, scaled with it (frame width / width), bottom edges together.
             if let Some(panel) = self.layer_letters.borrow().as_ref().filter(|l| !l.is_empty()) {
                 let scale = h as f32 / HEIGHT as f32 * columns.width as f32 / width as f32;
                 self.draw_shown(&encoder, target, panel, (x as f32, (y + h) as f32 - HEIGHT as f32 * scale, scale));
@@ -1374,6 +1399,74 @@ impl Gpu {
         if !shown.letters.is_empty() {
             self.draw_letters(encoder, target, shown, place);
         }
+    }
+
+    /// The panel layer (`upload_layer`, `width` wide) drawn into `target` upscaled by MetalFX, as
+    /// the window draws it otherwise (scaled by the picture's width `w` / `width`, bottom edges
+    /// together, over the picture `x`, `y`, `w`, `h` of `frame_width` game pixels): only its rows
+    /// from the first drawn one and that land in the frame, upscaled straight to the window pixels
+    /// they cover and drawn onto them one to one, their colours spread and their shape upscaled
+    /// into the alpha (render/interface.rs). Made again only when the layer or the size changes.
+    /// False if there is nothing to draw or MetalFX can't (then the sharp layer is drawn). Leaves
+    /// the viewport on the whole target.
+    fn draw_panel_upscaled(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, (x, y, w, h): (u32, u32, u32, u32), width: usize, frame_width: usize) -> bool {
+        let mut panel = self.panel.borrow_mut();
+        if panel.width != width || width == 0 || panel.pixels.len() < width * HEIGHT {
+            return false;
+        }
+        // The layer's rows that land in the frame: from 480 × (1 − width / frame width) down.
+        let first = (HEIGHT as f32 * (1.0 - width as f32 / frame_width as f32)).ceil().max(0.0) as usize;
+        let Some(top) = (first..HEIGHT).find(|&r| panel.pixels[r * width..(r + 1) * width].iter().any(|&p| p >> 24 != 0)) else { return false };
+        let rows = HEIGHT - top;
+        let scale = w as f32 / width as f32;
+        let out = (w as usize, ((rows as f32 * scale).round() as usize).max(1));
+        if panel.made.as_ref().is_none_or(|(key, _)| *key != (top, out.0, out.1)) {
+            let input = (width, rows);
+            if panel.scaler.as_ref().is_none_or(|(i, o, _)| (*i, *o) != (input, out)) {
+                let made = crate::render::renderer::Upscaler::new(&self.device, (width as u32, rows as u32), (out.0 as u32, out.1 as u32));
+                let made = made.map_err(|e| eprintln!("gorky17: warning: the panel {width}x{rows} drawn at {}x{} without MetalFX: {e}", out.0, out.1)).ok();
+                panel.scaler = Some((input, out, made));
+            }
+            let (colour, shape) = crate::render::interface::upscaler_input(&panel.pixels[top * width..], width, rows, (0, rows));
+            let made = panel.scaler.as_ref().and_then(|(_, _, s)| s.as_ref()).and_then(|scaler| {
+                let upload = |words: &[u32]| {
+                    let t = crate::render::renderer::shared_texture(&self.device, width, rows, scaler.input_usage).ok()?;
+                    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height: rows, depth: 1 } };
+                    // SAFETY: the region is the whole texture, the words `rows` rows of `width`
+                    // BGRA values; no command buffer reads it yet.
+                    unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(words.as_ptr() as *mut _).unwrap(), width * 4) };
+                    Some(t)
+                };
+                let (colour_in, shape_in) = (upload(&colour)?, upload(&shape)?);
+                let output = || crate::render::renderer::private_texture(&self.device, out.0, out.1, scaler.output_usage, false).ok();
+                let (colour_out, shape_out) = (output()?, output()?);
+                let commands = self.queue.commandBuffer()?;
+                scaler.encode_into(&commands, &colour_in, &colour_out);
+                scaler.encode_into(&commands, &shape_in, &shape_out);
+                commands.commit();
+                Some((colour_out, shape_out))
+            });
+            panel.made = Some(((top, out.0, out.1), made));
+        }
+        let Some((_, Some((colour, shape)))) = panel.made.as_ref() else { return false };
+        let size = [target.width() as f32, target.height() as f32];
+        let (left, right, bottom) = (x as f32, (x + w) as f32, (y + h) as f32);
+        let upper = bottom - out.1 as f32;
+        let corner = |px: f32, py: f32, u: f32, v: f32| [px, py, u, v, 1.0, 1.0, 1.0, 1.0];
+        let (a, b, c, d) = (corner(left, upper, 0.0, 0.0), corner(right, upper, 1.0, 0.0), corner(left, bottom, 0.0, 1.0), corner(right, bottom, 1.0, 1.0));
+        let vertices = [a, b, c, b, d, c];
+        encoder.setRenderPipelineState(&self.picture);
+        encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
+        // SAFETY: buffer 0 is the shader's `TextVertex` array (8 floats each, 6 of them, copied
+        // now), buffer 1 its `size` (8 bytes), textures 0 and 1 the colours and the shape.
+        unsafe {
+            encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&vertices).cast(), std::mem::size_of_val(&vertices), 0);
+            encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&size).cast(), 8, 1);
+            encoder.setFragmentTexture_atIndex(Some(colour), 0);
+            encoder.setFragmentTexture_atIndex(Some(shape), 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 6);
+        }
+        true
     }
 
     /// The portraits drawn again (render/portraits.rs) into `target`: their picture's corner at
