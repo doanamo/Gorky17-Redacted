@@ -37,7 +37,7 @@ const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), 
 /// The folders the Start tab asks for first, each checked (`game.rs`).
 const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
-/// The settings the Start tab shows after them, besides the window's full screen.
+/// The settings the Start tab shows after the window's full screen, in this order.
 const START: &[&str] = &["skip-intro-videos", "start-in-original-look"];
 
 /// The Start tab's introduction for players.
@@ -424,7 +424,7 @@ impl Launcher {
         ui.heading("Startup");
         ui.separator();
         self.fullscreen_ui(ui);
-        let start: Vec<&'static Setting> = self.entries.iter().filter(|e| START.contains(&e.name)).copied().collect();
+        let start: Vec<&'static Setting> = START.iter().filter_map(|name| self.entries.iter().find(|e| e.name == *name).copied()).collect();
         for entry in &start {
             self.setting_ui(ui, entry);
         }
