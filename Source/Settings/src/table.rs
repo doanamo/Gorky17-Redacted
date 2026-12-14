@@ -252,6 +252,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "upscale-cursor",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Draws the mouse cursor enlarged and smoothed by MetalFX, separately from the interface. Off: the game's pixels as crisp blocks.",
+    },
+    Setting {
+        section: "Picture",
         name: "upscale-portraits",
         default: "true",
         kind: Kind::Switch,

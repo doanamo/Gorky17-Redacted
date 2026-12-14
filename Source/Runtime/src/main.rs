@@ -430,6 +430,9 @@ pub struct State {
     /// --no-upscale-interface: the interface painted with the sharp filter, not upscaled by
     /// MetalFX (render/interface.rs).
     pub upscale_interface: bool,
+    /// --no-upscale-cursor: the Mac's cursor shows the game's cursor pixels enlarged sharply, not
+    /// upscaled by MetalFX (cursor.rs).
+    pub upscale_cursor: bool,
     /// --no-upscale-portraits: the portraits magnified as the game drew them, not drawn again
     /// upscaled by MetalFX at the window's resolution (render/portraits.rs).
     pub upscale_portraits: bool,
@@ -1032,6 +1035,7 @@ fn game() {
         original_text_edges: !on("--crisp-text"),
         original_fonts: !on("--smooth-fonts"),
         upscale_interface: on("--upscale-interface"),
+        upscale_cursor: on("--upscale-cursor"),
         upscale_portraits: on("--upscale-portraits"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),

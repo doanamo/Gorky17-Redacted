@@ -350,6 +350,42 @@ pub fn scale(p: &Picture, scale: f64) -> (usize, usize, Vec<u8>) {
     (w, h, out)
 }
 
+/// The picture at `scale` screen pixels per game pixel upscaled by MetalFX (`upscale-cursor`),
+/// in the same form and size as `scale` gives: its colours spread into the transparent pixels and
+/// its shape upscaled into the alpha (render/interface.rs), so the outline is smooth with no dark
+/// rim. Made once for each picture and scale (the last few kept). None at a scale of 1 or less
+/// (nothing to upscale) or if MetalFX can't.
+pub fn upscaled(p: &Picture, scale: f64) -> Option<(usize, usize, Vec<u8>)> {
+    type Made = (Picture, u64, Option<(usize, usize, Vec<u8>)>);
+    static MADE: Mutex<Vec<Made>> = Mutex::new(Vec::new());
+    if scale <= 1.0 {
+        return None;
+    }
+    let key = scale.to_bits();
+    if let Some((_, _, made)) = MADE.lock().unwrap().iter().find(|(q, k, _)| *k == key && q == p) {
+        return made.clone();
+    }
+    let out = (((p.width as f64 * scale).ceil() as usize).max(1), ((p.height as f64 * scale).ceil() as usize).max(1));
+    let values: Vec<u32> = p.pixels.iter().map(|v| v.map_or(0, |v| 0xff00_0000 | crate::render::renderer::widen565(v))).collect();
+    let (colour, shape) = crate::render::interface::upscaler_input(&values, p.width, p.height, (0, p.height));
+    let made = crate::platform::mac::display::upscale_now(&colour, &shape, (p.width, p.height), out).map(|(colour, shape)| {
+        // Premultiplied RGBA, the colours (0xAARRGGBB words) by the shape's grey.
+        let mut rgba = Vec::with_capacity(out.0 * out.1 * 4);
+        for (c, s) in colour.iter().zip(&shape) {
+            let a = s & 0xff;
+            let k = |v: u32| ((v & 0xff) * a / 255) as u8;
+            rgba.extend_from_slice(&[k(c >> 16), k(c >> 8), k(*c), a as u8]);
+        }
+        (out.0, out.1, rgba)
+    });
+    let mut kept = MADE.lock().unwrap();
+    if kept.len() >= 32 {
+        kept.remove(0);
+    }
+    kept.push((p.clone(), key, made.clone()));
+    made
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +434,19 @@ mod tests {
         let at = |x: usize, y: usize| frames[0].pixels[y * 32 + x];
         assert_eq!((at(0, 0).is_some(), at(1, 1).is_some(), at(31, 0).is_some(), at(0, 25).is_some(), at(31, 25).is_some()), (false, true, false, false, true));
         assert_eq!(frames[0].pixels.iter().filter(|p| p.is_some()).count(), 482);
+        // Upscaled by MetalFX at 3.5: the size `scale` gives, transparent beside the wedge,
+        // opaque inside it, with soft edges between (some alpha neither 0 nor 255).
+        let f = &frames[0];
+        let picture = Picture { width: f.width, height: f.height, hot_x: 1, hot_y: 1, pixels: f.pixels.clone() };
+        let Some((w, h, rgba)) = upscaled(&picture, 3.5) else {
+            eprintln!("skipped: no MetalFX");
+            return;
+        };
+        assert_eq!((w, h), (scale(&picture, 3.5).0, scale(&picture, 3.5).1));
+        let alpha = |x: f64, y: f64| rgba[((y * 3.5) as usize * w + (x * 3.5) as usize) * 4 + 3];
+        assert_eq!(alpha(31.5, 0.5), 0);
+        assert!(alpha(30.5, 24.5) > 240);
+        assert!(rgba.chunks(4).any(|p| p[3] > 40 && p[3] < 215));
     }
 
     #[test]

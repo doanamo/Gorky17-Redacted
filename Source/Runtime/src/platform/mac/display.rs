@@ -2467,3 +2467,50 @@ mod tests {
         assert_eq!(rgb(160 + 1270, 940), (255, 255, 255), "ramp ends white");
     }
 }
+
+/// Upscales two pictures of `input` pixels (0xAARRGGBB words, as BGRA 8: a picture's colours
+/// and its shape, render/interface.rs) by MetalFX to `out` pixels and reads them back, waiting
+/// for the GPU (a small picture, made once: the cursor's, cursor.rs). None if MetalFX can't.
+pub fn upscale_now(colour: &[u32], shape: &[u32], input: (usize, usize), out: (usize, usize)) -> Option<(Vec<u32>, Vec<u32>)> {
+    use objc2_metal::{MTLBlitCommandEncoder, MTLBuffer, MTLResourceOptions};
+    let metal = metal().ok()?;
+    let scaler = crate::render::renderer::Upscaler::new(&metal.device, (input.0 as u32, input.1 as u32), (out.0 as u32, out.1 as u32))
+        .map_err(|e| eprintln!("gorky17: warning: a {}x{} picture drawn at {}x{} without MetalFX: {e}", input.0, input.1, out.0, out.1))
+        .ok()?;
+    let (w, h) = input;
+    let upload = |words: &[u32]| {
+        let t = crate::render::renderer::shared_texture(&metal.device, w, h, scaler.input_usage).ok()?;
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+        // SAFETY: the region is the whole texture, the words `h` rows of `w` BGRA values; no
+        // command buffer reads it yet.
+        unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(words.as_ptr() as *mut _)?, w * 4) };
+        Some(t)
+    };
+    let (colour_in, shape_in) = (upload(colour)?, upload(shape)?);
+    let output = || crate::render::renderer::private_texture(&metal.device, out.0, out.1, scaler.output_usage, false).ok();
+    let (colour_out, shape_out) = (output()?, output()?);
+    let bytes = out.0 * out.1 * 4;
+    let buffer = || metal.device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModeShared);
+    let (colour_back, shape_back) = (buffer()?, buffer()?);
+    let commands = metal.window_queue.commandBuffer()?;
+    scaler.encode_into(&commands, &colour_in, &colour_out);
+    scaler.encode_into(&commands, &shape_in, &shape_out);
+    let blit = commands.blitCommandEncoder()?;
+    for (texture, back) in [(&colour_out, &colour_back), (&shape_out, &shape_back)] {
+        // SAFETY: the texture is `out` BGRA 8 pixels, the buffer holds them all.
+        unsafe {
+            blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
+                texture, 0, 0, MTLOrigin { x: 0, y: 0, z: 0 }, MTLSize { width: out.0, height: out.1, depth: 1 }, back, 0, out.0 * 4, bytes,
+            );
+        }
+    }
+    blit.endEncoding();
+    commands.commit();
+    // SAFETY: a committed command buffer; waiting blocks only this thread.
+    unsafe { commands.waitUntilCompleted() };
+    let read = |back: &objc2::rc::Retained<ProtocolObject<dyn MTLBuffer>>| {
+        // SAFETY: the copy has completed; the buffer holds out.0 × out.1 words.
+        unsafe { std::slice::from_raw_parts(back.contents().as_ptr() as *const u32, out.0 * out.1) }.to_vec()
+    };
+    Some((read(&colour_back), read(&shape_back)))
+}
