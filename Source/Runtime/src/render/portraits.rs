@@ -34,14 +34,14 @@
 //! spread into the transparent pixels first, so the edges take no dark fringe), its shape
 //! upscaled as well into its alpha, where the cell's shown pixels lie.
 //!
-//! **The dialogue's fade:** the dialogue's speaker (a large frame drawn within `dialogue_draw`)
-//! is cut off by its frame's sides and bottom, at the shoulders; its alpha fades out over the
-//! last `FADE` pixels to each side of the frame, so the body melts into the box instead of ending
-//! in straight edges. The same frames elsewhere (the inventory) sit in a slot and keep them.
+//! **The fade:** the large and 51×70 frames (dialogues, the inventory, the stats and level-up
+//! popup, the weapon skills popup) are cut off by their sides and bottom at the shoulders; their
+//! alpha fades out over the last `FADE` of the frame's width to each side, so the body melts into
+//! what is behind instead of ending in straight edges. The 39×47 heads fill the battle panel's
+//! slots and keep theirs.
 
 use bridge::Flow;
 use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
@@ -57,18 +57,13 @@ const DETAIL_CROP: (usize, usize, usize, usize) = (8, 4, 63, 76);
 const SMALL_FRAME: u32 = 2;
 const GREYED_FRAME: u32 = 3;
 
-/// The pixels of a dialogue portrait's frame over which its alpha fades out to each side.
-const FADE: f32 = 8.0;
+/// The share of a frame's width over which a faded frame's alpha fades out to each side.
+const FADE: f32 = 0.09;
 
-/// Within the dialogue's draw: its large portrait fades out at the frame's sides.
-static IN_DIALOGUE: AtomicBool = AtomicBool::new(false);
-
-/// Runs `draw`, the dialogue's draw (the hook on `dialogue_draw`, f_00459b40): the speaker's
-/// portrait drawn within it fades out at its frame's sides.
-pub fn dialogue(draw: impl FnOnce()) {
-    IN_DIALOGUE.store(true, Ordering::Relaxed);
-    draw();
-    IN_DIALOGUE.store(false, Ordering::Relaxed);
+/// Whether a frame `width` × `height` fades out at its sides: the large and 51×70 frames, cut
+/// off at the shoulders.
+fn fades(width: usize, height: usize) -> bool {
+    ONE_FRAME.contains(&(width, height)) || (width, height) == HERO_FRAMES[1]
 }
 
 /// On: Direct3D on Metal draws the port's look, not `--no-upscale-portraits`.
@@ -99,8 +94,6 @@ pub struct Picture {
     /// A finer picture of the whole cell (a hero's small frame cut from the dialogue frame),
     /// drawn instead where the window gives the cell at least its pixels.
     pub detail: Option<Arc<Frame>>,
-    /// Its alpha fades out at the frame's sides (the dialogue's speaker).
-    pub fade: bool,
     /// Per pixel of the cell (rows of the frame's width): the window draws it.
     pub shown: Vec<bool>,
 }
@@ -156,11 +149,10 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         .enumerate()
         .map(|(i, &b)| Some((b?, read(x + i as i32 % w, y + i as i32 / w)?)))
         .collect();
-    let fade = IN_DIALOGUE.load(Ordering::Relaxed) && ONE_FRAME.contains(&(f.width, f.height));
     let key = {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (f.width, f.height, &f.pixels, fade).hash(&mut hasher);
+        (f.width, f.height, &f.pixels).hash(&mut hasher);
         hasher.finish()
     };
     let picture = Picture {
@@ -171,7 +163,6 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         frame: Arc::new(f),
         key,
         detail: detail(set, frame, key),
-        fade,
     };
     let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -330,9 +321,9 @@ pub fn unlock(kept: &mut Vec<Picture>, drawn: Vec<Drawn>, before: &[u16], after:
 
 /// A frame's pixels as the upscaler takes them (BGRA 8, `width` × `height`): the colours, the
 /// transparent pixels given the mean of their drawn neighbours (spread a few pixels out, black
-/// beyond), and the shape (white where drawn, black elsewhere; with `fade`, fading to black over
-/// the last `FADE` pixels to each side of the frame).
-pub fn upscaler_input(frame: &Frame, fade: bool) -> (Vec<u8>, Vec<u8>) {
+/// beyond), and the shape (white where drawn, black elsewhere; a frame that `fades` fading to
+/// black over the last `FADE` of its width to each side).
+pub fn upscaler_input(frame: &Frame) -> (Vec<u8>, Vec<u8>) {
     let (w, h) = (frame.width, frame.height);
     let mut colours: Vec<Option<[f32; 3]>> = frame.pixels.iter().map(|p| p.map(rgb)).collect();
     for _ in 0..4 {
@@ -362,9 +353,10 @@ pub fn upscaler_input(frame: &Frame, fade: bool) -> (Vec<u8>, Vec<u8>) {
     let mut colour = Vec::with_capacity(w * h * 4);
     let mut shape = Vec::with_capacity(w * h * 4);
     // A pixel's share of the shape at `d` pixels from the frame's nearest side: a smoothstep from
-    // its outer edge to `FADE` in.
+    // its outer edge to `FADE` of the width in.
+    let (fade, length) = (fades(w, h), FADE * w as f32);
     let ramp = |d: usize| {
-        let t = ((d as f32 + 0.5) / FADE).min(1.0);
+        let t = ((d as f32 + 0.5) / length).min(1.0);
         t * t * (3.0 - 2.0 * t)
     };
     for (i, (c, p)) in colours.iter().zip(&frame.pixels).enumerate() {
@@ -422,7 +414,7 @@ mod tests {
 
     fn picture(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Picture {
         let frame = Arc::new(Frame { width, height, pixels });
-        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, detail: None, fade: false }
+        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, detail: None }
     }
 
     /// A 2×2 portrait at 1, 1 of a 4×4 picture of 9s, its top right pixel transparent.
@@ -498,22 +490,22 @@ mod tests {
     #[test]
     fn transparent_pixels_take_their_neighbours_colour() {
         let frame = Frame { width: 2, height: 1, pixels: vec![Some(0xf800), None] };
-        let (colour, shape) = upscaler_input(&frame, false);
+        let (colour, shape) = upscaler_input(&frame);
         assert_eq!(&colour[4..8], &[0, 0, 255, 255]);
         assert_eq!(&shape, &[255, 255, 255, 255, 0, 0, 0, 255]);
     }
 
     #[test]
-    fn a_dialogue_portrait_fades_out_at_its_sides() {
-        let (w, h) = (40, 30);
-        let frame = Frame { width: w, height: h, pixels: vec![Some(0xffff); w * h] };
-        let (_, shape) = upscaler_input(&frame, true);
+    fn large_portraits_fade_out_at_their_sides() {
+        let opaque = |(w, h): (usize, usize)| Frame { width: w, height: h, pixels: vec![Some(0xffff); w * h] };
+        let (w, h) = (86, 90);
+        let (_, shape) = upscaler_input(&opaque((w, h)));
         let alpha = |x: usize, y: usize| shape[(y * w + x) * 4];
-        assert_eq!(alpha(20, 15), 255);
-        assert!(alpha(0, 15) < 10 && alpha(20, h - 1) < 10);
-        assert!((0..8).all(|x| alpha(x, 15) < alpha(x + 1, 15)));
-        assert_eq!(alpha(8, 15), 255);
-        let (_, kept) = upscaler_input(&frame, false);
+        assert_eq!(alpha(43, 45), 255);
+        assert!(alpha(0, 45) < 10 && alpha(43, h - 1) < 10);
+        assert!((0..7).all(|x| alpha(x, 45) < alpha(x + 1, 45)));
+        assert_eq!(alpha(8, 45), 255);
+        let (_, kept) = upscaler_input(&opaque((39, 47)));
         assert!(kept.chunks(4).all(|p| p[0] == 255));
     }
 }
