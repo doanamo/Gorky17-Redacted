@@ -427,6 +427,9 @@ pub struct State {
     /// --no-smooth-fonts: the pixel fonts' letters magnified as the game drew them, not drawn
     /// again in matching fonts at the window's resolution (render/fonts.rs).
     pub original_fonts: bool,
+    /// --no-upscale-interface: the interface painted with the sharp filter, not upscaled by
+    /// MetalFX (render/interface.rs).
+    pub upscale_interface: bool,
     /// --no-upscale-portraits: the portraits magnified as the game drew them, not drawn again
     /// upscaled by MetalFX at the window's resolution (render/portraits.rs).
     pub upscale_portraits: bool,
@@ -1028,6 +1031,7 @@ fn game() {
         original_blood: !on("--blood-mist"),
         original_text_edges: !on("--crisp-text"),
         original_fonts: !on("--smooth-fonts"),
+        upscale_interface: on("--upscale-interface"),
         upscale_portraits: on("--upscale-portraits"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),

@@ -39,11 +39,12 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--no-smooth-popups`.
 
 ## Picture
-- **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX, the interface with the sharp filter. `render/renderer.rs`, `display.rs`. Off: `--no-metal` (`--msaa`, `--filter`, `--no-perspective-textures`).
+- **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX (the interface: "Upscaled interface"). `render/renderer.rs`, `display.rs`. Off: `--no-metal` (`--msaa`, `--filter`, `--no-perspective-textures`).
 - **Render scale**: 3D drawn at about 1440 lines (960 in Low Power Mode), upscaled bicubic; the interface stays native. `render/scale.rs`. Off: `--render-scale off` (`auto|RATIO|HEIGHTp`, `--metal-scale`, `--upscale-filter`, `--upscale-sharpness`).
 - **Upscaled textures**: 3D textures 4x by MetalFX with mipmaps. `render/textures/upscale.rs`. Off: `--no-upscale-textures` (`--texture-scale 1|2|4`).
 - **Sharp 3D text**: turn texts, floating battle texts and status labels with smooth letter edges at any size, prepared while loading so the first damage number doesn't stall. `text_edges.rs`. Off: `--no-crisp-text`.
 - **Smooth fonts**: the dialogues', tooltips', inventory's, level-up screen's and battle texts' pixel letters and digits drawn again at the screen's resolution in matching fonts (Jura, and Josefin Sans for the large teal digits, with their bevel), in the same places, sizes and colours; F1 shows the original's. `render/fonts.rs`. Off: `--no-smooth-fonts`.
+- **Upscaled interface**: the interface (the battle panel, menus over the 3D scene, inventory, map, dialogues, load and save) upscaled by MetalFX with smooth outlines over the 3D picture, apart from the portraits and the background's filter. `render/interface.rs`. Off: `--no-upscale-interface`.
 - **Upscaled portraits**: character portraits upscaled by MetalFX to the screen's pixels, with smooth outlines, fading out where the frame cuts off the shoulders; the battle panel's cut from the finer dialogue portraits; what the game draws over them stays on top; F1 shows the original's. `render/portraits.rs`. Off: `--no-upscale-portraits`.
 - **New facing-arrow texture**: smooth and symmetrical, in the game's style. `render/textures/arrow.rs`. Off: `--no-smooth-arrows`.
 - **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `render/renderer.rs`. Off: `--no-clean-edges`.

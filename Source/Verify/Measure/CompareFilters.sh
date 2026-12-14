@@ -1,9 +1,10 @@
 #!/bin/bash
-# The same battle frame with each filter for the game's 2D picture (sharp, MetalFX), at the
-# full-size twin's resolution: the whole frame and the battle panel cut out, as PNG, to compare
-# how the UI looks. Deterministic battle repro (ReproBattle.sh), frame FRAME (default 1200).
+# The same battle frame with each filter for the game's 2D picture, at the full-size twin's
+# resolution: the whole frame and the battle panel cut out, as PNG, to compare how the UI looks.
+# sharp: all sharp; metalfx: MetalFX for the background, the interface sharp
+# (--no-upscale-interface); interface: MetalFX for both (the defaults). Deterministic battle repro (ReproBattle.sh), frame FRAME (default 1200).
 # Usage: Source/Verify/Measure/CompareFilters.sh [scale, default 3.5]
-# Output: Build/Logs/CompareFilters/<filter>_frame.png, <filter>_panel.png, <filter>_panel_zoom.png
+# Output: Build/Logs/CompareFilters/<variant>_frame.png, <filter>_panel.png, <filter>_panel_zoom.png
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
@@ -12,9 +13,14 @@ frame=${FRAME:-1200}
 D=Build/Logs/CompareFilters
 rm -rf "$D"; mkdir -p "$D"
 f6=$(printf '%06d' "$frame")
-for filter in sharp metalfx; do
+for filter in sharp metalfx interface; do
+    case $filter in
+        sharp) options=(--filter sharp --no-upscale-interface) ;;
+        metalfx) options=(--filter metalfx --no-upscale-interface) ;;
+        interface) options=(--filter metalfx --upscale-interface) ;;
+    esac
     mkdir -p "$D/$filter"
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" --filter "$filter" \
+    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" "${options[@]}" \
         --quit-after-frames "$frame" --save-screens "$D/$filter" --screens-every "$frame" > "$D/$filter.txt" 2>&1 || true
     full="$D/$filter/frame_${f6}_full.bmp"
     test -f "$full" || { echo "CompareFilters: no $full (log $D/$filter.txt)" >&2; exit 1; }

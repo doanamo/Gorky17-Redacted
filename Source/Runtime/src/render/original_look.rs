@@ -184,6 +184,7 @@ fn with_original_state(draw: impl FnOnce()) {
         original_picture_edges = true,
         original_text_edges = true,
         original_fonts = true,
+        upscale_interface = false,
         upscale_portraits = false,
         original_status_label = true,
         original_unit_info = true,

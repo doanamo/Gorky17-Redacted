@@ -639,3 +639,14 @@ fragment float4 fragment_paint_overlay(Plain in [[stage_in]], const device uint 
     float4 bottom = mix(overlay_tap(pixels, i + int2(0, 1)), overlay_tap(pixels, i + int2(1, 1)), w.x);
     return mix(top, bottom, w.y);
 }
+
+// The interface over the 3D scene upscaled by MetalFX (render/interface.rs): its colours and its
+// shape, each upscaled to the twin's size, read at this twin pixel; premultiplied by the shape,
+// which reaches past the written pixels where the outline is smoothed.
+fragment float4 fragment_paint_overlay_upscaled(Plain in [[stage_in]], texture2d<float> colour [[texture(0)]],
+                                                texture2d<float> shape [[texture(1)]]) {
+    uint2 p = uint2(in.position.xy);
+    float a = saturate(shape.read(p).r);
+    if (a < 0.5 / 255.0) discard_fragment();
+    return float4(saturate(colour.read(p).rgb) * a, a);
+}
