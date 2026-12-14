@@ -32,6 +32,11 @@
 //!   heroes, the cheapest items per point). A big bag with many badly hurt heroes can need more
 //!   work than `SEARCH_BUDGET` allows; the best plan found by then is used (the tests pin such a
 //!   case). The plan is kept until a health or an item changes.
+//! - **Whose items:** the plan only says how many of each kind of item each hero gets; which
+//!   bag gives each is chosen afterwards: the bag that holds the most of its kind, then the most
+//!   healing of all kinds, then the first hero's. The heals of one kind thus alternate between
+//!   bags that hold equally many, and the party's items stay shared out evenly rather than one
+//!   bag being emptied first.
 //! - **The tooltip** is "Heal the party +N HP" (`texts.txt`), N the plan's total (while a
 //!   click's heals play, what they still give).
 //! - **A click** (the panel calls `push_mode_enter`) makes the plan and applies it through the
@@ -74,10 +79,11 @@ const STEP_TICKS: u32 = 8;
 /// At most this many objects are walked in the level's list (a guard against a broken list).
 const MAX_OBJECTS: usize = 100_000;
 
-/// One heal: `user` uses `item` on `target`, which gains `amount`.
+/// One heal: `user` uses `item`, from `owner`'s bag, on `target`, which gains `amount`.
 #[derive(Clone, Copy)]
 struct Heal {
     user: Hero,
+    owner: Hero,
     target: Hero,
     item: Item,
     amount: i32,
@@ -124,24 +130,25 @@ fn plan() -> Vec<Heal> {
     let party = party();
     let healer = party.iter().copied().find(|h| h.id().get() == HEALER_ID);
     let names: Vec<(Hero, Vec<u8>)> = party.iter().filter_map(|&h| Some((h, h.name()?.to_bytes()))).collect();
-    // The items, each with its value and user. Id and deleted mark are every object's: they are
+    // The items, each with its value, user and owner. Id and deleted mark are every object's: they are
     // checked before asking the game whether the object is an item.
-    let mut stock: Vec<(Item, i32, Hero)> = world::objects(MAX_OBJECTS)
+    let mut stock: Vec<(Item, i32, Hero, Hero)> = world::objects(MAX_OBJECTS)
         .filter(|o| HEALS.contains(&o.id().get()) && o.deleted().get() == 0)
         .filter_map(WorldObject::as_item)
         .filter(|&i| usable(i))
         .filter_map(|i| {
             let owner = i.owner().get_checked()?;
             let (hero, _) = names.iter().find(|(_, n)| owner.eq_ignore_ascii_case(n))?;
-            Some((i, i.healing().get_checked()?.get(), healer.unwrap_or(*hero)))
+            Some((i, i.healing().get_checked()?.get(), healer.unwrap_or(*hero), *hero))
         })
         .collect();
     // Weakest first; equal ones keep the level's object order (a stable sort).
-    stock.sort_by_key(|&(_, v, _)| v);
+    stock.sort_by_key(|&(_, v, _, _)| v);
     let hurt: Vec<(Hero, (i32, i32))> = party.iter().filter_map(|&h| health(h).filter(|&(hp, max)| hp > 0 && hp < max).map(|v| (h, v))).collect();
     let healths: Vec<(i32, i32)> = hurt.iter().map(|&(_, v)| v).collect();
-    let items: Vec<(i32, i32)> = stock.iter().map(|&(_, v, user)| (amount(user, v), v)).collect();
-    let shared = {
+    let items: Vec<(i32, i32)> = stock.iter().map(|&(_, v, user, _)| (amount(user, v), v)).collect();
+    let owners: Vec<usize> = stock.iter().map(|&(_, _, _, owner)| party.iter().position(|&h| h == owner).unwrap_or(0)).collect();
+    let mut shared = {
         let mut cache = PLAN_CACHE.lock().unwrap();
         match cache.as_ref() {
             Some((h, i, plan)) if *h == healths && *i == items => plan.clone(),
@@ -152,13 +159,35 @@ fn plan() -> Vec<Heal> {
             }
         }
     };
+    balance(&items, &owners, &mut shared);
     shared
         .into_iter()
         .map(|(hero, i)| {
-            let (item, _, user) = stock[i];
-            Heal { user, target: hurt[hero].0, item, amount: items[i].0 }
+            let (item, _, user, owner) = stock[i];
+            Heal { user, owner, target: hurt[hero].0, item, amount: items[i].0 }
         })
         .collect()
+}
+
+/// Chooses whose items the plan (hero, item) uses (see the top of the file): each heal keeps its
+/// kind of item (amount and value) but takes it from the owner (`owners`, one per item) that holds
+/// the most items of that kind still unused, then the most healing of all kinds, then the first
+/// owner; within a bag, the first item.
+fn balance(items: &[(i32, i32)], owners: &[usize], plan: &mut [(usize, usize)]) {
+    let mut left = vec![true; items.len()];
+    for heal in plan.iter_mut() {
+        let kind = items[heal.1];
+        let held = |owner: usize, of_kind: bool| -> i64 {
+            (0..items.len()).filter(|&i| left[i] && owners[i] == owner && (!of_kind || items[i] == kind)).map(|i| if of_kind { 1 } else { items[i].1 as i64 }).sum()
+        };
+        let pick = (0..items.len())
+            .filter(|&i| left[i] && items[i] == kind)
+            .min_by_key(|&i| (std::cmp::Reverse(held(owners[i], true)), std::cmp::Reverse(held(owners[i], false)), owners[i], i));
+        if let Some(i) = pick {
+            left[i] = false;
+            heal.1 = i;
+        }
+    }
 }
 
 /// Whether any item can heal anyone without going past a maximum (the button's test, cheaper
@@ -690,10 +719,11 @@ pub fn tick() {
         }
         let used = use_healing_item(heal.user, heal.target, heal.item);
         eprintln!(
-            "gorky17: walk heal: {} +{} (item {}, used by {}){}",
+            "gorky17: walk heal: {} +{} (item {} from {}, used by {}){}",
             heal.target.name_text(),
             heal.amount,
             heal.item.id().get(),
+            heal.owner.name_text(),
             heal.user.name_text(),
             if used == 0 { ": refused" } else { "" }
         );
@@ -909,7 +939,7 @@ pub fn draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{best_set, share_out, worth};
+    use super::{balance, best_set, share_out, worth};
 
     fn total(items: &[(i32, i32)], set: &[usize]) -> i32 {
         set.iter().map(|&i| items[i].0).sum()
@@ -934,6 +964,30 @@ mod tests {
             health[h] += items[i].0;
         }
         health
+    }
+
+    #[test]
+    fn items_taken_from_the_fullest_bag() {
+        // Kinds: tape (30) and food (20); owners 0, 1 and 2.
+        let items = [(30, 30), (30, 30), (30, 30), (30, 30), (30, 30), (20, 20), (20, 20)];
+        let owners = [0, 0, 0, 1, 1, 2, 2];
+        // Four tapes: the first from the bag with three, then turns between equal bags.
+        let mut plan = vec![(0, 0), (0, 0), (1, 0), (1, 0)];
+        balance(&items, &owners, &mut plan);
+        let from: Vec<usize> = plan.iter().map(|&(_, i)| owners[i]).collect();
+        assert_eq!(from, vec![0, 0, 1, 0]);
+        // Each item once, each heal its own kind and hero.
+        let mut used: Vec<usize> = plan.iter().map(|&(_, i)| i).collect();
+        used.sort_unstable();
+        used.dedup();
+        assert_eq!(used.len(), 4);
+        assert!(plan.iter().all(|&(_, i)| items[i] == (30, 30)));
+        assert_eq!(plan.iter().map(|&(h, _)| h).collect::<Vec<_>>(), vec![0, 0, 1, 1]);
+        // Equal counts of a kind: the bag with more healing in all gives first.
+        let items = [(20, 20), (20, 20), (80, 80)];
+        let mut plan = vec![(0, 0)];
+        balance(&items, &[0, 1, 1], &mut plan);
+        assert_eq!(plan, vec![(0, 1)]);
     }
 
     #[test]
