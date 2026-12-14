@@ -345,8 +345,8 @@ pub fn weapon_skills_open();
 #[game_function(0x004a_f110, thiscall, sure, hook = replace)]
 pub fn weapon_skills_update(this: WeaponSkillsPopup) -> u32;
 
-/// Draws the weapon skills popup (the hero's portrait and name, the weapons with their levels, a scroll bar); battle_panel_draw calls it first when 0x6c6249 is set.
-#[game_function(0x004a_f450, thiscall, sure)]
+/// Draws the weapon skills popup (the hero's portrait and name, the weapons with their levels, a scroll bar); battle_panel_draw calls it first when 0x6c6249 is set, the inventory screen over its bag; hooked (fonts.rs: its text ignores the bag's item pictures under it).
+#[game_function(0x004a_f450, thiscall, sure, hook = replace)]
 pub fn weapon_skills_draw(this: WeaponSkillsPopup);
 
 /// Opens the battle panel's character stats popup (thiscall on 0x6c5fd0; x 450, y 60): it slides in from the right edge; battle_panel_update calls it for the chart button, flag 0x6c624a.

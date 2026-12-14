@@ -274,6 +274,10 @@ pub fn install() {
         panel::stats_popup_update::replace(popup_slide::update_stats),
         panel::weapon_skills_update::replace(popup_slide::update_weapon_skills),
         panel::stats_popup_draw::replace(widescreen::level_up_draw),
+        panel::weapon_skills_draw::replace(|this| {
+            fonts::over_item_pictures(|| panel::weapon_skills_draw::original(this));
+            Flow::Done(())
+        }),
         battle::game_over_start::replace(widescreen::game_over_start),
         canvas::draw_menu_text::replace(|this, x, y, text, scale, colour, flag| {
             if bare_screen::label_hidden() {
