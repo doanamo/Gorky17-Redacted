@@ -481,6 +481,8 @@ struct BackgroundMap {
     /// The depth picture as the game's 16-bit values (R16 unorm, the map's size), and a copy for
     /// the CPU's few readers (`scenery_depth`). None: the location has none of the map's size.
     depths: Option<(Texture, Vec<u16>)>,
+    /// The depths upscaled as the colours (`upscale_depths`), which the depth twin gets.
+    fine_depths: Option<Texture>,
 }
 
 /// The background's depths drawn from the map this frame (`plane_depths`): where, and the world
@@ -523,6 +525,8 @@ pub struct Renderer {
     plane_depth: Pipeline,
     /// The scenery's depths for the shadow pass from the map (`scenery_values`).
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    /// The background's depths upscaled, guided by its colours (`make_background_map`).
+    depth_upscale: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     paint_overlay: Pipeline,
     /// The interface over the 3D scene from MetalFX's upscales of it (render/interface.rs).
     paint_overlay_upscaled: Pipeline,
@@ -756,6 +760,9 @@ impl Renderer {
         let plane_scenery = device
             .newComputePipelineStateWithFunction_error(&*function(&library, "plane_scenery")?)
             .map_err(|e| format!("no pipeline plane_scenery: {e}"))?;
+        let depth_upscale = device
+            .newComputePipelineStateWithFunction_error(&*function(&library, "upscale_depths")?)
+            .map_err(|e| format!("no pipeline upscale_depths: {e}"))?;
         let overlay_pipeline = |fragment: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -839,6 +846,7 @@ impl Renderer {
             plane,
             plane_depth,
             plane_scenery,
+            depth_upscale,
             paint_overlay,
             paint_overlay_upscaled,
             targets: Vec::new(),
@@ -2738,7 +2746,7 @@ impl Renderer {
     /// frame's depths, the shadow pass and the CPU's readers take the scenery's depths from the
     /// map and those (`scenery_values`, `scenery_depth`), not from guest memory.
     pub fn plane_depths(&mut self, target: Mem, depth: Mem, camera: [i32; 2], clip: [i32; 4], locked: bool) -> bool {
-        let Some(map) = self.background_map.as_ref().and_then(|m| m.depths.as_ref()).map(|d| d.0.clone()) else { return false };
+        let Some(map) = self.background_map.as_ref().and_then(|m| m.fine_depths.clone().or_else(|| m.depths.as_ref().map(|d| d.0.clone()))) else { return false };
         let Some(params) = self.plane_params(camera, clip) else { return false };
         if locked {
             fill_picture(depth.pixels, depth.pitch, PLANE_DEPTH_FILL);
@@ -2763,6 +2771,11 @@ impl Renderer {
         true
     }
 
+    /// Whether the depth twin's background depths this frame are upscaled (the shadow pass).
+    pub fn fine_scenery(&self) -> bool {
+        self.plane_depth_state.is_some() && self.background_map.as_ref().is_some_and(|m| m.fine_depths.is_some())
+    }
+
     /// The background is drawn by the game's blit this frame (the zoom, another filter): the
     /// scenery's depths are guest memory's again.
     pub fn plane_off(&mut self) {
@@ -2780,6 +2793,33 @@ impl Renderer {
             encoder.setFragmentBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of_val(params), 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
+    }
+
+    /// Encodes the upscale of the depth picture `low` (R16, the map's size) `scale` times into
+    /// `commands`, guided by the colours as the game has them (`colours`) and as MetalFX upscaled
+    /// them (`fine_colours`): `upscale_depths`. None if no texture for it.
+    fn encode_depth_upscale(&self, commands: &CommandBuffer, low: &Texture, colours: &Texture, fine_colours: &Texture, scale: usize) -> Option<Texture> {
+        let (w, h) = (low.width() * scale, low.height() * scale);
+        let out = texture(&self.device, MTLPixelFormat::R16Unorm, w, h, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
+        // `DepthUpscale`: the scale, the depths one surface spans (two of the depth picture's
+        // steps on a floor, as the shadow pass's smoothing takes them), the place's weight against
+        // the colours' (a tie-break).
+        #[repr(C)]
+        struct Params(u32, f32, f32, f32);
+        let params = Params(scale as u32, 2.0 * 220.0 / 65535.0, 0.02, 0.0);
+        let encoder = commands.computeCommandEncoder()?;
+        encoder.setComputePipelineState(&self.depth_upscale);
+        // SAFETY: the kernel's textures 0 to 3 and buffer 0.
+        unsafe {
+            encoder.setTexture_atIndex(Some(low), 0);
+            encoder.setTexture_atIndex(Some(colours), 1);
+            encoder.setTexture_atIndex(Some(fine_colours), 2);
+            encoder.setTexture_atIndex(Some(&out), 3);
+            encoder.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
+        }
+        encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
+        encoder.endEncoding();
+        Some(out)
     }
 
     /// The scenery's depth at game pixel (`x`, `y`) as the game's Z-buffer `z` would hold it:
@@ -2821,12 +2861,8 @@ impl Renderer {
         unsafe { blit.copyFromTexture_toTexture(&input, &source) };
         blit.endEncoding();
         upscaler.encode_into(&commands, &source, &output);
-        commands.commit();
-        if self.log {
-            eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
-        }
-        self.committed("background map", &commands);
-        // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them.
+        // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
+        // and upscaled as the colours, guided by them (`upscale_depths`), for the depth twin.
         let depths = depths.filter(|d| d.len() == w * h).and_then(|d| {
             let t = texture(&self.device, MTLPixelFormat::R16Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
@@ -2834,7 +2870,16 @@ impl Renderer {
             unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(d.as_ptr() as *mut _).unwrap(), w * 2) };
             Some((t, d))
         });
-        Some(BackgroundMap { key, size, twins: self.size, texture: output, depths })
+        let fine_depths = match (&depths, scale > 1) {
+            (Some((low, _)), true) => self.encode_depth_upscale(&commands, low, &input, &output, scale),
+            _ => None,
+        };
+        commands.commit();
+        if self.log {
+            eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
+        }
+        self.committed("background map", &commands);
+        Some(BackgroundMap { key, size, twins: self.size, texture: output, depths, fine_depths })
     }
 
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,

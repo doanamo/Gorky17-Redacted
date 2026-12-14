@@ -997,6 +997,10 @@ struct ShadowParams {
     lit_scale: f32,
     body: f32,
     light_at: [f32; 4],
+    /// Not 0 while the background's depths are upscaled (background_plane.rs): a pixel is a
+    /// character only in front of the scenery's depths around it, not just its game pixel's.
+    fine_scenery: u32,
+    unused: [u32; 3],
 }
 
 /// Replace hook on `shadow_fill_casters` (`f_0041a8c0`, thiscall, `ret 8`): after each object's
@@ -1085,6 +1089,8 @@ pub fn shadow_pass_instead() -> Flow {
                 Light::Point(p) => [p[0], p[1], p[2], 1.0],
                 Light::Direction(d) => [d[0], d[1], d[2], 0.0],
             },
+            fine_scenery: m.fine_scenery() as u32,
+            unused: [0; 3],
         };
         // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
         let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };

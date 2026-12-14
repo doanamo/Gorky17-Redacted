@@ -220,18 +220,63 @@ fragment Depth fragment_paint_depth(Plain in [[stage_in]], const device float *d
     return o;
 }
 
-// The location's background's depths drawn from its whole depth map (background_plane.rs), as
-// the game's blit would write them: each game pixel's depth (`depths`, the map's 16-bit values,
-// nearest) at the camera's whole-pixel position `camera`, moved with the world, inside the
-// blit's clip rectangle and the map only (the colour plane's `Plane`).
+// The location's background's depths drawn from its whole depth map (background_plane.rs): at
+// the camera's whole-pixel position `camera`, moved with the world, inside the blit's clip
+// rectangle and the map only (the colour plane's `Plane`), each twin pixel's depth from `depths`
+// (the map's depths upscaled by `upscale_depths`, or the game's own values), nearest.
 fragment Depth fragment_plane_depth(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
                                     texture2d<float> depths [[texture(0)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
     float2 at = p.camera + game;
     if (any(game < p.clip_from) || any(game >= p.clip_to) || any(at < 0.0) || any(at >= p.map_size)) discard_fragment();
+    float2 scale = float2(depths.get_width(), depths.get_height()) / p.map_size;
     Depth o;
-    o.depth = depths.read(uint2(at)).r;
+    o.depth = depths.read(min(uint2(at * scale), uint2(depths.get_width() - 1, depths.get_height() - 1))).r;
     return o;
+}
+
+// The background's depths upscaled `scale` times, once per location (background_plane.rs), guided
+// by its colours upscaled by MetalFX (`fine_colours`, the same size as `out`): each fine pixel
+// sits among the 2 x 2 nearest game pixels. Where their depths lie within `near` of each other (one
+// surface: a floor, a wall) it gets their bilinear blend, which also smooths the depth picture's
+// steps; across an edge (an object in front of what is behind it) the depth of the one whose
+// colour (`colours`, the game's) is nearest the fine pixel's, the nearer in place on a tie, so the
+// depth's edge follows the colours' edge as MetalFX drew it. Never a depth outside the four's range.
+struct DepthUpscale { uint scale; float near; float spatial; float unused; };
+kernel void upscale_depths(texture2d<float> depths [[texture(0)]], texture2d<float> colours [[texture(1)]],
+                           texture2d<float> fine_colours [[texture(2)]], texture2d<float, access::write> out [[texture(3)]],
+                           constant DepthUpscale &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
+    if (q.x >= out.get_width() || q.y >= out.get_height()) return;
+    int2 last = int2(depths.get_width() - 1, depths.get_height() - 1);
+    float2 t = (float2(q) + 0.5) / float(p.scale) - 0.5;
+    int2 i = int2(floor(t));
+    float2 f = t - floor(t);
+    uint2 at[4] = { uint2(clamp(i, int2(0), last)), uint2(clamp(i + int2(1, 0), int2(0), last)),
+                    uint2(clamp(i + int2(0, 1), int2(0), last)), uint2(clamp(i + int2(1, 1), int2(0), last)) };
+    float w[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
+    float d[4];
+    float lo = 1.0, hi = 0.0;
+    for (int k = 0; k < 4; k++) {
+        d[k] = depths.read(at[k]).r;
+        lo = min(lo, d[k]);
+        hi = max(hi, d[k]);
+    }
+    float z = 0.0;
+    if (hi - lo <= p.near) {
+        for (int k = 0; k < 4; k++) z += w[k] * d[k];
+    } else {
+        float3 c = fine_colours.read(q).rgb;
+        float best = 1e9;
+        for (int k = 0; k < 4; k++) {
+            float3 e = colours.read(at[k]).rgb - c;
+            float score = dot(e, e) + p.spatial * (1.0 - w[k]);
+            if (score < best) {
+                best = score;
+                z = d[k];
+            }
+        }
+    }
+    out.write(float4(z), q);
 }
 
 // The scenery's depths for the shadow pass (render/shadows/map.rs) as the game's Z-buffer would
@@ -266,6 +311,7 @@ struct ShadowParams {
     uint feet; float factor; float max_radius; float map_size;
     uint debug; float inv_range; float lit_scale; float body;   // --shadow-debug; 1 / the map's depth range (camera units); facing buffer pixels per game pixel
     float4 light_at;                       // the light: a point (w 1) or toward it (w 0), camera space
+    uint fine_scenery; uint unused[3];     // the scenery's depths upscaled (background_plane.rs)
 };
 float4 light_clip(constant ShadowParams &s, float3 p) {
     return float4(dot(s.light[0].xyz, p) + s.light[0].w, dot(s.light[1].xyz, p) + s.light[1].w,
@@ -340,6 +386,15 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     uint2 gp = game_pixel(g);
     // In front of the scenery's own depth: a character (its depth is the camera depth).
     float zs = scenery[gp.y * GAME_COLS + gp.x];
+    if (s.fine_scenery != 0) {
+        // Upscaled scenery depths lie within the range of the game pixels around (blended on a
+        // surface, a neighbour's at an edge): a character only in front of all of them.
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++) {
+                uint2 n = uint2(clamp(int2(gp) + int2(x, y), int2(0), int2(GAME_LAST, 479)));
+                zs = min(zs, scenery[n.y * GAME_COLS + n.x]);
+            }
+    }
     bool character = d < zs - 0.0002;
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
     float camera_depth = character ? d / 0.998 : scenery_depth(g, s, feet, smooth);
