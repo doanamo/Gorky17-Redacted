@@ -38,6 +38,10 @@ pub fn pump_messages();
 #[game_function(0x0040_1f20, untyped, guess)]
 pub fn exit_with_message();
 
+/// The game's clock in seconds (QueryPerformanceCounter over its frequency, or timeGetTime's milliseconds); the location caption's fade is timed by it.
+#[game_function(0x0040_2c00, cdecl, sure)]
+pub fn seconds() -> f64;
+
 /// Adds a function to the window procedure's handler list (0x535780, count 0x535884); each sees every message first.
 #[game_function(0x0040_3c60, untyped, sure)]
 pub fn add_message_handler();

@@ -1,0 +1,159 @@
+//! The location caption ("gdzieś w Polsce, 14 sierpnia 2009", on arrival in the first location)
+//! drawn as text at the window's resolution in a typewriter font (Direct3D on Metal;
+//! `--no-smooth-fonts` for the game's own). The game's caption is a picture: a frame of
+//! `intro.spr`, a 640×40 opaque black strip with the text in it (a frame for each caption, each
+//! release with its own), drawn at the screen's
+//! bottom (`draw_sprite_frame`, x 0, y 440) from 2 to 8 seconds after the Signature command;
+//! `signature_draw` lays a black quad over it that fades it in and out. The window could only
+//! magnify its small letters.
+//!
+//! **The change:** the hook draws the strip without its text (the frame's background colour)
+//! and hands the caption's letters to the pixel fonts' renderer (render/fonts.rs, font
+//! `CAPTION`, TT2020) as if a pixel font had drawn them there: in the picture's colour, on its
+//! baseline, at its height and its typewriter's fixed step. The text comes from `texts.txt` in
+//! the release's language. The window draws letters over everything, the quad included, so each
+//! letter's colour is darkened as the quad darkens the strip. A frame without a text of ours, or
+//! a picture of another shape, is drawn as the game draws it.
+
+use bridge::Flow;
+use bridge::location::{SIGNATURE_SPRITES, SIGNATURE_START};
+use bridge::program::seconds;
+use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet};
+
+use crate::game::texts;
+use crate::platform::mac::cursor::guest_frame;
+use crate::render::fonts::{self, CAPTION, Drawn, Letter};
+
+/// The caption pictures' size.
+const WIDTH: usize = 640;
+const HEIGHT: usize = 40;
+/// Where the pictures' text lies, in their pixels: the first letter's left edge, the step from
+/// one letter to the next (a typewriter's: every letter as wide), the baseline (the row under
+/// the capitals' feet), the capitals' and the small letters' heights.
+const LEFT: i32 = 17;
+const STEP: i32 = 9;
+const BASELINE: f32 = 16.0;
+const CAP_HEIGHT: f32 = 11.0;
+const X_HEIGHT: f32 = 8.0;
+
+/// The text of each frame of `intro.spr`: frame 0 ("somewhere in Russia, 25 September 2008")
+/// is never shown, only frame 1 (`Signature(1)` in 01_port.lev).
+const TEXTS: [Option<&str>; 2] = [None, Some(texts::CAPTION_POLAND)];
+
+/// How much of the caption shows `t` seconds after the Signature command: the opposite of
+/// `signature_draw`'s quad (it fades in from 2 to 3 seconds and out from 7 to 8).
+fn visible(t: f32) -> f32 {
+    (t - 2.0).min(8.0 - t).clamp(0.0, 1.0)
+}
+
+/// RGB 565 `colour` darkened to `by` (0 black, 1 as it is).
+fn darkened(colour: u16, by: f32) -> u16 {
+    let scale = |v: u16, max: u16| ((v as f32 * by).round() as u16).min(max);
+    scale(colour >> 11, 31) << 11 | scale(colour >> 5 & 63, 63) << 5 | scale(colour & 31, 31)
+}
+
+/// The colour of a caption picture's text: its most frequent colour after its background's.
+fn ink(pixels: &[Option<u16>], background: u16) -> Option<u16> {
+    let mut counts = std::collections::HashMap::new();
+    for &p in pixels.iter().flatten().filter(|&&p| p != background) {
+        *counts.entry(p).or_insert(0usize) += 1;
+    }
+    counts.into_iter().max_by_key(|&(colour, n)| (n, colour)).map(|(colour, _)| colour)
+}
+
+/// Hook on `draw_sprite_frame`, for the caption's pictures.
+pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> Flow {
+    if part.is_some() || !fonts::enabled() || SIGNATURE_SPRITES.get() != Some(set) {
+        return Flow::RunOriginal;
+    }
+    let state = crate::state();
+    let Some(&Some(key)) = TEXTS.get(frame as usize) else { return Flow::RunOriginal };
+    let text: Vec<char> = state.texts.get(key).iter().map_while(|&b| state.texts.character(b)).collect();
+    let Some(f) = guest_frame(set, frame) else { return Flow::RunOriginal };
+    let (Some(Some(background)), true) = (f.pixels.first().copied(), (f.width, f.height) == (WIDTH, HEIGHT)) else {
+        return Flow::RunOriginal;
+    };
+    let Some(colour) = ink(&f.pixels, background) else { return Flow::RunOriginal };
+    if fonts::measure_caption(BASELINE, CAP_HEIGHT, X_HEIGHT, STEP as f32).is_none() {
+        return Flow::RunOriginal;
+    }
+    let pitch = SPRITE_TARGET.pitch().get();
+    let Some((panel, row, column)) = SPRITE_TARGET.start().and_then(|s| fonts::in_picture(s, pitch)) else {
+        return Flow::RunOriginal;
+    };
+    // The strip without its text.
+    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
+    let inside = |px: i32, py: i32| (clip[0]..=clip[2]).contains(&px) && (clip[1]..=clip[3]).contains(&py);
+    for py in y..y + HEIGHT as i32 {
+        for px in x..x + WIDTH as i32 {
+            if let (true, Some(p)) = (inside(px, py), SPRITE_TARGET.pixel(px, py)) {
+                p.set(background);
+            }
+        }
+    }
+    // Its letters, each in a cell of the strip one step wide whose pixels are its ink (all of
+    // them the background, which the renderer gives back as it takes the letter out).
+    let t = (seconds() as f32) - SIGNATURE_START.get();
+    let colour = darkened(colour, visible(t));
+    for (i, (&char, &code)) in text.iter().zip(state.texts.get(key)).enumerate() {
+        let left = x + LEFT + STEP * i as i32;
+        let cell: Vec<(i16, i16, u16, u16)> = (0..HEIGHT as i32)
+            .flat_map(|dy| (0..STEP).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| inside(left + dx, y + dy))
+            .map(|(dx, dy)| (dx as i16, dy as i16, background, background))
+            .collect();
+        if cell.is_empty() {
+            continue;
+        }
+        let letter = Letter {
+            x: left + column,
+            y: y + row,
+            width: STEP,
+            height: HEIGHT as i32,
+            clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
+            font: CAPTION,
+            code,
+            char,
+            colour,
+            limit: i32::MAX,
+        };
+        fonts::add_drawn(Drawn { pitch, panel, letter, ink: cell });
+    }
+    Flow::Done(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ab_glyph::Font;
+
+    #[test]
+    fn the_caption_fades_as_the_game_s_quad() {
+        assert_eq!(visible(1.9), 0.0);
+        assert_eq!(visible(2.5), 0.5);
+        assert_eq!(visible(5.0), 1.0);
+        assert_eq!(visible(7.75), 0.25);
+        assert_eq!(visible(8.1), 0.0);
+    }
+
+    #[test]
+    fn the_font_has_every_letter_of_the_caption_in_every_language() {
+        let face = fonts::face(CAPTION).expect("the captions' font");
+        for language in ["de", "en", "es", "fr", "pl", "ru"] {
+            let texts = texts::Texts::for_language(language);
+            for key in TEXTS.iter().flatten() {
+                for &byte in texts.get(key) {
+                    let c = texts.character(byte).unwrap_or_else(|| panic!("{key} {language}: a byte its code page lacks"));
+                    assert_ne!(face.glyph_id(c).0, 0, "{key} {language}: no {c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn darkened_colours_keep_their_hue() {
+        assert_eq!(darkened(0x03ae, 1.0), 0x03ae);
+        assert_eq!(darkened(0x03ae, 0.0), 0);
+        assert_eq!(darkened(0xffff, 0.5), (16 << 11) | (32 << 5) | 16);
+    }
+}

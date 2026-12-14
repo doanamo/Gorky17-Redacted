@@ -220,10 +220,14 @@ pub fn install() {
                 studies::trace_sprite(set, x, y, frame);
             }
             // The slot picture's frame moved (wide_menu.rs), then the panel's marks (they never
-            // take the call), the portraits (render/portraits.rs), then the cursor.
+            // take the call), the portraits (render/portraits.rs), the location captions
+            // (render/caption.rs), then the cursor.
             let moved = wide_menu::slot_picture_x(x);
             portrait::bars(set, moved, y, frame, part);
             if let done @ Flow::Done(()) = crate::render::portraits::draw(set, moved, y, frame, part) {
+                return done;
+            }
+            if let done @ Flow::Done(()) = crate::render::caption::draw(set, moved, y, frame, part) {
                 return done;
             }
             match cursor::draw(set, moved, y, frame, part) {

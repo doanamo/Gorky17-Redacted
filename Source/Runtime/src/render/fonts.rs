@@ -52,11 +52,14 @@ pub struct Replacement {
 /// The first number of the sprite fonts here: the text fonts (`TextFont`) come first, then the
 /// sprite fonts (`SpriteFont`).
 pub const SPRITE: u8 = TEXT_FONT_COUNT as u8;
-/// The number of pixel fonts, text and sprite.
-pub const FONTS: u8 = SPRITE + SPRITE_FONT_COUNT as u8;
+/// The location captions' letters (render/caption.rs): pictures in the game, not a font.
+pub const CAPTION: u8 = SPRITE + SPRITE_FONT_COUNT as u8;
+/// The number of fonts drawn again: the pixel fonts, text and sprite, and the captions'.
+pub const FONTS: u8 = CAPTION + 1;
 
 /// The replacement of each pixel font: the text fonts 0 "01_credits", 1 "02_dialog",
-/// 2 "03_small", 3 "04_system", then the sprite fonts 4 "01_inv", 5 "02_HP", 6 "03_sejf".
+/// 2 "03_small", 3 "04_system", then the sprite fonts 4 "01_inv", 5 "02_HP", 6 "03_sejf", then
+/// the captions' typewriter letters.
 const REPLACEMENTS: [Option<Replacement>; FONTS as usize] = [
     None,
     // The dialogue's thin, squarish sans.
@@ -73,6 +76,8 @@ const REPLACEMENTS: [Option<Replacement>; FONTS as usize] = [
     Some(Replacement { data: JOSEFIN, weight: Some(400.0), bold: 0.0, shaded: true, instead: &[('1', 'I')] }),
     // The italic segment digits keep their own look.
     None,
+    // The captions' worn typewriter letters: TT2020's inked style E, as heavy as the picture's.
+    Some(Replacement { data: TT2020, weight: None, bold: 0.0, shaded: false, instead: &[] }),
 ];
 
 /// Jura (a variable font, weights 300-700): Latin with its accented letters and Cyrillic, every
@@ -82,6 +87,10 @@ const JURA: &[u8] = include_bytes!("../../fonts/Jura/Jura[wght].ttf");
 
 /// Josefin Sans (a variable font, weights 100-700): only its digits are used.
 const JOSEFIN: &[u8] = include_bytes!("../../fonts/JosefinSans/JosefinSans[wght].ttf");
+
+/// TT2020 (style E: worn, heavily inked typewriter letters): Latin with its accented letters
+/// and Cyrillic, like Jura.
+const TT2020: &[u8] = include_bytes!("../../fonts/TT2020/TT2020StyleE-Regular.ttf");
 
 /// The replacement fonts, ready to use (None for a font without one).
 fn faces() -> &'static [Option<FontRef<'static>>; FONTS as usize] {
@@ -110,7 +119,7 @@ fn glyph(font: u8, face: &FontRef<'static>, char: char) -> ab_glyph::GlyphId {
 }
 
 /// On: Direct3D on Metal draws the port's look, not `--no-smooth-fonts`.
-fn enabled() -> bool {
+pub fn enabled() -> bool {
     !crate::state().original_fonts && crate::state().direct3d && !crate::render::original_look::live()
 }
 
@@ -133,6 +142,8 @@ pub struct Metrics {
 enum Measured {
     Text(Glyph),
     Sprite(SpriteFont),
+    /// Given by the captions (`measure_caption`).
+    Caption,
 }
 
 /// Each pixel font's `Metrics`, measured when first drawn.
@@ -189,6 +200,18 @@ fn measure_sprite(number: u32) -> Option<Metrics> {
         (l.right().get() > l.left().get()).then(|| (l.advance().get() + spacing) as f32)
     })?;
     METRICS.lock().unwrap()[id as usize] = Some((Measured::Sprite(font), m));
+    Some(m)
+}
+
+/// The captions' metrics: `baseline`, `cap_height` and `x_height` as in the game's pictures, the
+/// letters `advance` apart (game pixels, a typewriter's fixed step).
+pub fn measure_caption(baseline: f32, cap_height: f32, x_height: f32, advance: f32) -> Option<Metrics> {
+    if let Some(m) = measured(CAPTION, Measured::Caption) {
+        return Some(m);
+    }
+    let mut m = Metrics { baseline, cap_height, x_height, width: 1.0, digits: false };
+    m.width = width_ratio(CAPTION, m, |_| Some(advance))?;
+    METRICS.lock().unwrap()[CAPTION as usize] = Some((Measured::Caption, m));
     Some(m)
 }
 
@@ -538,6 +561,16 @@ pub fn panel_end() -> Shown {
         shown.ink.push(d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect());
     }
     shown
+}
+
+/// A letter the port drew into the 640 picture itself (render/caption.rs), handed to the renderer
+/// as the game's are.
+pub fn add_drawn(drawn: Drawn) {
+    let mut all = if drawn.panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
+    if all.len() >= MAX_DRAWN {
+        all.clear();
+    }
+    all.push(drawn);
 }
 
 /// Takes the letters drawn into the locked picture, `pitch`-byte rows of `columns` × `rows`
@@ -906,7 +939,8 @@ mod tests {
     #[test]
     fn replacements_have_the_letters_of_every_release() {
         let letters = ('!'..='~').chain('À'..='ÿ').chain("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".chars()).chain('А'..='я').chain(['Ё', 'ё']);
-        for font in 0..FONTS {
+        // The captions' font draws only the captions' texts (render/caption.rs tests those).
+        for font in (0..FONTS).filter(|&f| f != CAPTION) {
             let Some(face) = face(font) else { continue };
             // 02_HP has only digits.
             let needed: Vec<char> = if font == SPRITE + 1 { ('0'..='9').collect() } else { letters.clone().filter(|&c| c != '×' && c != '÷').collect() };

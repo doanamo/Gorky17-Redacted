@@ -88,6 +88,13 @@ pub fn stretch_row();
 #[game_function(0x0042_ff30, untyped, sure)]
 pub fn draw_background_scaled();
 
+/// The location caption's pictures (intro.spr, 640x40 opaque black strips with the text in them, a frame for each caption), loaded by signature_show.
+pub const SIGNATURE_SPRITES: Var<Option<SpriteSet>> = Var::at(0x0065_1cd4);
+/// The caption's frame (signature_show's n).
+pub const SIGNATURE_FRAME: Var<i32> = Var::at(0x0065_1cdc);
+/// When signature_show showed the caption (`seconds`).
+pub const SIGNATURE_START: Var<f32> = Var::at(0x0064_ead8);
+
 /// Shows the location caption (the Signature command): frame n of intro.spr (loaded once into 0x651cd4) at 0x651cdc, sets 0x651cd8 and the start time.
 #[game_function(0x0045_a960, untyped, guess)]
 pub fn signature_show();
@@ -96,7 +103,11 @@ pub fn signature_show();
 #[game_function(0x0045_a9b0, untyped, guess)]
 pub fn signature_hide();
 
-/// The location caption's translucent rectangle (draw_rect_quad) at x 0, y 440, the size of intro.spr's frame n, fading in and out by time while 0x651cd8 is set; from f_0045ac90 at the end of location_frame (was timed_bar_draw).
+/// The caption's picture (f_0045aa70, at the end of location_frame): draws intro.spr's frame at x 0, y 440 while 2 to 8 seconds have passed since signature_show; signature_draw then lays its fading quad over it.
+#[game_function(0x0045_aa70, cdecl, guess)]
+pub fn signature_picture_draw();
+
+/// The location caption's translucent black rectangle (draw_rect_quad) at x 0, y 440, the size of intro.spr's frame n, while 0x651cd8 is set: opacity 1 to 0 from 2 to 3 seconds after signature_show (the caption fades in), none until 7, then 0 to 1 until 8 (it fades out); from f_0045ac90 at the end of location_frame.
 #[game_function(0x0045_aad0, untyped, guess)]
 pub fn signature_draw();
 

@@ -70,6 +70,10 @@ Of 85 dialogues, **3 are never shown and 1 is partly shown** (21 pages never sho
 
 Every location (23) and every battle (44) is loaded by some script that runs; none is cut.
 
+### Location captions
+
+The location caption is a picture, not text: `common/sprite.dat`'s `intro.spr` holds one 640×40 strip a caption, shown by the script command `Signature(n)` (`SIGNATURE_OFF` in a scriptlet ends it). Only `01_port.lev` shows one, frame 1 ("gdzieś w Polsce, 14 sierpnia 2009" in the Polish release); frame 0, **cut**, reads "gdzieś w Rosji, 25 września 2008" ("somewhere in Russia, 25 September 2008"), and no script or scriptlet shows it.
+
 ### The developer console
 
 A console left in the exe, closed in normal play (read from the decompiled code and opened in the port):

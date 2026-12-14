@@ -102,6 +102,16 @@ quick_none  fr  pas encore de sauvegarde rapide
 quick_none  pl  brak szybkiego zapisu
 quick_none  ru  быстрого сохранения еще нет
 
+# The location caption on arrival in Poland (render/caption.rs, intro.spr's frame 1), drawn in a
+# typewriter font in place of the game's picture of it. As the game's Polish picture: lower case,
+# place then date.
+caption_poland  en  somewhere in Poland, 14 August 2009
+caption_poland  de  irgendwo in Polen, 14. August 2009
+caption_poland  es  en algún lugar de Polonia, 14 de agosto de 2009
+caption_poland  fr  quelque part en Pologne, 14 août 2009
+caption_poland  pl  gdzieś w Polsce, 14 sierpnia 2009
+caption_poland  ru  где-то в Польше, 14 августа 2009
+
 # Corrections of the game's own texts (texts.rs): `correction LANGUAGE WRONG → RIGHT`. Every
 # line the game reads from its files with its line reader (lang.dat's string.tab, items.inf and
 # dialogues, and the scripts) has WRONG replaced by RIGHT, in that language's release only. Only

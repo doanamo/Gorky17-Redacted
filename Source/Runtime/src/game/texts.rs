@@ -42,10 +42,12 @@ pub const QUICK_LOADED: &str = "quick_loaded";
 pub const QUICK_CANNOT_SAVE: &str = "quick_cannot_save";
 pub const QUICK_CANNOT_LOAD: &str = "quick_cannot_load";
 pub const QUICK_NONE: &str = "quick_none";
+/// The location caption on arrival in Poland (render/caption.rs).
+pub const CAPTION_POLAND: &str = "caption_poland";
 
 /// Every key the code uses.
 #[cfg(test)]
-const KEYS: [&str; 10] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE];
+const KEYS: [&str; 11] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, CAPTION_POLAND];
 /// The keys drawn with the main menu's font, which has no capital letters.
 #[cfg(test)]
 const MENU_FONT_KEYS: [&str; 7] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE];
