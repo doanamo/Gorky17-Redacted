@@ -48,7 +48,6 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Upscaled cursor**: the Mac cursor's picture of the game's cursor upscaled by MetalFX with smooth outlines, apart from the interface. `cursor.rs`. Off: `--no-upscale-cursor`.
 - **Upscaled portraits**: character portraits upscaled by MetalFX to the screen's pixels, with smooth outlines, fading out where the frame cuts off the shoulders; the battle panel's cut from the finer dialogue portraits; what the game draws over them stays on top; F1 shows the original's. `render/portraits.rs`. Off: `--no-upscale-portraits`.
 - **New facing-arrow texture**: smooth and symmetrical, in the game's style. `render/textures/arrow.rs`. Off: `--no-smooth-arrows`.
-- **Clean picture edges**: no light line along the menu's edges or bright edge rows in fades. `render/renderer.rs`. Off: `--no-clean-edges`.
 - **Blood spray**: many small drops, a mist and heavy drops; solid splats (no rim) fade over ten seconds, under the texts and effects that come after them. `blood.rs`. Off: `--no-blood-mist`.
 - **Electrified fade-out**: the current over a stunned character fades out over its last 0.4 s, still moving, and is gone when the original cuts it, instead of vanishing in one frame (Metal). `shock_fade.rs`. Off: `--no-fading-shock`.
 

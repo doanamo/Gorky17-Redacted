@@ -1112,7 +1112,7 @@ impl Renderer {
         // kept for the next (`WholePaint`), and repeats the last one when it would be the same:
         // compared while the masks are made.
         let filter = self.paint_filter(index);
-        let active = if crate::state().original_picture_edges { cols() } else { (crate::game::widescreen::active() as usize).min(cols()) };
+        let active = (crate::game::widescreen::active() as usize).min(cols());
         let whole = !overlay && before.is_some() && (y0, y1) == (0, H) && self.repeat_paints;
         let kept = self.whole_paints.iter().position(|w| w.index == index).filter(|&i| {
             let w = &self.whole_paints[i];
@@ -1212,8 +1212,7 @@ impl Renderer {
         // a wider frame later paints them as before) nor read by the filter beside the frame's
         // last column, which gets black there instead. The menu's flare writes up to column 643
         // (clipped to the surface, not the screen), and the location stays in those columns:
-        // both showed as a thin light line at the menu's right edge. `--no-clean-edges`
-        // keeps them.
+        // both showed as a thin light line at the menu's right edge.
         // One 0xAARRGGBB value per game pixel, written straight into the pass's values buffer
         // (stale contents: one the GPU is done with): alpha 0xff where painted. An overlay's
         // shader reads only the alpha of the pixels it doesn't paint, so those are 0 and only the
@@ -2105,7 +2104,7 @@ impl Renderer {
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
         let expanded: Vec<Vertex>;
-        let vertices: &[Vertex] = match primitive == MTLPrimitiveType::Triangle && !crate::state().original_picture_edges {
+        let vertices: &[Vertex] = match primitive == MTLPrimitiveType::Triangle {
             true => match snap_triangles(vertices, indices.as_deref(), crate::game::widescreen::active() as f32, H as f32, self.asked.0) {
                 Some(e) => {
                     expanded = e;
@@ -3801,7 +3800,6 @@ mod tests {
 /// (`draw_rect_quad`, `f_0040c8e0`: a black quad from 0, 0 over the whole frame) left the top row
 /// and the left column far brighter than the rest as it faded (saved 640 frame, 2x twin: row 0
 /// at 51 against 5 in the middle of the fade-in): faint lines along the top and left edges.
-/// `--no-clean-edges` leaves them.
 const EDGE_MARGIN: f32 = 1.0 / 16.0;
 
 fn snap_to_picture_edge(mut v: Vertex, w: f32, h: f32) -> Vertex {

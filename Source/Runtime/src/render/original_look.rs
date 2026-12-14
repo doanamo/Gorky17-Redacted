@@ -181,7 +181,6 @@ fn with_original_state(draw: impl FnOnce()) {
         whole_pixel_markers = true,
         original_arrows = true,
         frame_shake = true,
-        original_picture_edges = true,
         original_text_edges = true,
         original_fonts = true,
         upscale_interface = false,

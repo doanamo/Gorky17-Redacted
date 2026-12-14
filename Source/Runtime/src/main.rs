@@ -345,9 +345,6 @@ pub struct State {
     /// --dump-textures FOLDER: a study (texture_study.rs): the Direct3D textures as drawn, and
     /// upscaled by MetalFX next to nearest and bilinear.
     pub dump_textures: Option<std::path::PathBuf>,
-    /// --no-clean-edges: Direct3D geometry ending inside the picture's edge pixels is drawn
-    /// as given (render/renderer.rs, `snap_to_picture_edge`).
-    pub original_picture_edges: bool,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (testing/studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -1008,7 +1005,6 @@ fn game() {
         log_frame_timing: flag("--log-frame-timing"),
         log_slivers: flag("--log-slivers"),
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
-        original_picture_edges: !on("--clean-edges"),
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
         original_party_items: !on("--items-to-leader"),
