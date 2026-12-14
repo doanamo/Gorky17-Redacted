@@ -152,6 +152,7 @@ pub fn install() {
             Flow::RunOriginal => enemy_moves::rand(),
             done => done,
         }),
+        bridge::program::start_ticks::entry(crate::render::caption::clock_started),
         location::level_init::entry(|| {
             enemy_health::level_made();
             double_hit::level_made();
@@ -457,7 +458,18 @@ pub fn install() {
         software::patch_span_lit_ztest_stipple::replace(span_patch::patch),
         bridge::console::console_keys_update::replace(console::keys_update),
         panel::panel_hero_changed::replace(panel_hero::hero_changed),
-        video::play_video_file::replace(video_skip::play_video_file),
+        // The cinematic's caption fades by the time since its video started (render/caption.rs).
+        video::play_video_file::replace(|name, second, third, fourth| {
+            crate::render::caption::video_started();
+            let flow = video_skip::play_video_file(name, second, third, fourth);
+            if let Flow::RunOriginal = flow {
+                let skipped = video::play_video_file::original(name, second, third, fourth);
+                crate::render::caption::video_ended();
+                return Flow::Done(skipped);
+            }
+            crate::render::caption::video_ended();
+            flow
+        }),
         bridge::input::key_pressed::replace(video_skip::key_pressed),
         shadows::shadow_texture_create::replace(render::shadows::resolution::create),
         sound::load_music::replace(soundtrack::load_music),

@@ -21,6 +21,8 @@ pub fn play_video_file(name: Option<GameStr>, second: u32, third: u32, fourth: u
 
 /// Where play_video returns to after its three key_pressed calls (keys 0x0e, 0x20, 0x80).
 pub const VIDEO_KEY_CHECKS: [Caller; 3] = [Caller(0x0043_6d74), Caller(0x0043_6d82), Caller(0x0043_6d93)];
+/// Where play_video returns to after starting the game's clock (start_ticks), right before it takes the time its picture loop (and the opening cinematic's caption, 2 to 8 seconds in) counts from.
+pub const VIDEO_CLOCK_START: Caller = Caller(0x0043_6d4d);
 /// Where game_init returns to after each of its six play_video_file calls (the start-up videos).
 pub const STARTUP_VIDEOS: [Caller; 6] =
     [Caller(0x0040_fd10), Caller(0x0040_fd25), Caller(0x0040_fd3a), Caller(0x0040_fd50), Caller(0x0040_fd6c), Caller(0x0040_fd82)];

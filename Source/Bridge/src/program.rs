@@ -46,8 +46,8 @@ pub fn seconds() -> f64;
 #[game_function(0x0040_3c60, untyped, sure)]
 pub fn add_message_handler();
 
-/// Starts the game's clock: the tick rate (ticks a second; 0 = one tick per drawn frame) and an input queue of N messages.
-#[game_function(0x0040_3e80, untyped, sure)]
+/// Starts the game's clock: the tick rate (ticks a second; 0 = one tick per drawn frame) and an input queue of N messages; hooked (render/caption.rs: play_video's call).
+#[game_function(0x0040_3e80, untyped, sure, hook = entry)]
 pub fn start_ticks();
 
 /// The game's timer tick: while paused (inactive) waits with WaitMessage; returns which tick it is.

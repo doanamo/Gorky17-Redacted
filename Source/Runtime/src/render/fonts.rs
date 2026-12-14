@@ -61,7 +61,8 @@ pub const FONTS: u8 = CAPTION + 1;
 /// 2 "03_small", 3 "04_system", then the sprite fonts 4 "01_inv", 5 "02_HP", 6 "03_sejf", then
 /// the captions' typewriter letters.
 const REPLACEMENTS: [Option<Replacement>; FONTS as usize] = [
-    None,
+    // The credits' worn typewriter: TT2020's inked style E, as the captions'.
+    Some(Replacement { data: TT2020, weight: None, bold: 0.0, shaded: false, instead: &[] }),
     // The dialogue's thin, squarish sans.
     Some(Replacement { data: JURA, weight: Some(500.0), bold: 0.0, shaded: false, instead: &[] }),
     // The small font's squarish sans of one-pixel strokes: Jura a little heavier.
@@ -593,6 +594,10 @@ pub fn drop_drawn() {
     BOXES.lock().unwrap().clear();
 }
 
+/// How far a kept letter may lie from the same letter drawn anew, in game pixels, to count as
+/// moved (`Shown::unlock`).
+const MOVED: i32 = 4;
+
 /// The letters and portraits (render/portraits.rs) a twin shows drawn again.
 #[derive(Clone, Default)]
 pub struct Shown {
@@ -633,15 +638,32 @@ impl Shown {
             }
         }
         // A letter drawn again where it was replaces the kept one, so each is drawn once and in
-        // the game's order (a shadow under its text).
-        for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
-            if let Some(k) = self.letters.iter().position(|l| *l == d.letter) {
+        // the game's order (a shadow under its text); so does one drawn a few pixels from it,
+        // the same letter moved (the credits scroll a pixel a frame: most of the kept letter's
+        // pixels lie under the moved one, so it doesn't count as written over, and its edge
+        // showed under the new one).
+        let moved = |l: &Letter, d: &Letter| {
+            l.font == d.font && l.char == d.char && l.colour == d.colour && (l.x - d.x).abs() <= MOVED && (l.y - d.y).abs() <= MOVED
+        };
+        let new: Vec<&Drawn> = drawn.iter().zip(&intact).filter(|(_, ok)| **ok).map(|(d, _)| d).collect();
+        let mut k = 0;
+        while k < self.letters.len() {
+            if new.iter().any(|d| self.letters[k] == d.letter || moved(&self.letters[k], &d.letter)) {
                 self.letters.remove(k);
                 self.ink.remove(k);
+            } else {
+                k += 1;
             }
+        }
+        for d in new {
             self.letters.push(d.letter);
             self.ink.push(d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect());
         }
+    }
+
+    /// `letters` the port draws itself, in a frame's pixels (render/caption.rs).
+    pub fn of(letters: Vec<Letter>) -> Shown {
+        Shown { ink: vec![Vec::new(); letters.len()], letters, pictures: Vec::new() }
     }
 
     /// Nothing to draw again.
@@ -942,8 +964,10 @@ mod tests {
         // The captions' font draws only the captions' texts (render/caption.rs tests those).
         for font in (0..FONTS).filter(|&f| f != CAPTION) {
             let Some(face) = face(font) else { continue };
-            // 02_HP has only digits.
-            let needed: Vec<char> = if font == SPRITE + 1 { ('0'..='9').collect() } else { letters.clone().filter(|&c| c != '×' && c != '÷').collect() };
+            // 02_HP has only digits; TT2020 (the credits) lacks Ð, Ø and ø, which the Polish
+            // release's credits.inf doesn't have (a letter without a glyph stays the game's).
+            let lacks: &[char] = if font == 0 { &['×', '÷', 'Ð', 'Ø', 'ø'] } else { &['×', '÷'] };
+            let needed: Vec<char> = if font == SPRITE + 1 { ('0'..='9').collect() } else { letters.clone().filter(|c| !lacks.contains(c)).collect() };
             for c in needed {
                 assert_ne!(face.glyph_id(c).0, 0, "font {font} lacks {c}");
             }

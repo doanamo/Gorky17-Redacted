@@ -862,7 +862,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                             let v = dd.surface(surface)?;
                             let (vw, vh) = (v.width as usize, v.height as usize);
                             let picture = crate::platform::mac::display::read_picture_sized_rows(v.pixels, v.pitch, vw, vh);
-                            crate::platform::mac::display::find_video_picture(&frame, width, &picture, (full, full_width, full_height), source, vw, vh)
+                            let mut found = crate::platform::mac::display::find_video_picture(&frame, width, &picture, (full, full_width, full_height), source, vw, vh)?;
+                            found.caption = crate::render::caption::video_letters();
+                            Some(found)
                         });
                         if s.trace && video.is_some() != dd.video_layer {
                             eprintln!("  video layer {} at screen {}", if video.is_some() { "on" } else { "off" }, dd.screen_updates);

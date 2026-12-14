@@ -10,6 +10,7 @@ Names in quotes are the installed (Polish) release's names from `lang.dat`'s `st
 - **Typos in the Polish texts** (certain ones; the other releases not read), all corrected by the port (`texts.txt`): string.tab 568 and 807 "Odłona" (Osłona), 554 "Srodki" (Środki), 117 "Shoggoh" (Shoggoth); items.inf, the Missile (1040): "armaggedon" (armagedon); the dialogues: "stad" (stąd, `03__museum_chopper2`), "Popołudniu" (Po południu, `05__lab_rightlowercorner`), "z nikąd" (znikąd, `city-macfadden_deathb`), "Nie łatwo" (Niełatwo, `port_meet_bt`), "Właściwe" (Właściwie, `sewers-macfaddena`), "Tragntine" (`lab-enter`) and "Trangtine" (`port_bodyfound`, `port_deska`) for Trantigne, "Dobrosky" (`lab-lamare_dying`), "Jospeh" (`04__city_mfd`). Left as they are: "Rosyjskiej" capitalised (`lab-the_end`) and the credits' "Poznanski" (perhaps Poznański).
 - **Templates** are in `common/other.dat` under `classes\`: `cw_*.s` weapons, `ca_*.s` ammo, `ci_*.s` other items, `ft_*.ss` fighters (each includes an `act_*.ss` with its name id and model), `wp_*.ss` fighters' attacks. A template's `nameID` is its name in `string.tab`.
 - **Animations** are in `common/other.dat` under `gfx_3d\\` as `<mesh>.ani` (binary): the count, then per animation its name (length-prefixed), first and last frame, a speed (float) and its sounds, each a name, the frame it plays at and a volume byte (100). The actor templates name the animations (`RegisterAnimation`); attacks play a frame a tick.
+- **Captions** are pictures, not text: `common/sprite.dat`'s `intro.spr` holds one 640×40 strip for each (Polish release: frame 0 "gdzieś w Rosji, 25 września 2008" under the opening cinematic, drawn by the video player; frame 1 "gdzieś w Polsce, 14 sierpnia 2009", shown by `Signature(1)` in `01_port.lev`, the only script that shows one; `SIGNATURE_OFF` in a scriptlet ends it).
 - **Textures** are 3Dfx Glide `.3df` files in `common/other.dat` under `gfx_3d\textures\`: four text lines (`3df v1.1`, the format, `lod range: SMALL LARGE`, `aspect ratio: W H`), then for `p8` a palette of 256 four-byte entries (0, R, G, B) and the mipmaps' indices, largest first (LARGE wide). The main menu's logo is `gorky.3df` (256 × 128, black keyed out, drawn 400 × 132) over its glow `gorky-light.3df` (128 × 64, added);
 - **Items** are made by `Weapon_New("instance", "cw_x.s"[, "Owner"])` and `Item_New(..., count)`: chests (`ci_box.s`) in `post_init_box`, heroes' starting gear in their `.hro`; or a location holds a file that includes a template (the engine creates every script file of a location's `other.dat`).
 - **Locations** are folders `NN_name` (exploration) and `NN__name` (battles). A battle's `.ftr` files (and a `.hro` for a fighting character) include an `ft_*.ss`; its `.wpn` files include a `wp_*.ss` and set `Owner` to their fighter. A level is entered by `LEVEL_Load("…")` in a location script, `LOADLEVEL("…")` in a cutscene scriptlet or a dialogue, or a battle's `backLevel`.
@@ -69,10 +70,6 @@ Of 85 dialogues, **3 are never shown and 1 is partly shown** (21 pages never sho
 ### Locations and encounters
 
 Every location (23) and every battle (44) is loaded by some script that runs; none is cut.
-
-### Location captions
-
-The location caption is a picture, not text: `common/sprite.dat`'s `intro.spr` holds one 640×40 strip a caption, shown by the script command `Signature(n)` (`SIGNATURE_OFF` in a scriptlet ends it). Only `01_port.lev` shows one, frame 1 ("gdzieś w Polsce, 14 sierpnia 2009" in the Polish release); frame 0, **cut**, reads "gdzieś w Rosji, 25 września 2008" ("somewhere in Russia, 25 September 2008"), and no script or scriptlet shows it.
 
 ### The developer console
 

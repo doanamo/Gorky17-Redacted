@@ -123,7 +123,7 @@ impl fmt::Debug for Caller {
     }
 }
 
-/// Inside a typed hook: where the hooked function was called from.
+/// Inside a typed hook or an entry hook: where the hooked function was called from.
 pub fn caller() -> Caller {
     Caller(CALLER.with(Cell::get))
 }
@@ -319,7 +319,12 @@ pub extern "C-unwind" fn rt_entered(c: *mut Cpu, function: u32) {
         eprintln!("gorky17: entered {name} ({function:#010x})");
     }
     if let Some(Hook { kind: Kind::Entry(handler), .. }) = find(function) {
+        // SAFETY: `c` is the game thread's live CPU state (machine::enter); at entry esp points
+        // at the return address.
+        let esp = unsafe { (*c).esp };
+        let outer = CALLER.with(|caller| caller.replace(rd32(esp)));
         handler();
+        CALLER.with(|caller| caller.set(outer));
     }
 }
 

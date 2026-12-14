@@ -657,6 +657,9 @@ pub struct VideoPicture {
     /// (it covers `rows × height` frame rows from there).
     pub left: usize,
     pub top: usize,
+    /// The letters the window draws over the frame around it, in the frame's pixels: the
+    /// opening cinematic's caption (render/caption.rs).
+    pub caption: Option<Arc<Shown>>,
 }
 
 impl VideoPicture {
@@ -701,7 +704,7 @@ pub fn find_video_picture(frame: &[u16], width: usize, video: &[u16], (full, ful
         return None;
     }
     let (pixels, full_width, full_height) = if rows == 1 { (source[..size].to_vec(), video_width, video_height) } else { (full[..full_width * full_height].to_vec(), full_width, full_height) };
-    Some(VideoPicture { pixels, full_width, full_height, width: video_width, height: video_height, rows, left, top })
+    Some(VideoPicture { pixels, full_width, full_height, width: video_width, height: video_height, rows, left, top, caption: None })
 }
 
 /// A `width`×480 picture at `pixels` in guest memory, `pitch` bytes per row (widescreen).
@@ -1820,6 +1823,12 @@ impl Gpu {
             encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 48, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
+        // The caption's letters where the frame's rows under the video are drawn (lifted with
+        // them when the screen has no room below the video).
+        if let Some(caption) = video.caption.as_ref().filter(|c| !c.is_empty()) {
+            let origin = (x as f32 - video.left as f32 * scale, y as f32 - video.top as f32 * scale - lift);
+            self.draw_shown(&encoder, target, caption, (origin.0, origin.1, scale));
+        }
         encoder.endEncoding();
         Some(commands)
     }
@@ -2413,7 +2422,7 @@ mod tests {
         }
         frame[425 * WIDTH..][..40].fill(0xf800); // the caption: red, under the video
         gpu.upload(&frame);
-        let video = VideoPicture { pixels: vec![0xff00_00ff; vw * 2 * vh], full_width: vw, full_height: 2 * vh, width: vw, height: vh, rows: 2, left: 0, top: 60 };
+        let video = VideoPicture { pixels: vec![0xff00_00ff; vw * 2 * vh], full_width: vw, full_height: 2 * vh, width: vw, height: vh, rows: 2, left: 0, top: 60, caption: None };
         let rgb = |p: &[u8], w: usize, x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])
