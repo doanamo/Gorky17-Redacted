@@ -133,7 +133,9 @@ pub fn spawn_logged(mut command: Command, program: &Path, logs: &Path) -> Result
         };
         if let Some(mut log) = log {
             use std::io::Write;
-            let _ = writeln!(log, "launcher: the game ended: {ended}");
+            // One write for the whole line: `writeln!` on the unbuffered file writes its parts
+            // one by one, and a reader could see the line without its end.
+            let _ = log.write_all(format!("launcher: the game ended: {ended}\n").as_bytes());
         }
     });
     Ok(())
@@ -240,7 +242,7 @@ mod tests {
             // The waiting thread writes the last line once the process has ended.
             for _ in 0..500 {
                 let text = std::fs::read_to_string(logs.join("Game.txt")).unwrap_or_default();
-                if text.contains("launcher: the game ended") {
+                if text.contains("launcher: the game ended") && text.ends_with('\n') {
                     return text;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
