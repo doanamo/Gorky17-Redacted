@@ -1,50 +1,162 @@
-//! background_plane.rs: the location's background drawn on the GPU from its whole map, upscaled
-//! once, instead of the game's blit of the view's part of it into the picture every frame.
+//! background_plane.rs: the location's background, its colours and its depths, drawn on the GPU
+//! from its whole map, which is uploaded and upscaled once, instead of the game's blits of the
+//! view's part of it into the locked picture and Z-buffer every frame.
 //!
 //! **The original** (RUNTIME.md, "The location's background"): a location's background is one
-//! picture of the whole map (a decoded .jpg, up to 1640 × 480) or a .bkg's pieces (256 × 256,
-//! maps up to 2600 × 1916), loaded with the location (`camera_load_background`) and never
-//! changed while it lasts. Every frame, in the background's Lock, `camera_draw_background` blits
-//! the view's part of it into the picture at the camera's whole-pixel position, and the world
-//! objects' sprites are drawn over it on the CPU.
+//! picture of the whole map, or a .bkg's pieces, with a depth picture laid out the same way,
+//! loaded with the location (`camera_load_background`) and never changed while it lasts. Every
+//! frame `location_frame` locks the Z-buffer, blits the view's part of the depths
+//! (`camera_draw_depths`) and lets the background sprites (.ba, .aba) overwrite them with their
+//! own, then locks the picture, blits the colours (`camera_draw_background`) and draws the
+//! sprites over them.
 //!
-//! **Here** (Direct3D on Metal, MetalFX filter, not zoomed): the hook skips the blit, and the
-//! renderer draws the whole map, upscaled by MetalFX once per location and twin size, at the
-//! camera's position between pixels (camera.rs' world shift). Guest memory gets the colour
-//! mark flipped instead, so the Unlock finds exactly the pixels the sprites wrote and paints
-//! only those over the plane. Guest memory then has no background until a Lock reads the twin
-//! back, which every Lock that needs the picture does (the twin is marked as lagging behind
-//! memory). F1's original look, the Software Renderer, the zoom and the other filters keep the
-//! game's blit. `--no-upscale-whole-map` keeps the blit everywhere.
+//! **Here** (Direct3D on Metal, MetalFX filter, not zoomed): the renderer holds the map's
+//! colours upscaled by MetalFX and its depths as they are (`Renderer::background_map`), and
+//! draws both at the camera's position between pixels. With no background sprite enabled, both
+//! Locks are skipped (as if they failed: the game then skips everything in them). Otherwise they
+//! stay for the sprites only: the blits are skipped, memory is filled with a value the sprites
+//! are told apart from, and the Unlocks paint just their pixels and depths over the plane's.
+//! The scenery's depths the shadow pass and its feet calibration read come from the map then
+//! (`Renderer::scenery_values`, `scenery_depth`). F1's original look, the Software Renderer, the
+//! zoom and the other filters keep the game's blits; `--no-upscale-whole-map` keeps them
+//! everywhere.
 
 use std::hash::{Hash, Hasher};
 
-use bridge::camera::{Camera, WHOLE_BACKGROUND};
+use bridge::camera::{Camera, CAMERA, WHOLE_BACKGROUND};
+use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
 use bridge::Flow;
+
+use crate::render::renderer::{Mem, Renderer};
 
 /// Pixels sampled across a whole picture for its key (a grid this many a side).
 const KEY_GRID: i32 = 64;
 
-/// `camera_draw_background`'s hook: the plane, or the game's blit where the plane can't serve.
-pub fn draw(camera: Camera) -> Flow {
-    if !crate::state().upscale_whole_map || crate::render::original_look::drawing() {
-        return Flow::RunOriginal;
+/// A frame the plane draws: the camera's whole-pixel position and the blit's clip rectangle
+/// (inclusive).
+struct Frame {
+    at: [i32; 2],
+    clip: [i32; 4],
+}
+
+/// One of the camera's two pictures: the colours or the depths.
+#[derive(Clone, Copy, PartialEq)]
+enum Layer {
+    Colours,
+    Depths,
+}
+
+/// The camera's picture `layer`: its kind, whole picture, pieces and their pixels' start.
+type Layout = (u32, Option<Pixels>, i32, Option<bridge::camera::BackgroundPieces>, Option<Pixels>);
+fn layout(camera: Camera, layer: Layer) -> Layout {
+    match layer {
+        Layer::Colours => (camera.background_kind().get(), camera.background().get(), camera.background_piece_count().get(), camera.background_pieces().get(), camera.background_file().get()),
+        Layer::Depths => (camera.depths_kind().get(), camera.depths().get(), camera.depth_piece_count().get(), camera.depth_pieces().get(), camera.depths_file().get()),
     }
+}
+
+/// The frame the plane draws now, and the renderer drawing it, if it may: the switch on, Direct3D
+/// on Metal with MetalFX, not drawing in the original's look, not zoomed, no row spans, a map
+/// (made now if new).
+fn frame() -> Option<(Frame, &'static mut Renderer)> {
+    let s = crate::state();
+    if !s.upscale_whole_map || crate::render::original_look::drawing() {
+        return None;
+    }
+    let camera = CAMERA;
     // Zoomed, the game draws the background into the camera's zoom buffer, stretched by the
-    // hardware zoom's Blt (zoom.rs); row spans clip the blit in a way not known.
+    // hardware zoom's Blt (zoom.rs); row spans clip the blits in a way not known.
     if camera.drawing_zoomed().get() || camera.row_spans().get() != 0 {
-        return Flow::RunOriginal;
+        return None;
     }
     let (w, h) = (camera.map_width().get(), camera.map_height().get());
     if w <= 0 || h <= 0 {
+        return None;
+    }
+    let key = key(camera, w, h)?;
+    let at = [camera.x().get(), camera.y().get()];
+    let clip = [camera.clip_left().get(), camera.clip_top().get(), camera.clip_right().get(), camera.clip_bottom().get()];
+    let renderer = s.ddraw.metal.as_mut().filter(|r| r.plane_wanted())?;
+    let size = (w as usize, h as usize);
+    if !renderer.background_map(key, size, || picture(camera, w, h, Layer::Colours), || Some(picture(camera, w, h, Layer::Depths))) {
+        return None;
+    }
+    Some((Frame { at, clip }, renderer))
+}
+
+/// The render target's and its Z-buffer's memory.
+fn target() -> Option<(Mem, Mem)> {
+    match crate::state().ddraw.target_and_depth() {
+        Some((t, Some(z))) => Some((t, z)),
+        _ => None,
+    }
+}
+
+/// True when a background sprite (.ba, .aba) draws this frame: then the Locks stay, for it.
+fn sprites_draw() -> bool {
+    bridge::world::objects(4096).any(|o| o.enabled().get() != 0 && o.is_background_sprite())
+}
+
+/// Hook on `lock_depths`: location_frame's depth pass, with the plane's depths drawn instead of
+/// the blit's. Skipped (false, as if it failed) when no background sprite writes depths after
+/// the blit; otherwise the Lock is taken for them and `draw_depths` draws the plane.
+pub fn lock_depths(_pointer: u32, _pitch: u32, _flag: u32) -> Flow<bool> {
+    if bridge::caller() != LOCK_FOR_LOCATION_DEPTHS {
         return Flow::RunOriginal;
     }
-    let Some(key) = key(camera, w, h) else { return Flow::RunOriginal };
-    let at = [camera.x().get(), camera.y().get()];
-    // The blit's clip rectangle: the panel's rows below it are the game's to keep.
-    let clip = [camera.clip_left().get(), camera.clip_top().get(), camera.clip_right().get(), camera.clip_bottom().get()];
-    let Some(renderer) = crate::state().ddraw.metal.as_mut().filter(|r| r.plane_wanted()) else { return Flow::RunOriginal };
-    if renderer.background_plane(key, (w as usize, h as usize), || picture(camera, w, h), at, clip) {
+    let Some(((f, renderer), (t, z))) = frame().zip(target()) else {
+        if let Some(r) = crate::state().ddraw.metal.as_mut() {
+            r.plane_off();
+        }
+        return Flow::RunOriginal;
+    };
+    if sprites_draw() {
+        return Flow::RunOriginal;
+    }
+    if renderer.plane_depths(t, z, f.at, f.clip, false) {
+        Flow::Done(false)
+    } else {
+        renderer.plane_off();
+        Flow::RunOriginal
+    }
+}
+
+/// Hook on `camera_draw_depths`, in a Z-buffer Lock taken for the background sprites: the
+/// plane's depths instead of the blit's. (The debug key U's call into the colour picture keeps
+/// the game's way: that Lock is the picture's.)
+pub fn draw_depths(_camera: Camera) -> Flow {
+    let Some(((f, renderer), (t, z))) = frame().zip(target()) else { return Flow::RunOriginal };
+    if !renderer.is_locked(z) {
+        return Flow::RunOriginal;
+    }
+    if renderer.plane_depths(t, z, f.at, f.clip, true) {
+        // The blit's MMX copies leave the x87 stack emptied: so does the plane.
+        bridge::emms();
+        Flow::Done(())
+    } else {
+        renderer.plane_off();
+        Flow::RunOriginal
+    }
+}
+
+/// empty_locks.rs, at location_frame's colour Lock: true when the Lock is skipped because the
+/// plane draws the background's colours and no background sprite draws over them.
+pub fn skip_colour_lock() -> bool {
+    if sprites_draw() {
+        return false;
+    }
+    let Some(((f, renderer), (t, z))) = frame().zip(target()) else { return false };
+    renderer.plane_colours(t, Some(z), f.at, f.clip, false)
+}
+
+/// Hook on `camera_draw_background`, in a colour Lock taken for the background sprites: the
+/// plane instead of the blit.
+pub fn draw(_camera: Camera) -> Flow {
+    let Some(((f, renderer), (t, z))) = frame().zip(target()) else { return Flow::RunOriginal };
+    if !renderer.is_locked(t) {
+        return Flow::RunOriginal;
+    }
+    if renderer.plane_colours(t, Some(z), f.at, f.clip, true) {
         // The blit's MMX copies leave the x87 stack emptied: so does the plane.
         bridge::emms();
         Flow::Done(())
@@ -53,52 +165,73 @@ pub fn draw(camera: Camera) -> Flow {
     }
 }
 
-/// A key for the background as loaded now: its layout, and pixels sampled across it (a new
-/// location can reuse the memory of the last).
+/// The scenery's depth at game pixel (`x`, `y`) as the game's Z-buffer `z` would hold it this
+/// frame (render/shadows/map.rs: the shadows' feet).
+pub fn scenery_depth(z: &Mem, x: u32, y: u32) -> u16 {
+    match crate::state().ddraw.metal.as_ref() {
+        Some(r) => r.scenery_depth(z, x, y),
+        None => z.depth(x, y),
+    }
+}
+
+/// A key for the background as loaded now: its two pictures' layouts, and pixels sampled across
+/// them (a new location can reuse the memory of the last). None without colours.
 fn key(camera: Camera, w: i32, h: i32) -> Option<u64> {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    let kind = camera.background_kind().get();
-    (w, h, kind).hash(&mut hash);
-    let sample = |p: bridge::renderer::Pixels, hash: &mut std::collections::hash_map::DefaultHasher| p.with_slice(1, |s| s.first().copied()).hash(hash);
-    if kind == WHOLE_BACKGROUND {
-        let picture = camera.background().get()?;
-        for gy in 0..KEY_GRID {
-            for gx in 0..KEY_GRID {
-                let (x, y) = (gx * (w - 1) / (KEY_GRID - 1), gy * (h - 1) / (KEY_GRID - 1));
-                sample(picture.offset(y * w + x), &mut hash);
+    (w, h).hash(&mut hash);
+    let sample = |p: Pixels, hash: &mut std::collections::hash_map::DefaultHasher| p.with_slice(1, |s| s.first().copied()).hash(hash);
+    for which in [Layer::Colours, Layer::Depths] {
+        let (kind, whole, count, pieces, file) = layout(camera, which);
+        kind.hash(&mut hash);
+        if kind == WHOLE_BACKGROUND {
+            match whole {
+                Some(picture) => {
+                    for gy in 0..KEY_GRID {
+                        for gx in 0..KEY_GRID {
+                            let (x, y) = (gx * (w - 1) / (KEY_GRID - 1), gy * (h - 1) / (KEY_GRID - 1));
+                            sample(picture.offset(y * w + x), &mut hash);
+                        }
+                    }
+                }
+                None if which == Layer::Colours => return None,
+                None => {}
             }
+            continue;
         }
-    } else {
-        let (pieces, file) = (camera.background_pieces().get()?, camera.background_file().get()?);
-        let count = camera.background_piece_count().get();
-        if count <= 0 {
-            return None;
-        }
-        for i in 0..count as u32 {
-            let p = pieces.piece(i);
-            let (pw, ph, offset) = (p.width().get(), p.height().get(), p.offset().get());
-            (p.x().get(), p.y().get(), pw, ph, offset).hash(&mut hash);
-            let start = file.bytes(offset as i32);
-            for k in 0..8 {
-                sample(start.offset((k * (ph - 1) / 7) * pw + k * (pw - 1) / 7), &mut hash);
+        match (pieces, file) {
+            (Some(pieces), Some(file)) if count > 0 => {
+                for i in 0..count as u32 {
+                    let p = pieces.piece(i);
+                    let (pw, ph, offset) = (p.width().get(), p.height().get(), p.offset().get());
+                    (p.x().get(), p.y().get(), pw, ph, offset).hash(&mut hash);
+                    let start = file.bytes(offset as i32);
+                    for k in 0..8 {
+                        sample(start.offset((k * (ph - 1) / 7) * pw + k * (pw - 1) / 7), &mut hash);
+                    }
+                }
             }
+            _ if which == Layer::Colours => return None,
+            _ => {}
         }
     }
     Some(hash.finish())
 }
 
-/// The whole background's RGB 565 pixels, `w` × `h` (black where no piece lies).
-fn picture(camera: Camera, w: i32, h: i32) -> Vec<u16> {
+/// The camera's picture `which` of the whole map, `w` × `h` 16-bit values (colours black, depths
+/// the farthest where no piece lies).
+fn picture(camera: Camera, w: i32, h: i32, which: Layer) -> Vec<u16> {
     let (wu, hu) = (w as usize, h as usize);
-    let mut out = vec![0u16; wu * hu];
-    if camera.background_kind().get() == WHOLE_BACKGROUND {
-        if let Some(picture) = camera.background().get() {
+    let empty = if which == Layer::Colours { 0 } else { u16::MAX };
+    let mut out = vec![empty; wu * hu];
+    let (kind, whole, count, pieces, file) = layout(camera, which);
+    if kind == WHOLE_BACKGROUND {
+        if let Some(picture) = whole {
             picture.with_slice(wu * hu, |s| out[..s.len()].copy_from_slice(s));
         }
         return out;
     }
-    let (Some(pieces), Some(file)) = (camera.background_pieces().get(), camera.background_file().get()) else { return out };
-    for i in 0..camera.background_piece_count().get().max(0) as u32 {
+    let (Some(pieces), Some(file)) = (pieces, file) else { return out };
+    for i in 0..count.max(0) as u32 {
         let p = pieces.piece(i);
         let (x, y, pw, ph) = (p.x().get(), p.y().get(), p.width().get(), p.height().get());
         let start = file.bytes(p.offset().get() as i32);

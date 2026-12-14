@@ -384,6 +384,16 @@ pub const MARK: u16 = 0x0821;
 /// about 180 MB; a bigger scale is reached by sampling between its pixels.
 const PLANE_LIMIT: usize = 8192;
 
+/// What guest memory's picture is filled with while the background is drawn as a plane
+/// (`plane_colours`): the background sprites' pixels are what differs from it, and the
+/// interface's Lock flips it into `PLANE_FILL ^ MARK`, magenta (0xf81f), a colour the game's
+/// interface does not draw. A sprite pixel of exactly this colour would be missed.
+const PLANE_FILL: u16 = 0xf81f ^ MARK;
+/// What the Z-buffer's memory is filled with in its Lock while the background's depths are drawn
+/// as a plane (`plane_depths`): the background sprites' depths are what differs from it (one of
+/// exactly this value would be missed).
+const PLANE_DEPTH_FILL: u16 = 0xfffe;
+
 
 const SHADER: &str = include_str!("renderer.metal");
 
@@ -468,6 +478,23 @@ struct BackgroundMap {
     size: (usize, usize),
     twins: (u32, u32),
     texture: Texture,
+    /// The depth picture as the game's 16-bit values (R16 unorm, the map's size), and a copy for
+    /// the CPU's few readers (`scenery_depth`). None: the location has none of the map's size.
+    depths: Option<(Texture, Vec<u16>)>,
+}
+
+/// The background's depths drawn from the map this frame (`plane_depths`): where, and the world
+/// objects' own depths written over them, once the Z-buffer's Unlock has painted them.
+#[derive(Clone)]
+struct PlaneDepths {
+    camera: [i32; 2],
+    clip: [i32; 4],
+    /// The Z-buffer surface the objects may write into (its Lock was not skipped).
+    locked: Option<u32>,
+    /// The objects' depths (0..1, negative where none), cols() × 480, once painted.
+    objects: Option<Buffer>,
+    /// Bumped whenever the scenery's depths may differ (`scenery_values`' version).
+    version: u64,
 }
 
 pub struct Renderer {
@@ -490,8 +517,12 @@ pub struct Renderer {
     /// --filter metalfx: the scaler for the twins' size (made when first needed).
     upscaler: Option<Upscaler>,
     paint_upscaled: Pipeline,
-    /// The location's background drawn from its whole map, upscaled once (background_plane.rs).
+    /// The location's background drawn from its whole map, upscaled once (background_plane.rs),
+    /// and its depths.
     plane: Pipeline,
+    plane_depth: Pipeline,
+    /// The scenery's depths for the shadow pass from the map (`scenery_values`).
+    plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     paint_overlay: Pipeline,
     /// The interface over the 3D scene from MetalFX's upscales of it (render/interface.rs).
     paint_overlay_upscaled: Pipeline,
@@ -561,16 +592,19 @@ pub struct Renderer {
     /// The surfaces locked write-only (`lock`) until their Unlock: the game's writes are painted
     /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it.
     overlay_locked: std::collections::HashSet<u32>,
-    /// The location's background Lock under way (the render target and the Z-buffer): where
-    /// `background_plane` draws.
-    background_lock: Option<(Mem, Option<Mem>)>,
     /// The surface whose background Lock got the plane instead of the game's blit: its Unlock
     /// paints only what the game wrote over it (the world objects' sprites), moved with the world.
     plane_locked: Option<u32>,
     /// Set while that paint runs: an overlay, but not the interface's.
     plane_paint: bool,
-    /// The location's whole background upscaled once (`background_plane`).
+    /// The location's whole background upscaled once (`background_map`).
     background_map: Option<BackgroundMap>,
+    /// The background's depths drawn from the map this frame (`plane_depths`; None: the
+    /// game's blit wrote them), and the versions given out for them.
+    plane_depth_state: Option<PlaneDepths>,
+    plane_versions: u64,
+    /// The scenery's depths the shadow pass got last (`scenery_values`), by what they were made from.
+    plane_scenery_last: Option<(u64, Buffer)>,
     /// With a render scale (the twins smaller than the window's picture): the pixels the game
     /// wrote in the frame's interface pass (0xAARRGGBB, alpha 0xff where written), which the window
     /// draws as a layer at its own resolution over the upscaled picture (display.rs). The twin
@@ -718,6 +752,10 @@ impl Renderer {
         let paint = pipeline("vertex_full", "fragment_paint", &bgra, true, MTLColorWriteMask::All)?;
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let plane = pipeline("vertex_full", "fragment_background_plane", &bgra, true, MTLColorWriteMask::All)?;
+        let plane_depth = pipeline("vertex_full", "fragment_plane_depth", &bgra, true, MTLColorWriteMask::None)?;
+        let plane_scenery = device
+            .newComputePipelineStateWithFunction_error(&*function(&library, "plane_scenery")?)
+            .map_err(|e| format!("no pipeline plane_scenery: {e}"))?;
         let overlay_pipeline = |fragment: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -799,6 +837,8 @@ impl Renderer {
             upscaler: None,
             paint_upscaled,
             plane,
+            plane_depth,
+            plane_scenery,
             paint_overlay,
             paint_overlay_upscaled,
             targets: Vec::new(),
@@ -836,10 +876,12 @@ impl Renderer {
             locked: HashMap::new(),
             pictures: Vec::new(),
             overlay_locked: std::collections::HashSet::new(),
-            background_lock: None,
             plane_locked: None,
             plane_paint: false,
             background_map: None,
+            plane_depth_state: None,
+            plane_versions: 0,
+            plane_scenery_last: None,
             interface_layer: Vec::new(),
             interface_on: false,
             saved_interface: None,
@@ -1668,7 +1710,16 @@ impl Renderer {
         }
         if n > 0 {
             self.encode_full(encoder, &self.paint_depth, &values, &fit, self.depth_state(8, true));
-            self.keep_values(&values);
+            // Over the plane's depths: the background sprites' own, which the shadow pass's
+            // scenery takes too (`scenery_values`); held, not reused, while they stand.
+            match self.plane_depth_state.as_mut().filter(|p| p.locked.is_some()) {
+                Some(p) => {
+                    p.objects = Some(values);
+                    self.plane_versions += 1;
+                    p.version = self.plane_versions;
+                }
+                None => self.keep_values(&values),
+            }
         }
         n
     }
@@ -1831,6 +1882,9 @@ impl Renderer {
     /// else one filled now, which then stands in the depth cache. With the cache's version: the
     /// same version, the same depths (its buffers are reused, so their identity says nothing).
     pub fn scenery_values(&mut self, z: Mem) -> (Buffer, u64) {
+        if let Some(made) = self.plane_scenery_values() {
+            return made;
+        }
         if let Some((_, b)) = self.depth_cache.as_ref().filter(|_| self.depth_cache_current == Some(z.surface)) {
             return (b.clone(), self.depth_cache_fills);
         }
@@ -1843,6 +1897,45 @@ impl Renderer {
         };
         self.scenery_scratch = depths;
         (b, self.depth_cache_fills)
+    }
+
+    /// `scenery_values` while the plane drew the background's depths (`plane_depths`): made on
+    /// the GPU from the depth map and the background sprites' depths (`plane_scenery`), in a
+    /// command buffer committed now, before the shadow pass's; the last one again while nothing
+    /// changed (the same version).
+    fn plane_scenery_values(&mut self) -> Option<(Buffer, u64)> {
+        let p = self.plane_depth_state.clone()?;
+        let map = self.background_map.as_ref()?;
+        let (depths, size) = (map.depths.as_ref()?.0.clone(), map.size);
+        if let Some((version, b)) = self.plane_scenery_last.as_ref().filter(|(v, _)| *v == p.version) {
+            return Some((b.clone(), *version));
+        }
+        let out = new_buffer(&self.device, cols() * H * 4);
+        let objects = p.objects.clone().unwrap_or_else(|| out.clone());
+        // `PlaneScenery`: camera, map size, clip (exclusive end), the value outside, objects on.
+        #[repr(C)]
+        struct Params([f32; 8], f32, u32);
+        let params = Params(
+            [p.camera[0] as f32, p.camera[1] as f32, size.0 as f32, size.1 as f32, p.clip[0] as f32, p.clip[1] as f32, (p.clip[2] + 1) as f32, (p.clip[3] + 1) as f32],
+            1.0,
+            p.objects.is_some() as u32,
+        );
+        let commands = self.queue.commandBuffer()?;
+        let encoder = commands.computeCommandEncoder()?;
+        encoder.setComputePipelineState(&self.plane_scenery);
+        // SAFETY: the kernel's texture 0, buffers 0 (read only while `use_objects`), 1 and 2.
+        unsafe {
+            encoder.setTexture_atIndex(Some(&depths), 0);
+            encoder.setBuffer_offset_atIndex(Some(&objects), 0, 0);
+            encoder.setBuffer_offset_atIndex(Some(&out), 0, 1);
+            encoder.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 2);
+        }
+        encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: cols(), height: H, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
+        encoder.endEncoding();
+        commands.commit();
+        self.committed("plane scenery", &commands);
+        self.plane_scenery_last = Some((p.version, out.clone()));
+        Some((out, p.version))
     }
 
     /// The shadow maps' pass (render/shadows/map.rs): `target`'s twin multiplied by the light at each
@@ -2568,39 +2661,62 @@ impl Renderer {
         self.background_next = true;
     }
 
+    /// Whether `m` is locked now (between its Lock and Unlock).
+    pub fn is_locked(&self, m: Mem) -> bool {
+        self.locked.contains_key(&m.surface)
+    }
+
     /// Whether the location's background may be drawn as a plane (background_plane.rs): the
     /// game's pixels go through MetalFX (the plane is its upscale; other filters keep the paint).
     pub fn plane_wanted(&self) -> bool {
         self.filter == Filter::MetalFx && !self.no_metalfx
     }
 
-    /// background_plane.rs, in the location's background Lock, instead of the game's blit: draws
-    /// the whole background (`size` map pixels, named by `key`; `pixels` makes its RGB 565
-    /// pixels when it is not on the GPU yet) as seen from the camera's whole-pixel position
-    /// `camera`, moved with the world, over the blit's clip rectangle `clip` (inclusive, as the
-    /// camera keeps it). Guest memory gets `MARK` flipped, as
-    /// at the interface's Lock, so the Unlock finds and paints every pixel the game writes over
-    /// it (the world objects' sprites) and nothing else. False: not in such a Lock, or no map
-    /// (the game's blit then runs as before).
-    pub fn background_plane(&mut self, key: u64, size: (usize, usize), pixels: impl FnOnce() -> Vec<u16>, camera: [i32; 2], clip: [i32; 4]) -> bool {
-        let Some((surface, depth)) = self.background_lock else { return false };
-        let Some(index) = self.target_index(surface.surface) else { return false };
+    /// background_plane.rs: the location's whole background (`size` map pixels, named by `key`)
+    /// on the GPU, made now from `colours` (RGB 565) and `depths` (the game's 16-bit depths, the
+    /// same size; None: none) if not there yet. False if it can't be (no MetalFX).
+    pub fn background_map(&mut self, key: u64, size: (usize, usize), colours: impl FnOnce() -> Vec<u16>, depths: impl FnOnce() -> Option<Vec<u16>>) -> bool {
         if self.background_map.as_ref().is_none_or(|m| m.key != key || m.size != size || m.twins != self.size) {
             // The old one goes first: a big map's upscale is hundreds of megabytes.
             self.background_map = None;
-            self.background_map = self.make_background_map(key, size, &pixels());
+            self.background_map = self.make_background_map(key, size, &colours(), depths());
         }
+        self.background_map.is_some()
+    }
+
+    /// The `Plane` parameters (the shader's) for the map seen from the camera's whole-pixel
+    /// position `camera`, moved with the world, inside the clip rectangle `clip` (inclusive, as
+    /// the camera keeps it; at most the frame's width).
+    fn plane_params(&self, camera: [i32; 2], clip: [i32; 4]) -> Option<[f32; 14]> {
+        let size = self.background_map.as_ref()?.size;
+        let fit = self.shifted_fit(self.world().unwrap_or([0.0; 2]));
+        let active = (crate::game::widescreen::active() as usize).min(cols());
+        let right = ((clip[2] + 1) as f32).min(active as f32);
+        Some([fit[0], fit[1], fit[2], fit[3], fit[4], fit[5], camera[0] as f32, camera[1] as f32, size.0 as f32, size.1 as f32, clip[0] as f32, clip[1] as f32, right, (clip[3] + 1) as f32])
+    }
+
+    /// background_plane.rs, instead of the game's blit of the background's colours: draws the
+    /// map (`background_map`) into the render target's twin (`target`, its Z-buffer `depth`),
+    /// as seen from `camera` inside `clip` (`plane_params`). Guest memory, which then holds no
+    /// background, is filled with `PLANE_FILL`: in the background's Lock (`locked`), the Unlock
+    /// paints exactly what the game writes over it (the background sprites) over the plane, and
+    /// the interface's Lock, which flips `MARK` in what it finds, always finds the same.
+    pub fn plane_colours(&mut self, target: Mem, depth: Option<Mem>, camera: [i32; 2], clip: [i32; 4], locked: bool) -> bool {
+        let Some(index) = self.target_index(target.surface) else { return false };
         let Some(map) = self.background_map.as_ref().map(|m| m.texture.clone()) else { return false };
-        xor_picture(surface.pixels, surface.pitch, MARK);
-        if let Some(before) = self.locked.get_mut(&surface.surface) {
-            for p in before.iter_mut() {
-                *p ^= MARK;
+        let Some(params) = self.plane_params(camera, clip) else { return false };
+        fill_picture(target.pixels, target.pitch, PLANE_FILL);
+        if locked {
+            if let Some(before) = self.locked.get_mut(&target.surface) {
+                before.fill(PLANE_FILL);
             }
+            self.plane_locked = Some(target.surface);
         }
         // The plane covers the picture but for the panel's rows: every pixel the game writes over
-        // it is painted, and none of the last paint's bookkeeping holds.
+        // it is painted, and none of the last paint's bookkeeping holds; memory holds no colour
+        // the twin shows.
         let t = &mut self.targets[index];
-        t.marked.fill(true);
+        t.marked.fill(false);
         t.drawn.fill(true);
         t.newer = false;
         t.lagging = true;
@@ -2609,29 +2725,84 @@ impl Renderer {
             let old = self.whole_paints.swap_remove(i);
             self.keep_values(&old.values);
         }
-        self.plane_locked = Some(surface.surface);
-        let shift = self.world().unwrap_or([0.0; 2]);
-        let fit = self.shifted_fit(shift);
-        let active = (crate::game::widescreen::active() as usize).min(cols());
-        let right = ((clip[2] + 1) as f32).min(active as f32);
-        let params: [f32; 14] = [fit[0], fit[1], fit[2], fit[3], fit[4], fit[5], camera[0] as f32, camera[1] as f32, size.0 as f32, size.1 as f32, clip[0] as f32, clip[1] as f32, right, (clip[3] + 1) as f32];
-        let encoder = self.encoder(surface, depth);
-        encoder.setRenderPipelineState(&self.plane);
-        encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
-        encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
-        // SAFETY: texture 0 is the shader's `map`, buffer 1 its `Plane` (14 floats).
-        unsafe {
-            encoder.setFragmentTexture_atIndex(Some(&map), 0);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-        }
+        let encoder = self.encoder(target, depth);
+        self.encode_plane(&encoder, &self.plane, &map, &params, self.depth_state(8, false));
         true
     }
 
+    /// background_plane.rs, instead of the game's blit of the background's depths: draws the
+    /// map's depth picture into the depth twin as the blit would write it (nearest, the game's
+    /// values), from `camera` inside `clip`. `locked`: in the Z-buffer's Lock (the background
+    /// sprites write their depths after it): its memory is filled with `PLANE_DEPTH_FILL`, so the
+    /// Unlock paints exactly theirs over the plane's, as they overwrite the blit's. Until the next
+    /// frame's depths, the shadow pass and the CPU's readers take the scenery's depths from the
+    /// map and those (`scenery_values`, `scenery_depth`), not from guest memory.
+    pub fn plane_depths(&mut self, target: Mem, depth: Mem, camera: [i32; 2], clip: [i32; 4], locked: bool) -> bool {
+        let Some(map) = self.background_map.as_ref().and_then(|m| m.depths.as_ref()).map(|d| d.0.clone()) else { return false };
+        let Some(params) = self.plane_params(camera, clip) else { return false };
+        if locked {
+            fill_picture(depth.pixels, depth.pitch, PLANE_DEPTH_FILL);
+            if let Some(before) = self.locked.get_mut(&depth.surface) {
+                before.clear();
+                before.resize(cols() * H, PLANE_DEPTH_FILL);
+            }
+        }
+        // Not every depth painted at the Unlock (`lock`'s skipped shrink): only what changes.
+        self.depth_repaint = false;
+        self.depth_mixed.fill(false);
+        self.depth_cache_current = None;
+        let shift = self.world().unwrap_or([0.0; 2]);
+        if self.depth_shift != shift {
+            self.depth_shift = shift;
+        }
+        let same = self.plane_depth_state.as_ref().is_some_and(|p| p.camera == camera && p.clip == clip && p.objects.is_none() && !locked);
+        self.plane_versions += (!same) as u64;
+        self.plane_depth_state = Some(PlaneDepths { camera, clip, locked: locked.then_some(depth.surface), objects: None, version: self.plane_versions });
+        let encoder = self.encoder(target, Some(depth));
+        self.encode_plane(&encoder, &self.plane_depth, &map, &params, self.depth_state(8, true));
+        true
+    }
+
+    /// The background is drawn by the game's blit this frame (the zoom, another filter): the
+    /// scenery's depths are guest memory's again.
+    pub fn plane_off(&mut self) {
+        self.plane_depth_state = None;
+    }
+
+    /// One whole-twin pass of a plane shader: `map` as texture 0, `params` (`Plane`) as buffer 1.
+    fn encode_plane(&self, encoder: &Encoder, pipeline: &Pipeline, map: &Texture, params: &[f32; 14], depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
+        encoder.setRenderPipelineState(pipeline);
+        encoder.setDepthStencilState(Some(&depth));
+        encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
+        // SAFETY: texture 0 is the shader's map, buffer 1 its `Plane` (14 floats).
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(map), 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of_val(params), 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+    }
+
+    /// The scenery's depth at game pixel (`x`, `y`) as the game's Z-buffer `z` would hold it:
+    /// with the plane's depths this frame (`plane_depths`), the map's (or a background sprite's
+    /// written over it); else guest memory's.
+    pub fn scenery_depth(&self, z: &Mem, x: u32, y: u32) -> u16 {
+        let (Some(p), Some(map)) = (self.plane_depth_state.as_ref(), self.background_map.as_ref()) else { return z.depth(x, y) };
+        let Some((_, cpu)) = map.depths.as_ref() else { return z.depth(x, y) };
+        if p.locked == Some(z.surface) {
+            let v = z.depth(x, y);
+            if v != PLANE_DEPTH_FILL {
+                return v;
+            }
+        }
+        let (gx, gy) = (x as i32, y as i32);
+        let (ax, ay) = (p.camera[0] + gx, p.camera[1] + gy);
+        let inside = (p.clip[0]..=p.clip[2]).contains(&gx) && (p.clip[1]..=p.clip[3]).contains(&gy) && (0..map.size.0 as i32).contains(&ax) && (0..map.size.1 as i32).contains(&ay);
+        if inside { cpu[ay as usize * map.size.0 + ax as usize] } else { u16::MAX }
+    }
     /// The whole background `pixels` (`size`, RGB 565) on the GPU, upscaled by MetalFX to about
     /// the twins' scale (the next whole number up, kept under `PLANE_LIMIT` pixels a side), in a
     /// command buffer committed now, before the pass that samples it. None if MetalFX can't.
-    fn make_background_map(&mut self, key: u64, size: (usize, usize), pixels: &[u16]) -> Option<BackgroundMap> {
+    fn make_background_map(&mut self, key: u64, size: (usize, usize), pixels: &[u16], depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
         let (w, h) = size;
         let ratio = self.size.1 as f32 / H as f32;
         let scale = (ratio.ceil() as usize).min(PLANE_LIMIT / w.max(h)).max(1);
@@ -2655,7 +2826,15 @@ impl Renderer {
             eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
         }
         self.committed("background map", &commands);
-        Some(BackgroundMap { key, size, twins: self.size, texture: output })
+        // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them.
+        let depths = depths.filter(|d| d.len() == w * h).and_then(|d| {
+            let t = texture(&self.device, MTLPixelFormat::R16Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+            // SAFETY: `d` holds w*h 16-bit values, rows of w*2 bytes.
+            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(d.as_ptr() as *mut _).unwrap(), w * 2) };
+            Some((t, d))
+        });
+        Some(BackgroundMap { key, size, twins: self.size, texture: output, depths })
     }
 
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,
@@ -2673,7 +2852,6 @@ impl Renderer {
             self.depth_cache_current = None;
         }
         let index = self.target_index(surface.surface);
-        self.background_lock = (background && !is_depth && index.is_some()).then_some((surface, depth));
         if index.is_none() && !is_depth {
             return;
         }
@@ -2813,9 +2991,6 @@ impl Renderer {
         if let Some(t) = self.textures.get_mut(&surface.surface) {
             t.stale = true;
         }
-        if self.background_lock.is_some_and(|(m, _)| m.surface == surface.surface) {
-            self.background_lock = None;
-        }
         let overlay = self.overlay_locked.remove(&surface.surface);
         self.shadows.clear();
         if overlay {
@@ -2856,10 +3031,6 @@ impl Renderer {
         }
         let overlay = overlay || plane;
         if after == before && !repaint {
-            if plane {
-                // As after the paint below.
-                xor_picture(surface.pixels, surface.pitch, MARK);
-            }
             return;
         }
         // An empty picture at the Lock (not read, `lock`): every pixel counts as changed.
@@ -2880,12 +3051,6 @@ impl Renderer {
             self.plane_paint = plane;
             let needed = self.paint_pixels(&encoder, index, after, before, overlay, shift);
             self.plane_paint = false;
-            if plane {
-                // The mark flipped back (`background_plane`): the interface's Lock flips it again,
-                // and two flips would leave memory holding last frame's interface, which the game
-                // writes again unchanged (the panel went missing).
-                xor_picture(surface.pixels, surface.pitch, MARK);
-            }
             if self.log {
                 eprintln!("bridge: painted {needed} pixels the twin did not show yet");
             }
@@ -3664,6 +3829,20 @@ fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
 }
 
 /// Flips `mask` in every pixel of the 640×480 16-bit picture in guest memory at `pixels`.
+/// Guest memory's picture at `pixels` all `value`.
+fn fill_picture(pixels: u32, pitch: u32, value: u16) {
+    let row = vec![value; cols()];
+    for y in 0..H {
+        // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
+        let Some(dst) = GuestBuffer::at(pixels + y as u32 * pitch, 2 * cols() as u32) else { return };
+        dst.with_mut(|d| {
+            for (b, v) in d.chunks_exact_mut(2).zip(&row) {
+                b.copy_from_slice(&v.to_le_bytes());
+            }
+        });
+    }
+}
+
 fn xor_picture(pixels: u32, pitch: u32, mask: u16) {
     for y in 0..H {
         // The surface's rows (made by ddraw.rs, pitch >= 2 × width).

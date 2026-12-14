@@ -220,7 +220,7 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
             return;
         }
         let (px, py) = (x.round().min(w - 1.0) as u32, y.round().min(h - 1.0) as u32);
-        let z = zbuffer.depth(px, py) as f32 / 65535.0;
+        let z = crate::render::background_plane::scenery_depth(zbuffer, px, py) as f32 / 65535.0;
         s.calibration.add(x, y, depth, z);
         // The caster's own offset from the line, only where its feet stand on visible ground
         // (feet behind scenery lie far off), against the smoothed ground the shadow pass rebuilds:
@@ -266,7 +266,7 @@ fn smoothed_depth(zbuffer: &crate::render::renderer::Mem, x: f32, y: f32, w: i32
         for (i, v) in row.iter_mut().enumerate() {
             let (px, py) = (ax - R + i as i32, ay - R + j as i32);
             if (0..w).contains(&px) && (0..h).contains(&py) {
-                *v = Some(zbuffer.depth(px as u32, py as u32) as f32 / 65535.0);
+                *v = Some(crate::render::background_plane::scenery_depth(zbuffer, px as u32, py as u32) as f32 / 65535.0);
             }
         }
     }
@@ -1059,7 +1059,7 @@ pub fn shadow_pass_instead() -> Flow {
             // How finely the scenery's depth varies: a column (x 200, y 250..300) of 16-bit values.
             static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 600 == 0 {
-                let column: Vec<String> = (250..300).map(|y| format!("{}", z.depth(200, y))).collect();
+                let column: Vec<String> = (250..300).map(|y| format!("{}", crate::render::background_plane::scenery_depth(&z, 200, y))).collect();
                 eprintln!("gorky17: shadow: scenery column x 200 y 250..300: {}", column.join(" "));
             }
         }

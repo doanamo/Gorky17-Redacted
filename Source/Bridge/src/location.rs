@@ -127,6 +127,14 @@ pub fn location_mode_scene_draw();
 #[game_function(0x0045_ac90, cdecl, guess)]
 pub fn location_mode_overlay_draw();
 
+/// A background sprite's depths (vtable +0x3c of the .ba and .aba classes 0x50b6f8, 0x50b7bc: animated scenery drawn on the CPU, its frame of the .spz set +0x2e4 at pos_x, pos_y +0x2e8 through draw_sprite_frame_at, overwriting the scenery's depths in its opaque pixels); location_frame's depth pass calls it for each enabled object. Every other class's slot is empty.
+#[game_function(0x004b_3ff0, untyped, sure)]
+pub fn background_sprite_draw_depths();
+
+/// A background sprite's colours (vtable +0x40 of the same classes): its frame of the .spr set +0x2e0, the same way, over the scenery's colours; reads neither the picture nor the Z-buffer.
+#[game_function(0x004b_4040, untyped, sure)]
+pub fn background_sprite_draw();
+
 /// Thiscall: the constructor of a level (class 0x50b888, for every .lev: object_load, f_00473cd0): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).
 #[game_function(0x004b_4620, untyped, sure, hook = entry)]
 pub fn level_init();

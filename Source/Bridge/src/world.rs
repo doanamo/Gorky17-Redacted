@@ -68,6 +68,11 @@ impl WorldObject {
     pub fn name_text(self) -> String {
         self.name().map_or_else(|| "(no name)".into(), GameStr::to_string_lossy)
     }
+    /// True when it is a background sprite (.ba, .aba): the only objects that draw into the
+    /// location's background on the CPU (their colours and depths), every frame while enabled.
+    pub fn is_background_sprite(self) -> bool {
+        self.has_class() && self.has_entry(0x40, crate::location::background_sprite_draw::FUNCTION)
+    }
     /// The object as an item, when it is one (asks its `is_item` method: other objects have
     /// something else where an item keeps its fields).
     pub fn as_item(self) -> Option<Item> {

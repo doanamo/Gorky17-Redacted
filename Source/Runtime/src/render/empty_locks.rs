@@ -65,6 +65,8 @@ pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> 
                 }
                 false
             }
+            // Skipped when the plane draws the whole background and no sprite draws over it.
+            LOCK_FOR_LOCATION_BACKGROUND if crate::render::background_plane::skip_colour_lock() => true,
             LOCK_FOR_LOCATION_BACKGROUND => {
                 if let Some(r) = crate::state().ddraw.metal.as_mut() {
                     r.next_lock_is_background();

@@ -220,6 +220,40 @@ fragment Depth fragment_paint_depth(Plain in [[stage_in]], const device float *d
     return o;
 }
 
+// The location's background's depths drawn from its whole depth map (background_plane.rs), as
+// the game's blit would write them: each game pixel's depth (`depths`, the map's 16-bit values,
+// nearest) at the camera's whole-pixel position `camera`, moved with the world, inside the
+// blit's clip rectangle and the map only (the colour plane's `Plane`).
+fragment Depth fragment_plane_depth(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
+                                    texture2d<float> depths [[texture(0)]]) {
+    float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
+    float2 at = p.camera + game;
+    if (any(game < p.clip_from) || any(game >= p.clip_to) || any(at < 0.0) || any(at >= p.map_size)) discard_fragment();
+    Depth o;
+    o.depth = depths.read(uint2(at)).r;
+    return o;
+}
+
+// The scenery's depths for the shadow pass (render/shadows/map.rs) as the game's Z-buffer would
+// hold them, one float (0..1) per game pixel (`GAME_COLS` × 480, `out`): the depth map at the
+// camera's whole-pixel position inside the clip rectangle and the map; elsewhere, and where the
+// world objects wrote their own depths this frame (`objects`, 0..1; negative where none), those.
+// `objects` is all negative but for the objects' pixels, `outside` the value outside (far).
+struct PlaneScenery { float2 camera; float2 map_size; float2 clip_from; float2 clip_to; float outside; uint use_objects; };
+kernel void plane_scenery(texture2d<float> depths [[texture(0)]], const device float *objects [[buffer(0)]],
+                          device float *out [[buffer(1)]], constant PlaneScenery &p [[buffer(2)]],
+                          uint2 g [[thread_position_in_grid]]) {
+    if (g.x >= GAME_COLS || g.y >= 480) return;
+    uint i = g.y * GAME_COLS + g.x;
+    float2 game = float2(g) + 0.5;
+    float2 at = p.camera + float2(g);
+    float z = p.outside;
+    if (all(game >= p.clip_from) && all(game < p.clip_to) && all(at >= 0.0) && all(at < p.map_size))
+        z = depths.read(uint2(at)).r;
+    if (p.use_objects != 0 && objects[i] >= 0.0) z = objects[i];
+    out[i] = z;
+}
+
 // The shadow maps' pass (render/shadows/map.rs, step 3): every pixel the 3D scene shows (scenery and
 // characters) is taken back into camera space from its depth and darkened by how much of a small
 // area around it in the shadow map lies nearer the light. A character's depth is its camera depth;

@@ -108,6 +108,10 @@ pub fn draw_rect_quad();
 #[game_function(0x0041_69e0, thiscall, sure)]
 pub fn load_sprite_set(this: SpriteLibrary, file: GameStr) -> Option<SpriteSet>;
 
+/// Draws one frame of a sprite set (this) at map point x, y (frame) into what the camera draws into (+0x50), moved by the camera's position and clipped to its clip rectangle (and row spans): unconditional writes, the frame's key colour or runs left out; the background sprites' (.ba, .aba) colours and depths.
+#[game_function(0x0041_b320, untyped, sure)]
+pub fn draw_sprite_frame_at();
+
 /// Draws one frame of a sprite set (this) at x, y (frame, part rectangle or 0) into the target at 0x54c150, clipped to 0x54c170; the cursor is mouse.spr drawn at the mouse.
 #[game_function(0x0041_b920, thiscall, sure, hook = replace)]
 pub fn draw_sprite_frame(this: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>);

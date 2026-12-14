@@ -96,7 +96,7 @@ pub struct Camera {
     /// it from the location's `background\` .jpg or .bkg and nothing changes it until the next
     /// location): one whole picture when `background_kind` is WHOLE_BACKGROUND, else
     /// `background_piece_count` pieces in `background_pieces`, their pixels after
-    /// `background_file`. The depth picture (fields 0x2c to 0x3c) is laid out the same way.
+    /// `background_file`. The depth picture is laid out the same way (`depths`).
     #[at(0x18)]
     background: Option<Pixels>,
     #[at(0x1c)]
@@ -107,8 +107,19 @@ pub struct Camera {
     background_pieces: Option<BackgroundPieces>,
     #[at(0x28)]
     background_file: Option<Pixels>,
+    /// The background's depth picture, laid out as the colours (fields 0x18 to 0x28).
+    #[at(0x2c)]
+    depths: Option<Pixels>,
+    #[at(0x30)]
+    depths_kind: u32,
+    #[at(0x34)]
+    depth_piece_count: i32,
+    #[at(0x38)]
+    depth_pieces: Option<BackgroundPieces>,
+    #[at(0x3c)]
+    depths_file: Option<Pixels>,
     /// Not 0: the background's blit (`camera_blit`) also clips each row to a span of its own
-    /// (8 bytes a row); what sets it is not known.
+    /// (8 bytes a row); location_frame clears it before each frame's colours.
     #[at(0x40)]
     row_spans: u32,
     /// Its own zoom buffer (640 x 480 in the original): the frame is drawn there while zoomed.
@@ -223,9 +234,9 @@ pub fn camera_set_scale(this: Camera, scale: f32, clamp: u32);
 #[game_function(0x0043_0310, untyped, guess)]
 pub fn camera_load_background();
 
-/// Camera object 0x54c100 (this): writes the background's depths into the locked Z-buffer (location_frame's depth pass), whole or piece by piece through camera_blit; called a second time, into the colour picture, while the debug key U is held.
-#[game_function(0x0043_07b0, untyped, sure)]
-pub fn camera_draw_depths();
+/// Camera object 0x54c100 (this): writes the background's depths into the locked Z-buffer (location_frame's depth pass), whole or piece by piece through camera_blit; called a second time, into the colour picture, while the debug key U is held; hooked (background_plane.rs: drawn on the GPU instead).
+#[game_function(0x0043_07b0, thiscall, sure, hook = replace)]
+pub fn camera_draw_depths(this: Camera);
 
 /// Camera object 0x54c100 (this): blits the background's colours into what it draws into (+0x50, the locked render target or the zoom buffer), whole or piece by piece through camera_blit (location_frame's colour pass, before the world objects' sprites); hooked (background_plane.rs: drawn on the GPU instead).
 #[game_function(0x0043_0830, thiscall, sure, hook = replace)]

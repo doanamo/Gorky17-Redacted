@@ -127,6 +127,8 @@ pub const LOCK_FOR_CONSOLE: Caller = Caller(0x0040_5f0a);
 /// location_frame's for the background before the 3D (the game writes the whole picture) and for the interface after it.
 pub const LOCK_FOR_LOCATION_BACKGROUND: Caller = Caller(0x0042_0837);
 pub const LOCK_FOR_LOCATION_INTERFACE: Caller = Caller(0x0042_0a3a);
+/// lock_depths' call in location_frame (its depth pass; begin_frame's is the Software Renderer's).
+pub const LOCK_FOR_LOCATION_DEPTHS: Caller = Caller(0x0042_07b6);
 
 /// Reads the Direct3D device's caps, enumerates texture formats, looks up four of them.
 #[game_function(0x0040_7560, untyped, sure)]
@@ -174,6 +176,10 @@ pub fn unlock_screen();
 /// a toast drawn after it).
 #[game_function(0x0040_81e0, cdecl, sure, hook = replace)]
 pub fn unlock_render_target();
+
+/// Starts the drawing of depths: Lock of the Z-buffer (Direct3D; the Software Renderer's depth copy otherwise): its pointer and pitch into the two variables (location_frame passes the drawing pointer and pitch lock_render_target also sets), and a flag; false when it did not lock (location_frame then skips the background's and objects' depths, and unlock_depths); hooked (background_plane.rs).
+#[game_function(0x0040_8260, cdecl, sure, hook = replace)]
+pub fn lock_depths(pointer: u32, pitch: u32, flag: u32) -> bool;
 
 /// Ends the drawing of depths: Unlock of the Z-buffer (Direct3D), nothing with the Software
 /// Renderer, whose depth copy the game wrote straight into. Called after the location's
