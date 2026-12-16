@@ -86,6 +86,7 @@ enum Frame {
 /// onto the frame, bottom edges together, in one step
 /// from the panel's pixels to the screen's (the frame holds a copy scaled to its own pixels,
 /// which a second scaling to the screen would blur).
+#[derive(Clone)]
 pub struct Layer {
     /// Its pixels (0xAARRGGBB, `width` × 480); none when it keeps none (with the interface's
     /// sprites on the GPU all of the panel is pictures and letters): nothing to upload or draw
@@ -98,6 +99,9 @@ pub struct Layer {
     /// The pixel fonts' letters taken out of the panel's picture (render/fonts.rs), in its
     /// pixels, drawn again over the layer.
     pub letters: Arc<Shown>,
+    /// Its place in the game's drawing order (`pictures::next_order`): the frame's letters and
+    /// pictures drawn before it go under it, those after over it.
+    pub order: u64,
 }
 
 /// The layer for the frame being drawn now (game thread), handed over with it at its Flip.
@@ -125,7 +129,7 @@ pub fn edit_layer(f: impl FnOnce(&mut Layer)) {
 
 /// A copy of the panel layer of the frame being drawn (`--save-screens`: the picture as shown).
 pub fn layer_copy() -> Option<Layer> {
-    NEXT_LAYER.lock().unwrap().as_ref().map(|l| Layer { pixels: l.pixels.clone(), width: l.width, frame_width: l.frame_width, letters: l.letters.clone() })
+    NEXT_LAYER.lock().unwrap().clone()
 }
 
 /// `picture` (`width` × 480, RGB 565) with the panel layer drawn over it as the window does, but
@@ -862,7 +866,7 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
     if crate::state().save_screens.is_some() {
-        *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: l.pixels.clone(), width: l.width, frame_width: l.frame_width, letters: l.letters.clone() });
+        *SHOWN_LAYER.lock().unwrap() = layer.clone();
     }
     let fade = FADE.lock().unwrap().take();
     *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade));
@@ -916,7 +920,7 @@ pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTextur
                 gpu.upload_layer(&l.pixels, l.width);
             }
             gpu.layer_empty.set(l.pixels.is_empty());
-            *gpu.layer_letters.borrow_mut() = Some(l.letters.clone());
+            *gpu.layer_letters.borrow_mut() = Some((l.letters.clone(), l.order));
             l.width
         });
         let result = gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
@@ -1020,7 +1024,8 @@ pub struct Gpu {
     text: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     atlas: std::cell::RefCell<Atlas>,
     /// The letters of the panel layer uploaded last (`upload_layer`), drawn over it.
-    layer_letters: std::cell::RefCell<Option<Arc<Shown>>>,
+    /// and its place in the drawing order (`Layer::order`).
+    layer_letters: std::cell::RefCell<Option<(Arc<Shown>, u64)>>,
     /// The frame's panel layer has no pixels (`Layer::pixels`): only its letters are drawn.
     layer_empty: std::cell::Cell<bool>,
     /// The portraits drawn again (`draw_pictures`): the pipeline (blended) and their textures.
@@ -1374,6 +1379,12 @@ impl Gpu {
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
         }
+        // The frame's letters and pictures, the panel layer at its place among them.
+        let frame_place = (x as f32, y as f32, h as f32 / HEIGHT as f32);
+        let panel_order = layer.and_then(|_| self.layer_letters.borrow().as_ref().map(|(_, order)| *order)).unwrap_or(u64::MAX);
+        if let Some(letters) = letters.filter(|l| !l.is_empty()) {
+            self.draw_shown(&encoder, target, letters, frame_place, 0..panel_order);
+        }
         // The panel upscaled by MetalFX (`upscale-interface`) on the Direct3D path, as the
         // interface over the 3D scene is (render/interface.rs).
         let pixels = layer.filter(|_| !self.layer_empty.get());
@@ -1394,13 +1405,13 @@ impl Gpu {
         }
         if let Some(width) = layer {
             // The panel's letters, scaled with it (frame width / width), bottom edges together.
-            if let Some(panel) = self.layer_letters.borrow().as_ref().filter(|l| !l.is_empty()) {
+            if let Some((panel, _)) = self.layer_letters.borrow().as_ref().filter(|(l, _)| !l.is_empty()) {
                 let scale = h as f32 / HEIGHT as f32 * columns.width as f32 / width as f32;
-                self.draw_shown(&encoder, target, panel, (x as f32, (y + h) as f32 - HEIGHT as f32 * scale, scale));
+                self.draw_shown(&encoder, target, panel, (x as f32, (y + h) as f32 - HEIGHT as f32 * scale, scale), 0..u64::MAX);
             }
-        }
-        if let Some(letters) = letters.filter(|l| !l.is_empty()) {
-            self.draw_shown(&encoder, target, letters, (x as f32, y as f32, h as f32 / HEIGHT as f32));
+            if let Some(letters) = letters.filter(|l| !l.is_empty()) {
+                self.draw_shown(&encoder, target, letters, frame_place, panel_order..u64::MAX);
+            }
         }
         if let Some(alpha) = fade {
             // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
@@ -1421,28 +1432,34 @@ impl Gpu {
         Some(commands)
     }
 
-    /// What a picture shows drawn again (fonts.rs, `Shown`): its pictures and letters, in the
-    /// order the game drew them (`pictures::next_order`), each run of letters between two
-    /// pictures in one draw.
-    fn draw_shown(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, shown: &Shown, place: (f32, f32, f32)) {
-        let mut pictures: Vec<&crate::render::pictures::Picture> = shown.pictures.iter().collect();
+    /// What a picture shows drawn again (fonts.rs, `Shown`): its pictures and letters whose place
+    /// in the game's drawing order (`pictures::next_order`) lies in `orders`, in that order, each
+    /// run of letters between two pictures in one draw.
+    fn draw_shown(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, shown: &Shown, place: (f32, f32, f32), orders: std::ops::Range<u64>) {
+        let mut pictures: Vec<&crate::render::pictures::Picture> = shown.pictures.iter().filter(|p| orders.contains(&p.order)).collect();
         pictures.sort_by_key(|p| p.order);
-        let letters = if shown.letters.is_empty() { None } else { self.letter_vertices(shown, place) };
-        let mut from = 0;
-        let draw_letters = |to: usize, from: &mut usize| {
-            if let Some(l) = &letters
-                && to > *from
-            {
-                self.draw_letter_run(encoder, target, l, *from..to);
+        let chosen: Vec<usize> = (0..shown.letters.len()).filter(|&k| orders.contains(&shown.letter_order(k))).collect();
+        let letters = if chosen.is_empty() { None } else { self.letter_vertices(shown, place) };
+        // The chosen letters drawn before `order`, from `next` on, in runs of neighbours.
+        let mut next = 0;
+        let letters_before = |order: u64, next: &mut usize| {
+            let Some(l) = &letters else { return };
+            while *next < chosen.len() && shown.letter_order(chosen[*next]) < order {
+                let start = chosen[*next];
+                let mut end = start + 1;
+                *next += 1;
+                while *next < chosen.len() && chosen[*next] == end && shown.letter_order(end) < order {
+                    end += 1;
+                    *next += 1;
+                }
+                self.draw_letter_run(encoder, target, l, start..end);
             }
-            *from = to;
         };
         for p in pictures {
-            let to = (from..shown.letters.len()).find(|&k| shown.letter_order(k) > p.order).unwrap_or(shown.letters.len());
-            draw_letters(to, &mut from);
+            letters_before(p.order, &mut next);
             self.draw_pictures(encoder, target, std::slice::from_ref(p), place);
         }
-        draw_letters(shown.letters.len(), &mut from);
+        letters_before(u64::MAX, &mut next);
     }
 
     /// The panel layer (`upload_layer`, `width` wide) drawn into `target` upscaled by MetalFX, as
@@ -1880,7 +1897,7 @@ impl Gpu {
         // them when the screen has no room below the video).
         if let Some(caption) = video.caption.as_ref().filter(|c| !c.is_empty()) {
             let origin = (x as f32 - video.left as f32 * scale, y as f32 - video.top as f32 * scale - lift);
-            self.draw_shown(&encoder, target, caption, (origin.0, origin.1, scale));
+            self.draw_shown(&encoder, target, caption, (origin.0, origin.1, scale), 0..u64::MAX);
         }
         encoder.endEncoding();
         Some(commands)
@@ -2111,7 +2128,7 @@ impl Presenter {
                 self.gpu.upload_layer(&l.pixels, l.width);
             }
             self.gpu.layer_empty.set(l.pixels.is_empty());
-            *self.gpu.layer_letters.borrow_mut() = Some(l.letters.clone());
+            *self.gpu.layer_letters.borrow_mut() = Some((l.letters.clone(), l.order));
             l.width
         });
         let changed = SHOWN_WIDTH.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32;

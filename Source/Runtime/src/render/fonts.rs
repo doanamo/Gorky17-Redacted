@@ -375,7 +375,7 @@ pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow
     let Some(drawn) = note(this, x, y, glyph, colour) else {
         return if own_glyph(this, x, y, glyph, colour) { Flow::Done(()) } else { Flow::RunOriginal };
     };
-    if drawn.panel || !crate::render::pictures::blind() {
+    if !crate::render::pictures::unread(drawn.panel) {
         glyph_blit::original(this, x, y, glyph, colour);
     }
     let mut all = if drawn.panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
@@ -465,7 +465,7 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
 /// Where 2D drawing into `pixels` (`pitch`-byte rows) lands: in the scaled panel's own picture
 /// (`panel_begin`) or the locked one, and at which row and column of it. None for any other.
 pub(crate) fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32, i32)> {
-    let panel = PANEL.lock().unwrap().as_ref().map(|&(room, room_pitch, _)| (room, room_pitch)).filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
+    let panel = PANEL.lock().unwrap().as_ref().map(|&(room, room_pitch, _, _)| (room, room_pitch)).filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
     let (start, panel) = match panel {
         Some((room, _)) => (room, true),
         None => {
@@ -574,20 +574,30 @@ fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (boo
 const PANEL_ROWS: u32 = 480;
 
 /// The scaled panel's own picture while the game draws the panel into it (widescreen.rs,
-/// `draw_scaled`): its first pixel, the bytes a row and its pixels before (what the interface
-/// sprites taken out of it get back, render/pictures.rs).
-static PANEL: Mutex<Option<(bridge::renderer::Pixels, u32, Vec<u16>)>> = Mutex::new(None);
+/// `draw_scaled`): its first pixel, the bytes a row, its pixels before (what the interface
+/// sprites taken out of it get back, render/pictures.rs) and whether it is left unread
+/// (`panel_unread`).
+static PANEL: Mutex<Option<(bridge::renderer::Pixels, u32, Vec<u16>, bool)>> = Mutex::new(None);
+
+/// Whether the scaled panel's picture is being drawn and left unread: with the interface's
+/// sprites on the GPU all of it is pictures and letters the window draws (render/pictures.rs),
+/// as in the location's interface pass.
+pub fn panel_unread() -> bool {
+    PANEL.lock().unwrap().as_ref().is_some_and(|p| p.3)
+}
 
 /// The letters drawn into the scaled panel's picture since `panel_begin`.
 static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
 /// The game starts drawing the panel into its own picture (`room`, `pitch`-byte rows of 480):
 /// its letters are noted apart (widescreen.rs, `draw_scaled`).
-pub fn panel_begin(room: bridge::renderer::Pixels, pitch: u32) {
-    let before = room.with_slice((pitch / 2 * PANEL_ROWS) as usize, |p| p.to_vec());
-    *PANEL.lock().unwrap() = Some((room, pitch, before));
+pub fn panel_begin(room: bridge::renderer::Pixels, pitch: u32) -> bool {
+    let unread = crate::render::pictures::interface_enabled() && !crate::state().check_interface_lock;
+    let before = if unread { Vec::new() } else { room.with_slice((pitch / 2 * PANEL_ROWS) as usize, |p| p.to_vec()) };
+    *PANEL.lock().unwrap() = Some((room, pitch, before, unread));
     crate::render::pictures::panel_begin();
     PANEL_DRAWN.lock().unwrap().clear();
+    unread
 }
 
 /// The game has drawn the panel into its own picture: its letters and portraits
@@ -597,11 +607,15 @@ pub fn panel_begin(room: bridge::renderer::Pixels, pitch: u32) {
 /// Also returns the picture without the letters, with the sprites (what the frame keeps under
 /// the layer, and shows through its holes).
 pub fn panel_end() -> (Shown, Vec<u16>) {
-    let Some((room, pitch, before)) = PANEL.lock().unwrap().take() else { return (Shown::default(), Vec::new()) };
+    let Some((room, pitch, before, unread)) = PANEL.lock().unwrap().take() else { return (Shown::default(), Vec::new()) };
     let drawn = std::mem::take(&mut *PANEL_DRAWN.lock().unwrap());
     let portraits = crate::render::pictures::take_panel_drawn();
     let columns = (pitch / 2) as usize;
     let mut shown = Shown::default();
+    if unread {
+        shown.take_all(drawn, portraits, columns, PANEL_ROWS as usize);
+        return (shown, Vec::new());
+    }
     let inks = letter_inks(&drawn, columns);
     let mut with_sprites = Vec::new();
     let intact = room.with_slice(columns * PANEL_ROWS as usize, |picture| {

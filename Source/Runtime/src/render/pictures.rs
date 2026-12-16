@@ -87,11 +87,12 @@ pub(crate) fn interface_enabled() -> bool {
     s.upscale_interface && s.gpu_interface && s.direct3d && !crate::render::original_look::live()
 }
 
-/// Whether the location's interface pass is drawn without its picture being read
-/// (`Renderer::interface_blind`): what is drawn into it now only counts as pictures and letters,
-/// and the game's own drawing into memory is left out.
-pub fn blind() -> bool {
-    crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_blind())
+/// Whether the picture drawn into now, the scaled panel's own (`panel`) or the location's
+/// interface pass, is drawn without being read (`fonts::panel_unread`,
+/// `Renderer::interface_blind`): what is drawn into it only counts as pictures and letters, and
+/// the game's own drawing into memory is left out.
+pub fn unread(panel: bool) -> bool {
+    if panel { crate::render::fonts::panel_unread() } else { crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_blind()) }
 }
 
 /// Whether `set` is a portrait set: its frames have a portrait's sizes.
@@ -199,7 +200,7 @@ pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
     if !panel && !crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_locked()) {
         return false;
     }
-    if !panel && blind() {
+    if unread(panel) {
         let Some((black, alpha, key)) = shadow_made(set, frame) else { return false };
         let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
         let picture = Picture {
@@ -288,7 +289,7 @@ pub fn draw_own_in(start: bridge::renderer::Pixels, pitch: u32, clip: [i32; 4], 
     let Some((panel, row, column)) = crate::render::fonts::in_picture(start, pitch) else { return };
     let part = part.map(|(px, py, pw, ph)| (px, py, pw.min(frame.width.saturating_sub(px)), ph.min(frame.height.saturating_sub(py))));
     let (f, key, _) = prepared(frame.clone(), part, false);
-    let cell = (panel || !blind()).then(|| read_cell(start, pitch, (x, y), (f.width, f.height), clip).into_iter().map(|c| c.map(|v| (v, v))).collect());
+    let cell = (!unread(panel)).then(|| read_cell(start, pitch, (x, y), (f.width, f.height), clip).into_iter().map(|c| c.map(|v| (v, v))).collect());
     let picture = Picture {
         x: x + column,
         y: y + row,
@@ -439,7 +440,7 @@ fn record(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>, portra
         (px, py, pw.min(f.width.saturating_sub(px)), ph.min(f.height.saturating_sub(py)))
     });
     let (f, key, fade) = prepared(f, part_rect, portrait);
-    let cell = if !panel && blind() {
+    let cell = if unread(panel) {
         None
     } else if portrait {
         let before = read_cell(start, pitch, (x, y), (f.width, f.height), clip);

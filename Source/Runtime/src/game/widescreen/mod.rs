@@ -1294,14 +1294,17 @@ fn draw_scaled(original: impl FnOnce()) {
     let row = |y: u32| room.bytes((y * pitch) as i32);
     // The rows that land in the frame: from 480 − 480 × pw / w down.
     let top = HEIGHT - HEIGHT * pw / w;
-    for y in top..HEIGHT {
-        row(y).with_slice(pw as usize, |r| r.fill(KEY));
+    // Its letters and pictures drawn again over the layer (render/fonts.rs, pictures.rs); with
+    // the interface's sprites on the GPU that is all of it, and its picture is left unread.
+    let unread = crate::render::fonts::panel_begin(room, pitch);
+    if !unread {
+        for y in top..HEIGHT {
+            row(y).with_slice(pw as usize, |r| r.fill(KEY));
+        }
     }
     let to = |p: Pixels| p.moved(locked, room).offset(side as i32);
     saved.narrow(to).apply();
     let shown = hide_popups();
-    // Its letters and portraits drawn again over the layer (render/fonts.rs, pictures.rs).
-    crate::render::fonts::panel_begin(room, pitch);
     original();
     if side > 0 {
         // The closed buttons, into the scratch's picture `pw` wide (its target from column 0).
@@ -1313,6 +1316,16 @@ fn draw_scaled(original: impl FnOnce()) {
     saved.apply();
     // Under the panel, as the original draws them first.
     draw_popups(shown, w);
+    // The window draws the panel at this point of the game's drawing: over what was drawn so
+    // far, the popups too, and under what comes after (the cursor, tooltips; `Layer::order`).
+    let order = crate::render::pictures::next_order();
+    if unread {
+        // Nothing to scale, read or show through holes: the window draws it all.
+        let letters = std::sync::Arc::new(letters);
+        crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels: Vec::new(), width: pw as usize, frame_width: w as usize, letters, order });
+        *PANEL_PLACE.lock().unwrap() = None;
+        return;
+    }
     // The panel and its item list fill only the bottom rows, most frames the panel's 68: the
     // work below starts at the first drawn row, less one undrawn row, so a frame pixel across
     // the drawn picture's top edge still mixes in an undrawn one (and is left alone).
@@ -1341,13 +1354,10 @@ fn draw_scaled(original: impl FnOnce()) {
     }
     // The frame gets the panel with its sprites: the window shows it through the layer's holes
     // (`over_panel_with`).
-    // Not when the picture isn't read (render/pictures.rs, `blind`): nothing shows it.
-    if !crate::render::pictures::blind() {
-        if with_sprites.len() == stride * HEIGHT as usize {
-            room.with_slice(with_sprites.len(), |r| r.copy_from_slice(&with_sprites));
-        }
-        scale_onto(room, locked, pitch, w, top, pw);
+    if with_sprites.len() == stride * HEIGHT as usize {
+        room.with_slice(with_sprites.len(), |r| r.copy_from_slice(&with_sprites));
     }
+    scale_onto(room, locked, pitch, w, top, pw);
     // The first frame row the layer covers (the item list may rise above the panel), its sprites
     // with it.
     let pictures_top = letters.pictures.iter().map(|p| p.y.max(0) as u32).min().unwrap_or(HEIGHT);
@@ -1361,7 +1371,7 @@ fn draw_scaled(original: impl FnOnce()) {
     // gets no pixels to upload and draw.
     let pixels = if kept == 0 { Vec::new() } else { pixels };
     let letters = std::sync::Arc::new(letters);
-    crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels, width: pw as usize, frame_width: w as usize, letters });
+    crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels, width: pw as usize, frame_width: w as usize, letters, order });
     *PANEL_PLACE.lock().unwrap() = Some(PanelPlace { locked, pitch, w, pw, first });
 }
 
@@ -1410,9 +1420,7 @@ fn layer_cover(fx: u32, fy: u32, w: u32, pw: u32) -> (std::ops::Range<u32>, std:
 /// (with the tooltip) shows. None
 /// (nothing run) without a panel layer this frame.
 pub fn over_panel_with<R>(draw: impl FnOnce() -> R) -> Option<R> {
-    // Drawn without the picture being read, all it draws is pictures and letters the window
-    // draws over the layer: no hole.
-    panel_place().map(|place| if crate::render::pictures::blind() { draw() } else { over_layer(place, draw) })
+    panel_place().map(|place| over_layer(place, draw))
 }
 
 /// The rows `over_layer` copied before its draw, innermost last, kept here while the game draws:
