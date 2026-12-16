@@ -778,7 +778,8 @@ impl Renderer {
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let plane = pipeline("vertex_full", "fragment_background_plane", &bgra, true, MTLColorWriteMask::All)?;
         let plane_depth = pipeline("vertex_full", "fragment_plane_depth", &bgra, true, MTLColorWriteMask::None)?;
-        // A background sprite over the plane: its colours blended by its upscaled shape.
+        // A background sprite over the plane: its colours blended by its upscaled shape
+        // (premultiplied: two frames crossfaded).
         let plane_sprite = {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -788,7 +789,7 @@ impl Renderer {
             let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
             a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
             a.setBlendingEnabled(true);
-            a.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::One);
             a.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
             a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
             a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
@@ -2773,26 +2774,29 @@ impl Renderer {
     }
 
     /// background_plane.rs, instead of a background sprite's frame written over the plane's fill:
-    /// `frame` (its look's key `key`) with its corner at game pixel `at` of the picture, inside
-    /// `clip` (inclusive), drawn over the plane upscaled as the map is (MetalFX; its shape
-    /// upscaled the same way into the alpha, as the interface's pictures), moved with the world.
-    /// Only in the background's Lock of `target` that got the plane (`plane_colours`); false
-    /// otherwise.
-    pub fn plane_sprite(&mut self, target: Mem, depth: Option<Mem>, frame: &Frame, key: u64, at: [i32; 2], clip: [i32; 4]) -> bool {
-        if self.plane_locked != Some(target.surface) || frame.width == 0 || frame.height == 0 {
+    /// `layers[0]`, its frame now (a frame, its look's key and the game pixel of the picture its
+    /// corner lies at), and `layers[1]`, the frame before it, crossfaded: the frame now weighs
+    /// `t` (0-1), the one before the rest; inside `clip` (inclusive). Each is upscaled as the map
+    /// is (MetalFX; its shape upscaled the same way into the alpha, as the interface's pictures),
+    /// moved with the world. Only in the background's Lock of `target` that got the plane
+    /// (`plane_colours`); false otherwise.
+    pub fn plane_sprite(&mut self, target: Mem, depth: Option<Mem>, layers: [(&Frame, u64, [i32; 2]); 2], t: f32, clip: [i32; 4]) -> bool {
+        if self.plane_locked != Some(target.surface) || layers.iter().any(|l| l.0.width == 0 || l.0.height == 0) {
             return false;
         }
         let Some(map) = self.background_map.as_ref() else { return false };
         let scale = (map.texture.width() / map.size.0.max(1)).max(1);
         let Some(plane) = self.plane_params([0, 0], clip) else { return false };
-        let size = [frame.width as f32, frame.height as f32];
-        // Only the twin pixels of the frame's game pixels within the clip, moved with the world.
-        let from = [(at[0] as f32).max(plane[10]), (at[1] as f32).max(plane[11])];
-        let to = [(at[0] as f32 + size[0]).min(plane[12]), (at[1] as f32 + size[1]).min(plane[13])];
+        let rect = |(f, _, at): (&Frame, u64, [i32; 2])| [at[0] as f32, at[1] as f32, at[0] as f32 + f.width as f32, at[1] as f32 + f.height as f32];
+        let (now, before) = (rect(layers[0]), rect(layers[1]));
+        // Only the twin pixels of the frames' game pixels within the clip, moved with the world.
+        let from = [now[0].min(before[0]).max(plane[10]), now[1].min(before[1]).max(plane[11])];
+        let to = [now[2].max(before[2]).min(plane[12]), now[3].max(before[3]).min(plane[13])];
         if from[0] >= to[0] || from[1] >= to[1] {
             return true;
         }
-        let Some((colour, shape)) = self.plane_sprite_textures(frame, key, scale) else { return false };
+        let Some((colour, shape)) = self.plane_sprite_textures(layers[0].0, layers[0].1, scale) else { return false };
+        let Some((colour_before, shape_before)) = self.plane_sprite_textures(layers[1].0, layers[1].1, scale) else { return false };
         let (sx, sy) = (self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32);
         let twin = |g: f32, shift: f32, s: f32, limit: u32| ((g + shift) * s).clamp(0.0, limit as f32);
         let (x1, y1) = (twin(from[0], plane[4], sx, self.size.0).floor() as usize, twin(from[1], plane[5], sy, self.size.1).floor() as usize);
@@ -2800,20 +2804,24 @@ impl Renderer {
         if x1 >= x2 || y1 >= y2 {
             return true;
         }
-        let mut params = [0.0f32; 18];
+        // `PlaneSprite`: the plane's parameters, each frame's corner and size, the weight.
+        let mut params = [0.0f32; 24];
         params[..14].copy_from_slice(&plane);
-        params[14..].copy_from_slice(&[at[0] as f32, at[1] as f32, size[0], size[1]]);
+        params[14..18].copy_from_slice(&[now[0], now[1], now[2] - now[0], now[3] - now[1]]);
+        params[18..22].copy_from_slice(&[before[0], before[1], before[2] - before[0], before[3] - before[1]]);
+        params[22] = t.clamp(0.0, 1.0);
         let depth_state = self.depth_state(8, false);
         let encoder = self.encoder(target, depth);
         encoder.setRenderPipelineState(&self.plane_sprite);
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         encoder.setScissorRect(MTLScissorRect { x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
-        // SAFETY: textures 0 and 1 are the shader's colours and shape, buffer 1 its
-        // `PlaneSprite` (18 floats).
+        // SAFETY: textures 0 to 3 are the shader's colours and shapes (the frame now, then the
+        // one before), buffer 1 its `PlaneSprite` (24 floats).
         unsafe {
-            encoder.setFragmentTexture_atIndex(Some(&colour), 0);
-            encoder.setFragmentTexture_atIndex(Some(&shape), 1);
+            for (i, t) in [&colour, &shape, &colour_before, &shape_before].into_iter().enumerate() {
+                encoder.setFragmentTexture_atIndex(Some(t), i);
+            }
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }

@@ -26,7 +26,11 @@ use std::hash::{Hash, Hasher};
 
 use bridge::camera::{Camera, CAMERA, WHOLE_BACKGROUND};
 use bridge::location::BackgroundSprite;
-use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET};
+use bridge::sprites::{SpriteSet, SPRITE_CLIP, SPRITE_TARGET};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+
+use crate::platform::mac::cursor::Frame as SpriteFrame;
 use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
 use bridge::Flow;
 
@@ -168,9 +172,31 @@ pub fn draw(_camera: Camera) -> Flow {
     }
 }
 
+/// A background sprite's animation as drawn: the frame it shows and the one before, each with its
+/// look's key and the map point of its corner, and how many draws each lasted.
+struct Animation {
+    index: u32,
+    now: Shown,
+    before: Option<Shown>,
+    /// Draws since its frame changed, and the draws the frame before lasted (0: not known).
+    since: u32,
+    period: u32,
+}
+
+type Shown = (Arc<SpriteFrame>, u64, [i32; 2]);
+
+/// The background sprites' animations, by sprite and sprite set (a location's objects may be
+/// made again at the same addresses).
+static ANIMATIONS: LazyLock<Mutex<HashMap<(BackgroundSprite, SpriteSet), Animation>>> = LazyLock::new(Default::default);
+
+/// At most this many animations are followed; past it they all start again.
+const MAX_ANIMATIONS: usize = 512;
+
 /// Hook on `background_sprite_draw`, in a colour Lock that got the plane: the sprite's frame is
 /// drawn over the plane by the renderer, upscaled as the map is (`Renderer::plane_sprite`),
-/// instead of written sharp into memory. Its depths keep the game's way.
+/// instead of written sharp into memory. With `smooth-scenery-animation` it is crossfaded from
+/// the frame before over as many draws as that frame lasted (`fade`): the game steps the
+/// animation slower than the frames are drawn. Its depths keep the game's way.
 pub fn draw_sprite(sprite: BackgroundSprite) -> Flow {
     if sprite.hidden().get() != 0 {
         return Flow::RunOriginal;
@@ -182,11 +208,46 @@ pub fn draw_sprite(sprite: BackgroundSprite) -> Flow {
         return Flow::RunOriginal;
     }
     let Some(renderer) = crate::state().ddraw.metal.as_mut().filter(|r| r.is_locked(t)) else { return Flow::RunOriginal };
-    let Some(frame) = crate::platform::mac::cursor::guest_frame(set, index.get()) else { return Flow::RunOriginal };
+    let index = index.get();
+    let Some(frame) = crate::platform::mac::cursor::guest_frame(set, index) else { return Flow::RunOriginal };
     let key = crate::render::pictures::plain(&frame).key;
-    let at = [x.get() - SPRITE_TARGET.origin_x().get(), y.get() - SPRITE_TARGET.origin_y().get()];
+    let now: Shown = (frame, key, [x.get(), y.get()]);
+    let origin = [SPRITE_TARGET.origin_x().get(), SPRITE_TARGET.origin_y().get()];
     let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
-    if renderer.plane_sprite(t, Some(z), &frame, key, at, clip) { Flow::Done(()) } else { Flow::RunOriginal }
+    let (before, weight) = if crate::state().smooth_scenery_animation {
+        let mut all = ANIMATIONS.lock().unwrap();
+        if all.len() >= MAX_ANIMATIONS {
+            all.clear();
+        }
+        let a = all.entry((sprite, set)).or_insert_with(|| Animation { index, now: now.clone(), before: None, since: 0, period: 0 });
+        if a.index != index {
+            let last = std::mem::replace(&mut a.now, now.clone());
+            a.before = Some(last);
+            a.index = index;
+            a.period = a.since;
+            a.since = 0;
+        }
+        a.now = now.clone();
+        let w = fade(a.since, a.period);
+        a.since = a.since.saturating_add(1);
+        (a.before.clone().filter(|_| w < 1.0), w)
+    } else {
+        (None, 1.0)
+    };
+    let before = before.unwrap_or_else(|| now.clone());
+    if renderer.plane_sprite(t, Some(z), [on_screen(&now, origin), on_screen(&before, origin)], weight, clip) { Flow::Done(()) } else { Flow::RunOriginal }
+}
+
+/// A frame shown, its corner moved from the map to the picture whose corner is map point `origin`.
+fn on_screen((frame, key, at): &Shown, origin: [i32; 2]) -> (&SpriteFrame, u64, [i32; 2]) {
+    (frame, *key, [at[0] - origin[0], at[1] - origin[1]])
+}
+
+/// The weight of an animation's frame now against the one before, `since` draws after it
+/// came, when the frame before lasted `period` draws (0: not known): from one draw's share up
+/// to whole on its last draw, as long as the frame before lasted; whole at once when not known.
+fn fade(since: u32, period: u32) -> f32 {
+    if period == 0 { 1.0 } else { ((since + 1) as f32 / period as f32).min(1.0) }
 }
 
 /// The scenery's depth at game pixel (`x`, `y`) as the game's Z-buffer `z` would hold it this
@@ -274,4 +335,17 @@ fn picture(camera: Camera, w: i32, h: i32, which: Layer) -> Vec<u16> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fade;
+
+    #[test]
+    fn a_frame_fades_in_over_as_many_draws_as_the_last_lasted() {
+        assert_eq!(fade(0, 0), 1.0);
+        assert_eq!(fade(0, 4), 0.25);
+        assert_eq!(fade(3, 4), 1.0);
+        assert_eq!(fade(9, 4), 1.0);
+    }
 }

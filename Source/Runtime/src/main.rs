@@ -449,6 +449,10 @@ pub struct State {
     /// and upscaled with the frame, not drawn from its whole map upscaled once
     /// (render/background_plane.rs).
     pub upscale_whole_map: bool,
+    /// --no-smooth-scenery-animation: the location's animated scenery (background sprites, the
+    /// water) steps from frame to frame as the game does, not crossfaded
+    /// (render/background_plane.rs).
+    pub smooth_scenery_animation: bool,
     /// --no-frozen-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
@@ -1050,6 +1054,7 @@ fn game() {
         upscale_cursor: on("--upscale-cursor"),
         upscale_portraits: on("--upscale-portraits"),
         upscale_whole_map: on("--upscale-whole-map"),
+        smooth_scenery_animation: on("--smooth-scenery-animation"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),

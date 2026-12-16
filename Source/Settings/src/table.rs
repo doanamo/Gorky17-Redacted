@@ -266,6 +266,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "smooth-scenery-animation",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Crossfades the location's animated scenery (water) from each of its pictures to the next, so it moves smoothly at any frame rate; with the upscaled scenery. Off: as the original, it steps from picture to picture.",
+    },
+    Setting {
+        section: "Picture",
         name: "upscale-whole-map",
         default: "true",
         kind: Kind::Switch,
