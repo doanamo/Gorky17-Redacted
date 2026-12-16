@@ -20,12 +20,6 @@
 //! **Looks** (`Look`): a frame with how its shape is made (a portrait's fade and finer frame, a
 //! shadow's alpha), made once per decoded frame and keyed by its pixels; the window upscales a
 //! look once for each size it is drawn at, whatever part of it is drawn.
-//!
-//! **The base** (`with_base`): the panel's own art (whole frames of its sprite set: the
-//! background, its buttons and frames, the weapon) is put together into one picture, upscaled
-//! as a whole, and made again only when what it holds changes (the layout, a button's state, the
-//! weapon in hand); what changes more often (portraits, bars, digits, letters, tooltips, the
-//! cursor) is drawn over it.
 
 use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, sprite_shadow_draw};
 use std::collections::HashMap;
@@ -69,14 +63,12 @@ pub struct Look {
     /// A finer picture of the whole frame (a hero's small frame cut from the dialogue frame),
     /// drawn instead where the window gives the frame at least its pixels.
     pub detail: Option<Arc<Frame>>,
-    /// A frame of the panel's sprite set drawn whole: art of the base (`with_base`).
-    pub art: bool,
 }
 
 impl Look {
     pub fn new(frame: Arc<Frame>, fade: bool, alpha: Option<Vec<u8>>, detail: Option<Arc<Frame>>) -> Look {
         let key = frame_key(&frame, fade) ^ alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
-        Look { frame, key, fade, alpha, detail, art: false }
+        Look { frame, key, fade, alpha, detail }
     }
 }
 
@@ -198,7 +190,6 @@ pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<R
         return false;
     }
     let Some(f) = guest_frame(set, frame) else { return false };
-    let part_rect = part;
     let part = match part {
         Some(r) => {
             let (px, py) = (r.left().get().max(0), r.top().get().max(0));
@@ -210,9 +201,7 @@ pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<R
         captured.push((f, part));
         return true;
     }
-    // The panel's art is its sprite set's frames drawn whole (an HP bar is drawn with a part).
-    let art = bridge::panel::PANEL_SPRITES.get() == Some(set) && part_rect.is_none();
-    let look = crate::render::portraits::look(set, frame, &f).unwrap_or_else(|| look(&f, || Look { art, ..Look::new(f.clone(), false, None, None) }));
+    let look = crate::render::portraits::look(set, frame, &f).unwrap_or_else(|| plain(&f));
     note(Some(look), part, (x, y), [1.0; 4])
 }
 
@@ -307,7 +296,7 @@ fn darkening(before: u16, after: u16) -> u8 {
 }
 
 /// Takes the pictures noted into the interface pass (not `panel`) or the scaled panel's picture,
-/// `columns` × `rows` (the clip cut to it), with the base put together (`with_base`).
+/// `columns` × `rows` (the clip cut to it).
 pub fn take(panel: bool, columns: usize, rows: usize) -> Vec<Picture> {
     let mut all = std::mem::take(&mut *if panel { PANEL_NOTED.lock().unwrap() } else { NOTED.lock().unwrap() });
     for p in &mut all {
@@ -315,72 +304,7 @@ pub fn take(panel: bool, columns: usize, rows: usize) -> Vec<Picture> {
         *c = [c[0].max(0), c[1].max(0), c[2].min(columns as i32 - 1), c[3].min(rows as i32 - 1)];
     }
     all.retain(|p| p.rect().is_some());
-    with_base(all, &mut BASES.lock().unwrap()[panel as usize])
-}
-
-/// A picture's look, part, place and clip: what makes it the same in the next frame.
-type Placed = (usize, [i32; 4], i32, i32, [i32; 4]);
-
-/// The base made last for the interface pass and for the scaled panel (`with_base`): what it
-/// holds, and its picture.
-static BASES: Mutex<[Option<(Vec<Placed>, Picture)>; 2]> = Mutex::new([None, None]);
-
-/// `pictures` (one picture's, in the drawing order) with the panel's art put together: from its
-/// first piece on, each piece (a whole frame of the panel's sprite set, `Look::art`, untinted)
-/// that no other picture drawn since overlaps goes into one picture, drawn in the first piece's
-/// place; so nothing lies between them, and the order of what is drawn stays the game's. The
-/// base made last (`base`) is kept while it holds the same pieces in the same places, so its
-/// look, and the window's upscale of it, are made once.
-fn with_base(pictures: Vec<Picture>, base: &mut Option<(Vec<Placed>, Picture)>) -> Vec<Picture> {
-    let art = |p: &Picture| p.look.as_ref().is_some_and(|l| l.art && p.part == [0, 0, l.frame.width as i32, l.frame.height as i32]) && p.tint == [1.0; 4];
-    let Some(first) = pictures.iter().position(art) else { return pictures };
-    let overlap = |a: [i32; 4], b: [i32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
-    let mut members = Vec::new();
-    let mut others: Vec<[i32; 4]> = Vec::new();
-    for (i, p) in pictures.iter().enumerate().skip(first) {
-        let r = p.rect().expect("taken pictures cover pixels");
-        if art(p) && !others.iter().any(|&o| overlap(o, r)) {
-            members.push(i);
-        } else {
-            others.push(r);
-        }
-    }
-    let placed: Vec<Placed> = members.iter().map(|&i| &pictures[i]).map(|p| (p.look.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize), p.part, p.x, p.y, p.clip)).collect();
-    if base.as_ref().is_none_or(|(held, _)| *held != placed) {
-        *base = Some((placed, compose(members.iter().map(|&i| &pictures[i]))));
-    }
-    let mut whole = base.as_ref().expect("made").1.clone();
-    whole.order = pictures[first].order;
-    let mut rest = members.into_iter().peekable();
-    let mut out = Vec::with_capacity(pictures.len());
-    for (i, p) in pictures.into_iter().enumerate() {
-        if rest.next_if_eq(&i).is_none() {
-            out.push(p);
-        } else if i == first {
-            out.push(whole.clone());
-        }
-    }
-    out
-}
-
-/// One picture of `pieces` (whole frames, untinted), each over the last within its clip.
-fn compose<'a>(pieces: impl Iterator<Item = &'a Picture> + Clone) -> Picture {
-    let rects: Vec<[i32; 4]> = pieces.clone().filter_map(Picture::rect).collect();
-    let r = rects.iter().fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |b, r| [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])]);
-    let (width, height) = ((r[2] - r[0]) as usize, (r[3] - r[1]) as usize);
-    let mut pixels = vec![None; width * height];
-    for (p, c) in pieces.zip(&rects) {
-        let Some(look) = &p.look else { continue };
-        for y in c[1]..c[3] {
-            for x in c[0]..c[2] {
-                if let Some(v) = look.frame.pixels[(y - p.y) as usize * look.frame.width + (x - p.x) as usize] {
-                    pixels[(y - r[1]) as usize * width + (x - r[0]) as usize] = Some(v);
-                }
-            }
-        }
-    }
-    let look = Arc::new(Look::new(Arc::new(Frame { width, height, pixels }), false, None, None));
-    Picture { look: Some(look), part: [0, 0, width as i32, height as i32], x: r[0], y: r[1], clip: [r[0], r[1], r[2] - 1, r[3] - 1], tint: [1.0; 4], order: 0 }
+    all
 }
 
 /// Drops the pictures noted into the interface pass and not taken (a frame shown without them).
@@ -482,31 +406,6 @@ mod tests {
         assert_eq!(p.rect(), Some([2, 1, 5, 2]));
         let outside = Picture { clip: [6, 0, 9, 9], ..p };
         assert_eq!(outside.rect(), None);
-    }
-
-    #[test]
-    fn the_panels_art_is_one_picture_under_what_changes() {
-        let art = |w: usize, v: u16| {
-            let frame = Arc::new(Frame { width: w, height: 1, pixels: vec![Some(v); w] });
-            Some(Arc::new(Look { art: true, ..Look::new(frame, false, None, None) }))
-        };
-        let at = |look: Option<Arc<Look>>, x: i32, order: u64| {
-            let w = look.as_ref().map_or(1, |l| l.frame.width as i32);
-            Picture { look, part: [0, 0, w, 1], x, y: 0, clip: [0, 0, 99, 99], tint: [1.0; 4], order }
-        };
-        // The background (4 wide), a portrait over its middle, a button beside it and a frame
-        // over the portrait: the button joins the background, the frame stays over the portrait.
-        let (background, button, frame) = (art(4, 1), art(1, 2), art(1, 3));
-        let pictures = vec![at(background.clone(), 0, 0), at(None, 1, 1), at(button.clone(), 4, 2), at(frame.clone(), 1, 3)];
-        let mut base = None;
-        let out = with_base(pictures.clone(), &mut base);
-        assert_eq!(out.iter().map(|p| p.order).collect::<Vec<_>>(), vec![0, 1, 3]);
-        let joined = out[0].look.clone().unwrap();
-        assert_eq!(joined.frame.pixels, vec![Some(1), Some(1), Some(1), Some(1), Some(2)]);
-        // The same next frame: the same look; another button: another.
-        assert!(Arc::ptr_eq(&with_base(pictures.clone(), &mut base)[0].look.clone().unwrap(), &joined));
-        let pressed = vec![at(background, 0, 0), at(None, 1, 1), at(art(1, 5), 4, 2), at(frame, 1, 3)];
-        assert!(!Arc::ptr_eq(&with_base(pressed, &mut base)[0].look.clone().unwrap(), &joined));
     }
 
     #[test]
