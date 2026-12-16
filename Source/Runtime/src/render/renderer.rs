@@ -2964,11 +2964,11 @@ impl Renderer {
         }
         let skip_depth_shrink = !crate::state().original_depth_lock;
         // With the interface's sprites on the GPU, all the pass draws is noted as pictures and
-        // letters (render/pictures.rs, fonts.rs): its picture is not read (`interface_blind`).
-        // Memory is still `MARK`ed: the next background Lock of this lagging twin relies on it to
+        // letters (render/pictures.rs, fonts.rs): its picture is not read (`interface_blind`), but
+        // for --check-interface-lock, which compares it at the Unlock. Memory is still `MARK`ed: the next background Lock of this lagging twin relies on it to
         // count every pixel the game writes (`paint_pixels`), or the background left unchanged
         // would keep the last frame's 3D picture.
-        let blind = overlay && crate::render::pictures::interface_enabled() && !crate::state().check_interface_lock;
+        let blind = overlay && crate::render::pictures::interface_enabled();
         if overlay {
             let i = index.expect("colour Lock");
             SHADOWS.lock().unwrap().clear();
@@ -3010,7 +3010,7 @@ impl Renderer {
         }
         // The Z-buffer's all-depths repaint doesn't compare with the picture at the Lock: it
         // isn't read (an empty one), unless a log or study looks at it.
-        let picture = if blind || (is_depth && self.depth_repaint && !self.log && !self.studied.contains(&surface.surface)) {
+        let picture = if (blind && !crate::state().check_interface_lock) || (is_depth && self.depth_repaint && !self.log && !self.studied.contains(&surface.surface)) {
             let mut p = self.pictures.pop().unwrap_or_default();
             p.clear();
             p
@@ -3105,10 +3105,15 @@ impl Renderer {
             // Nothing is read: the pass's pictures and letters are all the window's.
             if let Some(i) = self.target_index(surface.surface) {
                 let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
-                let pictures = crate::render::pictures::take_drawn(surface.pitch, cols(), H);
-                self.targets[i].letters.take_all(drawn, pictures, cols(), H);
+                self.targets[i].letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
             }
-            self.recycle([before, Vec::new()]);
+            // --check-interface-lock: nothing noted was written, so any pixel written is a
+            // drawing the window doesn't have.
+            let after = if before.is_empty() { Vec::new() } else { self.read_pooled(surface) };
+            if !after.is_empty() {
+                report_left(self.frames, "interface pass", &before, &after, cols());
+            }
+            self.recycle([before, after]);
             return;
         }
         let mut after = self.read_pooled(surface);
@@ -3117,13 +3122,8 @@ impl Renderer {
             // The pixel fonts' letters and the portraits drawn since go out of the picture the
             // twin gets (fonts.rs, pictures.rs).
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
-            let portraits = crate::render::pictures::take_drawn(surface.pitch, cols(), H);
+            let portraits = crate::render::portraits::take_drawn(surface.pitch, cols(), H);
             self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols());
-            if overlay && crate::state().check_interface_lock && before.len() == after.len() {
-                // Below the panel's layer the frame holds the panel scaled by widescreen.rs.
-                let rows = crate::game::widescreen::panel_rows_from().map_or(H, |r| (r as usize).min(H));
-                report_left(self.frames, &before[..rows * cols()], &after[..rows * cols()], cols());
-            }
         }
         self.unlock_with(surface, target, depth, overlay, &before, &after);
         self.recycle([before, after]);
@@ -3376,6 +3376,7 @@ impl Renderer {
         // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
         let letters = std::sync::Arc::new(self.targets[i].letters.clone());
         crate::render::fonts::drop_drawn();
+        crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
         self.saved_letters = Some(letters.clone()).filter(|_| crate::state().save_screens.is_some());
         crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
@@ -3466,6 +3467,7 @@ impl Renderer {
         self.targets.clear();
         self.size = wanted;
         crate::render::fonts::drop_drawn();
+        crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
         self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");
         self.depth_ready = false;
@@ -4359,10 +4361,10 @@ fn log_sliver(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &
     }
 }
 
-/// `--check-interface-lock`: the pixels an interface pass left in the picture once its pictures
-/// and letters were taken out (`after` against the Lock's `before`, `columns` wide), reported
-/// with their count and rectangle when there are any.
-fn report_left(frame: u64, before: &[u16], after: &[u16], columns: usize) {
+/// `--check-interface-lock`: the pixels of a picture left unread (render/pictures.rs) that were
+/// written all the same (`after` against `before`, `columns` wide): drawings the window doesn't
+/// draw, reported with their count and rectangle when there are any.
+pub fn report_left(frame: u64, what: &str, before: &[u16], after: &[u16], columns: usize) {
     let mut count = 0;
     let mut rect = [usize::MAX, usize::MAX, 0, 0];
     for (i, _) in after.iter().zip(before).enumerate().filter(|(_, (a, b))| a != b) {
@@ -4371,6 +4373,6 @@ fn report_left(frame: u64, before: &[u16], after: &[u16], columns: usize) {
         rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
     }
     if count > 0 {
-        eprintln!("gorky17: interface lock: frame {frame} left {count} pixels in {},{} to {},{}", rect[0], rect[1], rect[2], rect[3]);
+        eprintln!("gorky17: interface lock: frame {frame} {what} left {count} pixels in {},{} to {},{}", rect[0], rect[1], rect[2], rect[3]);
     }
 }

@@ -1294,13 +1294,13 @@ fn draw_scaled(original: impl FnOnce()) {
     let row = |y: u32| room.bytes((y * pitch) as i32);
     // The rows that land in the frame: from 480 − 480 × pw / w down.
     let top = HEIGHT - HEIGHT * pw / w;
-    // Its letters and pictures drawn again over the layer (render/fonts.rs, pictures.rs); with
-    // the interface's sprites on the GPU that is all of it, and its picture is left unread.
+    // Its letters and portraits drawn again over the layer (render/fonts.rs, portraits.rs). With
+    // the interface on the GPU that is all of it (render/pictures.rs): its picture is left unread,
+    // and filled only for --check-interface-lock to find anything written all the same.
     let unread = crate::render::fonts::panel_begin(room, pitch);
-    if !unread {
-        for y in top..HEIGHT {
-            row(y).with_slice(pw as usize, |r| r.fill(KEY));
-        }
+    let check = crate::state().check_interface_lock;
+    for y in (top..HEIGHT).filter(|_| !unread || check) {
+        row(y).with_slice(pw as usize, |r| r.fill(KEY));
     }
     let to = |p: Pixels| p.moved(locked, room).offset(side as i32);
     saved.narrow(to).apply();
@@ -1312,15 +1312,18 @@ fn draw_scaled(original: impl FnOnce()) {
         CAMERA.view_width().set(pw as i32);
         panel_sides(side, pw);
     }
-    let (letters, with_sprites) = crate::render::fonts::panel_end();
+    let letters = crate::render::fonts::panel_end();
     saved.apply();
     // Under the panel, as the original draws them first.
     draw_popups(shown, w);
-    // The window draws the panel at this point of the game's drawing: over what was drawn so
-    // far, the popups too, and under what comes after (the cursor, tooltips; `Layer::order`).
+    // The window draws the panel at this point of the game's drawing: over all drawn so far,
+    // the popups too, and under what comes after (the cursor, tooltips; `Layer::order`).
     let order = crate::render::pictures::next_order();
     if unread {
-        // Nothing to scale, read or show through holes: the window draws it all.
+        let written: usize = (top..HEIGHT).filter(|_| check).map(|y| row(y).with_slice(pw as usize, |r| r.iter().filter(|&&p| p != KEY).count())).sum();
+        if written > 0 {
+            eprintln!("gorky17: interface lock: the scaled panel left {written} pixels");
+        }
         let letters = std::sync::Arc::new(letters);
         crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels: Vec::new(), width: pw as usize, frame_width: w as usize, letters, order });
         *PANEL_PLACE.lock().unwrap() = None;
@@ -1329,15 +1332,13 @@ fn draw_scaled(original: impl FnOnce()) {
     // The panel and its item list fill only the bottom rows, most frames the panel's 68: the
     // work below starts at the first drawn row, less one undrawn row, so a frame pixel across
     // the drawn picture's top edge still mixes in an undrawn one (and is left alone).
-    let stride = (pitch / 2) as usize;
     let drawn = (top..HEIGHT)
-        .find(|&y| with_sprites.get(y as usize * stride..y as usize * stride + pw as usize).is_some_and(|r| r.chunks(64).any(|c| c.iter().fold(0, |a, &p| a | (p ^ KEY)) != 0)))
+        .find(|&y| row(y).with_slice(pw as usize, |r| r.chunks(64).any(|c| c.iter().fold(0, |a, &p| a | (p ^ KEY)) != 0)))
         .unwrap_or(HEIGHT);
     let top = drawn.saturating_sub(1).max(top);
+    scale_onto(room, locked, pitch, w, top, pw);
     // The window draws the panel again from its own pixels, scaled once to the screen's
-    // (`display::Layer`): sharp there, where the frame's copy would be scaled twice. The
-    // picture has lost its sprites, which the window draws again over the layer
-    // (render/pictures.rs).
+    // (`display::Layer`): sharp there, where the frame's copy would be scaled twice.
     let mut pixels = vec![0u32; (pw * HEIGHT) as usize];
     // The cutscene letterbox's bottom bar (`location_mode_draw`, after the panel) covers the panel
     // in the frame: its rows are left out of the layer, which the window draws over the frame.
@@ -1352,24 +1353,9 @@ fn draw_scaled(original: impl FnOnce()) {
             }
         });
     }
-    // The frame gets the panel with its sprites: the window shows it through the layer's holes
-    // (`over_panel_with`).
-    if with_sprites.len() == stride * HEIGHT as usize {
-        room.with_slice(with_sprites.len(), |r| r.copy_from_slice(&with_sprites));
-    }
-    scale_onto(room, locked, pitch, w, top, pw);
-    // The first frame row the layer covers (the item list may rise above the panel), its sprites
-    // with it.
-    let pictures_top = letters.pictures.iter().map(|p| p.y.max(0) as u32).min().unwrap_or(HEIGHT);
-    let first = (top..HEIGHT).find(|&y| (0..pw).any(|x| pixels[(y * pw + x) as usize] != 0)).unwrap_or(HEIGHT).min(pictures_top.max(top));
+    // The first frame row the layer covers (the item list may rise above the panel).
+    let first = (top..HEIGHT).find(|&y| (0..pw).any(|x| pixels[(y * pw + x) as usize] != 0)).unwrap_or(HEIGHT);
     let first = (HEIGHT as f32 - (HEIGHT - first) as f32 * w as f32 / pw as f32).floor().max(1.0) as u32 - 1;
-    let kept = pixels.iter().filter(|&&p| p != 0).count();
-    if kept > 0 && crate::state().check_interface_lock {
-        eprintln!("gorky17: interface lock: the panel's layer keeps {kept} pixels");
-    }
-    // With the interface's sprites on the GPU the panel is all pictures and letters: the window
-    // gets no pixels to upload and draw.
-    let pixels = if kept == 0 { Vec::new() } else { pixels };
     let letters = std::sync::Arc::new(letters);
     crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels, width: pw as usize, frame_width: w as usize, letters, order });
     *PANEL_PLACE.lock().unwrap() = Some(PanelPlace { locked, pitch, w, pw, first });
@@ -1386,12 +1372,6 @@ struct PanelPlace {
     first: u32,
 }
 static PANEL_PLACE: std::sync::Mutex<Option<PanelPlace>> = std::sync::Mutex::new(None);
-
-/// The first frame row this frame's panel layer covers, while the picture being drawn into is
-/// the one it was scaled onto: from there the frame holds the panel scaled by `draw_scaled`.
-pub fn panel_rows_from() -> Option<u32> {
-    panel_place().map(|p| p.first)
-}
 
 /// This frame's panel place, if the picture being drawn into is still the one the panel was
 /// scaled onto (widescreen on, a panel layer this frame).
@@ -1414,10 +1394,9 @@ fn layer_cover(fx: u32, fy: u32, w: u32, pw: u32) -> (std::ops::Range<u32>, std:
 }
 
 /// Runs a draw the game makes after the panel (`tooltip_draw`, `cursor_text_draw`, the cursor):
-/// the window draws the scaled panel's layer and its pictures over the frame (`draw_scaled`),
-/// which would hide it there. The frame's rows under the layer are compared before and after,
-/// and the layer and its pictures get a hole where the draw changed a pixel, so the frame's own
-/// (with the tooltip) shows. None
+/// the window draws the scaled panel's layer over the frame (`draw_scaled`), which would hide it
+/// there. The frame's rows under the layer are compared before and after, and the layer gets a
+/// hole where the draw changed a pixel, so the frame's own (with the tooltip) shows. None
 /// (nothing run) without a panel layer this frame.
 pub fn over_panel_with<R>(draw: impl FnOnce() -> R) -> Option<R> {
     panel_place().map(|place| over_layer(place, draw))
@@ -1457,15 +1436,9 @@ fn over_layer<R>(place: PanelPlace, draw: impl FnOnce() -> R) -> R {
                     let i = row + fx as usize;
                     if before[i] != after[i] {
                         let (xs, ys) = layer_cover(fx, fy, w, pw);
-                        // The panel's pictures drawn over the layer (render/pictures.rs) get the
-                        // hole too.
-                        let pictures = &mut std::sync::Arc::make_mut(&mut layer.letters).pictures;
                         for y in ys {
                             for x in xs.clone() {
-                                if let Some(p) = layer.pixels.get_mut((y * pw + x) as usize) {
-                                    *p = 0;
-                                }
-                                crate::render::pictures::hide(pictures, x as i32, y as i32);
+                                layer.pixels[(y * pw + x) as usize] = 0;
                             }
                         }
                         holes += 1;

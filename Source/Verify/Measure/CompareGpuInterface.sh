@@ -1,15 +1,20 @@
 #!/bin/bash
-# Checks the interface's sprites drawn again on the GPU (render/pictures.rs): each case is run
-# (Metal, deterministic, background) with and without --no-gpu-interface, and the pictures the
-# window shows (`--save-screens`' `_shown`, else the twin's `_full`) are compared (DiffBmp.py,
-# threshold 40). Prints, per case, the number of pictures, the largest "darker + brighter" pixel
-# count and the frame it is at. Pictures in Build/Repro/GpuInterfaceCompare/<case>/{new,old}/.
+# Checks the interface drawn on the GPU (render/pictures.rs): each case is run (Metal,
+# deterministic, background) with --check-interface-lock and with --no-gpu-interface, and the
+# pictures the window shows (`--save-screens`' `_shown`, else the twin's `_full`) are compared
+# (DiffBmp.py, threshold 40). Prints, per case, the number of pictures, the largest "darker +
+# brighter" pixel count and the frame it is at, and the pixels the unread pictures were written
+# all the same (`interface lock` lines: drawings the window leaves out; 0 expected). Pictures in
+# Build/Repro/GpuInterfaceCompare/<case>/{new,old}/.
 # Usage: Source/Verify/Measure/CompareGpuInterface.sh [case ...]
 #   cases: attack-cards (the targets' cards and the panel's bars, ReproBattle.sh), item-list,
 #   level-up, game-blit and sharp (attack-cards with the game's own background blit,
 #   --no-upscale-whole-map or --filter sharp: the next frame's background is painted only where
 #   the interface pass left memory marked; a miss keeps old 3D frames, hundreds of thousands of
-#   pixels), and Wide*.txt input scripts (ReproWidescreen.sh on the battle save, 854 wide);
+#   pixels), fire, turn-text, cursors, walk-heal (their input scripts on the battle save),
+#   new-game (the cutscene's letterbox and caption, then the first dialogue), dialogue-854,
+#   victory and step (WideDialogueResize, WideVictory and WideBattleStep at 854), and Wide*.txt
+#   input scripts (ReproWidescreen.sh on the player's battle save, copied, 854 wide);
 #   default: all of the first five and WideTooltip.txt WideScaledStats.txt WideScaledSkills.txt
 #   WideLevelUp.txt WideTurn.txt.
 set -o pipefail
@@ -23,7 +28,7 @@ rockets="1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
 for c in "${cases[@]}"; do
     n=${c%.txt}
     for v in new old; do
-        extra=(); [ $v = old ] && extra=(--no-gpu-interface)
+        extra=(--check-interface-lock); [ $v = old ] && extra=(--no-gpu-interface)
         shots="$out/$n/$v"; mkdir -p "$shots"
         common=(--background --deterministic --metal --metal-scale 3 --save-screens "$shots" --screens-every 50 "${extra[@]}")
         case "$c" in
@@ -35,9 +40,22 @@ for c in "${cases[@]}"; do
             item-list) INPUT=Source/Verify/Inputs/BattleItemList.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
                 --screens-from 600 --quit-after-frames 1400 ;;
             level-up) Source/Verify/Repro/ReproBattle.sh "${common[@]}" --level-up 1150 --screens-from 1100 --quit-after-frames 1600 ;;
+            fire|turn-text|cursors|walk-heal) input=(BattleFire 1200 1500); [ $c = turn-text ] && input=(BattleTurnText 1000 1300)
+                [ $c = cursors ] && input=(BattleCursors 1000 1300); [ $c = walk-heal ] && input=(WalkHeal 1000 1400)
+                INPUT=Source/Verify/Inputs/${input[0]}.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" --screens-from ${input[1]} --quit-after-frames ${input[2]} ;;
+            dialogue-854) INPUT=Source/Verify/Inputs/WideDialogueResize.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
+                --widescreen-width 854 --no-wide-menu --screens-from 700 --quit-after-frames 850 ;;
+            victory) INPUT=Source/Verify/Inputs/WideVictory.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" --victory 1100 \
+                --widescreen-width 854 --screens-from 1500 --quit-after-frames 1900 ;;
+            step) INPUT=Source/Verify/Inputs/WideBattleStep.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
+                --widescreen-width 854 --screens-from 1100 --quit-after-frames 1300 ;;
+            new-game) rm -rf "$out/NewGameSaves"; mkdir -p "$out/NewGameSaves"
+                Build/Game "${common[@]}" --skip-intro-videos --skip-videos-after 3 --input Source/Verify/Inputs/NewGame.txt \
+                --screens-from 600 --quit-after-frames 1300 --saves "$out/NewGameSaves" --game-folder "$(Tools/GameFolder.sh)" ;;
             *) RENDERER="--metal --metal-scale 3" INPUT="Source/Verify/Inputs/$c" SCREENS_EVERY=50 \
                 Source/Verify/Repro/ReproWidescreen.sh battle 1400 854 "${extra[@]}"
-               cp Build/Repro/WidescreenScreens/frame_*_shown.bmp Build/Repro/WidescreenScreens/frame_*_full.bmp "$shots/" 2>/dev/null ;;
+               cp Build/Repro/WidescreenScreens/frame_*_shown.bmp Build/Repro/WidescreenScreens/frame_*_full.bmp "$shots/" 2>/dev/null
+               cat Build/Repro/Widescreen.txt ;;
         esac > "$out/$n-$v.log" 2>&1
     done
     count=0; worst=0; at=-
@@ -51,5 +69,6 @@ for c in "${cases[@]}"; do
         t=$(echo "$r" | sed -E 's/RESULT darker=([0-9]+) brighter=([0-9]+)/\1 \2/' | awk '{print $1+$2}')
         count=$((count+1)); [ "$t" -gt "$worst" ] && { worst=$t; at=$b; }
     done
-    echo "$n: $count pictures, most changed pixels $worst at $at"
+    left=$(grep -oE 'left [0-9]+ pixels' "$out/$n-new.log" | awk '{s+=$2} END {print s+0}')
+    echo "$n: $count pictures, most changed pixels $worst at $at, unread pictures written: $left"
 done

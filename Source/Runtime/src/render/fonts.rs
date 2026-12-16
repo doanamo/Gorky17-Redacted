@@ -278,9 +278,10 @@ pub struct Drawn {
     pub panel: bool,
     pub letter: Letter,
     /// The pixels it wrote, from the cell's corner (x, y), each with the pixel that was there and
-    /// the one written (a text font's letter writes its colour, a sprite letter its shades).
+    /// the one written (a text font's letter writes its colour, a sprite letter its shades);
+    /// none in a picture left unread (render/pictures.rs), where nothing is written.
     pub ink: Vec<(i16, i16, u16, u16)>,
-    /// When it was drawn among the letters and pictures (`pictures::next_order`).
+    /// Its place in the game's drawing order (`pictures::next_order`).
     pub order: u64,
 }
 
@@ -386,46 +387,31 @@ pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow
     Flow::Done(())
 }
 
-/// The letters of fonts without a replacement made into pictures so far, by their bitmap
-/// (width, height, transparent value, pixels) and colour.
-static GLYPHS: std::sync::LazyLock<Mutex<std::collections::HashMap<(i32, i32, u8, Vec<u8>, u16), std::sync::Arc<crate::platform::mac::cursor::Frame>>>> =
-    std::sync::LazyLock::new(Default::default);
+/// The letters of fonts without a replacement as pictures (white, drawn in their colour) made so
+/// far, by their bitmap: width, height, transparent value and pixels.
+static GLYPHS: std::sync::LazyLock<Mutex<HashMap<(i32, i32, u8, Vec<u8>), std::sync::Arc<crate::platform::mac::cursor::Frame>>>> = std::sync::LazyLock::new(Default::default);
 
-/// A letter of a font without a replacement, drawn into the location's interface pass or the
-/// scaled panel's picture with the interface's sprites on the GPU: a picture the window draws
-/// (`pictures::draw_own_in`), its bitmap in its colour, made once. Whether it took the call.
+/// A letter of a font without a replacement (the panel's small digits) drawn into a picture left
+/// unread: a picture the window draws in its colour (render/pictures.rs), its bitmap made once.
+/// Whether it took the call.
 fn own_glyph(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> bool {
     let Some(pixels) = canvas.pixels().get() else { return false };
-    let pitch = canvas.pitch().get();
-    if canvas.pixel_bytes().get() != 2 || glyph.pixel_bytes().get() != 1 || !crate::render::pictures::own_pictures_in(pixels, pitch) {
+    if canvas.pixel_bytes().get() != 2 || glyph.pixel_bytes().get() != 1 || !crate::render::pictures::interface_enabled() {
         return false;
     }
-    let (w, h, key) = (glyph.width().get(), glyph.height().get(), glyph.key().get() as u8);
-    if w <= 0 || h <= 0 {
-        return true;
-    }
+    let (w, h, key) = (glyph.width().get().max(0), glyph.height().get().max(0), glyph.key().get() as u8);
     let bitmap: Vec<u8> = (0..(w * h) as u32).map(|i| glyph.pixel(i).get()).collect();
-    let frame = {
-        let mut made = GLYPHS.lock().unwrap();
-        let name = (w, h, key, bitmap, colour as u16);
-        if let Some(f) = made.get(&name) {
-            f.clone()
-        } else {
-            let f = std::sync::Arc::new(crate::platform::mac::cursor::Frame { width: w as usize, height: h as usize, pixels: name.3.iter().map(|&b| (b != key).then_some(colour as u16)).collect() });
-            if made.len() >= MAX_DRAWN {
-                made.clear();
-            }
-            made.insert(name, f.clone());
-            f
-        }
-    };
+    let frame = GLYPHS.lock().unwrap().entry((w, h, key, bitmap)).or_insert_with_key(|(.., bitmap)| {
+        std::sync::Arc::new(crate::platform::mac::cursor::Frame { width: w as usize, height: h as usize, pixels: bitmap.iter().map(|&b| (b != key).then_some(0xffff)).collect() })
+    }).clone();
+    let look = crate::render::pictures::look(&frame, || crate::render::pictures::Look::new(frame.clone(), false, None, None));
     let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
-    crate::render::pictures::draw_own_in(pixels, pitch, clip, &frame, None, x + canvas.origin_x().get(), y + canvas.origin_y().get(), [1.0; 3]);
-    true
+    let at = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
+    crate::render::pictures::note_in(pixels, canvas.pitch().get(), clip, Some(look), [0, 0, w, h], at, crate::render::pictures::tint_of(colour as u16))
 }
 
-/// The letter `glyph_blit` is about to draw and the pixels under the ones it will write; None
-/// when it isn't replaced.
+/// The letter `glyph_blit` is about to draw and the pixels under the ones it will write (none
+/// in a picture left unread); None when it isn't replaced.
 fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option<Drawn> {
     let (font, code) = letter_of(glyph)?;
     let char = crate::state().texts.character(code)?;
@@ -443,7 +429,7 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
     let (x, y) = (x + ox, y + oy);
     let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
     let mut ink = Vec::new();
-    for dy in 0..h {
+    for dy in (0..h).filter(|_| !crate::render::pictures::unread(panel)) {
         let py = y + dy;
         if py < clip[1] || py > clip[3] {
             continue;
@@ -465,9 +451,9 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
 /// Where 2D drawing into `pixels` (`pitch`-byte rows) lands: in the scaled panel's own picture
 /// (`panel_begin`) or the locked one, and at which row and column of it. None for any other.
 pub(crate) fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32, i32)> {
-    let panel = PANEL.lock().unwrap().as_ref().map(|&(room, room_pitch, _, _)| (room, room_pitch)).filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
+    let panel = PANEL.lock().unwrap().filter(|&(room, room_pitch, _)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
     let (start, panel) = match panel {
-        Some((room, _)) => (room, true),
+        Some((room, ..)) => (room, true),
         None => {
             // The picture's own start: a 640 interface centred in a wide frame is drawn with
             // LOCKED_PIXELS moved within it (widescreen.rs).
@@ -491,9 +477,20 @@ pub(crate) fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option
 /// sprite letters have shaded edges).
 pub fn sprite_letter(x: f32, y: f32, code: u32, font: u32) -> Flow<i32> {
     let Some(before) = sprite_before(x, y, code, font) else { return Flow::RunOriginal };
-    let advance = sprite_font_draw::original(x, y, code, font);
     let (letter, picture_place, under) = before;
     let (panel, pitch) = picture_place;
+    if crate::render::pictures::unread(panel) {
+        // Nothing is written: the letter's sprites are handed back (render/pictures.rs) and its
+        // colours read from their pixels.
+        let (advance, sprites) = crate::render::pictures::capture(|| sprite_font_draw::original(x, y, code, font));
+        let colours: Vec<u16> = sprites
+            .iter()
+            .flat_map(|(f, [px, py, pw, ph])| (*py..py + ph).flat_map(move |sy| (*px..px + pw).filter_map(move |sx| f.pixels[sy as usize * f.width + sx as usize])))
+            .collect();
+        add_sprite_letter(letter, panel, pitch, Vec::new(), &colours);
+        return Flow::Done(advance);
+    }
+    let advance = sprite_font_draw::original(x, y, code, font);
     let mut ink = Vec::new();
     let mut colours = Vec::new();
     for (dx, dy, px, py, was) in under {
@@ -503,20 +500,21 @@ pub fn sprite_letter(x: f32, y: f32, code: u32, font: u32) -> Flow<i32> {
             colours.push(now);
         }
     }
-    if !ink.is_empty() {
+    add_sprite_letter(letter, panel, pitch, ink, &colours);
+    Flow::Done(advance)
+}
+
+/// Notes a sprite font's `letter` drawn with `colours` (none: nothing drawn): its colour the
+/// mean of its brighter ones (the sprite letters have shaded edges).
+fn add_sprite_letter(letter: Letter, panel: bool, pitch: u32, ink: Vec<(i16, i16, u16, u16)>, colours: &[u16]) {
+    if !colours.is_empty() {
         let luma = |c: u16| ((c >> 11) & 31) as u32 * 2 * 3 + ((c >> 5) & 63) as u32 * 6 + (c & 31) as u32 * 2;
         let top = colours.iter().map(|&c| luma(c)).max().unwrap_or(0);
         let bright: Vec<u16> = colours.iter().copied().filter(|&c| luma(c) * 10 >= top * 7).collect();
         let mean = |shift: u32, bits: u16| (bright.iter().map(|&c| ((c >> shift) & bits) as u32).sum::<u32>() / bright.len() as u32) as u16;
         let letter = Letter { colour: (mean(11, 31) << 11) | (mean(5, 63) << 5) | mean(0, 31), ..letter };
-        let drawn = Drawn { pitch, letter, ink, panel, order: crate::render::pictures::next_order() };
-        let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
-        if all.len() >= MAX_DRAWN {
-            all.clear();
-        }
-        all.push(drawn);
+        add_drawn(Drawn { pitch, letter, ink, panel, order: crate::render::pictures::next_order() });
     }
-    Flow::Done(advance)
 }
 
 /// What `sprite_letter` notes before the drawing: the letter (its colour still unknown), whether
@@ -548,7 +546,7 @@ fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (boo
     // The letter's cell: its top where its baseline's row lies the font's baseline above.
     let cell_y = y0 + (l.baseline().get() - l.top().get() + 1) - baseline as i32;
     let mut under = Vec::new();
-    for py in y0.max(clip[1])..(y0 + h).min(clip[3] + 1) {
+    for py in (y0.max(clip[1])..(y0 + h).min(clip[3] + 1)).filter(|_| !crate::render::pictures::unread(panel)) {
         for px in x0.max(clip[0])..(x0 + w).min(clip[2] + 1) {
             let was = SPRITE_TARGET.pixel(px, py)?.get();
             under.push(((px - x0) as i16, (py - cell_y) as i16, px, py, was));
@@ -574,70 +572,51 @@ fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (boo
 const PANEL_ROWS: u32 = 480;
 
 /// The scaled panel's own picture while the game draws the panel into it (widescreen.rs,
-/// `draw_scaled`): its first pixel, the bytes a row, its pixels before (what the interface
-/// sprites taken out of it get back, render/pictures.rs) and whether it is left unread
-/// (`panel_unread`).
-static PANEL: Mutex<Option<(bridge::renderer::Pixels, u32, Vec<u16>, bool)>> = Mutex::new(None);
+/// `draw_scaled`): its first pixel, the bytes a row and whether it is left unread.
+static PANEL: Mutex<Option<(bridge::renderer::Pixels, u32, bool)>> = Mutex::new(None);
 
-/// Whether the scaled panel's picture is being drawn and left unread: with the interface's
-/// sprites on the GPU all of it is pictures and letters the window draws (render/pictures.rs),
-/// as in the location's interface pass.
+/// Whether the scaled panel's picture is being drawn and left unread: with the interface on the
+/// GPU (render/pictures.rs) all of it is noted for the window, as the location's interface pass.
 pub fn panel_unread() -> bool {
-    PANEL.lock().unwrap().as_ref().is_some_and(|p| p.3)
+    PANEL.lock().unwrap().is_some_and(|p| p.2)
 }
 
 /// The letters drawn into the scaled panel's picture since `panel_begin`.
 static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
 /// The game starts drawing the panel into its own picture (`room`, `pitch`-byte rows of 480):
-/// its letters are noted apart (widescreen.rs, `draw_scaled`).
+/// its letters are noted apart (widescreen.rs, `draw_scaled`). Whether it is left unread.
 pub fn panel_begin(room: bridge::renderer::Pixels, pitch: u32) -> bool {
-    let unread = crate::render::pictures::interface_enabled() && !crate::state().check_interface_lock;
-    let before = if unread { Vec::new() } else { room.with_slice((pitch / 2 * PANEL_ROWS) as usize, |p| p.to_vec()) };
-    *PANEL.lock().unwrap() = Some((room, pitch, before, unread));
+    let unread = crate::render::pictures::interface_enabled();
+    *PANEL.lock().unwrap() = Some((room, pitch, unread));
+    crate::render::portraits::panel_begin();
     crate::render::pictures::panel_begin();
     PANEL_DRAWN.lock().unwrap().clear();
     unread
 }
 
 /// The game has drawn the panel into its own picture: its letters and portraits
-/// (render/pictures.rs) that nothing drew over are taken out of it (as `Shown::unlock` does for
+/// (render/portraits.rs) that nothing drew over are taken out of it (as `Shown::unlock` does for
 /// a twin) and returned, in the picture's pixels, for the window to draw over the panel's layer.
-///
-/// Also returns the picture without the letters, with the sprites (what the frame keeps under
-/// the layer, and shows through its holes).
-pub fn panel_end() -> (Shown, Vec<u16>) {
-    let Some((room, pitch, before, unread)) = PANEL.lock().unwrap().take() else { return (Shown::default(), Vec::new()) };
+/// Left unread, all its letters and pictures are the window's.
+pub fn panel_end() -> Shown {
+    let Some((room, pitch, unread)) = PANEL.lock().unwrap().take() else { return Shown::default() };
     let drawn = std::mem::take(&mut *PANEL_DRAWN.lock().unwrap());
-    let portraits = crate::render::pictures::take_panel_drawn();
     let columns = (pitch / 2) as usize;
     let mut shown = Shown::default();
     if unread {
-        shown.take_all(drawn, portraits, columns, PANEL_ROWS as usize);
-        return (shown, Vec::new());
+        shown.take_all(drawn, crate::render::pictures::take(true, columns, PANEL_ROWS as usize));
+        return shown;
     }
-    let inks = letter_inks(&drawn, columns);
-    let mut with_sprites = Vec::new();
+    let portraits = crate::render::portraits::take_panel_drawn();
     let intact = room.with_slice(columns * PANEL_ROWS as usize, |picture| {
-        with_sprites = picture.to_vec();
-        let at = |i: usize| before.get(i).copied().unwrap_or(0);
-        let (pictures, intact) = crate::render::pictures::strip(portraits, &inks, picture, columns, at);
-        shown.pictures = pictures;
-        intact
+        shown.portraits = crate::render::portraits::strip(portraits, picture, columns);
+        strip(&drawn, picture, columns)
     });
-    // The picture with the letters taken out (each, last first, gives back what was under it).
-    for (l, _) in inks.iter().zip(&intact).rev().filter(|(_, ok)| **ok) {
-        for &(i, under, _) in &l.ink {
-            if let Some(p) = with_sprites.get_mut(i) {
-                *p = under;
-            }
-        }
-    }
     for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
-        shown.letters.push(d.letter);
-        shown.ink.push(Ink { order: d.order, at: d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect() });
+        shown.add(d);
     }
-    (shown, with_sprites)
+    shown
 }
 
 /// A letter the port drew into the 640 picture itself (render/caption.rs), handed to the renderer
@@ -674,45 +653,40 @@ pub fn drop_drawn() {
 /// moved (`Shown::unlock`).
 const MOVED: i32 = 4;
 
-/// The letters and portraits (render/pictures.rs) a twin shows drawn again.
+/// The letters, portraits (render/portraits.rs) and pictures (render/pictures.rs) a twin shows
+/// drawn again.
 #[derive(Clone, Default)]
 pub struct Shown {
     pub letters: Vec<Letter>,
+    /// The portraits taken out of a picture that was read.
+    pub portraits: Vec<crate::render::portraits::Portrait>,
+    /// All a picture left unread was drawn with.
     pub pictures: Vec<crate::render::pictures::Picture>,
-    /// Each letter's drawing order and pixels.
-    ink: Vec<Ink>,
-}
-
-/// A letter's place in the drawing order (`pictures::next_order`) and its pixels (from its
-/// cell's corner), for `Shown::unlock`.
-#[derive(Clone, Default)]
-struct Ink {
-    order: u64,
-    at: Vec<(i16, i16)>,
+    /// Each letter's place in the drawing order and its pixels (from its cell's corner), for
+    /// `unlock`.
+    ink: Vec<(u64, Vec<(i16, i16)>)>,
 }
 
 impl Shown {
     /// An Unlock of the twin (`before`: guest memory at the Lock, `after`: now, `columns` wide):
-    /// the letters and pictures drawn since (`drawn`, `pictures`) are taken out of `after`
-    /// together, last drawn first (`pictures::strip`): a letter something other than a letter or
-    /// picture drew over stays in the picture, the rest are kept and drawn by the window in the
-    /// game's order. Then a kept letter most of whose pixels the game wrote again is dropped,
-    /// and the kept pictures lose the pixels written since (`pictures::keep`).
-    pub fn unlock(&mut self, drawn: Vec<Drawn>, pictures: Vec<crate::render::pictures::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
-        let inks = letter_inks(&drawn, columns);
-        let pictures = crate::render::pictures::takeable(pictures, before, after);
-        let (pictures, intact) = crate::render::pictures::strip(pictures, &inks, after, columns, |at| before[at]);
+    /// the letters drawn since (`drawn`) that nothing drew over are taken out of `after`
+    /// (their pixels given back what was under them) and kept; a kept letter most of whose
+    /// pixels the game wrote again is dropped.
+    /// The portraits drawn since (`portraits`) go the same way (`portraits::unlock`).
+    pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
+        crate::render::portraits::unlock(&mut self.portraits, portraits, before, after, columns);
+        let intact = strip(&drawn, after, columns);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
         // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
         // again (then they come back among `drawn`) or covered them. One partly covered later
         // stays whole over what covers it (a tooltip's icon over a stack count's edge): the twin
         // no longer has its pixel letter, so dropped it would vanish.
-        let changed = |l: &Letter, ink: &Ink| {
-            let written = ink.at.iter().filter(|&&(dx, dy)| {
+        let changed = |l: &Letter, (_, ink): &(u64, Vec<(i16, i16)>)| {
+            let written = ink.iter().filter(|&&(dx, dy)| {
                 let i = index(l, dx, dy);
                 before.get(i) != after.get(i)
             });
-            before.len() != after.len() || written.count() * 2 > ink.at.len()
+            before.len() != after.len() || written.count() * 2 > ink.len()
         };
         let mut k = 0;
         while k < self.letters.len() {
@@ -742,55 +716,85 @@ impl Shown {
             }
         }
         for d in new {
-            self.letters.push(d.letter);
-            self.ink.push(Ink { order: d.order, at: d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect() });
+            self.add(d);
         }
-        crate::render::pictures::keep(&mut self.pictures, pictures, before, after, columns);
     }
 
-    /// The location's interface pass drawn without its picture being read (renderer.rs,
-    /// `interface_blind`): the letters and pictures drawn since (`drawn`, `pictures`; the
-    /// picture `columns` × `rows`) are all the window's, whole, in their order.
-    pub fn take_all(&mut self, drawn: Vec<Drawn>, pictures: Vec<crate::render::pictures::Drawn>, columns: usize, rows: usize) {
-        for d in drawn {
-            self.letters.push(d.letter);
-            self.ink.push(Ink { order: d.order, at: d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect() });
-        }
-        self.pictures.extend(crate::render::pictures::take_all(pictures, columns, rows));
+    /// A picture left unread (render/pictures.rs): the letters `drawn` and the `pictures` noted
+    /// are all the window's, whole.
+    pub fn take_all(&mut self, drawn: Vec<Drawn>, pictures: Vec<crate::render::pictures::Picture>) {
+        drawn.iter().for_each(|d| self.add(d));
+        self.pictures.extend(pictures);
     }
 
-    /// Letter `k`'s place in the drawing order (`pictures::next_order`): the window draws the
-    /// letters and pictures in it.
+    fn add(&mut self, d: &Drawn) {
+        self.letters.push(d.letter);
+        self.ink.push((d.order, d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect()));
+    }
+
+    /// Letter `k`'s place in the drawing order (`pictures::next_order`).
     pub fn letter_order(&self, k: usize) -> u64 {
-        self.ink.get(k).map_or(0, |i| i.order)
+        self.ink.get(k).map_or(0, |i| i.0)
+    }
+
+    /// The pictures the window draws, in the drawing order: those noted and the portraits'
+    /// shown rectangles.
+    pub fn drawn(&self) -> Vec<crate::render::pictures::Picture> {
+        let mut all: Vec<_> = self.pictures.iter().cloned().chain(self.portraits.iter().flat_map(|p| p.pieces())).collect();
+        all.sort_by_key(|p| p.order);
+        all
     }
 
     /// `letters` the port draws itself, in a frame's pixels (render/caption.rs).
     pub fn of(letters: Vec<Letter>) -> Shown {
-        Shown { ink: vec![Ink::default(); letters.len()], letters, pictures: Vec::new() }
+        Shown { ink: vec![(0, Vec::new()); letters.len()], letters, ..Shown::default() }
     }
 
     /// Nothing to draw again.
     pub fn is_empty(&self) -> bool {
-        self.letters.is_empty() && self.pictures.is_empty()
+        self.letters.is_empty() && self.portraits.is_empty() && self.pictures.is_empty()
     }
 
-    /// The game drew a new interface or the twin anew: no letter or portrait is shown any more.
+    /// The game drew a new interface or the twin anew: no letter or picture is shown any more.
     pub fn clear(&mut self) {
         self.letters.clear();
+        self.portraits.clear();
         self.pictures.clear();
         self.ink.clear();
     }
 }
 
-/// The letters `drawn` as `pictures::strip` takes them: their pixels' places in a picture
-/// `columns` wide.
-fn letter_inks(drawn: &[Drawn], columns: usize) -> Vec<crate::render::pictures::LetterInk> {
+/// Takes the letters `drawn` that nothing drew over out of `picture` (`columns` wide): their
+/// pixels get back what was under them. Whether each was intact (and taken out).
+fn strip(drawn: &[Drawn], picture: &mut [u16], columns: usize) -> Vec<bool> {
+    // Each written pixel: what was under the first letter that wrote it, the colour the last
+    // one wrote and whether every letter writing it keeps its drawing.
+    let mut pixels: HashMap<usize, (u16, u16, bool)> = HashMap::new();
     let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
-    drawn
-        .iter()
-        .map(|d| crate::render::pictures::LetterInk { order: d.order, ink: d.ink.iter().map(|&(dx, dy, under, written)| (index(&d.letter, dx, dy), under, written)).collect() })
-        .collect()
+    for d in drawn {
+        for &(dx, dy, under, written) in &d.ink {
+            let p = pixels.entry(index(&d.letter, dx, dy)).or_insert((under, 0, true));
+            p.1 = written;
+        }
+    }
+    // A letter is intact while each of its pixels shows the last colour a letter wrote there.
+    let intact: Vec<bool> = drawn.iter().map(|d| d.ink.iter().all(|&(dx, dy, _, _)| {
+        let i = index(&d.letter, dx, dy);
+        picture.get(i).is_some_and(|&v| v == pixels[&i].1)
+    })).collect();
+    for (d, &ok) in drawn.iter().zip(&intact) {
+        if !ok {
+            for &(dx, dy, _, _) in &d.ink {
+                pixels.get_mut(&index(&d.letter, dx, dy)).expect("written pixel").2 = false;
+            }
+        }
+    }
+    for (&i, &(under, _, keep)) in &pixels {
+        if keep && i < picture.len() {
+            picture[i] = under;
+        }
+    }
+    intact
 }
 
 /// A letter as the window draws it: where its bitmap goes in the window (whole pixels from the

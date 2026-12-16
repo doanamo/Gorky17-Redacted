@@ -1,370 +1,273 @@
-//! Sprite frames drawn again on the GPU at the window's resolution, each upscaled by MetalFX once
-//! (Direct3D on Metal). The game draws them on the CPU (`draw_sprite_frame`) into the 640
-//! picture, where the window could only magnify their pixels, every frame again.
+//! The interface drawn again on the GPU (Direct3D on Metal, `upscale-interface`;
+//! `--no-gpu-interface` for the interface painted and upscaled whole): what the game draws into
+//! the location's interface pass (the overlay over the 3D picture, renderer.rs `interface_blind`)
+//! or into a wide frame's scaled panel (fonts.rs `panel_unread`) is noted, not written, and
+//! neither picture is read. The window draws the notes over the frame in the game's order, each
+//! frame upscaled by MetalFX once for each size drawn, where the game could only magnify its
+//! pixels every frame again.
 //!
-//! **Which sprites:**
-//! - **Portraits**, wherever they are drawn (`draw`; `--no-upscale-portraits` for the game's
-//!   own): the portrait sets in `icons\` (`is_portrait`): a hero's four frames (86×90 for
-//!   dialogues, 51×70, 39×47 normal and greyed) or a speaker's or monster's one (86×90 or 92×85):
-//!   the dialogue's speaker, the battle panel's heroes, the inventory, the popups, the battle
-//!   summary, an enemy's card. The items' pictures there have two frames.
-//! - **Every other sprite of the location's interface pass** (`draw_interface`; with
-//!   `upscale-interface`, `--no-gpu-interface` for the interface painted and upscaled whole): the
-//!   panel, its buttons and icons, the popups, the carried item, drawn into the overlay that
-//!   lies over the 3D picture (render/renderer.rs, `lock`) or into the scaled panel's own picture.
-//!   Only there: in another Lock the GPU may draw over the sprite later, and the window draws
-//!   the pictures over the whole frame. A sprite drawn with a part rectangle (x, y, width and
-//!   height within the frame: a digit of the segment digits' sheet, a bar partly filled) is
-//!   that part, its corner where the game puts the frame's.
+//! **What is noted** (each a `Picture`: a part of a frame, where its corner lies, its clip, a
+//! tint and its place in the drawing order):
+//! - every sprite (`draw_interface`; a portrait with its look, portraits.rs), drawn with a part
+//!   rectangle (x, y, width and height within the frame: a digit of the segment digits' sheet, a
+//!   bar partly filled) as that part, its corner where the game puts the frame's;
+//! - a sprite's soft shadow (`shadow`): black, with the darkening as alpha;
+//! - a fill (`fill_rect`, `fill`): a rectangle of one colour, no frame;
+//! - the port's own pictures (`draw_own`: the unit cards' bars, the item list's background, the
+//!   heal button's face) and the letters of a font without a replacement (fonts.rs);
+//! - the letters of fonts with one (fonts.rs), in the same order.
 //!
-//! **Finer small frames:** a hero's 39×47 frames (the battle panel, normal and greyed) are a
-//! coarser, separately coloured drawing of the dialogue frame's head. The window draws, in their
-//! place, the dialogue frame's part that frames the head as they do (`DETAIL_CROP`, the same
-//! for every hero), greyed for the greyed frame as the game greys it (`greyed`), where the
-//! window gives the cell at least that part's pixels; below that, the frame itself. The 51×70
-//! frame is the dialogue frame cut at its own scale, so it has nothing finer.
-//!
-//! **Recording:** the hook draws the frame and notes it (`Drawn`): where it went, the frame
-//! decoded, and each pixel of its cell within the clip as it was before and after.
-//!
-//! **Out of the picture:** at the Unlock of the twin it went into (or at the end of the scaled
-//! panel's drawing, `panel_end`), each pixel of the cell still showing what the portrait left
-//! there is the window's to draw (`Picture::shown`); the portrait's own pixels among them get
-//! back what was under them, so neither the twin nor the interface layer has the pixel
-//! portrait. Pixels something drew over since (the bars over a hero who has acted, a tooltip)
-//! stay as the game drew them, and the window leaves them out. Portraits are taken out last
-//! drawn first, so one drawn over another gives back the other's pixels. A twin keeps its
-//! portraits (`fonts::Shown`) as it keeps its letters; a later Lock that writes into a kept
-//! portrait's cell takes those pixels from it, and one with none of its own pixels left goes.
-//!
-//! **Drawn again:** the window draws each picture over the interface, under the letters
-//! (display.rs, `draw_pictures`): the frame upscaled by MetalFX once for each size drawn,
-//! straight to the whole window pixels it covers, and drawn onto them one to one (its colours
-//! spread into the transparent pixels first, so the edges take no dark fringe), its shape
-//! upscaled as well into its alpha, where the cell's shown pixels lie.
-//!
-//! **The fade:** the large and 51×70 frames (dialogues, the inventory, the stats and level-up
-//! popup, the weapon skills popup) are cut off by their sides and bottom at the shoulders; their
-//! alpha fades out over the last `FADE` of the frame's width to each side, so the body melts into
-//! what is behind instead of ending in straight edges. The 39×47 heads fill the battle panel's
-//! slots and keep theirs.
+//! **Looks** (`Look`): a frame with how its shape is made (a portrait's fade and finer frame, a
+//! shadow's alpha), made once per decoded frame and keyed by its pixels; the window upscales a
+//! look once for each size it is drawn at, whatever part of it is drawn.
 
-use bridge::Flow;
-use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame, sprite_shadow_draw};
+use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, sprite_shadow_draw};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
 
-/// The frames of a portrait set, as (width, height): a hero's, then a speaker's or monster's.
-const HERO_FRAMES: [(usize, usize); 4] = [(86, 90), (51, 70), (39, 47), (39, 47)];
-const ONE_FRAME: [(usize, usize); 2] = [(86, 90), (92, 85)];
-
-/// The part of a hero's dialogue frame (x, y, width, height) the window draws for the 39×47
-/// frames: their framing of the head, at 39×47's proportions (fitted to every hero's frames).
-const DETAIL_CROP: (usize, usize, usize, usize) = (8, 4, 63, 76);
-/// A hero's 39×47 frames: normal and greyed.
-const SMALL_FRAME: u32 = 2;
-const GREYED_FRAME: u32 = 3;
-
-/// The share of a frame's width over which a faded frame's alpha fades out to each side.
-const FADE: f32 = 0.09;
-
-/// Whether a frame `width` × `height` fades out at its sides: the large and 51×70 frames, cut
-/// off at the shoulders.
-fn fades(width: usize, height: usize) -> bool {
-    ONE_FRAME.contains(&(width, height)) || (width, height) == HERO_FRAMES[1]
-}
-
-/// On: Direct3D on Metal draws the port's look, not `--no-upscale-portraits`.
-fn enabled() -> bool {
-    crate::state().upscale_portraits && crate::state().direct3d && !crate::render::original_look::live()
-}
-
-/// The interface's other sprites: with the interface upscaled, not `--no-gpu-interface`.
+/// On: the upscaled interface, Direct3D on Metal drawing the port's look, not `--no-gpu-interface`.
 pub(crate) fn interface_enabled() -> bool {
     let s = crate::state();
     s.upscale_interface && s.gpu_interface && s.direct3d && !crate::render::original_look::live()
 }
 
 /// Whether the picture drawn into now, the scaled panel's own (`panel`) or the location's
-/// interface pass, is drawn without being read (`fonts::panel_unread`,
-/// `Renderer::interface_blind`): what is drawn into it only counts as pictures and letters, and
-/// the game's own drawing into memory is left out.
+/// interface pass, is left unread: what is drawn into it is only noted.
 pub fn unread(panel: bool) -> bool {
     if panel { crate::render::fonts::panel_unread() } else { crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_blind()) }
 }
 
-/// Whether `set` is a portrait set: its frames have a portrait's sizes.
-fn is_portrait(set: SpriteSet) -> bool {
-    let size = |i: u32| set.frame(i).map(|(dims, _)| ((dims & 0x7fff) as usize, (dims >> 16) as usize));
-    match set.frame_count().get() {
-        1 => size(0).is_some_and(|s| ONE_FRAME.contains(&s)),
-        4 => (0..4).all(|i| size(i) == Some(HERO_FRAMES[i as usize])),
-        _ => false,
+/// Where drawing into `start`'s picture (`pitch` bytes a row) is noted: whether it is the scaled
+/// panel's, and `start`'s row and column in it. None when that picture is read.
+fn noted_at(start: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32, i32)> {
+    crate::render::fonts::in_picture(start, pitch).filter(|&(panel, _, _)| unread(panel))
+}
+
+/// Whether runtime code drawing into the sprites' target now hands its pictures to `draw_own`
+/// instead of writing them.
+pub fn own_pictures() -> bool {
+    SPRITE_TARGET.start().is_some_and(|start| noted_at(start, SPRITE_TARGET.pitch().get()).is_some())
+}
+
+/// A frame as the window upscales it: its pixels, how its shape is made, and a key for both.
+pub struct Look {
+    pub frame: Arc<Frame>,
+    /// Its pixels, `fade` and `alpha` (`frame_key`): the window's upscales are kept by it.
+    pub key: u64,
+    /// Its shape fades out at its sides (a large portrait, portraits.rs).
+    pub fade: bool,
+    /// A soft shadow's alpha per pixel (its pixels black); None: opaque where it has a pixel.
+    pub alpha: Option<Vec<u8>>,
+    /// A finer picture of the whole frame (a hero's small frame cut from the dialogue frame),
+    /// drawn instead where the window gives the frame at least its pixels.
+    pub detail: Option<Arc<Frame>>,
+}
+
+impl Look {
+    pub fn new(frame: Arc<Frame>, fade: bool, alpha: Option<Vec<u8>>, detail: Option<Arc<Frame>>) -> Look {
+        let key = frame_key(&frame, fade) ^ alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
+        Look { frame, key, fade, alpha, detail }
     }
 }
 
-/// A portrait where the game drew it: its cell's corner in the pixels of the picture it went into,
-/// the clip (inclusive), the frame decoded and a key for its pixels, and which of the cell's
-/// pixels the window draws.
+/// The looks made so far, by the frame they show (kept alive here, so its address names it).
+static LOOKS: LazyLock<Mutex<HashMap<usize, (Arc<Frame>, Arc<Look>)>>> = LazyLock::new(Default::default);
+
+/// At most this many looks are kept; past it they are all made again as they are drawn.
+const MAX_LOOKS: usize = 2048;
+
+/// `frame`'s look, made by `make` the first time.
+pub fn look(frame: &Arc<Frame>, make: impl FnOnce() -> Look) -> Arc<Look> {
+    let mut made = LOOKS.lock().unwrap();
+    if let Some((_, l)) = made.get(&(Arc::as_ptr(frame) as usize)) {
+        return l.clone();
+    }
+    if made.len() >= MAX_LOOKS {
+        made.clear();
+    }
+    let l = Arc::new(make());
+    made.insert(Arc::as_ptr(frame) as usize, (frame.clone(), l.clone()));
+    l
+}
+
+/// A frame's plain look: opaque where it has a pixel.
+fn plain(frame: &Arc<Frame>) -> Arc<Look> {
+    look(frame, || Look::new(frame.clone(), false, None, None))
+}
+
+/// Something the game or the port drew, as the window draws it again.
 #[derive(Clone)]
 pub struct Picture {
+    /// What it shows; None: a fill of `tint`'s colour.
+    pub look: Option<Arc<Look>>,
+    /// The part of the look's frame drawn: x, y, width, height.
+    pub part: [i32; 4],
+    /// Where the part's corner lies, in the pixels of the picture it was drawn into.
     pub x: i32,
     pub y: i32,
+    /// Its clip rectangle there (left, top, right, bottom, inclusive).
     pub clip: [i32; 4],
-    pub frame: Arc<Frame>,
-    /// Its pixels and look (`fade`), for the window's upscales.
-    pub key: u64,
-    /// Its shape fades out at its sides (a large portrait, `fades`).
-    pub fade: bool,
-    /// A soft shadow's alpha per pixel (`shadow`: its pixels black), else None (opaque where
-    /// the frame has a pixel).
-    pub alpha: Option<Arc<Vec<u8>>>,
-    /// A finer picture of the whole cell (a hero's small frame cut from the dialogue frame),
-    /// drawn instead where the window gives the cell at least its pixels.
-    pub detail: Option<Arc<Frame>>,
-    /// Per pixel of the cell (rows of the frame's width): the window draws it.
-    pub shown: Vec<bool>,
-    /// Its colours times these (red, green, blue): 1 but for the runtime's own (`draw_own`).
-    pub tint: [f32; 3],
-    /// When it was drawn among the letters and pictures (`next_order`).
+    /// Its colours times red, green and blue, its alpha times the last.
+    pub tint: [f32; 4],
+    /// Its place in the game's drawing order (`next_order`).
     pub order: u64,
 }
 
 impl Picture {
-    /// Whether the window still draws any of the portrait's own pixels.
-    fn any_shown(&self) -> bool {
-        self.shown.iter().zip(&self.frame.pixels).any(|(&s, p)| s && p.is_some())
+    /// The next one drawn: `look`'s `part` at `x`, `y` within `clip`, its colours times `tint`.
+    pub fn new(look: Option<Arc<Look>>, part: [i32; 4], (x, y): (i32, i32), clip: [i32; 4], tint: [f32; 4]) -> Picture {
+        Picture { look, part, x, y, clip, tint, order: next_order() }
+    }
+
+    /// The pixels it covers within its clip: x0, y0, x1, y1 (the last two past it); None when
+    /// it covers none.
+    pub fn rect(&self) -> Option<[i32; 4]> {
+        let c = self.clip;
+        let r = [self.x.max(c[0]), self.y.max(c[1]), (self.x + self.part[2]).min(c[2] + 1), (self.y + self.part[3]).min(c[3] + 1)];
+        (r[0] < r[2] && r[1] < r[3]).then_some(r)
     }
 }
 
-/// A portrait the game drew, not yet handed to the renderer.
-pub struct Drawn {
-    /// The bytes a row of the picture it went into.
-    pitch: u32,
-    picture: Picture,
-    /// Per pixel of the cell: within the clip, what was there before and after the drawing; None
-    /// for an interface sprite, which `strip` works out from the picture alone.
-    cell: Option<Vec<Option<(u16, u16)>>>,
+/// The next number in the order the game draws letters and pictures in (the window draws them
+/// in it).
+pub fn next_order() -> u64 {
+    static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The portraits drawn since the renderer last took them, and those drawn into the scaled
-/// panel's own picture (`panel_begin`).
-static DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
-static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
-
-/// At most this many wait for the renderer: pictures drawn into no twin are dropped past it (a
-/// battle's interface pass draws a few dozen).
-const MAX_DRAWN: usize = 512;
-
-/// Part of the hook on `draw_sprite_frame` (f_0041b920): a portrait's frame is drawn by the
-/// game and noted.
-pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> Flow {
-    if part.is_some() || !enabled() || !is_portrait(set) {
-        return Flow::RunOriginal;
-    }
-    record(set, x, y, frame, part, true)
+/// A 565 colour as a tint (red, green and blue on 0-1, opaque).
+pub fn tint_of(c: u16) -> [f32; 4] {
+    [((c >> 11) & 31) as f32 / 31.0, ((c >> 5) & 63) as f32 / 63.0, (c & 31) as f32 / 31.0, 1.0]
 }
 
-/// Part of the hook on `draw_sprite_frame`, after the portraits, captions and cursor: any other
-/// sprite drawn into the location's interface pass or the scaled panel's picture is drawn by
-/// the game and noted. Returns whether it took the call.
-pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> bool {
-    if !interface_enabled() {
-        return false;
-    }
-    let pitch = SPRITE_TARGET.pitch().get();
-    let Some((panel, _, _)) = SPRITE_TARGET.start().and_then(|s| crate::render::fonts::in_picture(s, pitch)) else {
-        return false;
-    };
-    if !panel && !crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_locked()) {
-        return false;
-    }
-    matches!(record(set, x, y, frame, part, false), Flow::Done(()))
-}
+/// The pictures noted since the renderer last took them (the interface pass), and those of the
+/// scaled panel's picture (`panel_begin`).
+static NOTED: Mutex<Vec<Picture>> = Mutex::new(Vec::new());
+static PANEL_NOTED: Mutex<Vec<Picture>> = Mutex::new(Vec::new());
 
-/// Part of the hook on `sprite_shadow_draw` (f_0041bdb0): a sprite's soft shadow drawn into the
-/// location's interface pass or the scaled panel's picture (the panel's weapon icon, a carried
-/// item) is drawn by the game and noted as a picture of its own: black, each pixel it darkened
-/// with the alpha of that darkening (to 1/2, 5/8 or 3/4), read from the pixels before and after.
-/// It darkens the sprites drawn before it, which the window draws, so it must be drawn by the
-/// window too, in its place among them. Returns whether it took the call.
-pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
-    if !interface_enabled() {
-        return false;
-    }
-    let pitch = SPRITE_TARGET.pitch().get();
-    let Some(start) = SPRITE_TARGET.start() else { return false };
-    let Some((panel, row, column)) = crate::render::fonts::in_picture(start, pitch) else { return false };
-    if !panel && !crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_locked()) {
-        return false;
-    }
-    if unread(panel) {
-        let Some((black, alpha, key)) = shadow_made(set, frame) else { return false };
-        let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
-        let picture = Picture {
-            x: x + column,
-            y: y + 3 + row,
-            clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
-            shown: vec![false; black.pixels.len()],
-            frame: black,
-            key,
-            fade: false,
-            alpha: Some(alpha),
-            detail: None,
-            tint: [1.0; 3],
-            order: next_order(),
-        };
-        let mut all = DRAWN.lock().unwrap();
-        if all.len() >= MAX_DRAWN {
-            all.clear();
-        }
-        all.push(Drawn { pitch, picture, cell: None });
-        return true;
-    }
-    let Some((dims, _)) = set.frame(frame) else { return false };
-    // The only pixels it writes: the frame's own, moved 3 rows down.
-    let (width, height, y) = ((dims & 0x7fff) as usize, (dims >> 16) as usize, y + 3);
-    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
-    let before = read_cell(start, pitch, (x, y), (width, height), clip);
-    sprite_shadow_draw::original(set, x, y - 3, frame);
-    let after = read_cell(start, pitch, (x, y), (width, height), clip);
-    let cell: Vec<Option<(u16, u16)>> = before.iter().zip(&after).map(|(&b, &a)| Some((b?, a?))).collect();
-    let alpha: Vec<u8> = cell.iter().map(|c| c.filter(|(b, a)| b != a).map_or(0, |(b, a)| darkening(b, a))).collect();
-    let pixels = alpha.iter().map(|&a| (a > 0).then_some(0u16)).collect();
-    let f = Frame { width, height, pixels };
-    let key = frame_key(&f, false) ^ alpha.iter().fold(0u64, |h, &a| (h ^ a as u64).wrapping_mul(0x100_0000_01b3));
-    let picture = Picture {
-        x: x + column,
-        y: y + row,
-        clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
-        shown: vec![false; width * height],
-        frame: Arc::new(f),
-        key,
-        fade: false,
-        alpha: Some(Arc::new(alpha)),
-        detail: None,
-        tint: [1.0; 3],
-        order: next_order(),
-    };
-    let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
-    if all.len() >= MAX_DRAWN {
+/// At most this many wait for the renderer: past it (none taken) they are dropped.
+const MAX_NOTED: usize = 4096;
+
+/// Notes `look`'s `part` drawn at `x`, `y` of `start`'s picture (`pitch` bytes a row) within
+/// `clip` there, times `tint`, if that picture is left unread. Whether it was noted.
+pub fn note_in(start: bridge::renderer::Pixels, pitch: u32, clip: [i32; 4], look: Option<Arc<Look>>, part: [i32; 4], (x, y): (i32, i32), tint: [f32; 4]) -> bool {
+    let Some((panel, row, column)) = noted_at(start, pitch) else { return false };
+    let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
+    let picture = Picture::new(look, part, (x + column, y + row), clip, tint);
+    let mut all = if panel { PANEL_NOTED.lock().unwrap() } else { NOTED.lock().unwrap() };
+    if all.len() >= MAX_NOTED {
         all.clear();
     }
-    all.push(Drawn { pitch, picture, cell: Some(cell) });
+    all.push(picture);
     true
 }
 
-/// Whether runtime code drawing into the picture the game draws into now (`SPRITE_TARGET`) hands
-/// its pictures to `draw_own` instead of writing them: the location's interface pass or the
-/// scaled panel's picture, with the interface's sprites on the GPU.
-pub fn own_pictures() -> bool {
-    SPRITE_TARGET.start().is_some_and(|start| own_pictures_in(start, SPRITE_TARGET.pitch().get()))
+/// `note_in` the sprites' target, within its clip.
+fn note(look: Option<Arc<Look>>, part: [i32; 4], at: (i32, i32), tint: [f32; 4]) -> bool {
+    let Some(start) = SPRITE_TARGET.start() else { return false };
+    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
+    note_in(start, SPRITE_TARGET.pitch().get(), clip, look, part, at, tint)
 }
 
-/// `own_pictures` for drawing into `start`'s picture (`pitch` bytes a row).
-pub fn own_pictures_in(start: bridge::renderer::Pixels, pitch: u32) -> bool {
-    if !interface_enabled() {
+/// The sprites drawn while `capture` runs, handed back instead of noted: each frame and its part.
+static CAPTURED: Mutex<Option<Vec<(Arc<Frame>, [i32; 4])>>> = Mutex::new(None);
+
+/// Runs `draw` with the sprites it draws into an unread picture handed back, not noted: a sprite
+/// font's letter, which fonts.rs notes as a letter.
+pub fn capture<R>(draw: impl FnOnce() -> R) -> (R, Vec<(Arc<Frame>, [i32; 4])>) {
+    *CAPTURED.lock().unwrap() = Some(Vec::new());
+    let r = draw();
+    (r, CAPTURED.lock().unwrap().take().unwrap_or_default())
+}
+
+/// Part of the hook on `draw_sprite_frame` (f_0041b920), after the portraits drawn elsewhere,
+/// the captions and the cursor: a sprite drawn into an unread picture is noted, not drawn.
+/// Whether it took the call.
+pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> bool {
+    if !interface_enabled() || !own_pictures() {
         return false;
     }
-    let Some((panel, _, _)) = crate::render::fonts::in_picture(start, pitch) else { return false };
-    panel || crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_locked())
-}
-
-/// A picture of the runtime's own (a frame it made, kept and named by `frame`'s address; its
-/// part `part`: x, y, width, height of the frame, all if None) at `x`, `y` of the picture the
-/// game draws sprites into now, within their clip, its colours times `tint`. Nothing is written:
-/// the window draws it in its place among the sprites, where nothing drawn later covers it (the
-/// cell's pixels noted now, as for a portrait, with nothing drawn between). Only when
-/// `own_pictures`.
-pub fn draw_own(frame: &Arc<Frame>, part: Option<(usize, usize, usize, usize)>, x: i32, y: i32, tint: [f32; 3]) {
-    let Some(start) = SPRITE_TARGET.start() else { return };
-    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
-    draw_own_in(start, SPRITE_TARGET.pitch().get(), clip, frame, part, x, y, tint);
-}
-
-/// `draw_own` into `start`'s picture (`pitch` bytes a row), within `clip` (inclusive).
-pub fn draw_own_in(start: bridge::renderer::Pixels, pitch: u32, clip: [i32; 4], frame: &Arc<Frame>, part: Option<(usize, usize, usize, usize)>, x: i32, y: i32, tint: [f32; 3]) {
-    let Some((panel, row, column)) = crate::render::fonts::in_picture(start, pitch) else { return };
-    let part = part.map(|(px, py, pw, ph)| (px, py, pw.min(frame.width.saturating_sub(px)), ph.min(frame.height.saturating_sub(py))));
-    let (f, key, _) = prepared(frame.clone(), part, false);
-    let cell = (!unread(panel)).then(|| read_cell(start, pitch, (x, y), (f.width, f.height), clip).into_iter().map(|c| c.map(|v| (v, v))).collect());
-    let picture = Picture {
-        x: x + column,
-        y: y + row,
-        clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
-        shown: vec![false; f.pixels.len()],
-        frame: f,
-        key,
-        fade: false,
-        alpha: None,
-        detail: None,
-        tint,
-        order: next_order(),
+    let Some(f) = guest_frame(set, frame) else { return false };
+    let part = match part {
+        Some(r) => {
+            let (px, py) = (r.left().get().max(0), r.top().get().max(0));
+            [px, py, r.right().get().max(0).min(f.width as i32 - px), r.bottom().get().max(0).min(f.height as i32 - py)]
+        }
+        None => [0, 0, f.width as i32, f.height as i32],
     };
-    let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
-    if all.len() >= MAX_DRAWN {
-        all.clear();
+    if let Some(captured) = CAPTURED.lock().unwrap().as_mut() {
+        captured.push((f, part));
+        return true;
     }
-    all.push(Drawn { pitch, picture, cell });
+    let look = crate::render::portraits::look(set, frame, &f).unwrap_or_else(|| plain(&f));
+    note(Some(look), part, (x, y), [1.0; 4])
 }
 
-/// The solid rectangles made so far (`fill_rect`), by size and colour.
-static FILLS: LazyLock<Mutex<HashMap<(usize, usize, u16), Arc<Frame>>>> = LazyLock::new(Default::default);
-
-/// A picture `width` × `height` of `colour` (`FILLS`), made once.
-pub fn solid(width: usize, height: usize, colour: u16) -> Arc<Frame> {
-    let mut made = FILLS.lock().unwrap();
-    if made.len() >= MAX_PREPARED {
-        made.clear();
-    }
-    made.entry((width, height, colour)).or_insert_with(|| Arc::new(Frame { width, height, pixels: vec![Some(colour); width * height] })).clone()
+/// A picture of the port's own (a frame it made and keeps, its part `part`: x, y, width, height
+/// of the frame, all if None) at `x`, `y` of the sprites' target, within their clip, its colours
+/// times `tint`. Nothing is written. Only when `own_pictures`.
+pub fn draw_own(frame: &Arc<Frame>, part: Option<(usize, usize, usize, usize)>, x: i32, y: i32, tint: [f32; 3]) {
+    let part = part.map_or([0, 0, frame.width as i32, frame.height as i32], |(px, py, pw, ph)| {
+        [px as i32, py as i32, pw.min(frame.width.saturating_sub(px)) as i32, ph.min(frame.height.saturating_sub(py)) as i32]
+    });
+    note(Some(plain(frame)), part, (x, y), [tint[0], tint[1], tint[2], 1.0]);
 }
 
-/// Hook on `canvas_fill_rect` (f_004344f0): a rectangle filled into the location's interface pass
-/// or the scaled panel's picture with the interface's sprites on the GPU (the cutscene
-/// letterbox's bars) is a picture of one colour the window draws (`draw_own_in`), made once
-/// for its size; elsewhere the game fills it.
-pub fn fill_rect(canvas: bridge::canvas::TextCanvas, x: i32, y: i32, width: i32, height: i32, colour: u32) -> Flow {
-    let Some(pixels) = canvas.pixels().get() else { return Flow::RunOriginal };
-    let pitch = canvas.pitch().get();
-    if canvas.pixel_bytes().get() != 2 || !own_pictures_in(pixels, pitch) {
-        return Flow::RunOriginal;
-    }
-    if width <= 0 || height <= 0 {
-        return Flow::Done(());
-    }
-    let frame = solid(width as usize, height as usize, colour as u16);
+/// `width` × `height` of `colour` at `x`, `y` of the sprites' target, within their clip: a fill
+/// the window draws. Only when `own_pictures`.
+pub fn fill(x: i32, y: i32, width: i32, height: i32, colour: u16) {
+    note(None, [0, 0, width, height], (x, y), tint_of(colour));
+}
+
+/// Hook on `canvas_fill_rect` (f_004344f0): a rectangle filled into an unread picture (the
+/// cutscene letterbox's bars) is a fill the window draws; elsewhere the game fills it.
+pub fn fill_rect(canvas: bridge::canvas::TextCanvas, x: i32, y: i32, width: i32, height: i32, colour: u32) -> bridge::Flow {
+    let Some(pixels) = canvas.pixels().get().filter(|_| canvas.pixel_bytes().get() == 2 && interface_enabled()) else { return bridge::Flow::RunOriginal };
     let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
-    draw_own_in(pixels, pitch, clip, &frame, None, x + canvas.origin_x().get(), y + canvas.origin_y().get(), [1.0; 3]);
-    Flow::Done(())
+    let at = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
+    if note_in(pixels, canvas.pitch().get(), clip, None, [0, 0, width.max(0), height.max(0)], at, tint_of(colour as u16)) { bridge::Flow::Done(()) } else { bridge::Flow::RunOriginal }
 }
 
-/// The soft shadows worked out so far (`shadow_made`), by their decoded frame (kept alive here
-/// so its address names it): the black picture, its alpha and key.
-static SHADOWS_MADE: LazyLock<Mutex<HashMap<usize, (Arc<Frame>, Arc<Frame>, Arc<Vec<u8>>, u64)>>> = LazyLock::new(Default::default);
+/// Part of the hook on `sprite_shadow_draw` (f_0041bdb0): a sprite's soft shadow drawn into an
+/// unread picture (the panel's weapon icon, a carried item) is noted as a picture of its own,
+/// black with each pixel's darkening as alpha (`shadow_look`), 3 rows below the frame. It
+/// darkens the sprites drawn before it, which the window draws, so the window draws it too, in
+/// its place among them. Whether it took the call.
+pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
+    if !interface_enabled() || !own_pictures() {
+        return false;
+    }
+    let Some(look) = shadow_look(set, frame) else { return false };
+    let part = [0, 0, look.frame.width as i32, look.frame.height as i32];
+    note(Some(look), part, (x, y + 3), [1.0; 4])
+}
 
-/// A scratch picture in guest memory for `shadow_made`, and its size in bytes.
+/// The soft shadows made so far, by the decoded frame casting them (kept alive here, so its
+/// address names it).
+static SHADOWS: LazyLock<Mutex<HashMap<usize, (Arc<Frame>, Arc<Look>)>>> = LazyLock::new(Default::default);
+
+/// A scratch picture in guest memory for `shadow_look`, and its size in bytes.
 static SHADOW_SCRATCH: Mutex<Option<(bridge::renderer::Pixels, u32)>> = Mutex::new(None);
 
-/// `set`'s `frame`'s soft shadow as a picture, worked out once: the game's shadow drawn into a
-/// white scratch picture (`sprite_shadow_draw`, the frame at its corner, so its darkened rows lie
-/// 3 lower), each pixel's darkening read as alpha (`darkening`). It depends on the frame's shape
-/// alone. The black picture `width` × `height`, its alpha, its key.
-fn shadow_made(set: SpriteSet, frame: u32) -> Option<(Arc<Frame>, Arc<Vec<u8>>, u64)> {
+/// `set`'s `frame`'s soft shadow as a look, made once: the game's shadow drawn into a white
+/// scratch picture (`sprite_shadow_draw`, the frame at its corner, so its darkened rows lie 3
+/// lower), each pixel's darkening read as alpha (`darkening`). It depends on the frame's shape
+/// alone.
+fn shadow_look(set: SpriteSet, frame: u32) -> Option<Arc<Look>> {
     let f = guest_frame(set, frame)?;
-    let mut made = SHADOWS_MADE.lock().unwrap();
-    if let Some((_, black, alpha, key)) = made.get(&(Arc::as_ptr(&f) as usize)) {
-        return Some((black.clone(), alpha.clone(), *key));
+    let mut made = SHADOWS.lock().unwrap();
+    if let Some((_, l)) = made.get(&(Arc::as_ptr(&f) as usize)) {
+        return Some(l.clone());
     }
     let (width, height) = (f.width, f.height);
     let (pitch, rows) = (2 * width as u32, height + 3);
-    let bytes = pitch * rows as u32;
+    let bytes = (pitch * rows as u32).max(256 * 256 * 2);
     let scratch = {
         let mut kept = SHADOW_SCRATCH.lock().unwrap();
         if kept.is_none_or(|(_, size)| size < bytes) {
-            *kept = bridge::renderer::Pixels::allocate(bytes.max(256 * 256 * 2)).map(|p| (p, bytes.max(256 * 256 * 2)));
+            *kept = bridge::renderer::Pixels::allocate(bytes).map(|p| (p, bytes));
         }
         kept.as_ref()?.0
     };
@@ -373,37 +276,12 @@ fn shadow_made(set: SpriteSet, frame: u32) -> Option<(Arc<Frame>, Arc<Vec<u8>>, 
     let after = scratch.bytes(3 * pitch as i32).with_slice(width * height, |p| p.to_vec());
     let alpha: Vec<u8> = after.iter().map(|&a| if a == 0xffff { 0 } else { darkening(0xffff, a) }).collect();
     let black = Arc::new(Frame { width, height, pixels: alpha.iter().map(|&a| (a > 0).then_some(0u16)).collect() });
-    let key = frame_key(&black, false) ^ alpha.iter().fold(0u64, |h, &a| (h ^ a as u64).wrapping_mul(0x100_0000_01b3));
-    let alpha = Arc::new(alpha);
-    if made.len() >= MAX_PREPARED {
+    let l = Arc::new(Look::new(black, false, Some(alpha), None));
+    if made.len() >= MAX_LOOKS {
         made.clear();
     }
-    made.insert(Arc::as_ptr(&f) as usize, (f, black.clone(), alpha.clone(), key));
-    Some((black, alpha, key))
-}
-
-/// The pictures drawn since the location's interface pass was locked without being read
-/// (`blind`), all taken whole: each pixel within its clip and the picture (`columns` ×
-/// `rows`) is the window's, which draws them in their order among the letters.
-pub fn take_all(drawn: Vec<Drawn>, columns: usize, rows: usize) -> Vec<Picture> {
-    drawn
-        .into_iter()
-        .filter_map(|d| {
-            let mut p = d.picture;
-            // The cell's part inside the clip and the picture, a row at a time.
-            let (w, c) = (p.frame.width as i32, p.clip);
-            let (x0, x1) = ((c[0].max(0) - p.x).max(0), ((c[2] + 1).min(columns as i32) - p.x).min(w));
-            let (y0, y1) = ((c[1].max(0) - p.y).max(0), ((c[3] + 1).min(rows as i32) - p.y).min(p.frame.height as i32));
-            if x0 >= x1 || y0 >= y1 {
-                return None;
-            }
-            for dy in y0..y1 {
-                let row = dy as usize * w as usize;
-                p.shown[row + x0 as usize..row + x1 as usize].fill(true);
-            }
-            Some(p)
-        })
-        .collect()
+    made.insert(Arc::as_ptr(&f) as usize, (f, l.clone()));
+    Some(l)
 }
 
 /// The alpha of black over `before` that gives `after` (a 565 colour darkened per channel to
@@ -417,118 +295,31 @@ fn darkening(before: u16, after: u16) -> u8 {
     (255.0 * (1.0 - factor)).round() as u8
 }
 
-/// Draws `set`'s `frame` at `x`, `y` (`part`: the game's clip, or None) as the game does and
-/// notes it, a portrait's look with `portrait`.
-///
-/// A portrait notes its cell's pixels before and after the drawing: it may be drawn into any
-/// picture, over pixels the twin must get back exactly. An interface sprite notes none: under it
-/// lies the 3D picture or another sprite the window draws too, so `strip` takes it out by its
-/// own colours and gives its pixels back what the Lock left there.
-fn record(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>, portrait: bool) -> Flow {
-    let Some(f) = guest_frame(set, frame) else { return Flow::RunOriginal };
-    let pitch = SPRITE_TARGET.pitch().get();
-    let Some((panel, row, column)) = SPRITE_TARGET.start().and_then(|s| crate::render::fonts::in_picture(s, pitch)) else {
-        return Flow::RunOriginal;
-    };
-    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
-    let Some(start) = SPRITE_TARGET.start() else { return Flow::RunOriginal };
-    // A part rectangle (x, y, width, height of the frame; a digit of a sheet, a bar partly
-    // filled) is drawn with its corner at x, y: the picture is that part.
-    let part_rect = part.map(|r| {
-        let (px, py) = (r.left().get().max(0) as usize, r.top().get().max(0) as usize);
-        let (pw, ph) = (r.right().get().max(0) as usize, r.bottom().get().max(0) as usize);
-        (px, py, pw.min(f.width.saturating_sub(px)), ph.min(f.height.saturating_sub(py)))
-    });
-    let (f, key, fade) = prepared(f, part_rect, portrait);
-    let cell = if unread(panel) {
-        None
-    } else if portrait {
-        let before = read_cell(start, pitch, (x, y), (f.width, f.height), clip);
-        draw_sprite_frame::original(set, x, y, frame, part);
-        let after = read_cell(start, pitch, (x, y), (f.width, f.height), clip);
-        Some(before.iter().zip(&after).map(|(&b, &a)| Some((b?, a?))).collect())
-    } else {
-        draw_sprite_frame::original(set, x, y, frame, part);
-        None
-    };
-    let picture = Picture {
-        x: x + column,
-        y: y + row,
-        clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
-        shown: vec![false; f.pixels.len()],
-        frame: f,
-        key,
-        fade,
-        alpha: None,
-        detail: if portrait { detail(set, frame, key) } else { None },
-        tint: [1.0; 3],
-        order: next_order(),
-    };
-    let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
-    if all.len() >= MAX_DRAWN {
-        all.clear();
+/// Takes the pictures noted into the interface pass (not `panel`) or the scaled panel's picture,
+/// `columns` × `rows` (the clip cut to it).
+pub fn take(panel: bool, columns: usize, rows: usize) -> Vec<Picture> {
+    let mut all = std::mem::take(&mut *if panel { PANEL_NOTED.lock().unwrap() } else { NOTED.lock().unwrap() });
+    for p in &mut all {
+        let c = &mut p.clip;
+        *c = [c[0].max(0), c[1].max(0), c[2].min(columns as i32 - 1), c[3].min(rows as i32 - 1)];
     }
-    all.push(Drawn { pitch, picture, cell });
-    Flow::Done(())
+    all.retain(|p| p.rect().is_some());
+    all
 }
 
-/// The pixels of the `width` × `height` cell at `x`, `y` of the picture from `start` (`pitch`
-/// bytes a row), None outside `clip` (inclusive), read a row at a time.
-fn read_cell(start: bridge::renderer::Pixels, pitch: u32, (x, y): (i32, i32), (width, height): (usize, usize), clip: [i32; 4]) -> Vec<Option<u16>> {
-    let mut cell = vec![None; width * height];
-    let (x0, x1) = ((clip[0] - x).max(0), (clip[2] + 1 - x).min(width as i32));
-    if x0 >= x1 {
-        return cell;
-    }
-    for dy in 0..height as i32 {
-        let py = y + dy;
-        if py < clip[1] || py > clip[3] {
-            continue;
-        }
-        let row = &mut cell[dy as usize * width..][x0 as usize..x1 as usize];
-        start.bytes(py * pitch as i32).offset(x + x0).with_slice(row.len(), |pixels| {
-            for (c, &p) in row.iter_mut().zip(pixels.iter()) {
-                *c = Some(p);
-            }
-        });
-    }
-    cell
+/// Drops the pictures noted into the interface pass and not taken (a frame shown without them).
+pub fn drop_drawn() {
+    NOTED.lock().unwrap().clear();
 }
 
-/// The pictures made so far from decoded frames (`guest_frame`'s, kept alive here so their
-/// address names them): by frame, part rectangle and whether it is a portrait, the picture (the
-/// part), its key and whether it fades.
-static PREPARED: LazyLock<Mutex<HashMap<(usize, Option<(usize, usize, usize, usize)>, bool), (Arc<Frame>, Arc<Frame>, u64, bool)>>> =
-    LazyLock::new(Default::default);
-
-/// The picture of decoded `frame`'s part `part` (all of it if None), its key and whether it
-/// fades (a `portrait`'s), worked out once.
-fn prepared(frame: Arc<Frame>, part: Option<(usize, usize, usize, usize)>, portrait: bool) -> (Arc<Frame>, u64, bool) {
-    let mut made = PREPARED.lock().unwrap();
-    let name = (Arc::as_ptr(&frame) as usize, part, portrait);
-    if let Some((_, f, key, fade)) = made.get(&name) {
-        return (f.clone(), *key, *fade);
-    }
-    let f = match part {
-        Some(r) => Arc::new(crop(&frame, r)),
-        None => frame.clone(),
-    };
-    let fade = portrait && fades(f.width, f.height);
-    let key = frame_key(&f, fade);
-    if made.len() >= MAX_PREPARED {
-        made.clear();
-    }
-    made.insert(name, (frame, f.clone(), key, fade));
-    (f, key, fade)
+/// The scaled panel's own picture is about to be drawn: nothing noted for it yet.
+pub fn panel_begin() {
+    PANEL_NOTED.lock().unwrap().clear();
 }
-
-/// At most this many pictures are kept made (`PREPARED`); past it they are made again.
-const MAX_PREPARED: usize = 2048;
 
 /// A key for `frame`'s size and pixels and its `fade`: a multiply-xorshift hash over three
-/// pixels a word (a pixel as its colour with bit 16 set, none as 0). Every sprite drawn is keyed
-/// each frame, too often for the standard hasher fed a pixel at a time.
-fn frame_key(frame: &Frame, fade: bool) -> u64 {
+/// pixels a word (a pixel as its colour with bit 16 set, none as 0).
+pub fn frame_key(frame: &Frame, fade: bool) -> u64 {
     const K: u64 = 0x9e37_79b9_7f4a_7c15;
     let mix = |h: u64, v: u64| {
         let h = (h ^ v).wrapping_mul(K);
@@ -541,278 +332,19 @@ fn frame_key(frame: &Frame, fade: bool) -> u64 {
     })
 }
 
-/// The finer pictures made so far, by their frame's key (None: the frame has none).
-static DETAILS: Mutex<Vec<(u64, Option<Arc<Frame>>)>> = Mutex::new(Vec::new());
-
-/// The finer picture of `set`'s `frame` (its pixels' `key`), if it is a hero's small one.
-fn detail(set: SpriteSet, frame: u32, key: u64) -> Option<Arc<Frame>> {
-    if set.frame_count().get() != 4 || !matches!(frame, SMALL_FRAME | GREYED_FRAME) {
-        return None;
-    }
-    let mut made = DETAILS.lock().unwrap();
-    if let Some((_, d)) = made.iter().find(|(k, _)| *k == key) {
-        return d.clone();
-    }
-    let d = guest_frame(set, 0).and_then(|large| {
-        let cut = crop(&large, DETAIL_CROP);
-        if frame == SMALL_FRAME {
-            return Some(cut);
-        }
-        Some(greyed(&cut, &*guest_frame(set, SMALL_FRAME)?, &*guest_frame(set, GREYED_FRAME)?))
-    });
-    let d = d.map(Arc::new);
-    if made.len() >= MAX_DRAWN {
-        made.clear();
-    }
-    made.push((key, d.clone()));
-    d
-}
-
-/// The part of `frame` at `x`, `y`, `width` × `height` (transparent beyond the frame).
-fn crop(frame: &Frame, (x, y, width, height): (usize, usize, usize, usize)) -> Frame {
-    let at = |cx: usize, cy: usize| if cx < frame.width && cy < frame.height { frame.pixels[cy * frame.width + cx] } else { None };
-    Frame { width, height, pixels: (0..width * height).map(|i| at(x + i % width, y + i / width)).collect() }
-}
+/// The share of a frame's width over which a fading look's shape fades out to each side.
+const FADE: f32 = 0.09;
 
 /// A 565 colour's red, green and blue on 0-255.
-fn rgb(c: u16) -> [f32; 3] {
+pub fn rgb(c: u16) -> [f32; 3] {
     [((c >> 11) & 31) as f32 * 255.0 / 31.0, ((c >> 5) & 63) as f32 * 255.0 / 63.0, (c & 31) as f32 * 255.0 / 31.0]
-}
-
-fn luminance(c: u16) -> f32 {
-    let [r, g, b] = rgb(c);
-    0.299 * r + 0.587 * g + 0.114 * b
-}
-
-/// `picture` greyed as the game greyed `normal` into `grey`: each hero's greyed frame is its
-/// normal one's luminance, brightened and its contrast changed by the hero's own amounts, which
-/// a line fitted through their pixels gives back (within a few of 255).
-fn greyed(picture: &Frame, normal: &Frame, grey: &Frame) -> Frame {
-    let pairs: Vec<(f32, f32)> = normal.pixels.iter().zip(&grey.pixels).filter_map(|(n, g)| Some((luminance((*n)?), rgb((*g)?)[1]))).collect();
-    let count = pairs.len().max(1) as f32;
-    let (mean_x, mean_y) = pairs.iter().fold((0.0, 0.0), |(x, y), (a, b)| (x + a / count, y + b / count));
-    let (sxx, sxy) = pairs.iter().fold((0.0, 0.0), |(xx, xy), (a, b)| (xx + (a - mean_x) * (a - mean_x), xy + (a - mean_x) * (b - mean_y)));
-    let slope = if sxx > 0.0 { sxy / sxx } else { 1.0 };
-    let offset = mean_y - slope * mean_x;
-    let shade = |c: u16| {
-        let v = (slope * luminance(c) + offset).clamp(0.0, 255.0);
-        let (five, six) = ((v * 31.0 / 255.0).round() as u16, (v * 63.0 / 255.0).round() as u16);
-        five << 11 | six << 5 | five
-    };
-    Frame { width: picture.width, height: picture.height, pixels: picture.pixels.iter().map(|p| p.map(shade)).collect() }
-}
-
-/// Takes the portraits drawn into the locked picture, `pitch`-byte rows of `columns` × `rows`
-/// pixels (the clip cut to it).
-pub fn take_drawn(pitch: u32, columns: usize, rows: usize) -> Vec<Drawn> {
-    let all = std::mem::take(&mut *DRAWN.lock().unwrap());
-    all.into_iter()
-        .filter(|d| d.pitch == pitch)
-        .map(|mut d| {
-            let c = &mut d.picture.clip;
-            *c = [c[0].max(0), c[1].max(0), c[2].min(columns as i32 - 1), c[3].min(rows as i32 - 1)];
-            d
-        })
-        .collect()
-}
-
-/// Takes the portraits drawn into the scaled panel's own picture.
-pub fn take_panel_drawn() -> Vec<Drawn> {
-    std::mem::take(&mut *PANEL_DRAWN.lock().unwrap())
-}
-
-/// Drops the portraits waiting for the renderer (a frame shown without them).
-pub fn drop_drawn() {
-    DRAWN.lock().unwrap().clear();
-}
-
-/// The panel's own picture is about to be drawn: nothing noted for it yet.
-pub fn panel_begin() {
-    PANEL_DRAWN.lock().unwrap().clear();
-}
-
-/// The index of a cell pixel's place in a picture `columns` wide, if inside the clip.
-fn index(p: &Picture, i: usize, columns: usize) -> Option<usize> {
-    let w = p.frame.width;
-    let (px, py) = (p.x + (i % w) as i32, p.y + (i / w) as i32);
-    let c = p.clip;
-    ((c[0]..=c[2]).contains(&px) && (c[1]..=c[3]).contains(&py) && px >= 0 && py >= 0 && (px as usize) < columns).then(|| py as usize * columns + px as usize)
-}
-
-/// `strip`'s pixels under a later picture's own pixel, as many as the picture has.
-static COVERED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
-
-/// A letter taken out of the picture with the pictures (`strip`), in their drawing order: when
-/// it was drawn (`next_order`) and the pixels it wrote, each with its place in the picture, what
-/// was under it and what it wrote.
-pub struct LetterInk {
-    pub order: u64,
-    pub ink: Vec<(usize, u16, u16)>,
-}
-
-/// The next number in the order the game draws letters and pictures in (the window draws them
-/// in it).
-pub fn next_order() -> u64 {
-    static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Takes the pictures `drawn` and the `letters` out of `picture` (`columns` wide), last drawn
-/// first (by `order`); `before` gives a pixel's value at the Lock. Returns the pictures with any
-/// of their own pixels shown and, per letter, whether it was taken out. Under a later picture's
-/// or letter's own pixel (`covered`) a pixel counts as showing its own: the window draws both,
-/// the later one over it.
-/// - A portrait or the port's own picture (its cell noted): the cell's pixels that still show
-///   what the drawing left are the window's (`shown`), and its own among them get back what
-///   was under them.
-/// - An interface sprite: its own pixels that show its colour are the window's and get back
-///   their value at the Lock. Its transparent pixels are the window's (for its smoothed
-///   outline) where, once all are taken out, the picture holds its value at the Lock again:
-///   nothing but pictures and letters was drawn there.
-/// - A letter, kept or left whole: taken out when each of its pixels shows what it wrote,
-///   each getting back what was under it; else it stays in the picture (something else drew
-///   over it).
-pub fn strip(drawn: Vec<Drawn>, letters: &[LetterInk], picture: &mut [u16], columns: usize, before: impl Fn(usize) -> u16) -> (Vec<Picture>, Vec<bool>) {
-    let rows = picture.len() / columns.max(1);
-    // Kept between calls, all false outside a call: only the rows reached are cleared.
-    let mut covered = COVERED.lock().unwrap();
-    covered.resize(picture.len(), false);
-    let mut reached = usize::MAX..0;
-    // The cell's part inside the clip and the picture (`index`'s bounds): columns and rows.
-    let bounds = |p: &Picture| {
-        let (w, c) = (p.frame.width as i32, p.clip);
-        let (x0, x1) = ((c[0].max(0) - p.x).max(0), ((c[2] + 1).min(columns as i32) - p.x).min(w));
-        let (y0, y1) = ((c[1].max(0) - p.y).max(0), ((c[3] + 1).min(rows as i32) - p.y).min(p.frame.height as i32));
-        (x0..x1.max(x0), y0..y1.max(y0))
-    };
-    let mut out = Vec::new();
-    let mut intact = vec![false; letters.len()];
-    let mut drawn = drawn;
-    let mut next_letter = letters.len();
-    while !drawn.is_empty() || next_letter > 0 {
-        // The later of the last picture and the last letter not taken yet.
-        let letter_next = next_letter > 0 && drawn.last().is_none_or(|d| letters[next_letter - 1].order > d.picture.order);
-        if letter_next {
-            next_letter -= 1;
-            let l = &letters[next_letter];
-            let shows = |&(i, _, written): &(usize, u16, u16)| i < picture.len() && (picture[i] == written || covered[i]);
-            if !l.ink.iter().all(shows) {
-                continue;
-            }
-            intact[next_letter] = true;
-            for &(i, under, _) in &l.ink {
-                picture[i] = under;
-                covered[i] = true;
-                let row = i / columns.max(1);
-                reached = reached.start.min(row)..reached.end.max(row + 1);
-            }
-            continue;
-        }
-        let Some(d) = drawn.pop() else { break };
-        let mut p = d.picture;
-        let w = p.frame.width;
-        let (xs, ys) = bounds(&p);
-        let mut any = false;
-        // Wholly outside the clip: the range is empty but may start past the frame.
-        if xs.is_empty() {
-            continue;
-        }
-        if !ys.is_empty() {
-            reached = reached.start.min((p.y + ys.start) as usize)..reached.end.max((p.y + ys.end) as usize);
-        }
-        for dy in ys {
-            let (cells, base) = (dy as usize * w, (p.y + dy) as usize * columns);
-            // The row's cells and picture pixels, as slices of one length.
-            let (c0, c1) = (cells + xs.start as usize, cells + xs.end as usize);
-            let (a0, a1) = (base + (p.x + xs.start) as usize, base + (p.x + xs.end) as usize);
-            let (own, shown) = (&p.frame.pixels[c0..c1], &mut p.shown[c0..c1]);
-            let (pixels, covers) = (&mut picture[a0..a1], &mut covered[a0..a1]);
-            match &d.cell {
-                Some(cell) => {
-                    for (k, &noted) in cell[c0..c1].iter().enumerate() {
-                        let Some((under, after)) = noted else { continue };
-                        if pixels[k] == after || (own[k].is_some() && covers[k]) {
-                            shown[k] = true;
-                            if own[k].is_some() {
-                                pixels[k] = under;
-                                covers[k] = true;
-                                any = true;
-                            }
-                        }
-                    }
-                }
-                None => {
-                    for (k, &o) in own.iter().enumerate() {
-                        let Some(colour) = o else { continue };
-                        if pixels[k] == colour || covers[k] {
-                            shown[k] = true;
-                            pixels[k] = before(a0 + k);
-                            covers[k] = true;
-                            any = true;
-                        }
-                    }
-                }
-            }
-        }
-        if any {
-            out.push((p, d.cell.is_none()));
-        }
-    }
-    if !reached.is_empty() {
-        covered[reached.start * columns..reached.end * columns].fill(false);
-    }
-    drop(covered);
-    // The interface sprites' transparent pixels.
-    for (p, _) in out.iter_mut().filter(|(_, sprite)| *sprite) {
-        let w = p.frame.width;
-        let (xs, ys) = bounds(p);
-        for dy in ys {
-            let (cells, base) = (dy as usize * w, (p.y + dy) as usize * columns);
-            for dx in xs.clone() {
-                let (i, at) = (cells + dx as usize, base + (p.x + dx) as usize);
-                if p.frame.pixels[i].is_none() && picture[at] == before(at) {
-                    p.shown[i] = true;
-                }
-            }
-        }
-    }
-    out.reverse();
-    (out.into_iter().map(|(p, _)| p).collect(), intact)
-}
-
-/// The pictures drawn since a twin's Lock that its Unlock can take out: without the Lock's
-/// picture (`before` not read: a length other than `after`'s) the interface sprites stay in it,
-/// painted.
-pub fn takeable(drawn: Vec<Drawn>, before: &[u16], after: &[u16]) -> Vec<Drawn> {
-    if before.len() == after.len() { drawn } else { drawn.into_iter().filter(|d| d.cell.is_some()).collect() }
-}
-
-/// After a twin's Unlock took out the pictures drawn since (`new`, `strip`; `before`: guest
-/// memory at the Lock, `after`: now, `columns` wide): the pixels written since go from the
-/// `kept` ones, a kept one with none of its own pixels left goes, then each new one is kept,
-/// replacing one of the same picture in the same place.
-pub fn keep(kept: &mut Vec<Picture>, new: Vec<Picture>, before: &[u16], after: &[u16], columns: usize) {
-    if before.len() != after.len() {
-        kept.clear();
-    }
-    for p in kept.iter_mut() {
-        for i in 0..p.shown.len() {
-            if p.shown[i] && index(p, i, columns).is_some_and(|at| before.get(at) != after.get(at)) {
-                p.shown[i] = false;
-            }
-        }
-    }
-    kept.retain(Picture::any_shown);
-    for p in new {
-        kept.retain(|k| (k.x, k.y, k.key) != (p.x, p.y, p.key));
-        kept.push(p);
-    }
 }
 
 /// A frame's pixels as the upscaler takes them (BGRA 8, `width` × `height`): the colours, the
 /// transparent pixels given the mean of their drawn neighbours (spread a few pixels out, black
-/// beyond), and the shape (white where drawn, black elsewhere; with `fade` fading to black over
-/// the last `FADE` of its width to each side; a shadow's own `alpha` where drawn).
+/// beyond: without, MetalFX pulls the black into a dark rim), and the shape (white where drawn,
+/// black elsewhere; with `fade` fading to black over the last `FADE` of its width to each side;
+/// a shadow's own `alpha` where drawn).
 pub fn upscaler_input(frame: &Frame, fade: bool, alpha: Option<&[u8]>) -> (Vec<u8>, Vec<u8>) {
     let (w, h) = (frame.width, frame.height);
     let mut colours: Vec<Option<[f32; 3]>> = frame.pixels.iter().map(|p| p.map(rgb)).collect();
@@ -864,223 +396,26 @@ pub fn upscaler_input(frame: &Frame, fade: bool, alpha: Option<&[u8]>) -> (Vec<u
     (colour, shape)
 }
 
-/// The window no longer draws `pictures`' pixels at `x`, `y` of their picture (a hole in the
-/// scaled panel's layer, widescreen.rs).
-pub fn hide(pictures: &mut [Picture], x: i32, y: i32) {
-    for p in pictures {
-        let (dx, dy) = (x - p.x, y - p.y);
-        if dx >= 0 && dy >= 0 && (dx as usize) < p.frame.width && (dy as usize) < p.frame.height {
-            p.shown[dy as usize * p.frame.width + dx as usize] = false;
-        }
-    }
-}
-
-/// The rectangles of a portrait's cell the window draws (in cell pixels, x0, y0, x1, y1
-/// exclusive): rows of shown pixels, a row's runs merged with the same runs of the row above.
-pub fn shown_rects(p: &Picture) -> Vec<[usize; 4]> {
-    let w = p.frame.width;
-    let mut rects: Vec<[usize; 4]> = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
-    for (y, row) in p.shown.chunks(w).enumerate() {
-        let mut runs = Vec::new();
-        let mut x = 0;
-        while x < w {
-            if row[x] {
-                let start = x;
-                while x < w && row[x] {
-                    x += 1;
-                }
-                runs.push((start, x));
-            } else {
-                x += 1;
-            }
-        }
-        let mut next_open = Vec::new();
-        for (x0, x1) in runs {
-            match open.iter().find(|&&r| rects[r][0] == x0 && rects[r][2] == x1 && rects[r][3] == y) {
-                Some(&r) => {
-                    rects[r][3] = y + 1;
-                    next_open.push(r);
-                }
-                None => {
-                    rects.push([x0, y, x1, y + 1]);
-                    next_open.push(rects.len() - 1);
-                }
-            }
-        }
-        open = next_open;
-    }
-    rects
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn picture(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Picture {
-        let frame = Arc::new(Frame { width, height, pixels });
-        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, fade: false, alpha: None, detail: None, tint: [1.0; 3], order: 0 }
-    }
-
-    /// A 2×2 portrait at 1, 1 of a 4×4 picture of 9s, its top right pixel transparent.
-    fn drawn() -> (Drawn, Vec<u16>) {
-        let p = picture(2, 2, vec![Some(5), None, Some(5), Some(5)]);
-        let cell = vec![Some((9, 5)), Some((9, 9)), Some((9, 5)), Some((9, 5))];
-        let mut screen = vec![9u16; 16];
-        for at in [5, 9, 10] {
-            screen[at] = 5;
-        }
-        (Drawn { pitch: 8, picture: p, cell: Some(cell) }, screen)
+    #[test]
+    fn a_picture_covers_its_part_within_its_clip() {
+        let p = Picture { look: None, part: [3, 0, 4, 2], x: 1, y: 1, clip: [2, 0, 9, 1], tint: [1.0; 4], order: 0 };
+        assert_eq!(p.rect(), Some([2, 1, 5, 2]));
+        let outside = Picture { clip: [6, 0, 9, 9], ..p };
+        assert_eq!(outside.rect(), None);
     }
 
     #[test]
-    fn a_portrait_is_taken_out_where_nothing_covers_it() {
-        let (d, mut screen) = drawn();
-        // Something drew over its bottom right pixel.
-        screen[10] = 3;
-        let kept = strip(vec![d], &[], &mut screen, 4, |_| 9).0;
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].shown, vec![true, true, true, false]);
-        assert_eq!(&screen[4..12], &[9, 9, 9, 9, 9, 9, 3, 9]);
-    }
-
-    #[test]
-    fn a_portrait_written_over_later_loses_those_pixels() {
-        let (d, mut screen) = drawn();
-        let mut kept = Vec::new();
-        let before = screen.clone();
-        unlock(&mut kept, vec![d], &before, &mut screen, 4);
-        let before = screen.clone();
-        screen[5] = 1;
-        unlock(&mut kept, Vec::new(), &before, &mut screen, 4);
-        assert_eq!(kept[0].shown, vec![false, true, true, true]);
-        screen[9] = 1;
-        screen[10] = 1;
-        let before = screen.clone();
-        let mut after = before.clone();
-        after[9] = 2;
-        after[10] = 2;
-        unlock(&mut kept, Vec::new(), &before, &mut after, 4);
-        assert!(kept.is_empty());
-    }
-
-    /// A twin's Unlock of the pictures alone, as `Shown::unlock` (fonts.rs) makes it.
-    fn unlock(kept: &mut Vec<Picture>, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
-        let drawn = takeable(drawn, before, after);
-        let (new, _) = strip(drawn, &[], after, columns, |at| before[at]);
-        keep(kept, new, before, after, columns);
-    }
-
-    #[test]
-    fn a_letter_under_a_later_sprite_is_taken_out_and_one_over_it_too() {
-        // A 2×2 sprite of 5s drawn at 1, 1 over a letter's pixels at 5 and 6 (ink 4), then a
-        // letter whose pixel 10 (ink 8) lies over the sprite; a third letter at 0 that something
-        // drew over (3) stays.
-        let mut screen = vec![9u16; 16];
-        for at in [5, 6, 9] {
-            screen[at] = 5;
-        }
-        screen[10] = 8;
-        screen[0] = 3;
-        let under = LetterInk { order: 0, ink: vec![(5, 9, 4), (6, 9, 4)] };
-        let mut s = sprite(2, 2, vec![Some(5); 4]);
-        s.picture.order = 1;
-        let over = LetterInk { order: 2, ink: vec![(10, 5, 8)] };
-        let lost = LetterInk { order: 3, ink: vec![(0, 9, 4)] };
-        let (kept, intact) = strip(vec![s], &[under, over, lost], &mut screen, 4, |_| 9);
-        assert_eq!(intact, vec![true, true, false]);
-        assert_eq!(kept[0].shown, vec![true; 4]);
-        assert_eq!(screen[0], 3);
-        assert!(screen[1..].iter().all(|&p| p == 9));
-    }
-
-    /// An interface sprite (no cell noted) of `pixels` at 1, 1 of a 4×4 picture.
-    fn sprite(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Drawn {
-        Drawn { pitch: 8, picture: picture(width, height, pixels), cell: None }
-    }
-
-    #[test]
-    fn an_interface_sprite_gives_its_pixels_back_to_the_lock() {
-        // The Lock left 9s; the sprite (5s, top right transparent) drawn, then something drew 3
-        // over its bottom right pixel.
-        let mut screen = vec![9u16; 16];
-        for at in [5, 9] {
-            screen[at] = 5;
-        }
-        screen[10] = 3;
-        let kept = strip(vec![sprite(2, 2, vec![Some(5), None, Some(5), Some(5)])], &[], &mut screen, 4, |_| 9).0;
-        assert_eq!(kept[0].shown, vec![true, true, true, false]);
-        assert_eq!(&screen[4..12], &[9, 9, 9, 9, 9, 9, 3, 9]);
-    }
-
-    #[test]
-    fn a_sprite_under_a_later_one_is_shown_under_it() {
-        // A 2×2 of 5s, then a 1×1 of 7 over its top left pixel.
-        let mut screen = vec![9u16; 16];
-        for at in [6, 9, 10] {
-            screen[at] = 5;
-        }
-        screen[5] = 7;
-        let mut top = sprite(1, 1, vec![Some(7)]);
-        top.picture.x = 1;
-        top.picture.order = 1;
-        let kept = strip(vec![sprite(2, 2, vec![Some(5); 4]), top], &[], &mut screen, 4, |_| 9).0;
-        assert_eq!(kept.len(), 2);
-        assert_eq!(kept[0].shown, vec![true; 4]);
-        assert!(screen.iter().all(|&p| p == 9));
-    }
-
-    #[test]
-    fn an_unread_pass_takes_each_picture_whole_within_its_clip() {
-        // A 2×2 sprite at 1, 1 of a 4×4 picture, its clip the picture's column 2 only; another
-        // wholly outside.
-        let mut d = sprite(2, 2, vec![Some(5), None, Some(5), Some(5)]);
-        d.picture.clip = [2, 0, 2, 3];
-        let mut out = sprite(2, 2, vec![Some(5); 4]);
-        out.picture.x = 4;
-        let taken = take_all(vec![d, out], 4, 4);
-        assert_eq!(taken.len(), 1);
-        assert_eq!(taken[0].shown, vec![false, true, false, true]);
-    }
-
-    #[test]
-    fn a_sprite_outside_its_clip_is_left_alone() {
-        // A 2×2 sprite at 1, 1 of a 4×4 picture, its clip the picture's last column only.
-        let mut screen = vec![9u16; 16];
-        let mut d = sprite(2, 2, vec![Some(5); 4]);
-        d.picture.clip = [3, 0, 3, 3];
-        assert!(strip(vec![d], &[], &mut screen, 4, |_| 9).0.is_empty());
-        let mut d = sprite(2, 2, vec![Some(5); 4]);
-        d.picture.x = -5;
-        assert!(strip(vec![d], &[], &mut screen, 4, |_| 9).0.is_empty());
-    }
-
-    #[test]
-    fn shown_pixels_make_few_rectangles() {
-        let mut p = picture(3, 3, vec![Some(1); 9]);
-        p.shown = vec![true, true, true, true, true, true, true, false, true];
-        assert_eq!(shown_rects(&p), vec![[0, 0, 3, 2], [0, 2, 1, 3], [2, 2, 3, 3]]);
-    }
-
-    #[test]
-    fn a_crop_is_transparent_beyond_the_frame() {
-        let frame = Frame { width: 2, height: 2, pixels: vec![Some(1), Some(2), Some(3), None] };
-        let cut = crop(&frame, (1, 0, 2, 2));
-        assert_eq!(cut.pixels, vec![Some(2), None, None, None]);
-    }
-
-    #[test]
-    fn greying_follows_the_games_own() {
-        // The game's greyed frame: half the luminance, plus 64.
-        let grey = |v: f32| {
-            let (five, six) = ((v * 31.0 / 255.0).round() as u16, (v * 63.0 / 255.0).round() as u16);
-            five << 11 | six << 5 | five
+    fn a_shadow_darkening_reads_as_alpha() {
+        let scaled = |c: u16, f: f32| {
+            let ch = |shift: u16, bits: u16| ((((c >> shift) & bits) as f32 * f) as u16) << shift;
+            ch(11, 31) | ch(5, 63) | ch(0, 31)
         };
-        let normal = Frame { width: 3, height: 1, pixels: vec![Some(0), Some(0xffff), None] };
-        let greyed_by_game = Frame { width: 3, height: 1, pixels: vec![Some(grey(64.0)), Some(grey(191.5)), None] };
-        let picture = Frame { width: 2, height: 1, pixels: vec![Some(0xffff), None] };
-        let out = greyed(&picture, &normal, &greyed_by_game);
-        assert_eq!(out.pixels, vec![Some(grey(191.5)), None]);
+        assert_eq!(darkening(0xffff, scaled(0xffff, 0.5)), 128);
+        assert_eq!(darkening(0xffff, scaled(0xffff, 0.75)), 64);
     }
 
     #[test]
@@ -1092,16 +427,16 @@ mod tests {
     }
 
     #[test]
-    fn large_portraits_fade_out_at_their_sides() {
+    fn a_fading_look_fades_out_at_its_sides() {
         let opaque = |(w, h): (usize, usize)| Frame { width: w, height: h, pixels: vec![Some(0xffff); w * h] };
         let (w, h) = (86, 90);
-        let (_, shape) = upscaler_input(&opaque((w, h)), fades(w, h), None);
+        let (_, shape) = upscaler_input(&opaque((w, h)), true, None);
         let alpha = |x: usize, y: usize| shape[(y * w + x) * 4];
         assert_eq!(alpha(43, 45), 255);
         assert!(alpha(0, 45) < 10 && alpha(43, h - 1) < 10);
         assert!((0..7).all(|x| alpha(x, 45) < alpha(x + 1, 45)));
         assert_eq!(alpha(8, 45), 255);
-        let (_, kept) = upscaler_input(&opaque((39, 47)), fades(39, 47), None);
+        let (_, kept) = upscaler_input(&opaque((39, 47)), false, None);
         assert!(kept.chunks(4).all(|p| p[0] == 255));
     }
 }

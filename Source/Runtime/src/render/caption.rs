@@ -130,13 +130,13 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         None if !location => (false, 0, 0),
         None => return Flow::RunOriginal,
     };
-    // The strip without its text: with the interface's sprites on the GPU a picture the window
-    // draws (render/pictures.rs, `draw_own`), under the letters.
+    // The strip without its text: with the interface on the GPU a fill the window draws
+    // (render/pictures.rs), under the letters.
     let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
     let inside = |px: i32, py: i32| (clip[0]..=clip[2]).contains(&px) && (clip[1]..=clip[3]).contains(&py);
     let own = location && crate::render::pictures::own_pictures();
     if own {
-        crate::render::pictures::draw_own(&crate::render::pictures::solid(WIDTH, HEIGHT, background), None, x, y, [1.0; 3]);
+        crate::render::pictures::fill(x, y, WIDTH as i32, HEIGHT as i32, background);
     } else {
         for py in y..y + HEIGHT as i32 {
             for px in x..x + WIDTH as i32 {
