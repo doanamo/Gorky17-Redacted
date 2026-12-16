@@ -286,6 +286,9 @@ pub fn install() {
             Flow::Done(())
         }),
         battle::game_over_start::replace(widescreen::game_over_start),
+        battle::game_over_text_draw::replace(|this| widescreen::mode_text_draw(|| battle::game_over_text_draw::original(this))),
+        battle::game_over_choices_draw::replace(|this| widescreen::mode_text_draw(|| battle::game_over_choices_draw::original(this))),
+        battle::victory_draw::replace(|this| widescreen::mode_text_draw(|| battle::victory_draw::original(this))),
         canvas::draw_menu_text::replace(|this, x, y, text, scale, colour, flag| {
             if bare_screen::label_hidden() {
                 return Flow::Done(());

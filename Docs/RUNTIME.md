@@ -537,6 +537,7 @@ In full screen the location (walks and battles) and the main menu are as wide as
 
 ### Screen texts and boxes
 - **Fixed at 320 (or x 10) in the original:** turn texts, victory text, battle summary, dialogue box, game-over texts; all move by half the extra width and are placed per frame. Repro `ReproWidthChange.sh`.
+- **One text routine draws them all:** the turn texts, damage numbers and state labels go through the menu font's draw like the victory and game-over texts, and a turn text still shows when the battle ends in the enemies' turn. So the victory and game-over texts are moved only inside those modes' own draws, never by which mode is current. Check: `WideTurn.txt` with `--victory 1135` or `--game-over 1135` at 854: "Enemy Turn" stays in the middle.
 - **Game over** copies the screen after a 90-tick wait, during which the width can change; the copy is drawn centred.
 - **Gaps:** the opening's caption (a 640-wide picture) starts at x 0; the dialogue's x-100 layout is not seen.
 

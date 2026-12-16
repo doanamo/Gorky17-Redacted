@@ -859,9 +859,21 @@ impl crate::world::WorldObject {
 #[game_function(0x0045_4380, untyped, sure)]
 pub fn game_over_update();
 
-/// The game over mode's draw: the copied still (screen_rect_draw at 0, 0); its texts (f_00454620, f_00454700) are centred on x 320.0 with draw_menu_text.
+/// The game over mode's draw: the copied still (screen_rect_draw at 0, 0); its texts are game_over_text_draw's and game_over_choices_draw's.
 #[game_function(0x0045_46d0, untyped, sure)]
 pub fn game_over_draw();
+
+/// The game over mode's text draw (vtable 0x508d10): its text faded in, centred on x 320.0 with draw_menu_text; hooked (widescreen.rs: the text centred in a wide frame).
+#[game_function(0x0045_4620, thiscall, guess, hook = replace)]
+pub fn game_over_text_draw(this: BattleMode);
+
+/// The game over's choices draw: four draw_menu_text lines centred on x 320.0; hooked as game_over_text_draw.
+#[game_function(0x0045_4700, thiscall, guess, hook = replace)]
+pub fn game_over_choices_draw(this: BattleMode);
+
+/// The victory mode's draw (vtable slot of 0x64fd68's class): the "victory" text (string 0x1f5) faded in, centred on x 320.0 with draw_menu_text; hooked as game_over_text_draw.
+#[game_function(0x0045_49c0, thiscall, sure, hook = replace)]
+pub fn victory_draw(this: BattleMode);
 
 /// A battle won: the heroes play their victory animation (kind 0x12), the victory mode 0x64fd68 becomes current (90 and 150 ticks); --victory calls it.
 #[game_function(0x0045_4890, thiscall, sure)]

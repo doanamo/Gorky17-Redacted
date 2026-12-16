@@ -1583,14 +1583,28 @@ pub fn sound_centre(place: Point, volume: Var<f32>, pan: Var<f32>) -> Flow {
     Flow::Done(())
 }
 
-/// For `draw_menu_text`'s hook (x, the text's centre): while the game over (or the victory) is the
-/// mode in a wide location frame, x moves right by half the extra width (the texts are centred on
-/// 320.0). The same x otherwise.
+/// Inside the victory or game over mode's own text draw (`mode_text_draw`).
+static IN_MODE_TEXT: AtomicBool = AtomicBool::new(false);
+
+/// Replacement hook for `victory_draw`, `game_over_text_draw` and `game_over_choices_draw`
+/// (`original`: its own code): marks the mode's own texts for `game_over_text_x`. Every other
+/// text of the menu font drawn while one of these modes is current is placed by its own code and
+/// stays: a turn text still showing when the last enemy or hero dies in the enemies' turn (already
+/// centred by `message_draw`), damage numbers, the state labels over the characters.
+pub fn mode_text_draw(original: impl FnOnce()) -> Flow {
+    IN_MODE_TEXT.store(true, Ordering::Relaxed);
+    original();
+    IN_MODE_TEXT.store(false, Ordering::Relaxed);
+    Flow::Done(())
+}
+
+/// For `draw_menu_text`'s hook (x, the text's centre): the game over's and the victory's own texts
+/// (`mode_text_draw`), centred on 320.0, move right by half the extra width of a wide location
+/// frame. The same x otherwise.
 pub fn game_over_text_x(x: f32) -> f32 {
     let w = active();
-    let mode = CURRENT_MODE.get();
-    let victory = mode == Some(VICTORY_MODE) && !ORIGINAL_VICTORY_TEXT.load(Ordering::Relaxed);
-    if (mode == Some(GAME_OVER_MODE) || victory) && w > NARROW && CURRENT_SCREEN.get() == SCREEN_LOCATION {
+    let original = CURRENT_MODE.get() == Some(VICTORY_MODE) && ORIGINAL_VICTORY_TEXT.load(Ordering::Relaxed);
+    if IN_MODE_TEXT.load(Ordering::Relaxed) && !original && w > NARROW && CURRENT_SCREEN.get() == SCREEN_LOCATION {
         x + (w - NARROW) as f32 / 2.0
     } else {
         x
