@@ -610,10 +610,9 @@ pub struct Renderer {
     /// reads (`read_pooled`), so that a Lock costs no new 600 KB vectors (page faults, zeroing).
     pictures: Vec<Vec<u16>>,
     /// The surfaces locked write-only (`lock`) until their Unlock: the game's writes are painted
-    /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it.
-    overlay_locked: std::collections::HashSet<u32>,
-    /// The overlay Lock is not read (`interface_blind`).
-    blind: bool,
+    /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it. With each,
+    /// whether its picture is left unread (`interface_blind`).
+    overlay_locked: HashMap<u32, bool>,
     /// The surface whose background Lock got the plane instead of the game's blit: its Unlock
     /// paints only what the game wrote over it (the world objects' sprites), moved with the world.
     plane_locked: Option<u32>,
@@ -902,8 +901,7 @@ impl Renderer {
             pass: None,
             locked: HashMap::new(),
             pictures: Vec::new(),
-            overlay_locked: std::collections::HashSet::new(),
-            blind: false,
+            overlay_locked: HashMap::new(),
             plane_locked: None,
             plane_paint: false,
             background_map: None,
@@ -2966,16 +2964,15 @@ impl Renderer {
         }
         let skip_depth_shrink = !crate::state().original_depth_lock;
         // With the interface's sprites on the GPU, all the pass draws is noted as pictures and
-        // letters (render/pictures.rs, fonts.rs): memory is neither marked nor read
-        // (`interface_blind`), unless --check-interface-lock compares it.
+        // letters (render/pictures.rs, fonts.rs): its picture is not read (`interface_blind`).
+        // Memory is still `MARK`ed: the next background Lock of this lagging twin relies on it to
+        // count every pixel the game writes (`paint_pixels`), or the background left unchanged
+        // would keep the last frame's 3D picture.
         let blind = overlay && crate::render::pictures::interface_enabled() && !crate::state().check_interface_lock;
-        self.blind = blind;
         if overlay {
             let i = index.expect("colour Lock");
             SHADOWS.lock().unwrap().clear();
-            if !blind {
-                xor_picture(surface.pixels, surface.pitch, MARK);
-            }
+            xor_picture(surface.pixels, surface.pitch, MARK);
             let t = &mut self.targets[i];
             t.marked.fill(true);
             t.interface = true;
@@ -2983,7 +2980,7 @@ impl Renderer {
             t.lagging = true;
             // The interface is drawn afresh over the new 3D picture, its letters with it.
             t.letters.clear();
-            self.overlay_locked.insert(surface.surface);
+            self.overlay_locked.insert(surface.surface, blind);
         } else if color_newer || (is_depth && self.depth_newer) {
             if is_depth && skip_depth_shrink {
                 // The game writes every depth at this Lock (the lock study: all 307,200 at every
@@ -3075,7 +3072,7 @@ impl Renderer {
     /// Whether that pass is drawn without its picture being read (`lock`): the game's own
     /// drawing into memory can be left out.
     pub fn interface_blind(&self) -> bool {
-        self.blind && self.interface_locked()
+        self.overlay_locked.values().any(|&blind| blind)
     }
 
     /// Unlock of a surface that isn't a screen (a texture): uploaded again when next used, into
@@ -3097,13 +3094,14 @@ impl Renderer {
         if let Some(t) = self.textures.get_mut(&surface.surface) {
             t.stale = true;
         }
-        let overlay = self.overlay_locked.remove(&surface.surface);
+        let locked = self.overlay_locked.remove(&surface.surface);
+        let (overlay, blind) = (locked.is_some(), locked == Some(true));
         self.shadows.clear();
         if overlay {
             std::mem::swap(&mut self.shadows, &mut *SHADOWS.lock().unwrap());
         }
         let Some(before) = self.locked.remove(&surface.surface) else { return };
-        if overlay && std::mem::take(&mut self.blind) {
+        if blind {
             // Nothing is read: the pass's pictures and letters are all the window's.
             if let Some(i) = self.target_index(surface.surface) {
                 let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);

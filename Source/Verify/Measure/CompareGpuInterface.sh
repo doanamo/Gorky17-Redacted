@@ -6,14 +6,17 @@
 # count and the frame it is at. Pictures in Build/Repro/GpuInterfaceCompare/<case>/{new,old}/.
 # Usage: Source/Verify/Measure/CompareGpuInterface.sh [case ...]
 #   cases: attack-cards (the targets' cards and the panel's bars, ReproBattle.sh), item-list,
-#   level-up, and Wide*.txt input scripts (ReproWidescreen.sh on the battle save, 854 wide);
-#   default: all of the first three and WideTooltip.txt WideScaledStats.txt WideScaledSkills.txt
+#   level-up, game-blit and sharp (attack-cards with the game's own background blit,
+#   --no-upscale-whole-map or --filter sharp: the next frame's background is painted only where
+#   the interface pass left memory marked; a miss keeps old 3D frames, hundreds of thousands of
+#   pixels), and Wide*.txt input scripts (ReproWidescreen.sh on the battle save, 854 wide);
+#   default: all of the first five and WideTooltip.txt WideScaledStats.txt WideScaledSkills.txt
 #   WideLevelUp.txt WideTurn.txt.
 set -o pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 cases=("$@")
-[ ${#cases[@]} = 0 ] && cases=(attack-cards item-list level-up WideTooltip.txt WideScaledStats.txt WideScaledSkills.txt WideLevelUp.txt WideTurn.txt)
+[ ${#cases[@]} = 0 ] && cases=(attack-cards item-list level-up game-blit sharp WideTooltip.txt WideScaledStats.txt WideScaledSkills.txt WideLevelUp.txt WideTurn.txt)
 out=Build/Repro/GpuInterfaceCompare
 rm -rf "$out"; mkdir -p "$out"
 rockets="1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
@@ -26,6 +29,9 @@ for c in "${cases[@]}"; do
         case "$c" in
             attack-cards) INPUT=Source/Verify/Inputs/BattleAttackCards.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
                 --screens-from 1000 --quit-after-frames 1800 --repair-items "$rockets" ;;
+            game-blit|sharp) blit=(--no-upscale-whole-map); [ "$c" = sharp ] && blit=(--filter sharp)
+                INPUT=Source/Verify/Inputs/BattleAttackCards.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" "${blit[@]}" \
+                --screens-from 1000 --quit-after-frames 1800 ;;
             item-list) INPUT=Source/Verify/Inputs/BattleItemList.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
                 --screens-from 600 --quit-after-frames 1400 ;;
             level-up) Source/Verify/Repro/ReproBattle.sh "${common[@]}" --level-up 1150 --screens-from 1100 --quit-after-frames 1600 ;;
