@@ -8,6 +8,9 @@ off). Preview by opening this file in a browser.
 - A before/after slider is a <figure class="compare"> block: copy one and change its two pictures.
   One slider can hold several pairs to choose from (see the first one).
   A single screenshot of the Redacted version is a <figure class="shot">, labelled the same way.
+- After changing or adding anything under assets/, run python3 -I tools/StampAssets.py: it gives
+  each assets/ address a ?v= tag made from the file, so visitors get the new file at once instead
+  of an old copy their browser kept.
 -->
 <html lang="en">
 <head>
@@ -24,8 +27,8 @@ off). Preview by opening this file in a browser.
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Barlow:ital,wght@0,400;0,600;1,400&display=swap">
-<link rel="stylesheet" href="assets/css/site.css">
-<link rel="icon" type="image/png" href="assets/logo/icon.png">
+<link rel="stylesheet" href="assets/css/site.css?v=15f9279e">
+<link rel="icon" type="image/png" href="assets/logo/icon.png?v=82ec25a1">
 </head>
 <body>
 <!-- The title screen, as tall as the window: the logo and one line over the town (a night sky with a
@@ -39,16 +42,16 @@ off). Preview by opening this file in a browser.
     <div class="backdrop-moon"></div>
     <div class="backdrop-clouds"><i></i><i></i></div>
     <div class="backdrop-smoke"><i></i><i></i><i></i><i></i><i></i></div>
-    <img class="backdrop-city" src="assets/img/city.svg" alt="">
+    <img class="backdrop-city" src="assets/img/city.svg?v=3f666736" alt="">
     <div class="backdrop-fire"></div>
     <div class="backdrop-plume"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-    <img class="backdrop-city" src="assets/img/city-front.svg" alt="">
-    <img class="backdrop-city" src="assets/img/city-live.svg" alt="">
+    <img class="backdrop-city" src="assets/img/city-front.svg?v=917f46fe" alt="">
+    <img class="backdrop-city" src="assets/img/city-live.svg?v=381ed07d" alt="">
     <canvas class="backdrop-embers"></canvas>
     <div class="backdrop-fog"><i></i><i></i></div>
   </div>
   <div class="title-text">
-    <h1 class="logo"><img src="assets/logo/title.png" alt="Gorky 17" width="1625" height="539"></h1>
+    <h1 class="logo"><img src="assets/logo/title.png?v=6be35868" alt="Gorky 17" width="1625" height="539"></h1>
     <p class="ph lede"><em>Somewhere in a city of Poland, 14 August 2009</em></p>
     <p class="ph lede">Three NATO soldiers are sent on a rescue operation to find a missing squad and to locate a secret laboratory. Lead by a veteran - Cole Sullivan, who together with his squad face horrors roaming the city. City that is hiding a conspiracy and an experiment gone wrong.</p>
   </div>
@@ -101,44 +104,44 @@ off). Preview by opening this file in a browser.
   <figure class="compare" data-cycle style="--ratio: 16/9">
     <div class="compare-frame">
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 1" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 1" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 2" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 2" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 3" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 3" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 4" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 4" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 5" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 5" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 6" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 6" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 7" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 7" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 8" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 8" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 9" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 9" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <div class="compare-pair">
-        <img class="compare-after" src="assets/placeholders/port-wide.svg" alt="Placeholder: describe scene 10" loading="lazy">
-        <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+        <img class="compare-after" src="assets/placeholders/port-wide.svg?v=cf496cbd" alt="Placeholder: describe scene 10" loading="lazy">
+        <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
       </div>
       <span class="tag tag-before">Original</span>
       <span class="tag tag-after">Redacted</span>
@@ -169,8 +172,8 @@ off). Preview by opening this file in a browser.
     <article class="card">
       <figure class="compare" style="--ratio: 4/3">
         <div class="compare-frame">
-          <img class="compare-after" src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
-          <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+          <img class="compare-after" src="assets/placeholders/port.svg?v=3c8ff5fc" alt="Placeholder" loading="lazy">
+          <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
           <span class="tag tag-before">Original</span>
           <span class="tag tag-after">Redacted</span>
           <span class="compare-handle" aria-hidden="true"></span>
@@ -183,8 +186,8 @@ off). Preview by opening this file in a browser.
     <article class="card">
       <figure class="compare" style="--ratio: 4/3">
         <div class="compare-frame">
-          <img class="compare-after" src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
-          <div class="compare-before"><img src="assets/placeholders/original.svg" alt="" loading="lazy"></div>
+          <img class="compare-after" src="assets/placeholders/port.svg?v=3c8ff5fc" alt="Placeholder" loading="lazy">
+          <div class="compare-before"><img src="assets/placeholders/original.svg?v=823fbb30" alt="" loading="lazy"></div>
           <span class="tag tag-before">Original</span>
           <span class="tag tag-after">Redacted</span>
           <span class="compare-handle" aria-hidden="true"></span>
@@ -196,7 +199,7 @@ off). Preview by opening this file in a browser.
     </article>
     <article class="card">
       <figure class="shot">
-        <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+        <img src="assets/placeholders/port.svg?v=3c8ff5fc" alt="Placeholder" loading="lazy">
         <span class="tag tag-after">Redacted</span>
       </figure>
       <h4>Placeholder feature</h4>
@@ -208,7 +211,7 @@ off). Preview by opening this file in a browser.
   <div class="grid">
     <article class="card">
       <figure class="shot">
-        <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+        <img src="assets/placeholders/port.svg?v=3c8ff5fc" alt="Placeholder" loading="lazy">
         <span class="tag tag-after">Redacted</span>
       </figure>
       <h4>Placeholder feature</h4>
@@ -216,7 +219,7 @@ off). Preview by opening this file in a browser.
     </article>
     <article class="card">
       <figure class="shot">
-        <img src="assets/placeholders/port.svg" alt="Placeholder" loading="lazy">
+        <img src="assets/placeholders/port.svg?v=3c8ff5fc" alt="Placeholder" loading="lazy">
         <span class="tag tag-after">Redacted</span>
       </figure>
       <h4>Placeholder feature</h4>
@@ -240,7 +243,7 @@ off). Preview by opening this file in a browser.
        "autoplay muted loop playsinline" with "controls". -->
   <figure class="clip">
     <video autoplay muted loop playsinline preload="metadata" poster="assets/placeholders/port.svg">
-      <source src="assets/placeholders/clip.mp4" type="video/mp4">
+      <source src="assets/placeholders/clip.mp4?v=18b9c6c1" type="video/mp4">
     </video>
     <figcaption class="ph">Placeholder: a short silent loop (smooth motion).</figcaption>
   </figure>
@@ -275,8 +278,8 @@ off). Preview by opening this file in a browser.
 <footer class="foot band">
   <p class="ph">Placeholder: the legal line (trademarks belong to their owners, the game's files are not included, the licence of this project).</p>
 </footer>
-<script src="assets/js/compare.js" defer></script>
-<script src="assets/js/embers.js" defer></script>
-<script src="assets/js/title.js" defer></script>
+<script src="assets/js/compare.js?v=91bd8047" defer></script>
+<script src="assets/js/embers.js?v=3e899d7a" defer></script>
+<script src="assets/js/title.js?v=664608bd" defer></script>
 </body>
 </html>
