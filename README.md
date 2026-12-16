@@ -58,9 +58,9 @@ Feel free to report any problem you encounter on the [issue tracker](https://git
 
 ## AI use disclosure
 
-I believe in responsible use of AI that is properly disclosed. Players should not be mislead about how exactly AI had been used in a game and in which areas of its development. This readme, website and majority of other user facing text has been written by a hand - communication between people should not be delegated to AI.
+I believe in responsible use of AI that is properly disclosed. Players should not be mislead about how exactly AI had been used in a game and in which areas of its development. This readme, website and majority of other user facing text has been written by hand - communication with other humans should not be delegated to AI.
 
-However, the original goal of this project was to learn more about agentic development workflows and their limitations. Software development and game industry by extension are now changing extremely fast - I wanted to learn first hand about how frontier AI models will affect development/production and quality assurance of games in the near future, for better and worse. As such, almost **all features in this project are vibe coded** for the purpose of limit testing, although under heavy human guidance and verification.
+However, the original goal of this project was to learn more about agentic development workflows and their limitations. Software development and game industry by extension are now changing extremely fast - I wanted to learn first hand about how frontier AI models will affect development/production and quality assurance of games in the near future, for better and worse. As such, almost **all features in this project were created using AI** for the purpose of limit testing, although under heavy human guidance and verification.
 
 I wish only to ask players to hold projects using AI to higher standards, including this one, because justifying supposed time savings and productivity improvements only makes sense if players and the game as a product are benefiting from AI adoption the most.
 
