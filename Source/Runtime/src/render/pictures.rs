@@ -120,6 +120,8 @@ pub struct Picture {
     pub shown: Vec<bool>,
     /// Its colours times these (red, green, blue): 1 but for the runtime's own (`draw_own`).
     pub tint: [f32; 3],
+    /// When it was drawn among the letters and pictures (`next_order`).
+    pub order: u64,
 }
 
 impl Picture {
@@ -213,6 +215,7 @@ pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
         alpha: Some(Arc::new(alpha)),
         detail: None,
         tint: [1.0; 3],
+        order: next_order(),
     };
     let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -267,6 +270,7 @@ pub fn draw_own_in(start: bridge::renderer::Pixels, pitch: u32, clip: [i32; 4], 
         alpha: None,
         detail: None,
         tint,
+        order: next_order(),
     };
     let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -329,6 +333,7 @@ fn record(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>, portra
         alpha: None,
         detail: if portrait { detail(set, frame, key) } else { None },
         tint: [1.0; 3],
+        order: next_order(),
     };
     let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -508,18 +513,39 @@ fn index(p: &Picture, i: usize, columns: usize) -> Option<usize> {
 /// `strip`'s pixels under a later picture's own pixel, as many as the picture has.
 static COVERED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 
-/// Takes the pictures `drawn` out of `picture` (`columns` wide), last drawn first; `before`
-/// gives a pixel's value at the Lock. The pictures with any of their own pixels shown.
-/// - A portrait (its cell noted): the cell's pixels that still show what the drawing left are
-///   the window's (`shown`), and its own among them get back what was under them.
+/// A letter taken out of the picture with the pictures (`strip`), in their drawing order: when
+/// it was drawn (`next_order`) and the pixels it wrote, each with its place in the picture, what
+/// was under it and what it wrote.
+pub struct LetterInk {
+    pub order: u64,
+    pub ink: Vec<(usize, u16, u16)>,
+}
+
+/// The next number in the order the game draws letters and pictures in (the window draws them
+/// in it).
+pub fn next_order() -> u64 {
+    static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Takes the pictures `drawn` and the `letters` out of `picture` (`columns` wide), last drawn
+/// first (by `order`); `before` gives a pixel's value at the Lock. Returns the pictures with any
+/// of their own pixels shown and, per letter, whether it was taken out. Under a later picture's
+/// or letter's own pixel (`covered`) a pixel counts as showing its own: the window draws both,
+/// the later one over it.
+/// - A portrait or the port's own picture (its cell noted): the cell's pixels that still show
+///   what the drawing left are the window's (`shown`), and its own among them get back what
+///   was under them.
 /// - An interface sprite: its own pixels that show its colour are the window's and get back
-///   their value at the Lock. Under a later picture's own pixel (`covered`) a pixel counts too:
-///   the window draws both, the later one over it. Its transparent pixels are the window's (for
-///   its smoothed outline) where, once all are taken out, the picture holds its value at the
-///   Lock again: nothing but pictures was drawn there.
-pub fn strip(drawn: Vec<Drawn>, picture: &mut [u16], columns: usize, before: impl Fn(usize) -> u16) -> Vec<Picture> {
+///   their value at the Lock. Its transparent pixels are the window's (for its smoothed
+///   outline) where, once all are taken out, the picture holds its value at the Lock again:
+///   nothing but pictures and letters was drawn there.
+/// - A letter, kept or left whole: taken out when each of its pixels shows what it wrote,
+///   each getting back what was under it; else it stays in the picture (something else drew
+///   over it).
+pub fn strip(drawn: Vec<Drawn>, letters: &[LetterInk], picture: &mut [u16], columns: usize, before: impl Fn(usize) -> u16) -> (Vec<Picture>, Vec<bool>) {
     let rows = picture.len() / columns.max(1);
-    // Kept between calls, all false outside a call: only the rows the pictures reach are cleared.
+    // Kept between calls, all false outside a call: only the rows reached are cleared.
     let mut covered = COVERED.lock().unwrap();
     covered.resize(picture.len(), false);
     let mut reached = usize::MAX..0;
@@ -531,7 +557,29 @@ pub fn strip(drawn: Vec<Drawn>, picture: &mut [u16], columns: usize, before: imp
         (x0..x1.max(x0), y0..y1.max(y0))
     };
     let mut out = Vec::new();
-    for d in drawn.into_iter().rev() {
+    let mut intact = vec![false; letters.len()];
+    let mut drawn = drawn;
+    let mut next_letter = letters.len();
+    while !drawn.is_empty() || next_letter > 0 {
+        // The later of the last picture and the last letter not taken yet.
+        let letter_next = next_letter > 0 && drawn.last().is_none_or(|d| letters[next_letter - 1].order > d.picture.order);
+        if letter_next {
+            next_letter -= 1;
+            let l = &letters[next_letter];
+            let shows = |&(i, _, written): &(usize, u16, u16)| i < picture.len() && (picture[i] == written || covered[i]);
+            if !l.ink.iter().all(shows) {
+                continue;
+            }
+            intact[next_letter] = true;
+            for &(i, under, _) in &l.ink {
+                picture[i] = under;
+                covered[i] = true;
+                let row = i / columns.max(1);
+                reached = reached.start.min(row)..reached.end.max(row + 1);
+            }
+            continue;
+        }
+        let Some(d) = drawn.pop() else { break };
         let mut p = d.picture;
         let w = p.frame.width;
         let (xs, ys) = bounds(&p);
@@ -600,20 +648,24 @@ pub fn strip(drawn: Vec<Drawn>, picture: &mut [u16], columns: usize, before: imp
         }
     }
     out.reverse();
-    out.into_iter().map(|(p, _)| p).collect()
+    (out.into_iter().map(|(p, _)| p).collect(), intact)
 }
 
-/// An Unlock of a twin that keeps `kept` (`before`: guest memory at the Lock, `after`: now,
-/// `columns` wide; `after` not yet stripped of `drawn`): the pixels written since go from the
-/// kept portraits, a kept one with none of its own pixels left goes, then the portraits drawn
-/// since are taken out of `after` and kept, each replacing one of the same picture in the same
-/// place.
-pub fn unlock(kept: &mut Vec<Picture>, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
+/// The pictures drawn since a twin's Lock that its Unlock can take out: without the Lock's
+/// picture (`before` not read: a length other than `after`'s) the interface sprites stay in it,
+/// painted.
+pub fn takeable(drawn: Vec<Drawn>, before: &[u16], after: &[u16]) -> Vec<Drawn> {
+    if before.len() == after.len() { drawn } else { drawn.into_iter().filter(|d| d.cell.is_some()).collect() }
+}
+
+/// After a twin's Unlock took out the pictures drawn since (`new`, `strip`; `before`: guest
+/// memory at the Lock, `after`: now, `columns` wide): the pixels written since go from the
+/// `kept` ones, a kept one with none of its own pixels left goes, then each new one is kept,
+/// replacing one of the same picture in the same place.
+pub fn keep(kept: &mut Vec<Picture>, new: Vec<Picture>, before: &[u16], after: &[u16], columns: usize) {
     if before.len() != after.len() {
         kept.clear();
     }
-    // Without the Lock's picture (not read) the interface sprites stay in it, painted.
-    let drawn: Vec<Drawn> = if before.len() == after.len() { drawn } else { drawn.into_iter().filter(|d| d.cell.is_some()).collect() };
     for p in kept.iter_mut() {
         for i in 0..p.shown.len() {
             if p.shown[i] && index(p, i, columns).is_some_and(|at| before.get(at) != after.get(at)) {
@@ -622,7 +674,7 @@ pub fn unlock(kept: &mut Vec<Picture>, drawn: Vec<Drawn>, before: &[u16], after:
         }
     }
     kept.retain(Picture::any_shown);
-    for p in strip(drawn, after, columns, |at| before[at]) {
+    for p in new {
         kept.retain(|k| (k.x, k.y, k.key) != (p.x, p.y, p.key));
         kept.push(p);
     }
@@ -738,7 +790,7 @@ mod tests {
 
     fn picture(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Picture {
         let frame = Arc::new(Frame { width, height, pixels });
-        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, fade: false, alpha: None, detail: None, tint: [1.0; 3] }
+        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, fade: false, alpha: None, detail: None, tint: [1.0; 3], order: 0 }
     }
 
     /// A 2×2 portrait at 1, 1 of a 4×4 picture of 9s, its top right pixel transparent.
@@ -757,7 +809,7 @@ mod tests {
         let (d, mut screen) = drawn();
         // Something drew over its bottom right pixel.
         screen[10] = 3;
-        let kept = strip(vec![d], &mut screen, 4, |_| 9);
+        let kept = strip(vec![d], &[], &mut screen, 4, |_| 9).0;
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].shown, vec![true, true, true, false]);
         assert_eq!(&screen[4..12], &[9, 9, 9, 9, 9, 9, 3, 9]);
@@ -783,6 +835,36 @@ mod tests {
         assert!(kept.is_empty());
     }
 
+    /// A twin's Unlock of the pictures alone, as `Shown::unlock` (fonts.rs) makes it.
+    fn unlock(kept: &mut Vec<Picture>, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
+        let drawn = takeable(drawn, before, after);
+        let (new, _) = strip(drawn, &[], after, columns, |at| before[at]);
+        keep(kept, new, before, after, columns);
+    }
+
+    #[test]
+    fn a_letter_under_a_later_sprite_is_taken_out_and_one_over_it_too() {
+        // A 2×2 sprite of 5s drawn at 1, 1 over a letter's pixels at 5 and 6 (ink 4), then a
+        // letter whose pixel 10 (ink 8) lies over the sprite; a third letter at 0 that something
+        // drew over (3) stays.
+        let mut screen = vec![9u16; 16];
+        for at in [5, 6, 9] {
+            screen[at] = 5;
+        }
+        screen[10] = 8;
+        screen[0] = 3;
+        let under = LetterInk { order: 0, ink: vec![(5, 9, 4), (6, 9, 4)] };
+        let mut s = sprite(2, 2, vec![Some(5); 4]);
+        s.picture.order = 1;
+        let over = LetterInk { order: 2, ink: vec![(10, 5, 8)] };
+        let lost = LetterInk { order: 3, ink: vec![(0, 9, 4)] };
+        let (kept, intact) = strip(vec![s], &[under, over, lost], &mut screen, 4, |_| 9);
+        assert_eq!(intact, vec![true, true, false]);
+        assert_eq!(kept[0].shown, vec![true; 4]);
+        assert_eq!(screen[0], 3);
+        assert!(screen[1..].iter().all(|&p| p == 9));
+    }
+
     /// An interface sprite (no cell noted) of `pixels` at 1, 1 of a 4×4 picture.
     fn sprite(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Drawn {
         Drawn { pitch: 8, picture: picture(width, height, pixels), cell: None }
@@ -797,7 +879,7 @@ mod tests {
             screen[at] = 5;
         }
         screen[10] = 3;
-        let kept = strip(vec![sprite(2, 2, vec![Some(5), None, Some(5), Some(5)])], &mut screen, 4, |_| 9);
+        let kept = strip(vec![sprite(2, 2, vec![Some(5), None, Some(5), Some(5)])], &[], &mut screen, 4, |_| 9).0;
         assert_eq!(kept[0].shown, vec![true, true, true, false]);
         assert_eq!(&screen[4..12], &[9, 9, 9, 9, 9, 9, 3, 9]);
     }
@@ -812,7 +894,8 @@ mod tests {
         screen[5] = 7;
         let mut top = sprite(1, 1, vec![Some(7)]);
         top.picture.x = 1;
-        let kept = strip(vec![sprite(2, 2, vec![Some(5); 4]), top], &mut screen, 4, |_| 9);
+        top.picture.order = 1;
+        let kept = strip(vec![sprite(2, 2, vec![Some(5); 4]), top], &[], &mut screen, 4, |_| 9).0;
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].shown, vec![true; 4]);
         assert!(screen.iter().all(|&p| p == 9));
@@ -824,10 +907,10 @@ mod tests {
         let mut screen = vec![9u16; 16];
         let mut d = sprite(2, 2, vec![Some(5); 4]);
         d.picture.clip = [3, 0, 3, 3];
-        assert!(strip(vec![d], &mut screen, 4, |_| 9).is_empty());
+        assert!(strip(vec![d], &[], &mut screen, 4, |_| 9).0.is_empty());
         let mut d = sprite(2, 2, vec![Some(5); 4]);
         d.picture.x = -5;
-        assert!(strip(vec![d], &mut screen, 4, |_| 9).is_empty());
+        assert!(strip(vec![d], &[], &mut screen, 4, |_| 9).0.is_empty());
     }
 
     #[test]

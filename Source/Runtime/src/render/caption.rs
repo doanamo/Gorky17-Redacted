@@ -176,7 +176,7 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
             continue;
         }
         let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
-        fonts::add_drawn(Drawn { pitch, panel, letter: letter(i, char, code, y + row, clip), ink: cell });
+        fonts::add_drawn(Drawn { pitch, panel, letter: letter(i, char, code, y + row, clip), ink: cell, order: crate::render::pictures::next_order() });
     }
     Flow::Done(())
 }

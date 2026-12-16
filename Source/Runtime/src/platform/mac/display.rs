@@ -1045,6 +1045,14 @@ struct Portraits {
 /// location's interface has a few hundred sprite frames at most.
 const PORTRAITS_KEPT: usize = 512;
 
+/// Letters ready to draw (`letter_vertices`): their vertices (6 a letter drawn), where each
+/// letter's start in them (and the end, last), and the atlas they sample.
+struct LetterVertices {
+    buffer: Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>,
+    starts: Vec<usize>,
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+}
+
 /// The replacement fonts' letters (render/fonts.rs) rasterized at the sizes drawn (window
 /// pixels a game pixel: the frame's, the scaled panel's), packed in rows into a BGRA texture. Made anew when the pixel fonts are measured otherwise or when full (a new
 /// texture: frames still on the GPU keep the old one; a window resized often fills it).
@@ -1401,14 +1409,28 @@ impl Gpu {
         Some(commands)
     }
 
-    /// What a picture shows drawn again (fonts.rs, `Shown`): its portraits, then its letters.
+    /// What a picture shows drawn again (fonts.rs, `Shown`): its pictures and letters, in the
+    /// order the game drew them (`pictures::next_order`), each run of letters between two
+    /// pictures in one draw.
     fn draw_shown(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, shown: &Shown, place: (f32, f32, f32)) {
-        if !shown.pictures.is_empty() {
-            self.draw_pictures(encoder, target, &shown.pictures, place);
+        let mut pictures: Vec<&crate::render::pictures::Picture> = shown.pictures.iter().collect();
+        pictures.sort_by_key(|p| p.order);
+        let letters = if shown.letters.is_empty() { None } else { self.letter_vertices(shown, place) };
+        let mut from = 0;
+        let draw_letters = |to: usize, from: &mut usize| {
+            if let Some(l) = &letters
+                && to > *from
+            {
+                self.draw_letter_run(encoder, target, l, *from..to);
+            }
+            *from = to;
+        };
+        for p in pictures {
+            let to = (from..shown.letters.len()).find(|&k| shown.letter_order(k) > p.order).unwrap_or(shown.letters.len());
+            draw_letters(to, &mut from);
+            self.draw_pictures(encoder, target, std::slice::from_ref(p), place);
         }
-        if !shown.letters.is_empty() {
-            self.draw_letters(encoder, target, shown, place);
-        }
+        draw_letters(shown.letters.len(), &mut from);
     }
 
     /// The panel layer (`upload_layer`, `width` wide) drawn into `target` upscaled by MetalFX, as
@@ -1573,11 +1595,11 @@ impl Gpu {
         made
     }
 
-    /// The pixel fonts' letters drawn again (render/fonts.rs) into `target`: their picture's
-    /// corner at `x`, `y` and `scale` of `target`'s pixels a pixel of it; each from the atlas onto
-    /// whole pixels, cut to its clip rectangle, in its colour. Leaves the viewport on the whole
-    /// target.
-    fn draw_letters(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, letters: &Shown, (x, y, scale): (f32, f32, f32)) {
+    /// The pixel fonts' letters drawn again (render/fonts.rs), as the window draws them: their
+    /// picture's corner at `x`, `y` and `scale` window pixels a pixel of it; each from the atlas
+    /// onto whole pixels, cut to its clip rectangle, in its colour. One buffer of vertices, each
+    /// letter's range in it, and the atlas; None with nothing to draw.
+    fn letter_vertices(&self, letters: &Shown, (x, y, scale): (f32, f32, f32)) -> Option<LetterVertices> {
         use crate::render::fonts;
         let mut atlas = self.atlas.borrow_mut();
         let metrics: Vec<_> = (0..crate::render::fonts::FONTS).map(fonts::metrics).collect();
@@ -1585,8 +1607,10 @@ impl Gpu {
             *atlas = Atlas { metrics, ..Atlas::default() };
         }
         let mut vertices: Vec<[f32; 8]> = Vec::with_capacity(letters.letters.len() * 6);
+        let mut starts = Vec::with_capacity(letters.letters.len() + 1);
         let pens = fonts::pens(&letters.letters);
         for (l, pen) in letters.letters.iter().zip(pens) {
+            starts.push(vertices.len());
             let Some((pen, narrow)) = pen else { continue };
             let Some(Some((ax, ay, bitmap))) = self.atlas_letter(&mut atlas, l, scale, narrow) else { continue };
             let Some(p) = fonts::place(l, pen, x, y, scale, bitmap) else { continue };
@@ -1605,23 +1629,33 @@ impl Gpu {
             let (a, b, cc, d) = (corner(x0, y0, u0, v0), corner(x1, y0, u1, v0), corner(x0, y1, u0, v1), corner(x1, y1, u1, v1));
             vertices.extend_from_slice(&[a, b, cc, b, d, cc]);
         }
-        let Some(texture) = atlas.texture.clone() else { return };
+        starts.push(vertices.len());
+        let texture = atlas.texture.clone()?;
         if vertices.is_empty() {
-            return;
+            return None;
         }
         let bytes = vertices.len() * std::mem::size_of::<[f32; 8]>();
         // SAFETY: the buffer is made from the vertices' bytes (shared storage, copied now).
-        let Some(buffer) = (unsafe { self.device.newBufferWithBytes_length_options(std::ptr::NonNull::new(vertices.as_ptr() as *mut _).unwrap(), bytes, objc2_metal::MTLResourceOptions::MTLResourceStorageModeShared) }) else { return };
+        let buffer = unsafe { self.device.newBufferWithBytes_length_options(std::ptr::NonNull::new(vertices.as_ptr() as *mut _).unwrap(), bytes, objc2_metal::MTLResourceOptions::MTLResourceStorageModeShared) }?;
+        Some(LetterVertices { buffer, starts, texture })
+    }
+
+    /// Letters `range` of `letters` (`letter_vertices`).
+    fn draw_letter_run(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, letters: &LetterVertices, range: std::ops::Range<usize>) {
+        let (first, end) = (letters.starts[range.start], letters.starts[range.end]);
+        if end <= first {
+            return;
+        }
         let size = [target.width() as f32, target.height() as f32];
         encoder.setRenderPipelineState(&self.text);
         encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
         // SAFETY: buffer 0 is the shader's `TextVertex` array (8 floats each), buffer 1 its
         // `size` (8 bytes), texture 0 the atlas; 6 vertices a letter.
         unsafe {
-            encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
+            encoder.setVertexBuffer_offset_atIndex(Some(&letters.buffer), 0, 0);
             encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&size).cast(), 8, 1);
-            encoder.setFragmentTexture_atIndex(Some(&texture), 0);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, vertices.len());
+            encoder.setFragmentTexture_atIndex(Some(&letters.texture), 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, first, end - first);
         }
     }
 
