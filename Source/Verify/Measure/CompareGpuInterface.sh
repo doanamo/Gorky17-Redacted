@@ -4,7 +4,9 @@
 # pictures the window shows (`--save-screens`' `_shown`, else the twin's `_full`) are compared
 # (DiffBmp.py, threshold 40). Prints, per case, the number of pictures, the largest "darker +
 # brighter" pixel count and the frame it is at, and the pixels the unread pictures were written
-# all the same (`interface lock` lines: drawings the window leaves out; 0 expected). Pictures in
+# all the same (`interface lock` lines: drawings the window leaves out; 0 expected), and the
+# pictures the window upscaled, in all and in the run's last 200 frames (`picture upscaled`
+# lines between `bridge: timing` lines; 0 in steady frames). Pictures in
 # Build/Repro/GpuInterfaceCompare/<case>/{new,old}/.
 # Usage: Source/Verify/Measure/CompareGpuInterface.sh [case ...]
 #   cases: attack-cards (the targets' cards and the panel's bars, ReproBattle.sh), item-list,
@@ -28,7 +30,7 @@ rockets="1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
 for c in "${cases[@]}"; do
     n=${c%.txt}
     for v in new old; do
-        extra=(--check-interface-lock); [ $v = old ] && extra=(--no-gpu-interface)
+        extra=(--check-interface-lock --log-frame-timing); [ $v = old ] && extra=(--no-gpu-interface)
         shots="$out/$n/$v"; mkdir -p "$shots"
         common=(--background --deterministic --metal --metal-scale 3 --save-screens "$shots" --screens-every 50 "${extra[@]}")
         case "$c" in
@@ -70,5 +72,6 @@ for c in "${cases[@]}"; do
         count=$((count+1)); [ "$t" -gt "$worst" ] && { worst=$t; at=$b; }
     done
     left=$(grep -oE 'left [0-9]+ pixels' "$out/$n-new.log" | awk '{s+=$2} END {print s+0}')
-    echo "$n: $count pictures, most changed pixels $worst at $at, unread pictures written: $left"
+    ups=$(awk '/bridge: timing/ {f++} /picture upscaled/ {u[NR] = f; n++} END {for (i in u) if (u[i] > f - 200) l++; print n + 0, l + 0}' "$out/$n-new.log")
+    echo "$n: $count pictures, most changed pixels $worst at $at, unread pictures written: $left, upscales (last 200 frames): ${ups% *} (${ups#* })"
 done

@@ -1630,7 +1630,7 @@ impl Gpu {
     /// A look's textures at `out` pixels (`Portraits`) from `frame` (its frame or its finer one,
     /// which `out` decides), made at its first drawing at that size: its colours and its shape,
     /// upscaled by MetalFX on the window's queue before the frame's command buffer (with
-    /// `--log-bridge`, a line each).
+    /// `--log-bridge` or `--log-frame-timing`, a line each).
     fn textures(&self, look: &crate::render::pictures::Look, frame: &crate::platform::mac::cursor::Frame, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
         let mut cache = self.portraits.borrow_mut();
         if let Some(made) = cache.textures.get(&(look.key, out.0, out.1)) {
@@ -1669,7 +1669,7 @@ impl Gpu {
                 scaler.encode_into(&commands, &colour, &colour_out);
                 scaler.encode_into(&commands, &shape, &shape_out);
                 commands.commit();
-                if crate::state().log_bridge {
+                if crate::state().log_bridge || crate::state().log_frame_timing {
                     eprintln!("gorky17: picture upscaled: {w}x{h} to {}x{}", out.0, out.1);
                 }
                 Some((colour_out, shape_out))
