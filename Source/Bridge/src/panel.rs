@@ -368,7 +368,8 @@ pub fn stats_popup_close(this: StatsPopup, at_once: u32);
 pub fn stats_popup_draw(this: StatsPopup);
 
 /// Thiscall on the stats popup, (row): the level-up's + button: a point more in the row
-/// (`row_points`), unless the stat would pass its limit or no point is left.
+/// (`row_points`), unless no point is left or, for luck, accuracy and counter attack, the stat
+/// would pass its limit (luck's 100); health and calmness have none, walk range takes none.
 #[game_function(0x004b_0980, thiscall, sure)]
 pub fn level_up_add_point(this: StatsPopup, row: u32);
 
@@ -377,10 +378,10 @@ pub fn level_up_add_point(this: StatsPopup, row: u32);
 #[game_function(0x004b_0a90, thiscall, sure)]
 pub fn level_up_take_point(this: StatsPopup, row: u32);
 
-/// The level-up's Accept: adds each row's points (`row_points`, times the row's step) to the
-/// hero's stats (health and its maximum, accuracy, luck, counter attack, ...); the update then
-/// plays "invgive" and starts closing (`stats_popup_close` with 0). Replaced (battle_replay: the
-/// points noted).
+/// The level-up's Accept: adds each row's points (`row_points`, times the row's step, 1 for
+/// all) to the hero's stats (maximum health, luck, accuracy, counter attack, max_rage; the
+/// current health stays); the update then plays "invgive" and starts closing
+/// (`stats_popup_close` with 0). Replaced (battle_replay: the points noted).
 #[game_function(0x004b_0bc0, thiscall, sure, hook = replace)]
 pub fn level_up_accept(this: StatsPopup);
 

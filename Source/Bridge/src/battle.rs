@@ -159,8 +159,9 @@ pub struct Unit {
     /// that can miss (`Item::can_miss`).
     #[at(0x2_48b4)]
     accuracy: Option<Var<f32>>,
-    /// Points at its critical chance (a float, percent): a hero's hit of more than 3 damage is
-    /// critical (1.2 times) when two rolls of 0-100 both come out below it.
+    /// Points at its critical chance (`luck` in its script, the stats popup's Luck; a float,
+    /// percent, at most 100): a hero's hit of more than 3 damage is critical (1.2 times) when
+    /// two rolls of 0-100 both come out below it.
     #[at(0x2_48b8)]
     critical: Option<Var<f32>>,
     /// Points at its counter-attack chance (`counterAttack` in its script, a float, percent):
@@ -168,6 +169,15 @@ pub struct Unit {
     /// (`fighter_take_hit`; the heroes' scripts set 5 or 10).
     #[at(0x2_48bc)]
     counter_attack: Option<Var<f32>>,
+    /// Points at its count of damaging hits taken toward rage (`rage` in its script):
+    /// `fighter_take_hit` adds 1 per hit of more than 0 when `max_rage` is above 0, and at
+    /// `max_rage` sets enraged and starts again from 0.
+    #[at(0x2_48c0)]
+    rage: Option<Var<i32>>,
+    /// Points at the hits that enrage it (`max_rage` in its script, the stats popup's
+    /// Calmness; 0: never). The script's own `calmness` variable is read by nothing.
+    #[at(0x2_48c4)]
+    max_rage: Option<Var<i32>>,
     /// Points at its own armour (an int): used instead of its armour item's value when higher.
     #[at(0x2_48d4)]
     armour_bonus: Option<Var<i32>>,
@@ -186,8 +196,9 @@ pub struct Unit {
     /// Non-zero while it defends: hits on it do half the damage.
     #[at(0x2_48f0)]
     defending: u32,
-    /// Above 0 when enraged (after enough hits taken): its attacks hit half as often and do
-    /// twice the damage.
+    /// Above 0 when enraged (after `max_rage` hits taken, set to 1; the pills set 2): its
+    /// attacks hit half as often and do twice the damage. A hero's end of turn (f_0048f790)
+    /// takes 1 off, so rage set in the enemies' turn lasts the hero's next turn.
     #[at(0x2_48fc)]
     enraged: i32,
     /// Set by `fighter_take_hit` when its counter-attack roll succeeds (with a count at
