@@ -36,7 +36,7 @@
 //!   --no-span-patch    the Software Renderer's span fault as the original has it (span_patch.rs)
 //!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock,
 //!   --no-skip-interface-lock  the original's extra work for the picture, for comparing (empty_locks.rs)
-//!   --no-gpu-interface  the interface painted and upscaled with the interface pass, for comparing (render/pictures.rs)
+//!   --no-gpu-interface  the interface painted sharp with the interface pass, for comparing (render/pictures.rs)
 //!   --check-interface-lock  reports any pixel written into the interface pass or the scaled panel
 //!                      left unread: a drawing the window doesn't draw (render/renderer.rs)
 //!   --no-repeat-paint  an unchanged background painted anew each frame, for comparing (render/renderer.rs)
@@ -428,7 +428,8 @@ pub struct State {
     /// again in matching fonts at the window's resolution (render/fonts.rs).
     pub original_fonts: bool,
     /// --no-upscale-interface: the interface painted with the sharp filter, not upscaled by
-    /// MetalFX (render/interface.rs).
+    /// MetalFX (the screens that are all interface, renderer.rs, and the interface drawn on the
+    /// GPU, render/pictures.rs).
     pub upscale_interface: bool,
     /// --no-upscale-cursor: the Mac's cursor shows the game's cursor pixels enlarged sharply, not
     /// upscaled by MetalFX (cursor.rs).
@@ -436,10 +437,9 @@ pub struct State {
     /// --no-upscale-portraits: the portraits magnified as the game drew them, not drawn again
     /// upscaled by MetalFX at the window's resolution (render/portraits.rs).
     pub upscale_portraits: bool,
-    /// --no-gpu-interface: the interface's sprites (but the portraits) painted with the rest of
-    /// the interface pass and upscaled with it every time it changes, the pass's picture read
-    /// at its Unlock, not noted and drawn again on the GPU from frames upscaled once with the
-    /// pass left unread (render/pictures.rs).
+    /// --no-gpu-interface: the interface's sprites (but the portraits) painted sharp with the
+    /// rest of the interface pass, the pass's picture read at its Unlock, not noted and drawn
+    /// again on the GPU from frames upscaled once with the pass left unread (render/pictures.rs).
     pub gpu_interface: bool,
     /// --check-interface-lock: the interface pass and the scaled panel left unread are read all
     /// the same, and each pixel written into them (a drawing not noted, which the window doesn't

@@ -342,17 +342,6 @@ struct UpscaleCache {
     size: (usize, usize),
 }
 
-/// The interface over the 3D scene as MetalFX upscaled it last (`Renderer::upscaled_interface`):
-/// the interface pass's values over the rows `rows` (the others transparent), the twins' size,
-/// and the textures (colours' and shape's input, then their outputs). The same interface again
-/// (a battle's panel, frame after frame) needs no upscale.
-struct InterfaceCache {
-    values: Vec<u32>,
-    rows: (usize, usize),
-    size: (usize, usize),
-    textures: [Texture; 4],
-}
-
 /// The arena `Renderer::upload` slices: the buffer being filled with the offset used and the
 /// command buffer of the pass using it, and the buffers waiting for their passes to finish.
 struct Arena {
@@ -544,8 +533,6 @@ pub struct Renderer {
     /// (`make_background_map`): `depth_range_x`, `depth_range_y`, `recut_depths`.
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 3],
     paint_overlay: Pipeline,
-    /// The interface over the 3D scene from MetalFX's upscales of it (render/interface.rs).
-    paint_overlay_upscaled: Pipeline,
     targets: Vec<Target>,
     depth: Texture,
     /// The depth twin has been filled from guest memory (or cleared) at least once.
@@ -692,12 +679,6 @@ pub struct Renderer {
     /// MetalFX is not available (said once): every paint uses the sharp filter or `--filter
     /// smooth`'s.
     no_metalfx: bool,
-    /// The interface over the 3D scene upscaled (`upscaled_interface`): MetalFX's inputs
-    /// (colours, shape: 0xAARRGGBB, copied into the input textures) and the input and output
-    /// textures (colours' and shape's), for reuse, and the last upscale.
-    interface_inputs: Reuse<Buffer>,
-    interface_textures: Reuse<[Texture; 4]>,
-    interface_cache: Option<InterfaceCache>,
     /// The game's colours (RGB 565, cols() × 480) of the last picture given to MetalFX: the
     /// cache's, if there is one. Half the bytes of its 0xAARRGGBB values, which are made from
     /// it only when the picture changed.
@@ -803,7 +784,6 @@ impl Renderer {
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
         };
         let paint_overlay = overlay_pipeline("fragment_paint_overlay")?;
-        let paint_overlay_upscaled = overlay_pipeline("fragment_paint_overlay_upscaled")?;
 
         let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
@@ -870,7 +850,6 @@ impl Renderer {
             plane_scenery,
             depth_upscale,
             paint_overlay,
-            paint_overlay_upscaled,
             targets: Vec::new(),
             depth,
             depth_ready: false,
@@ -944,9 +923,6 @@ impl Renderer {
             repeat_paints: !crate::state().original_paint_repeat,
             upscale_cache: None,
             no_metalfx: false,
-            interface_inputs: Reuse::new(),
-            interface_textures: Reuse::new(),
-            interface_cache: None,
             depth_buffers: Reuse::new(),
             depth_cache: None,
             depth_cache_fills: 0,
@@ -1285,7 +1261,7 @@ impl Renderer {
         }
         // The location's interface pass with a render scale: every pixel the game wrote also goes
         // into the layer the window draws at its own resolution (those the twin shows already too).
-        if overlay && !self.plane_paint && self.layer_wanted() && !self.upscale_interface() {
+        if overlay && !self.plane_paint && self.layer_wanted() {
             self.fill_interface_layer(&s.changed, pixels, before.expect("an overlay has its Lock's picture"), (y0, y1));
         }
         if n == 0 {
@@ -1424,17 +1400,7 @@ impl Renderer {
         }
         self.scissor.set(Some(bounds));
         if overlay {
-            match (self.upscale_interface() && !self.plane_paint).then(|| self.upscaled_interface(&values, (y0, y1))).flatten() {
-                Some((colour, shape)) => {
-                    // SAFETY: textures 0 and 1 are the shader's `colour` and `shape`, the twin's size.
-                    unsafe {
-                        encoder.setFragmentTexture_atIndex(Some(&colour), 0);
-                        encoder.setFragmentTexture_atIndex(Some(&shape), 1);
-                    }
-                    self.encode_full(encoder, &self.paint_overlay_upscaled, &values, &self.fit(), self.depth_state(8, false));
-                }
-                None => self.encode_full(encoder, &self.paint_overlay, &values, &self.shifted_fit(shift), self.depth_state(8, false)),
-            }
+            self.encode_full(encoder, &self.paint_overlay, &values, &self.shifted_fit(shift), self.depth_state(8, false));
             self.keep_values(&values);
         } else {
             self.encode_picture(encoder, &values, upscale, same, shift);
@@ -1524,9 +1490,9 @@ impl Renderer {
     /// interface over it) and the main menu (screen 3, which is also the in-game menu). Every
     /// other screen (inventory, map, dialogues, load and save) is interface: MetalFX with
     /// `upscale-interface`, else the sharp filter, which shows pixel art as crisp blocks (or
-    /// `--filter smooth`'s). The interface over the 3D scene is the sharp filter's even with
-    /// `upscale-interface`: MetalFX of the whole picture would upscale the 3D picture a second
-    /// time, so the overlay upscales the interface alone (`upscaled_interface`).
+    /// `--filter smooth`'s). The interface over the 3D scene is the sharp filter's: MetalFX of the
+    /// whole picture would upscale the 3D picture a second time (with `gpu-interface` the window
+    /// draws that interface upscaled, render/pictures.rs, and the pass paints nothing).
     fn paint_filter(&self, index: usize) -> Filter {
         let interface = if self.filter == Filter::MetalFx { Filter::Sharp } else { self.filter };
         match CURRENT_SCREEN.get() {
@@ -1563,74 +1529,6 @@ impl Renderer {
             }
         }
         true
-    }
-
-    /// The interface over the 3D scene (the overlay's `values`, over the rows `y0..y1`) upscaled
-    /// by MetalFX to the twins' size: its colours and its shape (render/interface.rs), in a
-    /// command buffer committed now, so before the open pass that reads them. The same interface
-    /// as the last one reuses its upscale. None: MetalFX can't.
-    fn upscaled_interface(&mut self, values: &Buffer, (y0, y1): (usize, usize)) -> Option<(Texture, Texture)> {
-        if !self.upscaler_ready() {
-            return None;
-        }
-        let n = cols() * H;
-        let size = (self.size.0 as usize, self.size.1 as usize);
-        let rows = y0 * cols()..y1 * cols();
-        // SAFETY: the overlay's values buffer of `n` values, written by the CPU and not yet
-        // given to a command buffer; only read here.
-        let v = unsafe { contents_mut::<u32>(values, n) };
-        if let Some(c) = self.interface_cache.as_ref().filter(|c| c.rows == (y0, y1) && c.size == size && c.values[..] == v[rows.clone()]) {
-            return Some((c.textures[2].clone(), c.textures[3].clone()));
-        }
-        // The last upscale is another interface's now: its textures are free again when the
-        // open pass that may read them is done.
-        let old = self.interface_cache.take();
-        let mut kept = old.as_ref().map(|c| c.values.clone()).unwrap_or_default();
-        if let Some(old) = old {
-            if let Some(p) = &self.pass {
-                self.interface_textures.keep(old.textures, p.commands.clone());
-            }
-        }
-        let (colour, shape) = crate::render::interface::upscaler_input(v, cols(), H, (y0, y1));
-        let (input_usage, output_usage) = self.upscaler.as_ref().map(|u| (u.input_usage, u.output_usage)).expect("upscaler");
-        let textures = match self.interface_textures.take_fitting(|t| (t[2].width(), t[2].height()) == size) {
-            Some(t) => t,
-            None => {
-                let input = || texture(&self.device, MTLPixelFormat::BGRA8Unorm, cols(), H, input_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
-                let output = || texture(&self.device, MTLPixelFormat::BGRA8Unorm, size.0, size.1, output_usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
-                [input()?, input()?, output()?, output()?]
-            }
-        };
-        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
-        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
-        let mut buffers = Vec::with_capacity(2);
-        for (picture, input) in [(&colour, &textures[0]), (&shape, &textures[1])] {
-            let buffer = self.interface_inputs.take_fitting(|b| b.length() == n * 4).unwrap_or_else(|| new_buffer(&self.device, n * 4));
-            // SAFETY: a buffer no command buffer uses (`take_fitting`), of `n` values.
-            unsafe { contents_mut::<u32>(&buffer, n) }.copy_from_slice(picture);
-            // SAFETY: the buffer holds cols() × 480 values, rows of cols() × 4 bytes; the texture
-            // is that size, BGRA 8 (the values' byte order).
-            unsafe {
-                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                    &buffer, 0, cols() * 4, n * 4, MTLSize { width: cols(), height: H, depth: 1 }, input, 0, 0, MTLOrigin { x: 0, y: 0, z: 0 },
-                );
-            }
-            buffers.push(buffer);
-        }
-        blit.endEncoding();
-        let u = self.upscaler.as_ref().expect("upscaler");
-        u.encode_into(&commands, &textures[0], &textures[2]);
-        u.encode_into(&commands, &textures[1], &textures[3]);
-        commands.commit();
-        self.committed("interface", &commands);
-        for b in buffers {
-            self.interface_inputs.keep(b, commands.clone());
-        }
-        kept.clear();
-        kept.extend_from_slice(&v[rows]);
-        let made = (textures[2].clone(), textures[3].clone());
-        self.interface_cache = Some(InterfaceCache { values: kept, rows: (y0, y1), size, textures });
-        Some(made)
     }
 
     /// --filter metalfx: the whole 640×480 picture (`key`, the game's colours: the zoom's)

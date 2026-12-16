@@ -12,7 +12,6 @@ pub mod text_edges;
 pub mod fonts;
 pub mod portraits;
 pub mod pictures;
-pub mod interface;
 pub mod caption;
 pub mod depth_calibration;
 pub mod empty_locks;
