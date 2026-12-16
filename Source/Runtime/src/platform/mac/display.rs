@@ -857,6 +857,11 @@ static SHOWN_LAYER: Mutex<Option<Layer>> = Mutex::new(None);
 
 /// Whether a panel layer `frame_width` wide waits for `save_shown`: the window shows it over
 /// the frame, so the frame as shown differs from the twin.
+pub fn shown_layer() -> Option<Layer> {
+    SHOWN_LAYER.lock().unwrap().clone()
+}
+
+/// Whether the panel layer of the last frame shown (`shown_layer`) is `frame_width` wide.
 pub fn shown_layer_waiting(frame_width: usize) -> bool {
     SHOWN_LAYER.lock().unwrap().as_ref().is_some_and(|l| l.frame_width == frame_width)
 }
@@ -865,9 +870,8 @@ pub fn shown_layer_waiting(frame_width: usize) -> bool {
 pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>) {
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
-    if crate::state().save_screens.is_some() {
-        *SHOWN_LAYER.lock().unwrap() = layer.clone();
-    }
+    // Its pixels only for --save-screens (with the interface on the GPU it has none).
+    *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::state().save_screens.is_some() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
     let fade = FADE.lock().unwrap().take();
     *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade));
     wake_presenter();
@@ -915,7 +919,7 @@ pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTextur
     GPU.with(|gpu| {
         let Some(gpu) = gpu else { return };
         // The panel layer as the window draws it, its letters with it.
-        let layer = SHOWN_LAYER.lock().unwrap().take().filter(|l| l.frame_width == columns.width).map(|l| {
+        let layer = shown_layer().filter(|l| l.frame_width == columns.width).map(|l| {
             if !l.pixels.is_empty() {
                 gpu.upload_layer(&l.pixels, l.width);
             }

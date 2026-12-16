@@ -1086,7 +1086,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     let (pixels, pitch) = (b.pixels, b.pitch);
                     match twin {
                         Twin::Save(path) => {
-                            save_shown(&path, pixels, pitch, None);
+                            save_shown(&path, 0, pixels, pitch, None);
                             eprintln!("gorky17: software twin saved at frame {}: {}", dd.frames, path.display());
                         }
                         Twin::Keep => {
@@ -1152,7 +1152,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         r.sync(f);
                         // The GPU's picture at full resolution too, next to the 640×480 one.
                         let path = folder.join(format!("frame_{:06}_full.bmp", dd.frames));
-                        if let Err(e) = r.save_twin(this, &path) {
+                        if let Err(e) = r.save_twin(this, &path, false) {
                             eprintln!("gorky17: warning: {}: {e}", path.display());
                         }
                     }
@@ -1205,7 +1205,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     // it, the frame a third as bright in a window): the first frame after it.
                     *PICTURE_WANTED.lock().unwrap() = Some(path);
                 } else {
-                    save_shown(&path, front.pixels, front.pitch, layer.as_ref());
+                    save_shown(&path, front.addr, front.pixels, front.pitch, layer.as_ref());
                     eprintln!("gorky17: picture saved at frame {frame}: {}", path.display());
                 }
             }
@@ -1213,11 +1213,11 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 crate::platform::mac::display::submit(front.pixels, front.pitch);
             }
             if (front.width, front.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
-                let (pixels, pitch) = (front.pixels, front.pitch);
+                let (addr, pixels, pitch) = (front.addr, front.pixels, front.pitch);
                 save_picture(s.save_screens.as_deref().filter(|_| saving), "frame", dd.frames, pixels, pitch);
                 if let (Some(folder), Some(layer), true) = (s.save_screens.as_deref(), layer.as_ref(), saving) {
                     // As the window shows it: the panel's layer over the frame (`shown_NNNNNN.bmp`).
-                    save_shown(&folder.join(format!("shown_{:06}.bmp", dd.frames)), pixels, pitch, Some(layer));
+                    save_shown(&folder.join(format!("shown_{:06}.bmp", dd.frames)), addr, pixels, pitch, Some(layer));
                 }
             }
             if s.trace {
@@ -1467,9 +1467,31 @@ pub static TWIN_KEPT: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new
 static SHOWN_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The picture on the screen now (the front buffer, synced back from Metal), at the game's
-/// size: 640×480, wider in widescreen. Without the panel's layer, which belongs to the frame
-/// being drawn. None before the screen is set up or while it is not a screen-sized frame.
+/// size: 640×480, wider in widescreen, with the pictures the window draws over it, the shown
+/// panel layer's among them (`paint_noted`; its layer pixels are in memory already, without
+/// the interface on the GPU). None before the screen is set up or while it is not a
+/// screen-sized frame.
 pub fn shown_picture() -> Option<(Vec<u16>, usize)> {
+    shown_picture_at().map(|(picture, w, _)| (picture, w))
+}
+
+/// Runs `f`, a game function that reads the screen (the save thumbnail's shrink), with the
+/// pictures the window draws over a picture painted into it as it is read back (renderer.rs,
+/// `paint_read_backs`): with the interface on the GPU memory has none of them.
+pub fn with_screen_shown<R>(f: impl FnOnce() -> R) -> R {
+    let set = |on: bool| {
+        if let Some(r) = crate::state().ddraw.metal.as_mut() {
+            r.paint_read_backs = on;
+        }
+    };
+    set(true);
+    let r = f();
+    set(false);
+    r
+}
+
+/// `shown_picture`, with where the front buffer's pixels lie and its pitch.
+fn shown_picture_at() -> Option<(Vec<u16>, usize, (u32, u32))> {
     let dd = &mut crate::state().ddraw;
     let front = dd.surfaces.iter().find(|s| s.caps & DDSCAPS_FRONTBUFFER != 0)?.addr;
     let mem = dd.mem(front)?;
@@ -1477,7 +1499,9 @@ pub fn shown_picture() -> Option<(Vec<u16>, usize)> {
         r.sync(mem);
     }
     let w = (SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed) as usize).min(mem.pitch as usize / 2);
-    (w > 0).then(|| (crate::platform::mac::display::read_picture_sized(mem.pixels, mem.pitch, w), w))
+    let mut picture = crate::platform::mac::display::read_picture_sized(mem.pixels, mem.pitch, w);
+    paint_noted(&mut picture, w, front, crate::platform::mac::display::shown_layer().as_ref());
+    (w > 0).then_some((picture, w, (mem.pixels, mem.pitch)))
 }
 
 /// Saves the frame last flipped onto the screen as `path`: with Direct3D on Metal the GPU's
@@ -1491,36 +1515,45 @@ pub fn save_shown_frame(path: &std::path::Path) -> bool {
     let result = match (dd.mem(front.0), dd.metal.as_mut()) {
         (Some(mem), Some(r)) => {
             r.sync(mem);
-            r.save_twin(front.0, path)
+            r.save_twin(front.0, path, true)
         }
         _ => {
             let layer = crate::platform::mac::display::layer_copy();
-            save_shown_width(path, front.1, front.2, layer.as_ref(), SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed));
+            save_shown_width(path, front.0, front.1, front.2, layer.as_ref(), SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed));
             Ok(())
         }
     };
     result.inspect_err(|e| eprintln!("gorky17: warning: {}: {e}", path.display())).is_ok()
 }
 
-/// Saves a frame as the window shows it: the game's picture and, when given, the panel's layer
-/// over it. Written whole (a temporary file renamed).
-fn save_shown(path: &std::path::Path, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>) {
-    save_shown_width(path, pixels, pitch, layer, crate::game::widescreen::active());
+/// Saves a frame as the window shows it: the game's picture (surface `surface`) and, when given,
+/// the panel's layer over it, the pictures the window draws over both (`paint_noted`). Written
+/// whole (a temporary file renamed).
+fn save_shown(path: &std::path::Path, surface: u32, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>) {
+    save_shown_width(path, surface, pixels, pitch, layer, crate::game::widescreen::active());
 }
 
 /// `save_shown` for a frame `width` wide.
-fn save_shown_width(path: &std::path::Path, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>, width: u32) {
+fn save_shown_width(path: &std::path::Path, surface: u32, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>, width: u32) {
     use crate::platform::mac::display::{read_picture_sized, save_bmp_sized, with_layer};
     let w = (width as usize).min(pitch as usize / 2);
     let picture = read_picture_sized(pixels, pitch, w);
-    let shown = match layer {
+    let mut shown = match layer {
         Some(layer) => with_layer(&picture, w, layer),
         None => picture,
     };
+    paint_noted(&mut shown, w, surface, layer);
     let temporary = path.with_extension("tmp");
     if let Err(e) = save_bmp_sized(&temporary, &shown, w).and_then(|_| std::fs::rename(&temporary, path)) {
         eprintln!("gorky17: warning: can't save {}: {e}", path.display());
     }
+}
+
+/// Paints the pictures the window draws over the frame shown (render/pictures.rs) into its
+/// `picture` read from `surface` (`width` wide, the game's size): `pictures::paint_shown`.
+fn paint_noted(picture: &mut [u16], width: usize, surface: u32, layer: Option<&crate::platform::mac::display::Layer>) {
+    let over = crate::state().ddraw.metal.as_ref().and_then(|r| r.shown_over(surface)).cloned();
+    crate::render::pictures::paint_shown(picture, width, over.as_ref(), layer);
 }
 
 /// With --save-screens: saves every 500th picture of a kind ("screen": drawn straight onto the

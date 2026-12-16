@@ -14,8 +14,9 @@
 //! **Here** `save_game` is hooked: after the original, a numbered slot's `N.sav.txt` gets the
 //! local time it was saved and the build (`built` and `commit` from `Build.txt`
 //! beside the program, as battle replays record it), and `N.wide.bmp` the screen as it was when
-//! the picture was taken, at the game's size (640×480, wider in widescreen; without the panel's
-//! layer), kept by a hook on `capture_menu_thumbnail` before the original shrinks it. Both go
+//! the picture was taken, at the game's size (640×480, wider in widescreen), kept by a hook on
+//! `capture_menu_thumbnail` before the original shrinks it; both pictures have the interface
+//! the window draws over the screen painted in (ddraw.rs, `shown_picture`), but its letters. Both go
 //! into the save's archive beside the game's files (`Files::store`, the crate `save_file`). The
 //! game never reads either.
 
@@ -26,10 +27,12 @@ use save_file::Part;
 /// The screen as `capture_menu_thumbnail` last found it, and its width.
 static SCREEN: std::sync::Mutex<Option<(Vec<u16>, usize)>> = std::sync::Mutex::new(None);
 
-/// Hook on `capture_menu_thumbnail`: keeps the screen at its full size, then the original.
+/// Hook on `capture_menu_thumbnail`: keeps the screen at its full size, then the original, with
+/// the screen as shown in memory for it (`with_screen_shown`).
 pub fn capture() -> Flow {
     *SCREEN.lock().unwrap() = crate::platform::ddraw::shown_picture();
-    Flow::RunOriginal
+    crate::platform::ddraw::with_screen_shown(bridge::menu::capture_menu_thumbnail::original);
+    Flow::Done(())
 }
 
 /// Hook on `save_game`: the original, then the save's `.sav.txt` and `.wide.bmp`.

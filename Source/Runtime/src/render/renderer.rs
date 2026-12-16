@@ -613,6 +613,10 @@ pub struct Renderer {
     /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it. With each,
     /// whether its picture is left unread (`interface_blind`).
     overlay_locked: HashMap<u32, bool>,
+    /// A colour Lock that reads its twin back paints into memory the pictures the window draws
+    /// over it (`pictures::paint_shown`): for the game's read of the screen into a save's
+    /// thumbnail (ddraw.rs, `with_screen_shown`).
+    pub paint_read_backs: bool,
     /// The surface whose background Lock got the plane instead of the game's blit: its Unlock
     /// paints only what the game wrote over it (the world objects' sprites), moved with the world.
     plane_locked: Option<u32>,
@@ -902,6 +906,7 @@ impl Renderer {
             locked: HashMap::new(),
             pictures: Vec::new(),
             overlay_locked: HashMap::new(),
+            paint_read_backs: false,
             plane_locked: None,
             plane_paint: false,
             background_map: None,
@@ -2995,6 +3000,12 @@ impl Renderer {
                 // way is asked for).
                 let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
                 self.shrink_into_memory(color.map(|i| (i, if is_depth { None } else { Some(surface) })), depth.filter(|_| !skip_depth_shrink || is_depth));
+                if let (true, Some(i), false) = (self.paint_read_backs, index, is_depth) {
+                    let mut picture = self.read_pooled(surface);
+                    crate::render::pictures::paint_shown(&mut picture, cols(), Some(&self.targets[i].letters), crate::platform::mac::display::shown_layer().as_ref());
+                    write_picture(surface.pixels, surface.pitch, &picture);
+                    self.recycle([picture, Vec::new()]);
+                }
                 if let (Some(fill), false, Some(_)) = (crate::state().study_lock_fill, is_depth, index) {
                     write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
                     self.studied.insert(surface.surface);
@@ -3061,6 +3072,11 @@ impl Renderer {
         if let Some(exact) = self.exact_depth.as_mut() {
             exact_triangle(exact, v, function, write);
         }
+    }
+
+    /// The letters and pictures the window draws over `surface`'s twin (fonts.rs, `Shown`).
+    pub fn shown_over(&self, surface: u32) -> Option<&crate::render::fonts::Shown> {
+        self.target_index(surface).map(|i| &self.targets[i].letters)
     }
 
     /// Whether the location's interface pass has a twin locked (`lock`, overlay): what the game
@@ -3253,7 +3269,9 @@ impl Renderer {
     }
 
     /// Saves `surface`'s twin, at full resolution, as a 24-bit BMP (`--save-screens`).
-    pub fn save_twin(&mut self, surface: u32, path: &std::path::Path) -> std::io::Result<()> {
+    /// `shown`: the frame as the window shows it instead, at the twin's size (F2's and F3's
+    /// pictures, comparison_shots.rs).
+    pub fn save_twin(&mut self, surface: u32, path: &std::path::Path, shown: bool) -> std::io::Result<()> {
         self.settle_light();
         self.end_pass();
         let Some(i) = self.target_index(surface) else { return Ok(()) };
@@ -3272,6 +3290,11 @@ impl Renderer {
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
             copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0);
         }
+        let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
+        if shown {
+            crate::platform::mac::display::save_shown(path, &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h);
+            return Ok(());
+        }
         // With a fixed `--metal-scale`, when the twin is smaller than the output (a render
         // scale), the window draws letters or pictures over it (fonts.rs, pictures.rs) or a
         // wide frame's panel layer: the frame as the window shows it too (`frame_N_shown.bmp`,
@@ -3279,7 +3302,6 @@ impl Renderer {
         if let Some(s) = self.fixed_scale {
             let s = s.clamp(1.0, 8.0);
             let (width, height) = ((crate::game::widescreen::active() as f32 * s).round() as usize, (H as f32 * s).round() as usize);
-            let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
             if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) || crate::platform::mac::display::shown_layer_waiting(columns.width) {
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
                 crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
@@ -3378,7 +3400,7 @@ impl Renderer {
         crate::render::fonts::drop_drawn();
         crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
-        self.saved_letters = Some(letters.clone()).filter(|_| crate::state().save_screens.is_some());
+        self.saved_letters = Some(letters.clone());
         crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
         self.follow_window(front, back, depth);
         self.follow_power(front, back, depth);
