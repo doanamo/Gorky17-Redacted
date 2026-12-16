@@ -640,6 +640,10 @@ pub struct Renderer {
     shadows: Vec<[usize; 4]>,
     /// The next colour Lock is the location's background pass before the 3D (empty_locks.rs).
     background_next: bool,
+    /// The next colour Lock writes a whole new picture (a fade's frame, `next_lock_is_fade`).
+    fade_next: bool,
+    /// The next colour Lock reads the picture for a copy of the screen (`next_lock_is_copy`).
+    copy_next: bool,
     /// The location's world drawn moved by a fraction of a pixel (game pixels; camera.rs, the
     /// camera between whole pixels): set before the location's drawing, off from its interface
     /// pass. `world_paused` while a draw pinned to the screen runs inside it.
@@ -903,6 +907,8 @@ impl Renderer {
             interface_next: false,
             shadows: Vec::new(),
             background_next: false,
+            fade_next: false,
+            copy_next: false,
             world_shift: None,
             world_paused: false,
             depth_shift: [0.0; 2],
@@ -2603,6 +2609,22 @@ impl Renderer {
         self.background_next = true;
     }
 
+    /// The next `lock` is a fade's frame (the game's `fade_draw`): it writes the whole picture
+    /// from a copy made earlier, so nothing the twin showed stays. Its letters and pictures go
+    /// with it: those of an interface pass left unread are in no memory the fade could write
+    /// over, and the two flipped twins keep different ones (a battle's summary on one), which
+    /// showed at full brightness over every other frame of the fade.
+    pub fn next_lock_is_fade(&mut self) {
+        self.fade_next = true;
+    }
+
+    /// The next `lock` reads the picture for the game's copy of the screen (`screen_copy` and
+    /// the two for fades): guest memory gets the frame as the window shows it
+    /// (`interface_into_memory`).
+    pub fn next_lock_is_copy(&mut self) {
+        self.copy_next = true;
+    }
+
     /// Whether `m` is locked now (between its Lock and Unlock).
     pub fn is_locked(&self, m: Mem) -> bool {
         self.locked.contains_key(&m.surface)
@@ -2838,22 +2860,36 @@ impl Renderer {
     pub fn lock(&mut self, surface: Mem, depth: Option<Mem>) {
         let interface = std::mem::take(&mut self.interface_next);
         let background = std::mem::take(&mut self.background_next);
+        let fade = std::mem::take(&mut self.fade_next);
+        let copy = std::mem::take(&mut self.copy_next);
         if interface {
             // The interface over the world stays where the game puts it.
             self.world_shift = None;
         }
-        self.overlay_locked.remove(&surface.surface);
+        let cut_short = self.overlay_locked.remove(&surface.surface) == Some(true);
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
         if is_depth {
             self.depth_cache_current = None;
         }
         let index = self.target_index(surface.surface);
+        if let (Some(i), true) = (index, cut_short) {
+            // A Lock inside an interface pass left unread (the game copies the screen for a
+            // fade while it still holds the pass's Lock): this Lock's Unlock ends the pass as a
+            // read one, so what the pass has drawn so far becomes the twin's now, as at its own
+            // Unlock. Left noted, it went to the next pass's twin.
+            let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
+            self.targets[i].letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
+        }
+        let unread = index.is_some_and(|i| self.targets[i].unread);
         if index.is_none() && !is_depth {
             return;
         }
         if !is_depth && !interface {
             // Another write into a twin after the interface pass (a Lock: the console, a fade).
             self.drop_interface_layer();
+        }
+        if let (Some(i), false, true) = (index, is_depth, fade) {
+            self.targets[i].letters.clear();
         }
         let drew = index.is_some_and(|i| self.targets[i].newer);
         let lagging = index.is_some_and(|i| self.targets[i].lagging);
@@ -2915,6 +2951,9 @@ impl Renderer {
                 }
             }
         }
+        if let (Some(i), false, true) = (index, is_depth, copy) {
+            self.interface_into_memory(i, surface, unread);
+        }
         if let Some(exact) = self.exact_depth.as_ref().filter(|_| is_depth) {
             write_picture(surface.pixels, surface.pitch, exact);
         }
@@ -2932,6 +2971,35 @@ impl Renderer {
             self.read_pooled(surface)
         };
         self.locked.insert(surface.surface, picture);
+    }
+
+    /// A Lock that reads target `index`'s picture for a copy of the screen: when its interface
+    /// pass was left unread, the twin and guest memory hold none of the interface, which the
+    /// window draws from the twin's pictures and letters and the frame's panel layer. The game
+    /// fades and squeezes that copy as the whole screen, so memory gets the frame as the window
+    /// would show it (`picture_as_shown`). The twin stays as it is. `unread`: whether the pass
+    /// was left unread, as the target said before this Lock's read-back.
+    fn interface_into_memory(&mut self, index: usize, surface: Mem, unread: bool) {
+        let t = &self.targets[index];
+        if !unread {
+            return;
+        }
+        let letters = t.letters.clone();
+        let width = (crate::game::widescreen::active() as usize).min(cols());
+        let layer = crate::platform::mac::display::layer_copy();
+        if letters.is_empty() && layer.is_none() {
+            return;
+        }
+        let Some((picture, width)) = self.picture_as_shown(surface.surface, width, None, &letters, layer) else { return };
+        for (y, row) in picture.chunks_exact(width).enumerate() {
+            // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
+            let Some(dst) = GuestBuffer::at(surface.pixels + y as u32 * surface.pitch, 2 * width as u32) else { return };
+            dst.with_mut(|dst| {
+                for (x, p) in row.iter().enumerate() {
+                    dst[2 * x..2 * x + 2].copy_from_slice(&p.to_le_bytes());
+                }
+            });
+        }
     }
 
     /// `surface`'s picture from guest memory (as `read_surface`) into a buffer from `pictures`.
@@ -3235,11 +3303,18 @@ impl Renderer {
     /// nearest the twin's and each block of pixels averaged. For the pictures a save or a replay
     /// keeps (ddraw.rs, `shown_picture`); None if the twin can't be read or drawn.
     pub fn shown_picture(&mut self, surface: u32, width: usize) -> Option<(Vec<u16>, usize)> {
+        let (interface, letters) = (self.saved_interface.clone(), self.saved_letters.clone().unwrap_or_default());
+        self.picture_as_shown(surface, width, interface.as_deref(), &letters, crate::platform::mac::display::shown_layer())
+    }
+
+    /// `shown_picture` of `surface`'s twin with the given interface layer, letters and pictures
+    /// and panel layer over it.
+    fn picture_as_shown(&mut self, surface: u32, width: usize, interface: Option<&[u32]>, letters: &crate::render::fonts::Shown, layer: Option<crate::platform::mac::display::Layer>) -> Option<(Vec<u16>, usize)> {
         let copy = self.twin_copy(surface).ok()??;
         let columns = crate::platform::mac::display::Columns { width: width.min(cols()), of: cols() };
         let k = (copy.height() as f32 / H as f32).round().max(1.0) as usize;
         let (w, h) = (columns.width * k, H * k);
-        let bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h)
+        let bgra = crate::platform::mac::display::render_shown_with(&copy, columns, interface, Some(letters), layer, w, h)
             .map_err(|e| eprintln!("gorky17: warning: the frame shown not drawn: {e}"))
             .ok()?;
         let n = (k * k) as u32;

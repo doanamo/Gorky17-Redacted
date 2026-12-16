@@ -1628,9 +1628,17 @@ pub fn game_over_text_x(x: f32) -> f32 {
 /// location once for that copy (`change_location`, before `screen_copy_for_fade`), which leaves
 /// that drawing's panel layer waiting for the next Flip: the first fade frame showed the panel at
 /// full brightness over the darkened picture, a flash.
+/// Nor the letters and pictures the window draws over a twin (`next_lock_is_fade`): the summary's
+/// stayed on one of the two flipped twins, at full brightness over every other fade frame.
 pub fn without_mmx(what: &str, original: impl FnOnce() -> u32) -> Flow<u32> {
     if what == "fade_draw" {
         crate::platform::mac::display::clear_layer();
+        if let Some(r) = crate::state().ddraw.metal.as_mut() {
+            r.next_lock_is_fade();
+        }
+    } else if let Some(r) = crate::state().ddraw.metal.as_mut() {
+        // The copy is of the frame as shown, the interface the window draws included.
+        r.next_lock_is_copy();
     }
     if crate::state().log_camera {
         eprintln!(

@@ -920,13 +920,18 @@ pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTextur
 
 /// `save_shown`'s picture, BGRA 8.
 pub fn render_shown(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) -> Result<Vec<u8>, String> {
+    render_shown_with(texture, columns, interface, letters, shown_layer(), width, height)
+}
+
+/// `render_shown` with the panel layer `layer` instead of the last frame's.
+pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, layer: Option<Layer>, width: usize, height: usize) -> Result<Vec<u8>, String> {
     thread_local! {
         static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no shown pictures: {e}")).ok();
     }
     GPU.with(|gpu| {
         let Some(gpu) = gpu else { return Err("no GPU side for shown pictures".to_string()) };
         // The panel layer as the window draws it, its letters with it.
-        let layer = shown_layer().filter(|l| l.frame_width == columns.width).map(|l| {
+        let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
             if !l.pixels.is_empty() {
                 gpu.upload_layer(&l.pixels, l.width);
             }
