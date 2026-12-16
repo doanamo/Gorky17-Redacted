@@ -421,7 +421,7 @@ fn note(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Option
 /// Where 2D drawing into `pixels` (`pitch`-byte rows) lands: in the scaled panel's own picture
 /// (`panel_begin`) or the locked one, and at which row and column of it. None for any other.
 pub(crate) fn in_picture(pixels: bridge::renderer::Pixels, pitch: u32) -> Option<(bool, i32, i32)> {
-    let panel = PANEL.lock().unwrap().filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
+    let panel = PANEL.lock().unwrap().as_ref().map(|&(room, room_pitch, _)| (room, room_pitch)).filter(|&(room, room_pitch)| room_pitch == pitch && pixels.within(room, pitch * PANEL_ROWS));
     let (start, panel) = match panel {
         Some((room, _)) => (room, true),
         None => {
@@ -530,8 +530,9 @@ fn sprite_before(x: f32, y: f32, code: u32, number: u32) -> Option<(Letter, (boo
 const PANEL_ROWS: u32 = 480;
 
 /// The scaled panel's own picture while the game draws the panel into it (widescreen.rs,
-/// `draw_scaled`): its first pixel and the bytes a row.
-static PANEL: Mutex<Option<(bridge::renderer::Pixels, u32)>> = Mutex::new(None);
+/// `draw_scaled`): its first pixel, the bytes a row and its pixels before (what the interface
+/// sprites taken out of it get back, render/pictures.rs).
+static PANEL: Mutex<Option<(bridge::renderer::Pixels, u32, Vec<u16>)>> = Mutex::new(None);
 
 /// The letters drawn into the scaled panel's picture since `panel_begin`.
 static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
@@ -539,29 +540,38 @@ static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 /// The game starts drawing the panel into its own picture (`room`, `pitch`-byte rows of 480):
 /// its letters are noted apart (widescreen.rs, `draw_scaled`).
 pub fn panel_begin(room: bridge::renderer::Pixels, pitch: u32) {
-    *PANEL.lock().unwrap() = Some((room, pitch));
-    crate::render::portraits::panel_begin();
+    let before = room.with_slice((pitch / 2 * PANEL_ROWS) as usize, |p| p.to_vec());
+    *PANEL.lock().unwrap() = Some((room, pitch, before));
+    crate::render::pictures::panel_begin();
     PANEL_DRAWN.lock().unwrap().clear();
 }
 
 /// The game has drawn the panel into its own picture: its letters and portraits
-/// (render/portraits.rs) that nothing drew over are taken out of it (as `Shown::unlock` does for
+/// (render/pictures.rs) that nothing drew over are taken out of it (as `Shown::unlock` does for
 /// a twin) and returned, in the picture's pixels, for the window to draw over the panel's layer.
-pub fn panel_end() -> Shown {
-    let Some((room, pitch)) = PANEL.lock().unwrap().take() else { return Shown::default() };
+///
+/// Also returns the picture as it is between the two: without the letters, with the sprites
+/// (what the frame keeps under the layer, and shows through its holes).
+pub fn panel_end() -> (Shown, Vec<u16>) {
+    let Some((room, pitch, before)) = PANEL.lock().unwrap().take() else { return (Shown::default(), Vec::new()) };
     let drawn = std::mem::take(&mut *PANEL_DRAWN.lock().unwrap());
-    let portraits = crate::render::portraits::take_panel_drawn();
+    let portraits = crate::render::pictures::take_panel_drawn();
     let columns = (pitch / 2) as usize;
     let mut shown = Shown::default();
+    // The letters first, as `Shown::unlock` takes them.
+    let mut with_sprites = Vec::new();
     let intact = room.with_slice(columns * PANEL_ROWS as usize, |picture| {
-        shown.pictures = crate::render::portraits::strip(portraits, picture, columns);
-        strip(&drawn, picture, columns)
+        let intact = strip(&drawn, picture, columns);
+        with_sprites = picture.to_vec();
+        let at = |i: usize| before.get(i).copied().unwrap_or(0);
+        shown.pictures = crate::render::pictures::strip(portraits, picture, columns, at);
+        intact
     });
     for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
         shown.letters.push(d.letter);
         shown.ink.push(d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect());
     }
-    shown
+    (shown, with_sprites)
 }
 
 /// A letter the port drew into the 640 picture itself (render/caption.rs), handed to the renderer
@@ -598,11 +608,11 @@ pub fn drop_drawn() {
 /// moved (`Shown::unlock`).
 const MOVED: i32 = 4;
 
-/// The letters and portraits (render/portraits.rs) a twin shows drawn again.
+/// The letters and portraits (render/pictures.rs) a twin shows drawn again.
 #[derive(Clone, Default)]
 pub struct Shown {
     pub letters: Vec<Letter>,
-    pub pictures: Vec<crate::render::portraits::Picture>,
+    pub pictures: Vec<crate::render::pictures::Picture>,
     /// Each letter's pixels (from its cell's corner), for `unlock`.
     ink: Vec<Vec<(i16, i16)>>,
 }
@@ -612,9 +622,11 @@ impl Shown {
     /// the letters drawn since (`drawn`) that nothing drew over are taken out of `after`
     /// (their pixels given back what was under them) and kept; a kept letter most of whose
     /// pixels the game wrote again is dropped.
-    /// The portraits drawn since (`portraits`) go the same way (`portraits::unlock`).
-    pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
-        crate::render::portraits::unlock(&mut self.pictures, portraits, before, after, columns);
+    /// The pictures drawn since (`pictures`) go the same way (`pictures::unlock`), after the
+    /// letters: a letter a later sprite covers is no longer intact and stays in the picture
+    /// (taken out first, the sprite would give its pixels back and the window would draw the
+    /// letter over the sprite), and one drawn over a sprite gives back the sprite's pixels.
+    pub fn unlock(&mut self, drawn: Vec<Drawn>, pictures: Vec<crate::render::pictures::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
         let intact = strip(&drawn, after, columns);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
         // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
@@ -659,6 +671,7 @@ impl Shown {
             self.letters.push(d.letter);
             self.ink.push(d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect());
         }
+        crate::render::pictures::unlock(&mut self.pictures, pictures, before, after, columns);
     }
 
     /// `letters` the port draws itself, in a frame's pixels (render/caption.rs).

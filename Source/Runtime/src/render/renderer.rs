@@ -62,7 +62,8 @@ static SHADOWS: std::sync::Mutex<Vec<[usize; 4]>> = std::sync::Mutex::new(Vec::n
 /// rectangle it may darken, the frame's own moved 3 rows down, so that only pixels there can be
 /// taken as shadow. Elsewhere a drawn colour that happens to equal such a darkening of the
 /// background in memory showed the GPU's picture through the interface (the level-up screen
-/// over fire). The original then runs.
+/// over fire). The original then runs; in the interface pass render/pictures.rs runs it and
+/// notes the shadow as a picture the window draws.
 pub fn shadow_drawn(sprites: bridge::sprites::SpriteSet, x: i32, y: i32, frame: u32) -> Flow {
     let Some((size, _)) = sprites.frame(frame) else { return Flow::RunOriginal };
     let (x, y) = (x as i64, y as i64 + 3);
@@ -71,6 +72,10 @@ pub fn shadow_drawn(sprites: bridge::sprites::SpriteSet, x: i32, y: i32, frame: 
     let r = [clamp(x, cols()), clamp(y, H), clamp(x + w, cols()), clamp(y + h, H)];
     if r[0] < r[2] && r[1] < r[3] {
         SHADOWS.lock().unwrap().push(r);
+    }
+    // In the interface pass, a picture the window draws (render/pictures.rs).
+    if crate::render::pictures::shadow(sprites, x as i32, y as i32 - 3, frame) {
+        return Flow::Done(());
     }
     Flow::RunOriginal
 }
@@ -271,7 +276,7 @@ struct Target {
     /// The world shift `painted` was painted with: another one paints every pixel again.
     painted_shift: [f32; 2],
     /// The pixel fonts' letters and the portraits taken out of this twin, which the window draws
-    /// again in their replacement fonts and upscaled (fonts.rs, portraits.rs).
+    /// again in their replacement fonts and upscaled (fonts.rs, pictures.rs).
     letters: crate::render::fonts::Shown,
 }
 
@@ -3051,6 +3056,12 @@ impl Renderer {
         }
     }
 
+    /// Whether the location's interface pass has a twin locked (`lock`, overlay): what the game
+    /// draws now lies over the GPU's finished picture.
+    pub fn interface_locked(&self) -> bool {
+        !self.overlay_locked.is_empty()
+    }
+
     /// Unlock of a surface that isn't a screen (a texture): uploaded again when next used, into
     /// a copy the GPU is done with, only what changed (`TextureCopies`).
     pub fn texture_rewritten(&mut self, surface: u32) {
@@ -3080,9 +3091,9 @@ impl Renderer {
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
         if let (Some(i), false) = (self.target_index(surface.surface), is_depth) {
             // The pixel fonts' letters and the portraits drawn since go out of the picture the
-            // twin gets (fonts.rs, portraits.rs).
+            // twin gets (fonts.rs, pictures.rs).
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
-            let portraits = crate::render::portraits::take_drawn(surface.pitch, cols(), H);
+            let portraits = crate::render::pictures::take_drawn(surface.pitch, cols(), H);
             self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols());
         }
         self.unlock_with(surface, target, depth, overlay, &before, &after);
@@ -3233,13 +3244,14 @@ impl Renderer {
             copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0);
         }
         // With a fixed `--metal-scale`, when the twin is smaller than the output (a render
-        // scale) or the window draws letters over it (fonts.rs): the frame as the window shows
-        // it too (`frame_N_shown.bmp`, render/scale.rs).
+        // scale), the window draws letters or pictures over it (fonts.rs, pictures.rs) or a
+        // wide frame's panel layer: the frame as the window shows it too (`frame_N_shown.bmp`,
+        // render/scale.rs).
         if let Some(s) = self.fixed_scale {
             let s = s.clamp(1.0, 8.0);
             let (width, height) = ((crate::game::widescreen::active() as f32 * s).round() as usize, (H as f32 * s).round() as usize);
-            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) {
-                let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
+            let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
+            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) || crate::platform::mac::display::shown_layer_waiting(columns.width) {
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
                 crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
             }
@@ -3335,7 +3347,7 @@ impl Renderer {
         // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
         let letters = std::sync::Arc::new(self.targets[i].letters.clone());
         crate::render::fonts::drop_drawn();
-        crate::render::portraits::drop_drawn();
+        crate::render::pictures::drop_drawn();
         self.saved_letters = Some(letters.clone()).filter(|_| crate::state().save_screens.is_some());
         crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
         self.follow_window(front, back, depth);
@@ -3425,7 +3437,7 @@ impl Renderer {
         self.targets.clear();
         self.size = wanted;
         crate::render::fonts::drop_drawn();
-        crate::render::portraits::drop_drawn();
+        crate::render::pictures::drop_drawn();
         self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");
         self.depth_ready = false;
         self.depth_mixed.fill(false);

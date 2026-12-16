@@ -6,7 +6,7 @@
 //! the game didn't write so the edges take no dark fringe, and its shape (where written, and the
 //! carried item's shadow's alpha) are upscaled each to the twin's size, and the colours are
 //! blended over the twin by the upscaled shape: smooth outlines over the 3D picture, as the
-//! portraits get (portraits.rs). This module makes MetalFX's two inputs; renderer.rs upscales and
+//! portraits get (pictures.rs). This module makes MetalFX's two inputs; renderer.rs upscales and
 //! draws them.
 
 /// How many pixels the colours are spread past the drawn ones: MetalFX reads a few around each.

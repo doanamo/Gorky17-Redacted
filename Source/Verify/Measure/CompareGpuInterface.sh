@@ -1,0 +1,49 @@
+#!/bin/bash
+# Checks the interface's sprites drawn again on the GPU (render/pictures.rs): each case is run
+# (Metal, deterministic, background) with and without --no-gpu-interface, and the pictures the
+# window shows (`--save-screens`' `_shown`, else the twin's `_full`) are compared (DiffBmp.py,
+# threshold 40). Prints, per case, the number of pictures, the largest "darker + brighter" pixel
+# count and the frame it is at. Pictures in Build/Repro/GpuInterfaceCompare/<case>/{new,old}/.
+# Usage: Source/Verify/Measure/CompareGpuInterface.sh [case ...]
+#   cases: attack-cards (the targets' cards and the panel's bars, ReproBattle.sh), item-list,
+#   level-up, and Wide*.txt input scripts (ReproWidescreen.sh on the battle save, 854 wide);
+#   default: all of the first three and WideTooltip.txt WideScaledStats.txt WideScaledSkills.txt
+#   WideLevelUp.txt WideTurn.txt.
+set -o pipefail
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+cases=("$@")
+[ ${#cases[@]} = 0 ] && cases=(attack-cards item-list level-up WideTooltip.txt WideScaledStats.txt WideScaledSkills.txt WideLevelUp.txt WideTurn.txt)
+out=Build/Repro/GpuInterfaceCompare
+rm -rf "$out"; mkdir -p "$out"
+rockets="1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
+for c in "${cases[@]}"; do
+    n=${c%.txt}
+    for v in new old; do
+        extra=(); [ $v = old ] && extra=(--no-gpu-interface)
+        shots="$out/$n/$v"; mkdir -p "$shots"
+        common=(--background --deterministic --metal --metal-scale 3 --save-screens "$shots" --screens-every 50 "${extra[@]}")
+        case "$c" in
+            attack-cards) INPUT=Source/Verify/Inputs/BattleAttackCards.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
+                --screens-from 1000 --quit-after-frames 1800 --repair-items "$rockets" ;;
+            item-list) INPUT=Source/Verify/Inputs/BattleItemList.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
+                --screens-from 600 --quit-after-frames 1400 ;;
+            level-up) Source/Verify/Repro/ReproBattle.sh "${common[@]}" --level-up 1150 --screens-from 1100 --quit-after-frames 1600 ;;
+            *) RENDERER="--metal --metal-scale 3" INPUT="Source/Verify/Inputs/$c" SCREENS_EVERY=50 \
+                Source/Verify/Repro/ReproWidescreen.sh battle 1400 854 "${extra[@]}"
+               cp Build/Repro/WidescreenScreens/frame_*_shown.bmp Build/Repro/WidescreenScreens/frame_*_full.bmp "$shots/" 2>/dev/null ;;
+        esac > "$out/$n-$v.log" 2>&1
+    done
+    count=0; worst=0; at=-
+    for f in "$out/$n/new"/frame_*_full.bmp; do
+        [ -f "$f" ] || continue
+        b=$(basename "$f" _full.bmp)
+        pick() { [ -f "$1/${b}_shown.bmp" ] && echo "$1/${b}_shown.bmp" || echo "$1/${b}_full.bmp"; }
+        new=$(pick "$out/$n/new"); old=$(pick "$out/$n/old")
+        [ -f "$old" ] || continue
+        r=$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$new" "$old" "$out/$n/diff_$b.bmp" 40 | tail -1)
+        t=$(echo "$r" | sed -E 's/RESULT darker=([0-9]+) brighter=([0-9]+)/\1 \2/' | awk '{print $1+$2}')
+        count=$((count+1)); [ "$t" -gt "$worst" ] && { worst=$t; at=$b; }
+    done
+    echo "$n: $count pictures, most changed pixels $worst at $at"
+done

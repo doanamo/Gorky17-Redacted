@@ -1300,7 +1300,7 @@ fn draw_scaled(original: impl FnOnce()) {
     let to = |p: Pixels| p.moved(locked, room).offset(side as i32);
     saved.narrow(to).apply();
     let shown = hide_popups();
-    // Its letters and portraits drawn again over the layer (render/fonts.rs, portraits.rs).
+    // Its letters and portraits drawn again over the layer (render/fonts.rs, pictures.rs).
     crate::render::fonts::panel_begin(room, pitch);
     original();
     if side > 0 {
@@ -1309,20 +1309,22 @@ fn draw_scaled(original: impl FnOnce()) {
         CAMERA.view_width().set(pw as i32);
         panel_sides(side, pw);
     }
-    let letters = crate::render::fonts::panel_end();
+    let (letters, with_sprites) = crate::render::fonts::panel_end();
     saved.apply();
     // Under the panel, as the original draws them first.
     draw_popups(shown, w);
     // The panel and its item list fill only the bottom rows, most frames the panel's 68: the
     // work below starts at the first drawn row, less one undrawn row, so a frame pixel across
     // the drawn picture's top edge still mixes in an undrawn one (and is left alone).
+    let stride = (pitch / 2) as usize;
     let drawn = (top..HEIGHT)
-        .find(|&y| row(y).with_slice(pw as usize, |r| r.chunks(64).any(|c| c.iter().fold(0, |a, &p| a | (p ^ KEY)) != 0)))
+        .find(|&y| with_sprites.get(y as usize * stride..y as usize * stride + pw as usize).is_some_and(|r| r.chunks(64).any(|c| c.iter().fold(0, |a, &p| a | (p ^ KEY)) != 0)))
         .unwrap_or(HEIGHT);
     let top = drawn.saturating_sub(1).max(top);
-    scale_onto(room, locked, pitch, w, top, pw);
     // The window draws the panel again from its own pixels, scaled once to the screen's
-    // (`display::Layer`): sharp there, where the frame's copy would be scaled twice.
+    // (`display::Layer`): sharp there, where the frame's copy would be scaled twice. The
+    // picture has lost its sprites, which the window draws again over the layer
+    // (render/pictures.rs).
     let mut pixels = vec![0u32; (pw * HEIGHT) as usize];
     // The cutscene letterbox's bottom bar (`location_mode_draw`, after the panel) covers the panel
     // in the frame: its rows are left out of the layer, which the window draws over the frame.
@@ -1337,8 +1339,16 @@ fn draw_scaled(original: impl FnOnce()) {
             }
         });
     }
-    // The first frame row the layer covers (the item list may rise above the panel).
-    let first = (top..HEIGHT).find(|&y| (0..pw).any(|x| pixels[(y * pw + x) as usize] != 0)).unwrap_or(HEIGHT);
+    // The frame gets the panel with its sprites: the window shows it through the layer's holes
+    // (`over_panel_with`).
+    if with_sprites.len() == stride * HEIGHT as usize {
+        room.with_slice(with_sprites.len(), |r| r.copy_from_slice(&with_sprites));
+    }
+    scale_onto(room, locked, pitch, w, top, pw);
+    // The first frame row the layer covers (the item list may rise above the panel), its sprites
+    // with it.
+    let pictures_top = letters.pictures.iter().map(|p| p.y.max(0) as u32).min().unwrap_or(HEIGHT);
+    let first = (top..HEIGHT).find(|&y| (0..pw).any(|x| pixels[(y * pw + x) as usize] != 0)).unwrap_or(HEIGHT).min(pictures_top.max(top));
     let first = (HEIGHT as f32 - (HEIGHT - first) as f32 * w as f32 / pw as f32).floor().max(1.0) as u32 - 1;
     let letters = std::sync::Arc::new(letters);
     crate::platform::mac::display::set_layer(crate::platform::mac::display::Layer { pixels, width: pw as usize, frame_width: w as usize, letters });
@@ -1378,9 +1388,10 @@ fn layer_cover(fx: u32, fy: u32, w: u32, pw: u32) -> (std::ops::Range<u32>, std:
 }
 
 /// Runs a draw the game makes after the panel (`tooltip_draw`, `cursor_text_draw`, the cursor):
-/// the window draws the scaled panel's layer over the frame (`draw_scaled`), which would hide it
-/// there. The frame's rows under the layer are compared before and after, and the layer gets a
-/// hole where the draw changed a pixel, so the frame's own (with the tooltip) shows. None
+/// the window draws the scaled panel's layer and its pictures over the frame (`draw_scaled`),
+/// which would hide it there. The frame's rows under the layer are compared before and after,
+/// and the layer and its pictures get a hole where the draw changed a pixel, so the frame's own
+/// (with the tooltip) shows. None
 /// (nothing run) without a panel layer this frame.
 pub fn over_panel_with<R>(draw: impl FnOnce() -> R) -> Option<R> {
     panel_place().map(|place| over_layer(place, draw))
@@ -1420,9 +1431,13 @@ fn over_layer<R>(place: PanelPlace, draw: impl FnOnce() -> R) -> R {
                     let i = row + fx as usize;
                     if before[i] != after[i] {
                         let (xs, ys) = layer_cover(fx, fy, w, pw);
+                        // The panel's pictures drawn over the layer (render/pictures.rs) get the
+                        // hole too.
+                        let pictures = &mut std::sync::Arc::make_mut(&mut layer.letters).pictures;
                         for y in ys {
                             for x in xs.clone() {
                                 layer.pixels[(y * pw + x) as usize] = 0;
+                                crate::render::pictures::hide(pictures, x as i32, y as i32);
                             }
                         }
                         holes += 1;

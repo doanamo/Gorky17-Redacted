@@ -28,6 +28,17 @@ pub struct SpriteWords {
     word: [u16],
 }
 
+impl SpriteWords {
+    /// The words as pixels in guest memory (to lend them as a slice, `Pixels::with_slice`).
+    pub fn as_pixels(self) -> crate::renderer::Pixels {
+        crate::renderer::Pixels(self.0)
+    }
+    /// Where the words lie in guest memory.
+    pub fn address(self) -> u32 {
+        self.0.get()
+    }
+}
+
 impl SpriteSet {
     /// Frame `index`'s dims and pixel data, None for a frame it doesn't have.
     pub fn frame(self, index: u32) -> Option<(u32, SpriteWords)> {
@@ -116,7 +127,7 @@ pub fn draw_sprite_frame_at();
 #[game_function(0x0041_b920, thiscall, sure, hook = replace)]
 pub fn draw_sprite_frame(this: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>);
 
-/// A sprite frame's soft shadow: pixels the frame leaves uncovered but offset copies of its shape cover are darkened to 1/2, 5/8 or 3/4 per channel, read and written back (the carried item's, in the give and use modes' draws).
+/// A sprite frame's soft shadow: pixels the frame leaves uncovered but offset copies of its shape cover are darkened to 1/2, 5/8 or 3/4 per channel, read and written back (the carried item's, in the give and use modes' draws; the battle panel's weapon icon's, every frame).
 #[game_function(0x0041_bdb0, thiscall, sure, hook = replace)]
 pub fn sprite_shadow_draw(sprites: SpriteSet, x: i32, y: i32, frame: u32);
 

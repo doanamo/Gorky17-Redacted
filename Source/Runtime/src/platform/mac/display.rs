@@ -845,6 +845,12 @@ pub fn set_fade(picture: Vec<u16>, alpha: f32) {
 /// (`save_shown`, which runs after the Flip).
 static SHOWN_LAYER: Mutex<Option<Layer>> = Mutex::new(None);
 
+/// Whether a panel layer `frame_width` wide waits for `save_shown`: the window shows it over
+/// the frame, so the frame as shown differs from the twin.
+pub fn shown_layer_waiting(frame_width: usize) -> bool {
+    SHOWN_LAYER.lock().unwrap().as_ref().is_some_and(|l| l.frame_width == frame_width)
+}
+
 /// `letters`: the pixel fonts' letters the window draws again (render/fonts.rs).
 pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>) {
     *LAST.lock().unwrap() = None;
@@ -1025,7 +1031,7 @@ struct PanelUpscale {
     scaler: Option<((usize, usize), (usize, usize), Option<crate::render::renderer::Upscaler>)>,
 }
 
-/// The portraits' textures (render/portraits.rs) by their frame's key and the size drawn: its
+/// The portraits' textures (render/pictures.rs) by their frame's key and the size drawn: its
 /// colours and its shape, upscaled by MetalFX to that size (as they are where it can't), made
 /// at a portrait's first drawing at that size; None for one that can't be made. And MetalFX's
 /// scalers by input and output size (None: it made none).
@@ -1035,8 +1041,9 @@ struct Portraits {
     scalers: std::collections::HashMap<((usize, usize), (usize, usize)), Option<crate::render::renderer::Upscaler>>,
 }
 
-/// At most this many portraits' textures, and scalers, are kept (all dropped past it).
-const PORTRAITS_KEPT: usize = 128;
+/// At most this many pictures' textures, and scalers, are kept (all dropped past it): a
+/// location's interface has a few hundred sprite frames at most.
+const PORTRAITS_KEPT: usize = 512;
 
 /// The replacement fonts' letters (render/fonts.rs) rasterized at the sizes drawn (window
 /// pixels a game pixel: the frame's, the scaled panel's), packed in rows into a BGRA texture. Made anew when the pixel fonts are measured otherwise or when full (a new
@@ -1472,11 +1479,11 @@ impl Gpu {
         true
     }
 
-    /// The portraits drawn again (render/portraits.rs) into `target`: their picture's corner at
+    /// The pictures drawn again (render/pictures.rs: portraits, the interface's sprites) into `target`: their picture's corner at
     /// `x`, `y` and `scale` of `target`'s pixels a pixel of it; each upscaled to the whole pixels
     /// it covers and drawn onto them one to one, over the pixels of its cell the window draws.
     /// Leaves the viewport on the whole target.
-    fn draw_pictures(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, pictures: &[crate::render::portraits::Picture], (x, y, scale): (f32, f32, f32)) {
+    fn draw_pictures(&self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, target: &ProtocolObject<dyn MTLTexture>, pictures: &[crate::render::pictures::Picture], (x, y, scale): (f32, f32, f32)) {
         let size = [target.width() as f32, target.height() as f32];
         encoder.setRenderPipelineState(&self.picture);
         encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
@@ -1487,7 +1494,7 @@ impl Gpu {
             let out = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
             // The finer picture where the cell has at least its pixels (MetalFX only enlarges).
             let source = p.detail.as_deref().filter(|d| out.0 >= d.width && out.1 >= d.height).unwrap_or(&p.frame);
-            let Some((colour, shape)) = self.portrait_textures(p.key, source, out) else { continue };
+            let Some((colour, shape)) = self.portrait_textures(p.key, source, p.fade, p.alpha.as_deref().map(|a| a.as_slice()), out) else { continue };
             // A cell column or row's edge on the drawn pixels, and its texel coordinate there.
             let edge = |c: usize, n: usize, of: usize| (c * of + n / 2) / n;
             let corner = |cx: usize, cy: usize| {
@@ -1495,7 +1502,7 @@ impl Gpu {
                 [left + px as f32, top + py as f32, px as f32 / out.0 as f32, py as f32 / out.1 as f32, 1.0, 1.0, 1.0, 1.0]
             };
             let mut vertices: Vec<[f32; 8]> = Vec::new();
-            for [x0, y0, x1, y1] in crate::render::portraits::shown_rects(p) {
+            for [x0, y0, x1, y1] in crate::render::pictures::shown_rects(p) {
                 let (a, b, c, d) = (corner(x0, y0), corner(x1, y0), corner(x0, y1), corner(x1, y1));
                 vertices.extend_from_slice(&[a, b, c, b, d, c]);
             }
@@ -1517,10 +1524,10 @@ impl Gpu {
         }
     }
 
-    /// A portrait's textures at `out` pixels (`Portraits`) from `frame` (its picture or its finer
-    /// one, which `key` and `out` decide), made at its first drawing at that size: the upscales
+    /// A picture's textures at `out` pixels (`Portraits`) from `frame` (its picture or its finer
+    /// one, which `key` and `out` decide; `fade`: its shape fades at its sides), made at its first drawing at that size: the upscales
     /// are committed on the window's queue before the frame's command buffer.
-    fn portrait_textures(&self, key: u64, frame: &crate::platform::mac::cursor::Frame, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
+    fn portrait_textures(&self, key: u64, frame: &crate::platform::mac::cursor::Frame, fade: bool, alpha: Option<&[u8]>, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
         let mut cache = self.portraits.borrow_mut();
         if let Some(made) = cache.textures.get(&(key, out.0, out.1)) {
             return made.clone();
@@ -1541,7 +1548,7 @@ impl Gpu {
             made.map_err(|e| eprintln!("gorky17: warning: portraits {w}x{h} drawn at {}x{} without MetalFX: {e}", out.0, out.1)).ok()
         });
         let usage = scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |s| s.input_usage);
-        let (colour, shape) = crate::render::portraits::upscaler_input(frame);
+        let (colour, shape) = crate::render::pictures::upscaler_input(frame, fade, alpha);
         let upload = |bytes: &[u8]| {
             let t = crate::render::renderer::shared_texture(&self.device, w, h, usage).ok()?;
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };

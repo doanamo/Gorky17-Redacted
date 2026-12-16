@@ -30,7 +30,8 @@ use bridge::interface::MOUSE_SPRITES;
 use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame};
 use bridge::{Caller, Flow, Var};
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The Mac's cursor shows the game's (main.rs sets it: not with --deterministic, --background
@@ -115,15 +116,49 @@ pub fn decode_frame(dims: u32, rd: impl Fn(u32) -> u16) -> Frame {
     Frame { width, height, pixels }
 }
 
-/// A frame of a sprite set in guest memory, decoded. None for a frame it doesn't have.
-pub fn guest_frame(set: SpriteSet, frame: u32) -> Option<Frame> {
+/// A frame's data in 16-bit words: plain, its key, flag and pixels; compressed, its rows, each
+/// starting with its length in words (`decode_frame`). `rd` as for `decode_frame`.
+fn encoded_words(dims: u32, rd: impl Fn(u32) -> u16) -> usize {
+    let (width, height) = ((dims & 0x7fff) as usize, (dims >> 16) as usize);
+    if dims & 0x8000 != 0 {
+        return 2 + width * height;
+    }
+    (0..height).fold(0usize, |words, _| words + rd(2 * words as u32) as usize)
+}
+
+/// The frames decoded so far, by where their data lies in guest memory and their dims: a copy
+/// of that data and the frame. The game keeps a sprite set's data unchanged while it is loaded;
+/// a set loaded later in the same place is told apart by its data.
+static DECODED: LazyLock<Mutex<HashMap<(u32, u32), (Vec<u16>, Arc<Frame>)>>> = LazyLock::new(Default::default);
+/// At most this many frames are kept decoded (the interface, cursor and portraits draw some
+/// dozens a frame); past it they are all dropped and decoded again as they are drawn.
+const MAX_DECODED: usize = 2048;
+
+/// A frame of a sprite set in guest memory, decoded once and kept while its data stays the same.
+/// None for a frame it doesn't have.
+pub fn guest_frame(set: SpriteSet, frame: u32) -> Option<Arc<Frame>> {
     let (dims, words) = set.frame(frame)?;
-    Some(decode_frame(dims, |offset| words.word(offset / 2).get()))
+    let len = encoded_words(dims, |offset| words.word(offset / 2).get());
+    words.as_pixels().with_slice(len, |data| {
+        let mut decoded = DECODED.lock().unwrap();
+        let place = (words.address(), dims);
+        if let Some((kept, f)) = decoded.get(&place)
+            && kept.as_slice() == &data[..]
+        {
+            return Some(f.clone());
+        }
+        let f = Arc::new(decode_frame(dims, |offset| data.get(offset as usize / 2).copied().unwrap_or(0)));
+        if decoded.len() >= MAX_DECODED {
+            decoded.clear();
+        }
+        decoded.insert(place, (data.to_vec(), f.clone()));
+        Some(f)
+    })
 }
 
 /// The frames drawn as the cursor since the last flip: (frame, x and y relative to the mouse).
 struct Drawn {
-    frames: Vec<(Frame, i32, i32)>,
+    frames: Vec<(Arc<Frame>, i32, i32)>,
 }
 
 struct State {
@@ -217,7 +252,7 @@ fn expect_drawing(s: &mut State, f: &Frame, x: i32, y: i32) {
 
 /// The frames kept since the last flip as one picture: as large as all of them together, the
 /// later ones over the earlier ones, the mouse point at the hotspot.
-fn compose(frames: &[(Frame, i32, i32)]) -> Option<Picture> {
+fn compose(frames: &[(Arc<Frame>, i32, i32)]) -> Option<Picture> {
     let left = frames.iter().map(|f| f.1).min()?;
     let top = frames.iter().map(|f| f.2).min()?;
     let right = frames.iter().map(|f| f.1 + f.0.width as i32).max()?;
@@ -453,7 +488,7 @@ mod tests {
     fn composes_frames_around_the_mouse() {
         let f = |w, h, v| Frame { width: w, height: h, pixels: vec![Some(v); w * h] };
         // A 2x2 at the mouse and a 4x4 centred on it: 4x4, hotspot (2, 2).
-        let p = compose(&[(f(4, 4, 1), -2, -2), (f(2, 2, 9), 0, 0)]).unwrap();
+        let p = compose(&[(f(4, 4, 1).into(), -2, -2), (f(2, 2, 9).into(), 0, 0)]).unwrap();
         assert_eq!((p.width, p.height, p.hot_x, p.hot_y), (4, 4, 2, 2));
         assert_eq!((p.pixels[0], p.pixels[2 * 4 + 2], p.pixels[3 * 4 + 3]), (Some(1), Some(9), Some(9)));
         assert_eq!(compose(&[]), None);
