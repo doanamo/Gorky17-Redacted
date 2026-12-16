@@ -10,7 +10,8 @@
 //! one step per **tick** (30 a second), blended between ticks by the game's fraction, so it
 //! moves smoothly on every frame and as fast at 60 frames as the original did at 30. The
 //! game's own step still runs, so we set it one step back. The phase is kept within one
-//! turn of the circle (the size only depends on its sine).
+//! turn of the circle (the size only depends on its sine). F1's original look (original_look.rs)
+//! sets it by whole ticks, as the original drew them at 30 frames a second.
 //! `--no-steady-arrow-pulse` turns this off (the original).
 //!
 //! **A new texture:** the game's arrow texture is lopsided (a drop shadow on one side only) and

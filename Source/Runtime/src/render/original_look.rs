@@ -251,7 +251,13 @@ fn prepare() -> bool {
 }
 
 /// `draw_screen` in the original's look: the Software Renderer, its depths and remapped colours.
+/// The facing arrows pulse by whole ticks there, as the original's at 30 frames a second
+/// (facing_arrows.rs): left a step per drawn frame, they pulsed two to four times as fast at the
+/// window's refresh rate.
 fn draw_screen_as_original() {
+    if !crate::state().frame_arrows && bridge::program::CURRENT_SCREEN.get() == bridge::program::SCREEN_LOCATION {
+        crate::game::motion::facing_arrows::before_draw(bridge::program::TICKS.get(), 0.0);
+    }
     with_original_look(|| {
         let software = bridge::software::drawing_with_software();
         let states = bridge::software::draw_with_software(true);

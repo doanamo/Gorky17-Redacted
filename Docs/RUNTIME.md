@@ -366,7 +366,7 @@ The game decides everything in ticks (30 a second) and draws on every refresh in
 ### The facing arrows
 
 - **Original:** the arrows' pulse phase advances one radian per **drawn frame**, so it speeds up with the frame rate (about 4.8 pulses/s at 30 fps, 9.5 at 60). Arrows show in the facing mode, entered by clicking the hero's tile.
-- **Port:** phase is driven by ticks plus fraction: the original speed at 30 fps, smooth at any rate.
+- **Port:** phase is driven by ticks plus fraction: the original speed at 30 fps, smooth at any rate. F1's original look takes it by whole ticks (the original at 30 fps); left to the game's step per drawn frame, it pulsed 2–4× as fast at the window's 60–120 Hz.
 - **Game texture:** 32×32 ARGB4444, binary alpha, a symmetrical arrow with a dark brown drop shadow on the right and bottom only. The game samples with wrap addressing, so our replacement (`render/textures/arrow.rs`, generated) keeps its edge texels clear.
 - **Smooth models:** an arrow's quad must never be taken for a pending character part; the general leak of a noted part is a bug in `TODO.md`.
 - **Repros:** `Source/Verify/Inputs/TrabantFacing.txt` (frame 1330); `Source/Verify/Inputs/BattleFacing.txt` via `ReproBattle.sh` (frame 1170).
