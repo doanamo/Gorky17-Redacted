@@ -2977,14 +2977,8 @@ impl Renderer {
         }
     }
 
-    /// Whether the location's interface pass has a twin locked (`lock`, overlay): what the game
-    /// draws now lies over the GPU's finished picture.
-    pub fn interface_locked(&self) -> bool {
-        !self.overlay_locked.is_empty()
-    }
-
-    /// Whether that pass is drawn without its picture being read (`lock`): the game's own
-    /// drawing into memory can be left out.
+    /// Whether the location's interface pass has a twin locked and is drawn without its picture
+    /// being read (`lock`): the game's own drawing into memory can be left out.
     pub fn interface_blind(&self) -> bool {
         self.overlay_locked.values().any(|&blind| blind)
     }

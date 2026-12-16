@@ -666,7 +666,7 @@ Entry point `video_skip.rs`.
 
 ### The cursor
 - **The game draws its cursor into the frame** (sprite set `mouse.spr`), so it lags a frame; by default the port takes those draws and shows them as the Mac's cursor instead (`cursor.rs`). Deterministic and background runs keep the game's.
-- **Its picture** is made for the window's scale whenever the cursor or the scale changes: upscaled by MetalFX (`upscale-cursor`) the way the interface is ("The interface upscaled": colours spread, shape into the alpha), once for each picture and scale, waiting for the GPU (a few cursors of at most 45×45); else, and at 1× or below, each screen pixel the area-weighted average of the game pixels it covers. Background runs have no Mac cursor, so the unit test on `mouse.spr` checks the upscale.
+- **Its picture** is made for the window's scale whenever the cursor or the scale changes: upscaled by MetalFX (`upscale-cursor`) the way the interface's pictures are (`pictures::upscaler_input`: colours spread, shape into the alpha), once for each picture and scale, waiting for the GPU (a few cursors of at most 45×45); else, and at 1× or below, each screen pixel the area-weighted average of the game pixels it covers. Background runs have no Mac cursor, so the unit test on `mouse.spr` checks the upscale.
 - **The main menu's cursor is a 3D lens flare**, not a sprite; it stays the game's.
 - **Check:** the only mismatch between predicted and drawn cursor pixels is during a fade to black (the fade darkens the cursor too). `cursor` group.
 
