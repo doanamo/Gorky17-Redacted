@@ -370,7 +370,9 @@ pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow
     if !enabled() {
         return Flow::RunOriginal;
     }
-    let Some(drawn) = note(this, x, y, glyph, colour) else { return Flow::RunOriginal };
+    let Some(drawn) = note(this, x, y, glyph, colour) else {
+        return if own_glyph(this, x, y, glyph, colour) { Flow::Done(()) } else { Flow::RunOriginal };
+    };
     glyph_blit::original(this, x, y, glyph, colour);
     let mut all = if drawn.panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -378,6 +380,44 @@ pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow
     }
     all.push(drawn);
     Flow::Done(())
+}
+
+/// The letters of fonts without a replacement made into pictures so far, by their bitmap
+/// (width, height, transparent value, pixels) and colour.
+static GLYPHS: std::sync::LazyLock<Mutex<std::collections::HashMap<(i32, i32, u8, Vec<u8>, u16), std::sync::Arc<crate::platform::mac::cursor::Frame>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A letter of a font without a replacement, drawn into the location's interface pass or the
+/// scaled panel's picture with the interface's sprites on the GPU: a picture the window draws
+/// (`pictures::draw_own_in`), its bitmap in its colour, made once. Whether it took the call.
+fn own_glyph(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> bool {
+    let Some(pixels) = canvas.pixels().get() else { return false };
+    let pitch = canvas.pitch().get();
+    if canvas.pixel_bytes().get() != 2 || glyph.pixel_bytes().get() != 1 || !crate::render::pictures::own_pictures_in(pixels, pitch) {
+        return false;
+    }
+    let (w, h, key) = (glyph.width().get(), glyph.height().get(), glyph.key().get() as u8);
+    if w <= 0 || h <= 0 {
+        return true;
+    }
+    let bitmap: Vec<u8> = (0..(w * h) as u32).map(|i| glyph.pixel(i).get()).collect();
+    let frame = {
+        let mut made = GLYPHS.lock().unwrap();
+        let name = (w, h, key, bitmap, colour as u16);
+        if let Some(f) = made.get(&name) {
+            f.clone()
+        } else {
+            let f = std::sync::Arc::new(crate::platform::mac::cursor::Frame { width: w as usize, height: h as usize, pixels: name.3.iter().map(|&b| (b != key).then_some(colour as u16)).collect() });
+            if made.len() >= MAX_DRAWN {
+                made.clear();
+            }
+            made.insert(name, f.clone());
+            f
+        }
+    };
+    let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
+    crate::render::pictures::draw_own_in(pixels, pitch, clip, &frame, None, x + canvas.origin_x().get(), y + canvas.origin_y().get(), [1.0; 3]);
+    true
 }
 
 /// The letter `glyph_blit` is about to draw and the pixels under the ones it will write; None

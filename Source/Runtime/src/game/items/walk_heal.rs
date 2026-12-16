@@ -63,7 +63,8 @@ use bridge::panel::{
 use bridge::renderer::SCREEN_FORMAT;
 use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame};
 use bridge::world::{self, WorldObject};
-use std::sync::Mutex;
+use crate::platform::mac::cursor::Frame;
+use std::sync::{Arc, Mutex};
 
 /// The healing items whose use only heals (`hero_apply_healing_item`; kind 0x14,
 /// `Tools/Analysis/Scripts/HealingItems.py`): food 20, adhesive tape 30, bandage 35, painkillers
@@ -761,8 +762,8 @@ const RAMP: [(f64, [f64; 3]); 4] = [(0.0, [24.0, 28.0, 16.0]), (0.45, [90.0, 104
 /// The faces made for a panel sprite set: plain and pressed, FACE_W × FACE_H screen pixels.
 struct Faces {
     set: SpriteSet,
-    plain: Vec<u16>,
-    pressed: Vec<u16>,
+    plain: Arc<Frame>,
+    pressed: Arc<Frame>,
 }
 static FACES: Mutex<Option<Faces>> = Mutex::new(None);
 
@@ -897,7 +898,7 @@ fn make_faces(set: SpriteSet) -> Option<Faces> {
         })
         .collect();
     let pressed = with_cross(&dark, (CROSS_AT.0 + 1, CROSS_AT.1 + 1));
-    let pack = |v: Vec<[f64; 3]>| v.into_iter().map(|c| to_pixel(c, format)).collect();
+    let pack = |v: Vec<[f64; 3]>| Arc::new(Frame { width: FACE_W, height: FACE_H, pixels: v.into_iter().map(|c| Some(to_pixel(c, format))).collect() });
     Some(Faces { set, plain: pack(plain), pressed: pack(pressed) })
 }
 
@@ -917,18 +918,23 @@ pub fn draw() {
     }
     let Some(f) = faces.as_ref() else { return };
     let pressed = PRESSED_BUTTON.get() == PUSH_BUTTON as i32 && HOVERED_BUTTON.get() == PUSH_BUTTON as i32;
-    let pixels = if pressed { &f.pressed } else { &f.plain };
+    let face = if pressed { &f.pressed } else { &f.plain };
     let button = PANEL_BUTTONS.rect(PUSH_BUTTON);
     let (left, top) = (button.left().get() + FACE_X - BUTTON_X, button.top().get() + FACE_Y - BUTTON_Y);
-    let clip = SPRITE_CLIP;
-    let (cl, ct, cr, cb) = (clip.left().get(), clip.top().get(), clip.right().get(), clip.bottom().get());
-    for (i, &v) in pixels.iter().enumerate() {
-        let (x, y) = (left + (i % FACE_W) as i32, top + (i / FACE_W) as i32);
-        if (cl..=cr).contains(&x)
-            && (ct..=cb).contains(&y)
-            && let Some(pixel) = SPRITE_TARGET.pixel(x, y)
-        {
-            pixel.set(v);
+    if crate::render::pictures::own_pictures() {
+        crate::render::pictures::draw_own(face, None, left, top, [1.0; 3]);
+    } else {
+        let clip = SPRITE_CLIP;
+        let (cl, ct, cr, cb) = (clip.left().get(), clip.top().get(), clip.right().get(), clip.bottom().get());
+        for (i, &v) in face.pixels.iter().enumerate() {
+            let (x, y) = (left + (i % FACE_W) as i32, top + (i / FACE_W) as i32);
+            if let Some(v) = v
+                && (cl..=cr).contains(&x)
+                && (ct..=cb).contains(&y)
+                && let Some(pixel) = SPRITE_TARGET.pixel(x, y)
+            {
+                pixel.set(v);
+            }
         }
     }
     let shutter = BUTTON_SHUTTERS.shutter(PUSH_BUTTON);

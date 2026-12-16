@@ -118,6 +118,8 @@ pub struct Picture {
     pub detail: Option<Arc<Frame>>,
     /// Per pixel of the cell (rows of the frame's width): the window draws it.
     pub shown: Vec<bool>,
+    /// Its colours times these (red, green, blue): 1 but for the runtime's own (`draw_own`).
+    pub tint: [f32; 3],
 }
 
 impl Picture {
@@ -210,6 +212,7 @@ pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
         fade: false,
         alpha: Some(Arc::new(alpha)),
         detail: None,
+        tint: [1.0; 3],
     };
     let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -217,6 +220,59 @@ pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
     }
     all.push(Drawn { pitch, picture, cell: Some(cell) });
     true
+}
+
+/// Whether runtime code drawing into the picture the game draws into now (`SPRITE_TARGET`) hands
+/// its pictures to `draw_own` instead of writing them: the location's interface pass or the
+/// scaled panel's picture, with the interface's sprites on the GPU.
+pub fn own_pictures() -> bool {
+    SPRITE_TARGET.start().is_some_and(|start| own_pictures_in(start, SPRITE_TARGET.pitch().get()))
+}
+
+/// `own_pictures` for drawing into `start`'s picture (`pitch` bytes a row).
+pub fn own_pictures_in(start: bridge::renderer::Pixels, pitch: u32) -> bool {
+    if !interface_enabled() {
+        return false;
+    }
+    let Some((panel, _, _)) = crate::render::fonts::in_picture(start, pitch) else { return false };
+    panel || crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_locked())
+}
+
+/// A picture of the runtime's own (a frame it made, kept and named by `frame`'s address; its
+/// part `part`: x, y, width, height of the frame, all if None) at `x`, `y` of the picture the
+/// game draws sprites into now, within their clip, its colours times `tint`. Nothing is written:
+/// the window draws it in its place among the sprites, where nothing drawn later covers it (the
+/// cell's pixels noted now, as for a portrait, with nothing drawn between). Only when
+/// `own_pictures`.
+pub fn draw_own(frame: &Arc<Frame>, part: Option<(usize, usize, usize, usize)>, x: i32, y: i32, tint: [f32; 3]) {
+    let Some(start) = SPRITE_TARGET.start() else { return };
+    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
+    draw_own_in(start, SPRITE_TARGET.pitch().get(), clip, frame, part, x, y, tint);
+}
+
+/// `draw_own` into `start`'s picture (`pitch` bytes a row), within `clip` (inclusive).
+pub fn draw_own_in(start: bridge::renderer::Pixels, pitch: u32, clip: [i32; 4], frame: &Arc<Frame>, part: Option<(usize, usize, usize, usize)>, x: i32, y: i32, tint: [f32; 3]) {
+    let Some((panel, row, column)) = crate::render::fonts::in_picture(start, pitch) else { return };
+    let part = part.map(|(px, py, pw, ph)| (px, py, pw.min(frame.width.saturating_sub(px)), ph.min(frame.height.saturating_sub(py))));
+    let (f, key, _) = prepared(frame.clone(), part, false);
+    let cell = read_cell(start, pitch, (x, y), (f.width, f.height), clip).into_iter().map(|c| c.map(|v| (v, v))).collect();
+    let picture = Picture {
+        x: x + column,
+        y: y + row,
+        clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
+        shown: vec![false; f.pixels.len()],
+        frame: f,
+        key,
+        fade: false,
+        alpha: None,
+        detail: None,
+        tint,
+    };
+    let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
+    if all.len() >= MAX_DRAWN {
+        all.clear();
+    }
+    all.push(Drawn { pitch, picture, cell: Some(cell) });
 }
 
 /// The alpha of black over `before` that gives `after` (a 565 colour darkened per channel to
@@ -272,6 +328,7 @@ fn record(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>, portra
         fade,
         alpha: None,
         detail: if portrait { detail(set, frame, key) } else { None },
+        tint: [1.0; 3],
     };
     let mut all = if panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
@@ -681,7 +738,7 @@ mod tests {
 
     fn picture(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Picture {
         let frame = Arc::new(Frame { width, height, pixels });
-        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, fade: false, alpha: None, detail: None }
+        Picture { x: 1, y: 1, clip: [0, 0, 9, 9], shown: vec![false; width * height], frame, key: 7, fade: false, alpha: None, detail: None, tint: [1.0; 3] }
     }
 
     /// A 2×2 portrait at 1, 1 of a 4×4 picture of 9s, its top right pixel transparent.

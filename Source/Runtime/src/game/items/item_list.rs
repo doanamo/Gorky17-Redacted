@@ -43,7 +43,9 @@
 //! and with `--no-usable-items-only`. The list is filled and sorted as before (item_order.rs);
 //! only what is drawn and clicked skips them, so the order is kept.
 
+use crate::platform::mac::cursor::Frame;
 use crate::state;
+use std::sync::{Arc, Mutex};
 use bridge::battle::{BATTLE_RUNNING, enter_aim_mode, enter_battle_give_item_mode, enter_battle_use_item_mode, enter_give_item_mode, enter_use_item_mode};
 use bridge::canvas::draw_text_centred;
 use bridge::heroes::{ACTIVE_HERO, Hero, draw_portrait, hero_update_held, hero_weapon_listed};
@@ -269,32 +271,51 @@ fn corner(dx: i32, sx: i32, sy: i32) -> i32 {
     if border_row && dx >= CORNER_END && (AREA_LEFT..CORNER_END).contains(&sx) { CORNER_END } else { sx }
 }
 
-/// Draws the panel's background (frame 0 of the item list's sprite set) into the game's picture,
-/// inside the game's clip rectangle.
+/// The panel's background for a layout's rows and columns, made from frame 0 of the item list's
+/// sprite set once (kept with that frame): stretched by `source_x` and `source_y`.
+static BACKGROUNDS: Mutex<Vec<(Arc<Frame>, (i32, i32), Arc<Frame>)>> = Mutex::new(Vec::new());
+
+fn background(l: &Layout, f: Arc<Frame>) -> Arc<Frame> {
+    let mut made = BACKGROUNDS.lock().unwrap();
+    if let Some((.., b)) = made.iter().find(|(from, size, _)| Arc::ptr_eq(from, &f) && *size == (l.rows, l.cols)) {
+        return b.clone();
+    }
+    let (width, height) = (l.width().max(0) as usize, l.height().max(0) as usize);
+    let sx: Vec<i32> = (0..width as i32).map(|dx| source_x(l, dx)).collect();
+    let mut pixels = Vec::with_capacity(width * height);
+    for dy in 0..height as i32 {
+        let sy = source_y(l, dy);
+        let row = sy as usize * f.width;
+        pixels.extend(sx.iter().enumerate().map(|(dx, &x)| f.pixels.get(row + corner(dx as i32, x, sy) as usize).copied().flatten()));
+    }
+    let b = Arc::new(Frame { width, height, pixels });
+    made.retain(|(from, ..)| Arc::ptr_eq(from, &f));
+    made.push((f, (l.rows, l.cols), b.clone()));
+    b
+}
+
+/// Draws the panel's background (frame 0 of the item list's sprite set, `background`) into the
+/// game's picture, inside the game's clip rectangle; over the 3D picture on the GPU the window
+/// draws it (`pictures::draw_own`).
 fn draw_background(l: &Layout, set: SpriteSet) {
     let Some(f) = crate::platform::mac::cursor::guest_frame(set, 0) else {
         return;
     };
+    let b = background(l, f);
+    if crate::render::pictures::own_pictures() {
+        crate::render::pictures::draw_own(&b, None, l.x, l.y, [1.0; 3]);
+        return;
+    }
     let clip = SPRITE_CLIP;
     let (cl, ct, cr, cb) = (clip.left().get(), clip.top().get(), clip.right().get(), clip.bottom().get());
-    let sx: Vec<i32> = (0..l.width()).map(|dx| source_x(l, dx)).collect();
-    for dy in 0..l.height() {
-        let py = l.y + dy;
-        if py < ct || py > cb {
-            continue;
-        }
-        let sy = source_y(l, dy);
-        let row = sy as usize * f.width;
-        for (dx, &x) in sx.iter().enumerate() {
-            let px = l.x + dx as i32;
-            if px < cl || px > cr {
-                continue;
-            }
-            if let Some(v) = f.pixels[row + corner(dx as i32, x, sy) as usize]
-                && let Some(pixel) = SPRITE_TARGET.pixel(px, py)
-            {
-                pixel.set(v);
-            }
+    for (i, p) in b.pixels.iter().enumerate() {
+        let (px, py) = (l.x + (i % b.width) as i32, l.y + (i / b.width) as i32);
+        if let Some(v) = *p
+            && (cl..=cr).contains(&px)
+            && (ct..=cb).contains(&py)
+            && let Some(pixel) = SPRITE_TARGET.pixel(px, py)
+        {
+            pixel.set(v);
         }
     }
 }

@@ -50,11 +50,12 @@ use bridge::canvas::{draw_text, get_string, text_width};
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::interface::{HEALTH_BAR_SPRITES, TOOLTIP_TEXT, cursor_text_draw};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH, SCREEN_FORMAT};
-use crate::platform::mac::cursor::guest_frame;
+use crate::platform::mac::cursor::{Frame, guest_frame};
 use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet};
 use bridge::with_game_str;
 use bridge::Var;
 use std::cell::Cell;
+use std::sync::{Arc, Mutex};
 
 /// The tooltip's font and the distance between rows.
 const FONT: u32 = 2;
@@ -363,15 +364,57 @@ fn each_fill_pixel(fill: &Fill, (from, to): (i32, i32), mut f: impl FnMut(usize,
 /// Paints the fill green (`HERO_BAR`). Each pixel takes that colour times its red against the
 /// fill frame's middle pixel's, so the fill keeps its light top and dark bottom row.
 fn green_bar(fill: &Fill) {
+    let width = fill_width(fill.health, fill.max, fill.full);
+    if crate::render::pictures::own_pictures() {
+        if let Some(f) = bar_frames() {
+            crate::render::pictures::draw_own(&f.green, Some((0, 0, width.max(0) as usize, f.green.height)), fill.left, fill.top, [1.0; 3]);
+        }
+        return;
+    }
     let format = channels();
     let Some(middle) = middle_pixel(HEALTH_BAR_SPRITES.get(), BAR_FILL) else { return };
     let middle_red = split(middle, format)[2].max(1);
     let (r, g, b) = HERO_BAR;
     let green = [b, g, r];
-    each_fill_pixel(fill, (0, fill_width(fill.health, fill.max, fill.full)), |_, pixel| {
+    each_fill_pixel(fill, (0, width), |_, pixel| {
         let red = split(pixel.get(), format)[2];
         pixel.set(join(green.map(|c| c * red / middle_red), format));
     });
+}
+
+/// The fill frame and the frames made from it once, for the window to draw (`draw_own`): green
+/// (`green_bar`'s colours) and the trail's for a hero and for others (`trail_bar`'s).
+struct BarFrames {
+    fill: Arc<Frame>,
+    green: Arc<Frame>,
+    trail_hero: Arc<Frame>,
+    trail: Arc<Frame>,
+}
+static BAR_FRAMES: Mutex<Option<Arc<BarFrames>>> = Mutex::new(None);
+
+/// `BarFrames` for the fill frame as loaded now, made the first time.
+fn bar_frames() -> Option<Arc<BarFrames>> {
+    let fill = HEALTH_BAR_SPRITES.get().and_then(|set| guest_frame(set, BAR_FILL))?;
+    let mut kept = BAR_FRAMES.lock().unwrap();
+    if let Some(k) = kept.as_ref().filter(|k| Arc::ptr_eq(&k.fill, &fill)) {
+        return Some(k.clone());
+    }
+    let format = channels();
+    let middle_red = fill.pixels[fill.height / 2 * fill.width + fill.width / 2].map_or(1, |p| split(p, format)[2]).max(1);
+    let (r, g, b) = HERO_BAR;
+    let green_of = |p: u16| join([b, g, r].map(|c| c * split(p, format)[2] / middle_red), format);
+    let made = |f: &dyn Fn(usize, usize) -> Option<u16>| {
+        let pixels = (0..fill.width * fill.height).map(|i| f(i % fill.width, i / fill.width)).collect();
+        Arc::new(Frame { width: fill.width, height: fill.height, pixels })
+    };
+    let at = |x: usize, y: usize| fill.pixels[y * fill.width + x];
+    let dim = |p: u16| join(split(p, format).map(|c| (c as f64 * PULSE_DIM) as u32), format);
+    let green = made(&|x, y| at(x, y).map(green_of));
+    let trail_hero = made(&|_, y| at(fill.width / 2, y).map(|p| dim(green_of(p))));
+    let trail = made(&|_, y| at(fill.width / 2, y).map(dim));
+    let frames = Arc::new(BarFrames { fill, green, trail_hero, trail });
+    *kept = Some(frames.clone());
+    Some(frames)
 }
 
 /// The share of its colour the pulsing part of the fill has at a time in seconds: 1 at the
@@ -382,10 +425,18 @@ fn pulse(seconds: f64) -> f64 {
 }
 
 /// Pulses the part of the fill `damage` would take (`damage_span`).
-fn pulse_damage(fill: &Fill, damage: i32) {
+fn pulse_damage(fill: &Fill, hero: bool, damage: i32) {
     let Some(span) = damage_span(fill.health, fill.max, fill.full, damage) else { return };
-    let format = channels();
     let share = pulse(crate::state().clock.now().as_secs_f64());
+    if crate::render::pictures::own_pictures() {
+        if let Some(f) = bar_frames() {
+            let frame = if hero { &f.green } else { &f.fill };
+            let (from, to) = (span.0.max(0) as usize, span.1.max(0) as usize);
+            crate::render::pictures::draw_own(frame, Some((from, 0, to.saturating_sub(from), frame.height)), fill.left + from as i32, fill.top, [share as f32; 3]);
+        }
+        return;
+    }
+    let format = channels();
     each_fill_pixel(fill, span, |_, pixel| {
         pixel.set(join(split(pixel.get(), format).map(|c| (c as f64 * share) as u32), format));
     });
@@ -405,6 +456,14 @@ fn trail_span(health: i32, max: i32, full: i32, top: i32, share: f64) -> Option<
 /// `PULSE_DIM`.
 fn trail_bar(fill: &Fill, hero: bool, top: i32, share: f64) {
     let Some(span) = trail_span(fill.health, fill.max, fill.full, top, share) else { return };
+    if crate::render::pictures::own_pictures() {
+        if let Some(f) = bar_frames() {
+            let frame = if hero { &f.trail_hero } else { &f.trail };
+            let (from, to) = (span.0.max(0) as usize, span.1.max(0) as usize);
+            crate::render::pictures::draw_own(frame, Some((from, 0, to.saturating_sub(from), frame.height)), fill.left + from as i32, fill.top, [1.0; 3]);
+        }
+        return;
+    }
     let Some(frame) = HEALTH_BAR_SPRITES.get().and_then(|set| guest_frame(set, BAR_FILL)) else { return };
     let format = channels();
     let middle_red = frame.pixels[frame.height / 2 * frame.width + frame.width / 2].map_or(1, |p| split(p, format)[2]).max(1);
@@ -445,7 +504,7 @@ fn draw_card(card: &Card, at: Box) {
                 trail_bar(&fill, card.hero, top, share);
             }
             if let Some(damage) = card.damage {
-                pulse_damage(&fill, damage);
+                pulse_damage(&fill, card.hero, damage);
             }
         }
     }

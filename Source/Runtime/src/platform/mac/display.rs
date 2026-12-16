@@ -1499,7 +1499,7 @@ impl Gpu {
             let edge = |c: usize, n: usize, of: usize| (c * of + n / 2) / n;
             let corner = |cx: usize, cy: usize| {
                 let (px, py) = (edge(cx, w, out.0), edge(cy, h, out.1));
-                [left + px as f32, top + py as f32, px as f32 / out.0 as f32, py as f32 / out.1 as f32, 1.0, 1.0, 1.0, 1.0]
+                [left + px as f32, top + py as f32, px as f32 / out.0 as f32, py as f32 / out.1 as f32, p.tint[0], p.tint[1], p.tint[2], 1.0]
             };
             let mut vertices: Vec<[f32; 8]> = Vec::new();
             for [x0, y0, x1, y1] in crate::render::pictures::shown_rects(p) {
