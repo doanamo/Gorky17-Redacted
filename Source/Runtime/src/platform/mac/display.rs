@@ -913,11 +913,18 @@ pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, vi
 /// `letters`: the frame's letters drawn again (render/fonts.rs). The frame's panel layer, if it
 /// had one (`SHOWN_LAYER`), goes over it as in the window.
 pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) {
+    if let Err(e) = render_shown(texture, columns, interface, letters, width, height).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
+        eprintln!("gorky17: warning: can't save {}: {e}", path.display());
+    }
+}
+
+/// `save_shown`'s picture, BGRA 8.
+pub fn render_shown(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) -> Result<Vec<u8>, String> {
     thread_local! {
         static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no shown pictures: {e}")).ok();
     }
     GPU.with(|gpu| {
-        let Some(gpu) = gpu else { return };
+        let Some(gpu) = gpu else { return Err("no GPU side for shown pictures".to_string()) };
         // The panel layer as the window draws it, its letters with it.
         let layer = shown_layer().filter(|l| l.frame_width == columns.width).map(|l| {
             if !l.pixels.is_empty() {
@@ -927,11 +934,8 @@ pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTextur
             *gpu.layer_letters.borrow_mut() = Some((l.letters.clone(), l.order));
             l.width
         });
-        let result = gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string()));
-        if let Err(e) = result {
-            eprintln!("gorky17: warning: can't save {}: {e}", path.display());
-        }
-    });
+        gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, None)
+    })
 }
 
 /// Saves a `width` × `height` BGRA 8 picture (4 bytes per pixel: B, G, R, A) as a 24-bit BMP.

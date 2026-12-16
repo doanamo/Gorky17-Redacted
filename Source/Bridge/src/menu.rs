@@ -144,6 +144,13 @@ pub const SAVE_MENU: Var<Option<Menu>> = Var::at(0x0056_e208);
 pub const LOAD_MENU: Var<Option<Menu>> = Var::at(0x0056_e20c);
 /// The screen captured on entering the menu (capture_menu_thumbnail): the picture a save writes.
 pub const MENU_THUMBNAIL: Surface = Surface(fixed(0x0054_c880));
+/// Its pixels: the screen's middle 640 columns shrunk to 213×160 (every third pixel), RGB 565, rows of 426 bytes.
+pub const MENU_THUMBNAIL_PIXELS: u32 = 0x0055_d3a0;
+/// The hovered save's picture (the load and save menus) and its pixels, the same size; capture_menu_thumbnail sets it up too.
+pub const SLOT_THUMBNAIL: Surface = Surface(fixed(0x0054_c7a0));
+pub const SLOT_THUMBNAIL_PIXELS: u32 = 0x0054_c960;
+/// The screen's pixel format (a DDPIXELFORMAT) the thumbnails are made with.
+pub const SCREEN_FORMAT: u32 = 0x0054_b098;
 
 /// draw_main_menu's call of set_view_frustum for the background (its return address).
 pub const BACKGROUND_VIEW: Caller = Caller(0x0041_661f);

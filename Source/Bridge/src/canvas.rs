@@ -194,6 +194,10 @@ pub struct ScreenPicture {
 #[game_function(0x0042_c220, cdecl, guess)]
 pub fn write_surface_bmp(file: GameFile, surface: Surface);
 
+/// Makes a surface (this) of pixels already in memory: pixels, width, height, pitch and the pixel format (a DDPIXELFORMAT, copied in; ret 14h). The pixels are not copied: the surface reads them where they lie.
+#[game_function(0x0043_4250, thiscall, sure)]
+pub fn surface_wrap(this: Surface, pixels: u32, width: u32, height: u32, pitch: u32, format: u32);
+
 /// Thiscall on the text canvas (x, y, width, height, colour; ret 14h): fills the rectangle at x,
 /// y (plus the canvas's origin), clipped to the canvas, with the colour (the screen's format);
 /// location_mode_draw's cutscene letterbox bars; hooked (render/pictures.rs).

@@ -15,24 +15,60 @@
 //! local time it was saved and the build (`built` and `commit` from `Build.txt`
 //! beside the program, as battle replays record it), and `N.wide.bmp` the screen as it was when
 //! the picture was taken, at the game's size (640×480, wider in widescreen), kept by a hook on
-//! `capture_menu_thumbnail` before the original shrinks it; both pictures have the interface
-//! the window draws over the screen painted in (ddraw.rs, `shown_picture`), but its letters. Both go
-//! into the save's archive beside the game's files (`Files::store`, the crate `save_file`). The
-//! game never reads either.
+//! `capture_menu_thumbnail`. With the interface on the GPU memory lacks the interface, so the
+//! hook makes both pictures from the frame as the window shows it, drawn once offscreen
+//! (ddraw.rs, `shown_picture`), and writes the 213×160 thumbnail itself, each of its pixels the
+//! mean of 3×3 of the screen's middle 640 columns, where the game wraps it as its surface;
+//! elsewhere (the Software Renderer, the original look) memory holds the whole interface and
+//! the original shrinks it. Both go into the save's archive beside the game's files
+//! (`Files::store`, the crate `save_file`). The game never reads either.
 
-use bridge::menu::save_game;
+use bridge::canvas::surface_wrap;
+use bridge::menu::{MENU_THUMBNAIL, MENU_THUMBNAIL_PIXELS, SCREEN_FORMAT, SLOT_THUMBNAIL, SLOT_THUMBNAIL_PIXELS, capture_menu_thumbnail, save_game};
 use bridge::{Flow, GameStr};
 use save_file::Part;
 
 /// The screen as `capture_menu_thumbnail` last found it, and its width.
 static SCREEN: std::sync::Mutex<Option<(Vec<u16>, usize)>> = std::sync::Mutex::new(None);
 
-/// Hook on `capture_menu_thumbnail`: keeps the screen at its full size, then the original, with
-/// the screen as shown in memory for it (`with_screen_shown`).
+/// Hook on `capture_menu_thumbnail`: keeps the screen as shown at its full size and makes the
+/// thumbnail from it (`thumbnail`), or with no GPU frame the original's from memory.
 pub fn capture() -> Flow {
-    *SCREEN.lock().unwrap() = crate::platform::ddraw::shown_picture();
-    crate::platform::ddraw::with_screen_shown(bridge::menu::capture_menu_thumbnail::original);
+    let shown = crate::platform::ddraw::shown_picture();
+    match shown.as_ref().filter(|_| crate::platform::ddraw::shown_on_gpu() && bridge::program::CURRENT_LEVEL.get().is_some()) {
+        Some((picture, width)) => thumbnail(picture, *width),
+        None => capture_menu_thumbnail::original(),
+    }
+    *SCREEN.lock().unwrap() = shown;
     Flow::Done(())
+}
+
+/// What the original does with a level loaded, from the frame as shown (`picture`, `width` ×
+/// 480): its middle 640 columns shrunk to 213×160 into the thumbnail's pixels, each the mean of
+/// 3×3, and the two thumbnail surfaces made over their pixels.
+fn thumbnail(picture: &[u16], width: usize) {
+    let x0 = width.saturating_sub(640) / 2;
+    let mut bytes = Vec::with_capacity(213 * 160 * 2);
+    for y in 0..160 {
+        for x in 0..213 {
+            let mut sum = [0u32; 3];
+            for dy in 0..3 {
+                for &p in &picture[(3 * y + dy) * width + x0 + 3 * x..][..3] {
+                    let p = p as u32;
+                    sum[0] += p >> 11;
+                    sum[1] += (p >> 5) & 0x3f;
+                    sum[2] += p & 0x1f;
+                }
+            }
+            let [r, g, b] = sum.map(|v| (v + 4) / 9);
+            bytes.extend_from_slice(&((r << 11 | g << 5 | b) as u16).to_le_bytes());
+        }
+    }
+    if let Some(pixels) = bridge::windows::Buffer::at(MENU_THUMBNAIL_PIXELS, bytes.len() as u32) {
+        pixels.with_mut(|p| p.copy_from_slice(&bytes));
+    }
+    surface_wrap(MENU_THUMBNAIL, MENU_THUMBNAIL_PIXELS, 213, 160, 426, SCREEN_FORMAT);
+    surface_wrap(SLOT_THUMBNAIL, SLOT_THUMBNAIL_PIXELS, 213, 160, 426, SCREEN_FORMAT);
 }
 
 /// Hook on `save_game`: the original, then the save's `.sav.txt` and `.wide.bmp`.

@@ -600,10 +600,6 @@ pub struct Renderer {
     /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it. With each,
     /// whether its picture is left unread (`interface_blind`).
     overlay_locked: HashMap<u32, bool>,
-    /// A colour Lock that reads its twin back paints into memory the pictures the window draws
-    /// over it (`pictures::paint_shown`): for the game's read of the screen into a save's
-    /// thumbnail (ddraw.rs, `with_screen_shown`).
-    pub paint_read_backs: bool,
     /// The surface whose background Lock got the plane instead of the game's blit: its Unlock
     /// paints only what the game wrote over it (the world objects' sprites), moved with the world.
     plane_locked: Option<u32>,
@@ -885,7 +881,6 @@ impl Renderer {
             locked: HashMap::new(),
             pictures: Vec::new(),
             overlay_locked: HashMap::new(),
-            paint_read_backs: false,
             plane_locked: None,
             plane_paint: false,
             background_map: None,
@@ -2898,12 +2893,6 @@ impl Renderer {
                 // way is asked for).
                 let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
                 self.shrink_into_memory(color.map(|i| (i, if is_depth { None } else { Some(surface) })), depth.filter(|_| !skip_depth_shrink || is_depth));
-                if let (true, Some(i), false) = (self.paint_read_backs, index, is_depth) {
-                    let mut picture = self.read_pooled(surface);
-                    crate::render::pictures::paint_shown(&mut picture, cols(), Some(&self.targets[i].letters), crate::platform::mac::display::shown_layer().as_ref());
-                    write_picture(surface.pixels, surface.pitch, &picture);
-                    self.recycle([picture, Vec::new()]);
-                }
                 if let (Some(fill), false, Some(_)) = (crate::state().study_lock_fill, is_depth, index) {
                     write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
                     self.studied.insert(surface.surface);
@@ -2970,11 +2959,6 @@ impl Renderer {
         if let Some(exact) = self.exact_depth.as_mut() {
             exact_triangle(exact, v, function, write);
         }
-    }
-
-    /// The letters and pictures the window draws over `surface`'s twin (fonts.rs, `Shown`).
-    pub fn shown_over(&self, surface: u32) -> Option<&crate::render::fonts::Shown> {
-        self.target_index(surface).map(|i| &self.targets[i].letters)
     }
 
     /// Whether the location's interface pass has a twin locked (`lock`, overlay): what the game
@@ -3170,29 +3154,17 @@ impl Renderer {
     /// `shown`: the frame as the window shows it instead, at the twin's size (F2's and F3's
     /// pictures, comparison_shots.rs).
     pub fn save_twin(&mut self, surface: u32, path: &std::path::Path, shown: bool) -> std::io::Result<()> {
-        self.settle_light();
-        self.end_pass();
-        let Some(i) = self.target_index(surface) else { return Ok(()) };
-        let source = self.targets[i].color.clone();
-        let (w, h) = (source.width(), source.height());
-        let copy = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).map_err(std::io::Error::other)?;
-        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
-        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
-        // SAFETY: same size and format; then wait and read the shared copy (rows of w*4 bytes).
-        let mut bgra = vec![0u8; w * h * 4];
-        unsafe {
-            blit.copyFromTexture_toTexture(&source, &copy);
-            blit.endEncoding();
-            commands.commit();
-            commands.waitUntilCompleted();
-            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-            copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0);
-        }
+        let Some(copy) = self.twin_copy(surface)? else { return Ok(()) };
+        let (w, h) = (copy.width(), copy.height());
         let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
         if shown {
             crate::platform::mac::display::save_shown(path, &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h);
             return Ok(());
         }
+        let mut bgra = vec![0u8; w * h * 4];
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+        // SAFETY: the shared copy, finished (`twin_copy` waited), rows of w*4 bytes.
+        unsafe { copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0) };
         // With a fixed `--metal-scale`, when the twin is smaller than the output (a render
         // scale), the window draws letters or pictures over it (fonts.rs, pictures.rs) or a
         // wide frame's panel layer: the frame as the window shows it too (`frame_N_shown.bmp`,
@@ -3224,6 +3196,55 @@ impl Renderer {
             out.resize(start + row, 0);
         }
         std::fs::write(path, out)
+    }
+
+    /// A copy of `surface`'s twin in shared storage, once the GPU has drawn all it was given.
+    fn twin_copy(&mut self, surface: u32) -> std::io::Result<Option<Texture>> {
+        self.settle_light();
+        self.end_pass();
+        let Some(i) = self.target_index(surface) else { return Ok(None) };
+        let source = self.targets[i].color.clone();
+        let copy = texture(&self.device, MTLPixelFormat::BGRA8Unorm, source.width(), source.height(), MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).map_err(std::io::Error::other)?;
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
+        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
+        // SAFETY: same size and format; waited for before the copy is read.
+        unsafe {
+            blit.copyFromTexture_toTexture(&source, &copy);
+            blit.endEncoding();
+            commands.commit();
+            commands.waitUntilCompleted();
+        }
+        Ok(Some(copy))
+    }
+
+    /// The frame `surface`'s twin holds (`width` game pixels wide) as the window shows it
+    /// (`display::render_shown`: the interface, its pictures and letters, a wide frame's panel),
+    /// at the game's size (`width` × 480, RGB 565): drawn at the whole multiple of that size
+    /// nearest the twin's and each block of pixels averaged. For the pictures a save or a replay
+    /// keeps (ddraw.rs, `shown_picture`); None if the twin can't be read or drawn.
+    pub fn shown_picture(&mut self, surface: u32, width: usize) -> Option<(Vec<u16>, usize)> {
+        let copy = self.twin_copy(surface).ok()??;
+        let columns = crate::platform::mac::display::Columns { width: width.min(cols()), of: cols() };
+        let k = (copy.height() as f32 / H as f32).round().max(1.0) as usize;
+        let (w, h) = (columns.width * k, H * k);
+        let bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h)
+            .map_err(|e| eprintln!("gorky17: warning: the frame shown not drawn: {e}"))
+            .ok()?;
+        let n = (k * k) as u32;
+        let picture = (0..H * columns.width)
+            .map(|i| {
+                let (x, y) = (i % columns.width * k, i / columns.width * k);
+                let mut sum = [0u32; 3];
+                for dy in 0..k {
+                    for p in bgra[((y + dy) * w + x) * 4..][..k * 4].chunks_exact(4) {
+                        (0..3).for_each(|c| sum[c] += p[c] as u32);
+                    }
+                }
+                let [b, g, r] = sum.map(|v| (v + n / 2) / n);
+                ((r >> 3) << 11 | (g >> 2) << 5 | b >> 3) as u16
+            })
+            .collect();
+        Some((picture, columns.width))
     }
 
     /// Flip: ddraw.rs has swapped the front and back surfaces' memory; the twins swap the same

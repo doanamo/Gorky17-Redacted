@@ -393,51 +393,6 @@ pub fn panel_begin() {
     PANEL_NOTED.lock().unwrap().clear();
 }
 
-/// Paints `pictures` into `out` (`columns` wide, RGB 565) at the game's size, nearest: their
-/// picture's corner at `x`, `y` and `scale` of `out`'s pixels a pixel of it. For pictures read
-/// from the screen (save thumbnails, a replay's picture), which the window would draw over it.
-pub fn paint(pictures: &[Picture], out: &mut [u16], columns: usize, (x, y, scale): (f32, f32, f32)) {
-    let rows = out.len() / columns.max(1);
-    let channel = |c: u16, shift: u16, bits: u16, t: f32, a: f32| ((((c >> shift) & bits) as f32 * t * (1.0 - a)).round() as u16).min(bits) << shift;
-    for p in pictures {
-        let Some(r) = p.rect() else { continue };
-        let at = |g: i32, origin: f32| (origin + g as f32 * scale).round() as i32;
-        for oy in at(r[1], y).max(0)..at(r[3], y).min(rows as i32) {
-            let gy = (((oy as f32 + 0.5 - y) / scale) as i32).clamp(r[1], r[3] - 1);
-            for ox in at(r[0], x).max(0)..at(r[2], x).min(columns as i32) {
-                let gx = (((ox as f32 + 0.5 - x) / scale) as i32).clamp(r[0], r[2] - 1);
-                let (colour, alpha) = match &p.look {
-                    None => (0xffff, 0.0),
-                    Some(l) => {
-                        let i = (gy - p.y + p.part[1]) as usize * l.frame.width + (gx - p.x + p.part[0]) as usize;
-                        let Some(c) = l.frame.pixels[i] else { continue };
-                        (c, l.alpha.as_ref().map_or(0.0, |a| a[i] as f32 / 255.0))
-                    }
-                };
-                let o = &mut out[oy as usize * columns + ox as usize];
-                // A shadow is black over what is there; the rest replaces it, tinted.
-                let (c, t, a) = if p.look.as_ref().is_some_and(|l| l.alpha.is_some()) { (*o, [1.0; 3], alpha) } else { (colour, [p.tint[0], p.tint[1], p.tint[2]], 0.0) };
-                *o = channel(c, 11, 31, t[0], a) | channel(c, 5, 63, t[1], a) | channel(c, 0, 31, t[2], a);
-            }
-        }
-    }
-}
-
-/// Paints into `picture` (a frame `width` wide, the game's size) the pictures the window draws
-/// over it: `over` its twin and the panel `layer`'s at the panel's scale, bottom edges together,
-/// in its place in the drawing order. The letters are left out.
-pub fn paint_shown(picture: &mut [u16], width: usize, over: Option<&crate::render::fonts::Shown>, layer: Option<&crate::platform::mac::display::Layer>) {
-    let panel = layer.filter(|l| l.frame_width == width);
-    let order = panel.map_or(u64::MAX, |l| l.order);
-    let (below, above): (Vec<_>, Vec<_>) = over.map(|s| s.drawn()).unwrap_or_default().into_iter().partition(|p| p.order < order);
-    paint(&below, picture, width, (0.0, 0.0, 1.0));
-    if let Some(l) = panel {
-        let (s, h) = (width as f32 / l.width as f32, crate::platform::mac::display::HEIGHT as f32);
-        paint(&l.letters.drawn(), picture, width, (0.0, h - h * s, s));
-    }
-    paint(&above, picture, width, (0.0, 0.0, 1.0));
-}
-
 /// A key for `frame`'s size and pixels and its `fade`: a multiply-xorshift hash over three
 /// pixels a word (a pixel as its colour with bit 16 set, none as 0).
 pub fn frame_key(frame: &Frame, fade: bool) -> u64 {
