@@ -671,10 +671,13 @@ impl Shown {
     /// An Unlock of the twin (`before`: guest memory at the Lock, `after`: now, `columns` wide):
     /// the letters drawn since (`drawn`) that nothing drew over are taken out of `after`
     /// (their pixels given back what was under them) and kept; a kept letter most of whose
-    /// pixels the game wrote again is dropped.
+    /// pixels the game wrote again is dropped. A pass left unread wrote no pixels, so its letters
+    /// and pictures go when most of their rectangle is written (the inventory drawn over the
+    /// location's last frame: its panel, HP and the hero's brackets stayed over the inventory).
     /// The portraits drawn since (`portraits`) go the same way (`portraits::unlock`).
     pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
         crate::render::portraits::unlock(&mut self.portraits, portraits, before, after, columns);
+        self.pictures.retain(|p| !p.rect().is_some_and(|r| rect_written_over(r, before, after, columns)));
         let intact = strip(&drawn, after, columns);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
         // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
@@ -682,6 +685,11 @@ impl Shown {
         // stays whole over what covers it (a tooltip's icon over a stack count's edge): the twin
         // no longer has its pixel letter, so dropped it would vanish.
         let changed = |l: &Letter, (_, ink): &(u64, Vec<(i16, i16)>)| {
+            if ink.is_empty() {
+                let c = l.clip;
+                let r = [l.x.max(c[0]), l.y.max(c[1]), (l.x + l.width).min(c[2] + 1), (l.y + l.height).min(c[3] + 1)];
+                return rect_written_over(r, before, after, columns);
+            }
             let written = ink.iter().filter(|&&(dx, dy)| {
                 let i = index(l, dx, dy);
                 before.get(i) != after.get(i)
@@ -762,6 +770,24 @@ impl Shown {
         self.pictures.clear();
         self.ink.clear();
     }
+}
+
+/// Whether the game wrote most of the pixels of rectangle `r` (x0, y0, x1, y1, the last two past
+/// it) between `before` and `after` (`columns` wide), or the pictures differ in size.
+fn rect_written_over(r: [i32; 4], before: &[u16], after: &[u16], columns: usize) -> bool {
+    if before.len() != after.len() {
+        return true;
+    }
+    let rows = (before.len() / columns.max(1)) as i32;
+    let (x0, y0, x1, y1) = (r[0].max(0) as usize, r[1].max(0), r[2].min(columns as i32) as usize, r[3].min(rows));
+    if x0 >= x1 || y0 >= y1 {
+        return false;
+    }
+    let written: usize = (y0 as usize..y1 as usize).map(|y| {
+        let row = y * columns;
+        before[row + x0..row + x1].iter().zip(&after[row + x0..row + x1]).filter(|(b, a)| b != a).count()
+    }).sum();
+    written * 2 > (x1 - x0) * (y1 - y0) as usize
 }
 
 /// Takes the letters `drawn` that nothing drew over out of `picture` (`columns` wide): their
