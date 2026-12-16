@@ -257,6 +257,10 @@ struct Target {
     lagging: bool,
     /// The guest pixels that still hold a shrunk colour (with `MARK`), not one the game wrote.
     marked: Vec<bool>,
+    /// The interface pass over it was left unread (`interface_blind`): memory still holds the
+    /// background the game wrote, unmarked, so the next background Lock counts every pixel as
+    /// written (`all_written`).
+    unread: bool,
     /// Per game pixel: the colour last painted into the twin there (`paint_pixels`), and
     /// whether the GPU drew over it since (a draw, clear or stretch whose screen rectangle
     /// covers it: `drawn_over`). A pixel the game writes with the colour already painted and not
@@ -544,6 +548,10 @@ pub struct Renderer {
     depth_mixed: Vec<bool>,
     /// The Z-buffer's `Lock` skipped its shrink: the next `Unlock` of it paints every depth.
     depth_repaint: bool,
+    /// A background Lock of a twin whose interface pass was left unread (`Target::unread`): the
+    /// game writes every pixel, also those it leaves as memory has them, so its Unlock counts
+    /// each as written.
+    all_written: bool,
     /// While the game measures its Z-buffer (`measure_zbuffer_depths`): a 640×480 Z-buffer
     /// rasterized on the CPU with Direct3D 6's own rules, which the Z-buffer's `Lock` returns
     /// (`exact_depth_triangle`).
@@ -852,6 +860,7 @@ impl Renderer {
             depth_newer: false,
             depth_mixed: vec![false; cols() * H],
             depth_repaint: false,
+            all_written: false,
             exact_depth: None,
             textures: HashMap::new(),
             texel_tables: HashMap::new(),
@@ -980,7 +989,7 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
+            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
         }
         let index = self.target_index(target.surface).expect("target");
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -1149,8 +1158,9 @@ impl Renderer {
     /// fringe must go too, or a ghost of the old picture stays (the inventory's smear). A
     /// neighbour that still holds a shrunk colour is painted with the mark taken off.
     fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, shift: [f32; 2]) -> usize {
-        // Only the rows between the first and the last changed one are compared and grown.
-        let (y0, y1) = match before {
+        // Only the rows between the first and the last changed one are compared and grown
+        // (`all_written`: every row).
+        let (y0, y1) = match before.filter(|_| !self.all_written) {
             Some(b) => match changed_rows(pixels, b) {
                 Some(rows) => rows,
                 None => return 0,
@@ -1194,11 +1204,12 @@ impl Renderer {
             whole && w.changed.len() == total && w.shift == shift && w.filter == filter && w.end == active
         });
         let mut differ = 0u16;
+        let every = self.all_written;
         let t = &self.targets[index];
         match before {
             Some(b) if kept.is_some() => {
                 let w = &self.whole_paints[kept.expect("kept")];
-                let all = (self.paint_all || moved) as u8;
+                let all = (self.paint_all || moved || every) as u8;
                 for y in 0..H {
                     let row = y * cols()..(y + 1) * cols();
                     let (px, bf, pc, dr, mk) = (&pixels[row.clone()], &b[row.clone()], &t.painted[row.clone()], &t.drawn[row.clone()], &t.marked[row.clone()]);
@@ -1209,7 +1220,7 @@ impl Renderer {
                     // over slices of one length: vector operations.
                     let (mut count, mut masks) = (0u32, 0u8);
                     for (i, &p) in px.iter().enumerate() {
-                        let written = (p != bf[i]) as u8;
+                        let written = (p != bf[i]) as u8 | all;
                         let need = written & (all | (p != pc[i]) as u8 | dr[i] as u8);
                         ch[i] = written;
                         nd[i] = need;
@@ -1228,18 +1239,18 @@ impl Renderer {
             Some(b) => {
                 for y in y0..y1 {
                     let row = y * cols()..(y + 1) * cols();
-                    if pixels[row.clone()] == b[row.clone()] {
+                    if !every && pixels[row.clone()] == b[row.clone()] {
                         continue;
                     }
                     let (px, bf) = (&pixels[row.clone()], &b[row.clone()]);
                     let (pc, dr) = (&t.painted[row.clone()], &t.drawn[row.clone()]);
                     let (ch, nd) = (&mut s.changed[row.clone()], &mut s.needed[row.clone()]);
-                    let all = self.paint_all || moved;
+                    let all = self.paint_all || moved || every;
                     // Without short-circuits and with every slice as long as the row, the
                     // compiler turns this into vector operations.
                     let mut count = 0u32;
                     for (i, &p) in px.iter().enumerate() {
-                        let written = p != bf[i];
+                        let written = p != bf[i] || every;
                         let need = written & (all | (p != pc[i]) | dr[i]);
                         ch[i] = written as u8;
                         nd[i] = need as u8;
@@ -2279,16 +2290,16 @@ impl Renderer {
     /// The game's pictures were drawn without the renderer for a while (the original's look in
     /// the window, original_look.rs): the twins still show the frames from before, guest memory
     /// the game's own. Each twin of `mems` is set up as after an interface pass painted over it
-    /// without a read-back (lagging, memory's colours `MARK`ed so that every write the game makes
-    /// counts and is painted, no interface over it yet). Left as it was, the first background
+    /// without a read-back (lagging, and `unread`: the next background Lock counts every write the
+    /// game makes and paints it; no interface over it yet). Left as it was, the first background
     /// Lock read the twin back, which marked it as the interface's, so the location's background
     /// was painted with the sharp filter instead of MetalFX until a cut.
     pub fn forget_painted(&mut self, mems: &[Mem]) {
         for m in mems {
             let Some(i) = self.target_index(m.surface) else { continue };
-            xor_picture(m.pixels, m.pitch, MARK);
             let t = &mut self.targets[i];
-            t.marked.fill(true);
+            t.marked.fill(false);
+            t.unread = true;
             t.drawn.fill(true);
             t.newer = false;
             t.lagging = true;
@@ -2646,8 +2657,10 @@ impl Renderer {
         // The plane covers the picture but for the panel's rows: every pixel the game writes over
         // it is painted, and none of the last paint's bookkeeping holds; memory holds no colour
         // the twin shows.
+        self.all_written = false;
         let t = &mut self.targets[index];
         t.marked.fill(false);
+        t.unread = false;
         t.drawn.fill(true);
         t.newer = false;
         t.lagging = true;
@@ -2846,8 +2859,8 @@ impl Renderer {
         let lagging = index.is_some_and(|i| self.targets[i].lagging);
         // A Lock of a twin the GPU drew into gets the picture first, and so does one of a twin
         // that lags behind memory (an interface painted over it without a read-back). But for the
-        // background's Lock of a lagging twin: memory's colours are `MARK`ed and the game writes
-        // them all, so each is painted, also where the GPU drew after the interface pass (the
+        // background's Lock of a lagging twin: the game writes every pixel (memory `MARK`ed by
+        // the interface's Lock, or `all_written`), so each is painted, also where the GPU drew after the interface pass (the
         // toast's text, quick_save.rs). Read back there, the twin counted as the interface's and
         // the background was painted with the sharp filter while a toast showed, each frame
         // waiting for the GPU.
@@ -2863,16 +2876,19 @@ impl Renderer {
         let skip_depth_shrink = !crate::state().original_depth_lock;
         // With the interface's sprites on the GPU, all the pass draws is noted as pictures and
         // letters (render/pictures.rs, fonts.rs): its picture is not read (`interface_blind`), but
-        // for --check-interface-lock, which compares it at the Unlock. Memory is still `MARK`ed: the next background Lock of this lagging twin relies on it to
-        // count every pixel the game writes (`paint_pixels`), or the background left unchanged
-        // would keep the last frame's 3D picture.
+        // for --check-interface-lock, which compares it at the Unlock. Memory is left as it is:
+        // the next background Lock of this twin counts every pixel as written (`all_written`).
         let blind = overlay && crate::render::pictures::interface_enabled();
+        self.all_written = background && lagging && index.is_some_and(|i| self.targets[i].unread);
         if overlay {
             let i = index.expect("colour Lock");
             SHADOWS.lock().unwrap().clear();
-            xor_picture(surface.pixels, surface.pitch, MARK);
+            if !blind {
+                xor_picture(surface.pixels, surface.pitch, MARK);
+            }
             let t = &mut self.targets[i];
-            t.marked.fill(true);
+            t.marked.fill(!blind);
+            t.unread = blind;
             t.interface = true;
             t.newer = false;
             t.lagging = true;
@@ -3047,7 +3063,7 @@ impl Renderer {
             self.plane_locked = None;
         }
         let overlay = overlay || plane;
-        if after == before && !repaint {
+        if after == before && !repaint && !self.all_written {
             return;
         }
         // An empty picture at the Lock (not read, `lock`): every pixel counts as changed.
@@ -3068,6 +3084,7 @@ impl Renderer {
             self.plane_paint = plane;
             let needed = self.paint_pixels(&encoder, index, after, before, overlay, shift);
             self.plane_paint = false;
+            self.all_written = false;
             if self.log {
                 eprintln!("bridge: painted {needed} pixels the twin did not show yet");
             }
@@ -3094,6 +3111,7 @@ impl Renderer {
             write_picture(m.pixels, m.pitch, &pixels);
             self.targets[index].newer = false;
             self.targets[index].lagging = false;
+            self.targets[index].unread = false;
             self.targets[index].interface = true;
             self.targets[index].marked.fill(true);
         }
