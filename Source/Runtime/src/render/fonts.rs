@@ -375,7 +375,9 @@ pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow
     let Some(drawn) = note(this, x, y, glyph, colour) else {
         return if own_glyph(this, x, y, glyph, colour) { Flow::Done(()) } else { Flow::RunOriginal };
     };
-    glyph_blit::original(this, x, y, glyph, colour);
+    if drawn.panel || !crate::render::pictures::blind() {
+        glyph_blit::original(this, x, y, glyph, colour);
+    }
     let mut all = if drawn.panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
     if all.len() >= MAX_DRAWN {
         all.clear();
@@ -730,6 +732,17 @@ impl Shown {
             self.ink.push(Ink { order: d.order, at: d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect() });
         }
         crate::render::pictures::keep(&mut self.pictures, pictures, before, after, columns);
+    }
+
+    /// The location's interface pass drawn without its picture being read (renderer.rs,
+    /// `interface_blind`): the letters and pictures drawn since (`drawn`, `pictures`; the
+    /// picture `columns` × `rows`) are all the window's, whole, in their order.
+    pub fn take_all(&mut self, drawn: Vec<Drawn>, pictures: Vec<crate::render::pictures::Drawn>, columns: usize, rows: usize) {
+        for d in drawn {
+            self.letters.push(d.letter);
+            self.ink.push(Ink { order: d.order, at: d.ink.iter().map(|&(dx, dy, _, _)| (dx, dy)).collect() });
+        }
+        self.pictures.extend(crate::render::pictures::take_all(pictures, columns, rows));
     }
 
     /// Letter `k`'s place in the drawing order (`pictures::next_order`): the window draws the

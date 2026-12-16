@@ -612,6 +612,8 @@ pub struct Renderer {
     /// The surfaces locked write-only (`lock`) until their Unlock: the game's writes are painted
     /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it.
     overlay_locked: std::collections::HashSet<u32>,
+    /// The overlay Lock is not read (`interface_blind`).
+    blind: bool,
     /// The surface whose background Lock got the plane instead of the game's blit: its Unlock
     /// paints only what the game wrote over it (the world objects' sprites), moved with the world.
     plane_locked: Option<u32>,
@@ -901,6 +903,7 @@ impl Renderer {
             locked: HashMap::new(),
             pictures: Vec::new(),
             overlay_locked: std::collections::HashSet::new(),
+            blind: false,
             plane_locked: None,
             plane_paint: false,
             background_map: None,
@@ -2962,10 +2965,17 @@ impl Renderer {
             eprintln!("bridge: lock {:#x}{} newer {} depth_newer {}", surface.surface, if is_depth { " (Z)" } else { "" }, color_newer, self.depth_newer);
         }
         let skip_depth_shrink = !crate::state().original_depth_lock;
+        // With the interface's sprites on the GPU, all the pass draws is noted as pictures and
+        // letters (render/pictures.rs, fonts.rs): memory is neither marked nor read
+        // (`interface_blind`), unless --check-interface-lock compares it.
+        let blind = overlay && crate::render::pictures::interface_enabled() && !crate::state().check_interface_lock;
+        self.blind = blind;
         if overlay {
             let i = index.expect("colour Lock");
             SHADOWS.lock().unwrap().clear();
-            xor_picture(surface.pixels, surface.pitch, MARK);
+            if !blind {
+                xor_picture(surface.pixels, surface.pitch, MARK);
+            }
             let t = &mut self.targets[i];
             t.marked.fill(true);
             t.interface = true;
@@ -3003,7 +3013,7 @@ impl Renderer {
         }
         // The Z-buffer's all-depths repaint doesn't compare with the picture at the Lock: it
         // isn't read (an empty one), unless a log or study looks at it.
-        let picture = if is_depth && self.depth_repaint && !self.log && !self.studied.contains(&surface.surface) {
+        let picture = if blind || (is_depth && self.depth_repaint && !self.log && !self.studied.contains(&surface.surface)) {
             let mut p = self.pictures.pop().unwrap_or_default();
             p.clear();
             p
@@ -3062,6 +3072,12 @@ impl Renderer {
         !self.overlay_locked.is_empty()
     }
 
+    /// Whether that pass is drawn without its picture being read (`lock`): the game's own
+    /// drawing into memory can be left out.
+    pub fn interface_blind(&self) -> bool {
+        self.blind && self.interface_locked()
+    }
+
     /// Unlock of a surface that isn't a screen (a texture): uploaded again when next used, into
     /// a copy the GPU is done with, only what changed (`TextureCopies`).
     pub fn texture_rewritten(&mut self, surface: u32) {
@@ -3087,6 +3103,16 @@ impl Renderer {
             std::mem::swap(&mut self.shadows, &mut *SHADOWS.lock().unwrap());
         }
         let Some(before) = self.locked.remove(&surface.surface) else { return };
+        if overlay && std::mem::take(&mut self.blind) {
+            // Nothing is read: the pass's pictures and letters are all the window's.
+            if let Some(i) = self.target_index(surface.surface) {
+                let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
+                let pictures = crate::render::pictures::take_drawn(surface.pitch, cols(), H);
+                self.targets[i].letters.take_all(drawn, pictures, cols(), H);
+            }
+            self.recycle([before, Vec::new()]);
+            return;
+        }
         let mut after = self.read_pooled(surface);
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
         if let (Some(i), false) = (self.target_index(surface.surface), is_depth) {
@@ -3095,6 +3121,11 @@ impl Renderer {
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
             let portraits = crate::render::pictures::take_drawn(surface.pitch, cols(), H);
             self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols());
+            if overlay && crate::state().check_interface_lock && before.len() == after.len() {
+                // Below the panel's layer the frame holds the panel scaled by widescreen.rs.
+                let rows = crate::game::widescreen::panel_rows_from().map_or(H, |r| (r as usize).min(H));
+                report_left(self.frames, &before[..rows * cols()], &after[..rows * cols()], cols());
+            }
         }
         self.unlock_with(surface, target, depth, overlay, &before, &after);
         self.recycle([before, after]);
@@ -4327,5 +4358,21 @@ fn log_sliver(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &
         eprintln!("gorky17: sliver mesh: {}", all.join(" "));
         eprintln!("gorky17: sliver mesh indices: {:?}", indices.unwrap_or(&[]));
         eprintln!("gorky17: sliver mesh states: {:?}", states.iter().filter(|(k, _)| matches!(**k, 19 | 20 | 27 | 44 | 45 | 21 | 17 | 18)).collect::<Vec<_>>());
+    }
+}
+
+/// `--check-interface-lock`: the pixels an interface pass left in the picture once its pictures
+/// and letters were taken out (`after` against the Lock's `before`, `columns` wide), reported
+/// with their count and rectangle when there are any.
+fn report_left(frame: u64, before: &[u16], after: &[u16], columns: usize) {
+    let mut count = 0;
+    let mut rect = [usize::MAX, usize::MAX, 0, 0];
+    for (i, _) in after.iter().zip(before).enumerate().filter(|(_, (a, b))| a != b) {
+        let (x, y) = (i % columns.max(1), i / columns.max(1));
+        count += 1;
+        rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
+    }
+    if count > 0 {
+        eprintln!("gorky17: interface lock: frame {frame} left {count} pixels in {},{} to {},{}", rect[0], rect[1], rect[2], rect[3]);
     }
 }

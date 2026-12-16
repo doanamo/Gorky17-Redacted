@@ -380,6 +380,7 @@ pub fn install() {
         interface::item_tooltip_set::replace(item_tooltip::show),
         canvas::draw_menu_char::replace(text_edges::draw_char),
         canvas::glyph_blit::replace(fonts::blit),
+        canvas::canvas_fill_rect::replace(crate::render::pictures::fill_rect),
         canvas::draw_text::replace(item_badges::text),
         canvas::sprite_font_draw::replace(fonts::sprite_letter),
         canvas::menu_font_new::replace(text_edges::font_new),

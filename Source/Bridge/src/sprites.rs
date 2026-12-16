@@ -68,6 +68,27 @@ pub const SPRITE_TARGET: SpriteTarget = SpriteTarget(fixed(0x0054_c14c));
 /// `draw_sprite_frame`'s clip rectangle (right and bottom included).
 pub const SPRITE_CLIP: Rect = Rect(fixed(0x0054_c170));
 
+/// Runs `f` with `draw_sprite_frame`'s target moved to `pixels` (`pitch` bytes a row) and its
+/// clip rectangle to `clip` (left, top, right, bottom, inclusive), then puts both back.
+pub fn with_sprite_target<R>(pixels: crate::renderer::Pixels, pitch: u32, clip: [i32; 4], f: impl FnOnce() -> R) -> R {
+    let (old_pitch, old_pixels) = (SPRITE_TARGET.pitch().get(), SPRITE_TARGET.pixels().get());
+    let old_clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
+    let set_clip = |c: [i32; 4]| {
+        SPRITE_CLIP.left().set(c[0]);
+        SPRITE_CLIP.top().set(c[1]);
+        SPRITE_CLIP.right().set(c[2]);
+        SPRITE_CLIP.bottom().set(c[3]);
+    };
+    SPRITE_TARGET.pitch().set(pitch);
+    SPRITE_TARGET.pixels().set(Some(SpriteWords(pixels.0)));
+    set_clip(clip);
+    let r = f();
+    SPRITE_TARGET.pitch().set(old_pitch);
+    SPRITE_TARGET.pixels().set(old_pixels);
+    set_clip(old_clip);
+    r
+}
+
 impl SpriteTarget {
     /// The picture's first pixel, as the 2D drawing's pixels.
     pub fn start(self) -> Option<crate::renderer::Pixels> {

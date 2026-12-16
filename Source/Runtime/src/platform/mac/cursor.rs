@@ -220,12 +220,15 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
     }
     if !hardware() || crate::render::original_look::drawing() {
         // The game draws it (also into a picture in the original's look, render/original_look.rs);
-        // over a wide frame's scaled panel, the panel's layer gets a hole. Elsewhere in the
-        // location's interface pass the window draws it, as the interface's other sprites.
+        // in the location's interface pass with its sprites on the GPU the window draws it, as
+        // the interface's other sprites (over a wide frame's panel layer too); elsewhere over a
+        // wide frame's scaled panel, the panel's layer gets a hole.
         drop(s);
+        if crate::render::pictures::draw_interface(set, x, y, frame, part) {
+            return Flow::Done(());
+        }
         return match crate::game::widescreen::over_panel_with(|| draw_sprite_frame::original(set, x, y, frame, part)) {
             Some(()) => Flow::Done(()),
-            None if crate::render::pictures::draw_interface(set, x, y, frame, part) => Flow::Done(()),
             None => Flow::RunOriginal,
         };
     }

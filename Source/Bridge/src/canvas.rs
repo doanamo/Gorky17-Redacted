@@ -194,6 +194,12 @@ pub struct ScreenPicture {
 #[game_function(0x0042_c220, cdecl, guess)]
 pub fn write_surface_bmp(file: GameFile, surface: Surface);
 
+/// Thiscall on the text canvas (x, y, width, height, colour; ret 14h): fills the rectangle at x,
+/// y (plus the canvas's origin), clipped to the canvas, with the colour (the screen's format);
+/// location_mode_draw's cutscene letterbox bars; hooked (render/pictures.rs).
+#[game_function(0x0043_44f0, thiscall, sure, hook = replace)]
+pub fn canvas_fill_rect(this: TextCanvas, x: i32, y: i32, width: i32, height: i32, colour: u32);
+
 /// Thiscall on the text canvas: copies a rectangle (x, y, width, height) of it into a buffer whose header keeps the size; the game over screen's still.
 #[game_function(0x0043_4740, untyped, guess)]
 pub fn screen_rect_copy();

@@ -82,9 +82,16 @@ fn enabled() -> bool {
 }
 
 /// The interface's other sprites: with the interface upscaled, not `--no-gpu-interface`.
-fn interface_enabled() -> bool {
+pub(crate) fn interface_enabled() -> bool {
     let s = crate::state();
     s.upscale_interface && s.gpu_interface && s.direct3d && !crate::render::original_look::live()
+}
+
+/// Whether the location's interface pass is drawn without its picture being read
+/// (`Renderer::interface_blind`): what is drawn into it now only counts as pictures and letters,
+/// and the game's own drawing into memory is left out.
+pub fn blind() -> bool {
+    crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_blind())
 }
 
 /// Whether `set` is a portrait set: its frames have a portrait's sizes.
@@ -192,6 +199,29 @@ pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
     if !panel && !crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_locked()) {
         return false;
     }
+    if !panel && blind() {
+        let Some((black, alpha, key)) = shadow_made(set, frame) else { return false };
+        let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
+        let picture = Picture {
+            x: x + column,
+            y: y + 3 + row,
+            clip: [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row],
+            shown: vec![false; black.pixels.len()],
+            frame: black,
+            key,
+            fade: false,
+            alpha: Some(alpha),
+            detail: None,
+            tint: [1.0; 3],
+            order: next_order(),
+        };
+        let mut all = DRAWN.lock().unwrap();
+        if all.len() >= MAX_DRAWN {
+            all.clear();
+        }
+        all.push(Drawn { pitch, picture, cell: None });
+        return true;
+    }
     let Some((dims, _)) = set.frame(frame) else { return false };
     // The only pixels it writes: the frame's own, moved 3 rows down.
     let (width, height, y) = ((dims & 0x7fff) as usize, (dims >> 16) as usize, y + 3);
@@ -258,7 +288,7 @@ pub fn draw_own_in(start: bridge::renderer::Pixels, pitch: u32, clip: [i32; 4], 
     let Some((panel, row, column)) = crate::render::fonts::in_picture(start, pitch) else { return };
     let part = part.map(|(px, py, pw, ph)| (px, py, pw.min(frame.width.saturating_sub(px)), ph.min(frame.height.saturating_sub(py))));
     let (f, key, _) = prepared(frame.clone(), part, false);
-    let cell = read_cell(start, pitch, (x, y), (f.width, f.height), clip).into_iter().map(|c| c.map(|v| (v, v))).collect();
+    let cell = (panel || !blind()).then(|| read_cell(start, pitch, (x, y), (f.width, f.height), clip).into_iter().map(|c| c.map(|v| (v, v))).collect());
     let picture = Picture {
         x: x + column,
         y: y + row,
@@ -276,7 +306,103 @@ pub fn draw_own_in(start: bridge::renderer::Pixels, pitch: u32, clip: [i32; 4], 
     if all.len() >= MAX_DRAWN {
         all.clear();
     }
-    all.push(Drawn { pitch, picture, cell: Some(cell) });
+    all.push(Drawn { pitch, picture, cell });
+}
+
+/// The solid rectangles made so far (`fill_rect`), by size and colour.
+static FILLS: LazyLock<Mutex<HashMap<(usize, usize, u16), Arc<Frame>>>> = LazyLock::new(Default::default);
+
+/// A picture `width` × `height` of `colour` (`FILLS`), made once.
+pub fn solid(width: usize, height: usize, colour: u16) -> Arc<Frame> {
+    let mut made = FILLS.lock().unwrap();
+    if made.len() >= MAX_PREPARED {
+        made.clear();
+    }
+    made.entry((width, height, colour)).or_insert_with(|| Arc::new(Frame { width, height, pixels: vec![Some(colour); width * height] })).clone()
+}
+
+/// Hook on `canvas_fill_rect` (f_004344f0): a rectangle filled into the location's interface pass
+/// or the scaled panel's picture with the interface's sprites on the GPU (the cutscene
+/// letterbox's bars) is a picture of one colour the window draws (`draw_own_in`), made once
+/// for its size; elsewhere the game fills it.
+pub fn fill_rect(canvas: bridge::canvas::TextCanvas, x: i32, y: i32, width: i32, height: i32, colour: u32) -> Flow {
+    let Some(pixels) = canvas.pixels().get() else { return Flow::RunOriginal };
+    let pitch = canvas.pitch().get();
+    if canvas.pixel_bytes().get() != 2 || !own_pictures_in(pixels, pitch) {
+        return Flow::RunOriginal;
+    }
+    if width <= 0 || height <= 0 {
+        return Flow::Done(());
+    }
+    let frame = solid(width as usize, height as usize, colour as u16);
+    let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
+    draw_own_in(pixels, pitch, clip, &frame, None, x + canvas.origin_x().get(), y + canvas.origin_y().get(), [1.0; 3]);
+    Flow::Done(())
+}
+
+/// The soft shadows worked out so far (`shadow_made`), by their decoded frame (kept alive here
+/// so its address names it): the black picture, its alpha and key.
+static SHADOWS_MADE: LazyLock<Mutex<HashMap<usize, (Arc<Frame>, Arc<Frame>, Arc<Vec<u8>>, u64)>>> = LazyLock::new(Default::default);
+
+/// A scratch picture in guest memory for `shadow_made`, and its size in bytes.
+static SHADOW_SCRATCH: Mutex<Option<(bridge::renderer::Pixels, u32)>> = Mutex::new(None);
+
+/// `set`'s `frame`'s soft shadow as a picture, worked out once: the game's shadow drawn into a
+/// white scratch picture (`sprite_shadow_draw`, the frame at its corner, so its darkened rows lie
+/// 3 lower), each pixel's darkening read as alpha (`darkening`). It depends on the frame's shape
+/// alone. The black picture `width` × `height`, its alpha, its key.
+fn shadow_made(set: SpriteSet, frame: u32) -> Option<(Arc<Frame>, Arc<Vec<u8>>, u64)> {
+    let f = guest_frame(set, frame)?;
+    let mut made = SHADOWS_MADE.lock().unwrap();
+    if let Some((_, black, alpha, key)) = made.get(&(Arc::as_ptr(&f) as usize)) {
+        return Some((black.clone(), alpha.clone(), *key));
+    }
+    let (width, height) = (f.width, f.height);
+    let (pitch, rows) = (2 * width as u32, height + 3);
+    let bytes = pitch * rows as u32;
+    let scratch = {
+        let mut kept = SHADOW_SCRATCH.lock().unwrap();
+        if kept.is_none_or(|(_, size)| size < bytes) {
+            *kept = bridge::renderer::Pixels::allocate(bytes.max(256 * 256 * 2)).map(|p| (p, bytes.max(256 * 256 * 2)));
+        }
+        kept.as_ref()?.0
+    };
+    scratch.with_slice(width * rows, |p| p.fill(0xffff));
+    bridge::sprites::with_sprite_target(scratch, pitch, [0, 0, width as i32 - 1, rows as i32 - 1], || sprite_shadow_draw::original(set, 0, 0, frame));
+    let after = scratch.bytes(3 * pitch as i32).with_slice(width * height, |p| p.to_vec());
+    let alpha: Vec<u8> = after.iter().map(|&a| if a == 0xffff { 0 } else { darkening(0xffff, a) }).collect();
+    let black = Arc::new(Frame { width, height, pixels: alpha.iter().map(|&a| (a > 0).then_some(0u16)).collect() });
+    let key = frame_key(&black, false) ^ alpha.iter().fold(0u64, |h, &a| (h ^ a as u64).wrapping_mul(0x100_0000_01b3));
+    let alpha = Arc::new(alpha);
+    if made.len() >= MAX_PREPARED {
+        made.clear();
+    }
+    made.insert(Arc::as_ptr(&f) as usize, (f, black.clone(), alpha.clone(), key));
+    Some((black, alpha, key))
+}
+
+/// The pictures drawn since the location's interface pass was locked without being read
+/// (`blind`), all taken whole: each pixel within its clip and the picture (`columns` ×
+/// `rows`) is the window's, which draws them in their order among the letters.
+pub fn take_all(drawn: Vec<Drawn>, columns: usize, rows: usize) -> Vec<Picture> {
+    drawn
+        .into_iter()
+        .filter_map(|d| {
+            let mut p = d.picture;
+            // The cell's part inside the clip and the picture, a row at a time.
+            let (w, c) = (p.frame.width as i32, p.clip);
+            let (x0, x1) = ((c[0].max(0) - p.x).max(0), ((c[2] + 1).min(columns as i32) - p.x).min(w));
+            let (y0, y1) = ((c[1].max(0) - p.y).max(0), ((c[3] + 1).min(rows as i32) - p.y).min(p.frame.height as i32));
+            if x0 >= x1 || y0 >= y1 {
+                return None;
+            }
+            for dy in y0..y1 {
+                let row = dy as usize * w as usize;
+                p.shown[row + x0 as usize..row + x1 as usize].fill(true);
+            }
+            Some(p)
+        })
+        .collect()
 }
 
 /// The alpha of black over `before` that gives `after` (a 565 colour darkened per channel to
@@ -313,7 +439,9 @@ fn record(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>, portra
         (px, py, pw.min(f.width.saturating_sub(px)), ph.min(f.height.saturating_sub(py)))
     });
     let (f, key, fade) = prepared(f, part_rect, portrait);
-    let cell = if portrait {
+    let cell = if !panel && blind() {
+        None
+    } else if portrait {
         let before = read_cell(start, pitch, (x, y), (f.width, f.height), clip);
         draw_sprite_frame::original(set, x, y, frame, part);
         let after = read_cell(start, pitch, (x, y), (f.width, f.height), clip);
@@ -899,6 +1027,19 @@ mod tests {
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].shown, vec![true; 4]);
         assert!(screen.iter().all(|&p| p == 9));
+    }
+
+    #[test]
+    fn an_unread_pass_takes_each_picture_whole_within_its_clip() {
+        // A 2×2 sprite at 1, 1 of a 4×4 picture, its clip the picture's column 2 only; another
+        // wholly outside.
+        let mut d = sprite(2, 2, vec![Some(5), None, Some(5), Some(5)]);
+        d.picture.clip = [2, 0, 2, 3];
+        let mut out = sprite(2, 2, vec![Some(5); 4]);
+        out.picture.x = 4;
+        let taken = take_all(vec![d, out], 4, 4);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].shown, vec![false, true, false, true]);
     }
 
     #[test]

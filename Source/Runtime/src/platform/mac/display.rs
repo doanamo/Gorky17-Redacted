@@ -87,6 +87,9 @@ enum Frame {
 /// from the panel's pixels to the screen's (the frame holds a copy scaled to its own pixels,
 /// which a second scaling to the screen would blur).
 pub struct Layer {
+    /// Its pixels (0xAARRGGBB, `width` × 480); none when it keeps none (with the interface's
+    /// sprites on the GPU all of the panel is pictures and letters): nothing to upload or draw
+    /// but `letters`.
     pub pixels: Vec<u32>,
     /// The picture's width (at most WIDEST).
     pub width: usize,
@@ -129,6 +132,9 @@ pub fn layer_copy() -> Option<Layer> {
 /// with the nearest layer pixel (no smoothing): what the screen shows, for saved pictures.
 pub fn with_layer(picture: &[u16], width: usize, layer: &Layer) -> Vec<u16> {
     let mut out = picture.to_vec();
+    if layer.pixels.is_empty() {
+        return out;
+    }
     let s = layer.width as f32 / layer.frame_width as f32;
     for fy in 0..HEIGHT {
         let y = HEIGHT as f32 - (HEIGHT as f32 - (fy as f32 + 0.5)) * s;
@@ -906,7 +912,10 @@ pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTextur
         let Some(gpu) = gpu else { return };
         // The panel layer as the window draws it, its letters with it.
         let layer = SHOWN_LAYER.lock().unwrap().take().filter(|l| l.frame_width == columns.width).map(|l| {
-            gpu.upload_layer(&l.pixels, l.width);
+            if !l.pixels.is_empty() {
+                gpu.upload_layer(&l.pixels, l.width);
+            }
+            gpu.layer_empty.set(l.pixels.is_empty());
             *gpu.layer_letters.borrow_mut() = Some(l.letters.clone());
             l.width
         });
@@ -1012,6 +1021,8 @@ pub struct Gpu {
     atlas: std::cell::RefCell<Atlas>,
     /// The letters of the panel layer uploaded last (`upload_layer`), drawn over it.
     layer_letters: std::cell::RefCell<Option<Arc<Shown>>>,
+    /// The frame's panel layer has no pixels (`Layer::pixels`): only its letters are drawn.
+    layer_empty: std::cell::Cell<bool>,
     /// The portraits drawn again (`draw_pictures`): the pipeline (blended) and their textures.
     picture: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     portraits: std::cell::RefCell<Portraits>,
@@ -1231,7 +1242,7 @@ impl Gpu {
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default(), layer_letters: Default::default(), picture, portraits: Default::default(), panel: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, text, atlas: Default::default(), layer_letters: Default::default(), layer_empty: Default::default(), picture, portraits: Default::default(), panel: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1365,8 +1376,9 @@ impl Gpu {
         }
         // The panel upscaled by MetalFX (`upscale-interface`) on the Direct3D path, as the
         // interface over the 3D scene is (render/interface.rs).
-        let panel_upscaled = layer.is_some_and(|width| finished.is_some() && crate::state().upscale_interface && self.draw_panel_upscaled(&encoder, target, (x, y, w, h), width, columns.width));
-        if let Some(width) = layer.filter(|_| !panel_upscaled) {
+        let pixels = layer.filter(|_| !self.layer_empty.get());
+        let panel_upscaled = pixels.is_some_and(|width| finished.is_some() && crate::state().upscale_interface && self.draw_panel_upscaled(&encoder, target, (x, y, w, h), width, columns.width));
+        if let Some(width) = pixels.filter(|_| !panel_upscaled) {
             // The panel's pixels on the screen: w / width each way, sharp bilinear from the
             // whole number below it; `used`: width / the frame's width.
             let params = [(w as f32 / width as f32).floor().max(1.0), width as f32 / columns.width as f32, width as f32, 0.0];
@@ -2095,7 +2107,10 @@ impl Presenter {
             alpha
         });
         let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
-            self.gpu.upload_layer(&l.pixels, l.width);
+            if !l.pixels.is_empty() {
+                self.gpu.upload_layer(&l.pixels, l.width);
+            }
+            self.gpu.layer_empty.set(l.pixels.is_empty());
             *self.gpu.layer_letters.borrow_mut() = Some(l.letters.clone());
             l.width
         });

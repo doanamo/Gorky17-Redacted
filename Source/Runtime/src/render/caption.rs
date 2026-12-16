@@ -130,13 +130,19 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         None if !location => (false, 0, 0),
         None => return Flow::RunOriginal,
     };
-    // The strip without its text.
+    // The strip without its text: with the interface's sprites on the GPU a picture the window
+    // draws (render/pictures.rs, `draw_own`), under the letters.
     let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
     let inside = |px: i32, py: i32| (clip[0]..=clip[2]).contains(&px) && (clip[1]..=clip[3]).contains(&py);
-    for py in y..y + HEIGHT as i32 {
-        for px in x..x + WIDTH as i32 {
-            if let (true, Some(p)) = (inside(px, py), SPRITE_TARGET.pixel(px, py)) {
-                p.set(background);
+    let own = location && crate::render::pictures::own_pictures();
+    if own {
+        crate::render::pictures::draw_own(&crate::render::pictures::solid(WIDTH, HEIGHT, background), None, x, y, [1.0; 3]);
+    } else {
+        for py in y..y + HEIGHT as i32 {
+            for px in x..x + WIDTH as i32 {
+                if let (true, Some(p)) = (inside(px, py), SPRITE_TARGET.pixel(px, py)) {
+                    p.set(background);
+                }
             }
         }
     }
@@ -164,7 +170,8 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         return Flow::Done(());
     }
     // The location: each letter in a cell of the strip one step wide whose pixels are its ink
-    // (all of them the background, which the renderer gives back as it takes the letter out).
+    // (all of them the background, which the renderer gives back as it takes the letter out);
+    // over the window's strip, none (nothing was written).
     for (i, (&char, &code)) in letters {
         let left = x + LEFT + STEP * i as i32;
         let cell: Vec<(i16, i16, u16, u16)> = (0..HEIGHT as i32)
@@ -175,6 +182,7 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         if cell.is_empty() {
             continue;
         }
+        let cell = if own { Vec::new() } else { cell };
         let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
         fonts::add_drawn(Drawn { pitch, panel, letter: letter(i, char, code, y + row, clip), ink: cell, order: crate::render::pictures::next_order() });
     }

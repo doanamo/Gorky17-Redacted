@@ -37,6 +37,8 @@
 //!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock,
 //!   --no-skip-interface-lock  the original's extra work for the picture, for comparing (empty_locks.rs)
 //!   --no-gpu-interface  the interface's sprites painted and upscaled with the interface pass, for comparing (render/pictures.rs)
+//!   --check-interface-lock  the interface pass read and compared as without the sprites on the GPU; reports
+//!                      any pixel it leaves outside the pictures and letters (render/renderer.rs)
 //!   --no-repeat-paint  an unchanged background painted anew each frame, for comparing (render/renderer.rs)
 //!   --no-plan-cache    the enemies' planner measures every distance anew, for comparing;
 //!   --check-plan-cache  measures each kept one again and reports a difference (enemy_ai.rs)
@@ -435,9 +437,15 @@ pub struct State {
     /// upscaled by MetalFX at the window's resolution (render/pictures.rs).
     pub upscale_portraits: bool,
     /// --no-gpu-interface: the interface's sprites (but the portraits) painted with the rest of
-    /// the interface pass and upscaled with it every time it changes, not each drawn again on
-    /// the GPU from its frame upscaled once (render/pictures.rs).
+    /// the interface pass and upscaled with it every time it changes, the pass's picture read
+    /// at its Unlock, not each sprite drawn again on the GPU from its frame upscaled once and the
+    /// pass left unread (render/pictures.rs).
     pub gpu_interface: bool,
+    /// --check-interface-lock: with the interface's sprites on the GPU, the location's interface
+    /// pass is still marked, read and compared at its Unlock (as with `--no-gpu-interface`), and
+    /// each pass that leaves a pixel outside the pictures and letters is reported with the
+    /// pixels' count and rectangle (render/renderer.rs); without it the pass isn't read.
+    pub check_interface_lock: bool,
     /// --no-upscale-whole-map: the location's background blitted by the game into each frame
     /// and upscaled with the frame, not drawn from its whole map upscaled once
     /// (render/background_plane.rs).
@@ -1052,6 +1060,7 @@ fn game() {
         original_depth_lock: flag("--no-skip-depth-lock"),
         original_interface_lock: flag("--no-skip-interface-lock"),
         gpu_interface: !flag("--no-gpu-interface"),
+        check_interface_lock: flag("--check-interface-lock"),
         shadow_texture: if on("--soft-shadows") { setting("--shadow-texture", render::shadows::resolution::parse) } else { render::shadows::resolution::ORIGINAL },
         shadow_penumbra: if on("--soft-shadows") { setting("--shadow-penumbra", render::shadows::penumbra::parse) } else { 0.0 },
         dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
