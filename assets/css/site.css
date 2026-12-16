@@ -57,6 +57,10 @@ p, li { max-width: 68ch; }
 /* Download stands out from the other links: a filled button in the accent colour */
 .nav a.nav-cta { color: #fff; background: var(--accent); padding: 10px 16px; margin-left: 6px; transition: background .15s; }
 .nav a.nav-cta:hover { color: #fff; background: #d9553b; }
+/* GitHub sits right of Download as its outlined partner: the outline is an inset shadow so both are the same height */
+.nav a.nav-repo { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); padding: 10px 16px; margin-left: -14px; box-shadow: inset 0 0 0 1px var(--line); transition: background .15s, box-shadow .15s; }
+.nav a.nav-repo:hover { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--muted); }
+.nav-repo .ico { width: .9em; height: .9em; }
 
 /* The title screen: as tall as the window, the logo and one line over the town, and a cue to scroll */
 /* --vh is one hundredth of the window's height as the page opened, and every height of the title
@@ -313,5 +317,6 @@ figcaption { margin-top: 8px; font-size: 15px; color: var(--muted); }
 @media (max-width: 600px) {
   body { font-size: 16px; }
   .nav { gap: 2px 14px; font-size: 16px; }
+  .nav a.nav-repo { margin-left: -6px; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
