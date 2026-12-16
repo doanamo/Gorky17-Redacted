@@ -14,8 +14,9 @@
 //! colours upscaled by MetalFX and its depths as they are (`Renderer::background_map`), and
 //! draws both at the camera's position between pixels. With no background sprite enabled, both
 //! Locks are skipped (as if they failed: the game then skips everything in them). Otherwise they
-//! stay for the sprites only: the blits are skipped, memory is filled with a value the sprites
-//! are told apart from, and the Unlocks paint just their pixels and depths over the plane's.
+//! stay for the sprites only: the blits are skipped, the sprites' frames are drawn over the plane
+//! upscaled as the map (`draw_sprite`), and their depths, written into memory filled with a value
+//! they are told apart from, are painted over the plane's at the Unlock.
 //! The scenery's depths the shadow pass and its feet calibration read come from the map then
 //! (`Renderer::scenery_values`, `scenery_depth`). F1's original look, the Software Renderer, the
 //! zoom and the other filters keep the game's blits; `--no-upscale-whole-map` keeps them
@@ -24,6 +25,8 @@
 use std::hash::{Hash, Hasher};
 
 use bridge::camera::{Camera, CAMERA, WHOLE_BACKGROUND};
+use bridge::location::BackgroundSprite;
+use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET};
 use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
 use bridge::Flow;
 
@@ -163,6 +166,27 @@ pub fn draw(_camera: Camera) -> Flow {
     } else {
         Flow::RunOriginal
     }
+}
+
+/// Hook on `background_sprite_draw`, in a colour Lock that got the plane: the sprite's frame is
+/// drawn over the plane by the renderer, upscaled as the map is (`Renderer::plane_sprite`),
+/// instead of written sharp into memory. Its depths keep the game's way.
+pub fn draw_sprite(sprite: BackgroundSprite) -> Flow {
+    if sprite.hidden().get() != 0 {
+        return Flow::RunOriginal;
+    }
+    let (Some(set), Some(x), Some(y), Some(index)) = (sprite.sprites().get(), sprite.x().get(), sprite.y().get(), sprite.frame().get()) else { return Flow::RunOriginal };
+    // Only into the location's picture the plane was drawn into.
+    let Some((t, z)) = target() else { return Flow::RunOriginal };
+    if SPRITE_TARGET.pixels().get().map(|p| p.address()) != Some(t.pixels) {
+        return Flow::RunOriginal;
+    }
+    let Some(renderer) = crate::state().ddraw.metal.as_mut().filter(|r| r.is_locked(t)) else { return Flow::RunOriginal };
+    let Some(frame) = crate::platform::mac::cursor::guest_frame(set, index.get()) else { return Flow::RunOriginal };
+    let key = crate::render::pictures::plain(&frame).key;
+    let at = [x.get() - SPRITE_TARGET.origin_x().get(), y.get() - SPRITE_TARGET.origin_y().get()];
+    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
+    if renderer.plane_sprite(t, Some(z), &frame, key, at, clip) { Flow::Done(()) } else { Flow::RunOriginal }
 }
 
 /// The scenery's depth at game pixel (`x`, `y`) as the game's Z-buffer `z` would hold it this

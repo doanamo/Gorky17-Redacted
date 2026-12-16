@@ -45,6 +45,8 @@ use objc2_metal::*;
 use std::collections::{BTreeMap, HashMap};
 use std::ptr::NonNull;
 
+use crate::platform::mac::cursor::Frame;
+
 const H: usize = HEIGHT;
 
 /// The game's surfaces' width in pixels: 640, or wider with widescreen (widescreen.rs, fixed for
@@ -390,6 +392,10 @@ const RECUT_COLOUR: f32 = 0.08;
 const RECUT_SPACE: f32 = 4.0;
 const RECUT_PRIOR: f32 = 0.5;
 
+/// At most this many background sprites' frames are kept upscaled (`plane_sprite`); past it
+/// they are all made again as they are drawn.
+const PLANE_SPRITES_KEPT: usize = 1024;
+
 /// What guest memory's picture is filled with while the background is drawn as a plane
 /// (`plane_colours`): the background sprites' pixels are what differs from it, and the
 /// interface's Lock flips it into `PLANE_FILL ^ MARK`, magenta (0xf81f), a colour the game's
@@ -531,6 +537,11 @@ pub struct Renderer {
     /// and its depths.
     plane: Pipeline,
     plane_depth: Pipeline,
+    /// The background sprites over the plane (`plane_sprite`), and their frames upscaled as the
+    /// map, by look and scale (colours, shape).
+    plane_sprite: Pipeline,
+    plane_sprite_looks: HashMap<(u64, usize), Option<(Texture, Texture)>>,
+    plane_sprite_scalers: HashMap<((usize, usize), usize), Option<Upscaler>>,
     /// The scenery's depths for the shadow pass from the map (`scenery_values`).
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     /// The background's depths upscaled and their edges cut along its upscaled colours
@@ -767,6 +778,23 @@ impl Renderer {
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let plane = pipeline("vertex_full", "fragment_background_plane", &bgra, true, MTLColorWriteMask::All)?;
         let plane_depth = pipeline("vertex_full", "fragment_plane_depth", &bgra, true, MTLColorWriteMask::None)?;
+        // A background sprite over the plane: its colours blended by its upscaled shape.
+        let plane_sprite = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setRasterSampleCount(samples);
+            d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
+            d.setFragmentFunction(Some(&*function(&library, "fragment_plane_sprite")?));
+            // SAFETY: index 0 exists.
+            let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+            a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+            a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+            a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_plane_sprite: {e}"))?
+        };
         let plane_scenery = device
             .newComputePipelineStateWithFunction_error(&*function(&library, "plane_scenery")?)
             .map_err(|e| format!("no pipeline plane_scenery: {e}"))?;
@@ -855,6 +883,9 @@ impl Renderer {
             paint_upscaled,
             plane,
             plane_depth,
+            plane_sprite,
+            plane_sprite_looks: HashMap::new(),
+            plane_sprite_scalers: HashMap::new(),
             plane_scenery,
             depth_upscale,
             paint_overlay,
@@ -2739,6 +2770,109 @@ impl Renderer {
     /// scenery's depths are guest memory's again.
     pub fn plane_off(&mut self) {
         self.plane_depth_state = None;
+    }
+
+    /// background_plane.rs, instead of a background sprite's frame written over the plane's fill:
+    /// `frame` (its look's key `key`) with its corner at game pixel `at` of the picture, inside
+    /// `clip` (inclusive), drawn over the plane upscaled as the map is (MetalFX; its shape
+    /// upscaled the same way into the alpha, as the interface's pictures), moved with the world.
+    /// Only in the background's Lock of `target` that got the plane (`plane_colours`); false
+    /// otherwise.
+    pub fn plane_sprite(&mut self, target: Mem, depth: Option<Mem>, frame: &Frame, key: u64, at: [i32; 2], clip: [i32; 4]) -> bool {
+        if self.plane_locked != Some(target.surface) || frame.width == 0 || frame.height == 0 {
+            return false;
+        }
+        let Some(map) = self.background_map.as_ref() else { return false };
+        let scale = (map.texture.width() / map.size.0.max(1)).max(1);
+        let Some(plane) = self.plane_params([0, 0], clip) else { return false };
+        let size = [frame.width as f32, frame.height as f32];
+        // Only the twin pixels of the frame's game pixels within the clip, moved with the world.
+        let from = [(at[0] as f32).max(plane[10]), (at[1] as f32).max(plane[11])];
+        let to = [(at[0] as f32 + size[0]).min(plane[12]), (at[1] as f32 + size[1]).min(plane[13])];
+        if from[0] >= to[0] || from[1] >= to[1] {
+            return true;
+        }
+        let Some((colour, shape)) = self.plane_sprite_textures(frame, key, scale) else { return false };
+        let (sx, sy) = (self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32);
+        let twin = |g: f32, shift: f32, s: f32, limit: u32| ((g + shift) * s).clamp(0.0, limit as f32);
+        let (x1, y1) = (twin(from[0], plane[4], sx, self.size.0).floor() as usize, twin(from[1], plane[5], sy, self.size.1).floor() as usize);
+        let (x2, y2) = (twin(to[0], plane[4], sx, self.size.0).ceil() as usize, twin(to[1], plane[5], sy, self.size.1).ceil() as usize);
+        if x1 >= x2 || y1 >= y2 {
+            return true;
+        }
+        let mut params = [0.0f32; 18];
+        params[..14].copy_from_slice(&plane);
+        params[14..].copy_from_slice(&[at[0] as f32, at[1] as f32, size[0], size[1]]);
+        let depth_state = self.depth_state(8, false);
+        let encoder = self.encoder(target, depth);
+        encoder.setRenderPipelineState(&self.plane_sprite);
+        encoder.setDepthStencilState(Some(&depth_state));
+        encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
+        encoder.setScissorRect(MTLScissorRect { x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
+        // SAFETY: textures 0 and 1 are the shader's colours and shape, buffer 1 its
+        // `PlaneSprite` (18 floats).
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&colour), 0);
+            encoder.setFragmentTexture_atIndex(Some(&shape), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.setScissorRect(MTLScissorRect { x: 0, y: 0, width: self.size.0 as usize, height: self.size.1 as usize });
+        true
+    }
+
+    /// A background sprite's frame (`key`) upscaled `scale` times, its colours and its shape
+    /// (pictures.rs, `upscaler_input`), made the first time it is drawn at that scale.
+    fn plane_sprite_textures(&mut self, frame: &Frame, key: u64, scale: usize) -> Option<(Texture, Texture)> {
+        if let Some(made) = self.plane_sprite_looks.get(&(key, scale)) {
+            return made.clone();
+        }
+        if self.plane_sprite_looks.len() >= PLANE_SPRITES_KEPT {
+            self.plane_sprite_looks.clear();
+        }
+        if self.plane_sprite_scalers.len() >= PLANE_SPRITES_KEPT {
+            self.plane_sprite_scalers.clear();
+        }
+        let (w, h) = (frame.width, frame.height);
+        let device = &self.device;
+        let scaler = self.plane_sprite_scalers.entry(((w, h), scale)).or_insert_with(|| {
+            (scale > 1).then(|| Upscaler::new(device, (w as u32, h as u32), ((w * scale) as u32, (h * scale) as u32))
+                .map_err(|e| eprintln!("gorky17: warning: a background sprite {w}x{h} drawn without MetalFX: {e}"))
+                .ok())
+            .flatten()
+        });
+        let usage = scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |s| s.input_usage);
+        let (colour, shape) = crate::render::pictures::upscaler_input(frame, false, None);
+        let upload = |bytes: &[u8]| {
+            let t = shared_texture(device, w, h, usage).ok()?;
+            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+            // SAFETY: the region is the whole texture, the bytes `h` rows of `w` × 4; no command
+            // buffer reads it yet.
+            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(bytes.as_ptr() as *mut _).unwrap(), w * 4) };
+            Some(t)
+        };
+        let mut commands_made = None;
+        let made = upload(&colour).zip(upload(&shape)).map(|(colour, shape)| {
+            let upscaled = scaler.as_ref().and_then(|scaler| {
+                let output = || private_texture(device, w * scale, h * scale, scaler.output_usage, false).ok();
+                let (colour_out, shape_out) = (output()?, output()?);
+                let commands = self.queue.commandBuffer()?;
+                scaler.encode_into(&commands, &colour, &colour_out);
+                scaler.encode_into(&commands, &shape, &shape_out);
+                commands.commit();
+                commands_made = Some(commands);
+                Some((colour_out, shape_out))
+            });
+            upscaled.unwrap_or((colour, shape))
+        });
+        if let Some(commands) = commands_made {
+            if self.log {
+                eprintln!("bridge: background sprite {w}x{h} upscaled {scale}x");
+            }
+            self.committed("background sprite", &commands);
+        }
+        self.plane_sprite_looks.insert((key, scale), made.clone());
+        made
     }
 
     /// One whole-twin pass of a plane shader: `map` as texture 0, `params` (`Plane`) as buffer 1.

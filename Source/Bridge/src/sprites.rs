@@ -61,6 +61,13 @@ pub struct SpriteTarget {
     /// The picture's pixels (16-bit).
     #[at(0x4)]
     pixels: Option<SpriteWords>,
+    /// The map point at the picture's corner (`draw_sprite_frame_at` draws a map point x, y at
+    /// x - this, y - `origin_y`): the camera's whole-pixel position.
+    #[at(0xc)]
+    origin_x: i32,
+    /// The same for y.
+    #[at(0x10)]
+    origin_y: i32,
 }
 
 /// `draw_sprite_frame`'s target.

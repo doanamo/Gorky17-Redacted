@@ -269,7 +269,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "upscale-whole-map",
         default: "true",
         kind: Kind::Switch,
-        description: "Draws each location's scenery from its whole map, enlarged and sharpened (MetalFX) once when the location loads, so it stays steady while the camera moves. Off: the visible part is enlarged again in every frame where it changes.",
+        description: "Draws each location's scenery from its whole map, enlarged and sharpened (MetalFX) once when the location loads, so it stays steady while the camera moves, and its animated parts (water) each frame picture once. Off: the visible part is enlarged again in every frame where it changes.",
     },
     Setting {
         section: "Textures",

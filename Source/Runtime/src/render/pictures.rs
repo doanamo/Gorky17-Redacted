@@ -93,7 +93,7 @@ pub fn look(frame: &Arc<Frame>, make: impl FnOnce() -> Look) -> Arc<Look> {
 }
 
 /// A frame's plain look: opaque where it has a pixel.
-fn plain(frame: &Arc<Frame>) -> Arc<Look> {
+pub fn plain(frame: &Arc<Frame>) -> Arc<Look> {
     look(frame, || Look::new(frame.clone(), false, None, None))
 }
 

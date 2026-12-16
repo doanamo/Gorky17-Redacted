@@ -187,6 +187,23 @@ fragment float4 fragment_background_plane(Plain in [[stage_in]], constant Plane 
     return float4(map.sample(linear, at / p.map_size).rgb, 1.0);
 }
 
+// A background sprite over the plane (background_plane.rs): its frame (`size` game pixels, its
+// corner at game pixel `at` of the picture) upscaled as the map is, sampled bilinear, its colours
+// blended by its upscaled shape; moved with the world and clipped as the plane.
+struct PlaneSprite { Plane plane; float2 at; float2 size; };
+
+fragment float4 fragment_plane_sprite(Plain in [[stage_in]], constant PlaneSprite &s [[buffer(1)]],
+                                      texture2d<float> colour [[texture(0)]], texture2d<float> shape [[texture(1)]]) {
+    float2 game = in.position.xy * float2(GAME_W, 480.0) / s.plane.size - s.plane.shift;
+    if (any(game < s.plane.clip_from) || any(game >= s.plane.clip_to)) discard_fragment();
+    float2 uv = (game - s.at) / s.size;
+    if (any(uv < 0.0) || any(uv >= 1.0)) discard_fragment();
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
+    float a = shape.sample(linear, uv).r;
+    if (a <= 0.0) discard_fragment();
+    return float4(colour.sample(linear, uv).rgb, a);
+}
+
 // The hardware zoom (ddraw.rs, Blt): the rectangle `rect` (x1, y1, x2, y2 in game pixels,
 // fractions allowed) of a 640x480 picture stretched over the whole twin, with the same filters
 // as the painting. The picture's pixels outside the rectangle repeat its edge (`stretch`).

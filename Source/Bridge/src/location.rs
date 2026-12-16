@@ -18,6 +18,31 @@ pub struct Level {
     boss_battle: Option<Var<i32>>,
 }
 
+/// A background sprite (.ba, .aba: classes 0x50b6f8, 0x50b7bc, world objects): animated scenery
+/// the location draws on the CPU into its background's colours and depths
+/// (`background_sprite_draw`, `background_sprite_draw_depths`).
+#[game_struct]
+pub struct BackgroundSprite {
+    /// Not 0 while it is not drawn (its colours; its depths are drawn regardless).
+    #[at(0x2dc)]
+    hidden: u8,
+    /// Its colours' sprite set (.spr); drawn only while it has frames.
+    #[at(0x2e0)]
+    sprites: Option<SpriteSet>,
+    /// Its depths' sprite set (.spz), the same frames' depths.
+    #[at(0x2e4)]
+    depth_sprites: Option<SpriteSet>,
+    /// Points at its map point's x (`draw_sprite_frame_at`'s x).
+    #[at(0x2e8)]
+    x: Option<Var<i32>>,
+    /// Points at its map point's y.
+    #[at(0x2ec)]
+    y: Option<Var<i32>>,
+    /// Points at the frame it shows.
+    #[at(0x2f0)]
+    frame: Option<Var<u32>>,
+}
+
 /// Not 0 while the cutscene letterbox is on (PANORAMA_ON; location_mode_draw draws its bars).
 pub const PANORAMA_ON: Var<u32> = Var::at(0x0064_eb14);
 /// The letterbox bars' height in rows (the setting gui_panorama_height, read at start).
@@ -131,9 +156,9 @@ pub fn location_mode_overlay_draw();
 #[game_function(0x004b_3ff0, untyped, sure)]
 pub fn background_sprite_draw_depths();
 
-/// A background sprite's colours (vtable +0x40 of the same classes): its frame of the .spr set +0x2e0, the same way, over the scenery's colours; reads neither the picture nor the Z-buffer.
-#[game_function(0x004b_4040, untyped, sure)]
-pub fn background_sprite_draw();
+/// A background sprite's colours (vtable +0x40 of the same classes): unless hidden, its frame of the .spr set (if it has frames), the same way, over the scenery's colours; reads neither the picture nor the Z-buffer; hooked (background_plane.rs: drawn upscaled over the plane).
+#[game_function(0x004b_4040, thiscall, sure, hook = replace)]
+pub fn background_sprite_draw(this: BackgroundSprite);
 
 /// Thiscall: the constructor of a level (class 0x50b888, for every .lev: object_load, f_00473cd0): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).
 #[game_function(0x004b_4620, untyped, sure, hook = entry)]
