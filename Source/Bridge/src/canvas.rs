@@ -11,11 +11,40 @@ pub struct Surface {}
 /// A 3D font (menu_font_new makes one; 0x1418 bytes).
 #[game_struct]
 pub struct MenuFont {
+    /// Its textures' width and height in texels (256): `draw_menu_char` divides a cell's
+    /// texels by them for its texture coordinates.
+    #[at(0x4)]
+    texture_width: u32,
+    #[at(0x8)]
+    texture_height: u32,
     /// Its two textures' numbers (loaded by name, made at their first use).
     #[at(0xc)]
     first_texture: u32,
     #[at(0x10)]
     second_texture: u32,
+    /// Each character code's cell (0-255), as `draw_menu_char` reads it.
+    #[at(0x18, stride = 0x14)]
+    cell: [MenuFontCell],
+}
+
+/// A 3D font character's cell (20 bytes): the rectangle of its texture `draw_menu_char` draws
+/// as the character's square, and that texture.
+#[game_struct]
+pub struct MenuFontCell {
+    /// The cell's left and top texel.
+    #[at(0x0)]
+    x: u32,
+    #[at(0x4)]
+    y: u32,
+    /// Its width and height: its texture coordinates run from x to x + width (and y to
+    /// y + height); the square drawn is one texel more in each.
+    #[at(0x8)]
+    width: u32,
+    #[at(0xc)]
+    height: u32,
+    /// The texture's number (one of the font's two; given to `set_texture`).
+    #[at(0x10)]
+    texture: u32,
 }
 
 impl MenuFont {

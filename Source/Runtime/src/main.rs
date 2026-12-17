@@ -424,6 +424,9 @@ pub struct State {
     /// --no-crisp-text: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
+    /// --no-battle-text-font: the sharp 3D text keeps the game's letter shapes, not Oswald's
+    /// (text_edges.rs).
+    pub original_battle_font: bool,
     /// --no-smooth-fonts: the pixel fonts' letters magnified as the game drew them, not drawn
     /// again in matching fonts at the window's resolution (render/fonts.rs).
     pub original_fonts: bool,
@@ -1048,6 +1051,7 @@ fn game() {
         original_push_button: !on("--auto-heal-button"),
         original_blood: !on("--blood-mist"),
         original_text_edges: !on("--crisp-text"),
+        original_battle_font: !on("--battle-text-font"),
         original_fonts: !on("--smooth-fonts"),
         upscale_interface: on("--upscale-interface"),
         upscale_cursor: on("--upscale-cursor"),

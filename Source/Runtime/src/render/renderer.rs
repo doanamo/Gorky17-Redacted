@@ -2496,7 +2496,7 @@ impl Renderer {
                 let (width, height) = (e.width, e.height);
                 let key = font_key(&argb, width, height);
                 e.font_key = Some(key);
-                self.start_font(key, argb, width, height);
+                self.start_font(key, argb, width, height, Vec::new());
                 key
             }
         };
@@ -2508,9 +2508,10 @@ impl Renderer {
     }
 
     /// Starts working out a font texture's fields ahead of its first character (text_edges.rs,
-    /// `precache_fonts`): the surface's texels as they are in guest memory now. Textures without
-    /// alpha are no fonts. Returns whether the work was started (false: done or under way).
-    pub fn precache_font(&mut self, t: &TextureSource) -> bool {
+    /// `precache_fonts`): the surface's texels as they are in guest memory now, and the cells
+    /// the font draws its characters from in it (`text_edges::Cell`). Textures without alpha are
+    /// no fonts. Returns whether the work was started (false: done or under way).
+    pub fn precache_font(&mut self, t: &TextureSource, cells: Vec<crate::render::text_edges::Cell>) -> bool {
         let masks = [t.format[4], t.format[5], t.format[6], t.format[7]];
         if masks[3] == 0 {
             return false;
@@ -2521,20 +2522,20 @@ impl Renderer {
         if self.fonts.contains_key(&key) {
             return false;
         }
-        self.start_font(key, argb, w, h);
+        self.start_font(key, argb, w, h, cells);
         true
     }
 
-    /// A thread works out the fields of the font texels `argb` (`key`), unless already done or
-    /// under way.
-    fn start_font(&mut self, key: u64, argb: Vec<u32>, width: usize, height: usize) {
+    /// A thread works out the fields of the font texels `argb` (`key`) and its `cells`, unless
+    /// already done or under way.
+    fn start_font(&mut self, key: u64, argb: Vec<u32>, width: usize, height: usize, cells: Vec<crate::render::text_edges::Cell>) {
         if self.fonts.contains_key(&key) {
             return;
         }
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             crate::render::text_edges::utility_priority();
-            let _ = send.send(crate::render::text_edges::font_fields(&argb, width, height));
+            let _ = send.send(crate::render::text_edges::font_fields(&argb, width, height, &cells));
         });
         self.fonts.insert(key, FontMaking::Pending(receive, width, height));
     }

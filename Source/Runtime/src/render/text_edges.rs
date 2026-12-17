@@ -9,31 +9,50 @@
 //! of uneven width.
 //!
 //! **The change:** while `draw_menu_char` runs (a replacement hook around the original), the
-//! texture the renderer draws with is marked a font (render/renderer.rs, `TextureCopies::font`). From
-//! the font's own texels (`font_fields`) we make two signed distance fields, `SCALE` times as
-//! large as the texture: the shape (alpha's 0.5 level) and the fill (where the white fill meets
-//! the outline), and measure the font's fill and outline colours. The shader (`fragment_3d`,
-//! `texture_alpha` 3) draws each field's zero level as an edge one screen pixel wide, whatever the
-//! magnification, the outline between them in its colour: clean edges and an outline of even
-//! width.
+//! texture the renderer draws with is marked a font (render/renderer.rs, `TextureCopies::font`).
+//! For it (`font_fields`) we make two signed distance fields, `SCALE` times as large as the
+//! texture: the shape and the fill (the shape less the outline's width, measured where the
+//! texels' white fill meets their outline), and measure the font's fill and outline colours. The
+//! shader (`fragment_3d`, `texture_alpha` 3) draws each field's zero level as an edge one screen
+//! pixel wide, whatever the magnification, the outline between them in its colour: clean edges
+//! and an outline of even width.
 //!
-//! **Made ahead:** the fields take some 35 ms (on all cores; 235 ms on one, a stall at the first
-//! damage number of a battle). The game makes its fonts with `menu_font_new` (`3d_msg` at its
+//! **Oswald's letters** (`--no-battle-text-font` for the game's shapes): traced from 25 texels
+//! and 16 alpha levels, the game's letters kept their steps on diagonals and curves however
+//! smooth the edge drawn ("z", "w"). So the shape in each character's cell (the font's table,
+//! `MenuFontCell`) is Oswald's letter, a condensed grotesque like the game's, drawn into the cell
+//! at the size and place of the game's letter (`glyph_field`); the outline's width and the
+//! colours still come from the texels, and a cell Oswald can't fill keeps the game's shape.
+//!
+//! **Made ahead:** the fields take some tens of milliseconds on all cores (`PERFORMANCE.md`,
+//! "Hitches"; several times that on one, a stall at the first damage number of a battle). The game makes its fonts with `menu_font_new` (`3d_msg` at its
 //! start-up load, `3d_menu` with the main menu), each with two textures that `set_texture` only
 //! loads at their first use. Our hook on it notes the textures and starts their fields at once
 //! (`precache_fonts`), loading the textures with the game's own loader as that first use would;
 //! every loading screen does the same for any not made yet. The renderer keeps the fields by
 //! the texels' hash for the whole run (render/renderer.rs, `Renderer::fonts`).
 
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, VariableFont, point};
 use bridge::canvas::{MenuFont, draw_menu_char, menu_font_new};
 use bridge::renderer::{TEXTURE_SLOT_COUNT, TEXTURE_SLOTS, TextureRecord, texture_load};
 use bridge::{Flow, GameStr};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The font textures `menu_font_new` loaded: number and file name (a slot freed or given to
-/// another texture since is skipped).
-static FONT_TEXTURES: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+/// The font textures `menu_font_new` loaded: number, file name (a slot freed or given to
+/// another texture since is skipped) and the cells the font draws from it.
+static FONT_TEXTURES: Mutex<Vec<(u32, String, Vec<Cell>)>> = Mutex::new(Vec::new());
+
+/// A character's cell in a font texture (`MenuFontCell`): the character it draws (in the
+/// release's code page) and the texels its square shows, `x .. x + width`, `y .. y + height`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    pub char: char,
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
 
 /// The sharp edges are on: Direct3D on Metal, not `--no-crisp-text`.
 fn enabled() -> bool {
@@ -51,14 +70,35 @@ pub fn font_new(this: MenuFont, name: GameStr, width: u32, height: u32, size: i3
         let mut fonts = FONT_TEXTURES.lock().expect("font textures");
         for number in [this.first_texture().get(), this.second_texture().get()] {
             if let Some(name) = slot_name(number) {
-                if !fonts.iter().any(|(n, s)| (*n, s) == (number, &name)) {
-                    fonts.push((number, name));
+                if !fonts.iter().any(|(n, s, _)| (*n, s) == (number, &name)) {
+                    fonts.push((number, name, cells(this, number)));
                 }
             }
         }
     }
     precache_fonts();
     Flow::Done(font)
+}
+
+/// The cells `font` draws its characters from in texture `number`, those of characters the
+/// release's code page has (none with `--no-battle-text-font`: the fields follow the game's
+/// letters).
+fn cells(font: MenuFont, number: u32) -> Vec<Cell> {
+    let state = crate::state();
+    if state.original_battle_font {
+        return Vec::new();
+    }
+    let (texture_width, texture_height) = (font.texture_width().get() as usize, font.texture_height().get() as usize);
+    (0..=255u8)
+        .filter_map(|code| {
+            let cell = font.cell(code as u32);
+            let char = state.texts.character(code).filter(|&c| c != ' ')?;
+            let (x, y) = (cell.x().get() as usize, cell.y().get() as usize);
+            let (width, height) = (cell.width().get() as usize, cell.height().get() as usize);
+            let inside = width > 0 && height > 0 && x + width <= texture_width && y + height <= texture_height;
+            (cell.texture().get() == number && inside).then_some(Cell { char, x, y, width, height })
+        })
+        .collect()
 }
 
 /// A texture slot's record; None for no texture or an empty slot.
@@ -83,7 +123,7 @@ pub fn precache_fonts() {
         return;
     }
     let fonts = FONT_TEXTURES.lock().expect("font textures").clone();
-    for (number, name) in fonts {
+    for (number, name, cells) in fonts {
         if slot_name(number).as_ref() != Some(&name) {
             continue;
         }
@@ -103,8 +143,9 @@ pub fn precache_fonts() {
         }) else {
             continue;
         };
-        if dd.metal.as_mut().is_some_and(|r| r.precache_font(&source)) {
-            eprintln!("gorky17: text edges: font texture {name} ({number}): fields started ahead");
+        let count = cells.len();
+        if dd.metal.as_mut().is_some_and(|r| r.precache_font(&source, cells)) {
+            eprintln!("gorky17: text edges: font texture {name} ({number}): fields started ahead, {count} characters in Oswald");
         }
     }
 }
@@ -163,8 +204,9 @@ pub struct FontFields {
     pub outline_width: f32,
 }
 
-/// A font texture's fields from its texels (`argb`, 0xAARRGGBB, width × height).
-pub fn font_fields(argb: &[u32], width: usize, height: usize) -> FontFields {
+/// A font texture's fields from its texels (`argb`, 0xAARRGGBB, width × height), the shape in
+/// the `cells` given from Oswald's letters (`glyph_field`).
+pub fn font_fields(argb: &[u32], width: usize, height: usize, cells: &[Cell]) -> FontFields {
     let alpha: Vec<f32> = argb.iter().map(|p| (p >> 24) as f32 / 255.0).collect();
     let rgb = |p: u32| [(p >> 16 & 0xff) as f32 / 255.0, (p >> 8 & 0xff) as f32 / 255.0, (p & 0xff) as f32 / 255.0];
     let luma = |p: u32| {
@@ -202,14 +244,18 @@ pub fn font_fields(argb: &[u32], width: usize, height: usize) -> FontFields {
         .iter()
         .map(|&p| if !outlined { (p >> 24) as f32 / 255.0 } else if p >> 24 < 128 { 0.0 } else { ((luma(p) - lo) / (hi - lo)).clamp(0.0, 1.0) })
         .collect();
-    // The two fields are independent: worked out side by side (each also splits into bands).
-    let (shape, filled) = std::thread::scope(|s| {
+    // The fields are independent: worked out side by side (each also splits into bands).
+    let (shape, filled, glyphs) = std::thread::scope(|s| {
         let shape = s.spawn(|| {
             utility_priority();
             distance_field(&alpha, width, height)
         });
+        let glyphs = s.spawn(|| {
+            utility_priority();
+            glyph_field(&alpha, width, height, cells)
+        });
         let filled = distance_field(&fillness, width, height);
-        (shape.join().expect("distance field thread"), filled)
+        (shape.join().expect("distance field thread"), filled, glyphs.join().expect("glyph field thread"))
     });
     let w = width * SCALE;
     let mut depths: Vec<f32> = (0..filled.len() - 1)
@@ -218,6 +264,16 @@ pub fn font_fields(argb: &[u32], width: usize, height: usize) -> FontFields {
         .collect();
     depths.sort_by(f32::total_cmp);
     let outline_width = if outlined { depths.get(depths.len() / 2).copied().unwrap_or(0.0).max(0.0) } else { 0.0 };
+    // The outline's width comes from the game's letters; inside the cells with Oswald's letters
+    // the shape is theirs.
+    let mut shape = shape;
+    if let Some((glyphs, replaced)) = glyphs {
+        for ((s, g), r) in shape.iter_mut().zip(glyphs).zip(replaced) {
+            if r {
+                *s = g;
+            }
+        }
+    }
     let filled: Vec<f32> = shape.iter().map(|&d| d - outline_width).collect();
     let byte = |d: f32| (128.0 + d * UNITS_PER_TEXEL).round().clamp(0.0, 255.0) as u32;
     let texels = shape.iter().zip(&filled).map(|(&s, &f)| byte(s) << 24 | byte(f) << 16).collect();
@@ -229,16 +285,23 @@ pub fn font_fields(argb: &[u32], width: usize, height: usize) -> FontFields {
 /// 0.5, the exact Euclidean distances to the other side, smoothed (`SMOOTHING`), then averaged
 /// down.
 fn distance_field(value: &[f32], width: usize, height: usize) -> Vec<f32> {
-    let (fw, fh) = (width * FINE, height * FINE);
     let fine = catmull_rom(value, width, height, FINE);
     let inside: Vec<bool> = fine.iter().map(|&v| v >= 0.5).collect();
     drop(fine);
+    field_of(&inside, width, height, SMOOTHING)
+}
+
+/// The signed distance (in texels, positive inside) to the edge of `inside` (`FINE` times the
+/// texture's width × height), smoothed by `smoothing` texels and averaged down to `SCALE`
+/// times the texture's size.
+fn field_of(inside: &[bool], width: usize, height: usize, smoothing: f32) -> Vec<f32> {
+    let (fw, fh) = (width * FINE, height * FINE);
     let (to_outside, to_inside) = std::thread::scope(|s| {
         let to_outside = s.spawn(|| {
             utility_priority();
-            distances(&inside, fw, fh, true)
+            distances(inside, fw, fh, true)
         });
-        let to_inside = distances(&inside, fw, fh, false);
+        let to_inside = distances(inside, fw, fh, false);
         (to_outside.join().expect("distance thread"), to_inside)
     });
     // The boundary lies half a fine pixel from the pixels on either side of it.
@@ -249,7 +312,7 @@ fn distance_field(value: &[f32], width: usize, height: usize) -> Vec<f32> {
             *o = if inside[i] { to_outside[i] - 0.5 } else { 0.5 - to_inside[i] } / FINE as f32;
         }
     });
-    gaussian(&mut field, fw, fh, SMOOTHING * FINE as f32);
+    gaussian(&mut field, fw, fh, smoothing * FINE as f32);
     let step = FINE / SCALE;
     let (ow, oh) = (width * SCALE, height * SCALE);
     let mut out = vec![0f32; ow * oh];
@@ -266,6 +329,101 @@ fn distance_field(value: &[f32], width: usize, height: usize) -> Vec<f32> {
         }
     });
     out
+}
+
+/// Oswald (a variable font, weights 200-700; SIL OFL): a tall, condensed grotesque like the
+/// game's battle letters, with Latin's accented letters and Cyrillic (every GOG release).
+const OSWALD: &[u8] = include_bytes!("../../fonts/Oswald/Oswald[wght].ttf");
+/// Oswald's weight: its letters are the game's whole letters, fill and outline together.
+const WEIGHT: f32 = 700.0;
+/// A letter of Oswald's narrower than the game's is widened by this part of the difference, up
+/// to `MOST_WIDENED` times its width (Oswald's "w" is much narrower: it left a gap in the
+/// game's spacing), so its strokes stay about as heavy as the others'.
+const WIDEN: f32 = 0.7;
+const MOST_WIDENED: f32 = 1.3;
+/// Oswald's letters' field is smoothed only over the fine grid's steps (texels).
+const GLYPH_SMOOTHING: f32 = 0.1;
+
+fn oswald() -> &'static FontRef<'static> {
+    static FACE: OnceLock<FontRef<'static>> = OnceLock::new();
+    FACE.get_or_init(|| {
+        let mut face = FontRef::try_from_slice(OSWALD).expect("Oswald is a font");
+        face.set_variation(b"wght", WEIGHT);
+        face
+    })
+}
+
+/// The game's letter in a cell: the box of its texels at least half opaque (left, top, right,
+/// bottom, at the texels' edges); None for an empty cell.
+fn ink(alpha: &[f32], width: usize, cell: &Cell) -> Option<[f32; 4]> {
+    let mut b: Option<[usize; 4]> = None;
+    for y in cell.y..cell.y + cell.height {
+        for x in cell.x..cell.x + cell.width {
+            if alpha[y * width + x] >= 0.5 {
+                b = Some(b.map_or([x, y, x, y], |[x0, y0, x1, y1]| [x0.min(x), y0.min(y), x1.max(x), y1.max(y)]));
+            }
+        }
+    }
+    b.map(|[x0, y0, x1, y1]| [x0 as f32, y0 as f32, x1 as f32 + 1.0, y1 as f32 + 1.0])
+}
+
+/// The shape's field of Oswald's letters drawn into their cells (`font_fields`), with which of
+/// its pixels lie in such a cell; None when no cell gets one. All letters are drawn at one
+/// size, as tall and as wide as the game's on the whole (the median over the cells), on one
+/// baseline (the median of where each game letter's box puts it), each centred across its game
+/// letter's box, narrowed where it would be wider and widened a little where narrower (`WIDEN`). A cell keeps the game's letter if it is
+/// empty, Oswald lacks its character, or another character shares it.
+fn glyph_field(alpha: &[f32], width: usize, height: usize, cells: &[Cell]) -> Option<(Vec<f32>, Vec<bool>)> {
+    let face = oswald();
+    let same_place = |a: &Cell, b: &Cell| (a.x, a.y, a.width, a.height) == (b.x, b.y, b.width, b.height);
+    // Each letter: its cell, the game's box and Oswald's (font units, y up).
+    let letters: Vec<(Cell, [f32; 4], GlyphId, [f32; 4])> = cells
+        .iter()
+        .filter(|c| cells.iter().filter(|o| same_place(c, o)).count() == 1)
+        .filter_map(|c| {
+            let ink = ink(alpha, width, c)?;
+            let id = face.glyph_id(c.char);
+            let b = face.outline(id).filter(|_| id.0 != 0)?.bounds;
+            let g = [b.min.x.min(b.max.x), b.min.y.min(b.max.y), b.min.x.max(b.max.x), b.min.y.max(b.max.y)];
+            (g[2] > g[0] && g[3] > g[1]).then_some((*c, ink, id, g))
+        })
+        .collect();
+    if letters.is_empty() {
+        return None;
+    }
+    let median = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    };
+    // Texels per font unit, across and down.
+    let across = median(letters.iter().map(|(_, i, _, g)| (i[2] - i[0]) / (g[2] - g[0])).collect());
+    let down = median(letters.iter().map(|(_, i, _, g)| (i[3] - i[1]) / (g[3] - g[1])).collect());
+    // The baseline in texels below a cell's top: by the game box's top and by its bottom.
+    let baseline = median(letters.iter().map(|(c, i, _, g)| (i[1] + g[3] * down + i[3] + g[1] * down) / 2.0 - c.y as f32).collect());
+    let fw = width * FINE;
+    let mut inside = vec![false; fw * height * FINE];
+    let (sw, sh) = (width * SCALE, height * SCALE);
+    let mut replaced = vec![false; sw * sh];
+    let (fine, units) = (FINE as f32, face.height_unscaled());
+    for (c, i, id, g) in &letters {
+        let fits = (i[2] - i[0]) / (g[2] - g[0]);
+        let across = if fits < across { fits } else { (across + (fits - across) * WIDEN).min(across * MOST_WIDENED) };
+        let origin = point(fine * ((i[0] + i[2]) / 2.0 - (g[0] + g[2]) / 2.0 * across), fine * (c.y as f32 + baseline));
+        let glyph = id.with_scale_and_position(PxScale { x: fine * across * units, y: fine * down * units }, origin);
+        let Some(outlined) = face.outline_glyph(glyph) else { continue };
+        let b = outlined.px_bounds();
+        let (x0, y0, x1, y1) = ((c.x * FINE) as i64, (c.y * FINE) as i64, ((c.x + c.width) * FINE) as i64, ((c.y + c.height) * FINE) as i64);
+        outlined.draw(|x, y, coverage| {
+            let (x, y) = (b.min.x as i64 + x as i64, b.min.y as i64 + y as i64);
+            if coverage >= 0.5 && (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                inside[y as usize * fw + x as usize] = true;
+            }
+        });
+        for y in c.y * SCALE..(c.y + c.height) * SCALE {
+            replaced[y * sw + c.x * SCALE..][..c.width * SCALE].fill(true);
+        }
+    }
+    Some((field_of(&inside, width, height, GLYPH_SMOOTHING), replaced))
 }
 
 /// Runs `f(first_row, rows)` over `data`'s rows (`row_len` values each) split into one band of
@@ -463,7 +621,7 @@ mod tests {
                 a << 24 | c << 16 | c << 8 | c
             })
             .collect();
-        let f = font_fields(&argb, n, n);
+        let f = font_fields(&argb, n, n, &[]);
         assert!(f.fill[0] > 0.95 && (f.outline[0] - 0x60 as f32 / 255.0).abs() < 0.02, "{:?} {:?}", f.fill, f.outline);
         assert!(f.fill[3] > 0.99 && f.outline[3] > 0.5 && f.outline[3] < 1.0, "opacity {} {}", f.fill[3], f.outline[3]);
         let s = SCALE as f32;
@@ -486,6 +644,33 @@ mod tests {
             assert!((shape - r).abs() < 0.35, "shape edge at {shape} (angle {angle})");
             assert!((fill - (r - 1.5)).abs() < 0.5, "fill edge at {fill} (angle {angle})");
         }
+    }
+
+    /// Oswald has every letter of every GOG release's code page (as the pixel fonts' replacements,
+    /// render/fonts.rs), else that release's letter would keep the game's shape.
+    #[test]
+    fn oswald_has_the_letters_of_every_release() {
+        let letters = ('!'..='~').chain('À'..='ÿ').chain("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".chars()).chain('А'..='я').chain(['Ё', 'ё']);
+        for c in letters.filter(|c| !['×', '÷'].contains(c)) {
+            assert_ne!(oswald().glyph_id(c).0, 0, "Oswald lacks {c}");
+        }
+    }
+
+    /// Oswald's "I" (a plain bar) in a cell whose game letter is a bar 4 × 20 texels: its shape
+    /// field crosses zero at the game bar's edges, and only the cell's pixels take it.
+    #[test]
+    fn glyphs_take_the_game_letters_place() {
+        let n = 32;
+        let alpha: Vec<f32> = (0..n * n).map(|i| if (14..18).contains(&(i % n)) && (5..25).contains(&(i / n)) { 1.0 } else { 0.0 }).collect();
+        let cell = Cell { char: 'I', x: 4, y: 2, width: 24, height: 28 };
+        let (field, replaced) = glyph_field(&alpha, n, n, &[cell]).expect("a letter");
+        let s = SCALE as f32;
+        let at = |x: f32, y: f32| field[(y * s - 0.5).round() as usize * n * SCALE + (x * s - 0.5).round() as usize];
+        for (x, y) in [(14.0, 15.0), (18.0, 15.0), (16.0, 5.0), (16.0, 25.0)] {
+            assert!(at(x, y).abs() < 0.3, "{x},{y}: {}", at(x, y));
+        }
+        assert!(at(16.0, 15.0) > 1.5 && at(10.0, 15.0) < -3.0);
+        assert!(replaced[(10 * SCALE) * n * SCALE + 10 * SCALE] && !replaced[SCALE * n * SCALE + SCALE]);
     }
 
     /// The distance transform against brute force.

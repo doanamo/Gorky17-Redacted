@@ -238,6 +238,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "battle-text-font",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Draws the crisp battle texts in Oswald, a smooth font in the game's style. Off: the game's own letter shapes, whose diagonals and curves show steps.",
+    },
+    Setting {
+        section: "Picture",
         name: "smooth-fonts",
         default: "true",
         kind: Kind::Switch,
