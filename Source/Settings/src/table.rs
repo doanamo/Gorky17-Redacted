@@ -805,13 +805,6 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Input",
-        name: "comparison-shots",
-        default: "true",
-        kind: Kind::Switch,
-        description: "F2 saves two screenshots of the same moment into the Screenshots folder beside your saves: the game as you see it, and as the original game draws it (its own software renderer, 640×480, without the port's improvements). F3 saves only the look on screen. F1 switches the screen between the two looks. Off: F1, F2 and F3 go to the game.",
-    },
-    Setting {
-        section: "Input",
         name: "start-in-original-look",
         default: "false",
         kind: Kind::Switch,

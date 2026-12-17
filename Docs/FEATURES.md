@@ -8,7 +8,8 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 
 ## Mac port
 - **Mac window**: titled "Gorky 17 Redacted Unofficial v" and the version, named "Gorky 17" in the Dock and menu bar, any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.ini`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).
-- **Name and version in the menu**: "redacted unofficial" in the bottom left corner and the version ("v" and the number) in the bottom right of the menu screen, with the menu's shadows, seen in full screen too. `version_label.rs`. Off: none.
+- **Look and version in the menu**: "redacted improved - f1 to toggle" (or "redacted original" in the original's look) in the bottom left corner and the version ("v" and the number) in the bottom right of the menu screen, with the menu's shadows. `version_label.rs`. Off: none.
+- **Comparison screenshots**: F2 saves the moment as you see it and as the original draws it (640×480 software renderer) into `Saves/Screenshots/`, F3 only the look shown; F1 fades to the other look and names it. `original_look.rs`. Off: none (`--start-in-original-look`).
 - **Settings file**: `Saves/Settings.ini`, written by the game and the launcher, explains each setting and its default; only changed ones get a value, so the rest follow new defaults. `--no-settings`: the original game; the command line wins. `settings.rs`, `registry.rs` (`Registry.ini`). Off: none.
 - **Launcher**: `Build/Launcher` checks the game and soundtrack folders, extracts the game from GOG's Windows installer into the project's `Game/` (through innoextract), shows the settings in tabs, marks those changed with a Revert button each (not the folders), starts the game (full screen or a window), loads or deletes a save from its Saves tab (loading skips the intro videos and the main menu; each save shows the screen as it was saved, widescreen too, its name, time and the build that wrote it, its commit followed by the port's version) and plays a battle replay from any turn. `Source/Launcher`. Off: none.
 - **Game and soundtrack folders**: the game's files and GOG's soundtrack may lie anywhere, chosen in the launcher (from the project's folder or a full path; none until chosen); the saves and settings stay put. `main.rs`. Off: none (`--game-folder`, `--soundtrack-folder`).
@@ -83,7 +84,6 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Input
 - **Music off and on**: Cmd+M fades the music out or back in over a quarter of a second; effects, speech and videos keep playing. `audio.rs`. Off: `--no-music-toggle`.
 - **Quick save and load**: F5/Cmd+S and F9/Cmd+L, slot 31, with a fading toast, in the release's language. `quick_save.rs`. Off: `--no-quick-save` (no slot 31 either).
-- **Comparison screenshots**: F2 saves the moment as you see it and as the original draws it (640×480 software renderer) into `Saves/Screenshots/`, F3 only the look shown; F1 fades to the other look and names it. `original_look.rs`. Off: `--no-comparison-shots` (`--start-in-original-look`).
 - **Trackpad scrolling**: two fingers on the trackpad (or a mouse wheel) scroll the list under the pointer, following the fingers a row at a time: load and save menus, the bag, the item grid, weapon skills, the battle summary. `scroll_pan.rs`. Off: `--no-trackpad-scrolling`.
 
 ## Interface

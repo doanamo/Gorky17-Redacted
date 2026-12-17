@@ -18,9 +18,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use winit::keyboard::KeyCode;
 
-/// The keys are on (the setting `comparison-shots`, main.rs); off, F1, F2 and F3 go to the game.
-pub static ENABLED: AtomicBool = AtomicBool::new(false);
-
 /// F2 was pressed: the next frame drawn is saved twice.
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 /// F3 was pressed: the next frame drawn is saved in the look shown.
@@ -31,9 +28,6 @@ static SWITCH: AtomicBool = AtomicBool::new(false);
 /// A key event of the window or of a script: true when it is ours (F1, F2, F3) and so not for the
 /// game.
 pub fn key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
-    if !ENABLED.load(Ordering::Relaxed) {
-        return false;
-    }
     let request = match code {
         KeyCode::F2 => &REQUESTED,
         KeyCode::F3 => &REQUESTED_SHOWN,

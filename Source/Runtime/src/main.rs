@@ -865,7 +865,6 @@ fn main() {
     platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
     platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
-    game::menus::comparison_shots::ENABLED.store(on("--comparison-shots"), Relaxed);
     if on("--start-in-original-look") {
         render::original_look::start_live();
     }

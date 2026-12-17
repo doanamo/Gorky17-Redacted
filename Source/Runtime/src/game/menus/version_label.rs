@@ -1,6 +1,8 @@
-//! version_label.rs: "redacted unofficial" in the bottom left corner and the version ("v0.1") in
-//! the bottom right corner of the menu screen (the main menu, its submenus and the Escape menu),
-//! so the port and its version show in full screen too, where the window's title bar does not.
+//! version_label.rs: the look shown and its key in the bottom left corner ("redacted improved -
+//! f1 to toggle", or "redacted original - f1 to toggle" while the window shows the original's look,
+//! comparison_shots.rs) and the version ("v0.1") in the bottom right corner of the menu screen (the
+//! main menu, its submenus and the Escape menu), so the port and its version show in full screen
+//! too, where the window's title bar does not.
 //!
 //! Drawn as the menu draws its items: first the shadow (the text in white with blend mode 3,
 //! which darkens, at the point moved away from the mouse as `menu_shadow_offset`, `f_00416270`,
@@ -12,9 +14,10 @@
 //!
 //! The menu's font ("3d_menu") has lower-case letters and digits only (its items are all lower
 //! case, plus the Polish letters): a character it lacks is drawn as nothing, with no width. So
-//! the name is lower case, and each of the version's dots is the dot of the font's "i": the
-//! quad `draw_menu_text` gives `draw_sprite` for "i" is kept instead of drawn (`capture`, from
-//! the hook), then only its top part, the dot, is drawn, moved down onto the letters' line.
+//! the labels are lower case, and each dot and dash is the dot of the font's "i": the quad
+//! `draw_menu_text` gives `draw_sprite` for "i" is kept instead of drawn (`capture`, from the
+//! hook), then only its top part, the dot, is drawn, moved down onto the letters' line (a dot) or
+//! to the middle of the small letters and stretched wide (a dash).
 
 use bridge::canvas::{MenuFont, draw_menu_text, menu_text_width};
 use bridge::input::{MOUSE_X, MOUSE_Y};
@@ -25,7 +28,9 @@ use bridge::with_game_str;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const NAME: &str = "redacted unofficial";
+/// The left label in the port's look and in the original's.
+const IMPROVED: &str = "redacted improved - f1 to toggle";
+const ORIGINAL: &str = "redacted original - f1 to toggle";
 /// Both labels: scale, margin from the frame's sides and bottom, y (the text's line: at this
 /// scale the letters end 2 pixels above it, as measured on screenshots), grey (additive, so
 /// darker is fainter).
@@ -35,9 +40,18 @@ const Y: f32 = crate::game::widescreen::HEIGHT as f32 - MARGIN + 2.0;
 const GREY: u32 = 0xa0;
 /// A dot: the dot of the font's own "i" (the top `DOT_PART` of its letter), moved down by
 /// `DOT_DROP` of the letter's height onto the letters' line, with this much room each side.
+/// A dash: that dot `DASH_STRETCH` times as wide, moved down by `DASH_DROP`, with a word's space
+/// and `DASH_ROOM` each side (the spaces around it in the text, laid out here: the font's measure
+/// of a space at the end of a piece leaves a gap far wider than between words). The next letter
+/// starts closer to its measured start than the last one ends to its measured end: the dash sits
+/// `DASH_LEFT` left of its middle.
 const DOT_PART: f32 = 0.28;
 const DOT_DROP: f32 = 0.5;
 const DOT_ROOM: f32 = 1.5;
+const DASH_STRETCH: f32 = 6.0;
+const DASH_DROP: f32 = 0.33;
+const DASH_ROOM: f32 = 2.0;
+const DASH_LEFT: f32 = 1.5;
 
 /// While set, `draw_sprite` (hooks.rs) keeps its quad in `QUAD` instead of drawing it.
 static CAPTURE: AtomicBool = AtomicBool::new(false);
@@ -73,26 +87,45 @@ fn width(font: MenuFont, text: &str, scale: f32) -> f32 {
     with_game_str(text.as_bytes(), |text| menu_text_width(font, text) as f32 * scale)
 }
 
-/// A piece of a label: text centred on x, or a dot centred on x.
+/// A piece of a label: text centred on x, or a dot or a dash centred on x.
 enum Piece {
     Text(f32, String),
     Dot(f32),
+    Dash(f32),
 }
 
-/// The pieces of `text` from x 0, each "." a dot, and the whole width.
+/// The pieces of `text` from x 0, each "." a dot and each "-" a dash, and the whole width.
 fn layout(font: MenuFont, text: &str) -> (Vec<Piece>, f32) {
-    let dot = width(font, "i", SCALE) * 0.5 + 2.0 * DOT_ROOM;
+    let mark = width(font, "i", SCALE) * 0.5;
+    let space = width(font, "a a", SCALE) - width(font, "aa", SCALE);
+    let (dot, dash) = (mark + 2.0 * DOT_ROOM, 2.0 * (space + DASH_ROOM));
     let mut pieces = Vec::new();
     let mut x = 0.0;
-    for (i, part) in text.split('.').enumerate() {
-        if i > 0 {
-            pieces.push(Piece::Dot(x + dot / 2.0));
-            x += dot;
+    let mut part = String::new();
+    let flush = |part: &mut String, pieces: &mut Vec<Piece>, x: &mut f32| {
+        if !part.is_empty() {
+            let w = width(font, part, SCALE);
+            pieces.push(Piece::Text(*x + w / 2.0, std::mem::take(part)));
+            *x += w;
         }
-        let w = width(font, part, SCALE);
-        pieces.push(Piece::Text(x + w / 2.0, part.to_string()));
-        x += w;
+    };
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '.' | '-' => {
+                if c == '-' {
+                    part.truncate(part.trim_end().len());
+                    while chars.next_if_eq(&' ').is_some() {}
+                }
+                flush(&mut part, &mut pieces, &mut x);
+                let w = if c == '.' { dot } else { dash };
+                pieces.push(if c == '.' { Piece::Dot(x + w / 2.0) } else { Piece::Dash(x + w / 2.0 - DASH_LEFT) });
+                x += w;
+            }
+            _ => part.push(c),
+        }
     }
+    flush(&mut part, &mut pieces, &mut x);
     (pieces, x)
 }
 
@@ -120,27 +153,33 @@ fn draw_label(font: MenuFont, text: &str, left: f32, right: bool) {
                 Piece::Text(x, part) => {
                     with_game_str(part.as_bytes(), |part| draw_menu_text(font, left + x + sx, Y + sy, part, SCALE, grey(level), 0));
                 }
-                Piece::Dot(x) => {
+                Piece::Dot(x) | Piece::Dash(x) => {
                     let Some((qx, qy, w, h, colour, u0, v0, u1, v1, flag)) = letter_i(font, left + x + sx, Y + sy, level) else { continue };
+                    let (stretch, drop) = match piece {
+                        Piece::Dash(_) => (DASH_STRETCH, DASH_DROP),
+                        _ => (1.0, DOT_DROP),
+                    };
                     let part = (h as f32 * DOT_PART).round() as i32;
-                    let drop = (h as f32 * DOT_DROP).round() as i32;
-                    draw_sprite(qx, qy + drop, w, part, colour, u0, v0, u1, v0 + (v1 - v0) * DOT_PART, flag);
+                    let drop = (h as f32 * drop).round() as i32;
+                    let wide = (w as f32 * stretch).round() as i32;
+                    draw_sprite(qx - (wide - w) / 2, qy + drop, wide, part, colour, u0, v0, u1, v0 + (v1 - v0) * DOT_PART, flag);
                 }
             }
         }
     }
 }
 
-/// Draws the two labels (after the logo, each frame of the menu screen; not in a picture in the
-/// original's look, render/original_look.rs).
+/// Draws the two labels (after the logo, each frame of the menu screen; in the window's original
+/// look too, but not in a screenshot's picture of it, render/original_look.rs).
 pub fn draw() {
-    if crate::render::original_look::drawing() {
+    use crate::render::original_look;
+    if original_look::drawing() && original_look::drawing_shot() {
         return;
     }
     let Some(font) = super::quick_save::font() else { return };
     let frame_width = crate::game::widescreen::wide_menu::frame_width();
     push_blend_mode();
-    draw_label(font, NAME, MARGIN, false);
+    draw_label(font, if original_look::drawing() { ORIGINAL } else { IMPROVED }, MARGIN, false);
     draw_label(font, &format!("v{}", settings::VERSION), frame_width as f32 - MARGIN, true);
     pop_blend_mode();
 }
