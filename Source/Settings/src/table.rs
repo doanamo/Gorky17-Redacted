@@ -406,13 +406,6 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
-        name: "steady-arrow-pulse",
-        default: "true",
-        kind: Kind::Switch,
-        description: "Pulses the facing arrows at the same speed at any frame rate. Off: as the original, faster at higher frame rates.",
-    },
-    Setting {
-        section: "Motion",
         name: "smooth-markers",
         default: "true",
         kind: Kind::Switch,
@@ -613,6 +606,13 @@ pub const SETTINGS: &[Setting] = &[
         default: "true",
         kind: Kind::Switch,
         description: "Attacks that strike twice (Garcia's two slashes, the Squeaker's double strike) deal half their damage at each strike, with a number for each. Off: as the original, all of it at the first.",
+    },
+    Setting {
+        section: "Fixes",
+        name: "steady-arrow-pulse",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Pulses the facing arrows as fast as the original at 30 frames a second, at any frame rate and in F1's original look. Off: as the original, faster at higher frame rates.",
     },
     Setting {
         section: "General",

@@ -33,7 +33,6 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Flames and state labels** over characters (burning, poisoned, ...) follow them as drawn, also while the camera moves. `screen_rects.rs`. Off: `--no-smooth-status`.
 - **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--no-smooth-projectiles`.
 - **Zoom** (Lucky's critical hits): the game's hardware zoom drawn on Metal at the window's size, blended. `zoom.rs`. Off: `--no-sharp-zoom`, `--no-smooth-camera`.
-- **Facing arrows** pulse by game time. `facing_arrows.rs`. Off: `--no-steady-arrow-pulse`.
 - **Interaction markers**: the pulsing arrows on places to examine or use grow and shrink smoothly, centred on their place (Metal). `area_markers.rs`. Off: `--no-smooth-markers`.
 - **Screen shake** by game time. `screen_shake.rs`. Off: `--no-steady-shakes`.
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--no-smooth-popups`.
@@ -142,6 +141,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Heal button**: out of battle the shut push button heals the party in one click, wasting no point (up to 20 HP short to keep a strong item), evenly, MacFadden's bonus counted, from the bags with most of each item; its tooltip shows the total. `walk_heal.rs`. Off: `--no-auto-heal-button`.
 - **Frozen in the status label**: a frozen character's label says so ("frozen", "zamrożony", in the release's language), alone or after its other states. `status_label.rs`, `texts.txt`. Off: `--no-frozen-label`.
 - **Typos fixed** in the game's own texts, certain ones only (Polish: the immunity and armour lines' "Osłona", "Środki medyczne…", "Shoggoth", eight dialogue lines, a Missile description). `texts.rs`, `texts.txt`. Off: `--no-fixed-texts`.
+- **Facing arrows at a steady speed**: the arrows around a hero being turned pulse as fast as the original at 30 frames a second, smooth between ticks, at any frame rate and in F1's original look (the original's sped up with the frame rate). `facing_arrows.rs`. Off: `--no-steady-arrow-pulse`.
 - **Software Renderer span patch**: the right patcher at 0x43d506 (the original stops at the copy check). `span_patch.rs`. Off: `--no-span-patch`.
 
 ## Replays
