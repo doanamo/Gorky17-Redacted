@@ -49,9 +49,10 @@ pub const CAPTION_POLAND: &str = "caption_poland";
 /// Every key the code uses.
 #[cfg(test)]
 const KEYS: [&str; 12] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, CAPTION_RUSSIA, CAPTION_POLAND];
-/// The keys drawn with the main menu's font, which has no capital letters.
+/// The keys drawn with the main menu's font, which has no capital letters (the menu's label draws
+/// its own F, version_label.rs).
 #[cfg(test)]
-const MENU_FONT_KEYS: [&str; 7] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE];
+const MENU_FONT_KEYS: [&str; 10] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, "improved_look", "original_look", "look_key"];
 
 /// The texts, built in.
 const FILE: &str = include_str!("texts.txt");
@@ -277,6 +278,7 @@ mod tests {
             assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: not in texts.txt");
         }
         for &(key, language, text) in lines.iter().filter(|l| MENU_FONT_KEYS.contains(&l.0)) {
+            let text = if key == "look_key" { text.replace('F', "") } else { text.to_string() };
             assert_eq!(text, text.to_lowercase(), "{key} {language}: the menu font has no capital letters");
         }
     }
@@ -288,9 +290,9 @@ mod tests {
         assert_eq!(Texts::for_language("ru").get(FROZEN), b"\xe7\xe0\xec\xee\xf0\xee\xe6\xe5\xed");
         assert_eq!(Texts::for_language("en").get(FROZEN), b"frozen");
         assert_eq!(Texts::for_language("xx").get(FROZEN), b"frozen");
-        // The looks' names: "original" translated, "redacted" (the port's name) the same everywhere.
-        assert_eq!(Texts::for_language("pl").get("original_look"), b"gorky 17 orygina\xb3");
-        assert_eq!(Texts::for_language("pl").get("redacted_look"), b"gorky 17 redacted");
+        // The looks' names and their key: "redacted" (the port's name) the same everywhere.
+        assert_eq!(Texts::for_language("pl").get("look_key"), b"prze\xb3\xb9cz klawiszem F1");
+        assert_eq!(Texts::for_language("pl").get("improved_look"), b"redacted ulepszony");
         assert_eq!(Texts::for_language("en").get("no such key"), b"no such key");
     }
 

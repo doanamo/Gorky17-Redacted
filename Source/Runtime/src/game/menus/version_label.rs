@@ -1,6 +1,7 @@
 //! version_label.rs: the look shown and its key in the bottom left corner ("redacted improved -
-//! f1 to toggle", or "redacted original - f1 to toggle" while the window shows the original's look,
-//! comparison_shots.rs) and the version ("v0.1") in the bottom right corner of the menu screen (the
+//! toggle with F1", or "redacted original - …" while the window shows the original's look,
+//! comparison_shots.rs; in the game's language, texts.txt) and the version ("v0.1") in the bottom
+//! right corner of the menu screen (the
 //! main menu, its submenus and the Escape menu), so the port and its version show in full screen
 //! too, where the window's title bar does not.
 //!
@@ -14,10 +15,11 @@
 //!
 //! The menu's font ("3d_menu") has lower-case letters and digits only (its items are all lower
 //! case, plus the Polish letters): a character it lacks is drawn as nothing, with no width. So
-//! the labels are lower case, and each dot and dash is the dot of the font's "i": the quad
-//! `draw_menu_text` gives `draw_sprite` for "i" is kept instead of drawn (`capture`, from the
+//! the labels are lower case but for F, and each dot and dash is the dot of the font's "i": the
+//! quad `draw_menu_text` gives `draw_sprite` for "i" is kept instead of drawn (`capture`, from the
 //! hook), then only its top part, the dot, is drawn, moved down onto the letters' line (a dot) or
-//! to the middle of the small letters and stretched wide (a dash).
+//! to the middle of the small letters and stretched wide (a dash). F is the font's "l" with two
+//! such bars (the font's "f" reads as a long s).
 
 use bridge::canvas::{MenuFont, draw_menu_text, menu_text_width};
 use bridge::input::{MOUSE_X, MOUSE_Y};
@@ -28,9 +30,6 @@ use bridge::with_game_str;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The left label in the port's look and in the original's.
-const IMPROVED: &str = "redacted improved - f1 to toggle";
-const ORIGINAL: &str = "redacted original - f1 to toggle";
 /// Both labels: scale, margin from the frame's sides and bottom, y (the text's line: at this
 /// scale the letters end 2 pixels above it, as measured on screenshots), grey (additive, so
 /// darker is fainter).
@@ -52,6 +51,19 @@ const DASH_STRETCH: f32 = 6.0;
 const DASH_DROP: f32 = 0.33;
 const DASH_ROOM: f32 = 2.0;
 const DASH_LEFT: f32 = 1.5;
+/// A capital F (the font's own "f" reads as a long s): the font's "l" with two bars, each the dot
+/// stretched, reaching right from the stem's middle: the top one `F_TOP_STRETCH` times as wide
+/// with its middle at `F_TOP` of the letter's height (from the top of its quad, where the "l"
+/// starts at 0.11 and ends at 0.67), the middle one at `F_MID`. The dot's middle is at `DOT_MIDDLE`
+/// of the letter's height. The letter takes the "l"'s width and `F_EXTRA` more, and a space before
+/// it `F_SPACE` (the "l"'s width has room enough on its left).
+const F_TOP: f32 = 0.15;
+const F_MID: f32 = 0.37;
+const DOT_MIDDLE: f32 = 0.17;
+const F_TOP_STRETCH: f32 = 4.5;
+const F_MID_STRETCH: f32 = 3.5;
+const F_EXTRA: f32 = 6.0;
+const F_SPACE: f32 = 2.0;
 
 /// While set, `draw_sprite` (hooks.rs) keeps its quad in `QUAD` instead of drawing it.
 static CAPTURE: AtomicBool = AtomicBool::new(false);
@@ -68,11 +80,11 @@ pub fn capture(quad: Quad) -> bool {
     true
 }
 
-/// The quad `draw_menu_text` would draw for "i" centred on x at y, in `level` (the font's
+/// The quad `draw_menu_text` would draw for the letter centred on x at y, in `level` (the font's
 /// texture is current afterwards).
-fn letter_i(font: MenuFont, x: f32, y: f32, level: u32) -> Option<Quad> {
+fn letter(font: MenuFont, letter: &[u8], x: f32, y: f32, level: u32) -> Option<Quad> {
     CAPTURE.store(true, Ordering::Relaxed);
-    with_game_str(b"i", |i| draw_menu_text(font, x, y, i, SCALE, grey(level), 0));
+    with_game_str(letter, |l| draw_menu_text(font, x, y, l, SCALE, grey(level), 0));
     CAPTURE.store(false, Ordering::Relaxed);
     QUAD.lock().unwrap().take()
 }
@@ -82,44 +94,58 @@ fn grey(level: u32) -> u32 {
     level << 16 | level << 8 | level
 }
 
-/// The width of `text` at `scale`.
-fn width(font: MenuFont, text: &str, scale: f32) -> f32 {
-    with_game_str(text.as_bytes(), |text| menu_text_width(font, text) as f32 * scale)
+/// The width of `text` (in the game's code page) at `scale`.
+fn width(font: MenuFont, text: &[u8], scale: f32) -> f32 {
+    with_game_str(text, |text| menu_text_width(font, text) as f32 * scale)
 }
 
-/// A piece of a label: text centred on x, or a dot or a dash centred on x.
+/// A piece of a label: text, a dot, a dash or a capital F, centred on x.
 enum Piece {
-    Text(f32, String),
+    Text(f32, Vec<u8>),
     Dot(f32),
     Dash(f32),
+    CapitalF(f32),
 }
 
-/// The pieces of `text` from x 0, each "." a dot and each "-" a dash, and the whole width.
-fn layout(font: MenuFont, text: &str) -> (Vec<Piece>, f32) {
-    let mark = width(font, "i", SCALE) * 0.5;
-    let space = width(font, "a a", SCALE) - width(font, "aa", SCALE);
-    let (dot, dash) = (mark + 2.0 * DOT_ROOM, 2.0 * (space + DASH_ROOM));
+/// The pieces of `text` (in the game's code page) from x 0, each "." a dot, each "-" a dash and
+/// each "F" a capital F, and the whole width.
+fn layout(font: MenuFont, text: &[u8]) -> (Vec<Piece>, f32) {
+    let mark = width(font, b"i", SCALE) * 0.5;
+    let space = width(font, b"a a", SCALE) - width(font, b"aa", SCALE);
+    let (dot, dash, capital_f) = (mark + 2.0 * DOT_ROOM, 2.0 * (space + DASH_ROOM), width(font, b"l", SCALE) + F_EXTRA);
     let mut pieces = Vec::new();
     let mut x = 0.0;
-    let mut part = String::new();
-    let flush = |part: &mut String, pieces: &mut Vec<Piece>, x: &mut f32| {
+    let mut part = Vec::new();
+    let flush = |part: &mut Vec<u8>, pieces: &mut Vec<Piece>, x: &mut f32| {
         if !part.is_empty() {
             let w = width(font, part, SCALE);
             pieces.push(Piece::Text(*x + w / 2.0, std::mem::take(part)));
             *x += w;
         }
     };
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut bytes = text.iter().copied().peekable();
+    while let Some(c) = bytes.next() {
         match c {
-            '.' | '-' => {
-                if c == '-' {
-                    part.truncate(part.trim_end().len());
-                    while chars.next_if_eq(&' ').is_some() {}
+            b'.' | b'-' | b'F' => {
+                // The spaces before a dash or an F, and after a dash, are laid out here (`DASH_ROOM`,
+                // `F_SPACE`).
+                let mut spaces = 0;
+                while c != b'.' && part.last() == Some(&b' ') {
+                    part.pop();
+                    spaces += 1;
+                }
+                if c == b'-' {
+                    spaces = 0;
+                    while bytes.next_if_eq(&b' ').is_some() {}
                 }
                 flush(&mut part, &mut pieces, &mut x);
-                let w = if c == '.' { dot } else { dash };
-                pieces.push(if c == '.' { Piece::Dot(x + w / 2.0) } else { Piece::Dash(x + w / 2.0 - DASH_LEFT) });
+                x += spaces as f32 * F_SPACE;
+                let (w, piece): (f32, fn(f32) -> Piece) = match c {
+                    b'.' => (dot, Piece::Dot),
+                    b'-' => (dash, |x| Piece::Dash(x - DASH_LEFT)),
+                    _ => (capital_f, Piece::CapitalF),
+                };
+                pieces.push(piece(x + w / 2.0));
                 x += w;
             }
             _ => part.push(c),
@@ -129,6 +155,28 @@ fn layout(font: MenuFont, text: &str) -> (Vec<Piece>, f32) {
     (pieces, x)
 }
 
+/// Draws the dot of the font's "i" centred on x at y (the letters' line), `stretch` times as
+/// wide and moved down by `drop` of the letter's height.
+fn draw_dot(font: MenuFont, x: f32, y: f32, level: u32, stretch: f32, drop: f32) {
+    let Some((qx, qy, w, h, colour, u0, v0, u1, v1, flag)) = letter(font, b"i", x, y, level) else { return };
+    let part = (h as f32 * DOT_PART).round() as i32;
+    let drop = (h as f32 * drop).round() as i32;
+    let wide = (w as f32 * stretch).round() as i32;
+    draw_sprite(qx - (wide - w) / 2, qy + drop, wide, part, colour, u0, v0, u1, v0 + (v1 - v0) * DOT_PART, flag);
+}
+
+/// Draws a capital F centred on x at y: the font's "l" as its stem, then the two bars.
+fn draw_capital_f(font: MenuFont, x: f32, y: f32, level: u32) {
+    let stem = x - F_EXTRA / 2.0;
+    let Some((qx, qy, w, h, colour, u0, v0, u1, v1, flag)) = letter(font, b"l", stem, y, level) else { return };
+    draw_sprite(qx, qy, w, h, colour, u0, v0, u1, v1, flag);
+    // The dot's visible width is about a sixth of the "i"'s quad, which is the "l"'s height too.
+    let bar = |stretch: f32| w as f32 * stretch / 6.0;
+    for (at, stretch) in [(F_TOP, F_TOP_STRETCH), (F_MID, F_MID_STRETCH)] {
+        draw_dot(font, stem + bar(stretch) / 2.0, y, level, stretch, at - DOT_MIDDLE);
+    }
+}
+
 /// The shadow's move for a text centred at (x, y): as `menu_shadow_offset`, away from the mouse.
 fn shadow_offset(x: f32, y: f32) -> (f32, f32) {
     let (strength, limit) = (MENU_SHADOW_STRENGTH.get(), MENU_SHADOW_LIMIT.get());
@@ -136,8 +184,9 @@ fn shadow_offset(x: f32, y: f32) -> (f32, f32) {
     (away(x, MOUSE_X.get()), away(y, MOUSE_Y.get()))
 }
 
-/// Draws `text` from `left` (or, with `right`, ending at `left`): its shadow, then the text.
-fn draw_label(font: MenuFont, text: &str, left: f32, right: bool) {
+/// Draws `text` (in the game's code page) from `left` (or, with `right`, ending at `left`): its
+/// shadow, then the text.
+fn draw_label(font: MenuFont, text: &[u8], left: f32, right: bool) {
     let (pieces, total) = layout(font, text);
     let left = if right { left - total } else { left };
     let (dx, dy) = shadow_offset(left + total / 2.0, Y);
@@ -148,22 +197,15 @@ fn draw_label(font: MenuFont, text: &str, left: f32, right: bool) {
             continue;
         }
         set_blend_mode(mode);
+        let (x0, y) = (left + sx, Y + sy);
         for piece in &pieces {
             match piece {
                 Piece::Text(x, part) => {
-                    with_game_str(part.as_bytes(), |part| draw_menu_text(font, left + x + sx, Y + sy, part, SCALE, grey(level), 0));
+                    with_game_str(part, |part| draw_menu_text(font, x0 + x, y, part, SCALE, grey(level), 0));
                 }
-                Piece::Dot(x) | Piece::Dash(x) => {
-                    let Some((qx, qy, w, h, colour, u0, v0, u1, v1, flag)) = letter_i(font, left + x + sx, Y + sy, level) else { continue };
-                    let (stretch, drop) = match piece {
-                        Piece::Dash(_) => (DASH_STRETCH, DASH_DROP),
-                        _ => (1.0, DOT_DROP),
-                    };
-                    let part = (h as f32 * DOT_PART).round() as i32;
-                    let drop = (h as f32 * drop).round() as i32;
-                    let wide = (w as f32 * stretch).round() as i32;
-                    draw_sprite(qx - (wide - w) / 2, qy + drop, wide, part, colour, u0, v0, u1, v0 + (v1 - v0) * DOT_PART, flag);
-                }
+                Piece::Dot(x) => draw_dot(font, x0 + x, y, level, 1.0, DOT_DROP),
+                Piece::Dash(x) => draw_dot(font, x0 + x, y, level, DASH_STRETCH, DASH_DROP),
+                Piece::CapitalF(x) => draw_capital_f(font, x0 + x, y, level),
             }
         }
     }
@@ -179,7 +221,9 @@ pub fn draw() {
     let Some(font) = super::quick_save::font() else { return };
     let frame_width = crate::game::widescreen::wide_menu::frame_width();
     push_blend_mode();
-    draw_label(font, if original_look::drawing() { ORIGINAL } else { IMPROVED }, MARGIN, false);
-    draw_label(font, &format!("v{}", settings::VERSION), frame_width as f32 - MARGIN, true);
+    let texts = &crate::state().texts;
+    let look = texts.get(if original_look::drawing() { "original_look" } else { "improved_look" });
+    draw_label(font, &[look, b" - ", texts.get("look_key")].concat(), MARGIN, false);
+    draw_label(font, format!("v{}", settings::VERSION).as_bytes(), frame_width as f32 - MARGIN, true);
     pop_blend_mode();
 }
