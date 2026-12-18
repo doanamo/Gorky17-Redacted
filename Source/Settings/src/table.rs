@@ -286,6 +286,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Draws each location's scenery from its whole map, enlarged and sharpened (MetalFX) once when the location loads, so it stays steady while the camera moves, and its animated parts (water) each frame picture once. Off: the visible part is enlarged again in every frame where it changes.",
     },
     Setting {
+        section: "Picture",
+        name: "full-colour",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Draws the scenery and the 3D textures in the full colours of the game's files, and smooths the steps of the scenery stored in 16 bits, so dark gradients show no bands. Off: as the original, 16-bit colours.",
+    },
+    Setting {
         section: "Textures",
         name: "perspective-textures",
         default: "true",

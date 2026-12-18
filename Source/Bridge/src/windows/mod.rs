@@ -52,6 +52,9 @@ unsafe extern "C-unwind" {
     /// native.o (generated_code.c): code the game generated at run time (pixel converters).
     fn rt_generated_code(c: *mut Cpu, addr: u32) -> i32;
     fn rt_generated_code_describe(addr: u32, out: *mut u8, size: i32) -> i32;
+    /// Before the converter runs: the 8-bit colours of the pixels it narrows to RGB 565 (0 for
+    /// any other converter), and the row's destination.
+    fn rt_generated_code_wide(c: *mut Cpu, addr: u32, destination: *mut u32, wide: *mut u32, capacity: u32) -> i32;
     /// native.o (threads.c): runs a thread's start function; 1 if it ended with ExitThread.
     fn rt_run_thread(c: *mut Cpu, start: u32) -> i32;
     /// native.o (threads.c): back to rt_run_thread of the calling thread.
@@ -130,6 +133,10 @@ pub struct Handlers {
     /// `--trace`: Windows' exception functions and the first call of each copied or generated
     /// code address are logged (the runtime logs the other Windows functions).
     pub trace: fn() -> bool,
+    /// A row the game's pixel converters narrow from 8 bits a channel to RGB 565 (a JPEG's rows,
+    /// a texture's palette entries): its destination address and each pixel's 8-bit colour
+    /// (0x00RRGGBB), given before the converter writes it (full_colour.rs).
+    pub wide_row: fn(u32, &[u32]),
 }
 
 static HANDLERS: OnceLock<Handlers> = OnceLock::new();
@@ -304,6 +311,14 @@ pub extern "C-unwind" fn rt_dispatch_external(c: *mut Cpu, addr: u32) {
                     eprintln!("{line}");
                 }
             }
+        }
+        // The widest row the game converts is a background JPEG's (1640 pixels); more is cut.
+        let mut wide = [0u32; 4096];
+        let mut destination = 0u32;
+        // SAFETY: `wide` holds `capacity` values; the C reads the converter and its arguments.
+        let n = unsafe { rt_generated_code_wide(c, addr, &mut destination, wide.as_mut_ptr(), wide.len() as u32) };
+        if n > 0 {
+            (handlers().wide_row)(destination, &wide[..n as usize]);
         }
         if unsafe { rt_generated_code(c, addr) } != 0 {
             return;

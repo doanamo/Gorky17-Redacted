@@ -34,7 +34,7 @@ use crate::platform::mac::cursor::Frame as SpriteFrame;
 use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
 use bridge::Flow;
 
-use crate::render::renderer::{Mem, Renderer};
+use crate::render::renderer::{widen565, Mem, Renderer};
 
 /// Pixels sampled across a whole picture for its key (a grid this many a side).
 const KEY_GRID: i32 = 64;
@@ -85,7 +85,7 @@ fn frame() -> Option<(Frame, &'static mut Renderer)> {
     let clip = [camera.clip_left().get(), camera.clip_top().get(), camera.clip_right().get(), camera.clip_bottom().get()];
     let renderer = s.ddraw.metal.as_mut().filter(|r| r.plane_wanted())?;
     let size = (w as usize, h as usize);
-    if !renderer.background_map(key, size, || picture(camera, w, h, Layer::Colours), || Some(picture(camera, w, h, Layer::Depths))) {
+    if !renderer.background_map(key, size, || colours(camera, w, h), || Some(picture(camera, w, h, Layer::Depths))) {
         return None;
     }
     Some((Frame { at, clip }, renderer))
@@ -300,6 +300,23 @@ fn key(camera: Camera, w: i32, h: i32) -> Option<u64> {
         }
     }
     Some(hash.finish())
+}
+
+/// The map's colours for the renderer (0xAARRGGBB): with `full-colour`, a JPEG's 8-bit colours
+/// where they were seen (full_colour.rs), and the rest, a .bkg's all, marked with alpha 0xfe as
+/// known only in 16 bits, for the renderer to smooth; without, the 565 values widened.
+fn colours(camera: Camera, w: i32, h: i32) -> Vec<u32> {
+    let pixels = picture(camera, w, h, Layer::Colours);
+    let alpha = if crate::state().full_colour { 0xfe00_0000 } else { 0xff00_0000 };
+    let mut out: Vec<u32> = pixels.iter().map(|&p| alpha | widen565(p)).collect();
+    if let (WHOLE_BACKGROUND, Some(whole)) = (camera.background_kind().get(), camera.background().get()) {
+        // Rows `w` pixels apart, as the JPEG loader wrote them.
+        let full = crate::render::full_colour::refine(whole.address(), &pixels, &mut out);
+        if crate::state().log_bridge {
+            eprintln!("bridge: background map {w}x{h}: {full} pixels in the JPEG's 8-bit colours");
+        }
+    }
+    out
 }
 
 /// The camera's picture `which` of the whole map, `w` × `h` 16-bit values (colours black, depths

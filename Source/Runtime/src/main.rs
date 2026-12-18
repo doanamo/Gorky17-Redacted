@@ -452,6 +452,9 @@ pub struct State {
     /// and upscaled with the frame, not drawn from its whole map upscaled once
     /// (render/background_plane.rs).
     pub upscale_whole_map: bool,
+    /// Backgrounds and textures in their files' 8-bit colours, the 16-bit maps smoothed
+    /// (render/full_colour.rs).
+    pub full_colour: bool,
     /// --no-smooth-scenery-animation: the location's animated scenery (background sprites, the
     /// water) steps from frame to frame as the game does, not crossfaded
     /// (render/background_plane.rs).
@@ -931,6 +934,7 @@ fn game() {
         before: platform::threads::switch_point,
         frame_extra: game::widescreen::frame_extra,
         trace: || state().trace,
+        wide_row: render::full_colour::wide_row,
     });
     bridge::windows::memory::reserve();
     let image = bridge::windows::memory::load(&exe);
@@ -1057,6 +1061,7 @@ fn game() {
         upscale_cursor: on("--upscale-cursor"),
         upscale_portraits: on("--upscale-portraits"),
         upscale_whole_map: on("--upscale-whole-map"),
+        full_colour: on("--full-colour"),
         smooth_scenery_animation: on("--smooth-scenery-animation"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),

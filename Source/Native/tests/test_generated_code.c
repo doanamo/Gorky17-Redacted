@@ -9,7 +9,9 @@
  * converter, the C runs it on random pixels, and the result must equal a reference computed
  * straight from the two format descriptions (not from the bytes). Also checked: the registers
  * the converter keeps, the stack, no writes outside the row, count 0, identical formats (the
- * game's ready-made copy functions, no generated code), and that a changed byte stops the program.
+ * game's ready-made copy functions, no generated code), that a changed byte stops the program,
+ * and the 8-bit colours rt_generated_code_wide reads for the two 8-bit-to-565 converters the
+ * game uses (JPEG rows, texture palettes), none for any other.
  *
  * Format description (40 dwords, what the generator reads): [0] bytes per pixel, [1] the value
  * the output starts from, [2] a palette's address (source only; 0 if none), four channels with
@@ -184,6 +186,54 @@ int main(void) {
         int good = 1;
         for (uint32_t i = 0; i < 256; i++) good &= M16(DST + 2 * i) == (uint16_t)((i >> 3) << 11 | (i >> 2) << 5 | (i >> 3));
         check("24-bit grey ramp to 565", good, "256 pixels");
+        uint32_t wide[256], destination = 0;
+        c.esp = STACK - 16;
+        int n = rt_generated_code_wide(&c, BUFFER, &destination, wide, 256);
+        good = n == 256 && destination == DST;
+        for (int i = 0; i < n; i++) good &= wide[i] == (uint32_t)i * 0x010101u;
+        check("24-bit rows' 8-bit colours", good, "256 pixels");
+    }
+
+    /* The textures' palettes (traced in TestRuntime): 4-byte entries, red in the low byte, to
+     * 565. The 8-bit colours are the entries' bytes, and narrowed they give the converter's. */
+    random_formats(0, 2);
+    for (int k = 0; k < 4; k++) { M32(DST_FORMAT + 4 * SHIFT[k]) = 0; M32(DST_FORMAT + 4 * MASK[k]) = 0; }
+    M32(DST_FORMAT + 4) = 0;
+    M32(DST_FORMAT + 4 * 6) = 0xf800; M32(DST_FORMAT + 4 * 5) = 8;
+    M32(DST_FORMAT + 4 * 10) = 0x7e0; M32(DST_FORMAT + 4 * 9) = 3;
+    M32(DST_FORMAT + 4 * 14) = 0x1f; M32(DST_FORMAT + 4 * 13) = (uint32_t)-29;
+    { Cpu g = { 0 }; generate(&g); }
+    for (uint32_t i = 0; i < 256; i++) { M32(PALETTE + 4 * i) = rnd() & 0xffffff; M8(SRC + i) = (uint8_t)(255 - i); }
+    {
+        Cpu c = { 0 };
+        c.esp = STACK - 16; M32(c.esp + 4) = DST; M32(c.esp + 8) = SRC; M32(c.esp + 12) = 256;
+        uint32_t wide[256], destination = 0;
+        int n = rt_generated_code_wide(&c, BUFFER, &destination, wide, 256);
+        rt_generated_code(&c, BUFFER);
+        int good = n == 256 && destination == DST;
+        char found[96];
+        snprintf(found, sizeof found, "256 pixels (%d, at %#x)", n, destination);
+        for (int i = 0; i < n; i++) {
+            uint32_t e = M32(PALETTE + 4 * (255 - (uint32_t)i)), r = e & 0xff, g = e >> 8 & 0xff, b = e >> 16 & 0xff;
+            int same = wide[i] == (r << 16 | g << 8 | b) && M16(DST + 2 * i) == (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+            if (!same && good) snprintf(found, sizeof found, "pixel %d: %#x and %#x, entry %#x", i, wide[i], M16(DST + 2 * i), e);
+            good &= same;
+        }
+        check("palette rows' 8-bit colours", good, found);
+    }
+    /* Any other converter has none. */
+    {
+        int none = 1;
+        for (int i = 0; i < 50; i++) {
+            random_formats(1 + (int)(rnd() % 4), 1 + (int)(rnd() % 4));
+            Cpu g = { 0 };
+            if (generate(&g) != BUFFER) continue;
+            Cpu c = { 0 };
+            c.esp = STACK - 16; M32(c.esp + 4) = DST; M32(c.esp + 8) = SRC; M32(c.esp + 12) = 8;
+            uint32_t wide[8], destination;
+            none &= rt_generated_code_wide(&c, BUFFER, &destination, wide, 8) == 0;
+        }
+        check("other converters: no 8-bit colours", none, "50 formats");
     }
 
     /* count 0: nothing written (the generated jz over the loop). */

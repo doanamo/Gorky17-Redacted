@@ -80,6 +80,10 @@ impl Pixels {
     pub fn bytes_after(self, start: Pixels) -> u32 {
         self.0.get().wrapping_sub(start.0.get())
     }
+    /// Its guest address: a key for what is known about these pixels (full_colour.rs).
+    pub fn address(self) -> u32 {
+        self.0.get()
+    }
     /// Whether it lies within the `bytes` bytes from `start`.
     pub fn within(self, start: Pixels, bytes: u32) -> bool {
         self.0.get().wrapping_sub(start.0.get()) < bytes

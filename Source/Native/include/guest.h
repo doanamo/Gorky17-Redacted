@@ -155,9 +155,12 @@ int rt_copied_code(Cpu *c, uint32_t addr);
 /* Code the game generates at run time (Source/Native/src/generated_code.c): if addr holds a pixel
  * converter written by pixel_converter_generate (f_0043fae0), runs it as C and returns 1 (stops
  * with rt_fatal if it differs from the generator's templates); otherwise returns 0.
- * rt_generated_code_describe writes a one-line description (for the trace), or returns 0. */
+ * rt_generated_code_describe writes a one-line description (for the trace), or returns 0.
+ * rt_generated_code_wide, before the call: the 8-bit colours of the pixels a converter narrows
+ * to RGB 565 (see the C). */
 int rt_generated_code(Cpu *c, uint32_t addr);
 int rt_generated_code_describe(uint32_t addr, char *out, int size);
+int rt_generated_code_wide(Cpu *c, uint32_t addr, uint32_t *destination, uint32_t *wide, uint32_t capacity);
 void rt_copied_code_print(void);
 
 /* ---- Exceptions: continuing in an older function after a catch (Design section 9) --------- */

@@ -130,7 +130,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "260 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "262 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -943,7 +943,7 @@ group_native() {
     local CCT="clang -std=c11 -O2 -Wall -Wextra -Werror -ISource/Native/include"
     $CCT Source/Native/tests/test_generated_code.c Source/Native/src/generated_code.c "$T/ref.c" -o "$T/test"
     set +e; "$T/test" > "$T/test.txt" 2>&1; code=$?; set -e
-    expect "generated code: all checks"        "$code $(grep -c '^  ok ' "$T/test.txt" | tr -d ' ') $(grep -c FAIL "$T/test.txt" | tr -d ' ')" "0 6 0"
+    expect "generated code: all checks"        "$code $(grep -c '^  ok ' "$T/test.txt" | tr -d ' ') $(grep -c FAIL "$T/test.txt" | tr -d ' ')" "0 9 0"
     expect "generated code: random formats"    "$(grep 'random formats' "$T/test.txt" | sed -E 's/ +/ /g; s/^ //')" "ok random formats: C equals the reference 2000 converters, all pixels equal"
     # A deliberate mistake (the shift directions swapped) must be caught.
     sed 's/eax << ch->shifts\[s\] : eax >> -ch->shifts\[s\]/eax >> ch->shifts[s] : eax << -ch->shifts[s]/' Source/Native/src/generated_code.c > "$T/mutated.c"

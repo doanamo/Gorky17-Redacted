@@ -547,6 +547,8 @@ pub struct Renderer {
     /// The background's depths upscaled and their edges cut along its upscaled colours
     /// (`make_background_map`): `depth_range_x`, `depth_range_y`, `recut_depths`.
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 3],
+    /// The background map's 16-bit colours smoothed within their steps (`make_background_map`).
+    deband: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     paint_overlay: Pipeline,
     targets: Vec<Target>,
     depth: Texture,
@@ -803,6 +805,7 @@ impl Renderer {
             device.newComputePipelineStateWithFunction_error(&*function(&library, name)?).map_err(|e| format!("no pipeline {name}: {e}"))
         };
         let depth_upscale = [kernel("depth_range_x")?, kernel("depth_range_y")?, kernel("recut_depths")?];
+        let deband = kernel("deband")?;
         let overlay_pipeline = |fragment: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -889,6 +892,7 @@ impl Renderer {
             plane_sprite_scalers: HashMap::new(),
             plane_scenery,
             depth_upscale,
+            deband,
             paint_overlay,
             targets: Vec::new(),
             depth,
@@ -2600,7 +2604,7 @@ impl Renderer {
         // Runs of changed rows, each uploaded as one rectangle as wide as its changed columns.
         let changed = |y: usize| copy.held.is_empty() || copy.held[y * w..(y + 1) * w] != now[y * w..(y + 1) * w];
         let mut texels = Vec::new();
-        let mut uploaded = 0;
+        let (mut uploaded, mut full) = (0, 0);
         let mut y = 0;
         while y < h {
             if !changed(y) {
@@ -2619,13 +2623,19 @@ impl Renderer {
             }
             texels.clear();
             for r in start..y {
-                texels.extend(now[r * w + x0..r * w + x1].iter().map(|&p| table[p as usize]));
+                let row = &now[r * w + x0..r * w + x1];
+                let at = texels.len();
+                texels.extend(row.iter().map(|&p| table[p as usize]));
+                // The texture's 8-bit colours where the game narrowed them from its palette.
+                if masks == RGB565 {
+                    full += crate::render::full_colour::refine(t.pixels + r as u32 * t.pitch + 2 * x0 as u32, row, &mut texels[at..]);
+                }
             }
             replace_rect(&copy.texture, (x0, start), (x1 - x0, y - start), &texels);
             uploaded += texels.len();
         }
         if self.log {
-            eprintln!("bridge: texture {:#x} {w}x{h} copy {index} of {} uploaded {} texels", t.surface, count, uploaded);
+            eprintln!("bridge: texture {:#x} {w}x{h} copy {index} of {} uploaded {} texels, {full} in 8-bit colours", t.surface, count, uploaded);
         }
         copy.held = now;
         entry.current = index;
@@ -2670,9 +2680,10 @@ impl Renderer {
     }
 
     /// background_plane.rs: the location's whole background (`size` map pixels, named by `key`)
-    /// on the GPU, made now from `colours` (RGB 565) and `depths` (the game's 16-bit depths, the
-    /// same size; None: none) if not there yet. False if it can't be (no MetalFX).
-    pub fn background_map(&mut self, key: u64, size: (usize, usize), colours: impl FnOnce() -> Vec<u16>, depths: impl FnOnce() -> Option<Vec<u16>>) -> bool {
+    /// on the GPU, made now from `colours` (0xAARRGGBB; alpha below 0xff: only its RGB 565 value
+    /// is known, smoothed by `deband`) and `depths` (the game's 16-bit depths, the same size;
+    /// None: none) if not there yet. False if it can't be (no MetalFX).
+    pub fn background_map(&mut self, key: u64, size: (usize, usize), colours: impl FnOnce() -> Vec<u32>, depths: impl FnOnce() -> Option<Vec<u16>>) -> bool {
         if self.background_map.as_ref().is_none_or(|m| m.key != key || m.size != size || m.twins != self.size) {
             // The old one goes first: a big map's upscale is hundreds of megabytes.
             self.background_map = None;
@@ -2955,27 +2966,41 @@ impl Renderer {
         let inside = (p.clip[0]..=p.clip[2]).contains(&gx) && (p.clip[1]..=p.clip[3]).contains(&gy) && (0..map.size.0 as i32).contains(&ax) && (0..map.size.1 as i32).contains(&ay);
         if inside { cpu[ay as usize * map.size.0 + ax as usize] } else { u16::MAX }
     }
-    /// The whole background `pixels` (`size`, RGB 565) on the GPU, upscaled by MetalFX to about
-    /// the twins' scale (the next whole number up, kept under `PLANE_LIMIT` pixels a side), in a
-    /// command buffer committed now, before the pass that samples it. None if MetalFX can't.
-    fn make_background_map(&mut self, key: u64, size: (usize, usize), pixels: &[u16], depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
+    /// The whole background `values` (`size`, see `background_map`) on the GPU, its 16-bit
+    /// pixels smoothed (`deband`), upscaled by MetalFX to about the twins' scale (the next whole
+    /// number up, kept under `PLANE_LIMIT` pixels a side), in a command buffer committed now,
+    /// before the pass that samples it. None if MetalFX can't.
+    fn make_background_map(&mut self, key: u64, size: (usize, usize), values: &[u32], depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
         let (w, h) = size;
         let ratio = self.size.1 as f32 / H as f32;
         let scale = (ratio.ceil() as usize).min(PLANE_LIMIT / w.max(h)).max(1);
         let started = std::time::Instant::now();
-        let values: Vec<u32> = pixels.iter().map(|&p| 0xff00_0000 | widen565(p)).collect();
         let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
-        replace(&input, w, h, &values);
+        replace(&input, w, h, values);
+        let smooth = values.iter().any(|&v| v >> 24 != 0xff);
         let upscaler = Upscaler::new(&self.device, (w as u32, h as u32), ((w * scale) as u32, (h * scale) as u32))
             .map_err(|e| eprintln!("gorky17: warning: the background drawn as before: {e}"))
             .ok()?;
-        let source = private_texture(&self.device, w, h, upscaler.input_usage, false).ok()?;
+        let write = if smooth { MTLTextureUsage::ShaderWrite } else { MTLTextureUsage::empty() };
+        let source = private_texture(&self.device, w, h, upscaler.input_usage | write, false).ok()?;
         let output = private_texture(&self.device, w * scale, h * scale, upscaler.output_usage, false).ok()?;
         let commands = self.queue.commandBuffer()?;
-        let blit = commands.blitCommandEncoder()?;
-        // SAFETY: same sizes and format (BGRA 8).
-        unsafe { blit.copyFromTexture_toTexture(&input, &source) };
-        blit.endEncoding();
+        if smooth {
+            let encoder = commands.computeCommandEncoder()?;
+            // SAFETY: the kernel's two textures, as its signature has them.
+            unsafe {
+                encoder.setComputePipelineState(&self.deband);
+                encoder.setTexture_atIndex(Some(&input), 0);
+                encoder.setTexture_atIndex(Some(&source), 1);
+                encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
+            }
+            encoder.endEncoding();
+        } else {
+            let blit = commands.blitCommandEncoder()?;
+            // SAFETY: same sizes and format (BGRA 8).
+            unsafe { blit.copyFromTexture_toTexture(&input, &source) };
+            blit.endEncoding();
+        }
         upscaler.encode_into(&commands, &source, &output);
         // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
         // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
@@ -2992,7 +3017,8 @@ impl Renderer {
         };
         commands.commit();
         if self.log {
-            eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
+            let smoothed = values.iter().filter(|&&v| v >> 24 != 0xff).count();
+            eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU), {smoothed} pixels smoothed", self.size.0, self.size.1, started.elapsed());
         }
         self.committed("background map", &commands);
         Some(BackgroundMap { key, size, twins: self.size, texture: output, depths, fine_depths })
@@ -3941,6 +3967,9 @@ fn grow_into(mask: &[u8], r: usize, (y0, y1): (usize, usize), across: &mut Vec<u
         }
     }
 }
+
+/// A texture's masks (red, green, blue, alpha) when it is RGB 565.
+const RGB565: [u32; 4] = [0xf800, 0x07e0, 0x001f, 0];
 
 pub fn widen565(p: u16) -> u32 {
     let (r, g, b) = ((p >> 11) as u32 & 31, (p >> 5) as u32 & 63, p as u32 & 31);

@@ -172,6 +172,41 @@ int rt_generated_code(Cpu *c, uint32_t addr) {
     return 1;
 }
 
+/* The 8-bit colours a converter call's source holds, when the converter narrows 8-bit fields
+ * (JPEG rows, the textures' palette entries) to RGB 565: per pixel 0x00RRGGBB into wide, at most
+ * capacity of them; the destination address into *destination. Returns the count, or 0 for any
+ * other converter (other formats, constants, a start value), which then has nothing wider. */
+int rt_generated_code_wide(Cpu *c, uint32_t addr, uint32_t *destination, uint32_t *wide, uint32_t capacity) {
+    Converter v;
+    Cpu dummy = { 0 };
+    if (!read_converter(&dummy, addr, &v) || v.destination_bytes != 2 || v.start != 0 || v.channels != 3) return 0;
+    int at[3] = { -1, -1, -1 }; /* each 565 field's source shift: red, green, blue */
+    for (int i = 0; i < 3; i++) {
+        const Channel *ch = &v.channel[i];
+        if (ch->constant || ch->value == 0) return 0;
+        int low = __builtin_ctz(ch->value);
+        if (ch->value >> low != 0xff) return 0;
+        int field = ch->mask == 0xf800 ? 0 : ch->mask == 0x07e0 ? 1 : ch->mask == 0x001f ? 2 : -1;
+        if (field < 0 || at[field] >= 0) return 0;
+        at[field] = low;
+    }
+    uint32_t src = M32(c->esp + 8), count = M32(c->esp + 12);
+    if (count > capacity) count = capacity;
+    *destination = M32(c->esp + 4);
+    for (uint32_t n = 0; n < count; n++) {
+        uint32_t px;
+        switch (v.source_bytes) {
+        case 1: px = M8(src); src += 1; break;
+        case 2: px = M16(src); src += 2; break;
+        case 3: px = (uint32_t)M8(src + 2) << 16 | (uint32_t)M8(src + 1) << 8 | M8(src); src += 3; break;
+        case 4: px = M32(src); src += 4; break;
+        default: px = M32(v.palette + 4 * M8(src)); src += 1; break;
+        }
+        wide[n] = (px >> at[0] & 0xff) << 16 | (px >> at[1] & 0xff) << 8 | (px >> at[2] & 0xff);
+    }
+    return (int)count;
+}
+
 int rt_generated_code_describe(uint32_t addr, char *out, int size) {
     Converter v;
     Cpu dummy = { 0 };
