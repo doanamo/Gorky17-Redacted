@@ -22,7 +22,7 @@
 //! with the font's own advances fitted to the pixel word's width (`pens`), clipped as the game
 //! clipped it.
 //!
-//! The replacements are fonts under the SIL Open Font License (`Source/Runtime/fonts`, each with
+//! The replacements are fonts under the SIL Open Font License (`Data/Fonts`, each with
 //! its licence).
 
 use ab_glyph::{Font, FontRef, ScaleFont, VariableFont};
@@ -84,14 +84,14 @@ const REPLACEMENTS: [Option<Replacement>; FONTS as usize] = [
 /// Jura (a variable font, weights 300-700): Latin with its accented letters and Cyrillic, every
 /// language of the GOG releases (Share Tech, closer to the small fonts, has no Polish or
 /// Russian letters).
-const JURA: &[u8] = include_bytes!("../../fonts/Jura/Jura[wght].ttf");
+const JURA: &[u8] = include_bytes!("../../../../Data/Fonts/Jura/Jura[wght].ttf");
 
 /// Josefin Sans (a variable font, weights 100-700): only its digits are used.
-const JOSEFIN: &[u8] = include_bytes!("../../fonts/JosefinSans/JosefinSans[wght].ttf");
+const JOSEFIN: &[u8] = include_bytes!("../../../../Data/Fonts/JosefinSans/JosefinSans[wght].ttf");
 
 /// TT2020 (style E: worn, heavily inked typewriter letters): Latin with its accented letters
 /// and Cyrillic, like Jura.
-const TT2020: &[u8] = include_bytes!("../../fonts/TT2020/TT2020StyleE-Regular.ttf");
+const TT2020: &[u8] = include_bytes!("../../../../Data/Fonts/TT2020/TT2020StyleE-Regular.ttf");
 
 /// The replacement fonts, ready to use (None for a font without one).
 fn faces() -> &'static [Option<FontRef<'static>>; FONTS as usize] {

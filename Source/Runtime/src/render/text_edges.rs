@@ -333,7 +333,7 @@ fn field_of(inside: &[bool], width: usize, height: usize, smoothing: f32) -> Vec
 
 /// Oswald (a variable font, weights 200-700; SIL OFL): a tall, condensed grotesque like the
 /// game's battle letters, with Latin's accented letters and Cyrillic (every GOG release).
-const OSWALD: &[u8] = include_bytes!("../../fonts/Oswald/Oswald[wght].ttf");
+const OSWALD: &[u8] = include_bytes!("../../../../Data/Fonts/Oswald/Oswald[wght].ttf");
 /// Oswald's weight: its letters are the game's whole letters, fill and outline together.
 const WEIGHT: f32 = 700.0;
 /// A letter of Oswald's narrower than the game's is widened by this part of the difference, up
