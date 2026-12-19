@@ -155,6 +155,11 @@ pub fn install() {
                 let pack = crate::platform::files::SpritePack { cache_name: cache_name.to_bytes(), path: path.to_string_lossy() };
                 state().files.show_sprite_pack(pack);
             }
+            // The pack is mapped anew, where the freed view's address space put it: the camera
+            // forgets its background, which a .bkg's pieces read in place from the old view, so
+            // that loading the same background again reads it from the new one (RUNTIME.md, "The
+            // location's background").
+            bridge::camera::CAMERA.background_name().set(0);
             Flow::RunOriginal
         }),
         // The animations' calls apart in a battle (battle_replay), then the counter-attack roll

@@ -169,6 +169,10 @@ pub struct Camera {
     clip_right: i32,
     #[at(0x7c)]
     clip_bottom: i32,
+    /// The first byte of the background's name as last loaded (a string): `camera_load_background`
+    /// loads nothing when given this name again, keeping its pictures' pointers.
+    #[at(0x80)]
+    background_name: u8,
 }
 
 pub const CAMERA: Camera = Camera(fixed(0x0054_c100));
