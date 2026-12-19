@@ -1152,7 +1152,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         r.sync(f);
                         // The GPU's picture at full resolution too, next to the 640×480 one.
                         let path = folder.join(format!("frame_{:06}_full.bmp", dd.frames));
-                        if let Err(e) = r.save_twin(this, &path, false) {
+                        if let Err(e) = r.save_twin(this, &path, None) {
                             eprintln!("gorky17: warning: {}: {e}", path.display());
                         }
                     }
@@ -1494,9 +1494,10 @@ pub fn shown_on_gpu() -> bool {
     crate::state().ddraw.metal.is_some() && crate::render::pictures::interface_enabled()
 }
 
-/// Saves the frame last flipped onto the screen as `path`: with Direct3D on Metal the GPU's
-/// picture at its full resolution (as `--save-screens`' `_full` pictures), else the game's picture
-/// with the panel's layer as the window shows it. False when there is no such frame yet.
+/// Saves the frame last flipped onto the screen as `path`, as wide as it was flipped: with
+/// Direct3D on Metal as the window draws it at the GPU's full resolution (its interface, letters
+/// and panel), else the game's picture with the panel's layer as the window shows it. False when
+/// there is no such frame yet.
 pub fn save_shown_frame(path: &std::path::Path) -> bool {
     let dd = &mut crate::state().ddraw;
     let Some(front) = dd.surfaces.iter().find(|s| s.caps & DDSCAPS_FRONTBUFFER != 0).map(|s| (s.addr, s.pixels, s.pitch)) else {
@@ -1505,7 +1506,7 @@ pub fn save_shown_frame(path: &std::path::Path) -> bool {
     let result = match (dd.mem(front.0), dd.metal.as_mut()) {
         (Some(mem), Some(r)) => {
             r.sync(mem);
-            r.save_twin(front.0, path, true)
+            r.save_twin(front.0, path, Some(SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed)))
         }
         _ => {
             let layer = crate::platform::mac::display::layer_copy();

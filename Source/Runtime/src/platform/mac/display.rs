@@ -851,7 +851,7 @@ pub fn set_fade(picture: Vec<u16>, alpha: f32) {
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
 /// The game's queue signals `ready` with `frame` once the texture holds it (`Metal`).
 /// `columns`: the game pixels it covers across, and the frame's share of them.
-/// The panel layer of the last frame `submit_texture` handed over, for `--save-screens`
+/// The panel layer of the last frame `submit_texture` handed over, for `--save-screens`, F2 and F3
 /// (`save_shown`, which runs after the Flip).
 static SHOWN_LAYER: Mutex<Option<Layer>> = Mutex::new(None);
 
@@ -870,8 +870,9 @@ pub fn shown_layer_waiting(frame_width: usize) -> bool {
 pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>) {
     *LAST.lock().unwrap() = None;
     let layer = NEXT_LAYER.lock().unwrap().take();
-    // Its pixels only for --save-screens (with the interface on the GPU it has none).
-    *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::state().save_screens.is_some() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
+    // Its pixels only for a picture of the frame: --save-screens, F2, F3 (with the interface on
+    // the GPU it has none).
+    *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::game::menus::comparison_shots::keep_shown_layers() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
     let fade = FADE.lock().unwrap().take();
     *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade));
     wake_presenter();

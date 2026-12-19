@@ -136,7 +136,7 @@ static RECTS_STALE: AtomicBool = AtomicBool::new(false);
 
 /// Whether a character's screen rectangle (the selection brackets, the status over it) is to be
 /// worked out again for the drawing (screen_rects.rs) whatever the switches say: in a picture of
-/// the original's look drawn alongside the port's (F2, a fade), whose frame and camera are not
+/// the original's look drawn alongside the port's (F3, a fade), whose frame and camera are not
 /// the tick's, and from a switch to the next tick. Otherwise the brackets jumped as the looks
 /// switched.
 pub fn redraw_rects() -> bool {

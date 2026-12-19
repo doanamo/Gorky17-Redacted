@@ -3456,16 +3456,20 @@ impl Renderer {
     }
 
     /// Saves `surface`'s twin, at full resolution, as a 24-bit BMP (`--save-screens`).
-    /// `shown`: the frame as the window shows it instead, at the twin's size (F2's and F3's
-    /// pictures, comparison_shots.rs).
-    pub fn save_twin(&mut self, surface: u32, path: &std::path::Path, shown: bool) -> std::io::Result<()> {
+    /// `shown`: the frame last flipped, `shown` game pixels wide, as the window shows it instead,
+    /// at the twin's scale (F2's and F3's pictures, comparison_shots.rs, which come after
+    /// `draw_screen`, when the active width is back at 640).
+    pub fn save_twin(&mut self, surface: u32, path: &std::path::Path, shown: Option<u32>) -> std::io::Result<()> {
         let Some(copy) = self.twin_copy(surface)? else { return Ok(()) };
         let (w, h) = (copy.width(), copy.height());
-        let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
-        if shown {
+        if let Some(width) = shown {
+            let columns = crate::platform::mac::display::Columns { width: (width as usize).min(cols()), of: cols() };
+            let k = h as f32 / H as f32;
+            let w = ((columns.width as f32 * k).round() as usize).min(w);
             crate::platform::mac::display::save_shown(path, &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h);
             return Ok(());
         }
+        let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
         let mut bgra = vec![0u8; w * h * 4];
         let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
         // SAFETY: the shared copy, finished (`twin_copy` waited), rows of w*4 bytes.
@@ -3627,7 +3631,7 @@ impl Renderer {
         let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
         let interface = self.interface_on.then(|| std::mem::replace(&mut self.interface_layer, vec![0; cols() * H]));
         self.interface_on = false;
-        self.saved_interface = interface.clone().filter(|_| crate::state().save_screens.is_some());
+        self.saved_interface = interface.as_ref().filter(|_| crate::game::menus::comparison_shots::keep_shown_layers()).cloned();
         // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
         let letters = std::sync::Arc::new(self.targets[i].letters.clone());
         crate::render::fonts::drop_drawn();

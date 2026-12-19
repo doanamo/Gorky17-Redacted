@@ -872,16 +872,29 @@ group_direct3d() {
     expect "direct3d: full-size frame (bytes)" "$(stat -f %z "$d/Screens/frame_001200_full.bmp" 2>/dev/null || echo missing)" 3686454
     same "direct3d: picture at 1200" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
     expect "direct3d: every texture by MetalFX" "$(grep -c 'drawn without MetalFX' "$R" | tr -d ' ')" 0
-    # F2 (comparison_shots.rs) at 1140, as Cole Sullivan walks: the frame shown, at the GPU's
+    # F3 (comparison_shots.rs) at 1140, as Cole Sullivan walks: the frame shown, at the GPU's
     # size, and the same moment drawn again by the game's Software Renderer in the original's look
     # (original_look.rs), 640x480. Drawing it again leaves nothing behind: the full-size frame at
     # 1200 differs from the one above only where the toast ("screenshots saved") fades, its top 60
     # rows (DiffBmp.py's boxes: x0,y0-x1,y1).
     use_battle_save "$d/BattleComparison"; mkdir -p "$d/ComparisonScreens"
     run "$d/comparison.txt" --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleComparison.txt --quit-after-frames 1200 --save-screens "$d/ComparisonScreens" --screens-every 1200 --saves "$d/BattleComparison"
-    expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "original.bmp,redacted.bmp"
-    expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{redacted,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
+    expect "comparison shots: both saved" "$(ls "$d/BattleComparison/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "improved.bmp,original.bmp"
+    expect "comparison shots: sizes" "$(for f in "$d"/BattleComparison/Screenshots/*_{improved,original}.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
     expect "comparison shots: no trace but the toast" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d/Screens/frame_001200_full.bmp" "$d/ComparisonScreens/frame_001200_full.bmp" /dev/null 0 2>&1 | grep -oE 'box [0-9]+,[0-9]+-[0-9]+,[0-9]+|RESULT' | awk -F'[,-]' '/RESULT/ { done = 1 } /box/ { if ($4 > 60) bad = 1 } END { print !done ? "not compared" : bad ? "elsewhere" : "only the toast" }')" "only the toast"
+    # F2 and F3 in a wide frame without --save-screens (WideShots.txt; that option keeps the
+    # interface layer for its own pictures): the port's pictures are the whole 854-wide frame at
+    # the GPU's size (no bars: BlackFrom.py's column 20 and 1688 not black from the top), with the
+    # interface (the panel's rows differ from those after Space hides it; the original's pictures
+    # likewise), and the original's 640x480.
+    use_battle_save "$d/WideShots"
+    run "$d/wide_shots.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --widescreen-width 854 --load 1 --input Source/Verify/Inputs/WideShots.txt --quit-after-frames 300 --saves "$d/WideShots"
+    local -a wide_shots=("$d"/WideShots/Screenshots/*.bmp)
+    expect "wide shots: F2, F3, F2, F3 saved" "$(ls "$d/WideShots/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "improved.bmp,improved.bmp,original.bmp,improved.bmp,improved.bmp,original.bmp"
+    expect "wide shots: sizes" "$(for f in "${wide_shots[@]}"; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1708 x 960,1708 x 960,640 x 480,1708 x 960,1708 x 960,640 x 480"
+    expect "wide shots: no bars" "$(for f in "${wide_shots[0]}" "${wide_shots[3]}"; do python3 -I Tools/Analysis/Scripts/BlackFrom.py "$f" 20 1688 | awk '/RESULT/ { split($2, r, "="); split(r[2], v, ","); print (v[1] > 0 && v[2] > 0 ? "picture" : "bars") }'; done | paste -sd, -)" "picture,picture"
+    same_share() { python3 -I Tools/Analysis/Scripts/SameRegion.py "$1" "$2" "$3" "$4" "$5" "$6" | awk '/RESULT/ { split($4, s, "="); print (s[2] < 0.5 ? "differs" : "same") }'; }
+    expect "wide shots: interface until Space" "$(same_share "${wide_shots[0]}" "${wide_shots[3]}" 0 880 1708 80),$(same_share "${wide_shots[1]}" "${wide_shots[4]}" 0 880 1708 80),$(same_share "${wide_shots[2]}" "${wide_shots[5]}" 0 440 640 40)" "differs,differs,differs"
     # The battle started in the original's look (`start-in-original-look`, BattleStartOriginal.txt):
     # its frame 1200 is flipped as with the Software Renderer (no full-size GPU
     # picture saved with it, as in the look switch below), with no switch made.
@@ -892,13 +905,13 @@ group_direct3d() {
     # the fade itself is the window's, display.rs' unit test), shows it alone by 1200 (frames
     # flipped as with the Software Renderer: no full-size GPU picture saved with them), and the
     # port's again after, with its letters drawn again in the smooth fonts (`_shown`, fonts.rs).
-    # F3 at 1130 and 1210 saves one picture each, of the look shown: the port's frame at the GPU's
+    # F2 at 1130 and 1210 saves one picture each, of the look shown: the port's frame at the GPU's
     # size, then the original's 640x480.
     use_battle_save "$d/BattleLookSwitch"; mkdir -p "$d/LookSwitchScreens"
     run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch"
     expect "look switch: original's, then port's" "$(grep -oE 'the window switches to the [a-z]+.s look' "$d/look_switch.txt" | paste -sd, -)" "the window switches to the original's look,the window switches to the port's look"
     expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001200.bmp,frame_001280.bmp,frame_001280_full.bmp,frame_001280_shown.bmp"
-    expect "screenshot of the look shown: one each" "$(grep -c '^gorky17: screenshot saved' "$d/look_switch.txt" | tr -d ' ') $(ls "$d/BattleLookSwitch/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "2 redacted.bmp,original.bmp"
+    expect "screenshot of the look shown: one each" "$(grep -c '^gorky17: screenshot saved' "$d/look_switch.txt" | tr -d ' ') $(ls "$d/BattleLookSwitch/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "2 improved.bmp,original.bmp"
     expect "screenshot of the look shown: sizes" "$(for f in "$d"/BattleLookSwitch/Screenshots/*.bmp; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "1280 x 960,640 x 480"
     # F1 in the inventory and back (InventoryLookSwitch.txt): the original's look and its message
     # drawn with the Software Renderer on a screen that never sets the rasterizer's target, to the
