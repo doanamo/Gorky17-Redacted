@@ -62,7 +62,7 @@ pub static ORIGINAL_TOOLTIP_EDGE: std::sync::atomic::AtomicBool = std::sync::ato
 const CURSOR_GAP: i32 = 8;
 
 /// `--no-tooltip-shadow`: the tooltip's text straight over the picture, as in the original;
-/// without it a half-dark box lies under it (`pictures::darken`), so it reads over any scenery.
+/// without it a dark see-through box lies under it (`pictures::darken`), so it reads over any scenery.
 pub static ORIGINAL_TOOLTIP_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The box's margin around the text, and the height of a row of the font's letters with their

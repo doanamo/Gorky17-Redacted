@@ -221,13 +221,14 @@ pub fn fill(x: i32, y: i32, width: i32, height: i32, colour: u16) {
     note(None, [0, 0, width, height], (x, y), tint_of(colour));
 }
 
-/// `width` × `height` at `x`, `y` of the sprites' target, within their clip, darkened to half:
-/// a black fill at half alpha the window draws when `own_pictures`, else each 565 pixel halved,
-/// as the carried item's soft shadow halves them: over the 3D picture the interface's layer
-/// takes such pixels as half-black (renderer.rs `shadow_rect`), not as colours.
+/// `width` × `height` at `x`, `y` of the sprites' target, within their clip, darkened to 3/8 of
+/// its brightness: a black fill at 5/8 alpha the window draws when `own_pictures`, else each 565
+/// pixel darkened by shifts and masks as the carried item's soft shadow is: over the 3D picture
+/// the interface's layer takes such pixels as black with that alpha (renderer.rs `shadow_rect`,
+/// `shadow_alpha`), not as colours.
 pub fn darken(x: i32, y: i32, width: i32, height: i32) {
     if own_pictures() {
-        note(None, [0, 0, width.max(0), height.max(0)], (x, y), [0.0, 0.0, 0.0, 0.5]);
+        note(None, [0, 0, width.max(0), height.max(0)], (x, y), [0.0, 0.0, 0.0, 0.625]);
         return;
     }
     crate::render::renderer::shadow_rect(x, y, width, height);
@@ -236,15 +237,15 @@ pub fn darken(x: i32, y: i32, width: i32, height: i32) {
     for py in top..=bottom {
         for px in left..=right {
             if let Some(pixel) = SPRITE_TARGET.pixel(px, py) {
-                pixel.set(halved(pixel.get()));
+                pixel.set(darkened(pixel.get()));
             }
         }
     }
 }
 
-/// A 565 colour at half its brightness in each channel.
-fn halved(c: u16) -> u16 {
-    (c >> 1) & 0x7bef
+/// A 565 colour at 3/8 of its brightness in each channel (renderer.rs `shadow_alpha`'s darkest).
+fn darkened(c: u16) -> u16 {
+    ((c >> 2) & 0x39e7) + ((c >> 3) & 0x18e3)
 }
 
 /// Hook on `canvas_fill_rect` (f_004344f0): a rectangle filled into an unread picture (the
@@ -443,10 +444,10 @@ mod tests {
     }
 
     #[test]
-    fn halving_keeps_each_channel_apart() {
-        assert_eq!(halved(0xffff), (15 << 11) | (31 << 5) | 15);
-        assert_eq!(halved(0x0821), 0);
-        assert_eq!(darkening(0xffff, halved(0xffff)), 128);
+    fn darkening_keeps_each_channel_apart() {
+        assert_eq!(darkened(0xffff), (10 << 11) | (22 << 5) | 10);
+        assert_eq!(darkened(0x0821), 0);
+        assert_eq!(crate::render::renderer::shadow_alpha(0xffff, darkened(0xffff)), 160);
     }
 
     #[test]

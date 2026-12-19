@@ -689,7 +689,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "tooltip-shadow",
         default: "true",
         kind: Kind::Switch,
-        description: "Tooltips have a half-dark box under their text, so they read over bright scenery. Off: the text alone.",
+        description: "Tooltips have a dark see-through box under their text, so they read over bright scenery. Off: the text alone.",
     },
     Setting {
         section: "General",

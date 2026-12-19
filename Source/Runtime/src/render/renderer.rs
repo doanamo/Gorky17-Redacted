@@ -3735,13 +3735,14 @@ impl Renderer {
 }
 
 /// The carried item's soft shadow (`sprite_shadow_draw`, `f_0041bdb0`) reads the pixels under
-/// the item and darkens each channel to ½, ⅝ or ¾ (shifts and masks of RGB 565). In the write-only
+/// the item and darkens each channel to ½, ⅝ or ¾ (shifts and masks of RGB 565; the port's
+/// tooltip box, pictures.rs `darken`, to ⅜ the same way). In the write-only
 /// interface Lock memory holds the background without the 3D picture, so its result is not what
 /// the screen should show: such a pixel is drawn as black of this alpha (255 × (1 − factor))
 /// over the twin instead, darkening the GPU's picture as much. 0: `after` is no such darkening of
 /// `before` (a colour the game drew). Asked only inside the rectangles the shadow was drawn in
 /// (`shadow_drawn`); a colour drawn there over it that happens to equal one counts as shadow.
-fn shadow_alpha(before: u16, after: u16) -> u32 {
+pub(crate) fn shadow_alpha(before: u16, after: u16) -> u32 {
     let half = (before >> 1) & 0x7bef;
     if after == half {
         128
@@ -3749,6 +3750,8 @@ fn shadow_alpha(before: u16, after: u16) -> u32 {
         96
     } else if after == half + ((before >> 2) & 0x39e7) {
         64
+    } else if after == ((before >> 2) & 0x39e7) + ((before >> 3) & 0x18e3) {
+        160
     } else {
         0
     }

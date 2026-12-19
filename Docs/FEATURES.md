@@ -100,7 +100,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Item tooltips** show damage, level, shields or HP. `item_tooltip.rs`. Off: `--no-item-stats` (the original's name, level or HP).
 - **Weapon badges** on item pictures (inventory, battle panel's weapon slot, item grid): damage in red at the upper left (none for the Decoy, which deals none), the hero's level in yellow at the lower right; the hand slots also show how many the hero has, as the bag does; stack counts read "x13", apart from the ammo, charges, damage and level numbers. `item_badges.rs`. Off: `--no-item-badges`.
 - **Tooltip at the right edge** goes left of the cursor, not over it. `item_tooltip.rs`. Off: `--no-tooltip-left-at-edge`.
-- **Tooltip shadow**: a half-dark box under every tooltip's text, so it reads over bright scenery. `item_tooltip.rs`. Off: `--no-tooltip-shadow`.
+- **Tooltip shadow**: a dark see-through box under every tooltip's text, so it reads over bright scenery. `item_tooltip.rs`. Off: `--no-tooltip-shadow`.
 - **Turn marks** on the battle panel's portraits, as the inventory has them: bars once a hero has moved or acted, greyed when out of action points. `portrait.rs`. Off: `--no-turn-marks`.
 - **Click cancels a target mode** without the panel acting on it. `aim.rs`. Off: `--no-click-cancels-aim`.
 - **Space hides the whole interface**: with the panel go the cursor, the hero's brackets, the arrows on usable spots, the walk target's ring, battle squares, frames and arrows, unit info and cards, tooltips, state labels, damage and turn texts. `bare_screen.rs`. Off: `--no-space-hides-interface`.
