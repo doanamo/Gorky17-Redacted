@@ -780,10 +780,13 @@ fn rect_written_over(r: [i32; 4], before: &[u16], after: &[u16], columns: usize)
         return true;
     }
     let rows = (before.len() / columns.max(1)) as i32;
-    let (x0, y0, x1, y1) = (r[0].max(0) as usize, r[1].max(0), r[2].min(columns as i32) as usize, r[3].min(rows));
+    // Cut to the picture before going unsigned: a letter wholly left of it (noted in a picture
+    // left unread) ends below 0.
+    let (x0, y0, x1, y1) = (r[0].max(0), r[1].max(0), r[2].min(columns as i32), r[3].min(rows));
     if x0 >= x1 || y0 >= y1 {
         return false;
     }
+    let (x0, x1) = (x0 as usize, x1 as usize);
     let written: usize = (y0 as usize..y1 as usize).map(|y| {
         let row = y * columns;
         before[row + x0..row + x1].iter().zip(&after[row + x0..row + x1]).filter(|(b, a)| b != a).count()
@@ -1056,6 +1059,13 @@ mod tests {
 
     /// The dialogue font's measures (02_dialog: H on rows 2-12, x on 6-12 of 18).
     const DIALOG: Metrics = Metrics { baseline: 13.0, cap_height: 11.0, x_height: 7.0, width: 0.8, digits: false };
+
+    #[test]
+    fn a_rectangle_left_of_the_picture_is_not_written_over() {
+        let (before, after) = (vec![0u16; 40 * 10], vec![1u16; 40 * 10]);
+        assert!(!rect_written_over([-70, 2, -58, 8], &before, &after, 40));
+        assert!(rect_written_over([-5, 2, 3, 8], &before, &after, 40));
+    }
 
     #[test]
     fn replacements_draw_letters_about_as_tall_as_the_pixel_fonts() {
