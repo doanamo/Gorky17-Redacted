@@ -32,15 +32,18 @@ fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> F
     render::shadows::map::mesh_faces(faces, count)
 }
 
-/// The tooltip: the quick save's toast, then the item tooltip (item_tooltip.rs) or the game's.
+/// The tooltip: the quick save's toast, then the item tooltip (item_tooltip.rs) or the game's,
+/// drawn over the bag's and the item list's pictures: its text is not kept inside them (fonts.rs).
 fn tooltip() {
     quick_save::draw_toast();
     if bare_screen::cursor_hidden() {
         return;
     }
-    if let Flow::RunOriginal = item_tooltip::draw() {
-        interface::tooltip_draw::original();
-    }
+    fonts::over_item_pictures(|| {
+        if let Flow::RunOriginal = item_tooltip::draw() {
+            interface::tooltip_draw::original();
+        }
+    });
 }
 
 /// The panel's drawing: the game's, then the heal button's face out of battle (walk_heal.rs).

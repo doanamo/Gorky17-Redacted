@@ -328,8 +328,9 @@ pub fn keep_inside(left: i32, top: i32, right: i32, bottom: i32) {
 static OVER_ITEMS: AtomicBool = AtomicBool::new(false);
 
 /// Runs `draw`, which draws over the item pictures noted so far (the weapon skills popup over the
-/// inventory screen's bag): its text is not kept inside them. Its name, drawn over the bag's
-/// first column, was set to end inside a cell, left of the portrait.
+/// inventory screen's bag, the tooltip over the bag and the item list): its text is not kept
+/// inside them. Text starting in a cell was pushed left to end inside it, away from where the
+/// game drew it (the popup's name left of the portrait, a tooltip's parts apart).
 pub fn over_item_pictures(draw: impl FnOnce()) {
     let was = OVER_ITEMS.swap(true, Ordering::Relaxed);
     draw();
