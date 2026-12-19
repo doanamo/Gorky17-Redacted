@@ -520,6 +520,12 @@ In full screen the location (walks and battles) and the main menu are as wide as
 ### Tile picking under the zoom
 - **Ground picking ignores the zoom in the original** (it only zooms for critical hits, when nothing is picked), so it would miss by (mouse − middle) × (zoom − 1); it now undoes it as unit picking does.
 
+### Walking on a zoomed map
+- **The walk goes through the screen:** `character_walk_path` turns each square of the grid path into a screen point (map − camera − half the frame, times the zoom, plus half the frame, truncated) and back into a world point with `floor_pick` (the camera's ray through the current projection) as a waypoint; each `character_walk_step` that comes near a blocked square snaps along its edge the same way. At zoom 1 the screen points are whole pixels and the round trip is exact.
+- **Zoomed, the truncation comes after the zoom,** so waypoints land up to a few tenths of a unit off. Beside a blocked square that can aim a step into it: the step refuses it every tick, and after 40 ticks the walk ends. Seen in a room 640 wide at 764 (the zoom 1.19): no click on the floor or the exit moved the hero, unless the camera stood lower or the window showed the original's look.
+- **Port:** while a map is zoomed to fit, both run in the original's 640 view around the same middle (no fit zoom, camera moved by half the extra width, projection rebuilt, all put back after; `in_original_view`), so their points are the original's. Battles on a narrow map walk as before (854, the battle repro's grid moves: identical).
+- **Check:** load a save in a 640-wide room with `--widescreen-width 764 --log-camera` and click the floor: the hero ends where the same map point leaves him at 640 (`--no-widescreen`).
+
 ### Width patches
 - **Mechanism:** a `width` line adds the frame's extra width (optionally scaled) to one instruction's immediate; `TestRecompiler.sh` checks them.
 - **The mouse reaches the game unclamped past 640,** but edge-scroll, ground clicks and cursor text assume 640; they are patched. Inputs `WideEdge.txt`, `WideClick.txt`.

@@ -112,6 +112,14 @@ pub fn install() {
         // An enemy winding up its attack: its waits end by its hit, an enemy aiming ahead holds
         // its animation (aim_ahead.rs).
         bridge::characters::character_update::replace(aim_ahead::character_update),
+        // A narrow map zoomed to fit a wide frame: the walk's path and steps in the 640 view
+        // (widescreen.rs).
+        bridge::characters::character_walk_path::replace(|this, a, b, c, d, e, f| {
+            Flow::Done(widescreen::in_original_view(|| bridge::characters::character_walk_path::original(this, a, b, c, d, e, f)))
+        }),
+        bridge::characters::character_walk_step::replace(|this| {
+            Flow::Done(widescreen::in_original_view(|| bridge::characters::character_walk_step::original(this)))
+        }),
         // A hit is noted in the battle's replay with the health it left (battle_replay).
         battle::fighter_take_hit::replace(|this, damage, weapon, attacker| {
             let before = battle_replay::health(this);

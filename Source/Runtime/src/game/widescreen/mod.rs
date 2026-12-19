@@ -361,6 +361,41 @@ pub fn as_original(draw: impl FnOnce()) {
     camera_build_projection();
 }
 
+/// For the walk's path and steps (`character_walk_path`, `character_walk_step`, hooked): while a
+/// narrow map is zoomed to fit, they run in the original's 640 view around the same middle, as
+/// `as_original` draws, and the zoomed view is put back afterwards. They take each map point
+/// through the screen and back to the world (`floor_pick`): zoomed, the screen point is
+/// truncated after the zoom, so the waypoints and snapped steps land up to a few tenths of a
+/// unit off the squares' points; beside a blocked square that turns a step into it, which the
+/// step refuses every tick until the walk gives up (a room 640 wide in 764: no click on the floor
+/// or the exit moved the hero). In the 640 view the points are whole pixels, as in the original.
+pub fn in_original_view<R>(f: impl FnOnce() -> R) -> R {
+    use bridge::camera::{camera_build_projection, camera_set_scale};
+    let projection = PROJECTION_WIDTH.get();
+    if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION || base() == 1.0 || projection <= NARROW as i32 || DRAWN_AS_ORIGINAL.load(Ordering::Relaxed) {
+        return f();
+    }
+    let shift = (projection - NARROW as i32) / 2;
+    let (x, y, zoom) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get());
+    let unzoomed = zoom / base();
+    DRAWN_AS_ORIGINAL.store(true, Ordering::Relaxed);
+    set_projection(NARROW);
+    ZOOM.set(unzoomed);
+    // Without clamping (0): the 640 view's position is the same middle, not one inside the map.
+    camera_set_scale(CAMERA, unzoomed, 0);
+    CAMERA.x().set(x + shift);
+    camera_build_projection();
+    let result = f();
+    DRAWN_AS_ORIGINAL.store(false, Ordering::Relaxed);
+    set_projection(projection as u32);
+    ZOOM.set(zoom);
+    camera_set_scale(CAMERA, zoom, 0);
+    CAMERA.x().set(x);
+    CAMERA.y().set(y);
+    camera_build_projection();
+    result
+}
+
 /// Set while `as_original` moves the camera and draws: the camera's view is the original's.
 static DRAWN_AS_ORIGINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

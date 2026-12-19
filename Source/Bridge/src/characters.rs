@@ -279,6 +279,13 @@ pub const ANIMATION_PICK_RAND: crate::Caller = crate::Caller(0x0042_301e);
 #[game_function(0x0042_30c0, untyped, sure)]
 pub fn character_play_animation();
 
+/// One tick of a character's walk step toward its point (thiscall; true once there): it moves on
+/// by its speed where the walking grid lets it, near a blocked square along its edge, snapped to
+/// the floor through the screen as `character_walk_path` does; a square it cannot enter holds it,
+/// and after 40 such ticks the walk ends; hooked (widescreen.rs).
+#[game_function(0x0042_45e0, thiscall, guess, hook = replace)]
+pub fn character_walk_step(this: Character) -> u32;
+
 /// Thiscall: one tick of a character's turn, for the turn (action 0x12), the walk (0x11) and
 /// one more action's update: adds turn_speed to its angle (wrapped to 0-2π), or sets the angle
 /// to turn_target and returns 1 once that is at most |turn_speed| away; hooked (turn_speed.rs).
@@ -318,6 +325,26 @@ pub fn character_queue_attack_end();
 /// countdown (`unit_busy`); hooked (aim_ahead.rs).
 #[game_function(0x0042_62d0, thiscall, sure, hook = replace)]
 pub fn character_update(this: Character);
+
+/// Queues a character's walk steps along its grid path (thiscall): each square through
+/// `floor_pick` (see `character_walk_path`), with the steps that change the walking area or use
+/// an object on the way.
+#[game_function(0x0042_6a80, untyped, guess)]
+pub fn character_queue_path_steps();
+
+/// Queues a character's walk along the grid path to a map point (thiscall, 6 arguments, not
+/// studied; `walk_to_point`, a script's walk, the walk to a used object): its path squares go
+/// to the screen (map − camera − half the frame, times the zoom, plus half the frame, truncated)
+/// and back to the world through `floor_pick` as walk steps (`character_queue_path_steps`);
+/// hooked (widescreen.rs).
+#[game_function(0x0042_7340, thiscall, guess, hook = replace)]
+pub fn character_walk_path(this: Character, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32) -> u32;
+
+/// The party's walk to a map point (x, y and a float: -1.0 for a ground click): the leader's path
+/// on the walking grid (the nearest free square within 4 of a blocked one), the others' after it
+/// (`character_walk_path`); true when there is one (`ground_point_act` plays its yes or no sound).
+#[game_function(0x0042_7780, untyped, guess)]
+pub fn walk_to_point();
 
 /// Thiscall on a character (attachment name, ...): queues `ACTION_EFFECT`.
 #[game_function(0x0042_7ce0, untyped, sure)]
@@ -460,6 +487,11 @@ pub fn character_draw_fading();
 /// A character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into the screen rectangle and the nearest depth (the screen_ fields); screen_rects.rs calls it again when drawing the selection brackets and the status.
 #[game_function(0x0042_a930, thiscall, sure)]
 pub fn character_screen_rect(this: Character);
+
+/// The world point under a screen point (out: 3 floats; x, y, ints; a ground height): the
+/// camera's ray to the ground through the current 3D projection, its width and its zoom.
+#[game_function(0x0049_6640, untyped, guess)]
+pub fn floor_pick();
 
 /// Makes a hero or fighter (.hro, .ftr; object_load) by its script's classType (0-0x12): classes 0x50d290-0x50de58 (14, 0xe8 apart) and 0x50e028.
 #[game_function(0x004b_c6c0, untyped, guess)]

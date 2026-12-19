@@ -63,7 +63,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Better game shadows** (with `--no-real-shadows`): a 512² texture and a soft edge growing from the feet. `render/shadows/resolution.rs`, `render/shadows/penumbra.rs`. Off: `--no-soft-shadows` (`--shadow-texture`, `--shadow-penumbra`).
 
 ## Widescreen (full screen)
-- **Wide locations**: drawn at the screen's width; narrow maps zoomed to fit; popups, bars, fades and texts follow. `widescreen.rs`. Off: `--no-widescreen` (`--widescreen-width WIDTH`).
+- **Wide locations**: drawn at the screen's width; narrow maps zoomed to fit, where the party walks as at 640; popups, bars, fades and texts follow. `widescreen.rs`. Off: `--no-widescreen` (`--widescreen-width WIDTH`).
 - **Wide battle panel**: scaled to the width as a window layer. `widescreen.rs`. Off: `--no-wide-battle-panel`.
 - **Wide menus**: main and Escape menus with a slowly panning background. `wide_menu.rs`. Off: `--no-wide-menu`.
 - **Mouse over the whole width**: edge scrolling and ground clicks right of x 640. `widescreen.rs`. Off: `--no-wide-mouse`.
