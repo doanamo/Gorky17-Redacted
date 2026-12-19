@@ -704,6 +704,9 @@ pub struct Renderer {
     /// cache's, if there is one. Half the bytes of its 0xAARRGGBB values, which are made from
     /// it only when the picture changed.
     upscale_key: Vec<u16>,
+    /// `upscale_key`'s 8-bit colours (0xAARRGGBB) when they are known (the zoom's, full_colour.rs),
+    /// MetalFX's input instead of the 565 values widened.
+    upscale_wide: Option<Vec<u32>>,
     /// Each twin's last whole paint of a picture (`repeat_paint`): what it painted and its
     /// values buffer, never written again, so the same picture painted into that twin again
     /// paints from it. Dropped by the twin's next paint that isn't an overlay.
@@ -965,6 +968,7 @@ impl Renderer {
             upscale_textures: Reuse::new(),
             upscale_inputs: Reuse::new(),
             upscale_key: Vec::new(),
+            upscale_wide: None,
             whole_paints: Vec::new(),
             repeat_paints: !crate::state().original_paint_repeat,
             upscale_cache: None,
@@ -1437,6 +1441,7 @@ impl Renderer {
             }
         }
         self.upscale_key = key;
+        self.upscale_wide = None;
         // A shifted picture reaches the twin's pixels beside its painted rectangle too.
         if shift != [0.0; 2] {
             bounds = [bounds[0].saturating_sub(1), bounds[1].saturating_sub(1), (bounds[2] + 1).min(cols()), (bounds[3] + 1).min(H)];
@@ -1527,6 +1532,7 @@ impl Renderer {
         let same = upscale && self.upscale_key == w.colours;
         if upscale && !same {
             self.upscale_key.clone_from(&w.colours);
+            self.upscale_wide = None;
         }
         self.scissor.set(Some(bounds));
         self.encode_picture(encoder, &values, upscale, same, shift);
@@ -1579,14 +1585,15 @@ impl Renderer {
         true
     }
 
-    /// --filter metalfx: the whole 640×480 picture (`key`, the game's colours: the zoom's)
-    /// upscaled by MetalFX (`upscaled_key`).
-    fn upscaled(&mut self, key: Vec<u16>) -> Option<Texture> {
+    /// --filter metalfx: the whole 640×480 picture (`key`, the game's colours: the zoom's; `wide`,
+    /// their 0xAARRGGBB values with the 8-bit colours known) upscaled by MetalFX (`upscaled_key`).
+    fn upscaled(&mut self, key: Vec<u16>, wide: Vec<u32>) -> Option<Texture> {
         if self.filter != Filter::MetalFx {
             return None;
         }
-        let same = key == self.upscale_key;
+        let same = key == self.upscale_key && self.upscale_wide.as_ref() == Some(&wide);
         self.upscale_key = key;
+        self.upscale_wide = Some(wide);
         self.upscaled_key(same)
     }
 
@@ -1619,8 +1626,14 @@ impl Renderer {
         let n = cols() * H;
         let opaque = self.upscale_inputs.take_fitting(|b| b.length() == n * 4).unwrap_or_else(|| new_buffer(&self.device, n * 4));
         // SAFETY: a buffer no command buffer uses (`take_fitting`), of `n` values.
-        for (o, &k) in unsafe { contents_mut::<u32>(&opaque, n) }.iter_mut().zip(&self.upscale_key) {
-            *o = 0xff00_0000 | widen565(k);
+        let out = unsafe { contents_mut::<u32>(&opaque, n) };
+        match self.upscale_wide.as_ref().filter(|w| w.len() == n) {
+            Some(wide) => out.copy_from_slice(wide),
+            None => {
+                for (o, &k) in out.iter_mut().zip(&self.upscale_key) {
+                    *o = 0xff00_0000 | widen565(k);
+                }
+            }
         }
         let u = self.upscaler.as_ref().expect("upscaler");
         let (input, output) = match self.upscale_textures.take().filter(|(_, o)| (o.width(), o.height()) == size) {
@@ -1784,8 +1797,9 @@ impl Renderer {
     /// game drew only the pixels inside `bounds` (whole pixels, right and bottom excluded), so the
     /// ones outside repeat its edge, for the filters that read beyond it.
     /// `width`: the game pixels across it covers (the frame's width, widescreen.rs; the twin's
-    /// columns past it are not shown).
-    pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>, width: u32) {
+    /// columns past it are not shown). `wide`: puts the 8-bit colours of the source's row y,
+    /// from column x, into its values where they are known (full_colour.rs).
+    pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>, width: u32, wide: impl Fn(usize, usize, &[u16], &mut [u32])) {
         self.drop_interface_layer();
         // The world's shift (screen game pixels) moves the source rectangle the other way, in
         // its own pixels.
@@ -1808,7 +1822,23 @@ impl Renderer {
             key.extend_from_slice(&row[x1..x2]);
             key.extend(std::iter::repeat_n(row[x2 - 1], cols - x2));
         }
-        let values: Vec<u32> = key.iter().map(|&p| 0xff00_0000 | widen565(p)).collect();
+        let mut values: Vec<u32> = key.iter().map(|&p| 0xff00_0000 | widen565(p)).collect();
+        for y in y1..y2 {
+            let row = y * cols;
+            wide(y, x1, &key[row + x1..row + x2], &mut values[row + x1..row + x2]);
+        }
+        // The repeated edges take the edge's values.
+        for y in 0..H {
+            let from = y.clamp(y1, y2 - 1) * cols;
+            let row = y * cols;
+            if from != row {
+                let edge: Vec<u32> = values[from..from + cols].to_vec();
+                values[row..row + cols].copy_from_slice(&edge);
+            }
+            let (l, r) = (values[row + x1], values[row + x2 - 1]);
+            values[row..row + x1].fill(l);
+            values[row + x2..row + cols].fill(r);
+        }
         let encoder = self.encoder(target, depth);
         let mut fit = self.fit();
         // The stretch covers the frame's first `width` game pixels of the twin.
@@ -1816,7 +1846,7 @@ impl Renderer {
         let magnified = (fit[0] / (rect[2] - rect[0]).max(1.0)).min(fit[1] / (rect[3] - rect[1]).max(1.0));
         let params = [fit[0], fit[1], magnified.floor().max(1.0), fit[3], rect[0], rect[1], rect[2], rect[3]];
         let depth_state = self.depth_state(8, false);
-        match self.upscaled(key) {
+        match self.upscaled(key, values.clone()) {
             Some(upscaled) => {
                 // SAFETY: texture 0 is the shader's `upscaled`, the twin's size.
                 unsafe { encoder.setFragmentTexture_atIndex(Some(&upscaled), 0) };

@@ -17,6 +17,7 @@
 //! picture's filter (render/renderer.rs, `stretch`). Its rectangle is in whole pixels, which would
 //! put the background up to a pixel (two at 2×) off the characters; `exact_rect` gives the
 //! exact one instead, from the camera's scale. The zoom also moves between ticks (camera.rs).
+//! A JPEG map's pixels are stretched in their 8-bit colours (background_plane.rs, `zoom_wide`).
 //! `--no-sharp-zoom` keeps the CPU's way (no stretch-blits reported).
 
 use bridge::camera::CAMERA;

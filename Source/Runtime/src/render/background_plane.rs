@@ -319,6 +319,21 @@ fn colours(camera: Camera, w: i32, h: i32) -> Vec<u32> {
     out
 }
 
+/// For the zoom's stretch (ddraw.rs): the JPEG's 8-bit colours of the zoom buffer's row `y`
+/// from column `x` (its `pixels`, `out` their values), which the game blitted there from the
+/// map moved by the camera's position (`camera_blit`), as `colours` finds them.
+pub fn zoom_wide(y: usize, x: usize, pixels: &[u16], out: &mut [u32]) {
+    let camera = CAMERA;
+    let (WHOLE_BACKGROUND, Some(whole)) = (camera.background_kind().get(), camera.background().get()) else { return };
+    let (w, h) = (camera.map_width().get(), camera.map_height().get());
+    let (mx, my) = (camera.x().get() + x as i32, camera.y().get() + y as i32);
+    if !(0..h).contains(&my) || mx < 0 || mx >= w {
+        return;
+    }
+    let n = pixels.len().min((w - mx) as usize);
+    crate::render::full_colour::refine(whole.offset(my * w + mx).address(), &pixels[..n], &mut out[..n]);
+}
+
 /// The camera's picture `which` of the whole map, `w` × `h` 16-bit values (colours black, depths
 /// the farthest where no piece lies).
 fn picture(camera: Camera, w: i32, h: i32, which: Layer) -> Vec<u16> {
