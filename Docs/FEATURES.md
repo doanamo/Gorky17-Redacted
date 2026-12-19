@@ -68,6 +68,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Wide menus**: main and Escape menus with a slowly panning background. `wide_menu.rs`. Off: `--no-wide-menu`.
 - **Mouse over the whole width**: edge scrolling and ground clicks right of x 640. `widescreen.rs`. Off: `--no-wide-mouse`.
 - **Camera centred** on the character in a wide frame, also in scripted moves. `widescreen.rs`. Off: `--no-centred-camera`.
+- **Floor in zoomed rooms**: a room no taller than the 640 screen, zoomed to fit, keeps the camera at its bottom, so the floor shows above the panel; the top is cut instead. `widescreen.rs`. Off: `--no-floor-in-zoomed-rooms`.
 - **Tile picking under the cursor** in a battle zoomed to fit. `widescreen.rs`. Off: `--no-exact-tile-picking`.
 - **Sounds centred** on the wide frame. `widescreen.rs`. Off: `--no-fix-positional-audio`.
 - **Centred dialogue box**, following a change of width mid-dialogue. `widescreen.rs`. Off: `--no-centred-dialogue-box`.

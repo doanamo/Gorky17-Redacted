@@ -694,8 +694,15 @@ pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
 }
 
 /// Replacement hook for `camera_move_to`: as `camera_glide`, only for the scriptlet runner's jump.
+/// Any other move in a room that keeps its floor in view (`floor_kept`: the follow of the party
+/// moves the camera here each tick) goes to the lowest row its clamp allows; left to the next
+/// `update_view`, the follow's move up and the clamp's back down alternated every tick.
 pub fn camera_jump(this: Camera, x: i32, y: i32) -> Flow {
     if caller() != SCRIPTLET_CAMERA_JUMP {
+        if floor_kept(this.scale().get() as f64, this.map_height().get()) {
+            bridge::camera::camera_move_to::original(this, x, i32::MAX / 4);
+            return Flow::Done(());
+        }
         return Flow::RunOriginal;
     }
     let moved = script_move_x(x, y, "jump");
@@ -1894,9 +1901,30 @@ pub fn update_view(this: Camera, clamp: bool) -> Flow {
             if low > v { low } else { v }
         };
         this.x().set(clamp_axis(this.x().get(), map_w - w + x0, -x0));
-        this.y().set(clamp_axis(this.y().get(), extra_y + map_h - h + y0, -y0));
+        let lowest = extra_y + map_h - h + y0;
+        let y = if floor_kept(scale, map_h) { lowest } else { this.y().get() };
+        this.y().set(clamp_axis(y, lowest, -y0));
     }
     Flow::Done(())
+}
+
+/// `--no-floor-in-zoomed-rooms`: the camera follows the party up and down in a room zoomed to fit.
+pub static FOLLOWED_IN_ZOOMED_ROOMS: AtomicBool = AtomicBool::new(false);
+
+/// Whether the camera stays at its lowest: a walking location (no battle, no DOLLY under way)
+/// zoomed to fit (`scale` above 1 by the fit's base) whose map is no taller than the 640 screen.
+/// The original shows such a room whole, but for the 50 rows under the panel (its camera goes at
+/// most 50 below the map); zoomed, only 480 / zoom rows fit, and the follow, centring the
+/// character, put the floor under the panel (a room 640 × 480 at 764: the camera at y 44 of 89),
+/// so the floor's exit was hard to see and reach. The top is cut instead (its windows there).
+fn floor_kept(scale: f64, map_h: i32) -> bool {
+    !FOLLOWED_IN_ZOOMED_ROOMS.load(Ordering::Relaxed)
+        && base() != 1.0
+        && scale > 1.0
+        && map_h <= HEIGHT as i32
+        && CURRENT_SCREEN.get() == SCREEN_LOCATION
+        && bridge::battle::BATTLE_RUNNING.get() == 0
+        && bridge::camera::CAMERA_DOLLY_ON.get() == 0
 }
 
 #[cfg(test)]

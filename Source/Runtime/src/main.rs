@@ -816,6 +816,7 @@ fn main() {
     });
     game::widescreen::wide_menu::ORIGINAL_MENU.store(!on("--wide-menu"), Relaxed);
     game::widescreen::ORIGINAL_CAMERA_CENTRE.store(!on("--centred-camera"), Relaxed);
+    game::widescreen::FOLLOWED_IN_ZOOMED_ROOMS.store(!on("--floor-in-zoomed-rooms"), Relaxed);
     game::widescreen::ORIGINAL_BATTLE_SUMMARY.store(!on("--centred-battle-summary"), Relaxed);
     game::widescreen::ORIGINAL_TILE_PICKING.store(!on("--exact-tile-picking"), Relaxed);
     game::widescreen::ORIGINAL_VICTORY_TEXT.store(!on("--centred-victory-text"), Relaxed);
