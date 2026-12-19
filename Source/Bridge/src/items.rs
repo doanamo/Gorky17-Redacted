@@ -15,6 +15,10 @@ pub struct Item {
     /// Non-zero once it is marked deleted (used up, DELETEOBJECT); the location's tick removes it.
     #[at(0x60)]
     deleted: u32,
+    /// Non-zero while a hero stands near it (on the ground; its tick looks every 10 ticks):
+    /// `item_draw` pulses its alpha then, when it is `visible`.
+    #[at(0x2d4)]
+    hero_near: u32,
     /// Where it is: points at a place number (`PLACE_BAG`, ...); 0 while held on the mouse.
     #[at(0x344)]
     place: Option<Var<u32>>,
@@ -41,6 +45,10 @@ pub struct Item {
     /// order of `DAMAGE_TYPES`.
     #[at(0x378)]
     immune: [Option<Var<i32>>],
+    /// Points at its script's `visible` (0 before `class_init`, which sets it in most items):
+    /// while it is non-zero and a hero is near, `item_draw` pulses its alpha.
+    #[at(0x3a0)]
+    visible: Option<Var<u32>>,
     /// Its picture (a sprite set; the item list draws frame 1).
     #[at(0x3a4)]
     sprite: Option<SpriteSet>,
@@ -248,6 +256,22 @@ impl Item {
     pub fn object(self) -> WorldObject {
         WorldObject(self.0)
     }
+    /// True for a chest that is open and empty. A chest (`ci_box.s`, the only script with a
+    /// `cnt_itm`) has `funcID`, what a click on it does, 1 while closed, 7 while open with items
+    /// in it, and 2 with `cnt_itm` 0 once open and empty (its `Open` on an empty chest,
+    /// `chest_take_items` once the last row is taken).
+    pub fn is_empty_open_chest(self) -> bool {
+        let Some(script) = self.object().script().get() else { return false };
+        let (mut function, mut count) = (None, None);
+        for entry in script.entries(1000).filter(|e| e.value_type().get() == crate::script::SCRIPT_INT) {
+            match entry.name_text().as_deref() {
+                Some("funcID") => function = function.or(Some(entry.value().get())),
+                Some("cnt_itm") => count = count.or(Some(entry.value().get())),
+                _ => {}
+            }
+        }
+        function == Some(2) && count == Some(0)
+    }
     /// Its kind number, or 0 when its kind pointer is not a real pointer.
     pub fn kind_number(self) -> u32 {
         // A broken kind pointer must not be followed.
@@ -281,9 +305,9 @@ pub fn item_owner_from_script();
 #[game_function(0x004a_dad0, thiscall, sure)]
 pub fn set_item_owner(this: Item, owner: GameStr);
 
-/// Draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c.
-#[game_function(0x004a_db20, untyped, guess)]
-pub fn item_draw();
+/// Draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c; while it is `visible` and a hero is near, its alpha pulses with the clock (|sin|); hooked (empty_chests.rs).
+#[game_function(0x004a_db20, thiscall, sure, hook = replace)]
+pub fn item_draw(this: Item);
 
 /// Sets an item's place: 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
 #[game_function(0x004a_dd00, thiscall, sure)]

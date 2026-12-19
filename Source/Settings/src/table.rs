@@ -693,6 +693,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "steady-empty-chests",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Chests that are open and empty stop pulsing as if there were something left to take. Off: as the original, they pulse while a hero is near.",
+    },
+    Setting {
+        section: "General",
         name: "auto-heal-button",
         default: "true",
         kind: Kind::Switch,

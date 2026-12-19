@@ -353,6 +353,9 @@ pub struct State {
     /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
+    /// --no-steady-empty-chests: a chest open and empty pulses while a hero is near, as in the
+    /// original (empty_chests.rs).
+    pub pulsing_empty_chests: bool,
     /// --no-items-to-leader: a hero who leaves the party, or is deleted in it, keeps the items, out
     /// of reach, as in the original (party.rs).
     pub original_party_items: bool,
@@ -1038,6 +1041,7 @@ fn game() {
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
+        pulsing_empty_chests: !on("--steady-empty-chests"),
         original_party_items: !on("--items-to-leader"),
         click_cancels_aim: on("--click-cancels-aim"),
         full_loading_spinner: on("--full-loading-spinner"),
