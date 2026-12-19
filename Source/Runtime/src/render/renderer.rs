@@ -68,19 +68,33 @@ static SHADOWS: std::sync::Mutex<Vec<[usize; 4]>> = std::sync::Mutex::new(Vec::n
 /// notes the shadow as a picture the window draws.
 pub fn shadow_drawn(sprites: bridge::sprites::SpriteSet, x: i32, y: i32, frame: u32) -> Flow {
     let Some((size, _)) = sprites.frame(frame) else { return Flow::RunOriginal };
-    let (x, y) = (x as i64, y as i64 + 3);
-    let (w, h) = ((size & 0x7fff) as i64, (size >> 16) as i64);
-    let clamp = |v: i64, max: usize| v.clamp(0, max as i64) as usize;
-    let r = [clamp(x, cols()), clamp(y, H), clamp(x + w, cols()), clamp(y + h, H)];
-    if r[0] < r[2] && r[1] < r[3] {
-        SHADOWS.lock().unwrap().push(r);
-    }
+    shadow_rect(x, y + 3, (size & 0x7fff) as i32, (size >> 16) as i32);
     // In the interface pass, a picture the window draws (render/pictures.rs).
-    if crate::render::pictures::shadow(sprites, x as i32, y as i32 - 3, frame) {
+    if crate::render::pictures::shadow(sprites, x, y, frame) {
         return Flow::Done(());
     }
     Flow::RunOriginal
 }
+
+/// Notes `width` × `height` at `x`, `y` as a rectangle the game or the port may darken by
+/// `shadow_alpha`'s shifts (the carried item's shadow, the tooltip's box, pictures.rs `darken`).
+pub fn shadow_rect(x: i32, y: i32, width: i32, height: i32) {
+    let (x, y) = (x as i64, y as i64);
+    let clamp = |v: i64, max: usize| v.clamp(0, max as i64) as usize;
+    let r = [clamp(x, cols()), clamp(y, H), clamp(x + width as i64, cols()), clamp(y + height as i64, H)];
+    // Screens with no interface pass (the inventory) never clear them: each is kept once, and
+    // the oldest go past `MAX_SHADOWS`.
+    let mut noted = SHADOWS.lock().unwrap();
+    if r[0] < r[2] && r[1] < r[3] && !noted.contains(&r) {
+        if noted.len() >= MAX_SHADOWS {
+            noted.remove(0);
+        }
+        noted.push(r);
+    }
+}
+
+/// At most this many rectangles are kept between interface passes.
+const MAX_SHADOWS: usize = 1024;
 
 /// Pixel (x, y) lies in one of `shadows`' rectangles.
 fn shadowed(shadows: &[[usize; 4]], x: usize, y: usize) -> bool {

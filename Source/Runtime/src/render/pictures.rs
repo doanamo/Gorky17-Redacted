@@ -221,6 +221,32 @@ pub fn fill(x: i32, y: i32, width: i32, height: i32, colour: u16) {
     note(None, [0, 0, width, height], (x, y), tint_of(colour));
 }
 
+/// `width` × `height` at `x`, `y` of the sprites' target, within their clip, darkened to half:
+/// a black fill at half alpha the window draws when `own_pictures`, else each 565 pixel halved,
+/// as the carried item's soft shadow halves them: over the 3D picture the interface's layer
+/// takes such pixels as half-black (renderer.rs `shadow_rect`), not as colours.
+pub fn darken(x: i32, y: i32, width: i32, height: i32) {
+    if own_pictures() {
+        note(None, [0, 0, width.max(0), height.max(0)], (x, y), [0.0, 0.0, 0.0, 0.5]);
+        return;
+    }
+    crate::render::renderer::shadow_rect(x, y, width, height);
+    let (left, top) = (x.max(SPRITE_CLIP.left().get()), y.max(SPRITE_CLIP.top().get()));
+    let (right, bottom) = ((x + width - 1).min(SPRITE_CLIP.right().get()), (y + height - 1).min(SPRITE_CLIP.bottom().get()));
+    for py in top..=bottom {
+        for px in left..=right {
+            if let Some(pixel) = SPRITE_TARGET.pixel(px, py) {
+                pixel.set(halved(pixel.get()));
+            }
+        }
+    }
+}
+
+/// A 565 colour at half its brightness in each channel.
+fn halved(c: u16) -> u16 {
+    (c >> 1) & 0x7bef
+}
+
 /// Hook on `canvas_fill_rect` (f_004344f0): a rectangle filled into an unread picture (the
 /// cutscene letterbox's bars) is a fill the window draws; elsewhere the game fills it.
 pub fn fill_rect(canvas: bridge::canvas::TextCanvas, x: i32, y: i32, width: i32, height: i32, colour: u32) -> bridge::Flow {
@@ -414,6 +440,13 @@ mod tests {
         assert_eq!(p.rect(), Some([2, 1, 5, 2]));
         let outside = Picture { clip: [6, 0, 9, 9], ..p };
         assert_eq!(outside.rect(), None);
+    }
+
+    #[test]
+    fn halving_keeps_each_channel_apart() {
+        assert_eq!(halved(0xffff), (15 << 11) | (31 << 5) | 15);
+        assert_eq!(halved(0x0821), 0);
+        assert_eq!(darkening(0xffff, halved(0xffff)), 128);
     }
 
     #[test]

@@ -61,6 +61,15 @@ pub static ORIGINAL_TOOLTIP_EDGE: std::sync::atomic::AtomicBool = std::sync::ato
 /// The pixels between a tooltip put left of the cursor and the mouse's point.
 const CURSOR_GAP: i32 = 8;
 
+/// `--no-tooltip-shadow`: the tooltip's text straight over the picture, as in the original;
+/// without it a half-dark box lies under it (`pictures::darken`), so it reads over any scenery.
+pub static ORIGINAL_TOOLTIP_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The box's margin around the text, and the height of a row of the font's letters with their
+/// shadow.
+const BOX_MARGIN: i32 = 3;
+const TEXT_HEIGHT: i32 = 11;
+
 enum Extra {
     /// Damage and the percentages of the damage that light, medium and heavy armor let through.
     Weapon { damage: i32, light: i32, medium: i32, heavy: i32 },
@@ -262,6 +271,10 @@ pub fn draw() -> Flow {
     if x + total > max_x {
         // The game moves it back to the edge, over the cursor; we put it left of the cursor.
         x = if ORIGINAL_TOOLTIP_EDGE.load(Ordering::Relaxed) { max_x - total } else { (MOUSE_X.get() - CURSOR_GAP - total).max(0) };
+    }
+    if !ORIGINAL_TOOLTIP_BACK.load(Ordering::Relaxed) {
+        let height = if armor_texts.is_empty() { TEXT_HEIGHT } else { ROW + ICON_ROW };
+        crate::render::pictures::darken(x - BOX_MARGIN, y - BOX_MARGIN, total + 1 + 2 * BOX_MARGIN, height + 2 * BOX_MARGIN);
     }
     let mut left = x;
     for ((drawn, _, shade), w) in pieces.iter().zip(&widths) {

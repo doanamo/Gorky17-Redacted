@@ -686,6 +686,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "tooltip-shadow",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Tooltips have a half-dark box under their text, so they read over bright scenery. Off: the text alone.",
+    },
+    Setting {
+        section: "General",
         name: "auto-heal-button",
         default: "true",
         kind: Kind::Switch,
