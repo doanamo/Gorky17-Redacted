@@ -252,6 +252,11 @@ pub fn pop_blend_mode();
 #[game_function(0x0040_8ad0, cdecl, sure)]
 pub fn set_blend_mode(mode: u32);
 
+/// The current blend mode (set_blend_mode's last).
+pub const BLEND_MODE: Var<u32> = Var::at(0x0054_b1dc);
+/// The blend mode that lays the source over the picture by its alpha (SRCALPHA, INVSRCALPHA,
+/// MODULATEALPHA): items pulsing near a hero, dying bodies fading out.
+pub const BLEND_ALPHA: u32 = 2;
 /// The blend mode that adds the source to the picture (the menu's text).
 pub const BLEND_ADD: u32 = 1;
 /// The blend mode that darkens the picture by the source (the menu's shadows: their text drawn white in it).

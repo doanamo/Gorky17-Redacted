@@ -177,7 +177,10 @@ pub fn mesh_faces_b(faces: Option<MeshFaces>, count: i32, vertex_callback: u32);
 #[game_function(0x0044_90f0, untyped, guess)]
 pub fn polygon_clip_plane();
 
-/// Draws an object's mesh parts (mesh_part_draw); in the shadow pass (0x571701 set) registers it as a caster instead (shadow_project_caster). Its other arguments are not known.
+/// Non-zero during the shadow pass, when object_draw registers shadow casters instead of drawing.
+pub const SHADOW_PASS: Var<u8> = Var::at(0x0057_1701);
+
+/// Draws an object's mesh parts (mesh_part_draw); in the shadow pass (SHADOW_PASS set) registers it as a caster instead (shadow_project_caster). Its other arguments are not known.
 #[game_function(0x0044_d310, thiscall, guess, hook = replace)]
 pub fn object_draw(this: Model, first: u32, second: u32, third: u32, fourth: u32, fifth: u32);
 

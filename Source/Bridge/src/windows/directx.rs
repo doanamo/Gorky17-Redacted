@@ -220,6 +220,10 @@ pub const D3DRENDERSTATE_SRCBLEND: u32 = 19;
 pub const D3DRENDERSTATE_DESTBLEND: u32 = 20;
 pub const D3DRENDERSTATE_TEXTUREMAPBLEND: u32 = 21;
 pub const D3DRENDERSTATE_ZFUNC: u32 = 23;
+/// D3DCMPFUNC (ZFUNC's values): pass when the new depth is less.
+pub const D3DCMP_LESS: u32 = 2;
+/// D3DCMPFUNC: pass when the new depth is less or equal.
+pub const D3DCMP_LESSEQUAL: u32 = 4;
 pub const D3DRENDERSTATE_ALPHABLENDENABLE: u32 = 27;
 pub const D3DRENDERSTATE_SPECULARENABLE: u32 = 29;
 pub const D3DRENDERSTATE_TEXTUREADDRESSU: u32 = 44;

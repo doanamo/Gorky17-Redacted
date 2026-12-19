@@ -495,6 +495,21 @@ struct BlendKey {
     enabled: bool,
     source: u32,
     destination: u32,
+    /// False for the depth-only pass of a model faded as a whole (`ModelPass::Depths`).
+    colour: bool,
+}
+
+/// How the draws of a model faded as a whole are drawn (`Renderer::set_model_pass`;
+/// render/whole_fade.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModelPass {
+    /// As the game asks.
+    Normal,
+    /// Only the model's nearest depths, written whatever the game's depth write says: no colour.
+    Depths,
+    /// The colours where the model is nearest: its depths pass where they equal those written
+    /// (LESS taken as LESSEQUAL).
+    Front,
 }
 
 /// A location's whole background (background_plane.rs) on the GPU: `key` names its pixels,
@@ -581,6 +596,8 @@ pub struct Renderer {
     /// rasterized on the CPU with Direct3D 6's own rules, which the Z-buffer's `Lock` returns
     /// (`exact_depth_triangle`).
     exact_depth: Option<Vec<u16>>,
+    /// Which pass of a model faded as a whole the draws are (`set_model_pass`).
+    model_pass: ModelPass,
     /// Uploaded textures, by surface (`TextureCopies`); stale when the game unlocks the surface
     /// (rewritten), dropped when it releases it.
     textures: HashMap<u32, TextureCopies>,
@@ -915,6 +932,7 @@ impl Renderer {
             depth_repaint: false,
             all_written: false,
             exact_depth: None,
+            model_pass: ModelPass::Normal,
             textures: HashMap::new(),
             texel_tables: HashMap::new(),
             pipelines: HashMap::new(),
@@ -2211,9 +2229,16 @@ impl Renderer {
             enabled: state(D3DRENDERSTATE_ALPHABLENDENABLE, 0) != 0,
             source: state(D3DRENDERSTATE_SRCBLEND, 2),
             destination: state(D3DRENDERSTATE_DESTBLEND, 1),
+            colour: self.model_pass != ModelPass::Depths,
         };
         let pipeline = self.pipeline(blend);
         let (function, write) = if state(D3DRENDERSTATE_ZENABLE, 1) != 0 { (state(D3DRENDERSTATE_ZFUNC, 4), state(D3DRENDERSTATE_ZWRITEENABLE, 1) != 0) } else { (8, false) };
+        // A model faded as a whole: its nearest depths first, then its colours only there.
+        let (function, write) = match self.model_pass {
+            ModelPass::Normal => (function, write),
+            ModelPass::Depths => (function, true),
+            ModelPass::Front => (if function == D3DCMP_LESS { D3DCMP_LESSEQUAL } else { function }, write),
+        };
         let depth_state = self.cached_depth_state(function, write);
         if self.exact_depth.is_some() && primitive == MTLPrimitiveType::Triangle {
             let order: Vec<usize> = match &indices {
@@ -2419,7 +2444,7 @@ impl Renderer {
         let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
         a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
         // The back buffer has no alpha (RGB 565): ours stays 1, so DESTALPHA reads 1 as on Windows.
-        a.setWriteMask(MTLColorWriteMask::Red | MTLColorWriteMask::Green | MTLColorWriteMask::Blue);
+        a.setWriteMask(if key.colour { MTLColorWriteMask::Red | MTLColorWriteMask::Green | MTLColorWriteMask::Blue } else { MTLColorWriteMask::None });
         if key.enabled {
             let (source, destination) = match (key.source, key.destination) {
                 (12, _) => (5, 6), // BOTHSRCALPHA
@@ -3213,6 +3238,11 @@ impl Renderer {
         }
     }
 
+    /// Which pass of a model faded as a whole the next draws are (render/whole_fade.rs).
+    pub fn set_model_pass(&mut self, pass: ModelPass) {
+        self.model_pass = pass;
+    }
+
     /// `measure_zbuffer_depths` (f_0040bba0) starts or ends (depth_calibration.rs). It draws
     /// 256×256 triangles of one pixel, each with a corner exactly on a pixel's centre, and
     /// reads the Z-buffer back into the table that turns the backgrounds' depths into Z values.
@@ -3532,6 +3562,8 @@ impl Renderer {
     /// Flip: ddraw.rs has swapped the front and back surfaces' memory; the twins swap the same
     /// way, and the front one goes to the window. Then the resolution follows the window.
     pub fn flip(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
+        // A model faded as a whole ends within one frame (whole_fade.rs).
+        self.model_pass = ModelPass::Normal;
         if let Some(dump) = self.texture_dump.as_mut() {
             dump.flipped();
         }

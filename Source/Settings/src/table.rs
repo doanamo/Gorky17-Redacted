@@ -363,6 +363,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Characters and some animated scenery are drawn as rounded, smooth surfaces with smooth shading. Off: the game's own angular models.",
     },
     Setting {
+        section: "Models",
+        name: "whole-fades",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Makes see-through models (items pulsing near a hero, dying enemies' bodies) fade as one solid shape. Off: as the original, their hidden faces show through the ones in front.",
+    },
+    Setting {
         section: "Shadows",
         name: "real-shadows",
         default: "true",

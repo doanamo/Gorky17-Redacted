@@ -479,7 +479,10 @@ pub fn install() {
             render::shadows::penumbra::caster(this, ground, first, second, min, max, object, model)
         }),
         shadows::shadow_texture_upload::replace(render::shadows::penumbra::upload),
-        models::object_draw::replace(render::models::note_model),
+        models::object_draw::replace(|model, a, b, c, d, e| {
+            render::models::note_model(model);
+            render::whole_fade::draw(model, a, b, c, d, e)
+        }),
         models::mesh_faces_a::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_a")),
         models::mesh_faces_b::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_b")),
         shadows::shadow_fill_casters::replace(render::shadows::map::skip_game_fill),

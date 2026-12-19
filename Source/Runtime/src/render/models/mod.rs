@@ -55,7 +55,7 @@ use bridge::models::{
     is_mesh_index_list, is_mesh_part_draw,
 };
 use bridge::world::WorldObject;
-use bridge::{Flow, Place, caller, place};
+use bridge::{Place, caller, place};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -182,11 +182,11 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
         && PART.with_borrow(|p| p.as_ref().is_some_and(|p| indices.is_some_and(|i| i.len() == 3 * p.faces.iter().filter(|f| f.visible).count())))
 }
 
-/// Hook on `object_draw` (f_0044d310; the original runs after): the model whose parts follow,
+/// From the hook on `object_draw` (f_0044d310), before it draws: the model whose parts follow,
 /// and whether it is a character's own body (drawn by `character_draw_model`, f_0042a080, from
 /// `characters::BODY_DRAW`), and whose. The weapon in its hands is drawn from elsewhere and left
 /// alone (weapons, mostly right angles, come out inflated).
-pub fn note_model(model: Model, _first: u32, _second: u32, _third: u32, _fourth: u32, _fifth: u32) -> Flow {
+pub fn note_model(model: Model) {
     if on() {
         let from = caller();
         MODEL.set(Some(model));
@@ -196,7 +196,6 @@ pub fn note_model(model: Model, _first: u32, _second: u32, _third: u32, _fourth:
             log_model(model, from);
         }
     }
-    Flow::RunOriginal
 }
 
 /// `--log-smooth`: a model, once: its name, where it is drawn from (`BODY_DRAW` for a character's

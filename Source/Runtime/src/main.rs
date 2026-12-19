@@ -356,6 +356,9 @@ pub struct State {
     /// --no-steady-empty-chests: a chest open and empty pulses while a hero is near, as in the
     /// original (empty_chests.rs).
     pub pulsing_empty_chests: bool,
+    /// --no-whole-fades: a model drawn see-through (an item pulsing near a hero, a dying body)
+    /// shows its faces through each other, as in the original (render/whole_fade.rs).
+    pub layered_fades: bool,
     /// --no-items-to-leader: a hero who leaves the party, or is deleted in it, keeps the items, out
     /// of reach, as in the original (party.rs).
     pub original_party_items: bool,
@@ -1042,6 +1045,7 @@ fn game() {
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
         pulsing_empty_chests: !on("--steady-empty-chests"),
+        layered_fades: !on("--whole-fades"),
         original_party_items: !on("--items-to-leader"),
         click_cancels_aim: on("--click-cancels-aim"),
         full_loading_spinner: on("--full-loading-spinner"),

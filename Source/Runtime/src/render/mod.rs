@@ -1,5 +1,5 @@
 //! Rendering: the game's Direct3D 6 drawing done by Metal (`renderer`), and what improves it: the
-//! render scale, sharp 3D text, the zoom, the screen locks, smooth models (`models`), shadow maps
+//! render scale, sharp 3D text, the zoom, the screen locks, smooth models (`models`), see-through models drawn whole (`whole_fade`), shadow maps
 //! and their soft edges (`shadows`), upscaled and new textures (`textures`), the pictures' 8-bit
 //! colours (`full_colour`).
 
@@ -18,6 +18,7 @@ pub mod depth_calibration;
 pub mod empty_locks;
 pub mod zoom;
 pub mod models;
+pub mod whole_fade;
 pub mod original_look;
 pub mod background_plane;
 pub mod full_colour;

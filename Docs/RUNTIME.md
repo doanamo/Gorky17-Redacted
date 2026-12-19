@@ -498,6 +498,11 @@ Characters' models drawn as curved surfaces (`render/models/mod.rs`, `loop_subdi
 - `direct3d` test group hashes include smoothing; `TEST_OPTIONS=--no-smooth-models` runs without.
 - **Not done:** the shadow map and shadow-light character lighting use the coarse faces.
 
+## See-through models drawn whole
+- **Original:** blend mode 2 (`set_blend_mode`: SRCALPHA over INVSRCALPHA, MODULATEALPHA, alpha blending on) lays each face over the picture by the model's alpha, in the model's face order, with the depth test and writes as set. A face drawn before a nearer one shows through it; one drawn after a nearer one is hidden: the faces show as a patchwork (an open chest's inside walls through its front). `object_draw` is called in this mode from `item_draw`'s pulse (`ITEM_PULSE_DRAW`) and for a dying body (`character_draw_fading`, through `BODY_DRAW` like the body's normal draw, which runs in mode 0). The current mode is kept at 0x54b1dc.
+- **Port** (`whole_fade.rs`, Metal): such an `object_draw` runs twice, the renderer told which pass (`ModelPass`): first only depths, always written, no colour; then the colours with LESS taken as LESSEQUAL, so only the faces whose depths are the model's nearest pass. Both passes use the same vertex function and the same vertices, so the depths match exactly (no fighting seen). The flip resets the pass. The shadow pass's `object_draw` (casters only) is left alone. `--no-whole-fades` keeps the original. Cost: none in the Trabant profile (no such draws there); the model's CPU work is done twice while it fades.
+- **Checked:** the port store's chest opened and left full (`--level 01_port_store`, Open, Cancel), F3 shots while it pulses: with the switch its inside walls show through its front, without it the front fades as one; `ReproDeath.sh` frames 1680-1755 differ in the body only.
+
 ## Widescreen
 
 In full screen the location (walks and battles) and the main menu are as wide as the display's shape, never showing scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centred. Code: `widescreen.rs`, `wide_menu.rs`, `width` lines in `hooks.txt`; behaviour and switches: `FEATURES.md`.

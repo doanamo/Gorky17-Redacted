@@ -309,6 +309,9 @@ pub fn set_item_owner(this: Item, owner: GameStr);
 #[game_function(0x004a_db20, thiscall, sure, hook = replace)]
 pub fn item_draw(this: Item);
 
+/// item_draw's call of object_draw while its alpha pulses (in blend mode 2).
+pub const ITEM_PULSE_DRAW: crate::Caller = crate::Caller(0x004a_dc00);
+
 /// Sets an item's place: 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
 #[game_function(0x004a_dd00, thiscall, sure)]
 pub fn item_set_place(this: Item, place: u32);

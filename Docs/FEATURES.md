@@ -58,6 +58,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Models
 - **Smooth models**: characters and some animated scenery as curved surfaces (Loop subdivision), the pontoon close to its outline, sharp edges rounded, colours shaded smoothly, the barrel's label unbroken. `render/models/`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
+- **Whole fades**: items pulsing near a hero and dying enemies' bodies fade as one solid shape, without their hidden faces showing through (Metal). `whole_fade.rs`. Off: `--no-whole-fades`.
 
 ## Shadows
 - **Shadow maps** (default): characters shade themselves, each other and the scenery, with a soft edge. `render/shadows/map.rs`. Off: `--no-real-shadows` (`--shadow-strength`, `--shadow-body`).
