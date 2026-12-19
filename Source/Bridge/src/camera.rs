@@ -16,6 +16,14 @@ pub const CAMERA_BELOW_MAP: Var<i32> = Var::at(0x0051_f668);
 pub const CAMERA_BELOW_MAP_ON: Var<bool> = Var::at(0x0063_bc6c);
 /// The scriptlet runner's camera jump (camera_move_to to an object's middle - 320).
 pub const SCRIPTLET_CAMERA_JUMP: Caller = Caller(0x0047_8cfb);
+/// `camera_follow`'s move (camera_move_to to its eased point: a sixth of the way a tick to the
+/// unit's point minus 320 and 230, the y capped at the map's height plus the rows under the panel
+/// minus 480).
+pub const FOLLOW_CAMERA_MOVE: Caller = Caller(0x0045_c155);
+/// `camera_centre_unit`'s and `camera_centre_party`'s moves (camera_move_to to the point minus the
+/// screen's centre).
+pub const CENTRE_UNIT_CAMERA_MOVE: Caller = Caller(0x0045_bb3f);
+pub const CENTRE_PARTY_CAMERA_MOVE: Caller = Caller(0x0045_bcdd);
 
 /// A camera glide (a script's camera move), moved by `camera_glide_update` once per tick.
 #[game_struct]

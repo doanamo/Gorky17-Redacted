@@ -143,7 +143,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "floor-in-zoomed-rooms",
         default: "true",
         kind: Kind::Switch,
-        description: "Keeps the camera at the bottom of a small room enlarged to fill the screen, so its floor shows above the panel. Off: it follows your character up and down, the floor partly hidden.",
+        description: "Keeps the camera at the bottom of a small room enlarged to fill the screen, so its floor shows above the panel; the top edge still scrolls up. Off: it follows your character up and down, the floor partly hidden.",
     },
     Setting {
         section: "Widescreen",

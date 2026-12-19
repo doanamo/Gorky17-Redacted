@@ -41,7 +41,7 @@ use bridge::battle::{
     ScreenMessage, VICTORY_MODE,
 };
 use bridge::camera::{
-    CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_CENTRE_X, CAMERA_UNCLAMPED, Camera, CameraGlide, SCRIPTLET_CAMERA_JUMP, ZOOM, ZOOM_TARGET,
+    CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_CENTRE_X, CENTRE_PARTY_CAMERA_MOVE, CENTRE_UNIT_CAMERA_MOVE, FOLLOW_CAMERA_MOVE, CAMERA_UNCLAMPED, Camera, CameraGlide, SCRIPTLET_CAMERA_JUMP, ZOOM, ZOOM_TARGET,
 };
 use bridge::canvas::{ScreenPicture, TextCanvas};
 use bridge::dialogue::DialogueMode;
@@ -693,14 +693,15 @@ pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
     Flow::Done(bridge::camera::camera_glide_init::original(this, moved, y))
 }
 
-/// Replacement hook for `camera_move_to`: as `camera_glide`, only for the scriptlet runner's jump.
-/// Any other move in a room that keeps its floor in view (`floor_kept`: the follow of the party
-/// moves the camera here each tick) goes to the lowest row its clamp allows; left to the next
-/// `update_view`, the follow's move up and the clamp's back down alternated every tick.
+/// Replacement hook for `camera_move_to`: as `camera_glide`, only for the scriptlet runner's jump;
+/// in a room that keeps its floor in view (`floor_kept`), the follow's moves go down instead.
 pub fn camera_jump(this: Camera, x: i32, y: i32) -> Flow {
-    if caller() != SCRIPTLET_CAMERA_JUMP {
-        if floor_kept(this.scale().get() as f64, this.map_height().get()) {
-            bridge::camera::camera_move_to::original(this, x, i32::MAX / 4);
+    let from = caller();
+    if from != SCRIPTLET_CAMERA_JUMP {
+        let follow = from == FOLLOW_CAMERA_MOVE;
+        if (follow || from == CENTRE_UNIT_CAMERA_MOVE || from == CENTRE_PARTY_CAMERA_MOVE) && floor_kept(this.scale().get() as f64, this.map_height().get()) {
+            let y = if follow { follow_down(this.y().get(), lowest_row(this)) } else { lowest_row(this) };
+            bridge::camera::camera_move_to::original(this, x, y);
             return Flow::Done(());
         }
         return Flow::RunOriginal;
@@ -1901,22 +1902,40 @@ pub fn update_view(this: Camera, clamp: bool) -> Flow {
             if low > v { low } else { v }
         };
         this.x().set(clamp_axis(this.x().get(), map_w - w + x0, -x0));
-        let lowest = extra_y + map_h - h + y0;
-        let y = if floor_kept(scale, map_h) { lowest } else { this.y().get() };
-        this.y().set(clamp_axis(y, lowest, -y0));
+        this.y().set(clamp_axis(this.y().get(), extra_y + map_h - h + y0, -y0));
     }
     Flow::Done(())
+}
+
+/// The lowest row the camera's view (as `update_view` last worked it out) lets it go to: the
+/// map's bottom, plus the rows under the panel while it is shown.
+fn lowest_row(camera: Camera) -> i32 {
+    let extra_y = if CAMERA_BELOW_MAP_ON.get() { ftol(CAMERA_BELOW_MAP.get() as f64 / camera.scale().get() as f64) } else { 0 };
+    extra_y + camera.map_height().get() - camera.view_height().get() + camera.clip_top().get()
+}
+
+/// The follow's step toward `lowest` from `y`: a sixth of the way, as its own ease, but at least
+/// a row (truncated, the ease stopped 5 rows short: 82 / 6 below 1).
+fn follow_down(y: i32, lowest: i32) -> i32 {
+    if y >= lowest {
+        return lowest;
+    }
+    (y + (lowest - y) / 6).max(y + 1)
 }
 
 /// `--no-floor-in-zoomed-rooms`: the camera follows the party up and down in a room zoomed to fit.
 pub static FOLLOWED_IN_ZOOMED_ROOMS: AtomicBool = AtomicBool::new(false);
 
-/// Whether the camera stays at its lowest: a walking location (no battle, no DOLLY under way)
-/// zoomed to fit (`scale` above 1 by the fit's base) whose map is no taller than the 640 screen.
-/// The original shows such a room whole, but for the 50 rows under the panel (its camera goes at
-/// most 50 below the map); zoomed, only 480 / zoom rows fit, and the follow, centring the
-/// character, put the floor under the panel (a room 640 × 480 at 764: the camera at y 44 of 89),
-/// so the floor's exit was hard to see and reach. The top is cut instead (its windows there).
+/// Whether the follow takes the camera to its lowest row (`camera_jump`): a walking location
+/// (no battle, no DOLLY under way) zoomed to fit (`scale` above 1 by the fit's base) whose map is
+/// no taller than the 640 screen. The original shows such a room whole, but for the 50 rows under
+/// the panel (its camera goes at most 50 below the map); zoomed, only 480 / zoom rows fit, and the
+/// follow, centring the character, put the floor under the panel (a room 640 × 480 at 764: the
+/// camera at y 44 of 82), so the floor's exit was hard to see and reach. Its own aim can't help:
+/// the follow caps its y at the 640 screen's lowest (the map's height plus the rows under the
+/// panel, minus 480), 39 rows above the zoomed view's. So its moves ease to the lowest row
+/// instead: the top is cut (its windows there), and edge scrolling, other code, still moves the
+/// camera up, the follow easing it back down afterwards.
 fn floor_kept(scale: f64, map_h: i32) -> bool {
     !FOLLOWED_IN_ZOOMED_ROOMS.load(Ordering::Relaxed)
         && base() != 1.0
@@ -1929,7 +1948,17 @@ fn floor_kept(scale: f64, map_h: i32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
+    use super::{follow_down, bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
+
+    #[test]
+    fn the_follow_reaches_the_lowest_row() {
+        // A sixth of the way, then a row at a time; from above or below, never past it.
+        assert_eq!(follow_down(44, 82), 50);
+        assert_eq!(follow_down(78, 82), 79);
+        assert_eq!(follow_down(81, 82), 82);
+        assert_eq!(follow_down(82, 82), 82);
+        assert_eq!(follow_down(-38, 82), -18);
+    }
 
     #[test]
     fn sharp_scaling_mixes_only_across_pixel_edges() {
