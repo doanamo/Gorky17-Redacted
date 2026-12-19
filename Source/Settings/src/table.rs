@@ -300,6 +300,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Draws the scenery and the 3D textures in the full colours of the game's files, and smooths the steps of the scenery stored in 16 bits, so dark gradients show no bands. Off: as the original, 16-bit colours.",
     },
     Setting {
+        section: "Picture",
+        name: "deblock-scenery",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Smooths the 8 by 8 pixel blocks of the scenery stored as JPEG (the battles and some rooms), staying within what the file allows, so no grid shows in dark and flat areas. Needs full colour. Off: as the original, the blocks stay.",
+    },
+    Setting {
         section: "Textures",
         name: "perspective-textures",
         default: "true",

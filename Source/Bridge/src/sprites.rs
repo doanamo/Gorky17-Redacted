@@ -186,3 +186,51 @@ pub fn fit_sprite_in_rect(rect: Rect, sprite: Option<SpriteSet>, frame: u32);
 /// Decodes a JPEG ("JPEG: sx=..." debug line) row by row into a surface through a generated converter.
 #[game_function(0x004a_e1e0, untyped, guess)]
 pub fn load_jpeg_to_surface();
+
+/// libjpeg 6b's `jpeg_decompress_struct` (0x1b0 bytes, its booleans single bytes: the layout
+/// `load_jpeg_to_surface`'s reads of output_width +0x5c, output_components +0x68 and
+/// output_scanline +0x78 fit), as far as read here.
+#[game_struct]
+pub struct JpegDecompress {
+    /// How many components the picture has (`num_components`; 3: Y, Cb, Cr).
+    #[at(0x24)]
+    component_count: i32,
+    /// The quantization tables by number (`quant_tbl_ptrs[4]`).
+    #[at(0x90)]
+    quant_table: [Option<JpegQuantTable>],
+    /// The components (`comp_info`), set by jpeg_read_header.
+    #[at(0xc4)]
+    components: Option<JpegComponents>,
+}
+
+/// libjpeg's `jpeg_component_info` array (0x54 bytes each).
+#[game_struct]
+pub struct JpegComponents {
+    #[at(0x0, stride = 0x54)]
+    component: [JpegComponent],
+}
+
+/// One component: its sampling factors and its quantization table's number.
+#[game_struct]
+pub struct JpegComponent {
+    #[at(0x8)]
+    h_samp_factor: i32,
+    #[at(0xc)]
+    v_samp_factor: i32,
+    #[at(0x10)]
+    quant_tbl_no: i32,
+}
+
+/// libjpeg 6b's `JQUANT_TBL`: the 64 quantizer steps in natural order (row by row: vertical
+/// frequency, then horizontal), not the zigzag order of the file's DQT marker.
+#[game_struct]
+pub struct JpegQuantTable {
+    #[at(0x0)]
+    step: [u16],
+}
+
+/// libjpeg 6b's jpeg_start_decompress(cinfo), after jpeg_read_header: starts the decoder (TRUE
+/// when done); called by load_jpeg_to_surface; hooked (full_colour.rs keeps the picture's
+/// quantization tables for the scenery's deblocking).
+#[game_function(0x004d_ddc0, cdecl, guess, hook = replace)]
+pub fn jpeg_start_decompress(cinfo: JpegDecompress) -> u32;

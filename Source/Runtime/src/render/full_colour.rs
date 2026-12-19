@@ -90,6 +90,61 @@ impl Rows {
 
 static ROWS: LazyLock<Mutex<Rows>> = LazyLock::new(Default::default);
 
+/// How a JPEG was compressed: its quantizer steps (natural order, luma and chroma) and whether
+/// its chroma has half the resolution both ways (4:2:0), for the scenery's deblocking
+/// (`Renderer::make_background_map`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct JpegTables {
+    pub luma: [u16; 64],
+    pub chroma: [u16; 64],
+    pub half_chroma: bool,
+}
+
+#[derive(Default)]
+struct Jpegs {
+    /// The tables of the picture being decoded, until its first row arrives.
+    pending: Option<JpegTables>,
+    /// The last pictures' tables by their first pixel's address, each with its decode's number.
+    known: VecDeque<(u32, u64, JpegTables)>,
+    decoded: u64,
+}
+
+static JPEGS: LazyLock<Mutex<Jpegs>> = LazyLock::new(Default::default);
+
+/// Hook on `jpeg_start_decompress`: notes the picture's tables (a YCbCr picture sampled 1×1 or
+/// 4:2:0, the only kinds the game's JPEGs are: JpegBackgrounds.py); its rows follow.
+pub fn jpeg_started(cinfo: bridge::sprites::JpegDecompress) -> bridge::Flow<u32> {
+    let mut jpegs = JPEGS.lock().unwrap_or_else(|e| e.into_inner());
+    jpegs.pending = None;
+    if !crate::state().full_colour || cinfo.component_count().get() != 3 {
+        return bridge::Flow::RunOriginal;
+    }
+    let Some(components) = cinfo.components().get() else { return bridge::Flow::RunOriginal };
+    let sampling = |i: u32| (components.component(i).h_samp_factor().get(), components.component(i).v_samp_factor().get());
+    let half_chroma = match (sampling(0), sampling(1), sampling(2)) {
+        ((1, 1), (1, 1), (1, 1)) => false,
+        ((2, 2), (1, 1), (1, 1)) => true,
+        _ => return bridge::Flow::RunOriginal,
+    };
+    let table = |i: u32| -> Option<[u16; 64]> {
+        let number = components.component(i).quant_tbl_no().get();
+        let t = cinfo.quant_table(u32::try_from(number).ok().filter(|&n| n < 4)?).get()?;
+        Some(std::array::from_fn(|k| t.step(k as u32).get()))
+    };
+    if let (Some(luma), Some(chroma)) = (table(0), table(1)) {
+        if table(2) == Some(chroma) && luma.iter().chain(&chroma).all(|&q| q > 0) {
+            jpegs.pending = Some(JpegTables { luma, chroma, half_chroma });
+        }
+    }
+    bridge::Flow::RunOriginal
+}
+
+/// The tables of the JPEG last decoded into the picture starting at `at`, if it was one, with
+/// that decode's number (a new decode, a new number).
+pub fn jpeg_tables(at: u32) -> Option<(u64, JpegTables)> {
+    JPEGS.lock().unwrap_or_else(|e| e.into_inner()).known.iter().rev().find(|(a, _, _)| *a == at).map(|(_, n, t)| (*n, *t))
+}
+
 /// RGB 565 as the game's converters make it from 8 bits a channel: the high bits.
 pub fn narrow(w: u32) -> u16 {
     ((w >> 19 & 31) << 11 | (w >> 10 & 63) << 5 | (w >> 3 & 31)) as u16
@@ -100,6 +155,17 @@ pub fn narrow(w: u32) -> u16 {
 pub fn wide_row(destination: u32, wide: &[u32]) {
     if crate::state().full_colour {
         ROWS.lock().unwrap_or_else(|e| e.into_inner()).insert(destination, wide);
+        // A JPEG's first row: where its picture starts.
+        let mut jpegs = JPEGS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = jpegs.pending.take() {
+            jpegs.decoded += 1;
+            let n = jpegs.decoded;
+            jpegs.known.retain(|(a, _, _)| *a != destination);
+            jpegs.known.push_back((destination, n, t));
+            if jpegs.known.len() > 8 {
+                jpegs.known.pop_front();
+            }
+        }
     }
 }
 

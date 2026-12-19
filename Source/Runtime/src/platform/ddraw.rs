@@ -924,7 +924,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     let exact = crate::render::zoom::exact_rect([x1, y1, x2, y2]).unwrap_or([x1, y1, x2, y2].map(|v| v as f32));
                     let r = dd.metal.as_mut().expect("metal");
                     r.sync(from);
-                    r.stretch(from, exact, [x1, y1, x2, y2], to, depth, dw, crate::render::background_plane::zoom_wide);
+                    r.stretch(from, exact, [x1, y1, x2, y2], to, depth, dw, crate::render::background_plane::zoom_wide());
                 }
                 _ => {
                     // In guest memory: nearest neighbour.

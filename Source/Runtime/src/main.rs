@@ -455,6 +455,9 @@ pub struct State {
     /// Backgrounds and textures in their files' 8-bit colours, the 16-bit maps smoothed
     /// (render/full_colour.rs).
     pub full_colour: bool,
+    /// The JPEG scenery's block edges smoothed within what its file allows (with full colour;
+    /// render/renderer.rs, `make_background_map`).
+    pub deblock_scenery: bool,
     /// --no-smooth-scenery-animation: the location's animated scenery (background sprites, the
     /// water) steps from frame to frame as the game does, not crossfaded
     /// (render/background_plane.rs).
@@ -1063,6 +1066,7 @@ fn game() {
         upscale_portraits: on("--upscale-portraits"),
         upscale_whole_map: on("--upscale-whole-map"),
         full_colour: on("--full-colour"),
+        deblock_scenery: on("--deblock-scenery"),
         smooth_scenery_animation: on("--smooth-scenery-animation"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),

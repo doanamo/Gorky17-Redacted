@@ -303,8 +303,9 @@ fn key(camera: Camera, w: i32, h: i32) -> Option<u64> {
 }
 
 /// The map's colours for the renderer (0xAARRGGBB): with `full-colour`, a JPEG's 8-bit colours
-/// where they were seen (full_colour.rs), and the rest, a .bkg's all, marked with alpha 0xfe as
-/// known only in 16 bits, for the renderer to smooth; without, the 565 values widened.
+/// where they were seen (full_colour.rs), deblocked when all are (`deblocked`), and the rest, a
+/// .bkg's all, marked with alpha 0xfe as known only in 16 bits, for the renderer to smooth;
+/// without, the 565 values widened.
 fn colours(camera: Camera, w: i32, h: i32) -> Vec<u32> {
     let pixels = picture(camera, w, h, Layer::Colours);
     let alpha = if crate::state().full_colour { 0xfe00_0000 } else { 0xff00_0000 };
@@ -315,23 +316,98 @@ fn colours(camera: Camera, w: i32, h: i32) -> Vec<u32> {
         if crate::state().log_bridge {
             eprintln!("bridge: background map {w}x{h}: {full} pixels in the JPEG's 8-bit colours");
         }
+        if full == out.len() {
+            if let Some(d) = deblocked(whole, w as usize, h as usize, &out) {
+                return d;
+            }
+        }
     }
     out
 }
 
-/// For the zoom's stretch (ddraw.rs): the JPEG's 8-bit colours of the zoom buffer's row `y`
-/// from column `x` (its `pixels`, `out` their values), which the game blitted there from the
-/// map moved by the camera's position (`camera_blit`), as `colours` finds them.
-pub fn zoom_wide(y: usize, x: usize, pixels: &[u16], out: &mut [u32]) {
-    let camera = CAMERA;
-    let (WHOLE_BACKGROUND, Some(whole)) = (camera.background_kind().get(), camera.background().get()) else { return };
-    let (w, h) = (camera.map_width().get(), camera.map_height().get());
-    let (mx, my) = (camera.x().get() + x as i32, camera.y().get() + y as i32);
-    if !(0..h).contains(&my) || mx < 0 || mx >= w {
-        return;
+/// A JPEG map deblocked (deblock.rs), made once per decode: its 8-bit colours as decoded and
+/// as deblocked.
+struct Deblocked {
+    decode: u64,
+    decoded: Vec<u32>,
+    values: Vec<u32>,
+}
+
+static DEBLOCKED: Mutex<Option<Arc<Deblocked>>> = Mutex::new(None);
+
+/// With `deblock-scenery`, the JPEG map starting at `whole` (`w` × `h`, all its 8-bit colours
+/// `decoded`) deblocked: made now unless made for this decode already.
+fn deblocked(whole: Pixels, w: usize, h: usize, decoded: &[u32]) -> Option<Vec<u32>> {
+    Some(deblocked_map(whole, w, h, || decoded.to_vec())?.values.clone())
+}
+
+fn deblocked_map(whole: Pixels, w: usize, h: usize, decoded: impl FnOnce() -> Vec<u32>) -> Option<Arc<Deblocked>> {
+    if !crate::state().deblock_scenery {
+        return None;
     }
-    let n = pixels.len().min((w - mx) as usize);
-    crate::render::full_colour::refine(whole.offset(my * w + mx).address(), &pixels[..n], &mut out[..n]);
+    let (decode, tables) = crate::render::full_colour::jpeg_tables(whole.address())?;
+    let mut cache = DEBLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    // Made for this decode already (or found impossible: no values).
+    if let Some(d) = cache.as_ref().filter(|d| d.decode == decode) {
+        return Some(d.clone()).filter(|d| d.values.len() == w * h);
+    }
+    // A lossless-quality file (every step 1) leaves nothing to fill in.
+    let nothing = tables.luma.iter().chain(&tables.chroma).all(|&q| q <= 1);
+    let decoded = if nothing { Vec::new() } else { decoded() };
+    if decoded.len() != w * h {
+        *cache = Some(Arc::new(Deblocked { decode, decoded: Vec::new(), values: Vec::new() }));
+        return None;
+    }
+    let started = std::time::Instant::now();
+    let mut values = decoded.clone();
+    crate::render::deblock::deblock(&mut values, w, h, &tables);
+    if crate::state().log_bridge {
+        eprintln!("bridge: background map {w}x{h} deblocked in {:.1?} (luma DC step {}, {} chroma)", started.elapsed(), tables.luma[0], if tables.half_chroma { "4:2:0" } else { "full" });
+    }
+    let d = Arc::new(Deblocked { decode, decoded, values });
+    *cache = Some(d.clone());
+    Some(d)
+}
+
+/// For the zoom's stretch (ddraw.rs): what puts the JPEG's 8-bit colours (deblocked, with
+/// `deblock-scenery`) into the zoom buffer's row `y` from column `x` (its `pixels`, `out` their
+/// values), which the game blitted there from the map moved by the camera's position
+/// (`camera_blit`), as `colours` finds them. Looked up once per stretch.
+pub fn zoom_wide() -> impl Fn(usize, usize, &[u16], &mut [u32]) {
+    let camera = CAMERA;
+    let whole = match (camera.background_kind().get(), camera.background().get()) {
+        (WHOLE_BACKGROUND, Some(whole)) => Some(whole),
+        _ => None,
+    };
+    let (w, h) = (camera.map_width().get(), camera.map_height().get());
+    let (cx, cy) = (camera.x().get(), camera.y().get());
+    let deblocked = whole.filter(|_| w > 0 && h > 0).and_then(|whole| deblocked_map(whole, w as usize, h as usize, || colours_undeblocked(camera, w, h)));
+    move |y, x, pixels, out| {
+        let Some(whole) = whole else { return };
+        let (mx, my) = (cx + x as i32, cy + y as i32);
+        if !(0..h).contains(&my) || mx < 0 || mx >= w {
+            return;
+        }
+        let n = pixels.len().min((w - mx) as usize);
+        crate::render::full_colour::refine(whole.offset(my * w + mx).address(), &pixels[..n], &mut out[..n]);
+        // The deblocked map's colours where the pixel is still the map's.
+        if let Some(d) = &deblocked {
+            let at = (my * w + mx) as usize;
+            for (k, o) in out[..n].iter_mut().enumerate() {
+                if *o == d.decoded[at + k] {
+                    *o = d.values[at + k];
+                }
+            }
+        }
+    }
+}
+
+/// The JPEG map's 8-bit colours as decoded, all of them, or nothing.
+fn colours_undeblocked(camera: Camera, w: i32, h: i32) -> Vec<u32> {
+    let Some(whole) = camera.background().get() else { return Vec::new() };
+    let pixels = picture(camera, w, h, Layer::Colours);
+    let mut out: Vec<u32> = pixels.iter().map(|&p| 0xfe00_0000 | widen565(p)).collect();
+    if crate::render::full_colour::refine(whole.address(), &pixels, &mut out) == out.len() { out } else { Vec::new() }
 }
 
 /// The camera's picture `which` of the whole map, `w` × `h` 16-bit values (colours black, depths

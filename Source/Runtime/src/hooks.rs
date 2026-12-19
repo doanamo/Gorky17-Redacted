@@ -452,6 +452,7 @@ pub fn install() {
         bridge::location::background_sprite_draw::replace(crate::render::background_plane::draw_sprite),
         bridge::camera::camera_draw_depths::replace(crate::render::background_plane::draw_depths),
         renderer::lock_depths::replace(crate::render::background_plane::lock_depths),
+        bridge::sprites::jpeg_start_decompress::replace(crate::render::full_colour::jpeg_started),
         bridge::camera::camera_update_view::replace(|this, clamp| widescreen::update_view(this, clamp as u8 != 0)),
         bridge::camera::zoom_to::replace(widescreen::zoom_to),
         battle::screen_to_ground::replace(widescreen::screen_to_ground),

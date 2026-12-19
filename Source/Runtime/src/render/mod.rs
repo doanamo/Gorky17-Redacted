@@ -21,5 +21,6 @@ pub mod models;
 pub mod original_look;
 pub mod background_plane;
 pub mod full_colour;
+pub mod deblock;
 pub mod shadows;
 pub mod textures;
