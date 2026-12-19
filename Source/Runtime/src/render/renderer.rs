@@ -3456,18 +3456,21 @@ impl Renderer {
     }
 
     /// Saves `surface`'s twin, at full resolution, as a 24-bit BMP (`--save-screens`).
-    /// `shown`: the frame last flipped, `shown` game pixels wide, as the window shows it instead,
-    /// at the twin's scale (F2's and F3's pictures, comparison_shots.rs, which come after
-    /// `draw_screen`, when the active width is back at 640).
+    /// `shown`: the frame last flipped, `shown` game pixels wide, as the window shows it instead
+    /// (the Mac's cursor included), fitted into `comparison_shots::SIZE` as a full screen of that
+    /// size shows it (F2's and F3's pictures, which come after `draw_screen`, when the active
+    /// width is back at 640).
     pub fn save_twin(&mut self, surface: u32, path: &std::path::Path, shown: Option<u32>) -> std::io::Result<()> {
         let Some(copy) = self.twin_copy(surface)? else { return Ok(()) };
         let (w, h) = (copy.width(), copy.height());
         if let Some(width) = shown {
             let columns = crate::platform::mac::display::Columns { width: (width as usize).min(cols()), of: cols() };
-            let k = h as f32 / H as f32;
-            let w = ((columns.width as f32 * k).round() as usize).min(w);
-            crate::platform::mac::display::save_shown(path, &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h);
-            return Ok(());
+            let (w, h) = crate::game::menus::comparison_shots::SIZE;
+            // The Mac's cursor too, which the window shows over the frame, placed by the same fit.
+            let mut bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h).map_err(std::io::Error::other)?;
+            let (x, y, _, fit_h) = crate::platform::mac::display::fit_picture(columns.width as u32, w as u32, h as u32);
+            crate::platform::mac::cursor::draw_over_bgra(&mut bgra, w, h, (x as f64, y as f64), fit_h as f64 / H as f64);
+            return crate::platform::mac::display::save_bmp_bgra(path, &bgra, w, h);
         }
         let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
         let mut bgra = vec![0u8; w * h * 4];

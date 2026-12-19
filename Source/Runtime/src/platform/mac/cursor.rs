@@ -14,6 +14,7 @@
 //! since the last one become one picture with its hotspot (the mouse point), sent to the window
 //! (window.rs) when it changed; macOS then moves it with the mouse at once. A flip with no
 //! cursor drawn, or a picture put straight on the screen (videos, the loading screen), hides it.
+//! F2's and F3's pictures of the port's frame get it drawn over them (`draw_over_bgra`).
 //! Whatever frame the game picks, it's shown: nothing here knows the cursor kinds.
 //!
 //! **Software cursor**, the game's own, in deterministic and background runs (so the tests'
@@ -332,6 +333,57 @@ fn show(s: &mut State, picture: Option<Picture>) {
         }
         s.shown = picture.clone();
         crate::platform::mac::window::request(crate::platform::mac::window::Request::Cursor(picture));
+    }
+}
+
+/// The Mac's cursor where the frame just drawn has it, for F2's and F3's pictures of the port's
+/// frame (comparison_shots.rs: the window shows it over the frame, so the frame lacks it): its
+/// picture and the game pixel of its top left corner, from the mouse point the frame was drawn
+/// with. None with the software cursor (the frame has the game's) or when none is shown.
+fn shown_at() -> Option<(Picture, i32, i32)> {
+    if !hardware() {
+        return None;
+    }
+    let p = STATE.lock().unwrap().shown.clone()?;
+    let (x, y) = (MOUSE_X.get() - p.hot_x as i32, MOUSE_Y.get() - p.hot_y as i32);
+    Some((p, x, y))
+}
+
+/// Draws the Mac's cursor (`shown_at`) over `bgra`, a `width` × `height` BGRA 8 picture with the
+/// frame at `origin` and `scale` picture pixels per game pixel, as the window draws it (`scale`,
+/// or `upscaled` with `upscale-cursor`).
+pub fn draw_over_bgra(bgra: &mut [u8], width: usize, height: usize, origin: (f64, f64), scale: f64) {
+    let Some((p, x, y)) = shown_at() else { return };
+    let upscaled = if crate::state().upscale_cursor { upscaled(&p, scale) } else { None };
+    let (pw, ph, rgba) = upscaled.unwrap_or_else(|| self::scale(&p, scale));
+    let (left, top) = ((origin.0 + x as f64 * scale).round() as isize, (origin.1 + y as f64 * scale).round() as isize);
+    for cy in 0..ph {
+        for cx in 0..pw {
+            let (px, py) = (left + cx as isize, top + cy as isize);
+            if px < 0 || py < 0 || px as usize >= width || py as usize >= height {
+                continue;
+            }
+            // Premultiplied RGBA over the picture's B, G, R.
+            let s = &rgba[(cy * pw + cx) * 4..][..4];
+            let d = &mut bgra[(py as usize * width + px as usize) * 4..][..3];
+            let keep = 255 - s[3] as u32;
+            for (d, s) in d.iter_mut().zip([s[2], s[1], s[0]]) {
+                *d = (s as u32 + (*d as u32 * keep + 127) / 255).min(255) as u8;
+            }
+        }
+    }
+}
+
+/// `draw_over_bgra` for a `width` × 480 RGB 565 picture of the frame at the game's size.
+pub fn draw_over_565(picture: &mut [u16], width: usize) {
+    let Some((p, x, y)) = shown_at() else { return };
+    for cy in 0..p.height {
+        for cx in 0..p.width {
+            let (px, py) = (x + cx as i32, y + cy as i32);
+            if let (Some(v), true) = (p.pixels[cy * p.width + cx], px >= 0 && py >= 0 && (px as usize) < width && (py as usize) < crate::platform::mac::display::HEIGHT) {
+                picture[py as usize * width + px as usize] = v;
+            }
+        }
     }
 }
 

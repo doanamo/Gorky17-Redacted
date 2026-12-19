@@ -1086,7 +1086,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     let (pixels, pitch) = (b.pixels, b.pitch);
                     match twin {
                         Twin::Save(path) => {
-                            save_shown(&path, 0, pixels, pitch, None, crate::game::widescreen::active());
+                            save_shown(&path, 0, pixels, pitch, None, crate::game::widescreen::active(), false);
                             eprintln!("gorky17: software twin saved at frame {}: {}", dd.frames, path.display());
                         }
                         Twin::Keep => {
@@ -1205,7 +1205,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     // it, the frame a third as bright in a window): the first frame after it.
                     *PICTURE_WANTED.lock().unwrap() = Some(path);
                 } else {
-                    save_shown(&path, front.addr, front.pixels, front.pitch, layer.as_ref(), crate::game::widescreen::active());
+                    save_shown(&path, front.addr, front.pixels, front.pitch, layer.as_ref(), crate::game::widescreen::active(), false);
                     eprintln!("gorky17: picture saved at frame {frame}: {}", path.display());
                 }
             }
@@ -1217,7 +1217,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 save_picture(s.save_screens.as_deref().filter(|_| saving), "frame", dd.frames, pixels, pitch);
                 if let (Some(folder), Some(layer), true) = (s.save_screens.as_deref(), layer.as_ref(), saving) {
                     // As the window shows it: the panel's layer over the frame (`shown_NNNNNN.bmp`).
-                    save_shown(&folder.join(format!("shown_{:06}.bmp", dd.frames)), addr, pixels, pitch, Some(layer), crate::game::widescreen::active());
+                    save_shown(&folder.join(format!("shown_{:06}.bmp", dd.frames)), addr, pixels, pitch, Some(layer), crate::game::widescreen::active(), false);
                 }
             }
             if s.trace {
@@ -1496,8 +1496,8 @@ pub fn shown_on_gpu() -> bool {
 
 /// Saves the frame last flipped onto the screen as `path`, as wide as it was flipped: with
 /// Direct3D on Metal as the window draws it at the GPU's full resolution (its interface, letters
-/// and panel), else the game's picture with the panel's layer as the window shows it. False when
-/// there is no such frame yet.
+/// and panel), else the game's picture with the panel's layer as the window shows it; the Mac's
+/// cursor over either. False when there is no such frame yet.
 pub fn save_shown_frame(path: &std::path::Path) -> bool {
     let dd = &mut crate::state().ddraw;
     let Some(front) = dd.surfaces.iter().find(|s| s.caps & DDSCAPS_FRONTBUFFER != 0).map(|s| (s.addr, s.pixels, s.pitch)) else {
@@ -1510,7 +1510,7 @@ pub fn save_shown_frame(path: &std::path::Path) -> bool {
         }
         _ => {
             let layer = crate::platform::mac::display::layer_copy();
-            save_shown(path, front.0, front.1, front.2, layer.as_ref(), SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed));
+            save_shown(path, front.0, front.1, front.2, layer.as_ref(), SHOWN_WIDTH.load(std::sync::atomic::Ordering::Relaxed), true);
             Ok(())
         }
     };
@@ -1519,18 +1519,22 @@ pub fn save_shown_frame(path: &std::path::Path) -> bool {
 
 /// Saves a frame `width` wide as the window shows it, at the game's size: with the interface on
 /// the GPU the twin of `surface` drawn as the window draws it (`shown_picture`); else the game's
-/// picture and, when given, the panel's layer over it. Written whole (a temporary file renamed).
-fn save_shown(path: &std::path::Path, surface: u32, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>, width: u32) {
+/// picture and, when given, the panel's layer over it. `cursor`: the Mac's cursor over it too
+/// (F2's and F3's pictures). Written whole (a temporary file renamed).
+fn save_shown(path: &std::path::Path, surface: u32, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>, width: u32, cursor: bool) {
     use crate::platform::mac::display::{read_picture_sized, save_bmp_sized, with_layer};
     let w = (width as usize).min(pitch as usize / 2);
     let drawn = shown_on_gpu().then(|| crate::state().ddraw.metal.as_mut()?.shown_picture(surface, w)).flatten();
-    let (shown, w) = drawn.unwrap_or_else(|| {
+    let (mut shown, w) = drawn.unwrap_or_else(|| {
         let picture = read_picture_sized(pixels, pitch, w);
         (match layer {
             Some(layer) => with_layer(&picture, w, layer),
             None => picture,
         }, w)
     });
+    if cursor {
+        crate::platform::mac::cursor::draw_over_565(&mut shown, w);
+    }
     let temporary = path.with_extension("tmp");
     if let Err(e) = save_bmp_sized(&temporary, &shown, w).and_then(|_| std::fs::rename(&temporary, path)) {
         eprintln!("gorky17: warning: can't save {}: {e}", path.display());

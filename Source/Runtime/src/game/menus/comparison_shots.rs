@@ -1,6 +1,7 @@
 //! comparison_shots.rs: F2 saves a screenshot of the look the window shows: the port's frame as
-//! the player sees it (the launch settings: Direct3D on Metal at the window's resolution,
-//! widescreen, the interface and every improvement), or (during a fade to it too) the original's
+//! the player sees it (the launch settings: Direct3D on Metal, widescreen, the interface, the
+//! Mac's cursor and every improvement), drawn as a 4K 16:9 full screen shows it (`SIZE`: a
+//! narrower frame in the middle with black bars), or (during a fade to it too) the original's
 //! drawing of the moment. F3 saves two pictures of the same moment, for comparing the port with
 //! the original: the port's frame and that moment drawn again as the original game draws it
 //! (render/original_look.rs: the game's own Software Renderer, 640×480, the port's drawing
@@ -19,6 +20,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use winit::keyboard::KeyCode;
+
+/// The port's picture with Direct3D on Metal: a 4K 16:9 screen, 4.5 picture pixels per game
+/// pixel (the Software Renderer's is the game's own size, as the original's).
+pub const SIZE: (usize, usize) = (3840, 2160);
 
 /// F2 was pressed: the next frame drawn is saved in the look shown.
 static SINGLE_PRESSED: AtomicBool = AtomicBool::new(false);
