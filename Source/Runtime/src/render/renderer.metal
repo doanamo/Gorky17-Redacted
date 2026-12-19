@@ -261,42 +261,6 @@ fragment Depth fragment_plane_depth(Plain in [[stage_in]], constant Plane &p [[b
     return o;
 }
 
-// The background map's colours for MetalFX (background_plane.rs, full_colour.rs). A pixel with
-// alpha 1 holds its 8-bit colour and stays. The others (alpha below 1) have only their RGB 565
-// value (a .bkg map, stored in 16 bits): dark gradients show as steps. Each takes the mean of the
-// samples on rings 2 to 32 pixels round it (eight a ring, turned from ring to ring) that lie
-// within one 565 step of it in every channel, so edges and detail are left out, clamped to the
-// colours its own 565 value stands for (the 8-bit values that narrow to it): steps become ramps,
-// and the picture never leaves what the 16 bits say.
-kernel void deband(texture2d<float> in [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
-                   uint2 g [[thread_position_in_grid]]) {
-    int2 size = int2(in.get_width(), in.get_height());
-    if (int(g.x) >= size.x || int(g.y) >= size.y) return;
-    float4 c = in.read(g);
-    if (c.a > 0.999) {
-        out.write(float4(c.rgb, 1.0), g);
-        return;
-    }
-    const float3 step = float3(8.0, 4.0, 8.0);
-    float3 q = floor(round(c.rgb * 255.0) / step);
-    float3 sum = c.rgb;
-    float n = 1.0;
-    for (int ring = 0; ring < 5; ring++) {
-        float r = float(2 << ring);
-        for (int k = 0; k < 8; k++) {
-            float a = (float(k) + 0.5 * float(ring)) * (M_PI_F / 4.0);
-            int2 p = clamp(int2(g) + int2(round(r * float2(cos(a), sin(a)))), int2(0), size - 1);
-            float3 s = in.read(uint2(p)).rgb;
-            if (all(abs(floor(round(s * 255.0) / step) - q) <= 1.0)) {
-                sum += s;
-                n += 1.0;
-            }
-        }
-    }
-    float3 low = q * step / 255.0, high = (q * step + step - 1.0) / 255.0;
-    out.write(float4(clamp(sum / n, low, high), 1.0), g);
-}
-
 // The depth picture's lowest and highest depth within `radius` game pixels across (x), then down
 // (y): where `recut_depths` must look for an edge.
 kernel void depth_range_x(texture2d<float> depths [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],

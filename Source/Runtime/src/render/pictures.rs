@@ -346,8 +346,16 @@ pub fn rgb(c: u16) -> [f32; 3] {
 /// black elsewhere; with `fade` fading to black over the last `FADE` of its width to each side;
 /// a shadow's own `alpha` where drawn).
 pub fn upscaler_input(frame: &Frame, fade: bool, alpha: Option<&[u8]>) -> (Vec<u8>, Vec<u8>) {
+    upscaler_input_coloured(frame, fade, alpha, None)
+}
+
+/// `upscaler_input` with the opaque pixels' colours from `wide` (0xAARRGGBB, one a pixel) instead
+/// of their 565 values (full_colour.rs: the animated scenery's frames).
+pub fn upscaler_input_coloured(frame: &Frame, fade: bool, alpha: Option<&[u8]>, wide: Option<&[u32]>) -> (Vec<u8>, Vec<u8>) {
     let (w, h) = (frame.width, frame.height);
-    let mut colours: Vec<Option<[f32; 3]>> = frame.pixels.iter().map(|p| p.map(rgb)).collect();
+    let wide = wide.filter(|v| v.len() == w * h);
+    let eight = |v: u32| [(v >> 16 & 0xff) as f32, (v >> 8 & 0xff) as f32, (v & 0xff) as f32];
+    let mut colours: Vec<Option<[f32; 3]>> = frame.pixels.iter().enumerate().map(|(i, p)| p.map(|c| wide.map_or_else(|| rgb(c), |v| eight(v[i])))).collect();
     for _ in 0..4 {
         let last = colours.clone();
         for y in 0..h {

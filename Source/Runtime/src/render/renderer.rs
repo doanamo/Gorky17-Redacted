@@ -547,8 +547,6 @@ pub struct Renderer {
     /// The background's depths upscaled and their edges cut along its upscaled colours
     /// (`make_background_map`): `depth_range_x`, `depth_range_y`, `recut_depths`.
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 3],
-    /// The background map's 16-bit colours smoothed within their steps (`make_background_map`).
-    deband: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     paint_overlay: Pipeline,
     targets: Vec<Target>,
     depth: Texture,
@@ -808,7 +806,6 @@ impl Renderer {
             device.newComputePipelineStateWithFunction_error(&*function(&library, name)?).map_err(|e| format!("no pipeline {name}: {e}"))
         };
         let depth_upscale = [kernel("depth_range_x")?, kernel("depth_range_y")?, kernel("recut_depths")?];
-        let deband = kernel("deband")?;
         let overlay_pipeline = |fragment: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -895,7 +892,6 @@ impl Renderer {
             plane_sprite_scalers: HashMap::new(),
             plane_scenery,
             depth_upscale,
-            deband,
             paint_overlay,
             targets: Vec::new(),
             depth,
@@ -2710,9 +2706,9 @@ impl Renderer {
     }
 
     /// background_plane.rs: the location's whole background (`size` map pixels, named by `key`)
-    /// on the GPU, made now from `colours` (0xAARRGGBB; alpha below 0xff: only its RGB 565 value
-    /// is known, smoothed by `deband`) and `depths` (the game's 16-bit depths, the same size;
-    /// None: none) if not there yet. False if it can't be (no MetalFX).
+    /// on the GPU, made now from `colours` (0xAARRGGBB, as drawn: background_plane.rs, `colours`)
+    /// and `depths` (the game's 16-bit depths, the same size; None: none) if not there yet. False
+    /// if it can't be (no MetalFX).
     pub fn background_map(&mut self, key: u64, size: (usize, usize), colours: impl FnOnce() -> Vec<u32>, depths: impl FnOnce() -> Option<Vec<u16>>) -> bool {
         if self.background_map.as_ref().is_none_or(|m| m.key != key || m.size != size || m.twins != self.size) {
             // The old one goes first: a big map's upscale is hundreds of megabytes.
@@ -2822,14 +2818,14 @@ impl Renderer {
     /// is (MetalFX; its shape upscaled the same way into the alpha, as the interface's pictures),
     /// moved with the world. Only in the background's Lock of `target` that got the plane
     /// (`plane_colours`); false otherwise.
-    pub fn plane_sprite(&mut self, target: Mem, depth: Option<Mem>, layers: [(&Frame, u64, [i32; 2]); 2], t: f32, clip: [i32; 4]) -> bool {
+    pub fn plane_sprite(&mut self, target: Mem, depth: Option<Mem>, layers: [(&Frame, u64, [i32; 2], Option<&[u32]>); 2], t: f32, clip: [i32; 4]) -> bool {
         if self.plane_locked != Some(target.surface) || layers.iter().any(|l| l.0.width == 0 || l.0.height == 0) {
             return false;
         }
         let Some(map) = self.background_map.as_ref() else { return false };
         let scale = (map.texture.width() / map.size.0.max(1)).max(1);
         let Some(plane) = self.plane_params([0, 0], clip) else { return false };
-        let rect = |(f, _, at): (&Frame, u64, [i32; 2])| [at[0] as f32, at[1] as f32, at[0] as f32 + f.width as f32, at[1] as f32 + f.height as f32];
+        let rect = |(f, _, at, _): (&Frame, u64, [i32; 2], Option<&[u32]>)| [at[0] as f32, at[1] as f32, at[0] as f32 + f.width as f32, at[1] as f32 + f.height as f32];
         let (now, before) = (rect(layers[0]), rect(layers[1]));
         // Only the twin pixels of the frames' game pixels within the clip, moved with the world.
         let from = [now[0].min(before[0]).max(plane[10]), now[1].min(before[1]).max(plane[11])];
@@ -2837,8 +2833,8 @@ impl Renderer {
         if from[0] >= to[0] || from[1] >= to[1] {
             return true;
         }
-        let Some((colour, shape)) = self.plane_sprite_textures(layers[0].0, layers[0].1, scale) else { return false };
-        let Some((colour_before, shape_before)) = self.plane_sprite_textures(layers[1].0, layers[1].1, scale) else { return false };
+        let Some((colour, shape)) = self.plane_sprite_textures(layers[0].0, layers[0].1, layers[0].3, scale) else { return false };
+        let Some((colour_before, shape_before)) = self.plane_sprite_textures(layers[1].0, layers[1].1, layers[1].3, scale) else { return false };
         let (sx, sy) = (self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32);
         let twin = |g: f32, shift: f32, s: f32, limit: u32| ((g + shift) * s).clamp(0.0, limit as f32);
         let (x1, y1) = (twin(from[0], plane[4], sx, self.size.0).floor() as usize, twin(from[1], plane[5], sy, self.size.1).floor() as usize);
@@ -2871,9 +2867,10 @@ impl Renderer {
         true
     }
 
-    /// A background sprite's frame (`key`) upscaled `scale` times, its colours and its shape
+    /// A background sprite's frame (`key`; `wide`, its colours as drawn when not its 565
+    /// values: background_plane.rs) upscaled `scale` times, its colours and its shape
     /// (pictures.rs, `upscaler_input`), made the first time it is drawn at that scale.
-    fn plane_sprite_textures(&mut self, frame: &Frame, key: u64, scale: usize) -> Option<(Texture, Texture)> {
+    fn plane_sprite_textures(&mut self, frame: &Frame, key: u64, wide: Option<&[u32]>, scale: usize) -> Option<(Texture, Texture)> {
         if let Some(made) = self.plane_sprite_looks.get(&(key, scale)) {
             return made.clone();
         }
@@ -2892,7 +2889,7 @@ impl Renderer {
             .flatten()
         });
         let usage = scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |s| s.input_usage);
-        let (colour, shape) = crate::render::pictures::upscaler_input(frame, false, None);
+        let (colour, shape) = crate::render::pictures::upscaler_input_coloured(frame, false, None, wide);
         let upload = |bytes: &[u8]| {
             let t = shared_texture(device, w, h, usage).ok()?;
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
@@ -2996,10 +2993,10 @@ impl Renderer {
         let inside = (p.clip[0]..=p.clip[2]).contains(&gx) && (p.clip[1]..=p.clip[3]).contains(&gy) && (0..map.size.0 as i32).contains(&ax) && (0..map.size.1 as i32).contains(&ay);
         if inside { cpu[ay as usize * map.size.0 + ax as usize] } else { u16::MAX }
     }
-    /// The whole background `values` (`size`, see `background_map`) on the GPU, its 16-bit
-    /// pixels smoothed (`deband`), upscaled by MetalFX to about the twins' scale (the next whole
-    /// number up, kept under `PLANE_LIMIT` pixels a side), in a command buffer committed now,
-    /// before the pass that samples it. None if MetalFX can't.
+    /// The whole background `values` (`size`, see `background_map`) on the GPU, upscaled by
+    /// MetalFX to about the twins' scale (the next whole number up, kept under `PLANE_LIMIT`
+    /// pixels a side), in a command buffer committed now, before the pass that samples it. None
+    /// if MetalFX can't.
     fn make_background_map(&mut self, key: u64, size: (usize, usize), values: &[u32], depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
         let (w, h) = size;
         let ratio = self.size.1 as f32 / H as f32;
@@ -3007,30 +3004,16 @@ impl Renderer {
         let started = std::time::Instant::now();
         let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
         replace(&input, w, h, values);
-        let smooth = values.iter().any(|&v| v >> 24 != 0xff);
         let upscaler = Upscaler::new(&self.device, (w as u32, h as u32), ((w * scale) as u32, (h * scale) as u32))
             .map_err(|e| eprintln!("gorky17: warning: the background drawn as before: {e}"))
             .ok()?;
-        let write = if smooth { MTLTextureUsage::ShaderWrite } else { MTLTextureUsage::empty() };
-        let source = private_texture(&self.device, w, h, upscaler.input_usage | write, false).ok()?;
+        let source = private_texture(&self.device, w, h, upscaler.input_usage, false).ok()?;
         let output = private_texture(&self.device, w * scale, h * scale, upscaler.output_usage, false).ok()?;
         let commands = self.queue.commandBuffer()?;
-        if smooth {
-            let encoder = commands.computeCommandEncoder()?;
-            // SAFETY: the kernel's two textures, as its signature has them.
-            unsafe {
-                encoder.setComputePipelineState(&self.deband);
-                encoder.setTexture_atIndex(Some(&input), 0);
-                encoder.setTexture_atIndex(Some(&source), 1);
-                encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
-            }
-            encoder.endEncoding();
-        } else {
-            let blit = commands.blitCommandEncoder()?;
-            // SAFETY: same sizes and format (BGRA 8).
-            unsafe { blit.copyFromTexture_toTexture(&input, &source) };
-            blit.endEncoding();
-        }
+        let blit = commands.blitCommandEncoder()?;
+        // SAFETY: same sizes and format (BGRA 8).
+        unsafe { blit.copyFromTexture_toTexture(&input, &source) };
+        blit.endEncoding();
         upscaler.encode_into(&commands, &source, &output);
         // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
         // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
@@ -3047,8 +3030,7 @@ impl Renderer {
         };
         commands.commit();
         if self.log {
-            let smoothed = values.iter().filter(|&&v| v >> 24 != 0xff).count();
-            eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU), {smoothed} pixels smoothed", self.size.0, self.size.1, started.elapsed());
+            eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
         }
         self.committed("background map", &commands);
         Some(BackgroundMap { key, size, twins: self.size, texture: output, depths, fine_depths })
