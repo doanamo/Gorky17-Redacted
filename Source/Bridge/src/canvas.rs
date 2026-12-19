@@ -77,7 +77,7 @@ pub fn with_game_file<R>(f: impl FnOnce(GameFile) -> R) -> R {
     })
 }
 
-/// Reads a line of an open game file (thiscall; buffer, size; ret 8): up to and with its line feed, at most size - 1 bytes, a CR LF ending made LF, zero-terminated; the buffer, or None at the file's end (or for a size below 2). The game reads its text files with it: lang.dat's string.tab (f_0040f470), items.inf (f_0047d420) and dialogues (f_00458910), and the scripts; hooked (texts.rs: the corrections of texts.txt).
+/// Reads a line of an open game file (thiscall; buffer, size; ret 8): up to and with its line feed, at most size - 1 bytes, a CR LF ending made LF, zero-terminated; the buffer, or None at the file's end (or for a size below 2). The game reads its text files with it: lang.dat's string.tab (f_0040f470), items.inf (f_0047d420) and dialogues (f_00458910), and the scripts; hooked (texts.rs: the corrections of text_localization.txt).
 #[game_function(0x0040_3050, thiscall, guess, hook = replace)]
 pub fn game_file_read_line(this: GameFile, buffer: Option<GameStr>, size: u32) -> Option<GameStr>;
 

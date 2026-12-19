@@ -1,8 +1,8 @@
 //! texts.rs: the port's own texts, in the installed release's language. The game's language table
 //! (lang.dat's string.tab) has texts only for what the original shows; a feature that shows
-//! something new takes its text from `texts.txt` (built in) by a key.
+//! something new takes its text from `text_localization.txt` (built in) by a key.
 //!
-//! **Corrections of the game's texts:** a `texts.txt` line `correction LANGUAGE WRONG → RIGHT`
+//! **Corrections of the game's texts:** a `text_localization.txt` line `correction LANGUAGE WRONG → RIGHT`
 //! fixes a typo of that language's release (no English fallback: each release has its own
 //! texts). The game reads its text files a line at a time with `game_file_read_line` (lang.dat's
 //! string.tab, items.inf and dialogues, and the scripts); its hook replaces WRONG by RIGHT in each
@@ -14,7 +14,7 @@
 //! **Which language:** GOG sells the game in English, German, Spanish, French, Polish and Russian,
 //! one release (installer) per language, all with the same `gorky17.exe`. Each install names its
 //! language in GOG's `goggame-1207658744.info` next to the exe (`"languages": ["pl-PL"]`); its
-//! first two letters pick the lines of `texts.txt`. Without that file, or for a language the file
+//! first two letters pick the lines of `text_localization.txt`. Without that file, or for a language the file
 //! has no line for, the English text is shown.
 //!
 //! **The game's bytes:** the game's texts are in its release's Windows code page (string.tab of
@@ -55,7 +55,7 @@ const KEYS: [&str; 12] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_S
 const MENU_FONT_KEYS: [&str; 10] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, "improved_look", "original_look", "look_key"];
 
 /// The texts, built in.
-const FILE: &str = include_str!("texts.txt");
+const FILE: &str = include_str!("../../../../Data/text_localization.txt");
 /// GOG's file next to the exe that names the release's language.
 const GOG_INFO: &str = "goggame-1207658744.info";
 /// The language every key has, shown when the release's language has no text.
@@ -102,7 +102,7 @@ impl Texts {
 
     /// The texts in `language` (two letters), English where it has none.
     pub fn for_language(language: &str) -> Texts {
-        let lines = parse(FILE).unwrap_or_else(|e| panic!("texts.txt: {e}"));
+        let lines = parse(FILE).unwrap_or_else(|e| panic!("text_localization.txt: {e}"));
         let mut texts = HashMap::new();
         let mut corrections = Vec::new();
         for wanted in [ENGLISH, language] {
@@ -129,7 +129,7 @@ impl Texts {
         self.characters[byte as usize]
     }
 
-    /// The text for `key` in the game's code page (the key itself if `texts.txt` lacks it).
+    /// The text for `key` in the game's code page (the key itself if `text_localization.txt` lacks it).
     pub fn get<'a>(&'a self, key: &'a str) -> &'a [u8] {
         self.texts.get(key).map_or(key.as_bytes(), Vec::as_slice)
     }
@@ -193,7 +193,7 @@ fn language_of(info: &str) -> Option<String> {
     (code.len() == 2).then(|| code.to_ascii_lowercase())
 }
 
-/// The lines of `texts.txt` as (key, language, text); comments and empty lines left out.
+/// The lines of `text_localization.txt` as (key, language, text); comments and empty lines left out.
 fn parse(file: &str) -> Result<Vec<(&str, &str, &str)>, String> {
     let mut lines = Vec::new();
     for (number, line) in file.lines().enumerate() {
@@ -275,7 +275,7 @@ mod tests {
             }
         }
         for key in KEYS {
-            assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: not in texts.txt");
+            assert!(lines.iter().any(|l| l.0 == key && l.1 == ENGLISH), "{key}: not in text_localization.txt");
         }
         for &(key, language, text) in lines.iter().filter(|l| MENU_FONT_KEYS.contains(&l.0)) {
             let text = if key == "look_key" { text.replace('F', "") } else { text.to_string() };

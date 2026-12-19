@@ -13,7 +13,7 @@
 //! is the character's only state the game draws no line, so we draw the frozen text alone as the
 //! game draws its line: in the status font at half scale, centred on the character's screen
 //! rectangle at the label's height and colour, additive without depth writes, and not while the
-//! character is away. The text is `texts::FROZEN` in the release's language (texts.txt).
+//! character is away. The text is `texts::FROZEN` in the release's language (text_localization.txt).
 //! `--no-frozen-label` turns this off.
 
 use crate::game::texts;

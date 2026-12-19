@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where texts.txt's corrections of the game's texts apply: `CheckCorrections.py [GAME]`.
+"""Where text_localization.txt's corrections of the game's texts apply: `CheckCorrections.py [GAME]`.
 
 The runtime (texts.rs) replaces each `correction` line's wrong text with its right one in every
 line the game reads with its line reader (game_file_read_line): lang.dat's texts, but also the
@@ -16,7 +16,7 @@ from GameContent import archive  # noqa: E402
 from ShowStrings import CODE_PAGES, NOT_TEXT, language  # noqa: E402
 from GameFolder import game_folder  # noqa: E402
 
-TEXTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../Source/Runtime/src/game/texts.txt")
+TEXTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../Data/text_localization.txt")
 ARROW = " → "
 
 

@@ -19,7 +19,7 @@ use bridge::script::{script_preprocess_file, script_text};
 use bridge::{Flow, GameStr};
 
 /// The table, built in.
-const FILE: &str = include_str!("enemy_damage.txt");
+const FILE: &str = include_str!("../../../../../Data/enemy_damage.txt");
 
 /// The highest damage a line may give.
 const MOST: i32 = 999;

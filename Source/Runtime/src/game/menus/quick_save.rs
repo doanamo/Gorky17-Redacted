@@ -14,7 +14,7 @@
 //!   running, no battle and `game_state_blocks_save()` false (`build_main_menu`).
 //! * **Load** is the load slot's click (`continue_game::load_slot`).
 //!
-//! **The toast** (top left, "quick saved" and so on, in the release's language from `texts.txt`
+//! **The toast** (top left, "quick saved" and so on, in the release's language from `text_localization.txt`
 //! like the slot's name) is drawn with the main menu's own text routine
 //! (`draw_menu_text`, `f_0047b160`, on a font object: the menu's exists only while the menu is up,
 //! so we make our own the same way; x, y with the text centred on x, text, scale, colour
@@ -63,7 +63,7 @@ const TOAST_FADE: u32 = 1000;
 /// the 640 frame (`look_toast`).
 static TOAST: Mutex<Option<(Vec<u8>, Duration, bool)>> = Mutex::new(None);
 
-/// Shows the text of `key` (texts.txt) at the frame's top left.
+/// Shows the text of `key` (text_localization.txt) at the frame's top left.
 pub fn toast(key: &str) {
     show(key, false);
 }

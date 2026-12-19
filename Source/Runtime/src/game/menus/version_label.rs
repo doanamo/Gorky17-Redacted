@@ -1,6 +1,6 @@
 //! version_label.rs: the look shown and its key in the bottom left corner ("redacted improved -
 //! toggle with F1", or "redacted original - …" while the window shows the original's look,
-//! comparison_shots.rs; in the game's language, texts.txt) and the version ("v0.1") in the bottom
+//! comparison_shots.rs; in the game's language, text_localization.txt) and the version ("v0.1") in the bottom
 //! right corner of the menu screen (the
 //! main menu, its submenus and the Escape menu), so the port and its version show in full screen
 //! too, where the window's title bar does not.

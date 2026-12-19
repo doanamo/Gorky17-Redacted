@@ -9,7 +9,7 @@
 //! **The change:** the hook draws the strip without its text (the frame's background colour)
 //! and draws the caption's letters in font `CAPTION` (render/fonts.rs, TT2020) in the picture's
 //! colour, on its baseline, at its height and its typewriter's fixed step, the text from
-//! `texts.txt` in the release's language. The window draws letters over everything, the quad
+//! `text_localization.txt` in the release's language. The window draws letters over everything, the quad
 //! included, so each letter's colour is darkened as the quad darkens the strip. The port's
 //! caption goes to the pixel fonts' renderer as if a pixel font had drawn it there; the
 //! cinematic's to the video layer (display.rs, `draw_video`), under the video where the game

@@ -37,7 +37,7 @@
 //!   healing of all kinds, then the first hero's. The heals of one kind thus alternate between
 //!   bags that hold equally many, and the party's items stay shared out evenly rather than one
 //!   bag being emptied first.
-//! - **The tooltip** is "Heal the party +N HP" (`texts.txt`), N the plan's total (while a
+//! - **The tooltip** is "Heal the party +N HP" (`text_localization.txt`), N the plan's total (while a
 //!   click's heals play, what they still give).
 //! - **A click** (the panel calls `push_mode_enter`) makes the plan and applies it through the
 //!   game's own `use_healing_item`, one heal every `STEP_TICKS` ticks, so each hero's "+N" and
