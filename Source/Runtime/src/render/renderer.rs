@@ -2167,9 +2167,10 @@ impl Renderer {
     /// 2 lines, 3 line strip, 4 triangles, 5 strip, 6 fan), `states` the render states.
     /// `coverage`: the triangles (a list) whose pixels count as drawn over, when not the drawn
     /// ones (a smoothed mesh part: the game's own triangles, which hold its many small ones within
-    /// the margin; render/models/mod.rs).
+    /// the margin; render/models/mod.rs). `light`: the scenery's light on it (scenery_light.rs),
+    /// a factor on its colours, and whether to show the factor alone (`--scenery-light-debug`).
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>) {
+    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>, light: Option<([f32; 3], bool)>) {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
@@ -2261,7 +2262,7 @@ impl Renderer {
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
-        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4]);
+        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4]);
         // A font drawn with a blend that ignores the source's alpha (the status labels' additive
         // one) must be black outside its letters, as the game's texture is.
         let premultiplied = !(blend.enabled && matches!(blend.source, 5 | 6 | 11));
@@ -2272,7 +2273,8 @@ impl Renderer {
             _ => 0,
         };
         let (fill, outline) = font.as_ref().map_or(([1.0; 4], [1.0; 4]), |f| (f.fill, f.outline));
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline);
+        let light = light.map_or([1.0, 1.0, 1.0, 0.0], |([r, g, b], debug)| [r, g, b, debug as u32 as f32]);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, light);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;

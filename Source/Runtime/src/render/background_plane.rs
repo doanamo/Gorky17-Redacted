@@ -353,6 +353,20 @@ fn key(camera: Camera, w: i32, h: i32) -> Option<u64> {
     Some(hash.finish())
 }
 
+/// The location's whole map for the scenery's light (scenery_light.rs), as the game holds it: its
+/// key (`key`), width and height and, only when the key isn't `known`, its colours (565) and
+/// depths (the Z-buffer's 16 bits, `u16::MAX` where it has none).
+pub fn map_for_light(known: Option<u64>) -> Option<(u64, usize, usize, Option<(Vec<u16>, Vec<u16>)>)> {
+    let camera = CAMERA;
+    let (w, h) = (camera.map_width().get(), camera.map_height().get());
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let key = key(camera, w, h)?;
+    let pictures = (known != Some(key)).then(|| (picture(camera, w, h, Layer::Colours), picture(camera, w, h, Layer::Depths)));
+    Some((key, w as usize, h as usize, pictures))
+}
+
 /// The map's colours as the port draws them (0xAARRGGBB, opaque) and the 565 picture they stand
 /// for, made once per map (`key`): see `colours`.
 pub struct MapColours {

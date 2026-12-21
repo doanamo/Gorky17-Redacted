@@ -254,6 +254,9 @@ impl WorldObject {
 /// object_draw's call in character_draw_model for the character's own model (the weapon in its hands is drawn by character_draw_weapon, from 0x429768; other objects' models from elsewhere).
 pub const BODY_DRAW: crate::Caller = crate::Caller(0x0042_a125);
 
+/// object_draw's call in character_draw_weapon for the weapon in a character's hands.
+pub const WEAPON_DRAW: crate::Caller = crate::Caller(0x0042_9768);
+
 /// In a hook on object_draw called from BODY_DRAW: the character whose body it is (character_draw_model keeps its this in edi from its start, 0x42a084, across the call).
 pub fn body_owner() -> Option<Character> {
     let c = crate::machine::current();

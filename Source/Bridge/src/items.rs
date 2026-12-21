@@ -312,6 +312,9 @@ pub fn item_draw(this: Item);
 /// item_draw's call of object_draw while its alpha pulses (in blend mode 2).
 pub const ITEM_PULSE_DRAW: crate::Caller = crate::Caller(0x004a_dc00);
 
+/// item_draw's call of object_draw when its alpha doesn't pulse.
+pub const ITEM_DRAW: crate::Caller = crate::Caller(0x004a_dc27);
+
 /// Sets an item's place: 1 bag, 0xb hand, 0xd armour; 0 runs a branch that also changes the owner (not studied).
 #[game_function(0x004a_dd00, thiscall, sure)]
 pub fn item_set_place(this: Item, place: u32);

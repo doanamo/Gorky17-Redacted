@@ -35,6 +35,7 @@ pub const SECTIONS: &[Section] = &[
     Section { name: "Effects", description: "" },
     Section { name: "Models", description: "" },
     Section { name: "Shadows", description: "" },
+    Section { name: "Lighting", description: "" },
     Section { name: "Motion", description: "The game moves things 30 times a second; the port draws in between, so motion stays smooth at any frame rate. Off: as the original, in 30 steps a second." },
     Section { name: "Gameplay", description: "" },
     Section { name: "AI", description: "" },
@@ -410,6 +411,20 @@ pub const SETTINGS: &[Setting] = &[
         default: "0.075",
         kind: Kind::Number { min: 0.0, max: 1.0 },
         description: "How soft the soft shadows' edges get away from the feet, 0-1 (0: hard).",
+    },
+    Setting {
+        section: "Lighting",
+        name: "scenery-light",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Characters and objects take their light from the scenery around them: darker in shadow, brighter and tinted where the ground around them is lit. Off: as the original, lit evenly everywhere.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "scenery-light-strength",
+        default: "0.5",
+        kind: Kind::Number { min: 0.0, max: 1.0 },
+        description: "How much the scenery's light changes characters' brightness, 0-1.",
     },
     Setting {
         section: "Motion",

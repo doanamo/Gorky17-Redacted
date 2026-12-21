@@ -206,6 +206,7 @@ pub fn caster(
     // The scenery's depth line (render/shadows/map.rs) measures the Z-buffer under the feet.
     let feet_camera = to_camera([cx, ground, cz]);
     crate::render::shadows::map::note_feet(object, foot.0, foot.1, -feet_camera[2]);
+    crate::render::scenery_light::note_feet(object, foot.0, foot.1);
     // The tip: the top of the box projected from the light onto the ground, as the original
     // projects the corners (the light in model space through the light's matrix and translation).
     let (Some(lm), Some(lt)) = (CASTER_LIGHT_MATRIX.get(), CASTER_LIGHT_TRANSLATION.get()) else {

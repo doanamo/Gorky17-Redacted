@@ -1309,14 +1309,15 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         crate::render::shadows::map::collect(kind, &v, indices.as_deref(), &dd.render_states);
                         let wireframe = crate::render::models::wireframe_draw(kind, indices.as_deref(), c.arg(5));
                         let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5));
+                        let light = crate::render::scenery_light::light(kind, c.arg(5), &v);
                         let mut states = dd.render_states.clone();
                         if wireframe {
                             states.insert(D3DRENDERSTATE_FILLMODE, D3DFILL_WIREFRAME);
                         }
                         if let Some(m) = dd.metal.as_mut() {
                             match (&smoothed, &indices) {
-                                (Some((sv, si)), Some(original)) => m.draw(t, d, kind, sv, Some(si), &states, texture, Some((&v, original))),
-                                _ => m.draw(t, d, kind, &v, indices.as_deref(), &states, texture, None),
+                                (Some((sv, si)), Some(original)) => m.draw(t, d, kind, sv, Some(si), &states, texture, Some((&v, original)), light),
+                                _ => m.draw(t, d, kind, &v, indices.as_deref(), &states, texture, None, light),
                             }
                         }
                     }

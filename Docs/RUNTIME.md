@@ -453,6 +453,20 @@ Direct3D (Metal) only; the Software Renderer draws the game's shadows unchanged.
 - **Checks:** the `direct3d` group of `TestRuntime.sh`; `StudyShadowMap.sh` (battle with shadow logging), `CompareShadowFrames.sh`, `ProfileShadows.sh`; street battle/walk via `ReproSave.sh 31` [unverified: slot 31 is a local save].
 - **Known gap:** silhouette pixels with no match in the facing buffer (1–2 px) miss the characters' own lighting.
 
+## Light from the scenery
+
+Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.rs`; effect: `FEATURES.md`.
+
+- **The original lights bodies evenly:** a character's colours come from the model and the game's own lighting, never from the painted scenery, so a hero looks the same in a dark corner and in a pool of light.
+- **The source is the location's whole map as the game holds it** (its 565 colours and its depth picture, read once per map, by `background_plane.rs`'s key), shrunk into 8-pixel cells: mean colour in linear light and mean Z over the pixels with a depth (`u16::MAX` marks none). Every location has both pictures, so this works with any filter and without the GPU background plane; the animated background sprites (fire, lamps) are not in it.
+- **Per draw, on the CPU:** the cells around where the object stands (9 across, 8 rows from 5 above to 2 below the feet, Gaussian weight of 2.5 cells around a point one cell above them), each weighted by how near its Z is to the Z of the ground under the feet (`--scenery-light-depth`, default 0.05). A vertex's own depth is the wrong reference: seen from above, the ground just below a character's head on screen lies 0.1–0.2 deeper than the head, so an upper body gated on its own depth ignored the ground it stands on. Where little scenery is near in depth, the picture's mean fills in.
+- **Against the running mean of the cells in view** (inside the camera's clip, so not the panel's rows), eased in log space over 3 s and restarted per location. A plain mean: a log mean sank with a picture's dark and black parts and lit almost every character brighter than the original (park, hotel entrance and four more locations: on average brighter by 8–22% with it, 0.88–1.11 with the plain mean). The ratio to the mean is raised to `scenery-light-strength` (0.5), limited to 0.45–1.6, its tint kept half and limited to 0.75–1.3, and applied in gamma 2.2 terms to the draw's colours in the 3D shader.
+- **Where an object stands:** a shadow caster's feet from the soft shadows' caster hook (`penumbra.rs`), else the draw's lowest vertex (items, crates). Every part of an object uses its feet, so body and weapon agree. A body's object is its character (`body_owner`), anything else the location's drawing object.
+- **Which draws:** `object_draw` called from the body draw (characters, actors such as the dinghy, a dying enemy's fade-out), the held weapon's draw and `item_draw` (both calls), on the location screen only. Its other callers are the effects' models (glowing), the battle's tile marker (`kwadrat`), the main menu. The inventory screen keeps the location's screen number, and its hero's parts are drawn without `object_draw` (no call of it while the inventory is up), so a lit model ends when `object_draw` returns.
+- **Zoomed** (critical hits, narrow battles fitted), screen positions no longer follow the camera onto the map: each object keeps its last light.
+- **A GPU version was slower:** gathering from the twin and the depth twin at the frame's first lit draw split the frame's render pass (the multisampled twin stored, resolved and loaded once more), +0.5 ms a frame at 3.5× and +0.7 at 4.5× in the Trabant battle. The CPU gather costs nothing measurable.
+- **Check:** `--scenery-light-debug 1` shows each lit draw's factor as grey (mid grey 1), `2` the share of the weight the depth gate let through. A location's effect: pictures with and without `--no-scenery-light` and the mean brightness of the pixels that differ.
+
 ## Smooth models
 Characters' models drawn as curved surfaces (`render/models/mod.rs`, `loop_subdivision.rs`; Metal only). Costs: PERFORMANCE.md; open work: TODO.md.
 

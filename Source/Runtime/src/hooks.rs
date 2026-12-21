@@ -24,11 +24,12 @@ use bridge::{
     renderer, script, shadows, software, sound, sprites, video, with_game_str, world,
 };
 
-/// A mesh part's faces: `--log-meshes` prints it, the smoothing notes the part, the shadow maps
-/// take its faces.
+/// A mesh part's faces: `--log-meshes` prints it, the smoothing and the scenery's light note the
+/// part, the shadow maps take its faces.
 fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> Flow {
     studies::log_mesh(faces, count, function);
     render::models::note_part(faces, count);
+    render::scenery_light::note_part(faces, count);
     render::shadows::map::mesh_faces(faces, count)
 }
 
@@ -481,7 +482,12 @@ pub fn install() {
         shadows::shadow_texture_upload::replace(render::shadows::penumbra::upload),
         models::object_draw::replace(|model, a, b, c, d, e| {
             render::models::note_model(model);
-            render::whole_fade::draw(model, a, b, c, d, e)
+            render::scenery_light::note_model();
+            if matches!(render::whole_fade::draw(model, a, b, c, d, e), Flow::RunOriginal) {
+                models::object_draw::original(model, a, b, c, d, e);
+            }
+            render::scenery_light::model_drawn();
+            Flow::Done(())
         }),
         models::mesh_faces_a::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_a")),
         models::mesh_faces_b::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_b")),

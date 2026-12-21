@@ -32,8 +32,10 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // positive inside), drawn as edges one screen pixel wide, the outline between them in its colour
 // and opacity (text_edges.rs); 4 the same, its colour premultiplied by its opacity: for a blend
 // that ignores the source's alpha (additive, the battle's status labels), where the game's font is
-// black outside its letters. `fill` and `outline` are the font's (modes 3 and 4 only).
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; };
+// black outside its letters. `fill` and `outline` are the font's (modes 3 and 4 only). `light`:
+// the scenery's light on the draw, a factor on its colours (render/scenery_light.rs; 1 unlit),
+// w 1 to show the factor alone, as grey for 1 (`--scenery-light-debug`).
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; };
 
 // A distance field's coverage: its zero level as an edge one screen pixel wide.
 static float field_coverage(float v) {
@@ -66,6 +68,7 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         }
     }
     if (s.specular != 0) c.rgb += in.specular.rgb;
+    c.rgb = s.light.w != 0.0 ? s.light.rgb * 0.5 : c.rgb * s.light.rgb;
     Shaded o;
     o.color = saturate(c);
     // The game's Z-buffer has 16 bits, and the game writes the backgrounds' depths into it: a
