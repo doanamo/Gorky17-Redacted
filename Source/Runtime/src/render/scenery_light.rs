@@ -135,13 +135,8 @@ const RIM_KEEP: f32 = 0.05;
 /// The same where a walk ends, once that is in sight: the side it has there stays, so waiting for
 /// more would only make it late.
 const RIM_KEEP_AT_END: f32 = 0.01;
-/// The rim's share when it is about to go over (its side darker by `RIM_KEEP`), and how much
-/// brighter its side must be for the whole of it: a character walking from one light to another
-/// has it wane and grow with the way it goes, not swap at one step.
-const RIM_LEAST: f32 = 0.5;
-const RIM_CLEAR: f32 = 0.12;
-/// How long the rim's share takes to follow, in seconds (to about three quarters; it starts and
-/// ends softly).
+/// How long the rim's light takes to swing to another angle, in seconds (to about three quarters;
+/// it starts and ends softly). To the other side it goes over the top, as bright all the way.
 const SIDE_SECONDS: f32 = 0.5;
 /// How far ahead of a walking character its side is looked for, in seconds of its walk but never
 /// past its end (`way_left`): going over takes a while, and shall be done when the character
@@ -254,12 +249,11 @@ struct Last {
     /// in this one (game pixels).
     height: f32,
     reached: f32,
-    /// Its rim light's side and share: 1 whole from the right, -1 from the left, between them
-    /// less of it, through none to the other (`change_side`); how fast that changes (a second);
-    /// and the light, whole.
+    /// The side its rim light is for, 1 right, -1 left (`side_of`); where that light stands on its
+    /// way there (`light_angle`), and how fast it swings (radians a second).
     side: f32,
+    angle: f32,
     speed: f32,
-    rim: Rim,
     /// How it walks, map pixels a second (`walk`), and the way it has left (`way_left`) with how
     /// fast that shrinks.
     walk: [f32; 2],
@@ -440,7 +434,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let cells = st.cells.as_ref()?;
         let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0) };
         let last = object.and_then(|o| st.last.get(&o)).filter(|l| l.frame + 1 >= st.frame);
-        let (mut side, mut speed, mut whole) = (1.0, 0.0, Rim::default());
+        let (mut side, mut angle, mut speed, mut lit) = (1.0, 0.0, 0.0, Rim::default());
         let (mut walking, mut left, mut pace) = ([0.0; 2], None, 0.0);
         if s.rim_light {
             (walking, left, pace) = match last {
@@ -457,16 +451,17 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             let ahead = std::array::from_fn(|k| place[k] + walking[k] * time);
             let Surroundings { brighter, reach } = cells.surroundings(ahead, height, luminance(mean));
             let end = left.is_some() && time < SIDE_AHEAD;
-            let wanted = side_of(brighter, last.map(|l| l.side.signum()), if end { RIM_KEEP_AT_END } else { RIM_KEEP });
-            (side, speed) = last.map_or((wanted, 0.0), |l| change_side(l.side, l.speed, wanted, st.step));
-            let mut now = rim(cells.around(place, height), reach, light_from(brighter, side.signum()));
+            let wanted = side_of(brighter, last.map(|l| l.side), if end { RIM_KEEP_AT_END } else { RIM_KEEP });
+            side = wanted;
+            let stands = light_angle(brighter, side);
+            (angle, speed) = last.map_or((stands, 0.0), |l| swing(l.angle, l.speed, stands, st.step));
+            let mut now = rim(cells.around(place, height), reach, light_from(angle));
             now.colour = now.colour.map(|v| v * s.rim_light_strength);
-            // Eased from the frame before's, but for a new side.
-            let from = last.filter(|l| l.side.signum() == side.signum()).map_or(now, |l| l.rim);
+            // Eased from the frame before's; where it stands is already.
+            let from = last.map_or(now, |l| l.light.2);
             let ease = |a: f32, b: f32| a + (b - a) * st.follow;
-            whole = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: std::array::from_fn(|k| ease(from.from[k], now.from[k])), width: ease(from.width, now.width) };
+            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width) };
         }
-        let rim = Rim { colour: whole.colour.map(|v| v * share(side)), ..whole };
         let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW));
         let ground = cells.ground(place);
         let patch = Patch::read(cells.legs_part(place), &cells.shown);
@@ -481,10 +476,10 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let (body, legs) = if s.scenery_light { (body, legs) } else { ([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS]) };
         if let Some(o) = object {
             if st.last.len() < 256 || st.last.contains_key(&o) {
-                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, rim), height, reached: top, side, speed, rim: whole, walk: walking, left, pace });
+                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, lit), height, reached: top, side, angle, speed, walk: walking, left, pace });
             }
         }
-        Some((body, legs, rim))
+        Some((body, legs, lit))
     })?;
     Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0, LEG_SPACING.1], rim: object.filter(|_| s.rim_light).map(|o| (if BODY.get() { light.2 } else { Rim { colour: [0.0; 3], ..light.2 } }, o)), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
 }
@@ -801,28 +796,23 @@ fn smoothstep((from, to): (f32, f32), v: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The side of a body the scenery is `brighter` on (`Cells::surroundings`), above 0 right, below left,
-/// and the rim light's share there (`RIM_LEAST` to 1, the clearer the more); the side it `was` on
-/// unless the other is brighter by more than `keep`.
+/// The side of a body the scenery is `brighter` on (`Cells::surroundings`), 1 right, -1 left; the
+/// side it `was` on unless the other is brighter by more than `keep`.
 fn side_of([right, _]: [f32; 2], was: Option<f32>, keep: f32) -> f32 {
-    let side = match was {
+    match was {
         Some(side) if right * side > -keep => side,
         _ if right < 0.0 => -1.0,
         _ => 1.0,
-    };
-    let clear = ((right * side + RIM_KEEP) / (RIM_CLEAR + RIM_KEEP)).clamp(0.0, 1.0);
-    side * (RIM_LEAST + (1.0 - RIM_LEAST) * clear)
+    }
 }
 
-/// The rim light's side and share (`Last::side`) and their speed `step` seconds later: toward
-/// `wanted` as a critically damped spring moves, so it starts and ends softly at any frame rate,
-/// and through none between the sides: never on both.
-fn change_side(now: f32, speed: f32, wanted: f32, step: f32) -> (f32, f32) {
+/// The angle of the rim's light (`Last::angle`) and its speed `step` seconds later: toward
+/// `wanted` as a critically damped spring moves, so it starts and ends softly at any frame rate.
+fn swing(now: f32, speed: f32, wanted: f32, step: f32) -> (f32, f32) {
     let pull = 2.7 / SIDE_SECONDS;
     let (off, fade) = (now - wanted, (-pull * step).exp());
     let push = speed + pull * off;
-    let next = wanted + (off + push * step) * fade;
-    (if next == 0.0 { 1e-6 * wanted } else { next.clamp(-1.0, 1.0) }, (speed - pull * push * step) * fade)
+    (wanted + (off + push * step) * fade, (speed - pull * push * step) * fade)
 }
 
 /// How far `character` still has to walk (the world's units), if it walks: over the points of the
@@ -853,18 +843,15 @@ fn walk(was: [f32; 2], from: [f32; 2], to: [f32; 2], step: f32) -> [f32; 2] {
     std::array::from_fn(|k| now[k] + (was[k] - now[k]) * (-step / WALK_SECONDS).exp())
 }
 
-/// How much of the rim light shows at `side` (`Last::side`): level at none, so its going over has
-/// no kink.
-fn share(side: f32) -> f32 {
-    let t = side.abs();
-    t * t * (3.0 - 2.0 * t)
+/// The angle at which the rim's light comes to rest on its `side`, for scenery `brighter` that way:
+/// from straight above, right above 0, as high as that light is (`RIM_HEIGHT`).
+fn light_angle([right, down]: [f32; 2], side: f32) -> f32 {
+    side * (std::f32::consts::FRAC_PI_2 - (-down).atan2((right * side).max(1e-4)).clamp(RIM_HEIGHT.0, RIM_HEIGHT.1))
 }
 
-/// Where the rim light stands (right and down on screen, a unit vector) on its `side`, for scenery
-/// `brighter` that way: as high as the light is (`RIM_HEIGHT`).
-fn light_from([right, down]: [f32; 2], side: f32) -> [f32; 2] {
-    let (up, along) = (-down).atan2((right * side).max(1e-4)).clamp(RIM_HEIGHT.0, RIM_HEIGHT.1).sin_cos();
-    [side * along, -up]
+/// Where a light at `angle` stands: right and down on screen, a unit vector.
+fn light_from(angle: f32) -> [f32; 2] {
+    [angle.sin(), -angle.cos()]
 }
 
 /// The rim light of a body with the light `around` it (linear), `reach` of it reaching it: one
@@ -944,7 +931,7 @@ mod tests {
         let mut cells = Cells::new(1, w, h);
         cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths: vec![30000; w * h] });
         let Surroundings { brighter, reach } = cells.surroundings([64.0, 90.0], 60.0, 0.1);
-        let from = light_from(brighter, side_of(brighter, None, RIM_KEEP).signum());
+        let from = light_from(light_angle(brighter, side_of(brighter, None, RIM_KEEP)));
         assert!(from[0] > 0.65, "{from:?}");
         // Farther from the light it is dimmer, but from the same side.
         let far = cells.surroundings([20.0, 90.0], 60.0, 0.1);
@@ -982,16 +969,16 @@ mod tests {
     fn the_rim_light_stays_on_its_side_until_the_other_is_clearly_brighter() {
         assert!(side_of([0.02, 0.0], Some(-1.0), RIM_KEEP) < 0.0);
         assert_eq!(side_of([0.2, 0.0], Some(-1.0), RIM_KEEP), 1.0);
-        // The nearer to going over, the less of it.
-        assert!(side_of([0.04, 0.0], Some(-1.0), RIM_KEEP) > side_of([-0.05, 0.0], Some(-1.0), RIM_KEEP));
-        // It goes softly through none, as far at any frame rate.
-        let walk = |step: f32| std::iter::successors(Some((-1.0, 0.0)), move |&(v, speed)| Some(change_side(v, speed, 1.0, step)));
-        let sides: Vec<f32> = walk(1.0 / 60.0).map(|(v, _)| v).take(120).collect();
-        assert!(sides.windows(2).all(|w| w[1] >= w[0] && share(w[1]) - share(w[0]) < 0.08) && sides[119] > 0.99, "{sides:?}");
-        assert!((sides[30] - walk(1.0 / 30.0).nth(15).unwrap().0).abs() < 1e-3);
-        // Never straight above or from below, wherever it is brighter.
+        // It swings softly over the top, as far at any frame rate.
+        let (left, right) = (light_angle([-1.0, 0.0], -1.0), light_angle([1.0, 0.0], 1.0));
+        let walk = |step: f32| std::iter::successors(Some((left, 0.0)), move |&(v, speed)| Some(swing(v, speed, right, step)));
+        let angles: Vec<f32> = walk(1.0 / 60.0).map(|(v, _)| v).take(120).collect();
+        assert!(angles.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.15) && right - angles[119] < 0.01, "{angles:?}");
+        assert!(angles.iter().all(|&v| light_from(v)[1] < 0.0));
+        assert!((angles[30] - walk(1.0 / 30.0).nth(15).unwrap().0).abs() < 1e-3);
+        // At rest never straight above or from below, wherever it is brighter.
         for brighter in [[0.0, -1.0], [0.0, 1.0], [-0.3, -0.9], [0.0; 2]] {
-            let [right, down] = light_from(brighter, side_of(brighter, None, RIM_KEEP).signum());
+            let [right, down] = light_from(light_angle(brighter, side_of(brighter, None, RIM_KEEP)));
             assert!(right.abs() > 0.65 && down < 0.0, "{brighter:?}: {right} {down}");
         }
     }
