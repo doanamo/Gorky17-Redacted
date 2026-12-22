@@ -376,8 +376,19 @@ struct Pass {
     encoder: Encoder,
 }
 
+/// A draw of the open pass with a rim light: its object's number (`Renderer::outline_number`) and
+/// its vertices and indices in the pass's buffers.
+struct OutlineDraw {
+    number: u32,
+    primitive: MTLPrimitiveType,
+    vertices: (Buffer, usize),
+    indices: Option<(Buffer, usize)>,
+    count: usize,
+}
+
 /// The game's current screen (`program::CURRENT_SCREEN`): 1 a location (battles too), 3 the
 /// main menu (and the in-game menu).
+use bridge::world::WorldObject;
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION as LOCATION_SCREEN, SCREEN_MENU as MENU_SCREEN};
 
 /// How far (in game pixels) a filter reads around a pixel: bilinear 1, Catmull-Rom 2; MetalFX
@@ -755,6 +766,13 @@ pub struct Renderer {
     depth_cache_current: Option<u32>,
     /// The Z-buffer read for the shadow pass (`scenery_values`), kept between frames.
     scenery_scratch: Vec<u16>,
+    /// The outlines the rim light follows (`draw_outlines`): the open pass's objects (their
+    /// place is their number less 1) and draws, the texture they go into with its depths.
+    outline_objects: Vec<WorldObject>,
+    outline_draws: Vec<OutlineDraw>,
+    outlines: Option<Texture>,
+    outlines_depth: Option<Texture>,
+    outline: Pipeline,
     vertex_arena: std::cell::RefCell<Arena>,
 }
 
@@ -879,6 +897,15 @@ impl Renderer {
         };
         let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
         let shadow_light_low = pipeline("vertex_full", "fragment_shadow_light_low", &[MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let outline = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setVertexFunction(Some(&*function(&library, "vertex_3d")?));
+            d.setFragmentFunction(Some(&*function(&library, "fragment_outline")?));
+            // SAFETY: attachment 0 exists.
+            unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R32Uint);
+            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline: {e}"))?
+        };
         let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
         let apply_light = {
             let d = MTLRenderPipelineDescriptor::new();
@@ -1006,6 +1033,11 @@ impl Renderer {
             depth_cache_fills: 0,
             depth_cache_current: None,
             scenery_scratch: Vec::new(),
+            outline_objects: Vec::new(),
+            outline_draws: Vec::new(),
+            outlines: None,
+            outlines_depth: None,
+            outline,
             vertex_arena: std::cell::RefCell::new(Arena { current: None, pool: Reuse::new() }),
         })
     }
@@ -1180,9 +1212,75 @@ impl Renderer {
     fn end_pass(&mut self) {
         if let Some(p) = self.pass.take() {
             p.encoder.endEncoding();
+            // Submitted first, so the pass finds them drawn.
+            self.draw_outlines();
             p.commands.commit();
             self.committed("pass", &p.commands);
         }
+    }
+
+    /// The number of `object` among the open pass's outlines, from 1 (0: no room for more), and
+    /// their texture made if needed.
+    fn outline_number(&mut self, object: WorldObject) -> u32 {
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        if self.outlines.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
+            self.outlines_depth = texture(&self.device, MTLPixelFormat::Depth32Float, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Memoryless).ok();
+            self.outlines = texture(&self.device, MTLPixelFormat::R32Uint, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
+        }
+        if self.outlines.is_none() || self.outlines_depth.is_none() {
+            return 0;
+        }
+        let at = self.outline_objects.iter().position(|&o| o == object).unwrap_or_else(|| {
+            self.outline_objects.push(object);
+            self.outline_objects.len() - 1
+        });
+        if at < 255 { at as u32 + 1 } else { 0 }
+    }
+
+    /// The bodies with a rim light the ended pass drew, into `outlines` (`fragment_outline`), in
+    /// a command buffer of its own the caller submits the pass after: their draws read the whole
+    /// figure's outline of this very frame, though most of it is drawn after them.
+    fn draw_outlines(&mut self) {
+        self.outline_objects.clear();
+        if self.outline_draws.is_empty() {
+            return;
+        }
+        let draws = std::mem::take(&mut self.outline_draws);
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachment 0 exists; the textures are live.
+        unsafe {
+            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+            c.setTexture(self.outlines.as_deref());
+            c.setLoadAction(MTLLoadAction::Clear);
+            c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+            c.setStoreAction(MTLStoreAction::Store);
+            let d = pass.depthAttachment();
+            d.setTexture(self.outlines_depth.as_deref());
+            d.setLoadAction(MTLLoadAction::Clear);
+            d.setClearDepth(1.0);
+            d.setStoreAction(MTLStoreAction::DontCare);
+        }
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
+        encoder.setRenderPipelineState(&self.outline);
+        encoder.setDepthStencilState(Some(&self.cached_depth_state(4, true)));
+        let point_size = 1.0f32;
+        // SAFETY: the pass's own vertices and indices, as its draws gave them.
+        unsafe {
+            encoder.setVertexBytes_length_atIndex(NonNull::from(&point_size).cast(), 4, 1);
+            for d in &draws {
+                encoder.setVertexBuffer_offset_atIndex(Some(&d.vertices.0), d.vertices.1, 0);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&d.number).cast(), 4, 0);
+                match &d.indices {
+                    Some((buffer, offset)) => encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(d.primitive, d.count, MTLIndexType::UInt16, buffer, *offset),
+                    None => encoder.drawPrimitives_vertexStart_vertexCount(d.primitive, 0, d.count),
+                }
+            }
+        }
+        encoder.endEncoding();
+        commands.commit();
+        self.committed("outlines", &commands);
     }
 
     /// `values` in a shared buffer for the open pass: a slice of a big buffer (an arena, one per
@@ -2261,8 +2359,8 @@ impl Renderer {
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
-        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [[f32; 4]; RIM_WAYS], [f32; 4]);
-        use crate::render::scenery_light::{LEG_COLUMNS, LEG_ROWS, RIM_WAYS};
+        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4]);
+        use crate::render::scenery_light::{LEG_COLUMNS, LEG_ROWS};
         const LEGS: usize = LEG_COLUMNS * LEG_ROWS;
         // A font drawn with a blend that ignores the source's alpha (the status labels' additive
         // one) must be black outside its letters, as the game's texture is.
@@ -2276,25 +2374,27 @@ impl Renderer {
         let (fill, outline) = font.as_ref().map_or(([1.0; 4], [1.0; 4]), |f| (f.fill, f.outline));
         // The scenery's light (`Shading`'s `light`, `feet`, `scale`, `legs`): the body's and
         // whether to show it alone; the feet (moved by the world's shift, as the vertices) and
-        // the legs' grid's spacing; game pixels per twin pixel and whether there
-        // is a rim light; the legs' grid; the light around it.
-        let (body, feet, scale, legs, rim) = match light {
+        // the legs' grid's spacing; game pixels per twin pixel and the object's number among the
+        // pass's outlines, 0 without a rim light; the legs' grid.
+        let (rim, number) = match light.and_then(|l| l.rim) {
+            Some((rim, object)) => (rim, self.outline_number(object)),
+            None => Default::default(),
+        };
+        let (body, feet, scale, legs) = match light {
             Some(l) => {
                 let [r, g, b] = l.body;
                 let shift = self.world().unwrap_or([0.0; 2]);
                 (
                     [r, g, b, l.debug as f32],
                     [l.feet[0] + shift[0], l.feet[1] + shift[1], l.spacing[0], l.spacing[1]],
-                    [cols() as f32 / self.size.0 as f32, H as f32 / self.size.1 as f32, l.rim.is_some() as u32 as f32, 0.0],
+                    [cols() as f32 / self.size.0 as f32, H as f32 / self.size.1 as f32, number as f32, 0.0],
                     l.legs.map(|[r, g, b]| [r, g, b, 0.0]),
-                    l.rim.unwrap_or_default().map(|[r, g, b]| [r, g, b, 0.0]),
                 )
             }
-            None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS], [[0.0; 4]; RIM_WAYS]),
+            None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS]),
         };
-        let [r, g, b] = light.map_or([0.0; 3], |l| l.glow);
-        let glow = [r, g, b, 0.0];
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, rim, glow);
+        let ([r, g, b], [right, down]) = (rim.colour, rim.from);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, 0.0, 0.0]);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
@@ -2313,9 +2413,13 @@ impl Renderer {
         let (vertex_buffer, vertex_offset) = self.arena_slice(vertices);
         // SAFETY: buffers and textures as the shader declares them; indices below the vertex count
         // (checked in `primitive`).
+        let mut index_slice = None;
         unsafe {
             encoder.setVertexBuffer_offset_atIndex(Some(&vertex_buffer), vertex_offset, 0);
             encoder.setVertexBytes_length_atIndex(NonNull::from(&point_size).cast(), 4, 1);
+            if number > 0 {
+                encoder.setFragmentTexture_atIndex(self.outlines.as_ref().map(|o| &**o), 2);
+            }
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&shading).cast(), std::mem::size_of::<Shading>(), 0);
             encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
@@ -2324,9 +2428,13 @@ impl Renderer {
                 Some(i) => {
                     let (index_buffer, index_offset) = self.arena_slice(i);
                     encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(primitive, i.len(), MTLIndexType::UInt16, &index_buffer, index_offset);
+                    index_slice = Some((index_buffer, index_offset));
                 }
                 None => encoder.drawPrimitives_vertexStart_vertexCount(primitive, 0, vertices.len()),
             }
+        }
+        if number > 0 {
+            self.outline_draws.push(OutlineDraw { number, primitive, vertices: (vertex_buffer, vertex_offset), indices: index_slice, count: indices.as_ref().map_or(vertices.len(), |i| i.len()) });
         }
         self.mark_newer(target.surface);
         // Where it drew: each triangle's (line's, point's) rectangle, not the whole draw's (the

@@ -38,35 +38,57 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // `legs` a grid of LEG_COLUMNS × LEG_ROWS lights over the legs (row by row from the feet up),
 // `feet.xy` its first row's middle in game pixels and `feet.zw` its spacing; above its last row
 // the light gives way to the body's within one more row. `scale.xy`: game pixels per twin pixel.
-// `rim`: the light around it (linear) in RIM_WAYS directions, the first right, then clockwise,
-// used where `scale.z` is 1: the specular colour is then the surface's direction (right, down,
-// toward the viewer; 0 to 1 for -1 to 1), its alpha the vertex's share of `glow`, the game's own.
+// `rim`: the light along its outline (linear), where `scale.z` is above 0: the object's number in
+// `outlines` (`fragment_outline`); `rim_from.xy` where it stands (right, down).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
-#define RIM_WAYS 8
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
-#define RIM_WIDTH 2.0
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim[RIM_WAYS]; float4 glow; };
+#define RIM_WIDTH 1.3
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
-// The rim light at a surface facing `n`: that of the side it faces, where it is seen nearly
-// edge-on and within RIM_WIDTH game pixels of where it turns away: how fast it turns there
-// tells how far that is. By the angle alone the band would spread over every flat part that
-// happens to be seen at a slant.
-static float3 rim_light(constant Shading &s, float3 n) {
-    float turn = length(float2(dfdx(n.z), dfdy(n.z)));      // per twin pixel
-    float away = max(n.z, 0.0) / max(turn, 1e-5) * s.scale.y; // game pixels
-    // The angle narrows the band further, less on a thin limb (by its radius in game pixels),
-    // whose surface turns to the viewer within a pixel or two: its rim was a hair's width.
-    float radius = sqrt(saturate(1.0 - n.z * n.z)) / max(max(n.z, 0.0) * turn, 1e-5) * s.scale.y;
-    float thin = smoothstep(14.0, 5.0, radius);
-    float band = smoothstep(mix(0.3, 0.1, thin), mix(0.7, 0.45, thin), 1.0 - n.z) * pow(saturate(1.0 - away / RIM_WIDTH), 1.5);
-    float way = atan2(n.y, n.x + 1e-4) / (2.0 * M_PI_F) * float(RIM_WAYS);
-    way = way < 0.0 ? way + float(RIM_WAYS) : way;
-    int a = int(way) % RIM_WAYS;
-    return mix(s.rim[a].rgb, s.rim[(a + 1) % RIM_WAYS].rgb, fract(way)) * band;
+// The pass's lit bodies and what they hold, drawn before it (`Renderer::draw_outlines`): the
+// object's number in the top 8 bits, its depth below.
+fragment uint fragment_outline(Out in [[stage_in]], constant uint &object [[buffer(0)]]) {
+    return (object << 24) | uint(saturate(in.position.z) * 16777215.0);
+}
+
+// Where `rim_light` looks, the light toward +x: places in a cone 1.15 radians to either side, from
+// 0.3 to 1 of the reach, and each one's weight, the cosine of its angle. The farthest first.
+constant float3 RIM_TAPS[] = {
+    float3(0.895, -0.421, 0.905), float3(0.537, 0.804, 0.555), float3(0.938, 0.098, 0.995), float3(0.656, -0.643, 0.715),
+    float3(0.713, 0.538, 0.798), float3(0.844, -0.199, 0.973), float3(0.373, -0.752, 0.444), float3(0.771, 0.248, 0.952),
+    float3(0.657, -0.419, 0.843), float3(0.490, 0.563, 0.657), float3(0.710, -0.017, 1.000), float3(0.416, -0.527, 0.619),
+    float3(0.545, 0.311, 0.869), float3(0.540, -0.203, 0.936), float3(0.251, 0.449, 0.488), float3(0.417, 0.077, 0.983),
+};
+
+// How much of the rim light falls at `at` (twin pixels), 0 to 1: by how much of the ground toward
+// the light, RIM_WIDTH game pixels far (`RIM_TAPS`), lies outside the
+// object's outline. So the light follows the outline of the whole figure, a line as wide on a thin
+// arm as on a broad back and thinning where the outline turns from the light; an arm before the
+// body, a pocket or a fold has none. Another body in front is no outline.
+static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at) {
+    constexpr sampler nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
+    float2 size = float2(outlines.get_width(), outlines.get_height());
+    float2 here = at.xy * s.scale.xy / float2(GAME_W, 480.0) * size;       // in `outlines`' texels
+    uint own = uint(s.scale.z), front = uint(saturate(at.z) * 16777215.0);
+    float reach = RIM_WIDTH * size.y / 480.0, open = 0.0, all = 0.0;
+    for (int i = 0; i < 16; i++) {
+        float3 tap = RIM_TAPS[i];
+        float2 p = here + reach * float2(s.rim_from.x * tap.x - s.rim_from.y * tap.y, s.rim_from.y * tap.x + s.rim_from.x * tap.y);
+        // The four texels around it, blended: single ones would show as steps in the line.
+        float2 f = fract(p - 0.5);
+        uint4 t = outlines.gather(nearest, p / size);
+        float4 outside = float4((t >> 24) != own && ((t >> 24) == 0 || (t & 0xffffff) > front));
+        float2 row = mix(outside.wx, outside.zy, f.x);
+        open += tap.z * mix(row.x, row.y, f.y);
+        all += tap.z;
+        // Inside the figure, most of it, the farthest alone tell.
+        if (i == 4 && open == 0.0) return 0.0;
+    }
+    return pow(saturate((open / all - 0.1) / 0.9), 1.4);
 }
 
 // The scenery's light at a pixel (`Shading`): between the legs' grid's four nearest samples,
@@ -97,7 +119,7 @@ struct Shaded { float4 color [[color(0)]]; float depth [[depth(any)]]; };
 
 fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(0)]],
                             sampler smp [[sampler(0)]], constant Shading &s [[buffer(0)]],
-                            texture2d<float> alpha_tex [[texture(1)]]) {
+                            texture2d<float> alpha_tex [[texture(1)]], texture2d<uint> outlines [[texture(2)]]) {
     float4 c = in.diffuse;
     if (s.textured != 0) {
         float4 t = tex.sample(smp, in.uv);
@@ -116,9 +138,9 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
             default: c = float4(c.rgb * t.rgb, s.texture_alpha != 0 ? t.a : c.a); // modulate
         }
     }
-    // Without the game's specular colour, a flash: the rim light doesn't take part in it.
+    // The rim light falls on the material without the game's specular colour, a shot's flash.
     float3 light = scenery_light(s, in.position.xy), own = c.rgb;
-    if (s.specular != 0) c.rgb += s.scale.z == 0.0 ? in.specular.rgb : s.glow.rgb * in.specular.a;
+    if (s.specular != 0) c.rgb += in.specular.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
     if (s.scale.z != 0.0) {
         // None where the scenery's shadow lies on the figure (`light`, here linear): a character
@@ -126,7 +148,8 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // much darker than the body they are, as on a leg standing in a hard shadow.
         float body = luminance(pow(s.light.rgb, 2.2));
         float shade = smoothstep(0.1, 0.55, body) * smoothstep(0.15, 1.0, luminance(pow(light, 2.2)) / max(body, 1e-3));
-        float3 rim = rim_light(s, normalize(in.specular.rgb * 2.0 - 1.0)) * shade;
+        float3 rim = s.rim.rgb * shade;
+        if (any(rim > 0.0)) rim *= rim_light(s, outlines, in.position.xyz);
         // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
         // On dark cloth it stays as bright as on a middling one (RIM_DARKEST), in the cloth's tint.
         float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);

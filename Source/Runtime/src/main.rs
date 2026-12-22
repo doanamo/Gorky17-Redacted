@@ -548,8 +548,8 @@ pub struct State {
     /// `--scenery-light-depth F`: the depth gate, in Z: scenery this much nearer or farther than
     /// the ground under the drawn object's feet counts 1/e as much (default 0.05).
     pub scenery_light_depth: f32,
-    /// `--rim-light`: a stylised back-light along the characters' edges (the default; off with
-    /// --no-rim-light; needs smooth models; render/scenery_light.rs).
+    /// `--rim-light`: a stylised back-light along the characters' outlines (the default; off with
+    /// --no-rim-light; render/scenery_light.rs).
     pub rim_light: bool,
     /// `--rim-light-strength F`: how much of that light, 0-2 (default 1).
     pub rim_light_strength: f32,

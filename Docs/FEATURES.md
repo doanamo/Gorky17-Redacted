@@ -66,7 +66,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Lighting
 - **Light from the scenery**: characters, the weapons in their hands and items on the ground take light and colour from the scenery they stand in: darker in shadow (the legs most), brighter and tinted on lit ground. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).
-- **Rim light**: a soft back-light along the edges of characters, their limbs and gear, as in films, lifts them off the background; only on the side of the strongest light and in its colour, none in the scenery's shadow (smooth models only). `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
+- **Rim light**: a thin, even back-light along characters' outlines, as in films, lifts them off the background; only on the side of the strongest light and in its colour, none in the scenery's shadow. `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
 
 ## Widescreen (full screen)
 - **Wide locations**: drawn at the screen's width; narrow maps zoomed to fit, where the party walks as at 640; popups, bars, fades and texts follow. `widescreen.rs`. Off: `--no-widescreen` (`--widescreen-width WIDTH`).

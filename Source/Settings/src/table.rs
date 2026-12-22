@@ -431,7 +431,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "rim-light",
         default: "true",
         kind: Kind::Switch,
-        description: "A soft light from behind along characters' edges, as in films, lifts them off the background (with smooth models). Off: as the original, no such light.",
+        description: "A soft light from behind along characters' outlines, as in films, lifts them off the background. Off: as the original, no such light.",
     },
     Setting {
         section: "Lighting",
