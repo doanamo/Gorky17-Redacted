@@ -45,6 +45,7 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
+#define RIM_ROOT 12.0
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
@@ -77,18 +78,21 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at)
     float reach = s.rim_from.z * size.y / 480.0, open = 0.0, all = 0.0;
     for (int i = 0; i < 16; i++) {
         float3 tap = RIM_TAPS[i];
-        float2 p = here + reach * float2(s.rim_from.x * tap.x - s.rim_from.y * tap.y, s.rim_from.y * tap.x + s.rim_from.x * tap.y);
+        float2 way = float2(s.rim_from.x * tap.x - s.rim_from.y * tap.y, s.rim_from.y * tap.x + s.rim_from.x * tap.y);
+        float2 p = here + reach * way;
+        // Not downward: the light stands above, so a sole or another underside has none.
+        float w = tap.z * (1.0 - smoothstep(0.0, 0.35 * length(tap.xy), way.y));
         // The four texels around it, blended: single ones would show as steps in the line.
         float2 f = fract(p - 0.5);
         uint4 t = outlines.gather(nearest, p / size);
         float4 outside = float4((t >> 24) != own && ((t >> 24) == 0 || (t & 0xffffff) > front));
         float2 row = mix(outside.wx, outside.zy, f.x);
-        open += tap.z * mix(row.x, row.y, f.y);
-        all += tap.z;
+        open += w * mix(row.x, row.y, f.y);
+        all += w;
         // Inside the figure, most of it, the farthest alone tell.
         if (i == 4 && open == 0.0) return 0.0;
     }
-    return pow(open / all, 2.6);
+    return pow(open / max(all, 1e-3), 2.6);
 }
 
 // The scenery's light at a pixel (`Shading`): between the legs' grid's four nearest samples,
@@ -148,7 +152,10 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // much darker than the body they are, as on a leg standing in a hard shadow.
         float body = luminance(pow(s.light.rgb, 2.2));
         float shade = smoothstep(0.1, 0.55, body) * smoothstep(0.15, 1.0, luminance(pow(light, 2.2)) / max(body, 1e-3));
-        float3 rim = s.rim.rgb * shade;
+        // Fading out toward the character's root on the ground, none below it: on the boots it drew
+        // their outline on the ground.
+        float above = s.feet.y - (in.position.y * s.scale.y - 0.5);
+        float3 rim = s.rim.rgb * shade * smoothstep(0.0, RIM_ROOT, above);
         if (any(rim > 0.0)) rim *= rim_light(s, outlines, in.position.xyz);
         // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
         // On dark cloth it stays as bright as on a middling one (RIM_DARKEST), in the cloth's tint.

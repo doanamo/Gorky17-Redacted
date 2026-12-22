@@ -109,6 +109,10 @@ const RIM_TAPS: [(f32, f32); 3] = [(6.0, 1.0), (16.0, 0.7), (28.0, 0.4)];
 /// the light the scenery would give (which hardly shows in dark locations).
 const RIM_FAINT: f32 = 0.5;
 const RIM_FULL: f32 = 1.7;
+/// And dimmer where the scenery close around the character is dark, whatever light reaches it: how
+/// bright (linear, on average) that is where most of the rim is there. Beside a forklift with a few
+/// bright orange bars and much black, only the hue told of it.
+const RIM_BESIDE: f32 = 0.007;
 /// How far it reaches into the body (game pixels): faint, and a little wider close to the light.
 const RIM_WIDTH: (f32, f32) = (2.4, 2.9);
 /// The light reaching a character (`Surroundings::reach`) between which the rim goes from none to
@@ -880,6 +884,7 @@ fn rim(around: [[f32; 3]; RIM_WAYS], reach: f32, from: [f32; 2]) -> Rim {
     let near = beside.map(|v| v + 0.0005);
     let l = luminance(near).max(1e-6);
     let tint = near.map(|v| v / l);
+    let strength = strength * (1.0 - (-l / RIM_BESIDE).exp());
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
     Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light }
 }
@@ -1004,6 +1009,9 @@ mod tests {
 
     #[test]
     fn the_rim_light_has_the_colour_beside_it() {
+        // Beside dark scenery it is dimmer.
+        let light = |v| luminance(rim([[v; 3]; RIM_WAYS], 0.4, [0.8, -0.6]).colour);
+        assert!(light(0.0035) < 0.5 * light(0.02) && light(0.1) < 1.1 * light(0.02));
         // Red light, nearly black rust, brown earth and grey each give their own.
         for c in [[0.1, 0.005, 0.004], [0.009, 0.0022, 0.0009], [0.0388, 0.0252, 0.0167], [0.05; 3]] {
             let [r, g, b] = rim([c; RIM_WAYS], 1.0, [0.8, -0.6]).colour;
