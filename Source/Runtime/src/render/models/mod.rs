@@ -434,7 +434,7 @@ fn log_layout(layout: &Layout) {
 /// At each Direct3D draw (ddraw.rs): the smoothed triangles in place of a mesh part's, or None to
 /// draw as given. Only the first draw after a part, from the game's index list, with one triangle
 /// per visible face, and a draw straight after it of the same triangles (an effect pass, `Repeat`).
-pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32) -> Option<(Vec<Vertex>, Vec<u16>)> {
+pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32, normals: bool) -> Option<(Vec<Vertex>, Vec<u16>)> {
     if !on() {
         return None;
     }
@@ -533,7 +533,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
                 layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.corner, steps));
             }
-            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
+            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep), normals && st.smooth_loop)
         })
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.
@@ -1694,6 +1694,57 @@ fn evaluate(layout: &Layout, faces: &[Face]) -> (Refined, Vec<[[f32; 3]; 3]>) {
         out.extra_at[fi] = [v0 as u32, out.extra_v.len() as u32, t0 as u32, out.extra_t.len() as u32];
     }
     (out, normals)
+}
+
+/// Which way a part's surface faces as seen on screen, per smooth group of its corners: how far
+/// right, down and toward the viewer (a unit vector), from its faces in model space, where its
+/// angles are true (the walk's camera space is squashed). For the rim light (scenery_light.rs).
+struct ViewNormals(Vec<[f32; 3]>);
+
+impl ViewNormals {
+    fn new(faces: &[Face], shade: &ShadeLayout, transform: &Transform, projection: &Projection) -> Option<ViewNormals> {
+        // Camera's rows in model space: how each camera coordinate grows along the model's axes.
+        let row = |r: usize| -> [f32; 3] { std::array::from_fn(|c| (0..3).map(|k| transform.a[3 * r + k] * transform.b[3 * k + c]).sum()) };
+        let (mut x, mut y, z) = (row(0), row(1), row(2));
+        if projection.perspective {
+            // The screen's x is camera x / z: what it grows by at the part's middle.
+            let middle = faces.iter().fold([0.0; 3], |s, f| add(s, scale(f.at[0], 1.0 / faces.len() as f32)));
+            let c = transform.apply(middle);
+            let along = |a: [f32; 3], v: f32| scale(sub(a, scale(z, v / c[2])), c[2].signum());
+            (x, y) = (along(x, c[0]), along(y, c[1]));
+        }
+        let right = normalize(scale(x, projection.x.0.signum() as f32))?;
+        let down = scale(y, projection.y.0.signum() as f32);
+        let down = normalize(sub(down, scale(right, dot(down, right))))?;
+        // Along the line of sight neither changes; toward the viewer the depth shrinks.
+        let line = cross(right, down);
+        let toward = scale(line, -dot(line, scale(z, projection.z.0 as f32)).signum());
+        let mut sums = vec![[0.0f32; 3]; shade.groups];
+        let mut facing = 0.0;
+        for (f, face) in faces.iter().enumerate() {
+            // Twice the face's area long: large faces count more.
+            let n = cross(sub(face.at[1], face.at[0]), sub(face.at[2], face.at[0]));
+            if face.visible {
+                facing += dot(n, toward);
+            }
+            for k in 0..3 {
+                let g = shade.group[f][k] as usize;
+                sums[g] = add(sums[g], n);
+            }
+        }
+        // The faces drawn face the viewer, whichever way they are wound.
+        let out = if facing < 0.0 { -1.0 } else { 1.0 };
+        Some(ViewNormals(sums.into_iter().map(|n| normalize(n).map_or([0.0, 0.0, 1.0], |n| [out * dot(n, right), out * dot(n, down), out * dot(n, toward)])).collect()))
+    }
+
+    /// The direction at a point of face `f` (its weights `w`), as the vertex's specular colour:
+    /// red right, green down, blue toward the viewer, each from -1 (0) to 1 (255).
+    fn packed(&self, shade: &ShadeLayout, f: usize, w: [f32; 3]) -> u32 {
+        let n = (0..3).fold([0.0; 3], |s, k| add(s, scale(self.0[shade.group[f][k] as usize], w[k])));
+        let n = normalize(n).unwrap_or([0.0, 0.0, 1.0]);
+        let byte = |v: f32| (v * 127.5 + 127.5).round() as u32;
+        0xff00_0000 | byte(n[0]) << 16 | byte(n[1]) << 8 | byte(n[2])
+    }
 }
 
 /// A colour's four bytes as numbers (blue, green, red, alpha).

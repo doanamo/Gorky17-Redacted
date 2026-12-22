@@ -427,6 +427,20 @@ pub const SETTINGS: &[Setting] = &[
         description: "How much the scenery's light changes characters' brightness, 0-1.",
     },
     Setting {
+        section: "Lighting",
+        name: "rim-light",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Lights characters' edges with the scenery beside them, so they stand out from it and show more of their shape (with smooth models). Off: as the original, no such light.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "rim-light-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How strong the light on characters' edges is, 0-2.",
+    },
+    Setting {
         section: "Motion",
         name: "smooth-camera",
         default: "true",

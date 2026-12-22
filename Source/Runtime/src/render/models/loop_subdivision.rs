@@ -256,15 +256,18 @@ pub fn build(faces: &[Face], crease_cos: f32, corner: Option<f32>, steps: u32) -
 /// The part's drawn triangles subdivided (`drawn[t]` is visible face t's corners), or None to
 /// draw as given.
 /// `keep`: how much of the shrinking is made up (`--smooth-keep`; 0: plain Loop).
-pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32) -> Option<(Vec<Vertex>, Vec<u16>)> {
+/// `normals`: each vertex gets its surface's direction toward the viewer instead of its specular
+/// colour (`ViewNormals`), for the rim light.
+#[allow(clippy::too_many_arguments)]
+pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32, normals: bool) -> Option<(Vec<Vertex>, Vec<u16>)> {
     let mut scratch = SCRATCH.take();
-    let out = smooth_with(&mut scratch, faces, drawn, vertices, transform, perspective, layout, shading, keep);
+    let out = smooth_with(&mut scratch, faces, drawn, vertices, transform, perspective, layout, shading, keep, normals);
     SCRATCH.set(scratch);
     out
 }
 
 #[allow(clippy::too_many_arguments)]
-fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32) -> Option<(Vec<Vertex>, Vec<u16>)> {
+fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32, normals: bool) -> Option<(Vec<Vertex>, Vec<u16>)> {
     let Scratch { visible, place, original, short, screen, near_drawn, here } = s;
     visible.clear();
     visible.extend((0..faces.len()).filter(|&i| faces[i].visible));
@@ -323,6 +326,7 @@ fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[
         }
     };
     let shade = shading.then(|| Shade::new(&layout.shade, drawn, visible, vertices));
+    let normals = if normals { Some(ViewNormals::new(faces, &layout.shade, transform, &projection)?) } else { None };
     let count: usize = visible.iter().map(|&f| layout.tris[f].len()).sum();
     let mut out_v: Vec<Vertex> = Vec::with_capacity(2 * count);
     let mut out_i: Vec<u16> = Vec::with_capacity(3 * count);
@@ -340,6 +344,9 @@ fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[
             } else {
                 v.diffuse = blend_colour(corners.map(|c| c.diffuse), w);
                 v.specular = blend_colour(corners.map(|c| c.specular), w);
+            }
+            if let Some(n) = &normals {
+                v.specular = n.packed(&layout.shade, f, w);
             }
             v.u = (0..3).map(|k| corners[k].u * w[k]).sum();
             v.v = (0..3).map(|k| corners[k].v * w[k]).sum();
@@ -382,6 +389,9 @@ fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[
                 }
                 let mut v = at[k];
                 (v.diffuse, v.specular) = shade.colour(f, w);
+                if let Some(n) = &normals {
+                    v.specular = n.packed(&layout.shade, f, w);
+                }
                 v.u = (0..3).map(|k| uv[k][0] * w[k]).sum();
                 v.v = (0..3).map(|k| uv[k][1] * w[k]).sum();
                 if out_v.len() >= u16::MAX as usize {
@@ -403,11 +413,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn view_normals_point_the_way_the_surface_faces_on_screen() {
+        let (faces, vertices, drawn) = cube_draw();
+        let layout = build(&faces, 60f32.to_radians().cos(), None, 1);
+        let plain = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0, false).expect("smoothed").0;
+        let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0, true).expect("smoothed");
+        let middle: [f32; 3] = [0, 1, 2].map(|k| v.iter().map(|v| [v.x, v.y, 100.0 * v.z][k]).sum::<f32>() / v.len() as f32);
+        for (a, b) in v.iter().zip(&plain) {
+            assert_eq!([a.x, a.y, a.z], [b.x, b.y, b.z], "the shape stays");
+        }
+        for t in i.chunks_exact(3) {
+            // A cube's face: every corner's direction agrees with where the face lies from the
+            // cube's middle (toward the viewer the depth shrinks).
+            let at: [f32; 3] = [0, 1, 2].map(|k| t.iter().map(|&i| [v[i as usize].x, v[i as usize].y, 100.0 * v[i as usize].z][k]).sum::<f32>() / 3.0 - middle[k]);
+            for &i in t {
+                let c = v[i as usize].specular;
+                let n = [16, 8, 0].map(|s| ((c >> s) & 0xff) as f32 / 127.5 - 1.0);
+                assert!((n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 0.03, "{n:?}");
+                assert!(n[0] * at[0] + n[1] * at[1] - n[2] * at[2] > 0.0, "{n:?} at {at:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_subdivided_cube_has_no_cracks_and_stays_inside() {
         let (faces, vertices, drawn) = cube_draw();
         for (crease, steps) in [(60.0f32, 1), (60.0, 2), (150.0, 1), (150.0, 2), (150.0, 3)] {
             let layout = build(&faces, crease.to_radians().cos(), None, steps);
-            let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0).expect("subdivided");
+            let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0, false).expect("subdivided");
             assert_eq!(i.len() / 3, faces.len() * 4usize.pow(steps));
             // Every edge, by its ends' exact bits, is shared by exactly two triangles.
             let bits = |x: &Vertex| [x.x.to_bits(), x.y.to_bits(), x.z.to_bits()];
@@ -436,7 +469,7 @@ mod tests {
         let drawn: Vec<[u16; 3]> = open.iter().map(|&f| drawn[f]).collect();
         for keep in [0.0, 3.0] {
             let layout = build(&faces, 150f32.to_radians().cos(), Some(60.0), 1);
-            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("subdivided");
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep, false).expect("subdivided");
             for (x, y) in [(200.0, 200.0), (200.0, 400.0), (400.0, 200.0), (400.0, 400.0)] {
                 assert!(v.iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01 && (p.z - 3.0).abs() < 0.0001), "keep {keep}: corner {x}, {y} moved");
             }
@@ -540,8 +573,8 @@ mod tests {
         let (welded_faces, welded_vertices) = weld_uv(&faces, &drawn, &vertices, 0.02, |_| 0);
         for (steps, keep) in [(1, 0.0), (2, 0.0), (2, 3.0)] {
             let layout = build(&faces, 60f32.to_radians().cos(), None, steps);
-            let (plain, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
-            let (welded, _) = smooth(&welded_faces, &drawn, &welded_vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
+            let (plain, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep, false).expect("smoothed");
+            let (welded, _) = smooth(&welded_faces, &drawn, &welded_vertices, &Transform::IDENTITY, false, &layout, false, keep, false).expect("smoothed");
             let ((plain_jump, _), (jump, du)) = (measure(&plain), measure(&welded));
             eprintln!("label steps {steps} keep {keep}: jumps up to {plain_jump:.4}, welded {jump:.6} (u off the angle {du:.6})");
             assert!(plain_jump > 0.005, "steps {steps} keep {keep}: the slips show without the weld");
@@ -592,7 +625,7 @@ mod tests {
         assert_eq!(faces.len(), 28);
         for (steps, keep) in [(1, 0.0), (1, 3.0), (2, 3.0)] {
             let layout = build(&faces, 60f32.to_radians().cos(), None, steps);
-            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep, false).expect("smoothed");
             let (mut lid, mut side, mut rmin, mut rmax, mut lmin, mut lmax) = (0, 0, f32::MAX, 0.0f32, f32::MAX, 0.0f32);
             for x in &v {
                 let (px, py, pz) = ((x.x - 300.0) / 100.0, (x.y - 300.0) / 100.0, x.z - 2.0);

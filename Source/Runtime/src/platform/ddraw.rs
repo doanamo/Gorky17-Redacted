@@ -1309,8 +1309,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         }
                         crate::render::shadows::map::collect(kind, &v, indices.as_deref(), &dd.render_states);
                         let wireframe = crate::render::models::wireframe_draw(kind, indices.as_deref(), c.arg(5));
-                        let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5));
                         let light = crate::render::scenery_light::light(kind, c.arg(5), &v);
+                        // For the rim light a solid body's vertices carry their directions in
+                        // the specular colour, which the game leaves black for its models (its
+                        // render state stays on).
+                        let solid = dd.render_states.get(&D3DRENDERSTATE_ALPHABLENDENABLE).copied().unwrap_or(0) == 0;
+                        let normals = s.rim_light && light.is_some() && solid && v.iter().all(|v| v.specular << 8 == 0);
+                        let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5), normals);
+                        let light = light.map(|l| if normals && smoothed.is_some() { l } else { l.without_rim() });
                         let mut states = dd.render_states.clone();
                         if wireframe {
                             states.insert(D3DRENDERSTATE_FILLMODE, D3DFILL_WIREFRAME);

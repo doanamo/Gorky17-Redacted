@@ -34,13 +34,27 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // that ignores the source's alpha (additive, the battle's status labels), where the game's font is
 // black outside its letters. `fill` and `outline` are the font's (modes 3 and 4 only). The
 // scenery's light on the draw (render/scenery_light.rs; 1 unlit), factors on its colours:
-// `light` the body's, w 1 to show the light alone, as grey for 1 (`--scenery-light-debug`);
+// `light` the body's, w 1 to show the light alone, as grey for 1, 2 the rim light alone (`--scenery-light-debug`);
 // `legs` a grid of LEG_COLUMNS × LEG_ROWS lights over the legs (row by row from the feet up),
 // `feet.xy` its first row's middle in game pixels and `feet.zw` its spacing; above its last row
 // the light gives way to the body's within one more row. `scale.xy`: game pixels per twin pixel.
+// `rim`: the light around it (linear) in RIM_WAYS directions, the first right, then clockwise,
+// used where `scale.z` is 1: the specular colour is then the surface's direction (right, down,
+// toward the viewer; 0 to 1 for -1 to 1).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; };
+#define RIM_WAYS 8
+#define RIM_SHEEN 0.004
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim[RIM_WAYS]; };
+
+// The rim light at a surface facing `n`: the scenery's light from the side it faces, the more the
+// more edge-on it is seen: a narrow band, as a wider one lies over the figure as a haze.
+static float3 rim_light(constant Shading &s, float3 n) {
+    float way = atan2(n.y, n.x + 1e-4) / (2.0 * M_PI_F) * float(RIM_WAYS);
+    way = way < 0.0 ? way + float(RIM_WAYS) : way;
+    int a = int(way) % RIM_WAYS;
+    return mix(s.rim[a].rgb, s.rim[(a + 1) % RIM_WAYS].rgb, fract(way)) * smoothstep(0.45, 0.95, 1.0 - saturate(n.z));
+}
 
 // The scenery's light at a pixel (`Shading`): between the legs' grid's four nearest samples,
 // clamped at its sides and its foot, then toward the body's above its top.
@@ -89,9 +103,16 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
             default: c = float4(c.rgb * t.rgb, s.texture_alpha != 0 ? t.a : c.a); // modulate
         }
     }
-    if (s.specular != 0) c.rgb += in.specular.rgb;
-    float3 light = scenery_light(s, in.position.xy);
+    if (s.specular != 0 && s.scale.z == 0.0) c.rgb += in.specular.rgb;
+    float3 light = scenery_light(s, in.position.xy), own = c.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
+    if (s.scale.z != 0.0) {
+        float3 rim = rim_light(s, normalize(in.specular.rgb * 2.0 - 1.0));
+        // On the material's own colour as drawn unlit, hardly as a sheen of its own: that made a
+        // black cap's edge as bright as the ground behind it, and the outline melted away.
+        rim *= RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
+        c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(pow(saturate(c.rgb), 2.2) + rim, 1.0 / 2.2);
+    }
     Shaded o;
     o.color = saturate(c);
     // The game's Z-buffer has 16 bits, and the game writes the backgrounds' depths into it: a

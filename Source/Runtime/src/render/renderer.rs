@@ -2261,8 +2261,8 @@ impl Renderer {
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
-        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS]);
-        use crate::render::scenery_light::{LEG_COLUMNS, LEG_ROWS};
+        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [[f32; 4]; RIM_WAYS]);
+        use crate::render::scenery_light::{LEG_COLUMNS, LEG_ROWS, RIM_WAYS};
         const LEGS: usize = LEG_COLUMNS * LEG_ROWS;
         // A font drawn with a blend that ignores the source's alpha (the status labels' additive
         // one) must be black outside its letters, as the game's texture is.
@@ -2276,21 +2276,23 @@ impl Renderer {
         let (fill, outline) = font.as_ref().map_or(([1.0; 4], [1.0; 4]), |f| (f.fill, f.outline));
         // The scenery's light (`Shading`'s `light`, `feet`, `scale`, `legs`): the body's and
         // whether to show it alone; the feet (moved by the world's shift, as the vertices) and
-        // the legs' grid's spacing; game pixels per twin pixel; the legs' grid.
-        let (body, feet, scale, legs) = match light {
+        // the legs' grid's spacing; game pixels per twin pixel and whether there
+        // is a rim light; the legs' grid; the light around it.
+        let (body, feet, scale, legs, rim) = match light {
             Some(l) => {
                 let [r, g, b] = l.body;
                 let shift = self.world().unwrap_or([0.0; 2]);
                 (
-                    [r, g, b, l.debug as u32 as f32],
+                    [r, g, b, l.debug as f32],
                     [l.feet[0] + shift[0], l.feet[1] + shift[1], l.spacing[0], l.spacing[1]],
-                    [cols() as f32 / self.size.0 as f32, H as f32 / self.size.1 as f32, 0.0, 0.0],
+                    [cols() as f32 / self.size.0 as f32, H as f32 / self.size.1 as f32, l.rim.is_some() as u32 as f32, 0.0],
                     l.legs.map(|[r, g, b]| [r, g, b, 0.0]),
+                    l.rim.unwrap_or_default().map(|[r, g, b]| [r, g, b, 0.0]),
                 )
             }
-            None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS]),
+            None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS], [[0.0; 4]; RIM_WAYS]),
         };
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, rim);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;

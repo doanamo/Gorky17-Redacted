@@ -17,6 +17,12 @@
 //! the higher up (`LEG_ROWS`), so a hard painted shadow darkens the boots and fades up the shins.
 //! All on the CPU: a few dozen cells a draw, no GPU pass.
 //!
+//! **The rim light** (`--no-rim-light`; smoothed bodies only, whose vertices can carry the way the
+//! surface faces: `models::ViewNormals`): the edges of a character, of its limbs and gear, take
+//! the light of the scenery beside them, gathered from the same cells in eight directions around
+//! the body (`Cells::around`), the brighter against the mean the more, on the material's own
+//! colour. A bright floor on the right lights the right edges; black surroundings none.
+//!
 //! **What is lit:** on the location's screen, what `object_draw` draws for a character's body
 //! (the dinghy and other actors too, and a dying one's fade-out), the weapon in its hands and an
 //! item on the ground; not the effects' models (projectiles, beams, sparks, which glow), the
@@ -89,6 +95,21 @@ const LEG_PRIOR: f32 = 0.02;
 const LEG_CONTRAST: f32 = 2.0;
 /// And they may get darker than the body: the least brightness factor at the feet.
 const LEG_LOW: f32 = 0.1;
+
+/// The rim light: at grazing angles any surface mirrors what lies behind it, so a body's edges
+/// take the light of the scenery beside them. It is gathered in `RIM_WAYS` directions on screen
+/// (the first right, then clockwise) around the body's outline, taken as an ellipse `RIM_ACROSS`
+/// of its height wide each way, at `RIM_TAPS` game pixels outside it, each with its weight. Not
+/// gated by depth: what is far behind shows beside the edge as well.
+pub const RIM_WAYS: usize = 8;
+const RIM_ACROSS: f32 = 0.22;
+const RIM_TAPS: [(f32, f32); 3] = [(6.0, 1.0), (16.0, 0.7), (28.0, 0.4)];
+/// The rim light at `rim-light-strength` 1, times the scenery's own brightness, for a picture of
+/// mean brightness 1 (linear); a darker picture's gets stronger by the mean's square root, as the
+/// game's characters are about as bright in every location.
+const RIM_GAIN: f32 = 1.8;
+/// A body's height (game pixels) until its first frame has shown it.
+const HEIGHT: f32 = 60.0;
 
 /// The scenery as the location shows it, the map with its background sprites over it, shrunk
 /// into cells: per cell the mean linear colour times `a`, `a` the share of its pixels with a
@@ -176,8 +197,15 @@ fn sprites_shown(view: [i32; 4]) -> Vec<Shown> {
 struct Last {
     frame: u64,
     place: [f32; 2],
-    light: ([f32; 3], [[f32; 3]; LEG_COLUMNS * LEG_ROWS]),
+    light: Gathered,
+    /// How far above its feet the object's draws reached in the frame before, and reach so far
+    /// in this one (game pixels).
+    height: f32,
+    reached: f32,
 }
+
+/// The body's light, the legs' and the rim's.
+type Gathered = ([f32; 3], [[f32; 3]; LEG_COLUMNS * LEG_ROWS], [[f32; 3]; RIM_WAYS]);
 
 #[derive(Default)]
 struct State {
@@ -209,6 +237,12 @@ thread_local! {
     static FEET: RefCell<HashMap<WorldObject, [f32; 2]>> = RefCell::new(HashMap::new());
 }
 
+/// Whether anything needs the scenery's light: the light on the characters or the rim light.
+fn on() -> bool {
+    let s = crate::state();
+    s.scenery_light || s.rim_light
+}
+
 /// A location was loaded (depth_calibration.rs).
 pub fn new_location() {
     STATE.with_borrow_mut(|s| {
@@ -226,7 +260,7 @@ pub fn new_frame() {
 /// From the hook on `object_draw`, before it draws: whether the model that follows is lit, and
 /// whose it is.
 pub fn note_model() {
-    if crate::state().scenery_light {
+    if on() {
         let from = caller();
         LIT_MODEL.set(CURRENT_SCREEN.get() == SCREEN_LOCATION && [BODY_DRAW, WEAPON_DRAW, ITEM_DRAW, ITEM_PULSE_DRAW].contains(&from));
         OBJECT.set(if from == BODY_DRAW { body_owner().map(|c| c.object()) } else { DRAWING_OBJECT.get() });
@@ -243,12 +277,12 @@ pub fn model_drawn() {
 /// draw that follows is a lit model's part (only `mesh_part_draw` draws an object's parts; the
 /// enemy attack effects and the facing arrows call the same routines for their own meshes).
 pub fn note_part(_faces: Option<MeshFaces>, _count: i32) {
-    PART.set(crate::state().scenery_light && LIT_MODEL.get() && is_mesh_part_draw(caller()));
+    PART.set(on() && LIT_MODEL.get() && is_mesh_part_draw(caller()));
 }
 
 /// A shadow caster's feet on screen (render/shadows/penumbra.rs).
 pub fn note_feet(object: Option<WorldObject>, x: f32, y: f32) {
-    if let Some(o) = object.filter(|_| crate::state().scenery_light) {
+    if let Some(o) = object.filter(|_| on()) {
         FEET.with_borrow_mut(|f| {
             if f.len() < 256 || f.contains_key(&o) {
                 f.insert(o, [x, y]);
@@ -268,7 +302,18 @@ pub struct Light {
     /// The feet on screen (game pixels, before the world's shift) and the grid's spacing.
     pub feet: [f32; 2],
     pub spacing: [f32; 2],
-    pub debug: bool,
+    /// The light from the scenery around the object, for its edges (`RIM_WAYS`), linear, where
+    /// the vertices carry the surface's directions (`models::refine`).
+    pub rim: Option<[[f32; 3]; RIM_WAYS]>,
+    /// What to show: 0 the picture, 1 the light alone, 2 the rim light alone.
+    pub debug: u32,
+}
+
+impl Light {
+    /// The same for a draw whose vertices don't tell which way its surface faces.
+    pub fn without_rim(self) -> Light {
+        Light { rim: None, ..self }
+    }
 }
 
 /// The scenery's light on this Direct3D draw (`vertices` in game pixels), if it is lit. Lit: a
@@ -276,7 +321,7 @@ pub struct Light {
 /// original look (whose 3D the original lit evenly).
 pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     let s = crate::state();
-    if !s.scenery_light || !PART.get() || kind != 4 || !is_mesh_index_list(index_at) {
+    if !on() || !PART.get() || kind != 4 || !is_mesh_index_list(index_at) {
         return None;
     }
     if crate::game::motion::facing_arrows::drawing() || crate::render::original_look::drawing() {
@@ -298,11 +343,21 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let mean = st.mean?.map(f32::exp);
         let at = at?;
         let place = [camera.x().get() as f32 + at[0], camera.y().get() as f32 + at[1]];
-        if let Some(l) = object.and_then(|o| st.last.get(&o)).filter(|l| l.frame == st.frame && l.place == place) {
-            return Some(l.light);
+        let top = vertices.iter().fold(0.0f32, |t, v| t.max(at[1] - v.y));
+        let before = object.and_then(|o| st.last.get_mut(&o));
+        let mut height = HEIGHT;
+        if let Some(l) = before {
+            if l.frame == st.frame {
+                l.reached = l.reached.max(top);
+                if l.place == place {
+                    return Some(l.light);
+                }
+            }
+            height = if l.frame == st.frame { l.height } else { l.reached }.max(8.0);
         }
         let cells = st.cells.as_ref()?;
         let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0) };
+        let rim = if s.rim_light { cells.around(place, height).map(|c| rim(c, mean).map(|v| v * s.rim_light_strength)) } else { Default::default() };
         let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW));
         let ground = cells.ground(place);
         let patch = Patch::read(cells.legs_part(place), &cells.shown);
@@ -314,14 +369,15 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             let strength = 1.0 - row as f32 / LEG_ROWS as f32;
             std::array::from_fn(|k| body[k] + (own[k] - body[k]) * strength)
         });
+        let (body, legs) = if s.scenery_light { (body, legs) } else { ([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS]) };
         if let Some(o) = object {
             if st.last.len() < 256 || st.last.contains_key(&o) {
-                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs) });
+                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, rim), height, reached: top });
             }
         }
-        Some((body, legs))
+        Some((body, legs, rim))
     })?;
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0, LEG_SPACING.1], debug: debug != 0 })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0, LEG_SPACING.1], rim: s.rim_light.then_some(light.2), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {
@@ -432,6 +488,25 @@ impl Cells {
     fn ground(&self, feet: [f32; 2]) -> Option<f32> {
         let under = self.sample([feet[0] / CELL as f32, feet[1] / CELL as f32]);
         (under[3] > 0.001).then(|| under[4] / under[3])
+    }
+
+    /// The light around a body `height` pixels high standing at map pixel `feet`, per direction
+    /// (`RIM_WAYS`), linear.
+    fn around(&self, feet: [f32; 2], height: f32) -> [[f32; 3]; RIM_WAYS] {
+        let middle = [feet[0], feet[1] - height / 2.0];
+        std::array::from_fn(|i| {
+            let (down, right) = (i as f32 * std::f32::consts::TAU / RIM_WAYS as f32).sin_cos();
+            let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
+            for (out, w) in RIM_TAPS {
+                let at = [middle[0] + right * (height * RIM_ACROSS + out), middle[1] + down * (height / 2.0 + out)];
+                let c = self.sample([at[0] / CELL as f32, at[1] / CELL as f32]);
+                for k in 0..3 {
+                    sum[k] += w * c[k];
+                }
+                weight += w * c[3];
+            }
+            if weight > 0.01 { sum.map(|v| v / weight) } else { [0.0; 3] }
+        })
     }
 
     /// The scenery the legs' samples of an object standing at map pixel `feet` read.
@@ -553,6 +628,14 @@ fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
+/// The rim light from a side where the scenery's light is `c` (linear): the more of it the
+/// brighter that is against the picture's mean, so lit walls and floors light the edges and
+/// dim surroundings leave them alone.
+fn rim(c: [f32; 3], mean: [f32; 3]) -> [f32; 3] {
+    let (l, m) = (luminance(c), luminance(mean).max(1e-4));
+    c.map(|v| v * RIM_GAIN / m.sqrt() * l / (l + m))
+}
+
 /// The factor on the game's colours for the light `local` against the mean `mean` (both linear):
 /// the brightness ratio to the power `strength`, limited (`low` to the brightest), times the
 /// local colour's tint, kept by `COLOUR` share and limited; in the game's colours' terms (gamma
@@ -598,6 +681,18 @@ mod tests {
         assert!((f[0] - f[1]).abs() < 1e-5 && (f[1] - f[2]).abs() < 1e-5, "{f:?}");
         let f = factor([0.2, 0.1, 0.05], [0.1; 3], 0.5, BRIGHTNESS.0);
         assert!(f[0] > f[1] && f[1] > f[2], "{f:?}");
+    }
+
+    #[test]
+    fn the_rim_light_comes_from_the_bright_side() {
+        // Lit ground right of x = 64, black left of it.
+        let (w, h) = (128, 128);
+        let colours: Vec<u16> = (0..w * h).map(|i| if i % w < 64 { 0 } else { 0x8410 }).collect();
+        let mut cells = Cells::new(1, w, h);
+        cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths: vec![30000; w * h] });
+        let around = cells.around([64.0, 90.0], 60.0).map(|c| luminance(rim(c, [0.1; 3])));
+        assert!(around[0] > 0.1 && around[RIM_WAYS / 2] < 1e-3, "{around:?}");
+        assert!(luminance(rim([0.05; 3], [0.1; 3])) < 0.25 * luminance(rim([0.15; 3], [0.1; 3])));
     }
 
     #[test]
