@@ -207,7 +207,7 @@ group_build() {
     # Hooks (the bridge's declarations with `hook = replace` or `hook = entry`): the recompiler
     # writes the call to rt_replaced or rt_entered at the start of each, and nowhere else. The
     # declarations are read here by FunctionNames.py, apart from the build's own reader.
-    hooks_listed() { python3 -I -c 'import sys; sys.path.insert(0, "Tools/Analysis/Scripts"); import FunctionNames as F; print(" ".join(sorted("%x" % e.address for e in F.entries() if e.hook == sys.argv[1])))' "$1"; }
+    hooks_listed() { python3 -I -B -c 'import sys; sys.path.insert(0, "Tools/Analysis/Scripts"); import FunctionNames as F; print(" ".join(sorted("%x" % e.address for e in F.entries() if e.hook == sys.argv[1])))' "$1"; }
     hooks_generated() { grep -ho "$1(c, 0x[0-9a-f]*u)" "$B/Generated/"code_*.c | sed -E 's/.*0x0*([0-9a-f]+)u\)/\1/' | sort | paste -sd' ' -; }
     expect "replacement hooks generated as listed" "$(hooks_generated rt_replaced)" "$(hooks_listed replace)"
     expect "entry hooks generated as listed"       "$(hooks_generated rt_entered)" "$(hooks_listed entry)"
