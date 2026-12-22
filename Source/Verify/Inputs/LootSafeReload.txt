@@ -1,0 +1,5 @@
+# LootSafe.txt's quick save loaded, the open safe looked into again and emptied (ReproLoot.sh).
+900 move 50 330     # the safe, open: a right click shows its items
+950 click right
+1200 move 300 326   # "Take All"
+1220 click left

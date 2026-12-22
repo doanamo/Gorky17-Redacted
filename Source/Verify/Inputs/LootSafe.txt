@@ -1,0 +1,25 @@
+# The port chief's safe opened with its code, 75327873, and left full, then a quick save (ReproLoot.sh: --level 01_port_chief).
+2000 move 50 330    # the safe ("sejf")
+2010 click left     # Sullivan walks to it
+2600 click right    # its menu
+2660 move 300 217   # "Open": the keypad
+2680 click left
+2860 move 280 229   # 7
+2870 click left
+2900 move 321 187   # 5
+2910 click left
+2940 move 363 145   # 3
+2950 click left
+2980 move 321 145   # 2
+2990 click left
+3020 move 280 229   # 7
+3030 click left
+3060 move 321 229   # 8
+3070 click left
+3100 move 280 229   # 7
+3110 click left
+3140 move 363 145   # 3
+3150 click left
+3520 move 300 386   # "Cancel"
+3540 click left
+3700 key f5
