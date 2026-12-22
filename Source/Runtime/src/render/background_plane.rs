@@ -353,18 +353,23 @@ fn key(camera: Camera, w: i32, h: i32) -> Option<u64> {
     Some(hash.finish())
 }
 
-/// The location's whole map for the scenery's light (scenery_light.rs), as the game holds it: its
-/// key (`key`), width and height and, only when the key isn't `known`, its colours (565) and
-/// depths (the Z-buffer's 16 bits, `u16::MAX` where it has none).
-pub fn map_for_light(known: Option<u64>) -> Option<(u64, usize, usize, Option<(Vec<u16>, Vec<u16>)>)> {
+/// The location's map for the scenery's light (scenery_light.rs): its key (`key`), width and
+/// height.
+pub fn map_for_light() -> Option<(u64, usize, usize)> {
     let camera = CAMERA;
     let (w, h) = (camera.map_width().get(), camera.map_height().get());
     if w <= 0 || h <= 0 {
         return None;
     }
-    let key = key(camera, w, h)?;
-    let pictures = (known != Some(key)).then(|| (picture(camera, w, h, Layer::Colours), picture(camera, w, h, Layer::Depths)));
-    Some((key, w as usize, h as usize, pictures))
+    Some((key(camera, w, h)?, w as usize, h as usize))
+}
+
+/// The part `rect` of the map (left, top, right, bottom in map pixels, the ends exclusive,
+/// inside it), read from the game's memory: its colours (565) and depths (the Z-buffer's 16
+/// bits, `u16::MAX` where it has none).
+pub fn map_part(rect: [usize; 4]) -> (Vec<u16>, Vec<u16>) {
+    let rect = rect.map(|v| v as i32);
+    (part(CAMERA, rect, Layer::Colours), part(CAMERA, rect, Layer::Depths))
 }
 
 /// The map's colours as the port draws them (0xAARRGGBB, opaque) and the 565 picture they stand
@@ -469,33 +474,36 @@ pub fn zoom_wide() -> impl Fn(usize, usize, &[u16], &mut [u32]) {
 /// The camera's picture `which` of the whole map, `w` × `h` 16-bit values (colours black, depths
 /// the farthest where no piece lies).
 fn picture(camera: Camera, w: i32, h: i32, which: Layer) -> Vec<u16> {
-    let (wu, hu) = (w as usize, h as usize);
+    part(camera, [0, 0, w, h], which)
+}
+
+/// The part `rect` (left, top, right, bottom, the ends exclusive, inside the map) of the
+/// camera's picture `which`, as `picture`.
+fn part(camera: Camera, rect: [i32; 4], which: Layer) -> Vec<u16> {
+    let [left, top, right, bottom] = rect;
+    let across = (right - left) as usize;
     let empty = if which == Layer::Colours { 0 } else { u16::MAX };
-    let mut out = vec![empty; wu * hu];
+    let mut out = vec![empty; across * (bottom - top) as usize];
+    // A picture of `pw` × `ph` values from `start`, its corner at map point (`x`, `y`).
+    let mut copy = |start: Pixels, x: i32, y: i32, pw: i32, ph: i32| {
+        let (x0, x1) = (x.max(left), (x + pw).min(right));
+        if x0 >= x1 {
+            return;
+        }
+        for my in y.max(top)..(y + ph).min(bottom) {
+            let o = (my - top) as usize * across + (x0 - left) as usize;
+            start.offset((my - y) * pw + (x0 - x)).with_slice((x1 - x0) as usize, |s| out[o..o + s.len()].copy_from_slice(s));
+        }
+    };
     let (kind, whole, count, pieces, file) = layout(camera, which);
     if kind == WHOLE_BACKGROUND {
         if let Some(picture) = whole {
-            picture.with_slice(wu * hu, |s| out[..s.len()].copy_from_slice(s));
+            copy(picture, 0, 0, camera.map_width().get(), camera.map_height().get());
         }
-        return out;
-    }
-    let (Some(pieces), Some(file)) = (pieces, file) else { return out };
-    for i in 0..count.max(0) as u32 {
-        let p = pieces.piece(i);
-        let (x, y, pw, ph) = (p.x().get(), p.y().get(), p.width().get(), p.height().get());
-        let start = file.bytes(p.offset().get() as i32);
-        // The piece's columns inside the map.
-        let (x0, x1) = (x.max(0), (x + pw).min(w));
-        if x0 >= x1 {
-            continue;
-        }
-        for row in 0..ph {
-            let my = y + row;
-            if !(0..h).contains(&my) {
-                continue;
-            }
-            let o = my as usize * wu;
-            start.offset(row * pw + (x0 - x)).with_slice((x1 - x0) as usize, |s| out[o + x0 as usize..o + x0 as usize + s.len()].copy_from_slice(s));
+    } else if let (Some(pieces), Some(file)) = (pieces, file) {
+        for i in 0..count.max(0) as u32 {
+            let p = pieces.piece(i);
+            copy(file.bytes(p.offset().get() as i32), p.x().get(), p.y().get(), p.width().get(), p.height().get());
         }
     }
     out

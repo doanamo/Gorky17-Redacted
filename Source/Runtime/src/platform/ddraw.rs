@@ -1140,6 +1140,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             dd.frames += 1;
             let frame = dd.frames;
             let wanted = PICTURE_WANTED.lock().unwrap().take();
+            crate::render::scenery_light::new_frame();
             if dd.metal.is_some() {
                 // Direct3D on Metal: the GPU's pictures swap too; the front one is shown.
                 if let (Some(f), Some(b), Some((_, d))) = (dd.mem(this), dd.mem(back), dd.target_mems()) {

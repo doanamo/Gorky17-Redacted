@@ -90,23 +90,56 @@ const LEG_CONTRAST: f32 = 2.0;
 /// And they may get darker than the body: the least brightness factor at the feet.
 const LEG_LOW: f32 = 0.1;
 
-/// The scenery as the location shows it, the map with its background sprites over it, and shrunk
+/// The scenery as the location shows it, the map with its background sprites over it, shrunk
 /// into cells: per cell the mean linear colour times `a`, `a` the share of its pixels with a
-/// depth, and their mean Z (0..1) times `a`.
+/// depth, and their mean Z (0..1) times `a`. The pixels themselves stay in the game's memory
+/// (`Patch`): a copy of the largest maps is tens of megabytes.
 struct Cells {
     key: u64,
     width: usize,
     height: usize,
     cells: Vec<[f32; 5]>,
-    /// The bare map's size, 565 colours and Z-buffer depths.
+    /// The map's size in pixels.
     map: (usize, usize),
-    map_pixels: (Vec<u16>, Vec<u16>),
-    /// The same with the sprites `shown` drawn over it.
-    colours: Vec<u16>,
-    depths: Vec<u16>,
+    /// The sprites drawn over it.
     shown: Vec<Shown>,
     /// Where on the map each of `shown` lies (kept: a sprite that went may be freed).
     places: Vec<Option<[usize; 4]>>,
+}
+
+/// A part of the scenery at the game's resolution, the sprites drawn in: its place on the map
+/// (the ends exclusive), 565 colours and Z-buffer depths.
+struct Patch {
+    rect: [usize; 4],
+    colours: Vec<u16>,
+    depths: Vec<u16>,
+}
+
+impl Patch {
+    /// The part `rect` of the map, read from the game's memory, with the sprites `shown`.
+    fn read(rect: [usize; 4], shown: &[Shown]) -> Patch {
+        let (mut colours, mut depths) = crate::render::background_plane::map_part(rect);
+        for &(colour_set, depth_set, frame, at) in shown {
+            for (set, to) in [(colour_set, &mut colours), (depth_set, &mut depths)] {
+                if let Some(f) = set.and_then(|s| guest_frame(s, frame)) {
+                    draw_over(to, rect, &f, at);
+                }
+            }
+        }
+        Patch { rect, colours, depths }
+    }
+
+    /// The linear colour and Z (0..1) at map pixel (`x`, `y`), if the patch has it and it has a
+    /// depth.
+    fn at(&self, x: i32, y: i32) -> Option<([f32; 3], f32)> {
+        let [left, top, right, bottom] = self.rect.map(|v| v as i32);
+        if x < left || y < top || x >= right || y >= bottom {
+            return None;
+        }
+        let i = ((y - top) * (right - left) + x - left) as usize;
+        let d = self.depths[i];
+        (d != u16::MAX).then(|| (rgb565(self.colours[i]).map(|v| LINEAR[v as usize]), d as f32 / 65535.0))
+    }
 }
 
 /// A background sprite's frame in place: its colours' set (none while hidden), its depths' set,
@@ -138,6 +171,14 @@ fn sprites_shown(view: [i32; 4]) -> Vec<Shown> {
         .collect()
 }
 
+/// A light worked out: for which frame and where on the map, the body's and the legs'.
+#[derive(Clone, Copy)]
+struct Last {
+    frame: u64,
+    place: [f32; 2],
+    light: ([f32; 3], [[f32; 3]; LEG_COLUMNS * LEG_ROWS]),
+}
+
 #[derive(Default)]
 struct State {
     cells: Option<Cells>,
@@ -147,8 +188,12 @@ struct State {
     moved: Option<Duration>,
     /// A location was loaded: the mean starts over.
     reset: bool,
-    /// Each object's last light (body, legs), for zoomed frames.
-    last: HashMap<WorldObject, ([f32; 3], [[f32; 3]; LEG_COLUMNS * LEG_ROWS])>,
+    /// The frame being drawn (`new_frame`), and the one the cells and the mean are of.
+    frame: u64,
+    updated: Option<u64>,
+    /// Each object's last light: for the other parts of it drawn in the same frame, and for
+    /// zoomed frames.
+    last: HashMap<WorldObject, Last>,
 }
 
 thread_local! {
@@ -171,6 +216,11 @@ pub fn new_location() {
         s.last.clear();
     });
     FEET.with_borrow_mut(|f| f.clear());
+}
+
+/// A frame was shown (ddraw.rs, `Flip`): the next draws are another's.
+pub fn new_frame() {
+    STATE.with_borrow_mut(|s| s.frame += 1);
 }
 
 /// From the hook on `object_draw`, before it draws: whether the model that follows is lit, and
@@ -242,27 +292,31 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     });
     let light = STATE.with_borrow_mut(|st| {
         if zoomed {
-            return object.and_then(|o| st.last.get(&o).copied());
+            return object.and_then(|o| st.last.get(&o)).map(|l| l.light);
         }
         st.update(now);
         let mean = st.mean?.map(f32::exp);
         let at = at?;
         let place = [camera.x().get() as f32 + at[0], camera.y().get() as f32 + at[1]];
+        if let Some(l) = object.and_then(|o| st.last.get(&o)).filter(|l| l.frame == st.frame && l.place == place) {
+            return Some(l.light);
+        }
         let cells = st.cells.as_ref()?;
         let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0) };
         let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW));
         let ground = cells.ground(place);
+        let patch = Patch::read(cells.legs_part(place), &cells.shown);
         let legs: [[f32; 3]; LEG_COLUMNS * LEG_ROWS] = std::array::from_fn(|i| {
             let (row, column) = (i / LEG_COLUMNS, i % LEG_COLUMNS);
             let at = [place[0] + (column as f32 - (LEG_COLUMNS - 1) as f32 / 2.0) * LEG_SPACING.0, place[1] - row as f32 * LEG_SPACING.1];
-            let (local, share) = cells.pixels(at, ground, sigma, mean);
+            let (local, share) = pixels(&patch, at, ground, sigma, mean);
             let own = if debug == 2 { [share; 3] } else { factor(local, mean, (strength * LEG_CONTRAST).min(1.0), LEG_LOW) };
             let strength = 1.0 - row as f32 / LEG_ROWS as f32;
             std::array::from_fn(|k| body[k] + (own[k] - body[k]) * strength)
         });
         if let Some(o) = object {
             if st.last.len() < 256 || st.last.contains_key(&o) {
-                st.last.insert(o, (body, legs));
+                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs) });
             }
         }
         Some((body, legs))
@@ -272,21 +326,22 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
 
 impl State {
     /// The cells for the location's map (made anew when the map changed) and the running mean
-    /// eased toward the cells in view, at most once per moment of the clock.
+    /// eased toward the cells in view, once a frame.
     fn update(&mut self, now: Duration) {
-        if self.moved == Some(now) && self.cells.is_some() {
+        if self.updated == Some(self.frame) {
             return;
         }
-        let Some((key, w, h, pictures)) = crate::render::background_plane::map_for_light(self.cells.as_ref().map(|c| c.key)) else { return };
-        if let Some((colours, depths)) = pictures {
-            self.cells = Some(Cells::new(key, w, h, colours, depths));
+        let Some((key, w, h)) = crate::render::background_plane::map_for_light() else { return };
+        let new = self.cells.as_ref().is_none_or(|c| c.key != key);
+        if new {
+            self.cells = Some(Cells::new(key, w, h));
             self.reset = true;
         }
         let Some(cells) = &mut self.cells else { return };
         let camera = CAMERA;
         let at = [camera.x().get(), camera.y().get()];
         let view = [at[0] + camera.clip_left().get(), at[1] + camera.clip_top().get(), at[0] + camera.clip_right().get() + 1, at[1] + camera.clip_bottom().get() + 1];
-        cells.show(sprites_shown(view));
+        cells.show(sprites_shown(view), new);
         let Some(view) = cells.mean(view) else { return };
         let view = view.map(|v| v.max(1e-4).ln());
         let rate = match (self.moved, self.mean) {
@@ -296,39 +351,47 @@ impl State {
         let old = self.mean.unwrap_or(view);
         self.mean = Some(std::array::from_fn(|i| old[i] + (view[i] - old[i]) * rate));
         self.moved = Some(now);
+        self.updated = Some(self.frame);
         self.reset = false;
     }
 }
 
 impl Cells {
-    /// The map (`w` × `h` game pixels: its 565 colours and its Z-buffer depths) shrunk into cells.
-    fn new(key: u64, w: usize, h: usize, colours: Vec<u16>, depths: Vec<u16>) -> Cells {
+    /// No cells yet for a map of `w` × `h` game pixels.
+    fn new(key: u64, w: usize, h: usize) -> Cells {
         let (width, height) = (w.div_ceil(CELL), h.div_ceil(CELL));
-        let map_pixels = (colours.clone(), depths.clone());
-        let mut cells = Cells { key, width, height, cells: vec![[0.0; 5]; width * height], map: (w, h), map_pixels, colours, depths, shown: Vec::new(), places: Vec::new() };
-        cells.fill([0, 0, w, h]);
-        cells
+        Cells { key, width, height, cells: vec![[0.0; 5]; width * height], map: (w, h), shown: Vec::new(), places: Vec::new() }
     }
 
-    /// The cells touching `rect` (map pixels, the end exclusive) made from the pixels.
-    fn fill(&mut self, rect: [usize; 4]) {
+    /// The cells touching `rect` (map pixels, the end exclusive) made from the scenery, which
+    /// `read` gives part by part, a few rows of cells at a time.
+    fn fill(&mut self, rect: [usize; 4], read: impl Fn([usize; 4]) -> Patch) {
+        const ROWS_AT_ONCE: usize = 8 * CELL;
         let (w, h) = self.map;
-        for cy in rect[1] / CELL..rect[3].div_ceil(CELL) {
-            for cx in rect[0] / CELL..rect[2].div_ceil(CELL) {
-                let (xs, ys) = (cx * CELL..((cx + 1) * CELL).min(w), cy * CELL..((cy + 1) * CELL).min(h));
+        let (left, right) = (rect[0] / CELL * CELL, rect[2].next_multiple_of(CELL).min(w));
+        for top in (rect[1] / CELL * CELL..rect[3]).step_by(ROWS_AT_ONCE) {
+            let patch = read([left, top, right, (top + ROWS_AT_ONCE).min(rect[3].next_multiple_of(CELL)).min(h)]);
+            self.shrink(&patch);
+        }
+    }
+
+    /// The cells `patch` covers (whole ones), made from it.
+    fn shrink(&mut self, patch: &Patch) {
+        let [left, top, right, bottom] = patch.rect;
+        for cy in top / CELL..bottom.div_ceil(CELL) {
+            for cx in left / CELL..right.div_ceil(CELL) {
+                let (xs, ys) = (cx * CELL..((cx + 1) * CELL).min(right), cy * CELL..((cy + 1) * CELL).min(bottom));
                 let pixels = (xs.len() * ys.len()) as f32;
                 let mut c = [0.0f32; 5];
                 for y in ys {
-                    for i in y * w + xs.start..y * w + xs.end {
-                        if self.depths[i] == u16::MAX {
-                            continue;
+                    for x in xs.clone() {
+                        if let Some((colour, z)) = patch.at(x as i32, y as i32) {
+                            for k in 0..3 {
+                                c[k] += colour[k];
+                            }
+                            c[3] += 1.0;
+                            c[4] += z;
                         }
-                        let rgb = rgb565(self.colours[i]);
-                        for k in 0..3 {
-                            c[k] += LINEAR[rgb[k] as usize];
-                        }
-                        c[3] += 1.0;
-                        c[4] += self.depths[i] as f32 / 65535.0;
                     }
                 }
                 self.cells[cy * self.width + cx] = c.map(|v| v / pixels);
@@ -336,30 +399,22 @@ impl Cells {
         }
     }
 
-    /// Shows the background sprites `now`: where one came, went, moved or changed its frame, the
-    /// bare map again with every sprite there drawn over it, and the cells made anew.
-    fn show(&mut self, now: Vec<Shown>) {
-        if now == self.shown {
+    /// Shows the background sprites `now`: the cells made anew where one came, went, moved or
+    /// changed its frame (`all`: everywhere, for a new map).
+    fn show(&mut self, now: Vec<Shown>, all: bool) {
+        if now == self.shown && !all {
             return;
         }
         let places: Vec<_> = now.iter().map(|s| self.place(s)).collect();
-        let went = self.shown.iter().zip(&self.places).filter(|(s, _)| !now.contains(s));
-        let came = now.iter().zip(&places).filter(|(s, _)| !self.shown.contains(s));
-        let changed: Vec<[usize; 4]> = went.chain(came).filter_map(|(_, place)| *place).collect();
+        let changed: Vec<[usize; 4]> = if all {
+            vec![[0, 0, self.map.0, self.map.1]]
+        } else {
+            let went = self.shown.iter().zip(&self.places).filter(|(s, _)| !now.contains(s));
+            let came = now.iter().zip(&places).filter(|(s, _)| !self.shown.contains(s));
+            went.chain(came).filter_map(|(_, place)| *place).collect()
+        };
         for rect in changed {
-            for y in rect[1]..rect[3] {
-                let row = y * self.map.0 + rect[0]..y * self.map.0 + rect[2];
-                self.colours[row.clone()].copy_from_slice(&self.map_pixels.0[row.clone()]);
-                self.depths[row.clone()].copy_from_slice(&self.map_pixels.1[row]);
-            }
-            for &(colours, depths, frame, at) in &now {
-                for (set, to) in [(colours, &mut self.colours), (depths, &mut self.depths)] {
-                    if let Some(f) = set.and_then(|s| guest_frame(s, frame)) {
-                        draw_over(to, self.map.0, &f, at, rect);
-                    }
-                }
-            }
-            self.fill(rect);
+            self.fill(rect, |part| Patch::read(part, &now));
         }
         self.shown = now;
         self.places = places;
@@ -379,37 +434,13 @@ impl Cells {
         (under[3] > 0.001).then(|| under[4] / under[3])
     }
 
-    /// The light at map pixel `at` from the map's own pixels around it, nearer ones counting
-    /// more (`LEG_REACH`), each as much as its Z is within `sigma` of `ground`; `mean` makes up
-    /// for few. Also the share the scenery gave.
-    fn pixels(&self, at: [f32; 2], ground: Option<f32>, sigma: f32, mean: [f32; 3]) -> ([f32; 3], f32) {
-        let (map_width, h) = self.map;
-        let (rx, ry) = ((2.0 * LEG_REACH.0) as i32, (2.0 * LEG_REACH.1) as i32);
-        let (cx, cy) = (at[0].round() as i32, at[1].round() as i32);
-        let (mut sum, mut weight, mut near_all) = ([0.0f32; 3], 0.0f32, 0.0f32);
-        for y in cy - ry..=cy + ry {
-            for x in cx - rx..=cx + rx {
-                let (dx, dy) = ((x as f32 - at[0]) / LEG_REACH.0, (y as f32 - at[1]) / LEG_REACH.1);
-                let near = (-0.5 * (dx * dx + dy * dy)).exp();
-                near_all += near;
-                if x < 0 || y < 0 || x as usize >= map_width || y as usize >= h {
-                    continue;
-                }
-                let i = y as usize * map_width + x as usize;
-                if self.depths[i] == u16::MAX {
-                    continue;
-                }
-                let gate = ground.map_or(0.0, |g| (self.depths[i] as f32 / 65535.0 - g) / sigma);
-                let w = near * (-gate * gate).exp();
-                let rgb = rgb565(self.colours[i]);
-                for k in 0..3 {
-                    sum[k] += w * LINEAR[rgb[k] as usize];
-                }
-                weight += w;
-            }
-        }
-        let prior = LEG_PRIOR * near_all;
-        (std::array::from_fn(|k| (sum[k] + prior * mean[k]) / (weight + prior)), weight / (weight + prior))
+    /// The scenery the legs' samples of an object standing at map pixel `feet` read.
+    fn legs_part(&self, feet: [f32; 2]) -> [usize; 4] {
+        let across = (LEG_COLUMNS - 1) as f32 / 2.0 * LEG_SPACING.0 + 2.0 * LEG_REACH.0 + 1.0;
+        let (up, down) = ((LEG_ROWS - 1) as f32 * LEG_SPACING.1 + 2.0 * LEG_REACH.1 + 1.0, 2.0 * LEG_REACH.1 + 1.0);
+        let x = |v: f32| v.clamp(0.0, self.map.0 as f32) as usize;
+        let y = |v: f32| v.clamp(0.0, self.map.1 as f32) as usize;
+        [x((feet[0] - across).floor()), y((feet[1] - up).floor()), x((feet[0] + across).ceil() + 1.0), y((feet[1] + down).ceil() + 1.0)]
     }
 
     /// The cells' values at `p` (in cells), between the four nearest (clamped at the edges).
@@ -475,21 +506,44 @@ impl Cells {
 /// The game's 8-bit colour values in linear light.
 static LINEAR: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2)));
 
+/// The light at map pixel `at` from the scenery's own pixels around it (`patch`), nearer ones
+/// counting more (`LEG_REACH`), each as much as its Z is within `sigma` of `ground`; `mean` makes
+/// up for few. Also the share the scenery gave.
+fn pixels(patch: &Patch, at: [f32; 2], ground: Option<f32>, sigma: f32, mean: [f32; 3]) -> ([f32; 3], f32) {
+    let (rx, ry) = ((2.0 * LEG_REACH.0) as i32, (2.0 * LEG_REACH.1) as i32);
+    let (cx, cy) = (at[0].round() as i32, at[1].round() as i32);
+    let (mut sum, mut weight, mut near_all) = ([0.0f32; 3], 0.0f32, 0.0f32);
+    for y in cy - ry..=cy + ry {
+        for x in cx - rx..=cx + rx {
+            let (dx, dy) = ((x as f32 - at[0]) / LEG_REACH.0, (y as f32 - at[1]) / LEG_REACH.1);
+            let near = (-0.5 * (dx * dx + dy * dy)).exp();
+            near_all += near;
+            let Some((colour, z)) = patch.at(x, y) else { continue };
+            let gate = ground.map_or(0.0, |g| (z - g) / sigma);
+            let w = near * (-gate * gate).exp();
+            for k in 0..3 {
+                sum[k] += w * colour[k];
+            }
+            weight += w;
+        }
+    }
+    let prior = LEG_PRIOR * near_all;
+    (std::array::from_fn(|k| (sum[k] + prior * mean[k]) / (weight + prior)), weight / (weight + prior))
+}
+
 fn rgb565(p: u16) -> [u8; 3] {
     let (r, g, b) = ((p >> 11) & 31, (p >> 5) & 63, p & 31);
     [((r << 3) | (r >> 2)) as u8, ((g << 2) | (g >> 4)) as u8, ((b << 3) | (b >> 2)) as u8]
 }
 
-/// The opaque pixels of `frame`, its corner at `at`, over `pixels` (`width` a row), inside `rect`.
-fn draw_over(pixels: &mut [u16], width: usize, frame: &SpriteFrame, at: [i32; 2], rect: [usize; 4]) {
-    for y in rect[1]..rect[3] {
-        for x in rect[0]..rect[2] {
-            let (fx, fy) = (x as i32 - at[0], y as i32 - at[1]);
-            if fx < 0 || fy < 0 || fx as usize >= frame.width || fy as usize >= frame.height {
-                continue;
-            }
-            if let Some(p) = frame.pixels[fy as usize * frame.width + fx as usize] {
-                pixels[y * width + x] = p;
+/// The opaque pixels of `frame`, its corner at map point `at`, over `pixels`, the part `rect` of
+/// the map.
+fn draw_over(pixels: &mut [u16], rect: [usize; 4], frame: &SpriteFrame, at: [i32; 2]) {
+    let [left, top, right, bottom] = rect.map(|v| v as i32);
+    for y in at[1].max(top)..(at[1] + frame.height as i32).min(bottom) {
+        for x in at[0].max(left)..(at[0] + frame.width as i32).min(right) {
+            if let Some(p) = frame.pixels[(y - at[1]) as usize * frame.width + (x - at[0]) as usize] {
+                pixels[((y - top) * (right - left) + x - left) as usize] = p;
             }
         }
     }
@@ -549,9 +603,10 @@ mod tests {
     #[test]
     fn a_frame_is_drawn_over_the_map_inside_the_rectangle_only() {
         let frame = SpriteFrame { width: 2, height: 2, pixels: vec![Some(7), None, Some(8), Some(9)] };
-        let mut map = vec![0u16; 16];
-        draw_over(&mut map, 4, &frame, [1, 1], [0, 0, 2, 4]);
-        assert_eq!(map, [0, 0, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]);
+        // The part from (10, 20) to (12, 24) of a map, the frame's corner at (11, 21).
+        let mut part = vec![0u16; 8];
+        draw_over(&mut part, [10, 20, 12, 24], &frame, [11, 21]);
+        assert_eq!(part, [0, 0, 0, 7, 0, 8, 0, 0]);
     }
 
     #[test]
@@ -559,8 +614,8 @@ mod tests {
         // Lit ground, black from x = 32 on, all at one depth.
         let (w, h) = (64, 64);
         let colours: Vec<u16> = (0..w * h).map(|i| if i % w < 32 { 0x8410 } else { 0 }).collect();
-        let cells = Cells::new(1, w, h, colours, vec![30000; w * h]);
-        let light = |x: f32| luminance(cells.pixels([x, 32.0], cells.ground([x, 32.0]), 0.05, [0.05; 3]).0);
+        let map = Patch { rect: [0, 0, w, h], colours, depths: vec![30000; w * h] };
+        let light = |x: f32| luminance(pixels(&map, [x, 32.0], Some(30000.0 / 65535.0), 0.05, [0.05; 3]).0);
         assert!(light(37.0) < 0.05 * light(26.0), "{} {}", light(37.0), light(26.0));
     }
 
@@ -570,7 +625,8 @@ mod tests {
         let (w, h) = (32, 32);
         let colours: Vec<u16> = (0..w * h).map(|i| if i / w < 8 { 0xffff } else { 0x2104 }).collect();
         let depths: Vec<u16> = (0..w * h).map(|i| if i / w < 8 { (0.9 * 65535.0) as u16 } else { (0.5 * 65535.0) as u16 }).collect();
-        let cells = Cells::new(1, w, h, colours, depths);
+        let mut cells = Cells::new(1, w, h);
+        cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths });
         let mean = [0.05; 3];
         let (gated, _) = cells.gather([16.0, 28.0], 0.05, mean, &BODY_WINDOW);
         let (open, _) = cells.gather([16.0, 28.0], 100.0, mean, &BODY_WINDOW);
