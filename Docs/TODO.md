@@ -56,4 +56,4 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 
 ## Balance
 
-- Dynamic loot (`RUNTIME.md`, "Dynamic loot"), now only printed: tune the targets with the log of a playthrough, then change the ammo in the chests, then the throwables and healing items (objects of their own), each chest once and kept through saving and loading, with the setting `dynamic-loot` (easy, normal, hard, off) [Medium]
+- Dynamic loot (`RUNTIME.md`, "Dynamic loot"), now only printed, its difficulties drafted on a model: change the ammo in the chests, then the throwables and healing items (objects of their own), each chest once and kept through saving and loading, with the setting `dynamic-loot` (easy, normal, hard, off), and adjust the difficulties after longer playthroughs [Medium]

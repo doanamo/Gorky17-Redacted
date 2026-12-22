@@ -15,7 +15,7 @@
 //!   is a multiple of the party's full health.
 //!
 //! **Each row** of the chest starts at its minimum (2 rounds per gun that fires it, one of
-//! anything else, never above what the chest holds) and what is missing is handed out one round
+//! anything else, on easy half of the original's, never above what the chest holds) and what is missing is handed out one round
 //! or item at a time, to the sort that is furthest from its share, up to the maximum. Anything
 //! else stays as it is: guns, armour, keys, antidotes, what stuns (darts, Stun Grenades), the
 //! rare heavy weapons, and ammo for a gun the party doesn't have.
@@ -60,12 +60,15 @@ struct Difficulty {
     healing: f32,
     /// The most a row can hold, in times what the original's does.
     most: f32,
+    /// The least, in the same measure (`Row::least` holds as well).
+    least: f32,
 }
 
+/// Drafted with a campaign played from the game's data (`LootBalance.py`, which reads these lines).
 const DIFFICULTIES: [Difficulty; 3] = [
-    Difficulty { name: "easy", battles: 4.5, healing: 2.0, most: 1.5 },
-    Difficulty { name: "normal", battles: 3.0, healing: 1.5, most: 1.0 },
-    Difficulty { name: "hard", battles: 2.5, healing: 1.0, most: 1.0 },
+    Difficulty { name: "easy", battles: 4.5, healing: 2.0, most: 1.5, least: 0.5 },
+    Difficulty { name: "normal", battles: 3.5, healing: 1.5, most: 1.0, least: 0.0 },
+    Difficulty { name: "hard", battles: 2.5, healing: 1.0, most: 1.0, least: 0.0 },
 ];
 
 /// The enemies' health in a normal battle of the original game (no boss) in a part of the game,
@@ -148,7 +151,8 @@ fn amounts(rows: &[Row], stock: &Stock, difficulty: &Difficulty, battle: f32) ->
     let healing = difficulty.healing * stock.health;
     let target = |sort| if sort == Sort::Healing { healing } else { firepower * stock.share() };
     let most = |row: &Row| (row.amount as f32 * difficulty.most) as u32;
-    let mut given: Vec<u32> = rows.iter().map(|row| if row.sort == Sort::Fixed { row.amount } else { row.least.min(row.amount) }).collect();
+    let least = |row: &Row| row.least.max((row.amount as f32 * difficulty.least).ceil() as u32).min(row.amount);
+    let mut given: Vec<u32> = rows.iter().map(|row| if row.sort == Sort::Fixed { row.amount } else { least(row) }).collect();
     // One round or item at a time; every turn gives one, so the rows' maximums end it.
     loop {
         let added = |is: &dyn Fn(Sort) -> bool| -> f32 {
@@ -353,12 +357,12 @@ mod tests {
 
     #[test]
     fn an_empty_rifle_beside_full_weapons_gets_the_minimum() {
-        assert_eq!(on_each(&[ammo(24)], &party(0, 60, 600.0)), [[6], [6], [6]]);
+        assert_eq!(on_each(&[ammo(24)], &party(0, 60, 600.0)), [[12], [6], [6]]);
     }
 
     #[test]
     fn a_full_rifle_gets_the_minimum() {
-        assert_eq!(on_each(&[ammo(24)], &party(60, 0, 0.0)), [[6], [6], [6]]);
+        assert_eq!(on_each(&[ammo(24)], &party(60, 0, 0.0)), [[12], [6], [6]]);
     }
 
     #[test]
@@ -370,7 +374,7 @@ mod tests {
     fn more_sorts_of_guns_leave_less_for_each() {
         let mut stock = party(0, 0, 0.0);
         stock.guns.push(Guns { ammo: 1034, count: 1, damage: 30.0, rounds: 0 });
-        assert_eq!(amounts(&[ammo(24)], &stock, &DIFFICULTIES[1], PORT), [19]);
+        assert_eq!(amounts(&[ammo(24)], &stock, &DIFFICULTIES[1], PORT), [22]);
     }
 
     #[test]
@@ -385,7 +389,7 @@ mod tests {
     #[test]
     fn other_items_stay() {
         let gun = Row { sort: Sort::Fixed, amount: 1, worth: 0.0, least: 1 };
-        assert_eq!(on_each(&[gun, ammo(24)], &party(60, 60, 600.0)), [[1, 6], [1, 6], [1, 6]]);
+        assert_eq!(on_each(&[gun, ammo(24)], &party(60, 60, 600.0)), [[1, 12], [1, 6], [1, 6]]);
     }
 
     #[test]

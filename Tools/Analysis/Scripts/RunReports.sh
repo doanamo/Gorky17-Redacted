@@ -583,5 +583,7 @@ expect "heroes: MacFadden's id (0x18)" "$(grep -o 'hero id=[0-9]* .*macfadden.hr
 echo "== The enemies' health in a normal battle (BattleHealth.py; dynamic_loot.rs, RUNTIME.md \"Dynamic loot\")"
 $P/BattleHealth.py > "$logs/BattleHealth.txt"
 expect "normal battles: part=average health" "$(grep '^RESULT' "$logs/BattleHealth.txt" | sed -E 's/RESULT ([0-9]+) .* average ([0-9]+)/\1=\2/' | paste -sd, -)" "01=214,02=190,03=349,04=392,05=400"
+$P/LootBalance.py > "$logs/LootBalance.txt"
+expect "loot model: firepower/healing given, percent" "$(grep '^RESULT' "$logs/LootBalance.txt" | grep -v original | sed -E 's/RESULT (.)[a-z]+ (..)[a-z]+ /\1-\2=/' | paste -sd, -)" "e-th=71/64,e-ty=95/84,e-wa=130/115,n-th=63/52,n-ty=85/79,n-wa=97/98,h-th=55/48,h-ty=78/71,h-wa=90/89"
 
 expect_summary "RunReports"
