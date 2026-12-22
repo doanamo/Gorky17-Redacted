@@ -49,3 +49,7 @@ A category gets a section only while it has an entry: add the section (in the or
 - **Low**: a later idea, or only worth doing once everything else is done
 
 Priorities are my best estimate from the task itself. Change any tag if you disagree.
+
+## Bugs
+
+- A battle replay can use up two rounds for one shot, so its ammo is one short from that turn on. After an attack the replay's `item … count N` line writes the ammo that was left, as soon as every unit is idle, which can be before the shot has taken its round: the shot then takes it from the count just written. Playback should write that line only once the attack is done with the ammo, or leave out a count the attack itself changes. To see it: `ReplayBattle.sh` with `2026-12-18_21-03_CW42YBNB`, turn 4, `su_am_rifle: var counter 10 (recorded var counter 11)` [Runtime · Medium]
