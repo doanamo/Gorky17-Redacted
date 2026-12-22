@@ -3,7 +3,7 @@
 from the game's data by a thrifty, a typical and a wasteful player (RUNTIME.md, "Dynamic loot").
 
 Usage: python3 -I Tools/Analysis/Scripts/LootBalance.py [--chests] [Game folder]
-Reads (read only) every dat/<location>/other.dat: the chests' and other containers' items and the
+Reads (read only) every dat/<location>/other.dat: the containers' items, those that lie on the ground, and the
 battles' enemies. The difficulties and constants come from dynamic_loot.rs itself; the rule
 (`amounts`) is its `amounts` again. The campaign goes through the parts of the game in order; in
 each, all battles are fought in name order with the containers opened evenly between them.
@@ -13,7 +13,7 @@ of it. TYPICAL's shares were chosen to end with what the user's saves hold in th
 laboratory. Ammo is spent from the sort the party has most of.
 Prints per difficulty and player: the ammo and throwables, and the healing, the containers gave
 (percent of the original's), the stock after each part, and the battles begun with less than
-they use. With --chests also every chest as the typical player finds it: original > easy/normal/hard.
+they use. With --chests also every container as the typical player finds it: original > easy/normal/hard.
 "RESULT ..." lines sum it up for RunReports.sh.
 """
 import os
@@ -43,7 +43,7 @@ def number(text, key):
 
 
 def read(game):
-    """The game's parts: [(part, [enemy health per battle], [container: (is a chest, rows)])]."""
+    """The game's parts: [(part, [enemy health per battle], [container: (its name, None for an item on the ground, rows)])]."""
     folder = os.path.join(game, "dat")
     templates = {n.split("\\")[-1].lower(): t.decode("latin1") for n, t in archive(os.path.join(folder, "common", "other.dat")).items()}
     parts = {part: ([], []) for part in BATTLE}
@@ -71,7 +71,7 @@ def read(game):
                 template = templates.get(item.lower(), "")
                 rows.setdefault(item.lower(), []).append(int(count[0]) if count else number(template, "counter") or 1)
             if rows:
-                containers.append((f"{location} {name}" if "ci_box.s" in text else None, [(templates[item], sum(n)) for item, n in rows.items() if item in templates]))
+                containers.append((f"{location} {name}" if "cnt_itm" in text else None, [(templates[item], sum(n)) for item, n in rows.items() if item in templates]))
         if "__" in location and total:
             battles.append(total)
     return [(part, *parts[part]) for part in sorted(parts)], templates

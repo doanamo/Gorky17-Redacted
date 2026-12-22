@@ -568,6 +568,20 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "dynamic-loot",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Chests hold less ammo, throwables and healing items when the party has plenty, and more when it runs short (loot-difficulty). Decided when a chest is first opened. Off: as the original, always the same.",
+    },
+    Setting {
+        section: "Difficulty",
+        name: "loot-difficulty",
+        default: "normal",
+        kind: Kind::Choice(&["easy", "normal", "hard"]),
+        description: "How much the chests give with dynamic-loot: easy (more than the original's when the party runs short), normal (up to the original's) or hard (less than the original's).",
+    },
+    Setting {
+        section: "Difficulty",
         name: "short-stuns",
         default: "false",
         kind: Kind::Switch,

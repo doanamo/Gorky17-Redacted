@@ -1,0 +1,9 @@
+# The chest in 04_city_shop opened and emptied (ReproLoot.sh: --level 04_city_shop): it holds Combat
+# Gas Grenades, an Energy Generator, Medical Kits and rifle ammo.
+2000 move 215 205   # the chest
+2010 click left     # Sullivan walks to it
+2600 click right    # its menu
+2660 move 378 211   # "Open"
+2680 click left
+2950 move 314 326   # "Take All"
+2970 click left

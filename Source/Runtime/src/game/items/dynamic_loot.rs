@@ -1,5 +1,7 @@
-//! dynamic_loot.rs: what a chest would hold if its amounts followed what the party has. It only
-//! prints that, for each difficulty, whenever a chest's window opens: the chest is not changed.
+//! dynamic_loot.rs: a chest's ammo, throwables and healing items follow what the party has. The
+//! same items stay in the same chests, only their numbers change, once, when the player first
+//! looks into the chest. `--loot-difficulty easy|normal|hard` says how generous the chests are;
+//! `--no-dynamic-loot` leaves them as the original's.
 //!
 //! **The need, not a factor:** a chest tops the party's stock up to a target, between a minimum
 //! and a maximum. The whole party shares one stock (every item a hero in the party owns).
@@ -20,17 +22,28 @@
 //! else stays as it is: guns, armour, keys, antidotes, what stuns (darts, Stun Grenades), the
 //! rare heavy weapons, and ammo for a gun the party doesn't have.
 //!
-//! **The hook** (`opened`, on `chest_window_open`): the original fills the window's rows from
-//! the chest's script first. The window opens again each time the player looks into the chest,
-//! so a chest is printed each time. The part of the game is the location's folder, noted when
-//! its data loads (`location_loading`).
+//! **The hook** (`opened`, on `chest_window_open`): the window fills itself from the chest's
+//! script, whose string `itm_N` lists the names of row N's items, joined by commas. So before the
+//! original runs, the objects and those strings are changed: an ammo row's rounds go into its
+//! first item, an item too many is marked deleted, a new one is made as the
+//! game's scripts make them (`Weapon_New`, `Item_New`).
+//!
+//! **Once per chest:** every list then ends in a comma, which the game reads over (it splits with
+//! `strtok`). A chest with such a list is left alone. Saves keep the strings, so the mark needs
+//! nothing of its own in a save. A chest the player opened before this existed, and left
+//! something in, has none and is changed at the next look.
+//!
+//! The part of the game is the location's folder, noted when its data loads (`location_loading`).
+//! Prints `gorky17: loot: ...`: what the party has, and for each row what it held, what each
+//! difficulty gives and which one was used.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use bridge::chest::{ChestRow, ChestWindow, chest_window_open};
+use bridge::chest::{ChestWindow, chest_window_open};
 use bridge::items::{Item, KIND_AMMO, KIND_PLAIN, TRANQUILIZER_ANTIDOTE};
+use bridge::script::{SCRIPT_INT, SCRIPT_STRING, ScriptArgs, ScriptEntry, script_item_new, script_string, script_weapon_new};
 use bridge::world::{WorldObject, objects};
-use bridge::{Flow, GameStr};
+use bridge::{Flow, GameStr, place};
 
 use super::party;
 
@@ -42,17 +55,38 @@ const HIT_SHARE: f32 = 0.55;
 /// Combat Gas Grenade, Petrol Bottle, Vodka Bottle.
 const THROWABLES: [u32; 6] = [35, 40, 86, 1027, 1030, 1032];
 
-/// More rows than any chest has.
-const MOST_ROWS: u32 = 16;
+/// The healing items that can be added, by item id, and the throwables: the scripts that make them.
+const TEMPLATES: [(u32, &str); 14] = [
+    (35, "cw_grenade.s"),
+    (40, "cw_knife_throwing.s"),
+    (86, "cw_molotov.s"),
+    (1027, "cw_gas_grenade.s"),
+    (1030, "cw_gasoline.s"),
+    (1032, "cw_vodka.s"),
+    (69, "ci_food.s"),
+    (71, "ci_bandage.s"),
+    (72, "ci_adhesive_tape.s"),
+    (83, "ci_painkiller.s"),
+    (1042, "ci_crazy_tablets.s"),
+    (1043, "ci_drugs.s"),
+    (1045, "ci_healing_ointment.s"),
+    (1048, "ci_ultrahealer.s"),
+];
 
-/// The items of a row at most: the row's 0x40 bytes hold no more.
+/// More rows than any chest has.
+const MOST_ROWS: usize = 16;
+
+/// The items of a row at most: the window's row holds no more.
 const MOST_ITEMS: u32 = 12;
+
+/// More items than one chest gets added.
+const MOST_NEW: usize = 64;
 
 /// The number the current location's folder starts with (1 the port ... 5 the laboratory).
 static PART: AtomicU32 = AtomicU32::new(1);
 
 /// How generous the chests are.
-struct Difficulty {
+pub struct Difficulty {
     name: &'static str,
     /// The firepower the party should have, in normal battles of the original game.
     battles: f32,
@@ -72,6 +106,11 @@ const DIFFICULTIES: [Difficulty; 3] = [
     Difficulty { name: "normal", battles: 3.5, healing: 1.5, most: 1.0, least: 0.4 },
     Difficulty { name: "hard", battles: 2.5, healing: 1.0, most: 0.85, least: 0.0 },
 ];
+
+/// The difficulty of a name (`--loot-difficulty`).
+pub fn difficulty(name: &str) -> Option<&'static Difficulty> {
+    DIFFICULTIES.iter().find(|d| d.name == name)
+}
 
 /// The enemies' health in a normal battle of the original game (no boss) in a part of the game,
 /// rounded to 25 (`BattleHealth.py`). The sewers have one small battle and count as the port.
@@ -152,7 +191,10 @@ fn amounts(rows: &[Row], stock: &Stock, difficulty: &Difficulty, battle: f32) ->
     let firepower = difficulty.battles * battle;
     let healing = difficulty.healing * stock.health;
     let target = |sort| if sort == Sort::Healing { healing } else { firepower * stock.share() };
-    let most = |row: &Row| (row.amount as f32 * difficulty.most) as u32;
+    let most = |row: &Row| {
+        let most = (row.amount as f32 * difficulty.most) as u32;
+        if matches!(row.sort, Sort::Ammo(_)) { most } else { most.min(MOST_ITEMS) }
+    };
     let least = |row: &Row| row.least.max((row.amount as f32 * difficulty.least).ceil() as u32).min(row.amount);
     let mut given: Vec<u32> = rows.iter().map(|row| if row.sort == Sort::Fixed { row.amount } else { least(row) }).collect();
     // One round or item at a time; every turn gives one, so the rows' maximums end it.
@@ -194,22 +236,125 @@ fn part_of(path: &[u8]) -> Option<u32> {
     }
 }
 
-/// Hook on `chest_window_open`: once the original has filled the window, prints what each
-/// difficulty would put into the chest.
+/// A row of a chest's script: the string that lists its items, and the items.
+struct Listed {
+    entry: ScriptEntry,
+    items: Vec<Item>,
+}
+
+/// An item to make: its name, the script that makes it, and whether that is a weapon's.
+type New = (GameStr, GameStr, bool);
+
+/// Hook on `chest_window_open`: changes the chest's items the first time, then lets the original
+/// fill the window with them.
 pub fn opened(window: ChestWindow, chest: WorldObject, busy: u32) -> Flow {
-    chest_window_open::original(window, chest, busy);
-    let stock = party_stock();
-    let rows: Vec<(ChestRow, Row)> =
-        (0..window.row_count().get().clamp(0, MOST_ROWS as i32) as u32).filter_map(|i| Some((window.row(i), row(window.row(i), &stock)?))).collect();
-    if rows.iter().all(|(_, row)| row.sort == Sort::Fixed) {
-        return Flow::Done(());
+    if let Some(difficulty) = crate::state().loot {
+        // Made here, after everything `adjust` holds is dropped: a game exception in a call that
+        // runs a script can jump over this frame (Tools/Recompiler/Design.md, section 15).
+        for (name, script, weapon) in adjust(chest, difficulty).into_iter().flatten() {
+            let Some(args) = ScriptArgs::allocate(3) else { break };
+            args.arg(0).set_string(name);
+            args.arg(1).set_string(script);
+            if weapon { script_weapon_new(args) } else { script_item_new(args) };
+        }
     }
+    chest_window_open::original(window, chest, busy);
+    Flow::Done(())
+}
+
+/// Gives a chest not changed yet its amounts, all but the items to make, which it returns.
+fn adjust(chest: WorldObject, difficulty: &Difficulty) -> [Option<New>; MOST_NEW] {
+    let mut new = [None; MOST_NEW];
+    let Some(listed) = listed(chest) else { return new };
+    let stock = party_stock();
+    let rows: Vec<Row> = listed.iter().map(|row| self::row(&row.items, &stock)).collect();
     let battle = battle_health(PART.load(Ordering::Relaxed));
-    let plain: Vec<Row> = rows.iter().map(|&(_, row)| row).collect();
-    let results: Vec<Vec<u32>> = DIFFICULTIES.iter().map(|d| amounts(&plain, &stock, d, battle)).collect();
-    let each = |of: &dyn Fn(&Difficulty) -> f32| DIFFICULTIES.iter().map(|d| format!("{} {:.0}", d.name, of(d))).collect::<Vec<_>>().join(", ");
-    eprintln!("gorky17: loot: {}, a normal battle here {battle:.0} health (only shown, the chest is unchanged)", chest.name_text());
-    eprintln!("gorky17: loot:   firepower {:.0} (targets: {})", stock.firepower(), each(&|d| d.battles * battle));
+    let given = amounts(&rows, &stock, difficulty, battle);
+    print(chest, &listed, &rows, &stock, difficulty, battle);
+    let mut made = 0;
+    for ((listed, row), &given) in listed.iter().zip(&rows).zip(&given) {
+        let mut items: Vec<Vec<u8>> = listed.items.iter().filter_map(|item| item.object().name()).map(GameStr::to_bytes).collect();
+        let mut added = Vec::new();
+        match row.sort {
+            Sort::Fixed => {}
+            Sort::Ammo(_) => {
+                if let Some(count) = listed.items[0].count().get_checked() {
+                    count.set(given);
+                }
+            }
+            Sort::Throwable | Sort::Healing => {
+                let script = listed.items.first().and_then(|item| TEMPLATES.iter().find(|(id, _)| *id == item.id().get()));
+                for i in row.amount..given {
+                    let (Some(&(_, script)), Some(first)) = (script, items.first()) else { break };
+                    let name = [&first[..], format!("_more{i}").as_bytes()].concat();
+                    let (Some(text), Some(file)) = (GameStr::lasting(&name), GameStr::lasting(script.as_bytes())) else { break };
+                    if made == MOST_NEW {
+                        break;
+                    }
+                    new[made] = Some((text, file, row.sort == Sort::Throwable));
+                    made += 1;
+                    added.push(name);
+                }
+            }
+        }
+        let kept = match row.sort {
+            Sort::Fixed => items.len(),
+            Sort::Ammo(_) => 1,
+            Sort::Throwable | Sort::Healing => items.len().min(given as usize),
+        };
+        items.truncate(kept);
+        items.extend(added);
+        // The list first: an item is only taken away once no list names it.
+        let Some(text) = GameStr::lasting(&marked(&items)) else { continue };
+        listed.entry.set_text(text);
+        let (left, gone) = listed.items.split_at(kept.min(listed.items.len()));
+        // A box of the park battle lists one ammo item twice (the original gives its rounds twice).
+        for item in gone.iter().filter(|item| left.iter().all(|other| place(*other) != place(**item))) {
+            item.deleted().set(1);
+        }
+    }
+    new
+}
+
+/// The list of a row's items that says the row has been changed: it ends in a comma.
+fn marked(names: &[Vec<u8>]) -> Vec<u8> {
+    let mut list = names.join(&b',');
+    list.push(b',');
+    list
+}
+
+/// A chest's rows that still hold something; None for one already changed, or without any.
+fn listed(chest: WorldObject) -> Option<Vec<Listed>> {
+    let script = chest.script().get()?;
+    let entries = || script.entries(1000);
+    let count = entries().find(|e| e.value_type().get() == SCRIPT_INT && e.name_text().as_deref() == Some("cnt_itm"))?.value().get();
+    let mut rows = Vec::new();
+    for n in 1..=count.min(MOST_ROWS as u32) {
+        let name = format!("itm_{n}");
+        let Some(entry) = entries().find(|e| e.value_type().get() == SCRIPT_STRING && e.name_text().as_deref() == Some(&name)) else { continue };
+        let list = script_string(entry.value().get());
+        if list.ends_with(',') {
+            return None;
+        }
+        let items: Vec<Item> = list
+            .split(',')
+            .filter(|name| !name.is_empty())
+            .filter_map(|name| objects(100_000).find(|o| o.deleted().get() == 0 && o.is_named(name.as_bytes())))
+            .filter_map(WorldObject::as_item)
+            .collect();
+        if !items.is_empty() {
+            rows.push(Listed { entry, items });
+        }
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
+/// Prints what the party has and what each difficulty gives, the used one last.
+fn print(chest: WorldObject, listed: &[Listed], rows: &[Row], stock: &Stock, used: &Difficulty, battle: f32) {
+    let each = |of: &dyn Fn(&Difficulty) -> String| DIFFICULTIES.iter().map(|d| format!("{} {}", d.name, of(d))).collect::<Vec<_>>().join(", ");
+    let results: Vec<Vec<u32>> = DIFFICULTIES.iter().map(|d| amounts(rows, stock, d, battle)).collect();
+    eprintln!("gorky17: loot: {} on {}, a normal battle here {battle:.0} health", chest.name_text(), used.name);
+    eprintln!("gorky17: loot:   firepower {:.0} (targets: {})", stock.firepower(), each(&|d| format!("{:.0}", d.battles * battle)));
     for guns in &stock.guns {
         eprintln!("gorky17: loot:     {} gun(s) with {} rounds of {}", guns.count, guns.rounds, name(guns.ammo));
     }
@@ -219,15 +364,18 @@ pub fn opened(window: ChestWindow, chest: WorldObject, busy: u32) -> Flow {
         stock.healing,
         stock.wounds,
         stock.health,
-        each(&|d| d.healing * stock.health)
+        each(&|d| format!("{:.0}", d.healing * stock.health))
     );
-    for (i, (window_row, row)) in rows.iter().enumerate() {
-        let id = window_row.item(0).get().map_or(0, |item| item.id().get());
-        let amounts = DIFFICULTIES.iter().zip(&results).map(|(d, amounts)| format!("{} {}", d.name, amounts[i])).collect::<Vec<_>>().join(", ");
-        let why = if row.sort == Sort::Fixed { " (never changed)" } else { "" };
-        eprintln!("gorky17: loot:   {} x{}: {amounts}{why}", name(id), row.amount);
+    for (i, (listed, row)) in listed.iter().zip(rows).enumerate() {
+        let name = listed.items.first().map_or_else(String::new, |item| name(item.id().get()));
+        if row.sort == Sort::Fixed {
+            eprintln!("gorky17: loot:   {name}: {} (never changed)", row.amount);
+            continue;
+        }
+        let by = DIFFICULTIES.iter().zip(&results).map(|(d, amounts)| format!("{} {}", d.name, amounts[i])).collect::<Vec<_>>().join(", ");
+        let now = DIFFICULTIES.iter().zip(&results).find(|(d, _)| d.name == used.name).map_or(row.amount, |(_, amounts)| amounts[i]);
+        eprintln!("gorky17: loot:   {name}: {} -> {now} ({by})", row.amount);
     }
-    Flow::Done(())
 }
 
 /// An item's name by its id, as the tooltip shows it.
@@ -301,20 +449,19 @@ fn rounds(item: Item) -> u32 {
     item.count().get_checked().map_or(0, |count| (count.get() as i32).max(0) as u32)
 }
 
-/// A row of the chest's window, or None for an empty one (already taken).
-fn row(row: ChestRow, stock: &Stock) -> Option<Row> {
-    let items: Vec<Item> = (0..row.item_count().get().min(MOST_ITEMS)).filter_map(|i| row.item(i).get()).collect();
-    let &first = items.first()?;
+/// What a row of a chest holds; `items` has at least one.
+fn row(items: &[Item], stock: &Stock) -> Row {
+    let first = items[0];
     let count = items.len() as u32;
     if first.kind_number() == KIND_AMMO {
         let amount = items.iter().map(|&item| rounds(item)).sum();
         let guns = stock.guns.iter().find(|guns| guns.ammo == first.id().get());
-        return Some(guns.map_or(Row { sort: Sort::Fixed, amount, worth: 0.0, least: amount }, |guns| Row {
+        return guns.map_or(Row { sort: Sort::Fixed, amount, worth: 0.0, least: amount }, |guns| Row {
             sort: Sort::Ammo(guns.ammo),
             amount,
             worth: guns.damage * HIT_SHARE,
             least: 2 * guns.count,
-        }));
+        });
     }
     let sort = if THROWABLES.contains(&first.id().get()) {
         Sort::Throwable
@@ -323,7 +470,7 @@ fn row(row: ChestRow, stock: &Stock) -> Option<Row> {
     } else {
         Sort::Fixed
     };
-    Some(Row { sort, amount: count, worth: worth(first), least: 1 })
+    Row { sort, amount: count, worth: worth(first), least: 1 }
 }
 
 #[cfg(test)]
@@ -392,6 +539,16 @@ mod tests {
     fn other_items_stay() {
         let gun = Row { sort: Sort::Fixed, amount: 1, worth: 0.0, least: 1 };
         assert_eq!(on_each(&[gun, ammo(24)], &party(60, 60, 600.0)), [[1, 16], [1, 10], [1, 6]]);
+    }
+
+    #[test]
+    fn a_changed_list_is_marked() {
+        assert_eq!(marked(&[b"a1".to_vec(), b"a2".to_vec()]), b"a1,a2,");
+    }
+
+    #[test]
+    fn every_throwable_can_be_added() {
+        assert!(THROWABLES.iter().all(|id| TEMPLATES.iter().any(|(other, _)| other == id)));
     }
 
     #[test]

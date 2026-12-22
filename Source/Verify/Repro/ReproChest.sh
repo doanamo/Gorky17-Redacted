@@ -7,7 +7,7 @@
 # fix gives Sullivan a rifle stack of 24 and an Uzi stack of 6 ("gorky17: chest: 2 ammo item(s)
 # ..."); the original loses them. Background, deterministic; logs in Build/Repro/Chest-fixed.txt
 # and Build/Repro/Chest-original.txt.
-# The logs also show dynamic_loot.rs's lines for the chest ("gorky17: loot: ...").
+# The chest holds the original amounts here (--no-dynamic-loot; ReproLoot.sh checks the others).
 # Usage: Source/Verify/Repro/ReproChest.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -19,7 +19,7 @@ for mode in fixed original; do
     log="Build/Repro/Chest-$mode.txt"
     set +e
     Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ChestSaves \
-        --level 01_port_store --input Source/Verify/Inputs/StoreChest.txt --quit-after-frames 3300 \
+        --no-dynamic-loot --level 01_port_store --input Source/Verify/Inputs/StoreChest.txt --quit-after-frames 3300 \
         --repair-items "1900;delete su_am_rifle;delete su_am_chaingun" --dump-items 2900,3250 ${opt[@]+"${opt[@]}"} \
         --game-folder "$game" > "$log" 2>&1
     code=$?

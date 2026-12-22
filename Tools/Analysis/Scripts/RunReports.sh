@@ -584,6 +584,6 @@ echo "== The enemies' health in a normal battle (BattleHealth.py; dynamic_loot.r
 $P/BattleHealth.py > "$logs/BattleHealth.txt"
 expect "normal battles: part=average health" "$(grep '^RESULT' "$logs/BattleHealth.txt" | sed -E 's/RESULT ([0-9]+) .* average ([0-9]+)/\1=\2/' | paste -sd, -)" "01=214,02=190,03=349,04=392,05=400"
 $P/LootBalance.py > "$logs/LootBalance.txt"
-expect "loot model: firepower/healing given, percent" "$(grep '^RESULT' "$logs/LootBalance.txt" | grep -v original | sed -E 's/RESULT (.)[a-z]+ (..)[a-z]+ /\1-\2=/' | paste -sd, -)" "e-th=78/77,e-ty=95/86,e-wa=130/116,n-th=63/56,n-ty=85/79,n-wa=97/98,h-th=55/48,h-ty=71/65,h-wa=75/72"
+expect "loot model: firepower/healing given, percent" "$(grep '^RESULT' "$logs/LootBalance.txt" | grep -v original | sed -E 's/RESULT (.)[a-z]+ (..)[a-z]+ /\1-\2=/' | paste -sd, -)" "e-th=78/77,e-ty=96/87,e-wa=128/115,n-th=66/57,n-ty=86/80,n-wa=96/97,h-th=57/50,h-ty=71/66,h-wa=75/72"
 
 expect_summary "RunReports"

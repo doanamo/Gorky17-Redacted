@@ -1,0 +1,10 @@
+# The chest in 01_port_store looked into and left full, then a quick save (ReproLoot.sh: --level
+# 01_port_store). Format: input.rs, parse_script. Frames are deterministic-run frames.
+2000 move 487 262   # the chest ("Skrzynia")
+2010 click left     # Sullivan walks to it
+2600 click right    # its menu
+2660 move 314 211   # "Open"
+2680 click left
+2950 move 314 386   # "Cancel"
+2970 click left
+3150 key f5

@@ -1,4 +1,4 @@
-//! Items: chests (taking ammo, empty ones drawn steady, what they would hold by the party's need), the inventory screen and its bag's rows, the gas antidote, badges on weapon pictures, the item list, the order of the item lists, using items one after another, tooltips,
+//! Items: chests (taking ammo, empty ones drawn steady, their amounts by the party's need), the inventory screen and its bag's rows, the gas antidote, badges on weapon pictures, the item list, the order of the item lists, using items one after another, tooltips,
 //! the items of a hero who leaves the party, the observatory chest's Stun Gun, and the panel's heal
 //! button out of battle.
 

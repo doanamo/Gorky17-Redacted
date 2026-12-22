@@ -163,6 +163,10 @@ impl ScriptEntry {
         let id = self.name_id().get();
         (id < NAME_POOL_SIZE).then(|| String::from_utf8_lossy(&crate::machine::read_cstr(NAME_POOL + id)).into_owned())
     }
+    /// Makes a string variable hold `text`, which must last (`GameStr::lasting`).
+    pub fn set_text(self, text: GameStr) {
+        self.value().set(text.0.get());
+    }
 }
 
 /// A string variable's text, from its value (an address; empty for 0).
