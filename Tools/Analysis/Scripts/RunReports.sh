@@ -445,7 +445,7 @@ echo "== Our names for the game's functions (the bridge's #[game_function] decla
 $P/CheckFunctionNames.py Source/Bridge/src "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=574 sure=355 guess=219"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=575 sure=356 guess=219"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py "$(dirname "$EXE")"/avi/*.asf > "$logs/Videos.txt"
@@ -579,5 +579,9 @@ $P/HealingItems.py > "$logs/HealingItems.txt"
 L=$logs/HealingItems.txt
 expect "healing items: id=value" "$(grep '^item' $L | sed -E 's/item id=([0-9]+) hp=([0-9]+).*/\1=\2/' | paste -sd, -)" "72=30,71=35,1042=40,1043=100,69=20,1044=0,1045=50,83=10,1047=10,1048=80,1049=120"
 expect "heroes: MacFadden's id (0x18)" "$(grep -o 'hero id=[0-9]* .*macfadden.hro' $L | grep -oE 'id=[0-9]+')" "id=24"
+
+echo "== The enemies' health in a normal battle (BattleHealth.py; dynamic_loot.rs, RUNTIME.md \"Dynamic loot\")"
+$P/BattleHealth.py > "$logs/BattleHealth.txt"
+expect "normal battles: part=average health" "$(grep '^RESULT' "$logs/BattleHealth.txt" | sed -E 's/RESULT ([0-9]+) .* average ([0-9]+)/\1=\2/' | paste -sd, -)" "01=214,02=190,03=349,04=392,05=400"
 
 expect_summary "RunReports"

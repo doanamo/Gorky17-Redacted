@@ -53,3 +53,7 @@ Priorities are my best estimate from the task itself. Change any tag if you disa
 ## Bugs
 
 - A battle replay can use up two rounds for one shot, so its ammo is one short from that turn on. After an attack the replay's `item … count N` line writes the ammo that was left, as soon as every unit is idle, which can be before the shot has taken its round: the shot then takes it from the count just written. Playback should write that line only once the attack is done with the ammo, or leave out a count the attack itself changes. To see it: `ReplayBattle.sh` with `2026-12-18_21-03_CW42YBNB`, turn 4, `su_am_rifle: var counter 10 (recorded var counter 11)` [Runtime · Medium]
+
+## Balance
+
+- Dynamic loot (`RUNTIME.md`, "Dynamic loot"), now only printed: tune the targets with the log of a playthrough, then change the ammo in the chests, then the throwables and healing items (objects of their own), each chest once and kept through saving and loading, with the setting `dynamic-loot` (easy, normal, hard, off) [Medium]

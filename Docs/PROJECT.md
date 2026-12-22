@@ -140,6 +140,9 @@ Only decisions that constrain future work. Each is one line, with its reason whe
 - The recompiler is touched when the game shows a mistake, or to make the generated code faster without changing what it does: the deterministic runs' logs and the runtime tests' pictures stay identical, and the recompiler's tests compare the faster form with the plain one. No Unicorn; Rosetta stays removed.
 - Builds are incremental, by contents: an object is recompiled only when its key (MD5 of compiler options, headers and C file) changes, and links rerun only when their inputs changed.
 
+**Balance**
+- What chests give and how strong the enemies are are separate settings: neither reads the other (the loot's targets use the original enemies' health), so players can combine them freely.
+
 **Battle replays**
 - Every battle is recorded to `Replays/` by default (`record-battles`), to gather reports from players. A replay holds actions as the game carried them out (the functions they end in), never mouse or key input, and a snapshot of the whole combat state at each turn boundary.
 - Replay files are plain text that people and agents read directly (no compression): the battle's start in `base/`, one file per kind of object so a reader takes only what it needs, and each turn as only the properties that changed since then.

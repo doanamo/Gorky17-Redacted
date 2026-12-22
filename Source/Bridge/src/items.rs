@@ -251,6 +251,9 @@ pub const STUN_GUN: u32 = 52;
 /// The item id of the combat gas antidote (`ci_gas_antidotes.s`, string.tab 1044).
 pub const GAS_ANTIDOTE: u32 = 0x414;
 
+/// The item id of the tranquilizer antidote (`ci_tranqualizing_antidotes.s`, string.tab 1047).
+pub const TRANQUILIZER_ANTIDOTE: u32 = 1047;
+
 impl Item {
     /// The item as a world object.
     pub fn object(self) -> WorldObject {

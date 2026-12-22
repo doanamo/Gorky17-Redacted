@@ -7,6 +7,7 @@
 # fix gives Sullivan a rifle stack of 24 and an Uzi stack of 6 ("gorky17: chest: 2 ammo item(s)
 # ..."); the original loses them. Background, deterministic; logs in Build/Repro/Chest-fixed.txt
 # and Build/Repro/Chest-original.txt.
+# The logs also show dynamic_loot.rs's lines for the chest ("gorky17: loot: ...").
 # Usage: Source/Verify/Repro/ReproChest.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
