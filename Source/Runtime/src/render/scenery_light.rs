@@ -42,7 +42,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use bridge::camera::CAMERA;
-use bridge::characters::{BODY_DRAW, WEAPON_DRAW, body_owner};
+use bridge::battle::{ACTION_TURN, ACTION_WALK};
+use bridge::characters::{ACTION_QUEUE_LENGTH, BODY_DRAW, Character, WEAPON_DRAW, body_owner};
 use bridge::items::{ITEM_DRAW, ITEM_PULSE_DRAW};
 use bridge::location::DRAWING_OBJECT;
 use bridge::models::{MeshFaces, is_mesh_index_list, is_mesh_part_draw};
@@ -106,7 +107,7 @@ const RIM_TAPS: [(f32, f32); 3] = [(6.0, 1.0), (16.0, 0.7), (28.0, 0.4)];
 /// The rim light's brightness (linear) at `rim-light-strength` 1 on the edges that face it: a
 /// back-light as a film would set it, brighter than the backdrop, not the light the scenery would
 /// give (which hardly shows in dark locations).
-const RIM_LEVEL: f32 = 1.9;
+const RIM_LEVEL: f32 = 2.6;
 /// Its share left in black surroundings.
 const RIM_DARK: f32 = 0.55;
 /// It comes from one side only, where the scenery around the character is brightest: gathered in
@@ -117,6 +118,9 @@ const LIGHT_TAPS: [(f32, f32); 6] = [(20.0, 1.0), (36.0, 0.8), (56.0, 0.65), (84
 /// How much brighter (against all the light gathered) the other side must be before the rim goes
 /// over to it: beside even scenery it would swap at every step.
 const RIM_KEEP: f32 = 0.05;
+/// The same where a walk ends, once that is in sight: the side it has there stays, so waiting for
+/// more would only make it late.
+const RIM_KEEP_AT_END: f32 = 0.01;
 /// The rim's share when it is about to go over (its side darker by `RIM_KEEP`), and how much
 /// brighter its side must be for the whole of it: a character walking from one light to another
 /// has it wane and grow with the way it goes, not swap at one step.
@@ -124,7 +128,15 @@ const RIM_LEAST: f32 = 0.5;
 const RIM_CLEAR: f32 = 0.12;
 /// How long the rim's share takes to follow, in seconds (to about three quarters; it starts and
 /// ends softly).
-const SIDE_SECONDS: f32 = 1.0;
+const SIDE_SECONDS: f32 = 0.5;
+/// How far ahead of a walking character its side is looked for, in seconds of its walk but never
+/// past its end (`way_left`): going over takes a while, and shall be done when the character
+/// arrives, not start there.
+const SIDE_AHEAD: f32 = 0.7;
+/// How fast the walk's speed is followed (seconds), and the most of it (map pixels a second; a
+/// jump to another place is no walk).
+const WALK_SECONDS: f32 = 0.1;
+const WALK_MOST: f32 = 500.0;
 /// How high it may stand over its side (radians): higher, it would light both shoulders; lower, the
 /// light would come from the ground.
 const RIM_HEIGHT: (f32, f32) = (0.25, 0.8);
@@ -236,6 +248,11 @@ struct Last {
     side: f32,
     speed: f32,
     rim: Rim,
+    /// How it walks, map pixels a second (`walk`), and the way it has left (`way_left`) with how
+    /// fast that shrinks.
+    walk: [f32; 2],
+    left: Option<f32>,
+    pace: f32,
 }
 
 /// A rim light: its colour (linear) and where it stands, right and down on screen (a unit vector).
@@ -273,6 +290,8 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State { reset: true, ..State::default() });
     /// The model `object_draw` draws now is lit (a body, a weapon in hand, an item).
     static LIT_MODEL: Cell<bool> = const { Cell::new(false) };
+    /// The character whose body it is.
+    static CHARACTER: Cell<Option<Character>> = const { Cell::new(None) };
     /// It is a body: the weapon in its hands and an item have no rim light of their own.
     static BODY: Cell<bool> = const { Cell::new(false) };
     /// Its object: a character's own body its character, else the location's object drawing
@@ -311,7 +330,8 @@ pub fn note_model() {
         let from = caller();
         LIT_MODEL.set(CURRENT_SCREEN.get() == SCREEN_LOCATION && [BODY_DRAW, WEAPON_DRAW, ITEM_DRAW, ITEM_PULSE_DRAW].contains(&from));
         BODY.set(from == BODY_DRAW);
-        OBJECT.set(if from == BODY_DRAW { body_owner().map(|c| c.object()) } else { DRAWING_OBJECT.get() });
+        CHARACTER.set(if from == BODY_DRAW { body_owner() } else { None });
+        OBJECT.set(if from == BODY_DRAW { CHARACTER.get().map(|c| c.object()) } else { DRAWING_OBJECT.get() });
     }
 }
 
@@ -407,9 +427,23 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0) };
         let last = object.and_then(|o| st.last.get(&o)).filter(|l| l.frame + 1 >= st.frame);
         let (mut side, mut speed, mut whole) = (1.0, 0.0, Rim::default());
+        let (mut walking, mut left, mut pace) = ([0.0; 2], None, 0.0);
         if s.rim_light {
-            let brighter = cells.brighter(place, height);
-            let wanted = side_of(brighter, last.map(|l| l.side.signum()));
+            (walking, left, pace) = match last {
+                Some(l) if l.frame == st.frame => (l.walk, l.left, l.pace),
+                Some(l) => {
+                    let left = CHARACTER.get().and_then(way_left);
+                    // The first frame of a walk, its last or a new one's: the pace as it was.
+                    let gone = l.left.zip(left).map(|(a, b)| (a - b) / st.step.max(1e-3)).filter(|&v| v > 0.0);
+                    (walk(l.walk, l.place, place, st.step), left, gone.map_or(l.pace, |v| v + (l.pace - v) * (-st.step / WALK_SECONDS).exp()))
+                }
+                None => Default::default(),
+            };
+            let time = left.map_or(0.0, |left| (left / pace.max(1e-3)).min(SIDE_AHEAD));
+            let ahead = std::array::from_fn(|k| place[k] + walking[k] * time);
+            let brighter = cells.brighter(ahead, height);
+            let end = left.is_some() && time < SIDE_AHEAD;
+            let wanted = side_of(brighter, last.map(|l| l.side.signum()), if end { RIM_KEEP_AT_END } else { RIM_KEEP });
             (side, speed) = last.map_or((wanted, 0.0), |l| change_side(l.side, l.speed, wanted, st.step));
             let mut now = rim(cells.around(place, height), mean, light_from(brighter, side.signum()));
             now.colour = now.colour.map(|v| v * s.rim_light_strength);
@@ -433,7 +467,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let (body, legs) = if s.scenery_light { (body, legs) } else { ([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS]) };
         if let Some(o) = object {
             if st.last.len() < 256 || st.last.contains_key(&o) {
-                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, rim), height, reached: top, side, speed, rim: whole });
+                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, rim), height, reached: top, side, speed, rim: whole, walk: walking, left, pace });
             }
         }
         Some((body, legs, rim))
@@ -710,10 +744,10 @@ fn luminance(c: [f32; 3]) -> f32 {
 
 /// The side of a body the scenery is `brighter` on (`Cells::brighter`), above 0 right, below left,
 /// and the rim light's share there (`RIM_LEAST` to 1, the clearer the more); the side it `was` on
-/// unless the other is clearly brighter.
-fn side_of([right, _]: [f32; 2], was: Option<f32>) -> f32 {
+/// unless the other is brighter by more than `keep`.
+fn side_of([right, _]: [f32; 2], was: Option<f32>, keep: f32) -> f32 {
     let side = match was {
-        Some(side) if right * side > -RIM_KEEP => side,
+        Some(side) if right * side > -keep => side,
         _ if right < 0.0 => -1.0,
         _ => 1.0,
     };
@@ -730,6 +764,34 @@ fn change_side(now: f32, speed: f32, wanted: f32, step: f32) -> (f32, f32) {
     let push = speed + pull * off;
     let next = wanted + (off + push * step) * fade;
     (if next == 0.0 { 1e-6 * wanted } else { next.clamp(-1.0, 1.0) }, (speed - pull * push * step) * fade)
+}
+
+/// How far `character` still has to walk (the world's units), if it walks: over the points of the
+/// step it does and those queued behind it with the turns between them, up to what else it is to
+/// do (an attack).
+fn way_left(character: Character) -> Option<f32> {
+    let now = character.action().get()?;
+    let (next, end) = (character.queue_read().get(), character.queue_write().get());
+    let queued = (0..ACTION_QUEUE_LENGTH).map(|i| (next + i) % ACTION_QUEUE_LENGTH).take_while(|&i| i != end);
+    let steps = std::iter::once(now).chain(queued.map(|i| character.queued(i))).map(|step| (step.kind().get(), step));
+    let mut points = steps.take_while(|&(kind, _)| kind == ACTION_WALK || kind == ACTION_TURN).filter(|&(kind, _)| kind == ACTION_WALK).map(|(_, step)| step.walk_point()).peekable();
+    points.peek()?;
+    let mut at = [character.x().get_checked()?.get(), character.y().get_checked()?.get()];
+    Some(points.fold(0.0, |way, [x, y, _]| {
+        let more = (x - at[0]).hypot(y - at[1]);
+        at = [x, y];
+        way + more
+    }))
+}
+
+/// How an object walks (map pixels a second), which `was` its walk, `step` seconds after it stood
+/// at `from`.
+fn walk(was: [f32; 2], from: [f32; 2], to: [f32; 2], step: f32) -> [f32; 2] {
+    let now: [f32; 2] = std::array::from_fn(|k| (to[k] - from[k]) / step.max(1e-3));
+    if now[0].hypot(now[1]) > WALK_MOST {
+        return [0.0; 2];
+    }
+    std::array::from_fn(|k| now[k] + (was[k] - now[k]) * (-step / WALK_SECONDS).exp())
 }
 
 /// How much of the rim light shows at `side` (`Last::side`): level at none, so its going over has
@@ -821,7 +883,7 @@ mod tests {
         let colours: Vec<u16> = (0..w * h).map(|i| if i % w < 64 { 0 } else { 0x8410 }).collect();
         let mut cells = Cells::new(1, w, h);
         cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths: vec![30000; w * h] });
-        let from = light_from(cells.brighter([64.0, 90.0], 60.0), side_of(cells.brighter([64.0, 90.0], 60.0), None).signum());
+        let from = light_from(cells.brighter([64.0, 90.0], 60.0), side_of(cells.brighter([64.0, 90.0], 60.0), None, RIM_KEEP).signum());
         assert!(from[0] > 0.65, "{from:?}");
         // Brighter from there than black surroundings leave, which is some.
         let (lit, dark) = (rim(cells.around([64.0, 90.0], 60.0), [0.1; 3], from), rim([[0.0; 3]; RIM_WAYS], [0.1; 3], from));
@@ -830,20 +892,31 @@ mod tests {
 
     #[test]
     fn the_rim_light_stays_on_its_side_until_the_other_is_clearly_brighter() {
-        assert!(side_of([0.02, 0.0], Some(-1.0)) < 0.0);
-        assert_eq!(side_of([0.2, 0.0], Some(-1.0)), 1.0);
+        assert!(side_of([0.02, 0.0], Some(-1.0), RIM_KEEP) < 0.0);
+        assert_eq!(side_of([0.2, 0.0], Some(-1.0), RIM_KEEP), 1.0);
         // The nearer to going over, the less of it.
-        assert!(side_of([0.04, 0.0], Some(-1.0)) > side_of([-0.05, 0.0], Some(-1.0)));
+        assert!(side_of([0.04, 0.0], Some(-1.0), RIM_KEEP) > side_of([-0.05, 0.0], Some(-1.0), RIM_KEEP));
         // It goes softly through none, as far at any frame rate.
         let walk = |step: f32| std::iter::successors(Some((-1.0, 0.0)), move |&(v, speed)| Some(change_side(v, speed, 1.0, step)));
-        let sides: Vec<f32> = walk(1.0 / 60.0).map(|(v, _)| v).take(240).collect();
-        assert!(sides.windows(2).all(|w| w[1] >= w[0] && share(w[1]) - share(w[0]) < 0.04) && sides[239] > 0.99, "{sides:?}");
+        let sides: Vec<f32> = walk(1.0 / 60.0).map(|(v, _)| v).take(120).collect();
+        assert!(sides.windows(2).all(|w| w[1] >= w[0] && share(w[1]) - share(w[0]) < 0.08) && sides[119] > 0.99, "{sides:?}");
         assert!((sides[30] - walk(1.0 / 30.0).nth(15).unwrap().0).abs() < 1e-3);
         // Never straight above or from below, wherever it is brighter.
         for brighter in [[0.0, -1.0], [0.0, 1.0], [-0.3, -0.9], [0.0; 2]] {
-            let [right, down] = light_from(brighter, side_of(brighter, None).signum());
+            let [right, down] = light_from(brighter, side_of(brighter, None, RIM_KEEP).signum());
             assert!(right.abs() > 0.65 && down < 0.0, "{brighter:?}: {right} {down}");
         }
+    }
+
+    #[test]
+    fn a_walk_is_followed_and_a_jump_is_none() {
+        let mut now = [0.0; 2];
+        for i in 0..60 {
+            let at = |i: i32| [2.0 * i as f32, 50.0];
+            now = walk(now, at(i), at(i + 1), 1.0 / 60.0);
+        }
+        assert!((now[0] - 120.0).abs() < 1.0 && now[1] == 0.0, "{now:?}");
+        assert_eq!(walk(now, [0.0; 2], [300.0, 0.0], 1.0 / 60.0), [0.0; 2]);
     }
 
     #[test]

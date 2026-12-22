@@ -44,7 +44,7 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
-#define RIM_WIDTH 1.3
+#define RIM_WIDTH 2.8
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
@@ -56,19 +56,19 @@ fragment uint fragment_outline(Out in [[stage_in]], constant uint &object [[buff
 }
 
 // Where `rim_light` looks, the light toward +x: places in a cone 1.15 radians to either side, from
-// 0.3 to 1 of the reach, and each one's weight, the cosine of its angle. The farthest first.
+// 0.08 to 1 of the reach, and each one's weight, the cosine of its angle. The farthest first.
 constant float3 RIM_TAPS[] = {
-    float3(0.895, -0.421, 0.905), float3(0.537, 0.804, 0.555), float3(0.938, 0.098, 0.995), float3(0.656, -0.643, 0.715),
-    float3(0.713, 0.538, 0.798), float3(0.844, -0.199, 0.973), float3(0.373, -0.752, 0.444), float3(0.771, 0.248, 0.952),
-    float3(0.657, -0.419, 0.843), float3(0.490, 0.563, 0.657), float3(0.710, -0.017, 1.000), float3(0.416, -0.527, 0.619),
-    float3(0.545, 0.311, 0.869), float3(0.540, -0.203, 0.936), float3(0.251, 0.449, 0.488), float3(0.417, 0.077, 0.983),
+    float3(0.879, -0.413, 0.905), float3(0.507, 0.760, 0.555), float3(0.852, 0.089, 0.995), float3(0.571, -0.559, 0.715),
+    float3(0.592, 0.447, 0.798), float3(0.665, -0.157, 0.973), float3(0.278, -0.561, 0.444), float3(0.541, 0.174, 0.952),
+    float3(0.431, -0.275, 0.843), float3(0.298, 0.342, 0.657), float3(0.396, -0.010, 1.000), float3(0.210, -0.266, 0.619),
+    float3(0.244, 0.139, 0.869), float3(0.209, -0.079, 0.936), float3(0.081, 0.145, 0.488), float3(0.107, 0.020, 0.983),
 };
 
 // How much of the rim light falls at `at` (twin pixels), 0 to 1: by how much of the ground toward
-// the light, RIM_WIDTH game pixels far (`RIM_TAPS`), lies outside the
-// object's outline. So the light follows the outline of the whole figure, a line as wide on a thin
-// arm as on a broad back and thinning where the outline turns from the light; an arm before the
-// body, a pocket or a fold has none. Another body in front is no outline.
+// the light, RIM_WIDTH game pixels far (`RIM_TAPS`), lies outside the object's outline, to a power:
+// brightest at the outline, falling off from the first pixel. So the light follows the outline of
+// the whole figure, as wide on a thin arm as on a broad back and thinning where the outline turns
+// from the light; an arm before the body, a pocket or a fold has none. Another body in front is no outline.
 static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at) {
     constexpr sampler nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
     float2 size = float2(outlines.get_width(), outlines.get_height());
@@ -88,7 +88,7 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at)
         // Inside the figure, most of it, the farthest alone tell.
         if (i == 4 && open == 0.0) return 0.0;
     }
-    return pow(saturate((open / all - 0.1) / 0.9), 1.4);
+    return pow(open / all, 2.6);
 }
 
 // The scenery's light at a pixel (`Shading`): between the legs' grid's four nearest samples,
