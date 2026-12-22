@@ -2394,7 +2394,7 @@ impl Renderer {
             None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS]),
         };
         let ([r, g, b], [right, down]) = (rim.colour, rim.from);
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, 0.0, 0.0]);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, 0.0]);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;

@@ -39,12 +39,12 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // `feet.xy` its first row's middle in game pixels and `feet.zw` its spacing; above its last row
 // the light gives way to the body's within one more row. `scale.xy`: game pixels per twin pixel.
 // `rim`: the light along its outline (linear), where `scale.z` is above 0: the object's number in
-// `outlines` (`fragment_outline`); `rim_from.xy` where it stands (right, down).
+// `outlines` (`fragment_outline`); `rim_from.xy` where it stands (right, down), z how far it
+// reaches into the body (game pixels).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
-#define RIM_WIDTH 2.4
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
@@ -65,7 +65,7 @@ constant float3 RIM_TAPS[] = {
 };
 
 // How much of the rim light falls at `at` (twin pixels), 0 to 1: by how much of the ground toward
-// the light, RIM_WIDTH game pixels far (`RIM_TAPS`), lies outside the object's outline, to a power:
+// the light, `rim_from.z` game pixels far (`RIM_TAPS`), lies outside the object's outline, to a power:
 // brightest at the outline, falling off from the first pixel. So the light follows the outline of
 // the whole figure, as wide on a thin arm as on a broad back and thinning where the outline turns
 // from the light; an arm before the body, a pocket or a fold has none. Another body in front is no outline.
@@ -74,7 +74,7 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at)
     float2 size = float2(outlines.get_width(), outlines.get_height());
     float2 here = at.xy * s.scale.xy / float2(GAME_W, 480.0) * size;       // in `outlines`' texels
     uint own = uint(s.scale.z), front = uint(saturate(at.z) * 16777215.0);
-    float reach = RIM_WIDTH * size.y / 480.0, open = 0.0, all = 0.0;
+    float reach = s.rim_from.z * size.y / 480.0, open = 0.0, all = 0.0;
     for (int i = 0; i < 16; i++) {
         float3 tap = RIM_TAPS[i];
         float2 p = here + reach * float2(s.rim_from.x * tap.x - s.rim_from.y * tap.y, s.rim_from.y * tap.x + s.rim_from.x * tap.y);
