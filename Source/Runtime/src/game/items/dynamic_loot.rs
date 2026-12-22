@@ -15,7 +15,7 @@
 //!   is a multiple of the party's full health.
 //!
 //! **Each row** of the chest starts at its minimum (2 rounds per gun that fires it, one of
-//! anything else, on easy half of the original's, never above what the chest holds) and what is missing is handed out one round
+//! anything else, on easy and normal a share of the original's, never above what the chest holds) and what is missing is handed out one round
 //! or item at a time, to the sort that is furthest from its share, up to the maximum. Anything
 //! else stays as it is: guns, armour, keys, antidotes, what stuns (darts, Stun Grenades), the
 //! rare heavy weapons, and ammo for a gun the party doesn't have.
@@ -64,11 +64,13 @@ struct Difficulty {
     least: f32,
 }
 
+/// The least and the most keep the three apart where the need can't: a party with plenty (the
+/// port) gets the least, one that is short the most.
 /// Drafted with a campaign played from the game's data (`LootBalance.py`, which reads these lines).
 const DIFFICULTIES: [Difficulty; 3] = [
-    Difficulty { name: "easy", battles: 4.5, healing: 2.0, most: 1.5, least: 0.5 },
-    Difficulty { name: "normal", battles: 3.5, healing: 1.5, most: 1.0, least: 0.0 },
-    Difficulty { name: "hard", battles: 2.5, healing: 1.0, most: 1.0, least: 0.0 },
+    Difficulty { name: "easy", battles: 4.5, healing: 2.0, most: 1.5, least: 0.65 },
+    Difficulty { name: "normal", battles: 3.5, healing: 1.5, most: 1.0, least: 0.4 },
+    Difficulty { name: "hard", battles: 2.5, healing: 1.0, most: 0.85, least: 0.0 },
 ];
 
 /// The enemies' health in a normal battle of the original game (no boss) in a part of the game,
@@ -357,12 +359,12 @@ mod tests {
 
     #[test]
     fn an_empty_rifle_beside_full_weapons_gets_the_minimum() {
-        assert_eq!(on_each(&[ammo(24)], &party(0, 60, 600.0)), [[12], [6], [6]]);
+        assert_eq!(on_each(&[ammo(24)], &party(0, 60, 600.0)), [[16], [10], [6]]);
     }
 
     #[test]
     fn a_full_rifle_gets_the_minimum() {
-        assert_eq!(on_each(&[ammo(24)], &party(60, 0, 0.0)), [[12], [6], [6]]);
+        assert_eq!(on_each(&[ammo(24)], &party(60, 0, 0.0)), [[16], [10], [6]]);
     }
 
     #[test]
@@ -381,7 +383,7 @@ mod tests {
     fn wounds_count_as_missing_healing() {
         let mut stock = party(0, 0, 0.0);
         stock.healing = 600.0;
-        assert_eq!(amounts(&[healing(6, 30.0)], &stock, &DIFFICULTIES[1], PORT), [1]);
+        assert_eq!(amounts(&[healing(6, 30.0)], &stock, &DIFFICULTIES[1], PORT), [3]);
         stock.wounds = 120.0;
         assert_eq!(amounts(&[healing(6, 30.0)], &stock, &DIFFICULTIES[1], PORT), [4]);
     }
@@ -389,7 +391,7 @@ mod tests {
     #[test]
     fn other_items_stay() {
         let gun = Row { sort: Sort::Fixed, amount: 1, worth: 0.0, least: 1 };
-        assert_eq!(on_each(&[gun, ammo(24)], &party(60, 60, 600.0)), [[1, 12], [1, 6], [1, 6]]);
+        assert_eq!(on_each(&[gun, ammo(24)], &party(60, 60, 600.0)), [[1, 16], [1, 10], [1, 6]]);
     }
 
     #[test]
