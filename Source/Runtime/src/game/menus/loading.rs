@@ -41,7 +41,7 @@ pub fn stop() -> Flow {
     }
     let target = START.load(Ordering::Relaxed).wrapping_add(TURNS * frames);
     let mut passes = 0;
-    if crate::state().trace {
+    if crate::state().trace_game {
         eprintln!("  loading animation: {frames} frames, counter {} -> {target}, drawing {}", LOADING_COUNTER.get(), LOADING_DRAWING.get() as u8);
     }
     // Draw while we wait (the loading functions may have left drawing off); the original

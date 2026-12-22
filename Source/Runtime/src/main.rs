@@ -42,7 +42,9 @@
 //!   --no-repeat-paint  an unchanged background painted anew each frame, for comparing (render/renderer.rs)
 //!   --no-plan-cache    the enemies' planner measures every distance anew, for comparing;
 //!   --check-plan-cache  measures each kept one again and reports a difference (enemy_ai.rs)
-//!   --trace            print every Windows call with its caller and result
+//!   --trace            print every Windows call with its caller and result, and what --trace-game does
+//!   --trace-game       print only the port's own messages (what a feature did) and each frame's
+//!                      picture hash: a fraction of --trace's lines and time
 //!   --stop-at-winmain  exit (code 0) as soon as WinMain starts
 //!   --deterministic    a virtual clock (clock.rs): two runs see exactly the same times
 //!   --saves <folder>   where the game's own files go (default: Saves next to the game folder)
@@ -147,6 +149,8 @@ mod testing;
 /// Everything the runtime keeps, used by the game thread only.
 pub struct State {
     pub trace: bool,
+    /// --trace-game, or --trace: the port's own messages and each frame's picture hash.
+    pub trace_game: bool,
     /// --test-picture: show display.rs's test picture when the window opens.
     pub test_picture: bool,
     /// The game draws through Direct3D, on Metal (render/renderer.rs): the default (`--metal`, accepted
@@ -989,6 +993,7 @@ fn game() {
     });
     set_state(State {
         trace: flag("--trace"),
+        trace_game: flag("--trace") || flag("--trace-game"),
         test_picture: flag("--test-picture"),
         direct3d: on("--metal"),
         affine_textures: !on("--perspective-textures"),

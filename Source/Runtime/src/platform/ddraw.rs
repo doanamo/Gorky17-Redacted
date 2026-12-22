@@ -339,15 +339,24 @@ impl Surface {
     }
 }
 
-/// A hash of a surface's pixels (FNV-1a, 64 bits, row by row without the padding), for checking
-/// frames in deterministic runs.
+/// A hash of a surface's pixels (row by row without the padding), for checking frames in
+/// deterministic runs.
 pub fn picture_hash(s: &Surface) -> u64 {
-    let rows = (0..s.height).flat_map(|y| Buffer::at(s.pixels + y * s.pitch, s.width * 2).map(|b| b.read()).unwrap_or_default());
-    fnv1a(rows)
+    (0..s.height).fold(HASH_START, |h, y| hash_row(h, &Buffer::at(s.pixels + y * s.pitch, s.width * 2).map(|b| b.read()).unwrap_or_default()))
 }
 
-fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
-    bytes.fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// `hash` continued with a row's bytes: FNV-1a's step on 8 bytes at a time (every frame of a traced
+/// run is hashed, and byte by byte that takes a good part of the frame's time), with the high half
+/// folded back into the low one, as a multiplication carries a difference only upwards.
+fn hash_row(hash: u64, row: &[u8]) -> u64 {
+    row.chunks(8).fold(hash, |h, chunk| {
+        let mut word = [0u8; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        let h = (h ^ u64::from_le_bytes(word)).wrapping_mul(0x0000_0100_0000_01b3);
+        h ^ h >> 32
+    })
 }
 
 /// A Direct3D color (0xAARRGGBB) as an RGB 565 pixel.
@@ -1054,7 +1063,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 *dd.census.entry(format!("  SetRenderState {state} = {value:#x}")).or_default() += 1;
             }
             if s.trace {
-                eprintln!("  render state {state} = {value:#x}");
+                super::trace_line(format_args!("  render state {state} = {value:#x}"));
             }
             c.ret(3, DD_OK);
         }
@@ -1146,7 +1155,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 if let (Some(f), Some(b), Some((_, d))) = (dd.mem(this), dd.mem(back), dd.target_mems()) {
                     let r = dd.metal.as_mut().expect("metal");
                     r.flip(f, b, d);
-                    if s.trace || wanted.is_some() {
+                    if s.trace_game || wanted.is_some() {
                         r.sync(f); // the trace's picture hash and a wanted picture read guest memory
                     }
                     if let Some(folder) = s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)) {
@@ -1221,7 +1230,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     save_shown(&folder.join(format!("shown_{:06}.bmp", dd.frames)), addr, pixels, pitch, Some(layer), crate::game::widescreen::active(), false);
                 }
             }
-            if s.trace {
+            if s.trace_game {
                 let hash = picture_hash(dd.surface(this).expect("front"));
                 eprintln!("  frame {}: flags {flags:#x}, picture {hash:016x}, refresh {refresh}", dd.frames);
             }
@@ -1621,7 +1630,23 @@ mod tests {
         assert_eq!(rgb565(0x0000_ff00), 0x07e0);
         assert_eq!(rgb565(0x0000_00ff), 0x001f);
         assert_eq!((depth16(1.0), depth16(0.0), depth16(2.0)), (0xffff, 0, 0xffff));
-        // The picture hash of an all-black 640x480 frame (TestRuntime's first 12 frames).
-        assert_eq!(fnv1a(std::iter::repeat_n(0u8, 640 * 480 * 2)), 0x4f2d_9f14_1eed_a325);
+    }
+
+    #[test]
+    fn a_picture_hash_sees_every_pixel() {
+        let row: Vec<u8> = (0..1282u32).map(|i| (i * 7) as u8).collect(); // not a multiple of 8
+        let hash = hash_row(HASH_START, &row);
+        for i in 0..row.len() {
+            for bit in 0..8 {
+                let mut other = row.clone();
+                other[i] ^= 1 << bit;
+                assert_ne!(hash_row(HASH_START, &other), hash, "byte {i} bit {bit}");
+            }
+        }
+        // The highest bits of two words changed do not cancel out.
+        let mut other = row.clone();
+        other[7] ^= 0x80;
+        other[15] ^= 0x80;
+        assert_ne!(hash_row(HASH_START, &other), hash);
     }
 }

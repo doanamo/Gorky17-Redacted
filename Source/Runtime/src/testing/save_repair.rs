@@ -40,11 +40,11 @@
 //! - `level HERO LEVEL [HITS]`: sets HERO's level with the weapon in its hand by the game's own
 //!   `hero_set_weapon_level` (`f_0048fe30`), as the heroes' set-up does for their starting
 //!   weapons, and the hits it has landed with it (`WeaponSkill::hits`, unchanged without HITS):
-//!   a test of weapon levels past 10 (`TestRuntime.sh aim`, weapon_levels.rs);
+//!   a test of weapon levels past 10 (`TestRuntime.sh cards`, weapon_levels.rs);
 //! - `experience HERO SHORT`: HERO's experience set SHORT points below what its next level
 //!   needs (`hero_level_experience`), so the experience of a hit in the battle that follows
 //!   raises its level (`hero_add_experience` after the attack) and opens the level-up screen:
-//!   the level-up in `TestRuntime.sh replay`;
+//!   the level-up in `TestRuntime.sh levelup`;
 //! - `health NAME MAX`: if the maximum health of the level's character NAME lies on the chain
 //!   MAX makes when the enemies' extra health scales it (×1.3, rounded up to tens:
 //!   `enemy_health::scaled`; 100, 130, 170, …), it is set back to MAX and the health in

@@ -523,7 +523,7 @@ pub fn draw_cards(mut units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
     // an attack that leaves it unseen, does not give it away.
     let unseen: Vec<Unit> = units.iter().map(|u| u.0).filter(|u| u.character().opacity().get() == 0).collect();
     units.retain(|u| !unseen.contains(&u.0));
-    if crate::state().trace && UNSEEN.with(|s| s.replace(unseen.clone())) != unseen {
+    if crate::state().trace_game && UNSEEN.with(|s| s.replace(unseen.clone())) != unseen {
         let tiles: Vec<String> = unseen.iter().map(|u| format!(" {},{}", u.grid_x().get(), u.grid_y().get())).collect();
         eprintln!("gorky17: unit cards: left out unseen:{}", if tiles.is_empty() { " none".to_string() } else { tiles.concat() });
     }
@@ -544,7 +544,7 @@ pub fn draw_cards(mut units: Vec<(Unit, Vec<Row>, Option<i32>)>) {
 }
 
 thread_local! {
-    /// The unseen units the last cards left out (--trace prints each new set once).
+    /// The unseen units the last cards left out (--trace-game prints each new set once).
     static UNSEEN: std::cell::RefCell<Vec<Unit>> = const { std::cell::RefCell::new(Vec::new()) };
     /// While a caller collects the hovered unit (`capture_hover_info`): Some, with the unit
     /// `cursor_text_draw` was asked to show once it is.

@@ -95,7 +95,7 @@ pub fn update(this: BattleMode) -> Flow<u32> {
         if CURRENT_MODE.get() == Some(this) {
             use_item_mode_cancel(this);
         }
-        if state().trace {
+        if state().trace_game {
             eprintln!("gorky17: item reuse: kept mode ended (hero or item changed)");
         }
         return Flow::Done(1);

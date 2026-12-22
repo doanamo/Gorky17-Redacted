@@ -1,4 +1,4 @@
-# Lured enemies close in on the Decoy (enemy_ai.rs, --trace; TestRuntime.sh aim): started with
+# Lured enemies close in on the Decoy (enemy_ai.rs, --trace-game; TestRuntime.sh decoy): started with
 # --level 01__port_park (two Garcias, four Hornets; none resists the Decoy) and the Decoy in
 # every hero's hand from --repair-items at frame 1000. The active hero aims it and the clicks try
 # the tiles around him until it is placed at 8,16 (a click off the reach or on a taken tile only

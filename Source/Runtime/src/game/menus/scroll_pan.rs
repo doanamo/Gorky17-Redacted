@@ -189,7 +189,7 @@ fn pan_widget(w: ScrollWidget) -> bool {
     if now != wanted {
         stop();
     }
-    if crate::state().trace {
+    if crate::state().trace_game {
         eprintln!("gorky17: scroll pan: {list:?} {rows:+} rows, position {before} -> {now} (of 0-{})", w.max().get());
     }
     now != before
@@ -216,7 +216,7 @@ pub fn menu_update() {
     }
     menu.first_shown().set(first);
     keep_selection_shown(menu, first, shown, count);
-    if crate::state().trace {
+    if crate::state().trace_game {
         eprintln!("gorky17: scroll pan: menu {rows:+} rows, first row shown {first} (of 0-{last_first}), selected {}", menu.selected().get());
     }
 }

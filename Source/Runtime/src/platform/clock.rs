@@ -233,7 +233,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
         "KERNEL32.DLL!QueryPerformanceCounter" => {
             let t = clock.counter();
             if trace {
-                eprintln!("  QueryPerformanceCounter -> {t}");
+                super::trace_line(format_args!("  QueryPerformanceCounter -> {t}"));
             }
             c.set_out(0, t);
             c.ret(1, 1)

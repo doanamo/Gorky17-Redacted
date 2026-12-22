@@ -76,7 +76,7 @@ pub fn update(mode: BattleMode) -> Flow<u32> {
     if !no_room && !no_target {
         return Flow::RunOriginal;
     }
-    if state().trace {
+    if state().trace_game {
         let what = if no_room {
             "no room for the decoy"
         } else if units.is_empty() {

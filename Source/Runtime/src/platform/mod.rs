@@ -58,11 +58,20 @@ pub fn call(call: &mut bridge::windows::WinCall) -> bool {
     true
 }
 
+/// Prints a line of `--trace` with one write. `eprintln!` makes a system call for every piece of
+/// the line, which for the calls traced thousands of times a second costs more than the game.
+/// Unbuffered, so the lines stay in order with every other message and none is lost in a crash.
+fn trace_line(line: std::fmt::Arguments) {
+    use std::io::Write;
+    // As with a closed stderr elsewhere, nothing can be done about a failed write.
+    let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+}
+
 fn trace_call(name: &str, from: bridge::Caller, result: Option<u32>) {
     if crate::state().trace {
         match result {
-            Some(r) => eprintln!("call {name} from {from:#x} -> {r:#x}"),
-            None => eprintln!("call {name} from {from:#x}"),
+            Some(r) => trace_line(format_args!("call {name} from {from:#x} -> {r:#x}")),
+            None => trace_line(format_args!("call {name} from {from:#x}")),
         }
     }
 }

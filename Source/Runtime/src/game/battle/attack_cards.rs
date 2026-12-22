@@ -126,7 +126,7 @@ fn now() -> f64 {
 }
 
 fn trace(text: std::fmt::Arguments) {
-    if crate::state().trace {
+    if crate::state().trace_game {
         eprintln!("gorky17: attack cards: {text}");
     }
 }

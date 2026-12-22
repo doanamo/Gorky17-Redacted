@@ -46,7 +46,7 @@ use bridge::{Flow, Function};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-/// The modes whose update has run so far (--trace prints each once).
+/// The modes whose update has run so far (--trace-game prints each once).
 static SEEN: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
 /// A target mode: its update function, its cancel function and whether the target can be a
@@ -80,7 +80,7 @@ pub const BATTLE_USE_ITEM: TargetMode = TargetMode {
 /// work instead and returns 1, as the original does after a right click.
 pub fn update(this: BattleMode, mode: &TargetMode) -> Flow<u32> {
     let function = mode.update;
-    if state().trace && SEEN.lock().unwrap().insert(function.name()) {
+    if state().trace_game && SEEN.lock().unwrap().insert(function.name()) {
         eprintln!("gorky17: aim: mode {function:#x} is running");
     }
     if !state().click_cancels_aim {
@@ -108,7 +108,7 @@ pub fn update(this: BattleMode, mode: &TargetMode) -> Flow<u32> {
     if cancelled {
         (mode.cancel)(this);
     }
-    if state().trace {
+    if state().trace_game {
         eprintln!(
             "gorky17: aim: click on the battle panel in mode {function:#x}, {}",
             if cancelled { "cancelled" } else { "mode already changed" }

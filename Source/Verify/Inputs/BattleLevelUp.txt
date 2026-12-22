@@ -1,4 +1,4 @@
-# The first battle with a level-up, for battle replays (battle_replay; TestRuntime.sh replay):
+# The first battle with a level-up, for battle replays (battle_replay; TestRuntime.sh levelup):
 # as BattleReplay.txt, with Cole Sullivan one point of experience short of his next level
 # (--repair-items "...;experience Sullivan 1"), so the rocket's hit raises it and the level-up
 # screen opens after the attack. Two points go to Luck and one to Accuracy, then OK; Ovitz's

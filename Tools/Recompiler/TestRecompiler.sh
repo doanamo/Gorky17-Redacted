@@ -4,8 +4,10 @@
 # Build.sh into its own folder and checks the result. Prints "ok"/"DIFF" lines like the
 # analysis scripts; exit code 1 if anything differs.
 #
-# Usage (from the project folder): Tools/Recompiler/TestRecompiler.sh [OutputDir]
+# Usage (from the project folder): Tools/Recompiler/TestRecompiler.sh [--build Dir] [OutputDir]
 # Default output: Build/Tests (the game build goes to <OutputDir>/Build).
+# --build Dir: check this fresh build of the current sources, made by someone else (TestRuntime.sh's
+# `build` group), instead of making one: waits for <Dir>.done, reads its log <Dir>/../build_game.txt.
 # Needs the gorky17.exe that Tools/Analysis/Data was made from (Tools/Analysis/Scripts/AnalysisData.sh).
 # The comparisons with real x86 instructions (flags, string instructions, x87) run x86_64 builds
 # under Rosetta; without Rosetta (macOS 27.2.1 removed it) those 19 checks are skipped. They all
@@ -14,6 +16,8 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
+shared_build=
+if [ "${1:-}" = --build ]; then shared_build="$2"; shift 2; fi
 out="${1:-Build/Tests}"
 mkdir -p "$out"
 EXE="$(Tools/GameFolder.sh)/gorky17.exe"  # the game the player chose (the setting game-folder)
@@ -200,13 +204,20 @@ expect "locals: bug caught: edx not written back" "$(locals_mutation guest 's/c-
 expect "locals: bug caught: registers not read after a helper" "$(locals_mutation snippets '/snippet_local_idiv_ecx/,/^}/s/ GPR_IN();//')" idiv_ecx
 
 echo "== The whole game: Build.sh into a build folder of this test run"
+if [ -n "$shared_build" ]; then
+B=$shared_build
+build_log="$(dirname "$B")/build_game.txt"
+until [ -e "$B.done" ]; do sleep 0.2; done
+else
 rm -rf "$out/Build/Generated" "$out/Build/Objects"  # a fresh build (FFmpeg is kept): Build.sh would otherwise reuse them
-Source/Build.sh "$out/Build" > "$out/build_game.txt" 2>&1 || true
 B=$out/Build
+build_log="$out/build_game.txt"
+Source/Build.sh "$B" > "$build_log" 2>&1 || true
+fi
 expect "build: C files"                   "$(ls "$B/Generated"/*.c | wc -l | tr -d ' ')" 30
 expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile.txt" | tr -d ' ')" 0
 expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8439
-expect "build: dispatch's longest search" "$(grep 'RESULT dispatch-longest-search' "$out/build_game.txt" | cut -d= -f2)" 8
+expect "build: dispatch's longest search" "$(grep 'RESULT dispatch-longest-search' "$build_log" | cut -d= -f2)" 8
 # __stack_chk_*: the C library's stack guard, for the few functions whose x87 locals stay an
 # array on the host stack (RECOMPILER.md, "x87 stack in locals").
 expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" __stack_chk_fail,__stack_chk_guard,_setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_frame_extra,rt_replaced,rt_resume_pop,rt_resume_push,sin,tan

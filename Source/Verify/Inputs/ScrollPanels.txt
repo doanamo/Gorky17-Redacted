@@ -1,4 +1,4 @@
-# Two fingers on the trackpad (scroll_pan.rs, --trace; TestRuntime.sh, items): the load menu's list,
+# Two fingers on the trackpad (scroll_pan.rs, --trace-game; TestRuntime.sh, items): the load menu's list,
 # the inventory's bag and the battle panel's item list, each with more rows than it shows
 # (--repair-items gives Sullivan 32 weapons at frame 190). Scroll amounts are the game's pixels;
 # negative: fingers up or left, toward the list's end.

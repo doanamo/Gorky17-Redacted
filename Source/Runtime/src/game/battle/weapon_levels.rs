@@ -112,7 +112,7 @@ pub fn roll(weapon: Item, attacker: Option<Unit>, x: i32, y: i32, to_x: i32, to_
     let rolled = weapon.rolled_damage().get();
     let damage = scaled(rolled, share);
     weapon.rolled_damage().set(damage);
-    if crate::state().trace {
+    if crate::state().trace_game {
         eprintln!("gorky17: weapon level: rolled {rolled} x {share}/20 = {damage}");
     }
     Flow::Done(result)

@@ -309,7 +309,7 @@ fn rows(preview: &Preview, level: i32) -> Vec<Row> {
     rows
 }
 
-/// The last previews --trace printed (each new set is printed once).
+/// The last previews --trace-game printed (each new set is printed once).
 static TRACED: Mutex<Vec<Preview>> = Mutex::new(Vec::new());
 
 /// `aim_draw`'s previews, kept here while the game draws the aiming mode: a game exception may
@@ -324,7 +324,7 @@ pub fn aim_draw(mode: BattleMode) -> Flow {
     }
     let aim = mode.as_aim_mode();
     let previews = previews(aim);
-    if crate::state().trace {
+    if crate::state().trace_game {
         let shown: Vec<Preview> = previews.iter().map(|p| p.1).collect();
         if !shown.is_empty() && *TRACED.lock().unwrap() != shown {
             let line: Vec<String> = shown

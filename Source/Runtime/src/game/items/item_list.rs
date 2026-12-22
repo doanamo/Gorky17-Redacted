@@ -62,7 +62,7 @@ use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame, 
 use bridge::{Flow, with_game_str};
 use std::sync::atomic::{AtomicI32, Ordering};
 
-/// The entries and columns last printed (--trace).
+/// The entries and columns last printed (--trace-game).
 static LAST: AtomicI32 = AtomicI32::new(0);
 
 /// The original's rows, and the most rows with many entries.
@@ -487,7 +487,7 @@ pub fn draw(this: ItemList) -> Flow {
     };
     let shown = shown(this);
     let count = shown.len() as i32;
-    if state().trace {
+    if state().trace_game {
         let shape = (count, rows(count), columns(count));
         if LAST.swap(shape.0 * 256 + shape.1 * 16 + shape.2, Ordering::Relaxed) != shape.0 * 256 + shape.1 * 16 + shape.2 {
             eprintln!("gorky17: item list: {} entries, {} rows, {} columns", shape.0, shape.1, shape.2);

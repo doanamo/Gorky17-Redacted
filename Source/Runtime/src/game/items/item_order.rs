@@ -41,7 +41,7 @@ use bridge::Flow;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A hash of the order last printed (--trace).
+/// A hash of the order last printed (--trace-game).
 static LAST: AtomicU64 = AtomicU64::new(0);
 
 /// The groups, in the order they are listed.
@@ -143,9 +143,9 @@ fn order(entries: &[Entry], hand_ammo: Option<u32>) -> Vec<usize> {
 }
 
 /// Prints the list's item ids in their order when it differs from the last one printed
-/// (--trace).
+/// (--trace-game).
 fn trace(list: &str, entries: &[Entry], places: &[usize]) {
-    if !state().trace {
+    if !state().trace_game {
         return;
     }
     let ids: Vec<String> = places.iter().map(|&i| entries[i].id.to_string()).collect();
@@ -157,10 +157,10 @@ fn trace(list: &str, entries: &[Entry], places: &[usize]) {
 }
 
 /// The new order of entries described by `infos` (the game's own with `--no-sorted-items`),
-/// printed with --trace; None when nothing is to change.
+/// printed with --trace-game; None when nothing is to change.
 fn places(list: &str, infos: &[Entry], hero: Option<Hero>) -> Option<Vec<usize>> {
     let original = state().original_item_order;
-    if original && !state().trace {
+    if original && !state().trace_game {
         return None;
     }
     let places = if original { (0..infos.len()).collect() } else { order(infos, hand_ammo(hero)) };

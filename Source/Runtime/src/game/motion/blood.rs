@@ -224,7 +224,7 @@ fn spray(this: Particles, hit: &Hit) {
     let base_rise = (vspeed + 0.5 * vspeed_delta) * base_speed;
     let gravity = GRAVITY.coordinates().map(|v| v.get());
     let total = (n * MULTIPLY).clamp(n, MAX);
-    if state().trace {
+    if state().trace_game {
         eprintln!(
             "gorky17: blood: count {count} size {size} spread {spread} vspeed {vspeed} +{vspeed_delta} speed {speed} +{speed_delta} height {height} end {} fade from {} gravity {gravity:?} heading {heading} -> {total} drops",
             PARTICLE_COUNTER_END.get(),
