@@ -56,7 +56,7 @@ const ADAPT_SECONDS: f32 = 3.0;
 /// the brightness factor's limits.
 const COLOUR: f32 = 0.5;
 const TINT: (f32, f32) = (0.75, 1.3);
-const BRIGHTNESS: (f32, f32) = (0.45, 1.6);
+const BRIGHTNESS: (f32, f32) = (0.2, 1.6);
 /// Where the light is gathered around the feet: taps `step` cells apart, `across` each way and
 /// `rows` up (negative) and down, weighted by a Gaussian of `reach` taps around the tap row
 /// `centre`; `prior` the weight of the picture's mean, as a share of the taps' weights.
@@ -88,7 +88,7 @@ const LEG_PRIOR: f32 = 0.02;
 /// fully): the ground painted at the feet is the most direct sign of the light there.
 const LEG_CONTRAST: f32 = 2.0;
 /// And they may get darker than the body: the least brightness factor at the feet.
-const LEG_LOW: f32 = 0.2;
+const LEG_LOW: f32 = 0.1;
 
 /// The scenery as the location shows it, the map with its background sprites over it, and shrunk
 /// into cells: per cell the mean linear colour times `a`, `a` the share of its pixels with a
@@ -500,12 +500,20 @@ fn luminance(c: [f32; 3]) -> f32 {
 }
 
 /// The factor on the game's colours for the light `local` against the mean `mean` (both linear):
-/// the brightness ratio to the power `strength`, limited (`low` to the brightest), times the local colour's tint against
-/// the mean's, kept by `COLOUR` share and limited; in the game's colours' terms (gamma 2.2).
+/// the brightness ratio to the power `strength`, limited (`low` to the brightest), times the
+/// local colour's tint, kept by `COLOUR` share and limited; in the game's colours' terms (gamma
+/// 2.2). The tint is the local colour against grey or against the mean's, whichever is less, and
+/// none where they disagree: brown ground in a brown location is nothing special, and grey floor
+/// beside bright cyan water is not red.
 fn factor(local: [f32; 3], mean: [f32; 3], strength: f32, low: f32) -> [f32; 3] {
     let (lr, lm) = (luminance(local).max(1e-4), luminance(mean).max(1e-4));
     let f = (lr / lm).powf(strength).clamp(low, BRIGHTNESS.1);
-    let tint: [f32; 3] = std::array::from_fn(|k| 1.0 + ((local[k] / lr) / (mean[k] / lm).max(1e-3) - 1.0) * COLOUR);
+    let tint: [f32; 3] = std::array::from_fn(|k| {
+        let own = local[k] / lr;
+        let against = own / (mean[k] / lm).max(1e-3);
+        let t = if (own > 1.0) == (against > 1.0) { if (own - 1.0).abs() < (against - 1.0).abs() { own } else { against } } else { 1.0 };
+        1.0 + (t - 1.0) * COLOUR
+    });
     let l = luminance(tint).max(1e-4);
     std::array::from_fn(|k| (f * (tint[k] / l).clamp(TINT.0, TINT.1)).powf(1.0 / 2.2))
 }
@@ -524,10 +532,18 @@ mod tests {
     fn darker_and_brighter_places_stay_within_the_limits() {
         let mean = [0.1; 3];
         let (low, high) = (BRIGHTNESS.0.powf(1.0 / 2.2), BRIGHTNESS.1.powf(1.0 / 2.2));
-        assert!((factor([0.001; 3], mean, 0.5, BRIGHTNESS.0)[0] - low).abs() < 1e-5);
+        assert!((factor([1e-4; 3], mean, 0.5, BRIGHTNESS.0)[0] - low).abs() < 1e-5);
         assert!((factor([10.0; 3], mean, 0.5, BRIGHTNESS.0)[0] - high).abs() < 1e-5);
         // Twice the mean's light, softened by the square root.
         assert!((factor([0.2; 3], mean, 0.5, BRIGHTNESS.0)[0] - 2f32.sqrt().powf(1.0 / 2.2)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn grey_ground_gives_no_tint_beside_coloured_scenery() {
+        let f = factor([0.1; 3], [0.05, 0.1, 0.1], 0.5, BRIGHTNESS.0);
+        assert!((f[0] - f[1]).abs() < 1e-5 && (f[1] - f[2]).abs() < 1e-5, "{f:?}");
+        let f = factor([0.2, 0.1, 0.05], [0.1; 3], 0.5, BRIGHTNESS.0);
+        assert!(f[0] > f[1] && f[1] > f[2], "{f:?}");
     }
 
     #[test]

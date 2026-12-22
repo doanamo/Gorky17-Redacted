@@ -65,7 +65,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Better game shadows** (with `--no-real-shadows`): a 512² texture and a soft edge growing from the feet. `render/shadows/resolution.rs`, `render/shadows/penumbra.rs`. Off: `--no-soft-shadows` (`--shadow-texture`, `--shadow-penumbra`).
 
 ## Lighting
-- **Light from the scenery**: characters, the weapons in their hands and items on the ground take light and colour from the scenery where they stand: darker in shadow (the legs most), brighter and tinted on lit ground. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).
+- **Light from the scenery**: characters, the weapons in their hands and items on the ground take light and colour from the scenery they stand in: darker in shadow (the legs most), brighter and tinted on lit ground. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).
 
 ## Widescreen (full screen)
 - **Wide locations**: drawn at the screen's width; narrow maps zoomed to fit, where the party walks as at 640; popups, bars, fades and texts follow. `widescreen.rs`. Off: `--no-widescreen` (`--widescreen-width WIDTH`).
