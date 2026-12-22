@@ -843,11 +843,13 @@ fn light_from([right, down]: [f32; 2], side: f32) -> [f32; 2] {
 }
 
 /// The rim light of a body with the light `around` it (linear), `reach` of it reaching it: one
-/// light standing at `from` (`light_from`), in the colour of the scenery on its side.
+/// light standing at `from` (`light_from`), in the colour of the light the body stands in: of all the
+/// scenery around it, that on the light's side counting up to 1.6 times. That side alone can be a
+/// nearly black strip at the edge of a red glow, whose red a body on grey ground beside it then had.
 fn rim(around: [[f32; 3]; RIM_WAYS], mean: [f32; 3], reach: f32, from: [f32; 2]) -> Rim {
     let toward: [f32; RIM_WAYS] = std::array::from_fn(|i| {
         let (down, right) = (i as f32 * std::f32::consts::TAU / RIM_WAYS as f32).sin_cos();
-        (right * from[0] + down * from[1] - 0.4).max(0.0)
+        1.0 + (right * from[0] + down * from[1] - 0.4).max(0.0)
     });
     let whole: f32 = toward.iter().sum();
     let beside: [f32; 3] = std::array::from_fn(|k| (0..RIM_WAYS).map(|i| around[i][k] * toward[i]).sum::<f32>() / whole.max(1e-4));
@@ -976,6 +978,12 @@ mod tests {
             let [r, g, b] = rim([around; RIM_WAYS], mean, 1.0, [0.8, -0.6]).colour;
             assert!(r > 5.0 * g && r > 5.0 * b, "{r} {g} {b}");
         }
+        // Grey ground at the edge of a red glow, black but for the glow's last red on the light's
+        // side: no red rim. In the glow it is red.
+        let edge = [[0.001, 0.0, 0.0], [0.008, 0.010, 0.009], [0.017, 0.022, 0.022], [0.008, 0.010, 0.009], [0.005, 0.003, 0.003], [0.003, 0.001, 0.001], [0.014, 0.011, 0.006], [0.011, 0.0, 0.0]];
+        let glow = [[0.013, 0.002, 0.001], [0.026, 0.010, 0.009], [0.013, 0.001, 0.001], [0.030, 0.001, 0.0], [0.068, 0.027, 0.023], [0.036, 0.004, 0.002], [0.016, 0.004, 0.003], [0.029, 0.005, 0.003]];
+        let red = |around, from| { let [r, g, _] = rim(around, [0.06; 3], 0.25, from).colour; r / g };
+        assert!(red(edge, [0.88, -0.48]) < 1.4 && red(glow, [0.97, -0.25]) > 4.0, "{} {}", red(edge, [0.88, -0.48]), red(glow, [0.97, -0.25]));
         // Brown earth beside it gives no more than its own brown, not orange.
         let [r, _, b] = rim([[0.0388, 0.0252, 0.0167]; RIM_WAYS], [0.028; 3], 1.0, [-0.7, -0.7]).colour;
         assert!(r > 1.5 * b && r < 2.1 * b, "{r} {b}");
