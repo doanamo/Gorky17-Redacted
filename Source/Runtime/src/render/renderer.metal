@@ -45,6 +45,7 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define LEG_ROWS 4
 #define RIM_WAYS 8
 #define RIM_SHEEN 0.22
+#define RIM_DARKEST 0.42
 #define RIM_WIDTH 2.0
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim[RIM_WAYS]; float4 glow; };
 
@@ -57,7 +58,11 @@ static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722))
 static float3 rim_light(constant Shading &s, float3 n) {
     float turn = length(float2(dfdx(n.z), dfdy(n.z)));      // per twin pixel
     float away = max(n.z, 0.0) / max(turn, 1e-5) * s.scale.y; // game pixels
-    float band = smoothstep(0.3, 0.7, 1.0 - n.z) * pow(saturate(1.0 - away / RIM_WIDTH), 1.5);
+    // The angle narrows the band further, less on a thin limb (by its radius in game pixels),
+    // whose surface turns to the viewer within a pixel or two: its rim was a hair's width.
+    float radius = sqrt(saturate(1.0 - n.z * n.z)) / max(max(n.z, 0.0) * turn, 1e-5) * s.scale.y;
+    float thin = smoothstep(14.0, 5.0, radius);
+    float band = smoothstep(mix(0.3, 0.1, thin), mix(0.7, 0.45, thin), 1.0 - n.z) * pow(saturate(1.0 - away / RIM_WIDTH), 1.5);
     float way = atan2(n.y, n.x + 1e-4) / (2.0 * M_PI_F) * float(RIM_WAYS);
     way = way < 0.0 ? way + float(RIM_WAYS) : way;
     int a = int(way) % RIM_WAYS;
@@ -116,12 +121,16 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     if (s.specular != 0) c.rgb += s.scale.z == 0.0 ? in.specular.rgb : s.glow.rgb * in.specular.a;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
     if (s.scale.z != 0.0) {
-        // None where the scenery's shadow lies on the figure (`light`, here linear), as on a leg
-        // standing in one; whole from a little under the light the game gives.
-        float shade = smoothstep(0.12, 0.75, luminance(pow(light, 2.2)));
+        // None where the scenery's shadow lies on the figure (`light`, here linear): a character
+        // deep in one has hardly any, one in a merely dim place most of it; and on the legs by how
+        // much darker than the body they are, as on a leg standing in a hard shadow.
+        float body = luminance(pow(s.light.rgb, 2.2));
+        float shade = smoothstep(0.1, 0.55, body) * smoothstep(0.15, 1.0, luminance(pow(light, 2.2)) / max(body, 1e-3));
         float3 rim = rim_light(s, normalize(in.specular.rgb * 2.0 - 1.0)) * shade;
         // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
-        rim *= RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
+        // On dark cloth it stays as bright as on a middling one (RIM_DARKEST), in the cloth's tint.
+        float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
+        rim *= cloth * max(1.0, RIM_DARKEST / luminance(cloth));
         c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(pow(saturate(c.rgb), 2.2) + rim, 1.0 / 2.2);
     }
     Shaded o;
