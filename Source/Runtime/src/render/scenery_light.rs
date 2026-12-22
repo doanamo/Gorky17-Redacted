@@ -107,9 +107,9 @@ const RIM_TAPS: [(f32, f32); 3] = [(6.0, 1.0), (16.0, 0.7), (28.0, 0.4)];
 /// The rim light's brightness (linear) at `rim-light-strength` 1 on the edges that face it: a
 /// back-light as a film would set it, brighter than the backdrop, not the light the scenery would
 /// give (which hardly shows in dark locations).
-const RIM_LEVEL: f32 = 2.6;
+const RIM_LEVEL: f32 = 1.9;
 /// Its share left in black surroundings.
-const RIM_DARK: f32 = 0.55;
+const RIM_DARK: f32 = 0.35;
 /// It comes from one side only, where the scenery around the character is brightest: gathered in
 /// `LIGHT_WAYS` directions on screen at `LIGHT_TAPS` game pixels from the body's middle, each with
 /// its weight.
