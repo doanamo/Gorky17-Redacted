@@ -153,7 +153,8 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
         // On dark cloth it stays as bright as on a middling one (RIM_DARKEST), in the cloth's tint.
         float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
-        rim *= cloth * max(1.0, RIM_DARKEST / luminance(cloth));
+        // Little of its colour: a sheen has the light's (a rusty barrel's rim was orange).
+        rim *= mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, RIM_DARKEST / luminance(cloth));
         c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(pow(saturate(c.rgb), 2.2) + rim, 1.0 / 2.2);
     }
     Shaded o;

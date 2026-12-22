@@ -140,11 +140,14 @@ const WALK_MOST: f32 = 500.0;
 /// How high it may stand over its side (radians): higher, it would light both shoulders; lower, the
 /// light would come from the ground.
 const RIM_HEIGHT: (f32, f32) = (0.25, 0.8);
-/// It takes the scenery's colour, a strong one deeper (each colour's share to the power of 1 plus up
-/// to this): on a line brighter than the backdrop the same colour looks pale, pink beside a
-/// dark red wall. A slight tint stays slight. And the most of one colour in it (white is 1 of
-/// each): red as bright to the eye as white glares.
-const RIM_DEPTH: f32 = 1.2;
+/// It takes the scenery's colour, each colour's share to a power: `RIM_DEPTH.0` for a slight tint,
+/// which is the ground's own (brown earth) more than the light's and shows as orange on a line
+/// brighter than the ground, up to `RIM_DEPTH.1` for coloured light, which looks pale there
+/// (pink beside a dark red wall). `RIM_COLOURED`: how far apart the strongest and the weakest
+/// colour are (0 grey, 1 pure) where the one starts to give way to the other and where it has.
+/// And the most of one colour in it (white is 1 of each): red as bright to the eye as white glares.
+const RIM_DEPTH: (f32, f32) = (0.75, 2.1);
+const RIM_COLOURED: (f32, f32) = (0.55, 0.9);
 const RIM_MOST: f32 = 2.5;
 /// How fast it follows a character's surroundings, in seconds, so it glides as one walks.
 const RIM_SECONDS: f32 = 0.5;
@@ -824,7 +827,8 @@ fn rim(around: [[f32; 3]; RIM_WAYS], mean: [f32; 3], from: [f32; 2]) -> Rim {
     let l = luminance(near).max(1e-6);
     let most = near.iter().fold(1e-6f32, |a, &v| a.max(v));
     let coloured = 1.0 - near.iter().fold(most, |a, &v| a.min(v)) / most;
-    let tint = near.map(|v| (v / l).powf(1.0 + RIM_DEPTH * coloured * coloured));
+    let light = ((coloured - RIM_COLOURED.0) / (RIM_COLOURED.1 - RIM_COLOURED.0)).clamp(0.0, 1.0);
+    let tint = near.map(|v| (v / l).powf(RIM_DEPTH.0 + (RIM_DEPTH.1 - RIM_DEPTH.0) * light * light * (3.0 - 2.0 * light)));
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
     Rim { colour: tint.map(|v| strength * v / over), from }
 }
@@ -926,6 +930,9 @@ mod tests {
             let [r, g, b] = rim([around; RIM_WAYS], mean, [0.8, -0.6]).colour;
             assert!(r > 5.0 * g && r > 5.0 * b, "{r} {g} {b}");
         }
+        // Brown earth beside it gives no more than its own brown, not orange.
+        let [r, _, b] = rim([[0.0388, 0.0252, 0.0167]; RIM_WAYS], [0.028; 3], [-0.7, -0.7]).colour;
+        assert!(r > 1.5 * b && r < 2.1 * b, "{r} {b}");
         let [r, g, b] = rim([[0.05; 3]; RIM_WAYS], [0.05; 3], [0.8, -0.6]).colour;
         assert!((r - g).abs() < 1e-4 && (g - b).abs() < 1e-4, "{r} {g} {b}");
     }
