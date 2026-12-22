@@ -16,7 +16,8 @@
 //! **The change:**
 //! - `caster` (wraps `shadow_project_caster`, `f_00419970`): after the original registers a
 //!   caster, its feet (the model's origin at the ground height the game projects onto, or the
-//!   middle of the bounding box's bottom if the origin lies outside it: `feet_in_model`) go to the screen with the transform the original just left
+//!   nearest point of the bounding box's footprint if the origin lies outside it:
+//!   `feet_in_model`) go to the screen with the transform the original just left
 //!   (`models::CASTER_TRANSFORM`), the perspective and the frame's size, as the original does for
 //!   the box's corners (x' = (x + 1) · W / 2,
 //!   y' = (1 − y) · H / 2). The shadow's length: the top of the box projected from the light onto
@@ -143,13 +144,14 @@ pub struct StudyFeet {
 }
 pub static STUDY_FEET: Mutex<Vec<(Option<WorldObject>, StudyFeet)>> = Mutex::new(Vec::new());
 
-/// Where a caster stands in model space (x, z): the model's origin, the character's place, when
-/// it lies within the box's footprint, else the footprint's middle. The box is the pose's, so its
-/// middle follows what the pose reaches out with: Garcia's roar (arms thrown forward) moved it by
-/// up to 9 of its model's 12 units of width, and with it the feet on screen by over 20 pixels,
-/// which slid the shadow's depth anchor and soft edge around while the feet stood still.
+/// Where a caster stands in model space (x, z): the model's origin, the character's place, or
+/// the footprint's nearest point to it when a pose leaves it outside the box. The box is the
+/// pose's, so its middle follows what the pose reaches out with, and going over to it moved the
+/// feet at once: Garcia's lunge leaves the origin half a unit behind the box, whose middle is over
+/// 50 pixels away on screen, in another light.
 fn feet_in_model(lo: [f32; 3], hi: [f32; 3]) -> (f32, f32) {
-    if (lo[0]..=hi[0]).contains(&0.0) && (lo[2]..=hi[2]).contains(&0.0) { (0.0, 0.0) } else { ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0) }
+    let nearest = |i: usize| 0f32.max(lo[i]).min(hi[i]);
+    (nearest(0), nearest(2))
 }
 
 /// The ground through model point `at` (the feet) as a plane in camera space, scaled so that
@@ -511,6 +513,14 @@ mod tests {
         assert_eq!(t[256], 0x0fff);
         assert_eq!(t[128], 0x0888);
         assert!(texel_table([0, 1, 2, 3, 4]).is_none());
+    }
+
+    #[test]
+    fn feet_stay_put_while_a_pose_reaches_out() {
+        // Garcia standing, then lunging: the box leaves the model's origin by half a unit.
+        assert_eq!(feet_in_model([-7.9, 1.9, -1.2], [12.6, 31.0, 12.9]), (0.0, 0.0));
+        assert_eq!(feet_in_model([-7.8, 1.4, 0.5], [14.0, 25.8, 30.4]), (0.0, 0.5));
+        assert_eq!(feet_in_model([-9.0, 0.0, -20.0], [-2.0, 9.0, -3.0]), (-2.0, -3.0));
     }
 
     #[test]
