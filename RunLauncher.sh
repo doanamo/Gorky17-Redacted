@@ -5,7 +5,9 @@
 # Build/Logs/Build.txt. The launcher runs from the project folder. While no game folder is
 # chosen (the game is built from the player's gorky17.exe), only the launcher is built, to choose it.
 #
-# Usage (from anywhere): ./RunLauncher.sh
+# Usage (from anywhere): ./RunLauncher.sh [--first-start]
+#   --first-start: the launcher as a new player first sees it, with no game folder chosen; its
+#                  settings are its own, so yours stay as they are
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")" && pwd)"

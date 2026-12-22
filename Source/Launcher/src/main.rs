@@ -66,6 +66,9 @@ const EXPORT_HEIGHT: usize = 512;
 /// The launcher's name on the Mac: the Dock, the menu bar and the app switcher.
 const NAME: &str = "Gorky 17 Launcher";
 
+/// Where `--first-start` keeps its settings, in the project's folder.
+const FIRST_START: &str = "Build/LauncherFirstStart/Settings.ini";
+
 /// The text sizes, in points: descriptions are body text, not egui's small text.
 const BODY: f32 = 15.0;
 
@@ -83,6 +86,9 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // `--first-start` shows the launcher as a new player first sees it: no game folder chosen, every
+    // setting at its default. It works on settings of its own, so the player's stay as they are.
+    let first_start = arguments.iter().any(|a| a == "--first-start");
     // The program is the file Launcher: name it for macOS (settings::app_name), the process
     // before the window system starts, the Dock's once the application exists.
     #[cfg(target_os = "macos")]
@@ -94,7 +100,7 @@ fn main() -> eframe::Result {
     eframe::run_native(NAME, options, Box::new(|cc| {
         #[cfg(target_os = "macos")]
         settings::app_name::set_display_name(NAME);
-        Ok(Box::new(Launcher::new(&cc.egui_ctx)))
+        Ok(Box::new(Launcher::new(&cc.egui_ctx, first_start)))
     }))
 }
 
@@ -119,6 +125,8 @@ fn export_picture(option: &str, height: Option<&String>) -> Option<(usize, usize
 
 struct Launcher {
     root: PathBuf,
+    /// The settings file of a `--first-start`, which the game is then started with.
+    trial: Option<PathBuf>,
     program: PathBuf,
     document: Document,
     entries: Vec<&'static Setting>,
@@ -156,11 +164,19 @@ struct Launcher {
 }
 
 impl Launcher {
-    fn new(ctx: &egui::Context) -> Launcher {
+    fn new(ctx: &egui::Context, first_start: bool) -> Launcher {
         let root = game::root();
         // The player's file, as the game reads it (Source/Settings); written from the settings'
         // definitions at once, so it lists every setting even before the first change.
-        let document = Document::open(&root.join("Saves/Settings.ini"), &root.join("Settings.ini"));
+        let trial = first_start.then(|| root.join(FIRST_START));
+        let document = match &trial {
+            // Begun anew each time: a missing file gives the defaults.
+            Some(file) => {
+                let _ = std::fs::remove_file(file);
+                Document::open(file, file)
+            }
+            None => Document::open(&root.join("Saves/Settings.ini"), &root.join("Settings.ini")),
+        };
         let status = document.save().err().map(|e| (format!("Saving {}: {e}", document.path().display()), true));
         ctx.set_visuals(skin::visuals());
         ctx.global_style_mut(|style| {
@@ -175,6 +191,7 @@ impl Launcher {
         });
         let asked_folder = document.get("game-folder");
         let mut launcher = Launcher {
+            trial,
             program: game::program(),
             fullscreen: game::fullscreen(&root),
             replays: replays::list(&root.join("Replays")),
@@ -277,7 +294,12 @@ impl Launcher {
             self.status = Some((e, true));
             return;
         }
-        match game::start(&self.program, &self.root, self.fullscreen, options) {
+        let trial = self.trial.as_ref().map(|file| file.to_string_lossy().into_owned());
+        let mut options = options.to_vec();
+        if let Some(file) = &trial {
+            options.extend(["--settings", file.as_str()]);
+        }
+        match game::start(&self.program, &self.root, self.fullscreen, &options) {
             Ok(()) if !self.keep_open => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Ok(()) => self.status = Some(("The game started.".into(), false)),
             Err(e) => self.status = Some((e, true)),

@@ -68,7 +68,7 @@ Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and la
 Tools/Analysis/Scripts/AnalysisData.sh update # after both: copies Functions.json and Exceptions.json into Tools/Analysis/Data with the exe's hash
 Source/Build.sh                               # the game and the launcher, incremental (cargo --offline); needs the game folder chosen (not with --launcher-only), with the exe Tools/Analysis/Data was made from
 ./RunGame.sh [options]                        # builds when anything changed, then runs Build/Game (build log: Build/Logs/Build.txt)
-./RunLauncher.sh                              # builds when anything changed (only the launcher while no game folder is chosen), then runs Build/Launcher
+./RunLauncher.sh                              # builds when anything changed (only the launcher while no game folder is chosen), then runs Build/Launcher (--first-start: as a new player first sees it, the settings untouched)
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
 Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; groups listed in its header
 Source/Verify/CheckBoundary.sh                # no raw game addresses, offsets or registers in the runtime, unsafe only in platform modules (part of smoke; its host list may only shrink)
