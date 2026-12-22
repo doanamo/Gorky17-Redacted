@@ -1,11 +1,11 @@
-//! Our lettering for the launcher's title and icon, a redesign of the game's logo: tall, very
-//! heavy capitals, their strokes wider than their openings and set close together, the G and O
-//! rounded, in brushed steel that rust has eaten into (the letterforms our own). Each letter is
-//! one shape: one or more rings (an outline and its holes, even-odd) in letter units, 100 high, y
-//! down. A pixel is shaded from its place in the letter and its distance to the nearest edge (the
-//! bevel, the outline and the halo around the letters), and pixels on an edge take the share of
-//! their 4 × 4 samples inside, which gives smooth edges at any size. The title also carries a
-//! subtitle on a marker's bar (subtitle.rs).
+//! Our lettering for the project's logo (the players' page's, exported) and the launcher's icon, a
+//! redesign of the game's logo: tall, very heavy capitals, their strokes wider than their openings
+//! and set close together, the G and O rounded, in brushed steel that rust has eaten into (the
+//! letterforms our own). Each letter is one shape: one or more rings (an outline and its holes,
+//! even-odd) in letter units, 100 high, y down. A pixel is shaded from its place in the letter and
+//! its distance to the nearest edge (the bevel, the outline and the halo around the letters), and
+//! pixels on an edge take the share of their 4 × 4 samples inside, which gives smooth edges at any
+//! size. The title also carries a subtitle on a marker's bar (subtitle.rs).
 
 mod subtitle;
 

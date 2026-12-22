@@ -1,21 +1,26 @@
 //! Gorky 17 Launcher: shows the port's settings (`Settings.ini`) grouped in tabs, marks those
 //! that differ from their defaults with a button that reverts each, starts the game, and lists
-//! the battle replays to start one at a turn. The Start tab asks first for the game's and the
-//! soundtrack's folders and checks them. It runs from the project's folders and expects the game
+//! the battle replays to start one at a turn. It is drawn with the game's own menu frames and logo
+//! (`skin.rs`), read from the game's folder each time it opens; while that folder is not chosen or
+//! can't be read, it asks for it first. It runs from the project's folders and expects the game
 //! already built (`game.rs`). The settings, their defaults and what each accepts come from the shared
 //! settings crate (Source/Settings), as the runtime reads them.
 
+mod art;
 mod game;
 mod icon;
 mod installer;
 mod lettering;
 mod replays;
 mod saves;
+mod skin;
 
 use eframe::egui;
 use settings::{Document, Kind, Setting};
+use skin::{Look, Skin};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// The tabs and the sections of Settings.ini each shows.
 const TABS: &[(&str, &[&str])] = &[
@@ -34,7 +39,7 @@ const TABS: &[(&str, &[&str])] = &[
 /// first section, named as the tab, is its General one.
 const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), ("Enhanced video", "Enhanced")];
 
-/// The folders the Start tab asks for first, each checked (`game.rs`).
+/// The folders the Start tab shows first, each checked (`game.rs`).
 const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
 /// The settings the Start tab shows after the window's full screen, in this order.
@@ -51,14 +56,9 @@ const PICTURE_HEIGHT: f32 = 120.0;
 /// recognise the place.
 const SAVE_PICTURE_HEIGHT: f32 = 150.0;
 
-/// The title's height, in points (its letters and the room for the glow around them: the subtitle
-/// hangs a little below that), and how many pixels to a point it is drawn with, for sharp letters
-/// on high-resolution screens.
-const TITLE_HEIGHT: f32 = 160.0;
-const TITLE_DETAIL: f32 = 2.0;
-
-/// The title's text, the subtitle across its bottom right, and the title's height in pixels (as
-/// `TITLE_HEIGHT`) when exported without one.
+/// The project's logo, for the players' page (`--export-title`; the launcher itself shows the
+/// game's): its text, the subtitle across its bottom right, and the height in pixels of its letters
+/// and their glow when exported without one.
 const TITLE: &str = "GOЯKY 17";
 const SUBTITLE: &str = "REDACTED";
 const EXPORT_HEIGHT: usize = 512;
@@ -88,7 +88,7 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     settings::app_name::set_process_name(NAME);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(format!("Gorky 17 Redacted Launcher v{}", settings::VERSION)).with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([520.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_title(format!("Gorky 17 Redacted Launcher v{}", settings::VERSION)).with_icon(icon::icon()).with_inner_size([800.0, 860.0]).with_min_inner_size([720.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(NAME, options, Box::new(|cc| {
@@ -141,10 +141,14 @@ struct Launcher {
     /// Each replay's or save's row height as last laid out (by its picture's path or folder),
     /// which its picture is scaled to.
     row_heights: HashMap<PathBuf, f32>,
-    /// "GOЯKY 17" in our steel letters (lettering.rs).
-    title: egui::TextureHandle,
-    /// The tab row's width as last drawn, to centre it (egui lays a row out left to right).
-    tabs_width: f32,
+    ctx: egui::Context,
+    /// The look, from the game's files; none while the game's folder must be asked for.
+    skin: Option<Rc<Skin>>,
+    /// Why the look can't be read from the game folder now set.
+    skin_error: Option<String>,
+    /// What is typed as the game's folder on the screen that asks for it, and what is wrong with it.
+    asked_folder: String,
+    asked_error: Option<String>,
     /// The extraction from GOG's installer while it runs: its result comes here (installer.rs).
     extracting: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// The folder it extracts into, which becomes the game folder once it is done.
@@ -158,7 +162,7 @@ impl Launcher {
         // definitions at once, so it lists every setting even before the first change.
         let document = Document::open(&root.join("Saves/Settings.ini"), &root.join("Settings.ini"));
         let status = document.save().err().map(|e| (format!("Saving {}: {e}", document.path().display()), true));
-        ctx.set_visuals(egui::Visuals::dark());
+        ctx.set_visuals(skin::visuals());
         ctx.global_style_mut(|style| {
             use egui::{FontId, TextStyle};
             style.text_styles.insert(TextStyle::Body, FontId::proportional(BODY));
@@ -166,8 +170,11 @@ impl Launcher {
             style.text_styles.insert(TextStyle::Monospace, FontId::monospace(BODY - 1.0));
             style.text_styles.insert(TextStyle::Small, FontId::proportional(BODY - 2.0));
             style.text_styles.insert(TextStyle::Heading, FontId::proportional(22.0));
+            // As high as a text field, so what stands beside one is level with it.
+            style.spacing.interact_size.y = 25.0;
         });
-        Launcher {
+        let asked_folder = document.get("game-folder");
+        let mut launcher = Launcher {
             program: game::program(),
             fullscreen: game::fullscreen(&root),
             replays: replays::list(&root.join("Replays")),
@@ -184,14 +191,37 @@ impl Launcher {
             pictures: HashMap::new(),
             picked_turns: HashMap::new(),
             row_heights: HashMap::new(),
-            tabs_width: 0.0,
             extracting: None,
             extracted: None,
-            title: {
-                let (width, height, rgba) = lettering::text_picture(TITLE, Some(SUBTITLE), (TITLE_HEIGHT * TITLE_DETAIL) as usize);
-                ctx.load_texture("title", egui::ColorImage::from_rgba_premultiplied([width, height], &rgba), egui::TextureOptions::LINEAR)
-            },
+            ctx: ctx.clone(),
+            skin: None,
+            skin_error: None,
+            asked_folder,
+            asked_error: None,
+        };
+        // A folder chosen before that holds the game no more (moved, or its disk is away): say so.
+        // With none chosen yet there is nothing wrong.
+        launcher.skin_error = launcher.load_skin(&launcher.asked_folder.clone()).err();
+        if !launcher.asked_folder.is_empty() {
+            launcher.asked_error = launcher.skin_error.clone();
         }
+        launcher
+    }
+
+    /// Reads the look from the game in `folder` (a setting's value). One that can't be read leaves
+    /// the look as it is.
+    fn load_skin(&mut self, folder: &str) -> Result<(), String> {
+        let folder = game::folder(&self.root, folder);
+        game::check_game(&folder)?;
+        self.skin = Some(Rc::new(Skin::load(&self.ctx, &folder)?));
+        Ok(())
+    }
+
+    /// Whether the game folder holds the game, its pictures readable. Ok: a note for the player;
+    /// Err: what is wrong.
+    fn check_game(&self) -> Result<String, String> {
+        let note = game::check_game(&self.game_folder())?;
+        self.skin_error.clone().map_or(Ok(note), Err)
     }
 
     fn game_folder(&self) -> PathBuf {
@@ -206,6 +236,9 @@ impl Launcher {
         self.document.set(name, value);
         self.typing.remove(name);
         self.status = self.document.save().err().map(|e| (format!("Saving {}: {e}", self.document.path().display()), true));
+        if name == "game-folder" {
+            self.skin_error = self.load_skin(value).err();
+        }
     }
 
     /// Whether `entry` differs from its default. Never for the folders: a chosen folder is no
@@ -221,11 +254,13 @@ impl Launcher {
         }
     }
 
-    /// Every improvement off and the values of the original game: as no settings file.
+    /// Every improvement off and the values of the original game: as no settings file, but the
+    /// folders kept.
     fn original_game(&mut self) {
         let values: Vec<_> = self
             .entries
             .iter()
+            .filter(|e| !matches!(e.kind, Kind::Folder))
             .map(|e| {
                 let original = settings::ORIGINAL_VALUES.iter().find(|o| o.0 == e.name).map(|o| o.1);
                 (e.name, if settings::is_switch(e.default) { "false" } else { original.unwrap_or(e.default) })
@@ -238,7 +273,7 @@ impl Launcher {
 
     /// Starts the game with `options` (none: its main menu).
     fn play(&mut self, ctx: &egui::Context, options: &[&str]) {
-        if let Err(e) = game::check_game(&self.game_folder()) {
+        if let Err(e) = self.check_game() {
             self.status = Some((e, true));
             return;
         }
@@ -249,25 +284,74 @@ impl Launcher {
         }
     }
 
-    /// The title: "GOЯKY 17" in our steel letters (the game's logo is too small a picture), with
-    /// "REDACTED" on a marker's bar across its bottom right.
-    fn title_ui(&self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            let size = self.title.resolution_vec2() / TITLE_DETAIL;
-            ui.add(egui::Image::new((self.title.id(), size)));
+    /// Asks for the game's folder, before anything else: without it there is no game to start and
+    /// nothing to draw the launcher with. A folder that holds the game opens the launcher.
+    fn ask_ui(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            let side = ((ui.available_width() - 640.0) / 2.0).max(12.0);
+            let room = egui::Rect::from_min_max(ui.max_rect().min + egui::vec2(side, ui.max_rect().height() * 0.25), ui.max_rect().max - egui::vec2(side, 0.0));
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(room));
+            ui.heading("Choose the Gorky 17 folder");
+            ui.separator();
+            ui.label("The launcher needs your copy of the game: the folder with gorky17.exe. It is remembered, and can be changed later in the Start tab.");
+            ui.add_space(12.0);
+            let extracting = self.extracting.is_some();
+            // Without the game's frames, buttons and fields get plain ones.
+            let light = |stroke: &mut egui::Stroke| *stroke = egui::Stroke::new(1.0, skin::TAN.gamma_multiply(0.5));
+            let widgets = &mut ui.visuals_mut().widgets;
+            light(&mut widgets.inactive.bg_stroke);
+            light(&mut widgets.hovered.bg_stroke);
+            light(&mut widgets.active.bg_stroke);
+            ui.add_enabled_ui(!extracting, |ui| {
+                ui.horizontal(|ui| {
+                    let edit = ui.add(egui::TextEdit::singleline(&mut self.asked_folder).desired_width(320.0).hint_text("The game's folder").align(egui::Align2::LEFT_CENTER));
+                    let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.button("Browse…").on_hover_text("Choose the folder").clicked() {
+                        chosen = pick_folder(&self.root, &self.asked_folder);
+                    }
+                    if ui.add_enabled(!self.asked_folder.trim().is_empty(), egui::Button::new("Continue")).clicked() || entered {
+                        chosen = Some(self.asked_folder.trim().to_string());
+                    }
+                });
+                ui.add_space(8.0);
+                if ui.button("Extract from GOG installer…").on_hover_text(self.extract_hint()).clicked() {
+                    self.extract();
+                }
+            });
+            ui.add_space(12.0);
+            self.installer_ui(ui);
+            if let Some(error) = &self.asked_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            if let Some((text, error)) = &self.status {
+                ui.colored_label(if *error { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }, text);
+            }
         });
+        if let Some(folder) = chosen {
+            // Remembered only once it holds the game.
+            self.asked_error = self.load_skin(&folder).err();
+            if self.asked_error.is_none() {
+                self.set("game-folder", &folder);
+            }
+            self.asked_folder = folder;
+        }
+    }
+
+    fn extract_hint(&self) -> String {
+        format!("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extracts the game from it into {}, without running it. Needs innoextract.", self.root.join(installer::FOLDER).display())
     }
 
     /// One setting: its input, its name (marked when it differs from the default, with a button
     /// that reverts it) and its comment.
-    fn setting_ui(&mut self, ui: &mut egui::Ui, entry: &Setting) {
+    fn setting_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, entry: &Setting) {
         let value = self.document.get(entry.name);
         let modified = self.modified(entry);
         let (extract_here, extracting) = (entry.name == "game-folder", self.extracting.is_some());
         let mut extract = false;
         let kind = settings::kind(entry.name);
         let mut new_value: Option<String> = None;
-        let root = self.root.clone();
+        let (root, extract_hint) = (self.root.clone(), self.extract_hint());
         ui.horizontal(|ui| {
             let mut label = egui::RichText::new(entry.label()).strong();
             if modified {
@@ -276,18 +360,21 @@ impl Launcher {
             match kind {
                 Kind::Switch => {
                     let mut on = value == "true";
-                    if ui.checkbox(&mut on, label).changed() {
+                    if skin.checkbox(ui, &mut on, label).changed() {
                         new_value = Some(on.to_string());
                     }
                 }
                 Kind::Choice(choices) => {
                     ui.label(label);
-                    egui::ComboBox::from_id_salt(entry.name).selected_text(&value).show_ui(ui, |ui| {
-                        for &choice in choices {
-                            if ui.selectable_label(value == choice, choice).clicked() && value != choice {
-                                new_value = Some(choice.into());
+                    skin.framed(ui, Look::Field, skin::FIELD, |ui| {
+                        let picker = egui::ComboBox::from_id_salt(entry.name).selected_text(&value).show_ui(ui, |ui| {
+                            for &choice in choices {
+                                if ui.selectable_label(value == choice, choice).clicked() && value != choice {
+                                    new_value = Some(choice.into());
+                                }
                             }
-                        }
+                        });
+                        picker.response
                     });
                 }
                 Kind::Integer { .. } | Kind::Number { .. } | Kind::Folder | Kind::Text { .. } => {
@@ -295,28 +382,29 @@ impl Launcher {
                     let text = self.typing.entry(entry.name).or_insert_with(|| value.clone());
                     let width = if matches!(kind, Kind::Folder | Kind::Text { .. }) { 220.0 } else { 70.0 };
                     let valid = kind.accepts(text.trim());
-                    let mut edit = egui::TextEdit::singleline(text).desired_width(width);
+                    let mut edit = egui::TextEdit::singleline(text).desired_width(width).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 3))).align(egui::Align2::LEFT_CENTER);
                     if !valid {
                         edit = edit.text_color(ui.visuals().error_fg_color);
                     }
-                    if ui.add(edit).changed() && kind.accepts(text.trim()) {
+                    if skin.framed(ui, Look::Field, skin::FIELD, |ui| ui.add(edit)).changed() && kind.accepts(text.trim()) {
                         new_value = Some(text.trim().to_string());
                     }
-                    if matches!(kind, Kind::Folder) && ui.button("Browse…").on_hover_text("Choose the folder").clicked() {
+                    if matches!(kind, Kind::Folder) && skin.button(ui, "Browse…").on_hover_text("Choose the folder").clicked() {
                         new_value = pick_folder(&root, &value);
                     }
                     if extract_here {
-                        let button = egui::Button::new("Extract from GOG installer…");
-                        let hover = format!("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extracts the game from it into {}, without running it. Needs innoextract.", root.join(installer::FOLDER).display());
-                        extract = ui.add_enabled(!extracting, button).on_hover_text(hover).clicked();
+                        extract = skin.enabled_button(ui, !extracting, "Extract from GOG installer…").on_hover_text(extract_hint).clicked();
                     }
                     if let Kind::Text { presets, .. } = kind {
-                        egui::ComboBox::from_id_salt(entry.name).selected_text("").width(24.0).show_ui(ui, |ui| {
-                            for &preset in presets {
-                                if ui.selectable_label(value == preset, preset).clicked() {
-                                    new_value = Some(preset.into());
+                        skin.framed(ui, Look::Field, skin::FIELD, |ui| {
+                            let picker = egui::ComboBox::from_id_salt(entry.name).selected_text("").width(24.0).show_ui(ui, |ui| {
+                                for &preset in presets {
+                                    if ui.selectable_label(value == preset, preset).clicked() {
+                                        new_value = Some(preset.into());
+                                    }
                                 }
-                            }
+                            });
+                            picker.response
                         });
                     }
                     if !valid {
@@ -326,7 +414,7 @@ impl Launcher {
             }
             if modified {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Revert").on_hover_text(format!("Back to the default: {}", entry.default)).clicked() {
+                    if skin.button(ui, "Revert").on_hover_text(format!("Back to the default: {}", entry.default)).clicked() {
                         new_value = Some(entry.default.into());
                     }
                     ui.label(egui::RichText::new(format!("default: {}", entry.default)).weak());
@@ -349,13 +437,13 @@ impl Launcher {
     }
 
     /// The window's full screen (kept in Registry.ini, not a setting): on the Start and Display tabs.
-    fn fullscreen_ui(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.fullscreen, egui::RichText::new("Full screen").strong());
+    fn fullscreen_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
+        skin.checkbox(ui, &mut self.fullscreen, egui::RichText::new("Full screen").strong());
         ui.label(egui::RichText::new("Starts the game in full screen. Ctrl+Cmd+F or the window's green button switch it while playing.").weak());
         ui.add_space(8.0);
     }
 
-    fn settings_ui(&mut self, ui: &mut egui::Ui, sections: &[&str]) {
+    fn settings_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, sections: &[&str]) {
         for &section in sections {
             let entries: Vec<&'static Setting> = self.entries.iter().filter(|e| e.section == section).copied().collect();
             if entries.is_empty() {
@@ -364,34 +452,34 @@ impl Launcher {
             if sections.len() > 1 {
                 ui.add_space(4.0);
                 ui.heading(HEADINGS.iter().find(|h| h.0 == section).map_or(section, |h| h.1));
-                ui.separator();
+                skin.separator(ui);
             }
             if section == "Display" {
-                self.fullscreen_ui(ui);
+                self.fullscreen_ui(ui, skin);
             }
             for entry in &entries {
-                self.setting_ui(ui, entry);
+                self.setting_ui(ui, skin, entry);
             }
         }
         let changed = self.entries.iter().filter(|e| sections.contains(&e.section) && self.modified(e)).count();
         if changed > 0 {
-            ui.separator();
-            if ui.button(format!("Revert this tab ({changed} changed)")).clicked() {
+            skin.separator(ui);
+            if skin.button(ui, format!("Revert this tab ({changed} changed)")).clicked() {
                 self.reset(Some(sections));
             }
         }
     }
 
-    fn start_ui(&mut self, ui: &mut egui::Ui) {
+    fn start_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
         ui.label(egui::RichText::new(INTRO.trim()).italics());
         ui.add_space(8.0);
         ui.heading("Game Files");
-        ui.separator();
+        skin.separator(ui);
         let folders: Vec<&'static Setting> = self.entries.iter().filter(|e| FOLDERS.contains(&e.name)).copied().collect();
         for entry in &folders {
-            self.setting_ui(ui, entry);
+            self.setting_ui(ui, skin, entry);
             let check = match entry.name {
-                "game-folder" => game::check_game(&self.game_folder()),
+                "game-folder" => self.check_game(),
                 _ if self.document.get("high-quality-soundtrack") != "true" => Ok("High quality soundtrack is off (Audio tab): the game plays its own music.".into()),
                 _ => game::check_soundtrack(&self.soundtrack_folder()),
             };
@@ -405,7 +493,7 @@ impl Launcher {
             ui.add_space(8.0);
         }
         ui.heading("All settings");
-        ui.separator();
+        skin.separator(ui);
         let changed = self.entries.iter().filter(|e| self.modified(e)).count();
         ui.label(match changed {
             0 => "Every setting is at its default: all of the port's improvements.".to_string(),
@@ -413,20 +501,20 @@ impl Launcher {
             n => format!("{n} settings differ from their defaults (marked in their tabs)."),
         });
         ui.horizontal(|ui| {
-            if ui.add_enabled(changed > 0, egui::Button::new("Revert all to defaults")).clicked() {
+            if skin.enabled_button(ui, changed > 0, "Revert all to defaults").clicked() {
                 self.reset(None);
             }
-            if ui.button("Original game").on_hover_text("Turn every improvement off: the game as it was released").clicked() {
+            if skin.button(ui, "Original game").on_hover_text("Turn every improvement off: the game as it was released").clicked() {
                 self.original_game();
             }
         });
         ui.add_space(8.0);
         ui.heading("Startup");
-        ui.separator();
-        self.fullscreen_ui(ui);
+        skin.separator(ui);
+        self.fullscreen_ui(ui, skin);
         let start: Vec<&'static Setting> = START.iter().filter_map(|name| self.entries.iter().find(|e| e.name == *name).copied()).collect();
         for entry in &start {
-            self.setting_ui(ui, entry);
+            self.setting_ui(ui, skin, entry);
         }
     }
 
@@ -470,13 +558,13 @@ impl Launcher {
         }
     }
 
-    fn saves_ui(&mut self, ui: &mut egui::Ui) {
+    fn saves_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
         ui.horizontal(|ui| {
             ui.heading("Your saves");
-            if ui.button("Refresh").clicked() {
+            if skin.button(ui, "Refresh").clicked() {
                 self.saves = saves::list(&self.root.join("Saves"));
             }
-            if ui.button("Open folder").on_hover_text("Shows the Saves folder in the system's file manager").clicked() {
+            if skin.button(ui, "Open folder").on_hover_text("Shows the Saves folder in the system's file manager").clicked() {
                 if let Err(e) = game::open_folder(&self.root.join("Saves")) {
                     self.status = Some((e, true));
                 }
@@ -501,8 +589,7 @@ impl Launcher {
             // than SAVE_PICTURE_HEIGHT.
             let row = *self.row_heights.get(save.file()).unwrap_or(&PICTURE_HEIGHT);
             let height = row.max(SAVE_PICTURE_HEIGHT);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
+            skin.row(ui, |ui| {
                 ui.horizontal(|ui| {
                     match picture {
                         Some(texture) => {
@@ -537,17 +624,17 @@ impl Launcher {
                         ui.horizontal(|ui| {
                             if self.deleting.as_ref() == Some(&save.name) {
                                 ui.label("Delete this save for good?");
-                                if ui.button(egui::RichText::new("Delete").color(egui::Color32::from_rgb(230, 90, 80))).clicked() {
+                                if skin.button(ui, egui::RichText::new("Delete").color(egui::Color32::from_rgb(230, 90, 80))).clicked() {
                                     delete = Some(index);
                                 }
-                                if ui.button("Cancel").clicked() {
+                                if skin.button(ui, "Cancel").clicked() {
                                     cancel = true;
                                 }
                             } else {
-                                if ui.button("Load").on_hover_text("Starts the game in this save, without the intro videos and the main menu").clicked() {
+                                if skin.button(ui, "Load").on_hover_text("Starts the game in this save, without the intro videos and the main menu").clicked() {
                                     load = Some(index);
                                 }
-                                if ui.button("Delete").on_hover_text("Deletes the save's files (asks first)").clicked() {
+                                if skin.button(ui, "Delete").on_hover_text("Deletes the save's files (asks first)").clicked() {
                                     ask = Some(save.name.clone());
                                 }
                             }
@@ -583,22 +670,22 @@ impl Launcher {
         }
     }
 
-    fn replays_ui(&mut self, ui: &mut egui::Ui) {
-        self.settings_ui(ui, &["Replays"]);
-        ui.separator();
+    fn replays_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
+        self.settings_ui(ui, skin, &["Replays"]);
+        skin.separator(ui);
         ui.horizontal(|ui| {
             ui.heading("Recent battles");
-            if ui.button("Refresh").clicked() {
+            if skin.button(ui, "Refresh").clicked() {
                 self.replays = replays::list(&self.root.join("Replays"));
             }
-            if ui.button("Open folder").on_hover_text("Shows the Replays folder in the system's file manager").clicked() {
+            if skin.button(ui, "Open folder").on_hover_text("Shows the Replays folder in the system's file manager").clicked() {
                 if let Err(e) = game::open_folder(&self.root.join("Replays")) {
                     self.status = Some((e, true));
                 }
             }
             if self.deleting_replays {
                 ui.label(format!("Delete all {} replays for good?", self.replays.len()));
-                if ui.button(egui::RichText::new("Delete all").color(egui::Color32::from_rgb(230, 90, 80))).clicked() {
+                if skin.button(ui, egui::RichText::new("Delete all").color(egui::Color32::from_rgb(230, 90, 80))).clicked() {
                     let failed: Vec<String> = self.replays.iter().filter_map(|r| std::fs::remove_dir_all(&r.folder).err().map(|e| format!("{}: {e}", r.folder.display()))).collect();
                     self.status = Some(match failed.first() {
                         None => ("Deleted every replay.".into(), false),
@@ -607,10 +694,10 @@ impl Launcher {
                     self.replays = replays::list(&self.root.join("Replays"));
                     self.deleting_replays = false;
                 }
-                if ui.button("Cancel").clicked() {
+                if skin.button(ui, "Cancel").clicked() {
                     self.deleting_replays = false;
                 }
-            } else if ui.add_enabled(!self.replays.is_empty(), egui::Button::new("Delete all")).on_hover_text("Deletes every replay listed (asks first)").clicked() {
+            } else if skin.enabled_button(ui, !self.replays.is_empty(), "Delete all").on_hover_text("Deletes every replay listed (asks first)").clicked() {
                 self.deleting_replays = true;
             }
         });
@@ -631,8 +718,7 @@ impl Launcher {
             // The picture is as high as the row's text and buttons beside it: the height they took
             // when last laid out (a frame is laid out again when it changes).
             let height = *self.row_heights.get(&replay.folder).unwrap_or(&PICTURE_HEIGHT);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
+            skin.row(ui, |ui| {
                 ui.horizontal(|ui| {
                     match picture {
                         Some(texture) => {
@@ -658,16 +744,19 @@ impl Launcher {
                             return;
                         }
                         let picked = self.picked_turns.entry(replay.folder.clone()).or_insert(replay.turns.len() - 1);
-                        egui::ComboBox::from_id_salt(&replay.folder).selected_text(&replay.turns[*picked].label).show_ui(ui, |ui| {
-                            for (i, turn) in replay.turns.iter().enumerate() {
-                                ui.selectable_value(picked, i, &turn.label);
-                            }
+                        skin.framed(ui, Look::Field, skin::FIELD, |ui| {
+                            let picker = egui::ComboBox::from_id_salt(&replay.folder).selected_text(&replay.turns[*picked].label).show_ui(ui, |ui| {
+                                for (i, turn) in replay.turns.iter().enumerate() {
+                                    ui.selectable_value(picked, i, &turn.label);
+                                }
+                            });
+                            picker.response
                         });
                         ui.horizontal(|ui| {
-                            if ui.button("Play from here").on_hover_text("The battle as it was at this turn, yours to play").clicked() {
+                            if skin.button(ui, "Play from here").on_hover_text("The battle as it was at this turn, yours to play").clicked() {
                                 start = Some((index, *picked, replays::Mode::Play));
                             }
-                            if ui.button("Watch from here").on_hover_text("The battle plays itself on as recorded; a battle still going on is then yours").clicked() {
+                            if skin.button(ui, "Watch from here").on_hover_text("The battle plays itself on as recorded; a battle still going on is then yours").clicked() {
                                 start = Some((index, *picked, replays::Mode::Watch));
                             }
                         });
@@ -687,6 +776,45 @@ impl Launcher {
                 Err(e) => (e, true),
             });
         }
+    }
+
+    /// The bar at the bottom: Play, whether the launcher stays open, the game's build and Close.
+    fn play_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            // Green while the game folder holds the game, red (with what is wrong) while not.
+            let check = self.check_game();
+            let light = if check.is_ok() { egui::Color32::from_rgba_unmultiplied(40, 150, 50, 110) } else { egui::Color32::from_rgba_unmultiplied(190, 30, 30, 110) };
+            let text = egui::RichText::new("Play").size(22.0).strong().color(egui::Color32::WHITE);
+            let response = skin.large_button(ui, text, egui::vec2(140.0, 44.0), Some(light));
+            let response = match &check {
+                Ok(_) => response,
+                Err(e) => response.on_hover_text(e),
+            };
+            if response.clicked() {
+                self.play(&ctx, &[]);
+            }
+            ui.add_space(4.0);
+            skin.checkbox(ui, &mut self.keep_open, "Keep the launcher open");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if skin.large_button(ui, egui::RichText::new("Close").size(18.0), egui::vec2(100.0, 44.0), None).clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                // The game's build, centred in the room between the checkbox and Close.
+                // A narrow window has no room for it.
+                if let Some((built, commit, version)) = game::build(&self.program)
+                    && ui.available_width() > 170.0
+                {
+                    ui.vertical_centered(|ui| {
+                        // The two lines centred on the buttons' height (44) too.
+                        let lines = 2.0 * ui.text_style_height(&egui::TextStyle::Small) + ui.spacing().item_spacing.y;
+                        ui.add_space(((44.0 - lines) / 2.0).max(0.0));
+                        ui.label(egui::RichText::new(format!("Build {built}")).small());
+                        ui.label(egui::RichText::new(game::commit_label(&commit, &version)).small());
+                    });
+                }
+            });
+        });
     }
 }
 
@@ -719,74 +847,50 @@ fn range_hint(kind: Kind) -> String {
 
 impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        egui::Panel::top("title").show(ui, |ui| {
-            ui.add_space(12.0);
-            self.title_ui(ui);
-            ui.add_space(8.0);
-            // The tabs centred: the row starts half the room it left last frame further right.
-            let margin = ((ui.available_width() - self.tabs_width) / 2.0).max(0.0);
-            let row = ui.horizontal_wrapped(|ui| {
-                ui.add_space(margin);
-                let start = ui.cursor().left();
-                for (i, (name, sections)) in TABS.iter().enumerate() {
-                    let changed = self.entries.iter().filter(|e| sections.contains(&e.section) && self.modified(e)).count();
-                    let text = if changed > 0 { format!("{name} •") } else { name.to_string() };
-                    ui.selectable_value(&mut self.tab, i, text);
-                }
-                ui.min_rect().right() - start
+        let Some(skin) = self.skin.clone() else { return self.ask_ui(ui) };
+        let skin = &*skin;
+        skin.backdrop(ui, ui.max_rect());
+        // The panels have no fill or lines of their own: the backdrop and the frames are drawn.
+        let bare = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0));
+        egui::Panel::top("title").frame(bare).show_separator_line(false).show(ui, |ui| {
+            ui.add_space(4.0);
+            skin.logo(ui);
+            let names = TABS.iter().map(|(name, sections)| {
+                let changed = self.entries.iter().any(|e| sections.contains(&e.section) && self.modified(e));
+                if changed { format!("{name} •") } else { name.to_string() }
             });
-            if (row.inner - self.tabs_width).abs() > 0.5 {
-                self.tabs_width = row.inner;
-                ctx.request_repaint();
-            }
+            let names: Vec<String> = names.collect();
+            // The tabs centred (egui lays a row out from the left).
+            const GAP: f32 = 3.0;
+            let margin = ((ui.available_width() - skin.tabs_width(ui, &names, GAP)) / 2.0).max(0.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(GAP);
+                ui.add_space(margin.floor());
+                for (i, name) in names.iter().enumerate() {
+                    if skin.tab(ui, self.tab == i, name).clicked() {
+                        self.tab = i;
+                    }
+                }
+            });
             ui.add_space(4.0);
         });
-        egui::Panel::bottom("play").show(ui, |ui| {
-            ui.add_space(8.0);
+        egui::Panel::bottom("play").frame(bare).show_separator_line(false).show(ui, |ui| {
+            ui.add_space(4.0);
             if let Some((text, error)) = &self.status {
-                let color = if *error { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
+                let color = if *error { ui.visuals().error_fg_color } else { ui.visuals().text_color() };
                 ui.colored_label(color, text);
+                ui.add_space(4.0);
             }
-            ui.horizontal(|ui| {
-                // Green while the game folder holds the game, red (with what is wrong) while not.
-                let check = game::check_game(&self.game_folder());
-                let fill = if check.is_ok() { egui::Color32::from_rgb(40, 120, 50) } else { egui::Color32::from_rgb(150, 35, 35) };
-                let play = egui::Button::new(egui::RichText::new("Play").size(22.0).strong().color(egui::Color32::WHITE)).fill(fill).min_size(egui::vec2(140.0, 40.0));
-                let response = ui.add(play);
-                let response = match &check {
-                    Ok(_) => response,
-                    Err(e) => response.on_hover_text(e),
-                };
-                if response.clicked() {
-                    self.play(&ctx, &[]);
-                }
-                ui.checkbox(&mut self.keep_open, "Keep the launcher open");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let close = egui::Button::new(egui::RichText::new("Close").size(18.0)).min_size(egui::vec2(100.0, 40.0));
-                    if ui.add(close).clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    // The game's build, centred in the room between the checkbox and Close.
-                    if let Some((built, commit, version)) = game::build(&self.program) {
-                        ui.vertical_centered(|ui| {
-                            // The two lines centred on the buttons' height (40) too.
-                            let lines = 2.0 * ui.text_style_height(&egui::TextStyle::Small) + ui.spacing().item_spacing.y;
-                            ui.add_space(((40.0 - lines) / 2.0).max(0.0));
-                            ui.label(egui::RichText::new(format!("Build {built}")).small().weak());
-                            ui.label(egui::RichText::new(game::commit_label(&commit, &version)).small().weak());
-                        });
-                    }
-                });
-            });
+            skin.bar(ui, |ui| self.play_ui(ui, skin));
             ui.add_space(8.0);
         });
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match TABS[self.tab] {
-                ("Start", _) => self.start_ui(ui),
-                ("Saves", _) => self.saves_ui(ui),
-                ("Replays", _) => self.replays_ui(ui),
-                (_, sections) => self.settings_ui(ui, sections),
+        egui::CentralPanel::default().frame(bare).show(ui, |ui| {
+            let (name, sections) = TABS[self.tab];
+            skin.scrolled(ui, name, |ui| match name {
+                "Start" => self.start_ui(ui, skin),
+                "Saves" => self.saves_ui(ui, skin),
+                "Replays" => self.replays_ui(ui, skin),
+                _ => self.settings_ui(ui, skin, sections),
             });
         });
     }
