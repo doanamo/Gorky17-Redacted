@@ -18,10 +18,10 @@
 //! All on the CPU: a few dozen cells a draw, no GPU pass.
 //!
 //! **The rim light** (`--no-rim-light`; smoothed bodies only, whose vertices can carry the way the
-//! surface faces: `models::ViewNormals`): the edges of a character, of its limbs and gear, take
-//! the light of the scenery beside them, gathered from the same cells in eight directions around
-//! the body (`Cells::around`), the brighter against the mean the more, on the material's own
-//! colour. A bright floor on the right lights the right edges; black surroundings none.
+//! surface faces: `models::ViewNormals`): a stylised back-light along the edges of a character,
+//! its limbs and gear, from above on the side of the brighter scenery (`Cells::around`, `rim`),
+//! tinted by it, and brighter than the backdrop, to lift the figure off it. The shader fades it
+//! where the light above is dark: a leg in a hard shadow has none.
 //!
 //! **What is lit:** on the location's screen, what `object_draw` draws for a character's body
 //! (the dinghy and other actors too, and a dying one's fade-out), the weapon in its hands and an
@@ -96,18 +96,29 @@ const LEG_CONTRAST: f32 = 2.0;
 /// And they may get darker than the body: the least brightness factor at the feet.
 const LEG_LOW: f32 = 0.1;
 
-/// The rim light: at grazing angles any surface mirrors what lies behind it, so a body's edges
-/// take the light of the scenery beside them. It is gathered in `RIM_WAYS` directions on screen
-/// (the first right, then clockwise) around the body's outline, taken as an ellipse `RIM_ACROSS`
-/// of its height wide each way, at `RIM_TAPS` game pixels outside it, each with its weight. Not
+/// The scenery around a body, for the rim light: gathered in `RIM_WAYS` directions on screen (the
+/// first right, then clockwise) around the body's outline, taken as an ellipse `RIM_ACROSS` of
+/// its height wide each way, at `RIM_TAPS` game pixels outside it, each with its weight. Not
 /// gated by depth: what is far behind shows beside the edge as well.
 pub const RIM_WAYS: usize = 8;
 const RIM_ACROSS: f32 = 0.22;
 const RIM_TAPS: [(f32, f32); 3] = [(6.0, 1.0), (16.0, 0.7), (28.0, 0.4)];
-/// The rim light at `rim-light-strength` 1, times the scenery's own brightness, for a picture of
-/// mean brightness 1 (linear); a darker picture's gets stronger by the mean's square root, as the
-/// game's characters are about as bright in every location.
-const RIM_GAIN: f32 = 1.8;
+/// The rim light's brightness (linear) at `rim-light-strength` 1 on the edges that face it: a
+/// back-light as a film would set it, brighter than the backdrop, not the light the scenery would
+/// give (which hardly shows in dark locations).
+const RIM_LEVEL: f32 = 3.0;
+/// Its share left on the edges turned from it, and in black surroundings.
+const RIM_BEHIND: f32 = 0.05;
+const RIM_DARK: f32 = 0.4;
+/// It stands above the figure, leaning toward the brighter side: how far for how much brighter,
+/// and which way where neither is (to the right).
+const RIM_LEAN: f32 = 4.0;
+const RIM_REST: f32 = 0.5;
+/// Its own colour, a cool white, and how much of the scenery's it takes.
+const RIM_COLOUR: [f32; 3] = [0.88, 0.96, 1.1];
+const RIM_TINT: f32 = 0.5;
+/// How fast it follows a character's surroundings, in seconds, so it glides as one walks.
+const RIM_SECONDS: f32 = 0.35;
 /// A body's height (game pixels) until its first frame has shown it.
 const HEIGHT: f32 = 60.0;
 
@@ -219,6 +230,8 @@ struct State {
     /// The frame being drawn (`new_frame`), and the one the cells and the mean are of.
     frame: u64,
     updated: Option<u64>,
+    /// How far the rim light moves toward its new value this frame (`RIM_SECONDS`).
+    follow: f32,
     /// Each object's last light: for the other parts of it drawn in the same frame, and for
     /// zoomed frames.
     last: HashMap<WorldObject, Last>,
@@ -357,7 +370,12 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         }
         let cells = st.cells.as_ref()?;
         let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0) };
-        let rim = if s.rim_light { cells.around(place, height).map(|c| rim(c, mean).map(|v| v * s.rim_light_strength)) } else { Default::default() };
+        let rim = if s.rim_light { {
+            let now = rim(cells.around(place, height), mean).map(|c| c.map(|v| v * s.rim_light_strength));
+            // Eased from the frame before's.
+            let from = object.and_then(|o| st.last.get(&o)).filter(|l| l.frame + 1 >= st.frame).map_or(now, |l| l.light.2);
+            std::array::from_fn(|i| std::array::from_fn(|k| from[i][k] + (now[i][k] - from[i][k]) * st.follow))
+        } } else { Default::default() };
         let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW));
         let ground = cells.ground(place);
         let patch = Patch::read(cells.legs_part(place), &cells.shown);
@@ -404,6 +422,7 @@ impl State {
             (Some(t), Some(_)) if !self.reset => 1.0 - (-now.saturating_sub(t).as_secs_f32() / ADAPT_SECONDS).exp(),
             _ => 1.0,
         };
+        self.follow = self.moved.map_or(1.0, |t| 1.0 - (-now.saturating_sub(t).as_secs_f32() / RIM_SECONDS).exp());
         let old = self.mean.unwrap_or(view);
         self.mean = Some(std::array::from_fn(|i| old[i] + (view[i] - old[i]) * rate));
         self.moved = Some(now);
@@ -628,12 +647,28 @@ fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
-/// The rim light from a side where the scenery's light is `c` (linear): the more of it the
-/// brighter that is against the picture's mean, so lit walls and floors light the edges and
-/// dim surroundings leave them alone.
-fn rim(c: [f32; 3], mean: [f32; 3]) -> [f32; 3] {
-    let (l, m) = (luminance(c), luminance(mean).max(1e-4));
-    c.map(|v| v * RIM_GAIN / m.sqrt() * l / (l + m))
+/// The rim light per direction (`RIM_WAYS`) for a body with the light `around` it (linear),
+/// against the picture's mean: one light from above and behind, leaning toward the brighter side
+/// of the scenery and tinted by it. From all sides alike the figure looked cut out with an
+/// outline.
+fn rim(around: [[f32; 3]; RIM_WAYS], mean: [f32; 3]) -> [[f32; 3]; RIM_WAYS] {
+    let way = |i: usize| (i as f32 * std::f32::consts::TAU / RIM_WAYS as f32).sin_cos();
+    let m = luminance(mean).max(1e-4);
+    let total: f32 = around.iter().map(|&c| luminance(c)).sum();
+    let right: f32 = (0..RIM_WAYS).map(|i| way(i).1 * luminance(around[i])).sum();
+    let lean = (RIM_REST + RIM_LEAN * right / (total + 0.1 * m)).clamp(-1.2, 1.2);
+    let long = lean.hypot(1.0);
+    let most = around.iter().fold(0.0f32, |a, &c| a.max(luminance(c)));
+    let strength = RIM_LEVEL * (RIM_DARK + (1.0 - RIM_DARK) * most / (most + m));
+    std::array::from_fn(|i| {
+        let (down, across) = way(i);
+        let t = (((across * lean - down) / long - 0.1) / 0.8).clamp(0.0, 1.0);
+        let facing = RIM_BEHIND + (1.0 - RIM_BEHIND) * t * t * (3.0 - 2.0 * t);
+        let l = luminance(around[i]);
+        let tint: [f32; 3] = std::array::from_fn(|k| RIM_COLOUR[k] * (1.0 - RIM_TINT) + (around[i][k] / l.max(1e-4)).min(2.0) * RIM_TINT * (l / (l + 0.1 * m)));
+        let white = luminance(tint).max(1e-4);
+        tint.map(|v| strength * facing * v / white)
+    })
 }
 
 /// The factor on the game's colours for the light `local` against the mean `mean` (both linear):
@@ -690,9 +725,11 @@ mod tests {
         let colours: Vec<u16> = (0..w * h).map(|i| if i % w < 64 { 0 } else { 0x8410 }).collect();
         let mut cells = Cells::new(1, w, h);
         cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths: vec![30000; w * h] });
-        let around = cells.around([64.0, 90.0], 60.0).map(|c| luminance(rim(c, [0.1; 3])));
-        assert!(around[0] > 0.1 && around[RIM_WAYS / 2] < 1e-3, "{around:?}");
-        assert!(luminance(rim([0.05; 3], [0.1; 3])) < 0.25 * luminance(rim([0.15; 3], [0.1; 3])));
+        let light = rim(cells.around([64.0, 90.0], 60.0), [0.1; 3]).map(luminance);
+        // From the upper right; little on the lower left.
+        assert!(light[7] > 0.8 && light[7] > 10.0 * light[3], "{light:?}");
+        // Black surroundings leave some.
+        assert!(luminance(rim([[0.0; 3]; RIM_WAYS], [0.1; 3])[6]) > 0.5);
     }
 
     #[test]

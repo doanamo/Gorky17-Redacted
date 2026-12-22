@@ -44,16 +44,24 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_WAYS 8
-#define RIM_SHEEN 0.004
+#define RIM_SHEEN 0.22
+#define RIM_WIDTH 2.0
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim[RIM_WAYS]; };
 
-// The rim light at a surface facing `n`: the scenery's light from the side it faces, the more the
-// more edge-on it is seen: a narrow band, as a wider one lies over the figure as a haze.
+static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+// The rim light at a surface facing `n`: that of the side it faces, where it is seen nearly
+// edge-on and within RIM_WIDTH game pixels of where it turns away: how fast it turns there
+// tells how far that is. By the angle alone the band would spread over every flat part that
+// happens to be seen at a slant.
 static float3 rim_light(constant Shading &s, float3 n) {
+    float turn = length(float2(dfdx(n.z), dfdy(n.z)));      // per twin pixel
+    float away = max(n.z, 0.0) / max(turn, 1e-5) * s.scale.y; // game pixels
+    float band = smoothstep(0.3, 0.7, 1.0 - n.z) * pow(saturate(1.0 - away / RIM_WIDTH), 1.5);
     float way = atan2(n.y, n.x + 1e-4) / (2.0 * M_PI_F) * float(RIM_WAYS);
     way = way < 0.0 ? way + float(RIM_WAYS) : way;
     int a = int(way) % RIM_WAYS;
-    return mix(s.rim[a].rgb, s.rim[(a + 1) % RIM_WAYS].rgb, fract(way)) * smoothstep(0.45, 0.95, 1.0 - saturate(n.z));
+    return mix(s.rim[a].rgb, s.rim[(a + 1) % RIM_WAYS].rgb, fract(way)) * band;
 }
 
 // The scenery's light at a pixel (`Shading`): between the legs' grid's four nearest samples,
@@ -107,9 +115,11 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     float3 light = scenery_light(s, in.position.xy), own = c.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
     if (s.scale.z != 0.0) {
-        float3 rim = rim_light(s, normalize(in.specular.rgb * 2.0 - 1.0));
-        // On the material's own colour as drawn unlit, hardly as a sheen of its own: that made a
-        // black cap's edge as bright as the ground behind it, and the outline melted away.
+        // None where the scenery's shadow lies on the figure (`light`, here linear), as on a leg
+        // standing in one; whole from a little under the light the game gives.
+        float shade = smoothstep(0.12, 0.75, luminance(pow(light, 2.2)));
+        float3 rim = rim_light(s, normalize(in.specular.rgb * 2.0 - 1.0)) * shade;
+        // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
         rim *= RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
         c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(pow(saturate(c.rgb), 2.2) + rim, 1.0 / 2.2);
     }
