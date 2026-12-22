@@ -638,6 +638,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "fix-corner-walking",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Characters walk round every blocked corner. Off: as the original, one can get stuck beside a corner and refuse to move, even to the exit.",
+    },
+    Setting {
+        section: "Fixes",
         name: "fix-boss-attack-camera",
         default: "true",
         kind: Kind::Switch,

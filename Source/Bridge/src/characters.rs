@@ -60,6 +60,9 @@ pub struct Character {
     /// (`f_00497150`) adds 0.1 a tick while holding and takes 0.1 while releasing.
     #[at(0x312c)]
     hold_weight: f32,
+    /// The walking area it is in: its index in `WALK_GRIDS`.
+    #[at(0x3190)]
+    walk_area: u32,
     /// The angle (radians) its turn goes to: set when a turn (action 0x12) or a walk step (0x11)
     /// starts, from the step or the direction of the next square.
     #[at(0x31d4)]
@@ -81,6 +84,9 @@ pub struct Character {
     /// In `DRAW_HOLDING` and `DRAW_RELEASING`: the height added to the attachment's point.
     #[at(0x3210)]
     hold_lift: f32,
+    /// How far its walk moves it each tick in the world (x, y, z), toward the current walk point.
+    #[at(0x3230, inline)]
+    walk_velocity: crate::world::Point,
     /// In `DRAW_HOLDING` and `DRAW_RELEASING`: the character it holds (`f_00496d10` finds it by
     /// name when the draw state starts).
     #[at(0x3248)]
@@ -285,7 +291,7 @@ pub fn character_play_animation();
 /// One tick of a character's walk step toward its point (thiscall; true once there): it moves on
 /// by its speed where the walking grid lets it, near a blocked square along its edge, snapped to
 /// the floor through the screen as `character_walk_path` does; a square it cannot enter holds it,
-/// and after 40 such ticks the walk ends; hooked (widescreen.rs).
+/// and after 40 such ticks the walk ends; hooked (widescreen.rs, walk_corners.rs).
 #[game_function(0x0042_45e0, thiscall, guess, hook = replace)]
 pub fn character_walk_step(this: Character) -> u32;
 
@@ -328,6 +334,65 @@ pub fn character_queue_attack_end();
 /// countdown (`unit_busy`); hooked (aim_ahead.rs).
 #[game_function(0x0042_62d0, thiscall, sure, hook = replace)]
 pub fn character_update(this: Character);
+
+/// A walking area's grid: squares of `WALK_SQUARE` map pixels, with a border of one blocked
+/// square all round.
+#[game_struct]
+pub struct WalkGrid {
+    /// Its rows, the border's two included.
+    #[at(0x9c)]
+    rows: u32,
+    /// Its columns, the border's two included.
+    #[at(0xa0)]
+    columns: u32,
+    /// Its cells (12 bytes each), row by row; `cell` finds one.
+    #[at(0xa8)]
+    cells: u32,
+}
+
+/// A walk grid cell's flags (its first value) that a step needs, both set, to enter the square.
+pub const WALK_CELL_OPEN: u32 = 3;
+
+impl WalkGrid {
+    /// The flags of the map's square (x, y), those of the border (-1, and one past the last)
+    /// included; None beyond it.
+    pub fn cell(self, x: i32, y: i32) -> Option<Var<u32>> {
+        let (column, row) = (u32::try_from(x + 1).ok()?, u32::try_from(y + 1).ok()?);
+        let columns = self.columns().get();
+        if column >= columns || row >= self.rows().get() {
+            return None;
+        }
+        Some(Var::at(self.cells().get() + (row * columns + column) * 12))
+    }
+}
+
+/// The location's walk grids, one for each walking area (`Character::walk_area`).
+const WALK_GRIDS: u32 = 0x006b_4c68;
+/// How many `WALK_GRIDS` there are (`WALK_SQUARE` follows them).
+const WALK_GRID_COUNT: u32 = 2;
+/// The side of a walk grid's square in map pixels.
+pub const WALK_SQUARE: Var<i32> = Var::at(0x006b_4c70);
+
+impl Character {
+    /// The walk grid of the area it is in.
+    pub fn walk_grid(self) -> Option<WalkGrid> {
+        let area = self.walk_area().get();
+        if area >= WALK_GRID_COUNT { None } else { Var::<Option<WalkGrid>>::at(WALK_GRIDS + 4 * area).get() }
+    }
+    /// The map point (whole pixels, as the walk step truncates them) its next walk step leads to.
+    pub fn next_walk_point(self) -> Option<(i32, i32)> {
+        let place = [self.x().get_checked()?, self.y().get_checked()?, self.z().get_checked()?];
+        crate::value::with_stack_bytes(&[0; 20], |at| {
+            let (x, y) = (Var::<f32>::at(at.get()), Var::<f32>::at(at.get() + 4));
+            let point = crate::world::Point(at.checked_add(8)?);
+            for ((to, from), step) in point.coordinates().into_iter().zip(place).zip(self.walk_velocity().coordinates()) {
+                to.set(from.get() + step.get());
+            }
+            world_to_map(x, y, point);
+            Some((x.get() as i32, y.get() as i32))
+        })
+    }
+}
 
 /// Queues a character's walk steps along its grid path (thiscall): each square through
 /// `floor_pick` (see `character_walk_path`), with the steps that change the walking area or use
@@ -495,6 +560,10 @@ pub fn character_screen_rect(this: Character);
 /// camera's ray to the ground through the current 3D projection, its width and its zoom.
 #[game_function(0x0049_6640, untyped, guess)]
 pub fn floor_pick();
+
+/// The map point (floats, written to the first two) of a world point: `floor_pick`'s inverse.
+#[game_function(0x0049_6860, cdecl, guess)]
+pub fn world_to_map(x: Var<f32>, y: Var<f32>, point: crate::world::Point);
 
 /// Makes a hero or fighter (.hro, .ftr; object_load) by its script's classType (0-0x12): classes 0x50d290-0x50de58 (14, 0xe8 apart) and 0x50e028.
 #[game_function(0x004b_c6c0, untyped, guess)]

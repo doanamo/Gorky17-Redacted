@@ -225,6 +225,9 @@ pub struct State {
     /// --no-working-gas-antidote: the combat gas antidote does nothing, as the original
     /// (gas_antidote.rs; by default it cures poison).
     pub gas_antidote: bool,
+    /// --no-fix-corner-walking: a walk round a blocked corner can get stuck, as in the original
+    /// (walk_corners.rs).
+    pub fix_corner_walking: bool,
     /// --no-stun-gun-darts: the museum observatory's chest holds its Stun Gun whatever the
     /// party has, as the original (stun_guns.rs; by default darts for a party with one).
     pub stun_guns: bool,
@@ -1014,6 +1017,7 @@ fn game() {
         short_boss_stuns: on("--short-boss-stuns"),
         stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
+        fix_corner_walking: on("--fix-corner-walking"),
         stun_guns: on("--stun-gun-darts"),
         double_hits: on("--split-double-hits"),
         shots_from_the_gun: on("--fix-weapon-effects"),

@@ -561,6 +561,12 @@ In full screen the location (walks and battles) and the main menu are as wide as
 - **Port:** while a map is zoomed to fit, both run in the original's 640 view around the same middle (no fit zoom, camera moved by half the extra width, projection rebuilt, all put back after; `in_original_view`), so their points are the original's. Battles on a narrow map walk as before (854, the battle repro's grid moves: identical).
 - **Check:** load a save in a 640-wide room with `--widescreen-width 764 --log-camera` and click the floor: the hero ends where the same map point leaves him at 640 (`--no-widescreen`).
 
+### Walking round blocked corners
+- **Original:** a walk step (`character_walk_step`) that would enter a blocked square goes into the open square beside it nearer to the step's point instead: left or right, else above or below. For a point in the square's lower half it looks at the square above but moves to the one below, so with only the one below open it refuses the step, and every later one, until the walk ends after 40 ticks. The same path starts again at the next click, so the character is stuck, at 640 as well.
+- **Where it shows:** a waypoint counts as reached within about a step's length, so the longer the step on the map, the more a path's corner is cut. In the port chief's office (`01_port_chief`), seen from close by, a step is up to 14 map pixels, nearly two squares: from map point (234, 475) near the safe the way to the exit, or to any floor right of it, cuts the corner at square (30, 58), and only the bottom row below it is open. Clicks on that row land on the panel, so nothing frees the hero.
+- **Port** (`walk_corners.rs`): when the next step leads into the lower half of a blocked square with the one below open, the square above counts as open during the original's step, which then moves to the one below as it does for an open one.
+- **Check:** `--log-camera` prints the characters' places. A save at that point: a click on the exit leaves the room; with `--no-fix-corner-walking` the hero stays.
+
 ### Width patches
 - **Mechanism:** a `width` line adds the frame's extra width (optionally scaled) to one instruction's immediate; `TestRecompiler.sh` checks them.
 - **The mouse reaches the game unclamped past 640,** but edge-scroll, ground clicks and cursor text assume 640; they are patched. Inputs `WideEdge.txt`, `WideClick.txt`.

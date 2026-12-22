@@ -14,7 +14,7 @@ use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_pr
 use crate::game::items::{bag_rows, chest_take, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
-use crate::game::{span_patch, texts};
+use crate::game::{span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
@@ -118,12 +118,12 @@ pub fn install() {
         // its animation (aim_ahead.rs).
         bridge::characters::character_update::replace(aim_ahead::character_update),
         // A narrow map zoomed to fit a wide frame: the walk's path and steps in the 640 view
-        // (widescreen.rs).
+        // (widescreen.rs); the step round blocked corners (walk_corners.rs).
         bridge::characters::character_walk_path::replace(|this, a, b, c, d, e, f| {
             Flow::Done(widescreen::in_original_view(|| bridge::characters::character_walk_path::original(this, a, b, c, d, e, f)))
         }),
         bridge::characters::character_walk_step::replace(|this| {
-            Flow::Done(widescreen::in_original_view(|| bridge::characters::character_walk_step::original(this)))
+            Flow::Done(widescreen::in_original_view(|| walk_corners::step(this)))
         }),
         // A hit is noted in the battle's replay with the health it left (battle_replay).
         battle::fighter_take_hit::replace(|this, damage, weapon, attacker| {
