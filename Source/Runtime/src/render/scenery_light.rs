@@ -122,7 +122,7 @@ const RIM_NEAR: (f32, f32) = (0.25, 1.2);
 /// outweighed the lamp.
 const LIGHT_WAYS: usize = 16;
 const LIGHT_TAPS: [(f32, f32); 10] = [(20.0, 1.0), (36.0, 0.8), (56.0, 0.65), (84.0, 0.5), (120.0, 0.35), (170.0, 0.25), (230.0, 0.18), (300.0, 0.14), (380.0, 0.11), (470.0, 0.09)];
-/// Around a body in light this strongly coloured (as `RIM_COLOURED`), more and more only the
+/// Around a body in light this strongly coloured (`coloured`), more and more only the
 /// scenery of that colour counts (`alike`, squared: orange leaves are not red light).
 const LIGHT_COLOURED: (f32, f32) = (0.6, 0.75);
 /// How much brighter (against all the light gathered) the other side must be before the rim goes
@@ -150,14 +150,9 @@ const WALK_MOST: f32 = 500.0;
 /// How high it may stand over its side (radians): higher, it would light both shoulders; lower, the
 /// light would come from the ground.
 const RIM_HEIGHT: (f32, f32) = (0.25, 0.8);
-/// It takes the scenery's colour, each colour's share to a power: `RIM_DEPTH.0` for a slight tint,
-/// which is the ground's own (brown earth) more than the light's and shows as orange on a line
-/// brighter than the ground, up to `RIM_DEPTH.1` for coloured light, which looks pale there
-/// (pink beside a dark red wall). `RIM_COLOURED`: how far apart the strongest and the weakest
-/// colour are (0 grey, 1 pure) where the one starts to give way to the other and where it has.
-/// And the most of one colour in it (white is 1 of each): red as bright to the eye as white glares.
-const RIM_DEPTH: (f32, f32) = (0.75, 2.1);
-const RIM_COLOURED: (f32, f32) = (0.55, 0.9);
+/// It has the scenery's own colour, neither deepened nor weakened: deepened, brown earth gave an
+/// orange rim and nearly black rust a red one. And the most of one colour in it (white is 1 of
+/// each): red as bright to the eye as white glares.
 const RIM_MOST: f32 = 2.5;
 /// How fast it follows a character's surroundings, in seconds, so it glides as one walks.
 const RIM_SECONDS: f32 = 0.5;
@@ -460,7 +455,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             let end = left.is_some() && time < SIDE_AHEAD;
             let wanted = side_of(brighter, last.map(|l| l.side.signum()), if end { RIM_KEEP_AT_END } else { RIM_KEEP });
             (side, speed) = last.map_or((wanted, 0.0), |l| change_side(l.side, l.speed, wanted, st.step));
-            let mut now = rim(cells.around(place, height), mean, reach, light_from(brighter, side.signum()));
+            let mut now = rim(cells.around(place, height), reach, light_from(brighter, side.signum()));
             now.colour = now.colour.map(|v| v * s.rim_light_strength);
             // Eased from the frame before's, but for a new side.
             let from = last.filter(|l| l.side.signum() == side.signum()).map_or(now, |l| l.rim);
@@ -872,7 +867,7 @@ fn light_from([right, down]: [f32; 2], side: f32) -> [f32; 2] {
 /// light standing at `from` (`light_from`), in the colour of the light the body stands in: of all the
 /// scenery around it, that on the light's side counting up to 1.6 times. That side alone can be a
 /// nearly black strip at the edge of a red glow, whose red a body on grey ground beside it then had.
-fn rim(around: [[f32; 3]; RIM_WAYS], mean: [f32; 3], reach: f32, from: [f32; 2]) -> Rim {
+fn rim(around: [[f32; 3]; RIM_WAYS], reach: f32, from: [f32; 2]) -> Rim {
     let toward: [f32; RIM_WAYS] = std::array::from_fn(|i| {
         let (down, right) = (i as f32 * std::f32::consts::TAU / RIM_WAYS as f32).sin_cos();
         1.0 + (right * from[0] + down * from[1] - 0.4).max(0.0)
@@ -881,11 +876,10 @@ fn rim(around: [[f32; 3]; RIM_WAYS], mean: [f32; 3], reach: f32, from: [f32; 2])
     let beside: [f32; 3] = std::array::from_fn(|k| (0..RIM_WAYS).map(|i| around[i][k] * toward[i]).sum::<f32>() / whole.max(1e-4));
     let near_light = smoothstep(RIM_NEAR, reach);
     let strength = RIM_FAINT * smoothstep(RIM_DIM, reach) + (RIM_FULL - RIM_FAINT) * near_light;
-    // The picture's colour where all is black.
-    let near: [f32; 3] = std::array::from_fn(|k| beside[k] + 0.01 * mean[k]);
+    // Grey where all is black.
+    let near = beside.map(|v| v + 0.0005);
     let l = luminance(near).max(1e-6);
-    let light = smoothstep(RIM_COLOURED, coloured(near));
-    let tint = near.map(|v| (v / l).powf(RIM_DEPTH.0 + (RIM_DEPTH.1 - RIM_DEPTH.0) * light));
+    let tint = near.map(|v| v / l);
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
     Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light }
 }
@@ -950,7 +944,7 @@ mod tests {
         // Farther from the light it is dimmer, but from the same side.
         let far = cells.surroundings([20.0, 90.0], 60.0, 0.1);
         assert!(far.brighter[0] > 0.3 && far.reach < 0.7 * reach, "{} {:?} {}", far.reach, far.brighter, reach);
-        let light = |reach| luminance(rim(cells.around([64.0, 90.0], 60.0), [0.1; 3], reach, from).colour);
+        let light = |reach| luminance(rim(cells.around([64.0, 90.0], 60.0), reach, from).colour);
         assert!(light(far.reach) < light(reach));
         // None in the dark, the same faint one across half-dark places, far more by the light.
         assert!(light(0.03) == 0.0 && light(0.13) == light(0.24) && light(1.2) > 3.0 * light(0.13));
@@ -1010,22 +1004,17 @@ mod tests {
 
     #[test]
     fn the_rim_light_has_the_colour_beside_it() {
-        // In red light it is red, in grey light grey, in black the picture's colour.
-        for (around, mean) in [([0.1, 0.005, 0.004], [0.05; 3]), ([0.0; 3], [0.1, 0.005, 0.004])] {
-            let [r, g, b] = rim([around; RIM_WAYS], mean, 1.0, [0.8, -0.6]).colour;
-            assert!(r > 5.0 * g && r > 5.0 * b, "{r} {g} {b}");
+        // Red light, nearly black rust, brown earth and grey each give their own.
+        for c in [[0.1, 0.005, 0.004], [0.009, 0.0022, 0.0009], [0.0388, 0.0252, 0.0167], [0.05; 3]] {
+            let [r, g, b] = rim([c; RIM_WAYS], 1.0, [0.8, -0.6]).colour;
+            assert!((r / g / (c[0] / c[1]) - 1.0).abs() < 0.25 && (g / b / (c[1] / c[2]) - 1.0).abs() < 0.25, "{r} {g} {b} of {c:?}");
         }
         // Grey ground at the edge of a red glow, black but for the glow's last red on the light's
         // side: no red rim. In the glow it is red.
         let edge = [[0.001, 0.0, 0.0], [0.008, 0.010, 0.009], [0.017, 0.022, 0.022], [0.008, 0.010, 0.009], [0.005, 0.003, 0.003], [0.003, 0.001, 0.001], [0.014, 0.011, 0.006], [0.011, 0.0, 0.0]];
         let glow = [[0.013, 0.002, 0.001], [0.026, 0.010, 0.009], [0.013, 0.001, 0.001], [0.030, 0.001, 0.0], [0.068, 0.027, 0.023], [0.036, 0.004, 0.002], [0.016, 0.004, 0.003], [0.029, 0.005, 0.003]];
-        let red = |around, from| { let [r, g, _] = rim(around, [0.06; 3], 0.25, from).colour; r / g };
-        assert!(red(edge, [0.88, -0.48]) < 1.4 && red(glow, [0.97, -0.25]) > 4.0, "{} {}", red(edge, [0.88, -0.48]), red(glow, [0.97, -0.25]));
-        // Brown earth beside it gives no more than its own brown, not orange.
-        let [r, _, b] = rim([[0.0388, 0.0252, 0.0167]; RIM_WAYS], [0.028; 3], 1.0, [-0.7, -0.7]).colour;
-        assert!(r > 1.5 * b && r < 2.1 * b, "{r} {b}");
-        let [r, g, b] = rim([[0.05; 3]; RIM_WAYS], [0.05; 3], 1.0, [0.8, -0.6]).colour;
-        assert!((r - g).abs() < 1e-4 && (g - b).abs() < 1e-4, "{r} {g} {b}");
+        let red = |around, from| { let [r, g, _] = rim(around, 0.25, from).colour; r / g };
+        assert!(red(edge, [0.88, -0.48]) < 1.4 && red(glow, [0.97, -0.25]) > 3.0, "{} {}", red(edge, [0.88, -0.48]), red(glow, [0.97, -0.25]));
     }
 
     #[test]
