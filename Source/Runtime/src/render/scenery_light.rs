@@ -122,6 +122,9 @@ const RIM_NEAR: (f32, f32) = (0.25, 1.2);
 /// outweighed the lamp.
 const LIGHT_WAYS: usize = 16;
 const LIGHT_TAPS: [(f32, f32); 10] = [(20.0, 1.0), (36.0, 0.8), (56.0, 0.65), (84.0, 0.5), (120.0, 0.35), (170.0, 0.25), (230.0, 0.18), (300.0, 0.14), (380.0, 0.11), (470.0, 0.09)];
+/// Around a body in light this strongly coloured (as `RIM_COLOURED`), more and more only the
+/// scenery of that colour counts (`alike`, squared: orange leaves are not red light).
+const LIGHT_COLOURED: (f32, f32) = (0.6, 0.75);
 /// How much brighter (against all the light gathered) the other side must be before the rim goes
 /// over to it: beside even scenery it would swap at every step.
 const RIM_KEEP: f32 = 0.05;
@@ -628,10 +631,15 @@ impl Cells {
     }
 
     /// Where the light around a body (as `around`) comes from, against the picture's mean
-    /// brightness `mean` (`LIGHT_TAPS`).
+    /// brightness `mean` (`LIGHT_TAPS`). In strongly coloured light it comes from where the scenery
+    /// has that colour: the white ground beyond a red glow is brighter, but does not light a body
+    /// that stands in the red.
     fn surroundings(&self, feet: [f32; 2], height: f32, mean: f32) -> Surroundings {
         let middle = [feet[0], feet[1] - height / 2.0];
-        let (mut toward, mut total, mut weight) = ([0.0f32; 2], 0.0f32, 0.0f32);
+        let around = self.around(feet, height);
+        let here: [f32; 3] = std::array::from_fn(|k| around.iter().map(|c| c[k]).sum());
+        let own = smoothstep(LIGHT_COLOURED, coloured(here));
+        let (mut toward, mut total, mut weight, mut reach) = ([0.0f32; 2], 0.0f32, 0.0f32, 0.0f32);
         for i in 0..LIGHT_WAYS {
             let (down, right) = (i as f32 * std::f32::consts::TAU / LIGHT_WAYS as f32).sin_cos();
             for (out, w) in LIGHT_TAPS {
@@ -642,13 +650,16 @@ impl Cells {
                     continue;
                 }
                 let c = self.sample(at.map(|v| v / CELL as f32));
-                let l = luminance([c[0], c[1], c[2]]);
+                let c = [c[0], c[1], c[2]];
+                let l = luminance(c);
                 let l = w * l * l / (l + mean).max(1e-6);
+                reach += l;
+                let l = l * (1.0 + own * (alike(c, here).powi(2) - 1.0));
                 toward = [toward[0] + right * l, toward[1] + down * l];
                 total += l;
             }
         }
-        Surroundings { brighter: toward.map(|v| v / total.max(1e-9)), reach: total / weight / mean.max(1e-4) }
+        Surroundings { brighter: toward.map(|v| v / total.max(1e-9)), reach: reach / weight / mean.max(1e-4) }
     }
 
     /// The scenery the legs' samples of an object standing at map pixel `feet` read.
@@ -770,6 +781,21 @@ fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
+/// How far apart a colour's strongest and weakest part are: 0 grey, 1 pure.
+fn coloured(c: [f32; 3]) -> f32 {
+    let most = c.iter().fold(1e-6f32, |a, &v| a.max(v));
+    1.0 - c.iter().fold(most, |a, &v| a.min(v)) / most
+}
+
+/// How much of the tint of `of` a colour has, whatever their brightness: 0 grey or another tint,
+/// 1 as strong a one.
+fn alike(c: [f32; 3], of: [f32; 3]) -> f32 {
+    let tint = |c: [f32; 3]| { let l = luminance(c).max(1e-6); c.map(|v| v / l - 1.0) };
+    let (a, b) = (tint(c), tint(of));
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    (dot(a, b) / dot(b, b).max(1e-6)).clamp(0.0, 1.0)
+}
+
 /// 0 up to `from`, 1 past `to`, smoothly between.
 fn smoothstep((from, to): (f32, f32), v: f32) -> f32 {
     let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
@@ -858,9 +884,7 @@ fn rim(around: [[f32; 3]; RIM_WAYS], mean: [f32; 3], reach: f32, from: [f32; 2])
     // The picture's colour where all is black.
     let near: [f32; 3] = std::array::from_fn(|k| beside[k] + 0.01 * mean[k]);
     let l = luminance(near).max(1e-6);
-    let most = near.iter().fold(1e-6f32, |a, &v| a.max(v));
-    let coloured = 1.0 - near.iter().fold(most, |a, &v| a.min(v)) / most;
-    let light = smoothstep(RIM_COLOURED, coloured);
+    let light = smoothstep(RIM_COLOURED, coloured(near));
     let tint = near.map(|v| (v / l).powf(RIM_DEPTH.0 + (RIM_DEPTH.1 - RIM_DEPTH.0) * light));
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
     Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light }
@@ -940,6 +964,19 @@ mod tests {
         let mut cells = Cells::new(1, w, h);
         cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths: vec![30000; w * h] });
         assert!(cells.surroundings([200.0, 150.0], 80.0, 0.05).brighter[0] > 0.2);
+    }
+
+    #[test]
+    fn in_a_red_glow_the_light_comes_from_the_red_side() {
+        // A red wall left of x = 120, dark red ground up to 260, white ground beyond.
+        let (w, h) = (512, 256);
+        let colours = |red: bool| -> Vec<u16> { (0..w * h).map(|i| if i % w < 120 { if red { 0x7000 } else { 0x2104 } } else if i % w < 260 { if red { 0x3000 } else { 0x2104 } } else { 0xffff }).collect() };
+        let side = |red| {
+            let mut cells = Cells::new(1, w, h);
+            cells.shrink(&Patch { rect: [0, 0, w, h], colours: colours(red), depths: vec![30000; w * h] });
+            cells.surroundings([190.0, 150.0], 80.0, 0.1).brighter[0]
+        };
+        assert!(side(true) < -0.2 && side(false) > 0.2, "{} {}", side(true), side(false));
     }
 
     #[test]
