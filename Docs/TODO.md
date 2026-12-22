@@ -49,7 +49,3 @@ A category gets a section only while it has an entry: add the section (in the or
 - **Low**: a later idea, or only worth doing once everything else is done
 
 Priorities are my best estimate from the task itself. Change any tag if you disagree.
-
-## Graphics
-- Light from the scenery with a direction: turn the cells around a character into 3D with their depth and shade each vertex normal with the light they give (spherical harmonics), so the side facing a bright window or fire is lighter (`scenery_light.rs` gives one colour for the body and a fall-off up the legs) [Low]
-- Light sources marked by hand per location (position on the map, colour, strength, radius, flicker), with an in-game tool to place them and a helper that proposes bright spots; their pixels left out of the gathered light [Low]

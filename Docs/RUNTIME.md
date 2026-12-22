@@ -507,7 +507,8 @@ Characters' models drawn as curved surfaces (`render/models/mod.rs`, `loop_subdi
 ### Loop subdivision
 - **Default method;** sharp edges after Hoppe et al. (1994). New points lie in the old hull, so nothing swells, but plain Loop thins bodies; a few rounds of size correction move the originals out so the surface passes through them. Too few rounds open gaps between overlapping shells (armpits, collar); on coarse shapes it bows the surface out between the corners (the pontoon's own setting).
 - **Corners (the pontoon's only):** a point where two sharp edges turn by over a model's corner angle stays put, as Hoppe's corners; moved along its edges it is cut off, and the size correction then pushes the rest out past the original's sides (the pontoon's collars). Other models keep the plain rule, so they are drawn as before.
-- **Layout fixed at first drawing:** sharp edges are chosen from the first pose so they don't switch mid-animation.
+- **Two steps** (16 triangles a face; `--smooth-steps`): one leaves corners in the outline, which the rim light draws as an angular line. The rim follows the outline, so finer surface directions alone don't smooth it, and directions taken from the curved surface add hard lines at the joints.
+- **Layout fixed at first drawing:** sharp edges are chosen from the first pose so they don't switch mid-animation. The layout also keeps each step's sums, so a frame turns only the original points to the camera and works the final ones out from the step before (four terms on an edge, where sums of the original points take up to a dozen); every face is cut alike and shares one set of weights.
 - **Culled neighbours drawn:** the curved surface turns culled faces along the outline toward the camera, leaving holes; those faces are drawn too, but only pieces wound toward the camera (else the backs of open plates show).
 
 ### PN triangles with rounded bands

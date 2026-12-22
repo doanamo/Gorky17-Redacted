@@ -119,6 +119,11 @@ impl Transform {
         let m = |m: &[f32; 9], t: [f32; 3], p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r]) };
         m(&self.a, self.ta, m(&self.b, self.tb, p))
     }
+
+    /// As one turn and shift: camera = turn · p + shift.
+    fn combined(&self) -> ([f32; 9], [f32; 3]) {
+        (std::array::from_fn(|i| (0..3).map(|k| self.a[3 * (i / 3) + k] * self.b[3 * k + i % 3]).sum()), self.apply([0.0; 3]))
+    }
 }
 
 struct Part {
@@ -1068,21 +1073,27 @@ impl Projection {
     }
 
     fn apply(&self, c: [f32; 3]) -> Option<Vertex> {
-        let (x, y) = if self.perspective {
-            let z = c[2] as f64;
-            if z.abs() < 1e-9 {
+        let [x, y, z, rhw] = self.point(c)?;
+        Some(Vertex { x, y, z, rhw, diffuse: 0, specular: 0, u: 0.0, v: 0.0 })
+    }
+
+    /// A camera point on the screen: x, y, z, rhw.
+    #[inline(always)]
+    fn point(&self, c: [f32; 3]) -> Option<[f32; 4]> {
+        let c = c.map(|v| v as f64);
+        let near = if self.perspective {
+            if c[2].abs() < 1e-9 {
                 return None;
             }
-            (c[0] as f64 / z, c[1] as f64 / z)
+            1.0 / c[2]
         } else {
-            (c[0] as f64, c[1] as f64)
+            1.0
         };
-        let z = self.z.0 * c[2] as f64 + self.z.1;
+        let z = self.z.0 * c[2] + self.z.1;
         if z.abs() < 1e-12 {
             return None;
         }
-        let rhw = self.rhw.0 / z + self.rhw.1;
-        Some(Vertex { x: (self.x.0 * x + self.x.1) as f32, y: (self.y.0 * y + self.y.1) as f32, z: z as f32, rhw: rhw as f32, diffuse: 0, specular: 0, u: 0.0, v: 0.0 })
+        Some([(self.x.0 * (c[0] * near) + self.x.1) as f32, (self.y.0 * (c[1] * near) + self.y.1) as f32, z as f32, (self.rhw.0 / z + self.rhw.1) as f32])
     }
 }
 
@@ -1704,7 +1715,8 @@ struct ViewNormals(Vec<[f32; 3]>);
 impl ViewNormals {
     fn new(faces: &[Face], shade: &ShadeLayout, transform: &Transform, projection: &Projection) -> Option<ViewNormals> {
         // Camera's rows in model space: how each camera coordinate grows along the model's axes.
-        let row = |r: usize| -> [f32; 3] { std::array::from_fn(|c| (0..3).map(|k| transform.a[3 * r + k] * transform.b[3 * k + c]).sum()) };
+        let (turn, _) = transform.combined();
+        let row = |r: usize| -> [f32; 3] { std::array::from_fn(|c| turn[3 * r + c]) };
         let (mut x, mut y, z) = (row(0), row(1), row(2));
         if projection.perspective {
             // The screen's x is camera x / z: what it grows by at the part's middle.
@@ -1737,13 +1749,14 @@ impl ViewNormals {
         Some(ViewNormals(sums.into_iter().map(|n| normalize(n).map_or([0.0, 0.0, 1.0], |n| [out * dot(n, right), out * dot(n, down), out * dot(n, toward)])).collect()))
     }
 
-    /// The direction at a point of face `f` (its weights `w`), as the vertex's specular colour:
-    /// red right, green down, blue toward the viewer, each from -1 (0) to 1 (255).
-    fn packed(&self, shade: &ShadeLayout, f: usize, w: [f32; 3]) -> u32 {
-        let n = (0..3).fold([0.0; 3], |s, k| add(s, scale(self.0[shade.group[f][k] as usize], w[k])));
-        let n = normalize(n).unwrap_or([0.0, 0.0, 1.0]);
-        let byte = |v: f32| (v * 127.5 + 127.5).round() as u32;
-        0xff00_0000 | byte(n[0]) << 16 | byte(n[1]) << 8 | byte(n[2])
+    /// Face `f`'s corners' directions as colours (`pack`): red right, green down, blue toward the
+    /// viewer, each from -1 (0) to 1 (255). Blended across the face they get shorter; the shader
+    /// makes them unit vectors again.
+    fn corners(&self, shade: &ShadeLayout, f: usize) -> [[f32; 4]; 3] {
+        shade.group[f].map(|g| {
+            let [right, down, toward] = self.0[g as usize].map(|v| v * 127.5 + 127.5);
+            [toward, down, right, 255.0]
+        })
     }
 }
 
@@ -1753,7 +1766,14 @@ fn unpack(c: u32) -> [f32; 4] {
 }
 
 fn pack(c: [f32; 4]) -> u32 {
-    (0..4).fold(0, |out, i| out | ((c[i].round().clamp(0.0, 255.0) as u32) << (8 * i)))
+    pack_two(c, [0.0; 4])[0]
+}
+
+/// Two colours at once: one vector of bytes. Halves round up; the conversion to a byte takes
+/// anything outside 0 to 255 to its nearer end.
+#[inline(always)]
+fn pack_two(a: [f32; 4], b: [f32; 4]) -> [u32; 2] {
+    [a, b].map(|c| u32::from_le_bytes(c.map(|v| (v + 0.5) as u8)))
 }
 
 fn mix4(a: [f32; 4], b: [f32; 4], s: f32) -> [f32; 4] {
@@ -1843,8 +1863,8 @@ impl<'a> Shade<'a> {
         Shade { layout, seen_group: seen_group_out, seen_position: seen_position_out, mean: average(&total), group: group_out, position: position_out }
     }
 
-    /// The colours at weights `w` of face `f`.
-    pub fn colour(&self, f: usize, w: [f32; 3]) -> (u32, u32) {
+    /// Face `f`'s corners' diffuse and specular colours.
+    fn corners(&self, f: usize) -> [[[f32; 4]; 3]; 2] {
         let l = self.layout;
         let own: [[[f32; 4]; 2]; 3] = std::array::from_fn(|k| {
             let (g, p) = (l.group[f][k] as usize, l.pos[f][k] as usize);
@@ -1856,7 +1876,14 @@ impl<'a> Shade<'a> {
                 self.mean
             }
         });
-        let mut c: [[f32; 4]; 2] = std::array::from_fn(|x| std::array::from_fn(|i| (0..3).map(|k| own[k][x][i] * w[k]).sum()));
+        std::array::from_fn(|x| own.map(|c| c[x]))
+    }
+
+    /// The colours at weights `w` of face `f`.
+    pub fn colour(&self, f: usize, w: [f32; 3]) -> (u32, u32) {
+        let l = self.layout;
+        let own = self.corners(f);
+        let mut c: [[f32; 4]; 2] = std::array::from_fn(|x| std::array::from_fn(|i| (0..3).map(|k| own[x][k][i] * w[k]).sum()));
         if l.round > 0.0 {
             // Each sharp edge's pull: 0 at the face's inner line (its opposite corner's weight
             // `round` there), 1 on the edge. On an edge only that edge's colour counts (its weight

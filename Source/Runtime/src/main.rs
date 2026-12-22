@@ -23,7 +23,7 @@
 //! for running, tests, studies and comparing with the original (their defaults are the code's):
 //!   --metal-scale <n>  Direct3D drawn at a fixed 640×480 times n (1-8), not at the window's size
 //!   --on-battery       the picture drawn as on battery (battery-msaa), whatever the power source
-//!   --smooth-steps <n>  Loop subdivision's steps for smooth models, 1-3 (default 1)
+//!   --smooth-steps <n>  Loop subdivision's steps for smooth models, 1-3 (default 2)
 //!   --no-smooth-shading  smooth models keep the game's colours on each face
 //!   --smooth-method loop|pn  how models are rounded (default loop; pn: PN triangles, tuned by
 //!                      --smooth-level, --smooth-crease, --smooth-round, --smooth-corner,
@@ -324,7 +324,7 @@ pub struct State {
     pub smooth_shading: bool,
     /// Loop subdivision (loop_subdivision.rs; the default);
     /// --smooth-method pn: PN triangles with rounded bands instead; --smooth-steps N Loop's steps
-    /// (1-3, default 1: two look too smooth).
+    /// (1-3, default 2: one leaves corners in the outline, which the rim light draws).
     pub smooth_loop: bool,
     pub smooth_steps: u32,
     /// --smooth-keep F: with Loop, rounds of making up its shrinking (0-8, default 3).
@@ -1047,7 +1047,7 @@ fn game() {
         smooth_shading: !flag("--no-smooth-shading"),
         smooth_loop: value("--smooth-method").as_deref() != Some("pn"),
         smooth_keep: value("--smooth-keep").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=8.0).contains(v)).unwrap_or(3.0),
-        smooth_steps: value("--smooth-steps").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=3).contains(v)).unwrap_or(1),
+        smooth_steps: value("--smooth-steps").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=3).contains(v)).unwrap_or(2),
         smooth_fill: value("--smooth-fill").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=1.0).contains(v)).unwrap_or(1.0),
         smooth_detail: value("--smooth-detail").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=100.0).contains(v)).unwrap_or(3.0),
         smooth_band_step: value("--smooth-band-step").and_then(|v| v.parse().ok()).filter(|v: &f32| (0.0..=90.0).contains(v)).unwrap_or(30.0),
