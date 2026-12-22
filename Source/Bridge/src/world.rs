@@ -73,6 +73,10 @@ impl WorldObject {
     pub fn is_background_sprite(self) -> bool {
         self.has_class() && self.has_entry(0x40, crate::location::background_sprite_draw::FUNCTION)
     }
+    /// The object as a background sprite, when it is one.
+    pub fn as_background_sprite(self) -> Option<crate::location::BackgroundSprite> {
+        self.is_background_sprite().then(|| crate::location::BackgroundSprite(self.0))
+    }
     /// The object as an item, when it is one (asks its `is_item` method: other objects have
     /// something else where an item keeps its fields).
     pub fn as_item(self) -> Option<Item> {

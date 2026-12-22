@@ -3,7 +3,8 @@
 //! into a bright one looked the same in both.
 //!
 //! **How** (`RUNTIME.md`, "Light from the scenery"): once per location the whole map the game
-//! holds (its colours and its depth picture) is shrunk into cells of `CELL` game pixels: their
+//! holds (its colours and its depth picture), with the background sprites near the view drawn
+//! over it (`Cells::show`: a hut's open door and its shadow, a fire), is shrunk into cells of `CELL` game pixels: their
 //! mean colour in linear light and mean Z, over the pixels with a depth. A lit draw's light is
 //! gathered from the cells around where its object stands, nearer ones counting more, each as
 //! much as its Z is near the ground's under the feet (so a bright wall far behind a character,
@@ -12,7 +13,9 @@
 //! and limited: the picture's overall look stays as it was, a character in a dark corner gets
 //! darker, one by a lamp brighter and tinted. The renderer multiplies the draw's colours by it.
 //! Every part of an object (body, the weapon in its hands) takes the light at its feet, so the
-//! parts agree. All on the CPU: a few dozen cells a draw, no GPU pass.
+//! parts agree. Over the legs the ground's own light right there counts most at the feet and less
+//! the higher up (`LEG_ROWS`), so a hard painted shadow darkens the boots and fades up the shins.
+//! All on the CPU: a few dozen cells a draw, no GPU pass.
 //!
 //! **What is lit:** on the location's screen, what `object_draw` draws for a character's body
 //! (the dinghy and other actors too, and a dying one's fade-out), the weapon in its hands and an
@@ -25,10 +28,8 @@
 //! ground, an actor casting no shadow) by its draw's lowest point on screen. Zoomed, the screen
 //! no longer maps onto the map by the camera's position: each object keeps its last light.
 //!
-//! **Limits:** the map is the painted picture without its animated sprites (.ba, .aba: fire,
-//! flickering lamps), so those add no light; and a painting mixes light with surface colour
-//! (a white wall reads as lit, a dark floor as shadowed), which the softening and the limits keep
-//! from going far.
+//! **Limits:** a painting mixes light with surface colour (a white wall
+//! reads as lit, a dark floor as shadowed), which the softening and the limits keep from going far.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -39,10 +40,12 @@ use bridge::characters::{BODY_DRAW, WEAPON_DRAW, body_owner};
 use bridge::items::{ITEM_DRAW, ITEM_PULSE_DRAW};
 use bridge::location::DRAWING_OBJECT;
 use bridge::models::{MeshFaces, is_mesh_index_list, is_mesh_part_draw};
+use bridge::sprites::SpriteSet;
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
 use bridge::world::WorldObject;
 use bridge::caller;
 
+use crate::platform::mac::cursor::{Frame as SpriteFrame, guest_frame};
 use crate::render::renderer::Vertex;
 
 /// Game pixels a side of a cell the map is shrunk into.
@@ -54,20 +57,85 @@ const ADAPT_SECONDS: f32 = 3.0;
 const COLOUR: f32 = 0.5;
 const TINT: (f32, f32) = (0.75, 1.3);
 const BRIGHTNESS: (f32, f32) = (0.45, 1.6);
-/// The cells gathered around the feet: across, and up (negative) and down from them.
-const ACROSS: i32 = 4;
-const ROWS: (i32, i32) = (-5, 2);
-/// How far the cells' weight reaches, in cells (a Gaussian's sigma), around a point a cell above
-/// the feet (the ground the object stands on and the scenery just behind it).
-const REACH: f32 = 2.5;
+/// Where the light is gathered around the feet: taps `step` cells apart, `across` each way and
+/// `rows` up (negative) and down, weighted by a Gaussian of `reach` taps around the tap row
+/// `centre`; `prior` the weight of the picture's mean, as a share of the taps' weights.
+struct Window {
+    step: f32,
+    across: i32,
+    rows: (i32, i32),
+    reach: f32,
+    centre: f32,
+    prior: f32,
+}
+/// The body's light: the ground it stands on and the scenery just behind it, 9 cells across.
+const BODY_WINDOW: Window = Window { step: 1.0, across: 4, rows: (-5, 2), reach: 2.5, centre: -1.0, prior: 0.03 };
+/// The legs' light: a grid of `LEG_COLUMNS` × `LEG_ROWS` samples on screen, `LEG_SPACING` game
+/// pixels apart, the middle column through the feet, the first row at them and each next one
+/// higher; each gathered from the map's own pixels there (`LEG_REACH` game pixels across and
+/// down, a Gaussian's sigma, taps out to twice that; 8-pixel cells blurred a hard shadow's edge
+/// into the lit ground beside it), gated by depth on the ground under the feet. A row's own
+/// light counts the less the higher it is (`1 − row / LEG_ROWS`), the body's the rest, so a
+/// shadow painted at the feet darkens the feet most, the shins less and the knees little; the
+/// columns let a character standing half in it be darker on that side. Above the last row the
+/// light gives way to the body's within one more row.
+pub const LEG_COLUMNS: usize = 3;
+pub const LEG_ROWS: usize = 4;
+const LEG_SPACING: (f32, f32) = (6.0, 6.0);
+const LEG_REACH: (f32, f32) = (2.0, 1.5);
+const LEG_PRIOR: f32 = 0.02;
+/// The legs' samples follow the ground's light this many times as strongly as the body (at most
+/// fully): the ground painted at the feet is the most direct sign of the light there.
+const LEG_CONTRAST: f32 = 2.0;
+/// And they may get darker than the body: the least brightness factor at the feet.
+const LEG_LOW: f32 = 0.2;
 
-/// The map shrunk into cells: per cell the mean linear colour times `a`, `a` the share of its
-/// pixels with a depth, and their mean Z (0..1) times `a`.
+/// The scenery as the location shows it, the map with its background sprites over it, and shrunk
+/// into cells: per cell the mean linear colour times `a`, `a` the share of its pixels with a
+/// depth, and their mean Z (0..1) times `a`.
 struct Cells {
     key: u64,
     width: usize,
     height: usize,
     cells: Vec<[f32; 5]>,
+    /// The bare map's size, 565 colours and Z-buffer depths.
+    map: (usize, usize),
+    map_pixels: (Vec<u16>, Vec<u16>),
+    /// The same with the sprites `shown` drawn over it.
+    colours: Vec<u16>,
+    depths: Vec<u16>,
+    shown: Vec<Shown>,
+    /// Where on the map each of `shown` lies (kept: a sprite that went may be freed).
+    places: Vec<Option<[usize; 4]>>,
+}
+
+/// A background sprite's frame in place: its colours' set (none while hidden), its depths' set,
+/// the frame and its corner on the map.
+type Shown = (Option<SpriteSet>, Option<SpriteSet>, u32, [i32; 2]);
+
+/// How far outside the view a background sprite still counts (map pixels): the light is gathered
+/// up to 40 pixels from an object's feet, which may stand past the view's edge.
+const NEAR_VIEW: i32 = 96;
+
+/// The background sprites (.ba, .aba) the location shows now in or near `view` (map pixels), in
+/// the order it draws them. The others are left out: a large animation far away would be drawn
+/// anew at each of its steps for nothing.
+fn sprites_shown(view: [i32; 4]) -> Vec<Shown> {
+    let near = |set: Option<SpriteSet>, frame: u32, at: [i32; 2]| {
+        set.and_then(|s| s.frame(frame)).is_some_and(|(dims, _)| {
+            let (w, h) = ((dims & 0x7fff) as i32, (dims >> 16) as i32);
+            at[0] < view[2] + NEAR_VIEW && at[0] + w > view[0] - NEAR_VIEW && at[1] < view[3] + NEAR_VIEW && at[1] + h > view[1] - NEAR_VIEW
+        })
+    };
+    bridge::world::objects(4096)
+        .filter(|o| o.enabled().get() != 0)
+        .filter_map(|o| o.as_background_sprite())
+        .filter_map(|b| {
+            let colours = b.sprites().get().filter(|_| b.hidden().get() == 0);
+            Some((colours, b.depth_sprites().get(), b.frame().get()?.get(), [b.x().get()?.get(), b.y().get()?.get()]))
+        })
+        .filter(|&(colours, depths, frame, at): &Shown| near(colours.or(depths), frame, at))
+        .collect()
 }
 
 #[derive(Default)]
@@ -79,8 +147,8 @@ struct State {
     moved: Option<Duration>,
     /// A location was loaded: the mean starts over.
     reset: bool,
-    /// Each object's last light, for zoomed frames.
-    last: HashMap<WorldObject, [f32; 3]>,
+    /// Each object's last light (body, legs), for zoomed frames.
+    last: HashMap<WorldObject, ([f32; 3], [[f32; 3]; LEG_COLUMNS * LEG_ROWS])>,
 }
 
 thread_local! {
@@ -139,11 +207,24 @@ pub fn note_feet(object: Option<WorldObject>, x: f32, y: f32) {
     }
 }
 
-/// The scenery's light on this Direct3D draw (`vertices` in game pixels), if it is lit: a factor
-/// on its colours (in the game's colours' terms, not linear) and whether to show it alone
-/// (`--scenery-light-debug`). Lit: a triangle list from the game's mesh index list after a lit
-/// model's part was noted, not in F1's original look (whose 3D the original lit evenly).
-pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<([f32; 3], bool)> {
+/// The scenery's light on a draw: factors on its colours (in the game's colours' terms, not
+/// linear) for its body and over its legs, and whether to show the light alone
+/// (`--scenery-light-debug`).
+#[derive(Clone, Copy, Debug)]
+pub struct Light {
+    pub body: [f32; 3],
+    /// The legs' grid, row by row from the feet up, each row's columns left to right.
+    pub legs: [[f32; 3]; LEG_COLUMNS * LEG_ROWS],
+    /// The feet on screen (game pixels, before the world's shift) and the grid's spacing.
+    pub feet: [f32; 2],
+    pub spacing: [f32; 2],
+    pub debug: bool,
+}
+
+/// The scenery's light on this Direct3D draw (`vertices` in game pixels), if it is lit. Lit: a
+/// triangle list from the game's mesh index list after a lit model's part was noted, not in F1's
+/// original look (whose 3D the original lit evenly).
+pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     let s = crate::state();
     if !s.scenery_light || !PART.get() || kind != 4 || !is_mesh_index_list(index_at) {
         return None;
@@ -167,16 +248,26 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<([f32; 3],
         let mean = st.mean?.map(f32::exp);
         let at = at?;
         let place = [camera.x().get() as f32 + at[0], camera.y().get() as f32 + at[1]];
-        let (local, share) = st.cells.as_ref()?.gather(place, sigma, mean);
-        let light = if debug == 2 { [share; 3] } else { factor(local, mean, strength) };
+        let cells = st.cells.as_ref()?;
+        let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0) };
+        let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW));
+        let ground = cells.ground(place);
+        let legs: [[f32; 3]; LEG_COLUMNS * LEG_ROWS] = std::array::from_fn(|i| {
+            let (row, column) = (i / LEG_COLUMNS, i % LEG_COLUMNS);
+            let at = [place[0] + (column as f32 - (LEG_COLUMNS - 1) as f32 / 2.0) * LEG_SPACING.0, place[1] - row as f32 * LEG_SPACING.1];
+            let (local, share) = cells.pixels(at, ground, sigma, mean);
+            let own = if debug == 2 { [share; 3] } else { factor(local, mean, (strength * LEG_CONTRAST).min(1.0), LEG_LOW) };
+            let strength = 1.0 - row as f32 / LEG_ROWS as f32;
+            std::array::from_fn(|k| body[k] + (own[k] - body[k]) * strength)
+        });
         if let Some(o) = object {
             if st.last.len() < 256 || st.last.contains_key(&o) {
-                st.last.insert(o, light);
+                st.last.insert(o, (body, legs));
             }
         }
-        Some(light)
+        Some((body, legs))
     })?;
-    Some((light, debug != 0))
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0, LEG_SPACING.1], debug: debug != 0 })
 }
 
 impl State {
@@ -188,14 +279,15 @@ impl State {
         }
         let Some((key, w, h, pictures)) = crate::render::background_plane::map_for_light(self.cells.as_ref().map(|c| c.key)) else { return };
         if let Some((colours, depths)) = pictures {
-            self.cells = Some(Cells::new(key, w, h, &colours, &depths));
+            self.cells = Some(Cells::new(key, w, h, colours, depths));
             self.reset = true;
         }
-        let Some(cells) = &self.cells else { return };
+        let Some(cells) = &mut self.cells else { return };
         let camera = CAMERA;
         let at = [camera.x().get(), camera.y().get()];
-        let clip = [camera.clip_left().get(), camera.clip_top().get(), camera.clip_right().get() + 1, camera.clip_bottom().get() + 1];
-        let Some(view) = cells.mean([at[0] + clip[0], at[1] + clip[1], at[0] + clip[2], at[1] + clip[3]]) else { return };
+        let view = [at[0] + camera.clip_left().get(), at[1] + camera.clip_top().get(), at[0] + camera.clip_right().get() + 1, at[1] + camera.clip_bottom().get() + 1];
+        cells.show(sprites_shown(view));
+        let Some(view) = cells.mean(view) else { return };
         let view = view.map(|v| v.max(1e-4).ln());
         let rate = match (self.moved, self.mean) {
             (Some(t), Some(_)) if !self.reset => 1.0 - (-now.saturating_sub(t).as_secs_f32() / ADAPT_SECONDS).exp(),
@@ -210,33 +302,114 @@ impl State {
 
 impl Cells {
     /// The map (`w` × `h` game pixels: its 565 colours and its Z-buffer depths) shrunk into cells.
-    fn new(key: u64, w: usize, h: usize, colours: &[u16], depths: &[u16]) -> Cells {
-        let linear: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0).powf(2.2)).collect();
+    fn new(key: u64, w: usize, h: usize, colours: Vec<u16>, depths: Vec<u16>) -> Cells {
         let (width, height) = (w.div_ceil(CELL), h.div_ceil(CELL));
-        let mut cells = vec![[0.0f32; 5]; width * height];
-        for y in 0..h {
-            let row = &mut cells[(y / CELL) * width..][..width];
-            for x in 0..w {
-                let d = depths[y * w + x];
-                if d == u16::MAX {
-                    continue;
+        let map_pixels = (colours.clone(), depths.clone());
+        let mut cells = Cells { key, width, height, cells: vec![[0.0; 5]; width * height], map: (w, h), map_pixels, colours, depths, shown: Vec::new(), places: Vec::new() };
+        cells.fill([0, 0, w, h]);
+        cells
+    }
+
+    /// The cells touching `rect` (map pixels, the end exclusive) made from the pixels.
+    fn fill(&mut self, rect: [usize; 4]) {
+        let (w, h) = self.map;
+        for cy in rect[1] / CELL..rect[3].div_ceil(CELL) {
+            for cx in rect[0] / CELL..rect[2].div_ceil(CELL) {
+                let (xs, ys) = (cx * CELL..((cx + 1) * CELL).min(w), cy * CELL..((cy + 1) * CELL).min(h));
+                let pixels = (xs.len() * ys.len()) as f32;
+                let mut c = [0.0f32; 5];
+                for y in ys {
+                    for i in y * w + xs.start..y * w + xs.end {
+                        if self.depths[i] == u16::MAX {
+                            continue;
+                        }
+                        let rgb = rgb565(self.colours[i]);
+                        for k in 0..3 {
+                            c[k] += LINEAR[rgb[k] as usize];
+                        }
+                        c[3] += 1.0;
+                        c[4] += self.depths[i] as f32 / 65535.0;
+                    }
                 }
-                let [r, g, b] = rgb565(colours[y * w + x]);
-                let c = &mut row[x / CELL];
-                c[0] += linear[r as usize];
-                c[1] += linear[g as usize];
-                c[2] += linear[b as usize];
-                c[3] += 1.0;
-                c[4] += d as f32 / 65535.0;
+                self.cells[cy * self.width + cx] = c.map(|v| v / pixels);
             }
         }
-        // Sums into means times the share of pixels with a depth (edge cells hold fewer pixels).
-        for (i, c) in cells.iter_mut().enumerate() {
-            let (cx, cy) = (i % width, i / width);
-            let pixels = ((w - cx * CELL).min(CELL) * (h - cy * CELL).min(CELL)) as f32;
-            *c = c.map(|v| v / pixels);
+    }
+
+    /// Shows the background sprites `now`: where one came, went, moved or changed its frame, the
+    /// bare map again with every sprite there drawn over it, and the cells made anew.
+    fn show(&mut self, now: Vec<Shown>) {
+        if now == self.shown {
+            return;
         }
-        Cells { key, width, height, cells }
+        let places: Vec<_> = now.iter().map(|s| self.place(s)).collect();
+        let went = self.shown.iter().zip(&self.places).filter(|(s, _)| !now.contains(s));
+        let came = now.iter().zip(&places).filter(|(s, _)| !self.shown.contains(s));
+        let changed: Vec<[usize; 4]> = went.chain(came).filter_map(|(_, place)| *place).collect();
+        for rect in changed {
+            for y in rect[1]..rect[3] {
+                let row = y * self.map.0 + rect[0]..y * self.map.0 + rect[2];
+                self.colours[row.clone()].copy_from_slice(&self.map_pixels.0[row.clone()]);
+                self.depths[row.clone()].copy_from_slice(&self.map_pixels.1[row]);
+            }
+            for &(colours, depths, frame, at) in &now {
+                for (set, to) in [(colours, &mut self.colours), (depths, &mut self.depths)] {
+                    if let Some(f) = set.and_then(|s| guest_frame(s, frame)) {
+                        draw_over(to, self.map.0, &f, at, rect);
+                    }
+                }
+            }
+            self.fill(rect);
+        }
+        self.shown = now;
+        self.places = places;
+    }
+
+    /// The part of the map a sprite's frame covers (map pixels, the end exclusive), if any.
+    fn place(&self, &(colours, depths, frame, at): &Shown) -> Option<[usize; 4]> {
+        let f = guest_frame(colours.or(depths)?, frame)?;
+        let clamp = |v: i32, last: usize| v.clamp(0, last as i32) as usize;
+        let r = [clamp(at[0], self.map.0), clamp(at[1], self.map.1), clamp(at[0] + f.width as i32, self.map.0), clamp(at[1] + f.height as i32, self.map.1)];
+        (r[0] < r[2] && r[1] < r[3]).then_some(r)
+    }
+
+    /// The Z of the ground under map pixel `feet` (the cells'), if there is scenery there.
+    fn ground(&self, feet: [f32; 2]) -> Option<f32> {
+        let under = self.sample([feet[0] / CELL as f32, feet[1] / CELL as f32]);
+        (under[3] > 0.001).then(|| under[4] / under[3])
+    }
+
+    /// The light at map pixel `at` from the map's own pixels around it, nearer ones counting
+    /// more (`LEG_REACH`), each as much as its Z is within `sigma` of `ground`; `mean` makes up
+    /// for few. Also the share the scenery gave.
+    fn pixels(&self, at: [f32; 2], ground: Option<f32>, sigma: f32, mean: [f32; 3]) -> ([f32; 3], f32) {
+        let (map_width, h) = self.map;
+        let (rx, ry) = ((2.0 * LEG_REACH.0) as i32, (2.0 * LEG_REACH.1) as i32);
+        let (cx, cy) = (at[0].round() as i32, at[1].round() as i32);
+        let (mut sum, mut weight, mut near_all) = ([0.0f32; 3], 0.0f32, 0.0f32);
+        for y in cy - ry..=cy + ry {
+            for x in cx - rx..=cx + rx {
+                let (dx, dy) = ((x as f32 - at[0]) / LEG_REACH.0, (y as f32 - at[1]) / LEG_REACH.1);
+                let near = (-0.5 * (dx * dx + dy * dy)).exp();
+                near_all += near;
+                if x < 0 || y < 0 || x as usize >= map_width || y as usize >= h {
+                    continue;
+                }
+                let i = y as usize * map_width + x as usize;
+                if self.depths[i] == u16::MAX {
+                    continue;
+                }
+                let gate = ground.map_or(0.0, |g| (self.depths[i] as f32 / 65535.0 - g) / sigma);
+                let w = near * (-gate * gate).exp();
+                let rgb = rgb565(self.colours[i]);
+                for k in 0..3 {
+                    sum[k] += w * LINEAR[rgb[k] as usize];
+                }
+                weight += w;
+            }
+        }
+        let prior = LEG_PRIOR * near_all;
+        (std::array::from_fn(|k| (sum[k] + prior * mean[k]) / (weight + prior)), weight / (weight + prior))
     }
 
     /// The cells' values at `p` (in cells), between the four nearest (clamped at the edges).
@@ -268,20 +441,21 @@ impl Cells {
         (sum[3] > 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
     }
 
-    /// The light where an object stands at map pixel `feet`: the cells around it, nearer ones
+    /// The light where an object stands at map pixel `feet`, over `window`: its taps, nearer ones
     /// counting more, each as much as its Z is within `sigma` of the ground's under the feet;
     /// where little scenery is near in depth, `mean` makes up the rest. Also the share of the
     /// weight the scenery gave (for `--scenery-light-debug 2`).
-    fn gather(&self, feet: [f32; 2], sigma: f32, mean: [f32; 3]) -> ([f32; 3], f32) {
+    fn gather(&self, feet: [f32; 2], sigma: f32, mean: [f32; 3], window: &Window) -> ([f32; 3], f32) {
         let at = [feet[0] / CELL as f32, feet[1] / CELL as f32];
         let under = self.sample(at);
         let ground = (under[3] > 0.001).then(|| under[4] / under[3]);
         let (mut sum, mut weight, mut near_all) = ([0.0f32; 3], 0.0f32, 0.0f32);
-        for j in ROWS.0..=ROWS.1 {
-            for i in -ACROSS..=ACROSS {
-                let near = (-0.5 * ((i * i + (j + 1) * (j + 1)) as f32) / (REACH * REACH)).exp();
+        for j in window.rows.0..=window.rows.1 {
+            for i in -window.across..=window.across {
+                let (x, y) = (i as f32, j as f32 - window.centre);
+                let near = (-0.5 * (x * x + y * y) / (window.reach * window.reach)).exp();
                 near_all += near;
-                let c = self.sample([at[0] + i as f32, at[1] + j as f32]);
+                let c = self.sample([at[0] + i as f32 * window.step, at[1] + j as f32 * window.step]);
                 if c[3] <= 0.001 {
                     continue;
                 }
@@ -293,14 +467,32 @@ impl Cells {
                 weight += w * c[3];
             }
         }
-        let prior = 0.1 * near_all;
+        let prior = window.prior * near_all;
         (std::array::from_fn(|k| (sum[k] + prior * mean[k]) / (weight + prior)), weight / (weight + prior))
     }
 }
 
+/// The game's 8-bit colour values in linear light.
+static LINEAR: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2)));
+
 fn rgb565(p: u16) -> [u8; 3] {
     let (r, g, b) = ((p >> 11) & 31, (p >> 5) & 63, p & 31);
     [((r << 3) | (r >> 2)) as u8, ((g << 2) | (g >> 4)) as u8, ((b << 3) | (b >> 2)) as u8]
+}
+
+/// The opaque pixels of `frame`, its corner at `at`, over `pixels` (`width` a row), inside `rect`.
+fn draw_over(pixels: &mut [u16], width: usize, frame: &SpriteFrame, at: [i32; 2], rect: [usize; 4]) {
+    for y in rect[1]..rect[3] {
+        for x in rect[0]..rect[2] {
+            let (fx, fy) = (x as i32 - at[0], y as i32 - at[1]);
+            if fx < 0 || fy < 0 || fx as usize >= frame.width || fy as usize >= frame.height {
+                continue;
+            }
+            if let Some(p) = frame.pixels[fy as usize * frame.width + fx as usize] {
+                pixels[y * width + x] = p;
+            }
+        }
+    }
 }
 
 fn luminance(c: [f32; 3]) -> f32 {
@@ -308,11 +500,11 @@ fn luminance(c: [f32; 3]) -> f32 {
 }
 
 /// The factor on the game's colours for the light `local` against the mean `mean` (both linear):
-/// the brightness ratio to the power `strength`, limited, times the local colour's tint against
+/// the brightness ratio to the power `strength`, limited (`low` to the brightest), times the local colour's tint against
 /// the mean's, kept by `COLOUR` share and limited; in the game's colours' terms (gamma 2.2).
-fn factor(local: [f32; 3], mean: [f32; 3], strength: f32) -> [f32; 3] {
+fn factor(local: [f32; 3], mean: [f32; 3], strength: f32, low: f32) -> [f32; 3] {
     let (lr, lm) = (luminance(local).max(1e-4), luminance(mean).max(1e-4));
-    let f = (lr / lm).powf(strength).clamp(BRIGHTNESS.0, BRIGHTNESS.1);
+    let f = (lr / lm).powf(strength).clamp(low, BRIGHTNESS.1);
     let tint: [f32; 3] = std::array::from_fn(|k| 1.0 + ((local[k] / lr) / (mean[k] / lm).max(1e-3) - 1.0) * COLOUR);
     let l = luminance(tint).max(1e-4);
     std::array::from_fn(|k| (f * (tint[k] / l).clamp(TINT.0, TINT.1)).powf(1.0 / 2.2))
@@ -324,7 +516,7 @@ mod tests {
 
     #[test]
     fn light_as_the_mean_changes_nothing() {
-        let f = factor([0.2, 0.1, 0.05], [0.2, 0.1, 0.05], 0.5);
+        let f = factor([0.2, 0.1, 0.05], [0.2, 0.1, 0.05], 0.5, BRIGHTNESS.0);
         assert!(f.iter().all(|v| (v - 1.0).abs() < 1e-5), "{f:?}");
     }
 
@@ -332,10 +524,28 @@ mod tests {
     fn darker_and_brighter_places_stay_within_the_limits() {
         let mean = [0.1; 3];
         let (low, high) = (BRIGHTNESS.0.powf(1.0 / 2.2), BRIGHTNESS.1.powf(1.0 / 2.2));
-        assert!((factor([0.001; 3], mean, 0.5)[0] - low).abs() < 1e-5);
-        assert!((factor([10.0; 3], mean, 0.5)[0] - high).abs() < 1e-5);
+        assert!((factor([0.001; 3], mean, 0.5, BRIGHTNESS.0)[0] - low).abs() < 1e-5);
+        assert!((factor([10.0; 3], mean, 0.5, BRIGHTNESS.0)[0] - high).abs() < 1e-5);
         // Twice the mean's light, softened by the square root.
-        assert!((factor([0.2; 3], mean, 0.5)[0] - 2f32.sqrt().powf(1.0 / 2.2)).abs() < 1e-5);
+        assert!((factor([0.2; 3], mean, 0.5, BRIGHTNESS.0)[0] - 2f32.sqrt().powf(1.0 / 2.2)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_frame_is_drawn_over_the_map_inside_the_rectangle_only() {
+        let frame = SpriteFrame { width: 2, height: 2, pixels: vec![Some(7), None, Some(8), Some(9)] };
+        let mut map = vec![0u16; 16];
+        draw_over(&mut map, 4, &frame, [1, 1], [0, 0, 2, 4]);
+        assert_eq!(map, [0, 0, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_shadow_at_the_feet_reaches_the_legs_samples_not_past_its_edge() {
+        // Lit ground, black from x = 32 on, all at one depth.
+        let (w, h) = (64, 64);
+        let colours: Vec<u16> = (0..w * h).map(|i| if i % w < 32 { 0x8410 } else { 0 }).collect();
+        let cells = Cells::new(1, w, h, colours, vec![30000; w * h]);
+        let light = |x: f32| luminance(cells.pixels([x, 32.0], cells.ground([x, 32.0]), 0.05, [0.05; 3]).0);
+        assert!(light(37.0) < 0.05 * light(26.0), "{} {}", light(37.0), light(26.0));
     }
 
     #[test]
@@ -344,10 +554,10 @@ mod tests {
         let (w, h) = (32, 32);
         let colours: Vec<u16> = (0..w * h).map(|i| if i / w < 8 { 0xffff } else { 0x2104 }).collect();
         let depths: Vec<u16> = (0..w * h).map(|i| if i / w < 8 { (0.9 * 65535.0) as u16 } else { (0.5 * 65535.0) as u16 }).collect();
-        let cells = Cells::new(1, w, h, &colours, &depths);
+        let cells = Cells::new(1, w, h, colours, depths);
         let mean = [0.05; 3];
-        let (gated, _) = cells.gather([16.0, 28.0], 0.05, mean);
-        let (open, _) = cells.gather([16.0, 28.0], 100.0, mean);
+        let (gated, _) = cells.gather([16.0, 28.0], 0.05, mean, &BODY_WINDOW);
+        let (open, _) = cells.gather([16.0, 28.0], 100.0, mean, &BODY_WINDOW);
         assert!(luminance(gated) < luminance(open) * 0.5, "{gated:?} {open:?}");
     }
 }

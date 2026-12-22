@@ -2167,10 +2167,9 @@ impl Renderer {
     /// 2 lines, 3 line strip, 4 triangles, 5 strip, 6 fan), `states` the render states.
     /// `coverage`: the triangles (a list) whose pixels count as drawn over, when not the drawn
     /// ones (a smoothed mesh part: the game's own triangles, which hold its many small ones within
-    /// the margin; render/models/mod.rs). `light`: the scenery's light on it (scenery_light.rs),
-    /// a factor on its colours, and whether to show the factor alone (`--scenery-light-debug`).
+    /// the margin; render/models/mod.rs). `light`: the scenery's light on it (scenery_light.rs).
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>, light: Option<([f32; 3], bool)>) {
+    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>, light: Option<crate::render::scenery_light::Light>) {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
@@ -2262,7 +2261,9 @@ impl Renderer {
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
-        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4]);
+        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS]);
+        use crate::render::scenery_light::{LEG_COLUMNS, LEG_ROWS};
+        const LEGS: usize = LEG_COLUMNS * LEG_ROWS;
         // A font drawn with a blend that ignores the source's alpha (the status labels' additive
         // one) must be black outside its letters, as the game's texture is.
         let premultiplied = !(blend.enabled && matches!(blend.source, 5 | 6 | 11));
@@ -2273,8 +2274,23 @@ impl Renderer {
             _ => 0,
         };
         let (fill, outline) = font.as_ref().map_or(([1.0; 4], [1.0; 4]), |f| (f.fill, f.outline));
-        let light = light.map_or([1.0, 1.0, 1.0, 0.0], |([r, g, b], debug)| [r, g, b, debug as u32 as f32]);
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, light);
+        // The scenery's light (`Shading`'s `light`, `feet`, `scale`, `legs`): the body's and
+        // whether to show it alone; the feet (moved by the world's shift, as the vertices) and
+        // the legs' grid's spacing; game pixels per twin pixel; the legs' grid.
+        let (body, feet, scale, legs) = match light {
+            Some(l) => {
+                let [r, g, b] = l.body;
+                let shift = self.world().unwrap_or([0.0; 2]);
+                (
+                    [r, g, b, l.debug as u32 as f32],
+                    [l.feet[0] + shift[0], l.feet[1] + shift[1], l.spacing[0], l.spacing[1]],
+                    [cols() as f32 / self.size.0 as f32, H as f32 / self.size.1 as f32, 0.0, 0.0],
+                    l.legs.map(|[r, g, b]| [r, g, b, 0.0]),
+                )
+            }
+            None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS]),
+        };
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
