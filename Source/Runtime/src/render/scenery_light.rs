@@ -114,9 +114,12 @@ const RIM_DARK: f32 = 0.4;
 /// and which way where neither is (to the right).
 const RIM_LEAN: f32 = 4.0;
 const RIM_REST: f32 = 0.5;
-/// Its own colour, a cool white, and how much of the scenery's it takes.
-const RIM_COLOUR: [f32; 3] = [0.88, 0.96, 1.1];
-const RIM_TINT: f32 = 0.5;
+/// It takes the scenery's colour, a strong one deeper (each colour's share to the power of 1 plus up
+/// to this): on a line brighter than the backdrop the same colour looks pale, pink beside a
+/// dark red wall. A slight tint stays slight. And the most of one colour in it (white is 1 of
+/// each): red as bright to the eye as white glares.
+const RIM_DEPTH: f32 = 1.2;
+const RIM_MOST: f32 = 2.5;
 /// How fast it follows a character's surroundings, in seconds, so it glides as one walks.
 const RIM_SECONDS: f32 = 0.35;
 /// A body's height (game pixels) until its first frame has shown it.
@@ -664,10 +667,15 @@ fn rim(around: [[f32; 3]; RIM_WAYS], mean: [f32; 3]) -> [[f32; 3]; RIM_WAYS] {
         let (down, across) = way(i);
         let t = (((across * lean - down) / long - 0.1) / 0.8).clamp(0.0, 1.0);
         let facing = RIM_BEHIND + (1.0 - RIM_BEHIND) * t * t * (3.0 - 2.0 * t);
-        let l = luminance(around[i]);
-        let tint: [f32; 3] = std::array::from_fn(|k| RIM_COLOUR[k] * (1.0 - RIM_TINT) + (around[i][k] / l.max(1e-4)).min(2.0) * RIM_TINT * (l / (l + 0.1 * m)));
-        let white = luminance(tint).max(1e-4);
-        tint.map(|v| strength * facing * v / white)
+        // The colour beside this edge, its neighbours' joined in; the picture's where all is black.
+        let (before, after) = (around[(i + RIM_WAYS - 1) % RIM_WAYS], around[(i + 1) % RIM_WAYS]);
+        let near: [f32; 3] = std::array::from_fn(|k| 0.5 * around[i][k] + 0.25 * (before[k] + after[k]) + 0.01 * mean[k]);
+        let l = luminance(near).max(1e-6);
+        let most = near.iter().fold(1e-6f32, |a, &v| a.max(v));
+        let coloured = 1.0 - near.iter().fold(most, |a, &v| a.min(v)) / most;
+        let tint = near.map(|v| (v / l).powf(1.0 + RIM_DEPTH * coloured * coloured));
+        let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
+        tint.map(|v| strength * facing * v / over)
     })
 }
 
@@ -730,6 +738,17 @@ mod tests {
         assert!(light[7] > 0.8 && light[7] > 10.0 * light[3], "{light:?}");
         // Black surroundings leave some.
         assert!(luminance(rim([[0.0; 3]; RIM_WAYS], [0.1; 3])[6]) > 0.5);
+    }
+
+    #[test]
+    fn the_rim_light_has_the_colour_beside_it() {
+        // In red light it is red, in grey light grey, in black the picture's colour.
+        for (around, mean) in [([0.1, 0.005, 0.004], [0.05; 3]), ([0.0; 3], [0.1, 0.005, 0.004])] {
+            let [r, g, b] = rim([around; RIM_WAYS], mean)[7];
+            assert!(r > 5.0 * g && r > 5.0 * b, "{r} {g} {b}");
+        }
+        let [r, g, b] = rim([[0.05; 3]; RIM_WAYS], [0.05; 3])[7];
+        assert!((r - g).abs() < 1e-4 && (g - b).abs() < 1e-4, "{r} {g} {b}");
     }
 
     #[test]
