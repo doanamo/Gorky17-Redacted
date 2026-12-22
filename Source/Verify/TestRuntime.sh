@@ -3,7 +3,7 @@
 # differs.
 #
 # Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
-#   no group: smoke   the quick check after any change (~15 s): builds, unit tests (runtime, bridge, settings, save file, launcher), the bridge's
+#   no group: smoke   the quick check (~15 s): builds, unit tests (runtime, bridge, settings, save file, launcher), the bridge's
 #                     boundary (CheckBoundary.sh), the game function names (CheckFunctionNames.py), start to
 #                     WinMain, the main menu, a save loaded into the first location
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
@@ -24,7 +24,7 @@
 #   all      every group (smoke too), side by side (~45 s)
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
-# Run only the groups that test what changed; `all` at the end of a larger change or when asked.
+# Before a commit, run only the groups that test what changed, if any; `all` before a merge into main.
 # Default output folder: Build/Tests/Runtime (one subfolder per group).
 # Picture hashes are not committed: they change with the game's language and release, not only
 # with our code. Each run records them in <out>/values/<group>.txt; `--baseline Dir` compares
