@@ -40,13 +40,13 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // the light gives way to the body's within one more row. `scale.xy`: game pixels per twin pixel.
 // `rim`: the light around it (linear) in RIM_WAYS directions, the first right, then clockwise,
 // used where `scale.z` is 1: the specular colour is then the surface's direction (right, down,
-// toward the viewer; 0 to 1 for -1 to 1).
+// toward the viewer; 0 to 1 for -1 to 1), its alpha the vertex's share of `glow`, the game's own.
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_WAYS 8
 #define RIM_SHEEN 0.22
 #define RIM_WIDTH 2.0
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim[RIM_WAYS]; };
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim[RIM_WAYS]; float4 glow; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -111,8 +111,9 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
             default: c = float4(c.rgb * t.rgb, s.texture_alpha != 0 ? t.a : c.a); // modulate
         }
     }
-    if (s.specular != 0 && s.scale.z == 0.0) c.rgb += in.specular.rgb;
+    // Without the game's specular colour, a flash: the rim light doesn't take part in it.
     float3 light = scenery_light(s, in.position.xy), own = c.rgb;
+    if (s.specular != 0) c.rgb += s.scale.z == 0.0 ? in.specular.rgb : s.glow.rgb * in.specular.a;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
     if (s.scale.z != 0.0) {
         // None where the scenery's shadow lies on the figure (`light`, here linear), as on a leg

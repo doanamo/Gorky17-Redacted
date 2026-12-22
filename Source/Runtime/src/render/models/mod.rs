@@ -439,7 +439,7 @@ fn log_layout(layout: &Layout) {
 /// At each Direct3D draw (ddraw.rs): the smoothed triangles in place of a mesh part's, or None to
 /// draw as given. Only the first draw after a part, from the game's index list, with one triangle
 /// per visible face, and a draw straight after it of the same triangles (an effect pass, `Repeat`).
-pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32, normals: bool) -> Option<(Vec<Vertex>, Vec<u16>)> {
+pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32, normals: Option<[f32; 4]>) -> Option<(Vec<Vertex>, Vec<u16>)> {
     if !on() {
         return None;
     }
@@ -538,7 +538,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
                 layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.corner, steps));
             }
-            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep), normals && st.smooth_loop)
+            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep), normals.filter(|_| st.smooth_loop))
         })
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.
@@ -1751,11 +1751,15 @@ impl ViewNormals {
 
     /// Face `f`'s corners' directions as colours (`pack`): red right, green down, blue toward the
     /// viewer, each from -1 (0) to 1 (255). Blended across the face they get shorter; the shader
-    /// makes them unit vectors again.
-    fn corners(&self, shade: &ShadeLayout, f: usize) -> [[f32; 4]; 3] {
-        shade.group[f].map(|g| {
-            let [right, down, toward] = self.0[g as usize].map(|v| v * 127.5 + 127.5);
-            [toward, down, right, 255.0]
+    /// makes them unit vectors again. In the alpha the share of `glow` (the brightest of the draw's
+    /// specular colour) in the corners' own colours, `specular`: a flash is one colour, more or
+    /// less of it.
+    fn corners(&self, shade: &ShadeLayout, f: usize, specular: &[[f32; 4]; 3], glow: [f32; 4]) -> [[f32; 4]; 3] {
+        let long = glow[0] * glow[0] + glow[1] * glow[1] + glow[2] * glow[2];
+        std::array::from_fn(|k| {
+            let [right, down, toward] = self.0[shade.group[f][k] as usize].map(|v| v * 127.5 + 127.5);
+            let share = if long > 0.0 { (0..3).map(|i| specular[k][i] * glow[i]).sum::<f32>() / long } else { 0.0 };
+            [toward, down, right, 255.0 * share]
         })
     }
 }

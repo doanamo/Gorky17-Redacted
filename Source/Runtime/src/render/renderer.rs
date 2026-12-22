@@ -2261,7 +2261,7 @@ impl Renderer {
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
         #[repr(C)]
-        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [[f32; 4]; RIM_WAYS]);
+        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [[f32; 4]; RIM_WAYS], [f32; 4]);
         use crate::render::scenery_light::{LEG_COLUMNS, LEG_ROWS, RIM_WAYS};
         const LEGS: usize = LEG_COLUMNS * LEG_ROWS;
         // A font drawn with a blend that ignores the source's alpha (the status labels' additive
@@ -2292,7 +2292,9 @@ impl Renderer {
             }
             None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS], [[0.0; 4]; RIM_WAYS]),
         };
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, rim);
+        let [r, g, b] = light.map_or([0.0; 3], |l| l.glow);
+        let glow = [r, g, b, 0.0];
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, rim, glow);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;

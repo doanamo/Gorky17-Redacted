@@ -336,6 +336,9 @@ pub struct Light {
     /// The light from the scenery around the object, for its edges (`RIM_WAYS`), linear, where
     /// the vertices carry the surface's directions (`models::refine`).
     pub rim: Option<[[f32; 3]; RIM_WAYS]>,
+    /// The brightest of the game's specular colour on the draw (a flash), from 0 to 1: with a rim
+    /// light the vertices hold only their share of it.
+    pub glow: [f32; 3],
     /// What to show: 0 the picture, 1 the light alone, 2 the rim light alone.
     pub debug: u32,
 }
@@ -344,6 +347,11 @@ impl Light {
     /// The same for a draw whose vertices don't tell which way its surface faces.
     pub fn without_rim(self) -> Light {
         Light { rim: None, ..self }
+    }
+
+    /// The same with `glow` as a colour's bytes (blue first).
+    pub fn with_glow(self, [b, g, r, _]: [u8; 4]) -> Light {
+        Light { glow: [r, g, b].map(|v| v as f32 / 255.0), ..self }
     }
 }
 
@@ -419,7 +427,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         }
         Some((body, legs, rim))
     })?;
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0, LEG_SPACING.1], rim: s.rim_light.then_some(light.2), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0, LEG_SPACING.1], rim: s.rim_light.then_some(light.2), glow: [0.0; 3], debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {
