@@ -137,6 +137,8 @@ struct Part {
     /// Its own sharp-edge angle (degrees) instead of `--smooth-crease`: a model named in
     /// `SMOOTH_MODELS`.
     crease: Option<f32>,
+    /// Its level edges' own sharp angle (`Named::ring`).
+    ring: Option<f32>,
     /// Its own `--smooth-keep` (Loop), from `SMOOTH_MODELS`.
     keep: Option<f32>,
     /// Texture corners this close joined where faces meet (`weld_uv`), from `SMOOTH_MODELS`.
@@ -260,7 +262,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     // the models named.
     let named = named_model();
     let smoothed = named.is_some() || BODY.get() && smoothed_object(object);
-    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), ..p })) } else { None });
+    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), ring: named.and_then(|x| x.ring), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), ..p })) } else { None });
 }
 
 /// The settings of the model drawing, a body's or an item's, if it is named in `SMOOTH_MODELS`.
@@ -362,6 +364,9 @@ struct Named {
     name: &'static str,
     /// Its sharp-edge angle (degrees; `--smooth-crease`).
     crease: Option<f32>,
+    /// Level edges (the same model height, y, at both ends) are sharp from this angle (degrees;
+    /// None: as the others).
+    ring: Option<f32>,
     /// Loop's size correction (`--smooth-keep`).
     keep: Option<f32>,
     /// Texture corners this close joined where faces meet (`weld_uv`; None: not joined).
@@ -398,13 +403,14 @@ struct Named {
 /// The Hornet impales with its sting (`hornet`), which was rounded off to a blunt nose: the points
 /// of the sting and the feet (edges 9–13° from their middle; the next sharpest is at 48°) stay put.
 /// The oxygen cylinders (`butlatlen`, an item in the port): two six-sided bottles. 80°: their sides
-/// (60° apart), shoulders and necks round, their bottoms (90°) and the valves' tops stay edges.
+/// (60° apart) round, their bottoms (90°) stay edges; and level edges from 30°, or the shoulders
+/// (45°) and necks (67°) swell into a dome, and with less size correction the bottles thin out.
 const SMOOTH_MODELS: [Named; 5] = [
-    Named { name: "beczka", crease: Some(60.0), keep: None, weld: Some(0.02), corner: None, spike: None },
-    Named { name: "sfinks", crease: Some(90.0), keep: Some(1.0), weld: None, corner: None, spike: None },
-    Named { name: "ponton", crease: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None },
-    Named { name: "hornet", crease: None, keep: None, weld: None, corner: None, spike: Some(25.0) },
-    Named { name: "butlatlen", crease: Some(80.0), keep: None, weld: None, corner: None, spike: None },
+    Named { name: "beczka", crease: Some(60.0), ring: None, keep: None, weld: Some(0.02), corner: None, spike: None },
+    Named { name: "sfinks", crease: Some(90.0), ring: None, keep: Some(1.0), weld: None, corner: None, spike: None },
+    Named { name: "ponton", crease: None, ring: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None },
+    Named { name: "hornet", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(25.0) },
+    Named { name: "butlatlen", crease: Some(80.0), ring: Some(30.0), keep: None, weld: None, corner: None, spike: None },
 ];
 
 /// Whether a model is named in `SMOOTH_MODELS`: as an item on the ground it is a large, rounded
@@ -458,7 +464,7 @@ fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
     }
     let ((a, ta), (b, tb)) = (crate::render::shadows::map::transform_values(VIEW_TRANSFORM), crate::render::shadows::map::transform_values(MESH_TRANSFORM));
     let transform = Transform { a, ta, b, tb };
-    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None, weld: None, corner: None, spike: None })
+    Some(Part { list: place(list), faces, transform, perspective, crease: None, ring: None, keep: None, weld: None, corner: None, spike: None })
 }
 
 /// `--log-smooth`: how finely a new layout is cut (some parts, the feet and
@@ -582,7 +588,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             let ids = ids_hash(faces);
             let steps = st.smooth_steps;
             if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
-                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.corner, part.spike, steps));
+                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.ring, part.corner, part.spike, steps));
             }
             loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
         })
