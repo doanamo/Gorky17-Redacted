@@ -6,7 +6,7 @@
 //! without a track of its own kept the battle summary's music (and the menu's, when loaded).
 //!
 //! **Here:** miles.rs tells where a track stops (`stopped`) and asks where one starts
-//! (`start_at`). The exploration tracks and the battles' go on from there, fading in while the track before fades out (audio.rs);
+//! (`start_at`). The exploration tracks and the battles' go on from there, fading in after the track before ends almost at once (audio.rs);
 //! every other track (menus, cutscenes, victory) starts from its beginning as before.
 //! `location_entered`, the hook on the first thing `change_location` asks about a location's
 //! music, says when to start afresh: every track after a save was loaded or a new game started,
