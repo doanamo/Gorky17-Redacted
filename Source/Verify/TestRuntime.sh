@@ -844,7 +844,7 @@ group_stun() {
 group_items() {
     local d="$out/items"; rm -rf "$d"; mkdir -p "$d"
     # item_list_update and item_list_draw (f_004b0f90, f_004b12f0) are replacement hooks
-    # (item_list.rs): the item list shows its items in a grid (5 rows, up to 3 columns, filled row by row). The
+    # (item_list.rs): the item list shows its items in a grid (4 or 5 rows, up to 3 columns, filled row by row). The
     # first hero of the battle save has 9 entries with its two ammo stacks: 5 rows, 2 columns.
     # BattleItemList.txt opens the list with the give button (frame 1010; ammo is listed only for a
     # give), moves onto the second column's third item (1110) and clicks it (1150): "Give
@@ -865,17 +865,18 @@ group_items() {
     run "$d/plain.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/PlainLoad"
     R="$d/plain.txt"
     expect "items: plain list ends at frame 1150" "$code" 4
-    expect "items: plain list without ammo"    "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 5 rows, 2 columns"
+    expect "items: plain list without ammo"    "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 4 rows, 2 columns"
     same "items: picture of the plain list" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
     # The plain list again with two vests given to the hero (save_repair.rs: Item_New): armour is
-    # left out like the ammo (7 entries); --no-usable-items-only lists all 10 (the vests one).
+    # left out like the ammo (7 entries); --no-usable-items-only lists all 10 (the vests one),
+    # in a third column, as two would leave no empty cell at the end.
     local vests="150;ammo ci_vest.s Sullivan 1;ammo ci_vest.s Sullivan 1"
     use_battle_save "$d/VestLoad"
     run "$d/vest.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/VestLoad" --repair-items "$vests"
-    expect "items: plain list without armour"  "$(grep -E '^gorky17: item list: ' "$d/vest.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 5 rows, 2 columns"
+    expect "items: plain list without armour"  "$(grep -E '^gorky17: item list: ' "$d/vest.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 4 rows, 2 columns"
     use_battle_save "$d/VestOrigLoad"
     run "$d/vest_orig.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/VestOrigLoad" --repair-items "$vests" --no-usable-items-only
-    expect "items: original list with armour"  "$(grep -E '^gorky17: item list: ' "$d/vest_orig.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "10 entries, 5 rows, 2 columns"
+    expect "items: original list with armour"  "$(grep -E '^gorky17: item list: ' "$d/vest_orig.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "10 entries, 4 rows, 3 columns"
     # Two fingers on the trackpad (scroll_pan.rs; ScrollPanels.txt, its comments say what each
     # step should do): the load menu, the inventory's bag and the item list, with 32 weapons more
     # for Sullivan so the bag and the list have more than they show. Each line: a list that took

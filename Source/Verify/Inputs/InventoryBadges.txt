@@ -22,7 +22,7 @@
 1150 move 165 445   # the item list button (the arrow right of the hand; 57 is the give button)
 1160 click left     # the item list opens
 1200 move 400 100   # off the panel
-1250 move 120 163   # onto the rifle, the first cell (the pistol is in the hand)
+1250 move 120 216   # onto the rifle, the first cell (the pistol is in the hand)
 1260 click left     # takes it in the hand (the list closes)
 1300 move 165 445   # the item list button
 1310 click left     # the item list opens again

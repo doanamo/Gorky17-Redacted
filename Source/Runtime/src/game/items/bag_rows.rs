@@ -11,8 +11,9 @@
 //!
 //! **Here** the rectangles are put in row order once at startup (entry `k` in row `k / 2`,
 //! column `k % 2`), and the bag's scroll bar counts rows: at each tick of the bag (before the
-//! game's `scroll_widget_update`) its range becomes the rows that don't fit the bag's current
-//! entries, and the bag's position as the game reads it is the row's first entry. The bar's
+//! game's `scroll_widget_update`) its range becomes the rows that don't fit, of the bag's current
+//! entries and an empty cell after them (scrolled to its end, the bag shows that nothing follows,
+//! as the item list does, item_list.rs), and the bag's position as the game reads it is the row's first entry. The bar's
 //! handle, track clicks, arrow keys and trackpad scrolling (scroll_pan.rs) all move whole rows.
 //! `--no-bag-rows` turns it off.
 
@@ -29,9 +30,10 @@ fn original_cell(k: u32) -> u32 {
     (k % COLUMNS as u32) * ROWS as u32 + k / COLUMNS as u32
 }
 
-/// The rows the scroll bar moves through for `count` entries: those that don't fit the bag.
+/// The rows the scroll bar moves through for `count` entries: those of the entries and the empty
+/// cell after them that don't fit the bag.
 fn scroll_rows(count: i32) -> i32 {
-    ((count - BAG_CELL_COUNT as i32).max(0) + COLUMNS - 1) / COLUMNS
+    ((count + 1 - BAG_CELL_COUNT as i32).max(0) + COLUMNS - 1) / COLUMNS
 }
 
 /// At startup: the bag's cell rectangles in row order.
@@ -130,9 +132,9 @@ mod tests {
     #[test]
     fn rows_that_do_not_fit() {
         assert_eq!(scroll_rows(0), 0);
-        assert_eq!(scroll_rows(16), 0);
+        assert_eq!(scroll_rows(15), 0);
+        assert_eq!(scroll_rows(16), 1);
         assert_eq!(scroll_rows(17), 1);
-        assert_eq!(scroll_rows(18), 1);
-        assert_eq!(scroll_rows(19), 2);
+        assert_eq!(scroll_rows(18), 2);
     }
 }

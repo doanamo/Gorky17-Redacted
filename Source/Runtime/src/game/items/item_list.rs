@@ -17,8 +17,10 @@
 //! pick it), closes the panel on a right click and answers whether the mouse is over the panel.
 //!
 //! **Here** both functions are replaced (hooks.rs), doing what the original does with the cells
-//! laid out in a grid that grows with the entries: up to 4 entries the original's four rows and
-//! one column; more, five rows, and one column for every five entries, at most `MAX_COLS`. A
+//! laid out in a grid that grows with the entries and always ends in an empty cell, so the player
+//! sees that nothing follows: as many columns as the entries and the empty cell need with
+//! five rows, at most `MAX_COLS`, then only the rows they need in those columns, at least the
+//! original's four (6 entries: two columns of four rows, the last empty). A
 //! row fills from left to right and the next one continues below, so the game's sorting reads in
 //! the same order, row by row, and the items keep their places as the grid scrolls. The panel
 //! grows to the right, and, with
@@ -28,8 +30,8 @@
 //! **mirrored** (the middle of the panel for the fifth row runs down, back up and down again, so it starts and ends in matching pixels), so the tiles meet in
 //! matching pixels and show no seam. The scroll bar moves to the right end and down to the
 //! panel's new bottom (its track grows by a row). With more entries than the grid holds it
-//! scrolls a whole row at a time (step = columns, range = the entries that do not fit, rounded up
-//! to whole rows). With four entries or fewer the panel is the original's, pixel for pixel.
+//! scrolls a whole row at a time (step = columns, range = the entries and the empty cell that do
+//! not fit, rounded up to whole rows). With three entries or fewer the panel is the original's, pixel for pixel.
 //!
 //! **Charges and ammo**: a weapon with charges (Shocker, Flame Thrower, ...) or one that fires
 //! ammo shows them in its cell the way the battle panel shows them for the weapon in hand
@@ -65,7 +67,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 /// The entries and columns last printed (--trace-game).
 static LAST: AtomicI32 = AtomicI32::new(0);
 
-/// The original's rows, and the most rows with many entries.
+/// The original's rows (the fewest here), and the most.
 const BASE_ROWS: i32 = 4;
 const MAX_ROWS: i32 = 5;
 /// The distance between rows of cells (the table's rows are 53 apart).
@@ -118,13 +120,25 @@ const FRAME_AMMO: u32 = 0x2c;
 const FRAME_COUNT: u32 = 0x2d;
 const FRAME_ZERO: u32 = 0x2e;
 
-fn rows(count: i32) -> i32 {
-    if count > BASE_ROWS { MAX_ROWS } else { BASE_ROWS }
+/// The cells `count` entries need: one each, and an empty one that shows where the list ends.
+fn cells(count: i32) -> i32 {
+    count + 1
 }
 
+/// The columns those cells need with the most rows.
 fn columns(count: i32) -> i32 {
-    let r = rows(count);
-    ((count + r - 1) / r).clamp(1, MAX_COLS)
+    ((cells(count) + MAX_ROWS - 1) / MAX_ROWS).clamp(1, MAX_COLS)
+}
+
+/// The rows they need in those columns.
+fn rows(count: i32) -> i32 {
+    let c = columns(count);
+    ((cells(count) + c - 1) / c).clamp(BASE_ROWS, MAX_ROWS)
+}
+
+/// The first entry shown with the list scrolled to its end (0 when all its cells fit).
+fn last_first(count: i32, slots: i32, cols: i32) -> i32 {
+    ((cells(count) - slots).max(0) + cols - 1) / cols * cols
 }
 
 /// The panel's grid and place for the entries it has now.
@@ -158,7 +172,7 @@ fn layout(this: ItemList, count: i32) -> Layout {
     scroll.y().set(l.y + SCROLL_DY);
     scroll.step().set(cols);
     let track = SCROLL_TRACK + ROW_PITCH * (rows - BASE_ROWS);
-    let max = if count > l.slots() { (count - l.slots() + cols - 1) / cols * cols } else { 0 };
+    let max = last_first(count, l.slots(), cols);
     if scroll.max().get() != max || scroll.track().get() != track {
         scroll.max().set(max);
         scroll.track().set(track);
@@ -532,14 +546,26 @@ pub fn draw(this: ItemList) -> Flow {
 
 #[cfg(test)]
 mod tests {
-    use super::{AREA_LEFT, CORNER_END, Layout, MAX_COLS, PITCH, columns, rows, source};
+    use super::{AREA_LEFT, CORNER_END, Layout, MAX_COLS, PITCH, columns, last_first, rows, source};
 
     #[test]
-    fn columns_follow_the_entries() {
-        // Four rows up to four entries, then five; one column at least, three at most.
-        let got: Vec<i32> = [0, 1, 4, 5, 6, 10, 11, 15, 16, 99].iter().map(|&n| columns(n)).collect();
-        assert_eq!(got, [1, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
-        assert_eq!([4, 5].map(rows), [4, 5]);
+    fn columns_and_rows_follow_the_entries() {
+        // One column at least, three at most, and no more rows than they need (four at least).
+        let got: Vec<i32> = [0, 1, 4, 5, 9, 10, 14, 15, 99].iter().map(|&n| columns(n)).collect();
+        assert_eq!(got, [1, 1, 1, 2, 2, 3, 3, 3, 3]);
+        assert_eq!([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 99].map(rows), [4, 5, 4, 4, 4, 5, 5, 4, 4, 5, 5]);
+    }
+
+    #[test]
+    fn the_list_ends_in_an_empty_cell() {
+        for count in 0..60 {
+            let (cols, slots) = (columns(count), columns(count) * rows(count));
+            let first = last_first(count, slots, cols);
+            // An empty cell at the end, and never more than a row of them scrolled to.
+            assert!(first + slots > count, "{count}");
+            assert!(first == 0 || first + slots - count <= cols, "{count}");
+        }
+        assert_eq!([14, 15, 17, 18, 34].map(|n| last_first(n, 15, 3)), [0, 3, 3, 6, 21]);
     }
 
     #[test]
