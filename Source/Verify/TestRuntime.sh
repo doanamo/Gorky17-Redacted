@@ -937,6 +937,16 @@ group_direct3d() {
     same_share() { python3 -I Tools/Analysis/Scripts/SameRegion.py "$1" "$2" "$3" "$4" "$5" "$6" | awk '/RESULT/ { split($4, s, "="); print (s[2] < 0.5 ? "differs" : "same") }'; }
     expect "wide shots: interface until Space" "$(same_share "${wide_shots[0]}" "${wide_shots[4]}" 0 1980 3840 180),$(same_share "${wide_shots[2]}" "${wide_shots[6]}" 0 1980 3840 180),$(same_share "${wide_shots[1]}" "${wide_shots[5]}" 0 704 1024 64),$(same_share "${wide_shots[3]}" "${wide_shots[7]}" 0 440 640 40)" "differs,differs,differs,differs"
     expect "wide shots: cursor until Space" "$(same_share "${wide_shots[0]}" "${wide_shots[4]}" 2700 680 60 40)" "differs"
+    # The original hardware look's shadows, the game's own, in a wide frame's picture and a 640
+    # one's (WideShadows.txt): under the characters in both. The rest that differs is their idle
+    # animation (about 7,000 pixels darker; with the shadow tiles left at the wide frame's width, 22,000).
+    local v
+    for v in 640 854; do
+        mkdir -p "$d/WideShadows$v"
+        run "$d/wide_shadows_$v.txt" --deterministic --skip-videos --skip-dialogues --metal --metal-scale 2 --widescreen-width "$v" --level 01__port_trabant --input Source/Verify/Inputs/WideShadows.txt --quit-after-frames 905 --saves "$d/WideShadows$v" &
+    done
+    wait
+    expect "wide frame: the hardware look's shadows in place" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d"/WideShadows{854,640}/Screenshots/*_hardware.bmp /dev/null 24 2>&1 | awk '/RESULT/ { split($2, n, "="); print (n[2] < 14000 ? "yes" : "no (" $2 ")") }')" "yes"
     # The battle started in the original's look (`start-look`, BattleStartOriginal.txt):
     # its frame 1200 is flipped as with the Software Renderer (no full-size GPU
     # picture saved with it, as in the look switch below), with no switch made.

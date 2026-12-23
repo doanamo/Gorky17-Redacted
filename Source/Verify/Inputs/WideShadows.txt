@@ -1,0 +1,4 @@
+# F3 (comparison_shots.rs) in the Trabant battle, its shadows on light ground (TestRuntime.sh,
+# direct3d group): run with --level 01__port_trabant. Format: input.rs, parse_script. Frames are
+# deterministic-run frames.
+900 key f3

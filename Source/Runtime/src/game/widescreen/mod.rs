@@ -487,12 +487,12 @@ pub fn before_draw() {
     ACTIVE.store(w, Ordering::Relaxed);
     set_projection(w);
     camera_centre_sync();
-    set_shadow_grid(w);
     set_below_map(w);
 }
 
 /// The 3D projection built for a frame `w` wide: its size (`PROJECTION_WIDTH`), the renderer
-/// object's width and the 3D picture's centre and scale (`set_view_x`). The port's drawing sets
+/// object's width, the 3D picture's centre and scale (`set_view_x`) and the game's shadow
+/// tiles (`set_shadow_grid`). The port's drawing sets
 /// them each frame (`before_draw`); the original's look sets them for its 640 frame
 /// (`look_switched`, `as_original`), where they otherwise stayed the wide frame's: the 3D
 /// characters stood half the extra width right of the scenery, or, zoomed in, apart from it.
@@ -511,6 +511,7 @@ fn set_projection(w: u32) {
         }
     }
     set_view_x(w);
+    set_shadow_grid(w);
 }
 
 /// How far the location's camera may scroll below the map's bottom while the panel is shown
@@ -528,7 +529,9 @@ fn set_below_map(w: u32) {
 /// The shadow tiles (Direct3D path): 64 cells, row by row, 8 to a row, each with its screen
 /// rectangle. `f_0040cf70` makes them once, when the shadow texture is created, for a 640 × 480
 /// screen (cells of 80 × 60 pixels); the casters are placed by the projection's width
-/// (`shadow_project_caster`), so a wider frame needs wider cells: the 8 columns spread over `w`.
+/// (`shadow_project_caster`), so a wider frame needs wider cells: the 8 columns spread over `w`. Set with the projection, for
+/// the original's 640 frame too: left at the wide frame's, the original hardware look's shadows
+/// were stretched and lay ever further right of the characters.
 fn set_shadow_grid(w: u32) {
     // Only once made (the software renderer never makes them): cell 0's right edge is 80.
     if SHADOW_CELLS.cell(0).right().get() <= 0.0 {
