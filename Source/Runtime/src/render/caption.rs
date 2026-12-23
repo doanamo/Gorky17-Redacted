@@ -67,13 +67,21 @@ fn darkened(colour: u16, by: f32) -> u16 {
     scale(colour >> 11, 31) << 11 | scale(colour >> 5 & 63, 63) << 5 | scale(colour & 31, 31)
 }
 
-/// The colour of a caption picture's text: its most frequent colour after its background's.
+/// How many of a caption picture's pixels have its text's colour at least: a few stray ones are
+/// brighter than the Polish release's text.
+const INK_PIXELS: usize = 16;
+
+/// The colour of a caption picture's text: the brightest that isn't a stray pixel's
+/// (`INK_PIXELS`). Not the most frequent: the English release's letters have a dark glow around
+/// them, whose nearly black colours cover far more than theirs.
 fn ink(pixels: &[Option<u16>], background: u16) -> Option<u16> {
     let mut counts = std::collections::HashMap::new();
     for &p in pixels.iter().flatten().filter(|&&p| p != background) {
         *counts.entry(p).or_insert(0usize) += 1;
     }
-    counts.into_iter().max_by_key(|&(colour, n)| (n, colour)).map(|(colour, _)| colour)
+    // Of 5, 6 and 5 bits a channel.
+    let brightness = |c: u16| 2 * (c >> 11) + (c >> 5 & 63) + 2 * (c & 31);
+    counts.into_iter().filter(|&(_, n)| n >= INK_PIXELS).map(|(colour, _)| colour).max_by_key(|&c| (brightness(c), c))
 }
 
 /// A video starts (`play_video_file`); its time counts from `clock_started`.
@@ -193,6 +201,15 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
 mod tests {
     use super::*;
     use ab_glyph::Font;
+
+    #[test]
+    fn the_ink_is_the_text_s_colour_not_its_glow_s_or_a_stray_pixel_s() {
+        let picture = |colours: &[(u16, usize)]| colours.iter().flat_map(|&(c, n)| std::iter::repeat_n(Some(c), n)).collect::<Vec<_>>();
+        // The commonest colours of the English and the Polish release's pictures.
+        assert_eq!(ink(&picture(&[(0, 18619), (0x0020, 1437), (0x0041, 1045), (0x1c71, 80), (0x1bcf, 74)]), 0), Some(0x1c71));
+        assert_eq!(ink(&picture(&[(0, 23964), (0x03ae, 499), (0x0020, 131), (0x1c71, 1), (0x1c30, 3)]), 0), Some(0x03ae));
+        assert_eq!(ink(&picture(&[(0, 25600)]), 0), None);
+    }
 
     #[test]
     fn the_caption_fades_as_the_game_s_quad() {
