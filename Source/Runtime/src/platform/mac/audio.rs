@@ -37,19 +37,38 @@ struct Voice {
     plays: u32,
     left: f32,
     right: f32,
-    /// Stopped: frames left of its fade-out (FADE long); None while it plays.
-    fading: Option<usize>,
-    /// Frames left of its fade-in (RESUME_FADE long), when it goes on from its middle.
+    /// Stopped: its fade-out; None while it plays.
+    fading: Option<FadeOut>,
+    /// Frames left of its fade-in (CROSSFADE long), when it goes on from its middle.
     rising: usize,
     /// One of the game's music tracks (Cmd+M silences those).
     music: bool,
 }
 
+/// A stopped voice's fade-out: frames left and its length (FADE, or CROSSFADE for music).
+#[derive(Clone)]
+struct FadeOut {
+    left: usize,
+    length: usize,
+}
+
 /// A stopped sound fades out over this many frames (10 ms) instead of ending mid-wave, which
 /// clicked (the game halts its click `keyaccept.wav` as soon as a save starts loading).
 const FADE: usize = 441;
-/// Frames (0.5 s) music that goes on where it stopped takes to fade in (resume_music.rs).
-const RESUME_FADE: usize = 22_050;
+/// Frames (0.8 s) of the music's crossfade: a stopped track fades out while one that goes on
+/// where it stopped fades in (resume_music.rs).
+const CROSSFADE: usize = 35_280;
+
+/// A stopped music track fades out over CROSSFADE instead of FADE (the setting `resume-music`, main.rs).
+pub static CROSSFADE_MUSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The volume `done` of the way (0-1) through the crossfade's rise: two different tracks, one
+/// rising and one falling this way, stay as loud together (their powers add up to 1), where
+/// straight fades would dip in the middle.
+fn crossfade_gain(done: f32) -> f32 {
+    (done * std::f32::consts::FRAC_PI_2).sin()
+}
+
 /// The id of voices fading out: no longer the game's sound (it may start the same handle again).
 const FADED: u32 = u32::MAX;
 
@@ -127,11 +146,13 @@ impl Mixer {
         }
     }
 
-    /// The voices `which` picks start their fade-out and stop being the game's sounds.
-    fn fade_out(&mut self, which: impl Fn(&Voice) -> bool) {
+    /// The voices `which` picks start their fade-out (music's `music_length` frames long) and stop
+    /// being the game's sounds.
+    fn fade_out(&mut self, music_length: usize, which: impl Fn(&Voice) -> bool) {
         for v in self.voices.iter_mut().filter(|v| v.id != FADED && which(v)) {
             v.id = FADED;
-            v.fading = Some(FADE);
+            let length = if v.music { music_length } else { FADE };
+            v.fading = Some(FadeOut { left: length, length });
         }
     }
 
@@ -154,14 +175,15 @@ impl Mixer {
             let frames = v.samples.len() / 2;
             for (k, frame) in out.chunks_mut(2).enumerate() {
                 let fade = match v.fading.as_mut() {
-                    Some(0) => return false,
-                    Some(n) => {
-                        *n -= 1;
-                        *n as f32 / FADE as f32
+                    Some(FadeOut { left: 0, .. }) => return false,
+                    Some(f) => {
+                        f.left -= 1;
+                        let level = f.left as f32 / f.length as f32;
+                        if f.length == CROSSFADE { crossfade_gain(level) } else { level }
                     }
                     None => 1.0,
                 } * if v.music { 1.0 - down(k + 1) } else { 1.0 }
-                    * (1.0 - v.rising as f32 / RESUME_FADE as f32);
+                    * if v.rising > 0 { crossfade_gain(1.0 - v.rising as f32 / CROSSFADE as f32) } else { 1.0 };
                 v.rising = v.rising.saturating_sub(1);
                 if v.at >= frames {
                     if v.plays == 1 || frames == 0 {
@@ -281,6 +303,11 @@ impl Audio {
         self.stream.is_some()
     }
 
+    /// How long stopped music fades out.
+    fn music_fade() -> usize {
+        if CROSSFADE_MUSIC.load(std::sync::atomic::Ordering::Relaxed) { CROSSFADE } else { FADE }
+    }
+
     fn voices(&self) -> std::sync::MutexGuard<'_, Mixer> {
         self.mixer.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -295,9 +322,9 @@ impl Audio {
         self.record_until(now);
         let mut m = self.voices();
         m.settle();
-        m.fade_out(|v| v.id == id);
+        m.fade_out(Self::music_fade(), |v| v.id == id);
         let at = (from.as_nanos() * crate::platform::mac::ffmpeg::MIX_RATE as u128 / 1_000_000_000) as usize;
-        let rising = if at > 0 { RESUME_FADE } else { 0 };
+        let rising = if at > 0 { CROSSFADE } else { 0 };
         m.voices.push(Voice { id, samples, at, plays, left, right, fading: None, rising, music });
     }
 
@@ -315,14 +342,14 @@ impl Audio {
         self.record_until(now);
         let mut m = self.voices();
         m.settle();
-        m.fade_out(|v| v.id == id);
+        m.fade_out(Self::music_fade(), |v| v.id == id);
     }
 
     pub fn stop_all(&mut self, now: std::time::Duration) {
         self.record_until(now);
         let mut m = self.voices();
         m.settle();
-        m.fade_out(|_| true);
+        m.fade_out(FADE, |_| true); // a video starts: no music over it
     }
 
     /// The game pauses (`true`, waiting in `WaitMessage`) or goes on (`false`): with the setting
@@ -443,7 +470,7 @@ mod tests {
         // A steady sound stopped: it falls to 0 over FADE frames, step by step, and is then gone.
         let mut m = Mixer::default();
         m.voices.push(Voice { id: 7, samples: Arc::new(vec![16384i16; 2 * 2000]), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None, rising: 0, music: false });
-        m.fade_out(|v| v.id == 7);
+        m.fade_out(FADE, |v| v.id == 7);
         let mut out = vec![0.0f32; 2 * (FADE + 10)];
         m.mix(&mut out);
         assert!((out[0] - 0.5 * (FADE - 1) as f32 / FADE as f32).abs() < 1e-6);
@@ -453,15 +480,23 @@ mod tests {
     }
 
     #[test]
-    fn resumed_music_fades_in() {
-        // A steady track going on from its middle rises to its volume over RESUME_FADE frames.
+    fn music_crossfades() {
+        // A steady track going on from its middle rises to its volume over CROSSFADE frames, and one
+        // stopped at the same time falls so that their powers always add up to the same.
         let mut m = Mixer::default();
-        m.voices.push(Voice { id: 1, samples: Arc::new(vec![16384i16; 2 * 1000]), at: 500, plays: 0, left: 1.0, right: 1.0, fading: None, rising: RESUME_FADE, music: true });
-        let mut out = vec![0.0f32; 2 * (RESUME_FADE + 10)];
+        m.voices.push(Voice { id: 1, samples: Arc::new(vec![16384i16; 2 * 1000]), at: 500, plays: 0, left: 1.0, right: 1.0, fading: None, rising: CROSSFADE, music: true });
+        let mut out = vec![0.0f32; 2 * (CROSSFADE + 10)];
         m.mix_music_off(&mut out, false);
         assert_eq!(out[0], 0.0);
         assert!(out.chunks(2).zip(out.chunks(2).skip(1)).all(|(a, b)| b[0] >= a[0] && b[0] - a[0] < 1e-4));
-        assert_eq!(out[2 * RESUME_FADE], 0.5);
+        assert_eq!(out[2 * CROSSFADE], 0.5);
+        let mut old = Mixer::default();
+        old.voices.push(Voice { id: 2, samples: Arc::new(vec![16384i16; 2 * 1000]), at: 0, plays: 0, left: 1.0, right: 1.0, fading: None, rising: 0, music: true });
+        old.fade_out(CROSSFADE, |v| v.id == 2);
+        let mut falling = vec![0.0f32; 2 * (CROSSFADE + 10)];
+        old.mix_music_off(&mut falling, false);
+        assert!(out.chunks(2).zip(falling.chunks(2)).all(|(a, b)| (a[0] * a[0] + b[0] * b[0] - 0.25).abs() < 1e-3));
+        assert!(old.voices.is_empty());
     }
 
     #[test]

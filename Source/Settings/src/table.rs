@@ -963,7 +963,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "resume-music",
         default: "true",
         kind: Kind::Switch,
-        description: "Continues the exploration music after a battle, and each side's battle music at its next turn, where it stopped. Off: as the original, they start from the beginning each time.",
+        description: "Continues the exploration music after a battle, and each side's battle music at its next turn, where it stopped, with a short crossfade. Off: as the original, they start from the beginning each time and change abruptly.",
     },
     Setting {
         section: "Soundtrack",
