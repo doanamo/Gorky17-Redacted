@@ -71,6 +71,8 @@ constant float3 RIM_TAPS[] = {
 // brightest at the outline, falling off from the first pixel. So the light follows the outline of
 // the whole figure, as wide on a thin arm as on a broad back and thinning where the outline turns
 // from the light; an arm before the body, a pocket or a fold has none. Another body in front is no outline.
+// A held weapon (an odd number, its holder's the even one before) belongs to the figure's outline,
+// but has its own too, so a gun held before the body is lit along its length.
 static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at) {
     constexpr sampler nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
     float2 size = float2(outlines.get_width(), outlines.get_height());
@@ -86,7 +88,9 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at)
         // The four texels around it, blended: single ones would show as steps in the line.
         float2 f = fract(p - 0.5);
         uint4 t = outlines.gather(nearest, p / size);
-        float4 outside = float4((t >> 24) != own && ((t >> 24) == 0 || (t & 0xffffff) > front));
+        uint4 whose = t >> 24;
+        bool4 inside = (own & 1) != 0 ? whose == own : (whose >> 1) == (own >> 1);
+        float4 outside = float4(!inside && ((t >> 24) == 0 || (t & 0xffffff) > front));
         float2 row = mix(outside.wx, outside.zy, f.x);
         open += w * mix(row.x, row.y, f.y);
         all += w;

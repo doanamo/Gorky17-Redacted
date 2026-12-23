@@ -130,6 +130,9 @@ const RIM_BESIDE: f32 = 0.007;
 const RIM_BRIGHT: f32 = 0.028;
 /// How far it reaches into the body (game pixels): faint, and a little wider close to the light.
 const RIM_WIDTH: (f32, f32) = (3.0, 3.6);
+/// How wide a held weapon's is, as a share of its character's: a gun is hardly wider than the
+/// body's rim, which turned it into a white stick.
+const WEAPON_RIM_WIDTH: f32 = 0.5;
 /// The light reaching a character (`Surroundings::reach`) between which the rim goes from none to
 /// faint, and from faint to full.
 const RIM_DIM: (f32, f32) = (0.04, 0.12);
@@ -304,6 +307,27 @@ pub struct Rim {
     pub width: f32,
     /// How tall the body is, in game pixels.
     pub tall: f32,
+    /// It falls on the weapon in the character's hands, which has an outline of its own.
+    pub weapon: bool,
+}
+
+impl Rim {
+    /// A character's rim light as it falls on this model of it; an item has none.
+    fn on(self, kind: Kind) -> Rim {
+        match kind {
+            Kind::Body => self,
+            Kind::Weapon => Rim { width: self.width * WEAPON_RIM_WIDTH, weapon: true, ..self },
+            Kind::Item => Rim { colour: [0.0; 3], ..self },
+        }
+    }
+}
+
+/// A lit model.
+#[derive(Clone, Copy)]
+enum Kind {
+    Body,
+    Weapon,
+    Item,
 }
 
 /// The body's light, the legs' and the rim's.
@@ -336,8 +360,8 @@ thread_local! {
     static LIT_MODEL: Cell<bool> = const { Cell::new(false) };
     /// The character whose body it is.
     static CHARACTER: Cell<Option<Character>> = const { Cell::new(None) };
-    /// It is a body: the weapon in its hands and an item have no rim light of their own.
-    static BODY: Cell<bool> = const { Cell::new(false) };
+    /// What it is, which decides its rim light.
+    static KIND: Cell<Kind> = const { Cell::new(Kind::Item) };
     /// Its object: a character's own body its character, else the location's object drawing
     /// (the weapon in a character's hands: the character).
     static OBJECT: Cell<Option<WorldObject>> = const { Cell::new(None) };
@@ -374,7 +398,11 @@ pub fn note_model() {
     if on() {
         let from = caller();
         LIT_MODEL.set(CURRENT_SCREEN.get() == SCREEN_LOCATION && [BODY_DRAW, WEAPON_DRAW, ITEM_DRAW, ITEM_PULSE_DRAW].contains(&from));
-        BODY.set(from == BODY_DRAW);
+        KIND.set(match from {
+            BODY_DRAW => Kind::Body,
+            WEAPON_DRAW => Kind::Weapon,
+            _ => Kind::Item,
+        });
         CHARACTER.set(if from == BODY_DRAW { body_owner() } else { None });
         OBJECT.set(if from == BODY_DRAW { CHARACTER.get().map(|c| c.object()) } else { DRAWING_OBJECT.get() });
     }
@@ -498,7 +526,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             // Eased from the frame before's; where it stands is already.
             let from = last.map_or(now, |l| l.light.2);
             let ease = |a: f32, b: f32| a + (b - a) * st.follow;
-            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height) };
+            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height), weapon: false };
         }
         let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW, spread));
         let ground = cells.ground(place);
@@ -529,7 +557,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         }
         Some((body, legs, lit))
     })?;
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], rim: object.filter(|_| s.rim_light).map(|o| (if BODY.get() { light.2 } else { Rim { colour: [0.0; 3], ..light.2 } }, o)), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], rim: object.filter(|_| s.rim_light).map(|o| (light.2.on(KIND.get()), o)), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {
@@ -928,7 +956,7 @@ fn rim(around: [[f32; 3]; RIM_WAYS], reach: f32, from: [f32; 2]) -> Rim {
     let faint = RIM_FAINT * smoothstep(RIM_DIM, reach) * (1.0 - (-l / RIM_BESIDE).exp());
     let strength = faint + (RIM_FULL - RIM_FAINT) * near_light * (1.0 - (-(l / RIM_BRIGHT).powi(2)).exp());
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
-    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light, tall: 0.0 }
+    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light, tall: 0.0, weapon: false }
 }
 
 /// The factor on the game's colours for the light `local` against the mean `mean` (both linear):

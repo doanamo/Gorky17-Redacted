@@ -806,7 +806,7 @@ pub struct Renderer {
     /// The Z-buffer read for the shadow pass (`scenery_values`), kept between frames.
     scenery_scratch: Vec<u16>,
     /// The outlines the rim light follows (`draw_outlines`): the open pass's objects (their
-    /// place is their number less 1) and draws, the texture they go into with its depths.
+    /// place gives their number, `outline_number`) and draws, the texture they go into with its depths.
     outline_objects: Vec<WorldObject>,
     outline_draws: Vec<OutlineDraw>,
     outlines: Option<Texture>,
@@ -1436,9 +1436,9 @@ impl Renderer {
         }
     }
 
-    /// The number of `object` among the open pass's outlines, from 1 (0: no room for more), and
-    /// their texture made if needed.
-    fn outline_number(&mut self, object: WorldObject) -> u32 {
+    /// The number of `object` among the open pass's outlines, even, or of the weapon in its hands,
+    /// one more (0: no room for more), and their texture made if needed.
+    fn outline_number(&mut self, object: WorldObject, weapon: bool) -> u32 {
         let (w, h) = (self.size.0 as usize, self.size.1 as usize);
         if self.outlines.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
             self.outlines_depth = texture(&self.device, MTLPixelFormat::Depth32Float, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Memoryless).ok();
@@ -1451,7 +1451,7 @@ impl Renderer {
             self.outline_objects.push(object);
             self.outline_objects.len() - 1
         });
-        if at < 255 { at as u32 + 1 } else { 0 }
+        if at < 127 { 2 * (at as u32 + 1) + weapon as u32 } else { 0 }
     }
 
     /// The bodies with a rim light the ended pass drew, into `outlines` (`fragment_outline`), in
@@ -2601,7 +2601,7 @@ impl Renderer {
         // the legs' grid's spacing; game pixels per twin pixel and the object's number among the
         // pass's outlines, 0 without a rim light; the legs' grid.
         let (rim, number) = match light.and_then(|l| l.rim) {
-            Some((rim, object)) => (rim, self.outline_number(object)),
+            Some((rim, object)) => (rim, self.outline_number(object, rim.weapon)),
             None => Default::default(),
         };
         let (body, feet, mut scale, legs) = match light {
