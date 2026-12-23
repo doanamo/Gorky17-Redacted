@@ -58,8 +58,8 @@ const FADE: usize = 441;
 /// Frames (0.15 s) a stopped music track takes to fade out with the setting `resume-music`: it
 /// ends almost at once, but not as a cut.
 const MUSIC_STOP: usize = 6_615;
-/// Frames (1.5 s) music that goes on where it stopped takes to fade in (resume_music.rs).
-const MUSIC_RISE: usize = 66_150;
+/// Frames (0.75 s) music that goes on where it stopped takes to fade in (resume_music.rs).
+const MUSIC_RISE: usize = 33_075;
 
 /// A stopped music track fades out over MUSIC_STOP instead of FADE (the setting `resume-music`, main.rs).
 pub static SOFT_MUSIC_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn music_stops_soon_and_rises_gently() {
         // A steady track going on from its middle rises to its volume over MUSIC_RISE frames, gently
-        // at both ends; one stopped at the same time is gone after MUSIC_STOP, before the other is heard.
+        // at both ends; one stopped at the same time is gone after MUSIC_STOP, while the other is still faint.
         let mut m = Mixer::default();
         m.voices.push(Voice { id: 1, samples: Arc::new(vec![16384i16; 2 * 1000]), at: 500, plays: 0, left: 1.0, right: 1.0, fading: None, rising: MUSIC_RISE, music: true });
         let mut out = vec![0.0f32; 2 * (MUSIC_RISE + 10)];
@@ -495,7 +495,7 @@ mod tests {
         let mut falling = vec![0.0f32; 2 * (MUSIC_STOP + 10)];
         old.mix_music_off(&mut falling, false);
         assert!(falling.chunks(2).zip(falling.chunks(2).skip(1)).all(|(a, b)| b[0] <= a[0] && a[0] - b[0] < 1e-4));
-        assert!(out[2 * MUSIC_STOP] < 0.02);
+        assert!(out[2 * MUSIC_STOP] < 0.06);
         assert!(old.voices.is_empty());
     }
 
