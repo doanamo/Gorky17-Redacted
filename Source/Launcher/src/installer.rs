@@ -87,7 +87,7 @@ pub fn extract(installer: &Path, target: &Path) -> Result<String, String> {
     if !target.join("gorky17.exe").is_file() {
         return Err(format!("The installer was extracted into {}, but it holds no gorky17.exe: is it GOG's Gorky 17 installer?", target.display()));
     }
-    Ok(format!("Extracted the game ({}) into {}.", settings::release::language_name(&language), target.display()))
+    Ok(format!("Extracted the game ({}) into {}", settings::release::language_name(&language), target.display()))
 }
 
 /// Extracts on a thread of its own (it takes a while); the result comes on the channel.
