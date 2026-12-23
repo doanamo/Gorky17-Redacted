@@ -356,6 +356,26 @@ impl Skin {
     }
 }
 
+/// A bar filled up to `fraction` (0 to 1) with the percentage over it, in the game's field frame, or
+/// a plain one while there is no `skin`.
+pub fn progress_bar(ui: &mut Ui, skin: Option<&Skin>, fraction: f32) {
+    let bar = |ui: &mut Ui| {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(320.0, 24.0), egui::Sense::hover());
+        if skin.is_none() {
+            ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, TAN.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+        }
+        let room = rect.shrink(4.0);
+        let filled = Rect::from_min_size(room.min, egui::vec2(room.width() * fraction.clamp(0.0, 1.0), room.height()));
+        ui.painter().rect_filled(filled, 0.0, DARK_TAN);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format!("{:.0}%", fraction * 100.0), egui::TextStyle::Body.resolve(ui.style()), Color32::WHITE);
+        response
+    };
+    match skin {
+        Some(skin) => skin.framed(ui, Look::Field, FIELD, bar),
+        None => bar(ui),
+    };
+}
+
 /// egui's own look, to go with the game's frames: its widgets draw no frames (`Skin::framed` does),
 /// only a light over those the pointer is on.
 pub fn visuals() -> egui::Visuals {

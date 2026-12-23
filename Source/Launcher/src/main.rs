@@ -157,10 +157,8 @@ struct Launcher {
     /// What is typed as the game's folder on the screen that asks for it, and what is wrong with it.
     asked_folder: String,
     asked_error: Option<String>,
-    /// The extraction from GOG's installer while it runs: its result comes here (installer.rs).
-    extracting: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
-    /// The folder it extracts into, which becomes the game folder once it is done.
-    extracted: Option<PathBuf>,
+    /// The extraction from GOG's installer while it runs (installer.rs).
+    extracting: Option<installer::Extraction>,
 }
 
 impl Launcher {
@@ -209,7 +207,6 @@ impl Launcher {
             picked_turns: HashMap::new(),
             row_heights: HashMap::new(),
             extracting: None,
-            extracted: None,
             ctx: ctx.clone(),
             skin: None,
             skin_error: None,
@@ -342,7 +339,7 @@ impl Launcher {
                 }
             });
             ui.add_space(12.0);
-            self.installer_ui(ui);
+            self.installer_ui(ui, None);
             if let Some(error) = &self.asked_error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
@@ -511,7 +508,7 @@ impl Launcher {
                 Err(e) => ui.colored_label(ui.visuals().error_fg_color, e),
             };
             if entry.name == "game-folder" {
-                self.installer_ui(ui);
+                self.installer_ui(ui, Some(skin));
             }
             ui.add_space(8.0);
         }
@@ -550,35 +547,35 @@ impl Launcher {
             Err(e) => return self.status = Some((e, true)),
         };
         let Some(setup) = rfd::FileDialog::new().set_title("Choose GOG's installer (setup_gorky_17_….exe)").add_filter("GOG installer", &["exe"]).pick_file() else { return };
-        self.extracted = Some(target.clone());
-        self.extracting = Some(installer::start(setup, target));
+        self.extracting = Some(installer::Extraction::start(setup, target));
         self.status = None;
         self.asked_error = None;
     }
 
-    /// While the extraction runs: a note that it does; then its result.
-    fn installer_ui(&mut self, ui: &mut egui::Ui) {
-        if let Some(receiver) = &self.extracting {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    self.extracting = None;
-                    if let (Ok(_), Some(folder)) = (&result, self.extracted.take()) {
-                        self.set("game-folder", &relative(&self.root, &folder));
-                    }
-                    self.status = Some(match result {
-                        Ok(note) => (note, false),
-                        Err(e) => (e, true),
-                    });
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Extracting the game from the installer…");
-                    });
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.extracting = None,
-            }
+    /// Follows a running extraction, whatever tab is shown; once it is done, its folder becomes the
+    /// game folder.
+    fn poll_extraction(&mut self, ctx: &egui::Context) {
+        let Some(extraction) = &mut self.extracting else { return };
+        let Some(result) = extraction.poll() else {
+            // innoextract tells how far it is about ten times a second.
+            return ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        };
+        let folder = std::mem::take(&mut extraction.target);
+        self.extracting = None;
+        if result.is_ok() {
+            self.set("game-folder", &relative(&self.root, &folder));
+        }
+        self.status = Some(match result {
+            Ok(note) => (note, false),
+            Err(e) => (e, true),
+        });
+    }
+
+    /// How far a running extraction is.
+    fn installer_ui(&self, ui: &mut egui::Ui, skin: Option<&Skin>) {
+        if let Some(extraction) = &self.extracting {
+            ui.label("Extracting the game from the installer…");
+            skin::progress_bar(ui, skin, extraction.progress);
         }
     }
 
@@ -871,6 +868,7 @@ fn range_hint(kind: Kind) -> String {
 
 impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_extraction(ui.ctx());
         let Some(skin) = self.skin.clone() else { return self.ask_ui(ui) };
         let skin = &*skin;
         skin.backdrop(ui, ui.max_rect());

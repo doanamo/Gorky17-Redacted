@@ -7,8 +7,9 @@
 //! The installer's own list of languages (de, en, es, fr, pl, ru) is only for its screens.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 
 /// Where the game is extracted while no game folder is chosen, in the project's folder (as the
@@ -65,38 +66,130 @@ fn language(listing: &str) -> Option<String> {
     counts.into_iter().max_by_key(|&(tag, n)| (n, std::cmp::Reverse(tag))).map(|(tag, _)| tag.to_string())
 }
 
-/// Runs innoextract with `args`: its standard output, or what went wrong.
-fn run(tool: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
-    let out = Command::new(tool).args(args).output().map_err(|e| format!("{}: {e}", tool.display()))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+/// Reads the percentages out of innoextract's progress bar (`[===>    ] 42.3%  350 MiB/s`, drawn
+/// anew over itself), given in pieces of any size.
+#[derive(Default)]
+struct Percentages {
+    /// The number being read.
+    number: String,
+}
+
+impl Percentages {
+    /// The last percentage that ends in `piece`, as a fraction.
+    fn read(&mut self, piece: &[u8]) -> Option<f32> {
+        let mut last = None;
+        for &byte in piece {
+            match byte {
+                b'0'..=b'9' | b'.' => self.number.push(byte as char),
+                b'%' => last = self.number.parse::<f32>().ok().map(|p| (p / 100.0).clamp(0.0, 1.0)).or(last),
+                _ => {}
+            }
+            if !matches!(byte, b'0'..=b'9' | b'.') {
+                self.number.clear();
+            }
+        }
+        last
     }
-    let error = String::from_utf8_lossy(&out.stderr);
+}
+
+/// Runs innoextract with `args`, giving each piece of its standard output to `read` as it comes;
+/// what went wrong.
+fn run(tool: &Path, args: &[&std::ffi::OsStr], mut read: impl FnMut(&[u8])) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", tool.display());
+    let mut child = Command::new(tool).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(failed)?;
+    let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    // Its errors are read on a thread of their own: a full pipe would stop it.
+    let errors = std::thread::spawn(move || {
+        let mut errors = Vec::new();
+        let _ = err.read_to_end(&mut errors);
+        errors
+    });
+    let mut piece = [0; 4096];
+    loop {
+        match out.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) => read(&piece[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(failed(e));
+            }
+        }
+    }
+    let status = child.wait().map_err(failed)?;
+    if status.success() {
+        return Ok(());
+    }
+    let errors = errors.join().unwrap_or_default();
+    let error = String::from_utf8_lossy(&errors);
     let error = error.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("no message").trim();
     Err(format!("innoextract failed: {error}"))
 }
 
-/// Extracts `installer` into `target` (made if missing); a note for the player, or what is wrong.
-pub fn extract(installer: &Path, target: &Path) -> Result<String, String> {
+/// Extracts `installer` into `target` (made if missing), telling `progress` how far it is (0 to 1);
+/// a note for the player, or what is wrong.
+fn extract(installer: &Path, target: &Path, mut progress: impl FnMut(f32)) -> Result<String, String> {
     let tool = innoextract().ok_or("Extracting needs innoextract, which isn't installed. Install it (e.g. brew install innoextract) and try again.")?;
     let installer = installer.as_os_str();
-    let listing = run(&tool, &["--gog".as_ref(), "--list".as_ref(), installer])?;
-    let language = language(&listing).ok_or("This installer has no game files tagged with a language: is it GOG's Gorky 17 installer?")?;
+    let mut listing = Vec::new();
+    run(&tool, &["--gog".as_ref(), "--list".as_ref(), installer], |piece| listing.extend_from_slice(piece))?;
+    let language = language(&String::from_utf8_lossy(&listing)).ok_or("This installer has no game files tagged with a language: is it GOG's Gorky 17 installer?")?;
     std::fs::create_dir_all(target).map_err(|e| format!("{}: {e}", target.display()))?;
-    run(&tool, &["--gog".as_ref(), "--silent".as_ref(), "--language".as_ref(), language.as_ref(), "-d".as_ref(), target.as_os_str(), installer])?;
+    // --silent leaves its progress bar out unless it is asked for.
+    let mut percentages = Percentages::default();
+    let args = ["--gog".as_ref(), "--silent".as_ref(), "--progress=1".as_ref(), "--color=0".as_ref(), "--language".as_ref(), language.as_ref(), "-d".as_ref(), target.as_os_str(), installer];
+    run(&tool, &args, |piece| {
+        if let Some(fraction) = percentages.read(piece) {
+            progress(fraction);
+        }
+    })?;
     if !target.join("gorky17.exe").is_file() {
         return Err(format!("The installer was extracted into {}, but it holds no gorky17.exe: is it GOG's Gorky 17 installer?", target.display()));
     }
     Ok(format!("Extracted the game ({}) into {}", settings::release::language_name(&language), target.display()))
 }
 
-/// Extracts on a thread of its own (it takes a while); the result comes on the channel.
-pub fn start(installer: PathBuf, target: PathBuf) -> mpsc::Receiver<Result<String, String>> {
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = send.send(extract(&installer, &target));
-    });
-    receive
+/// What the extracting thread tells.
+enum Message {
+    /// How far it is, 0 to 1.
+    Progress(f32),
+    Done(Result<String, String>),
+}
+
+/// An extraction running on a thread of its own (it takes a while).
+pub struct Extraction {
+    receive: mpsc::Receiver<Message>,
+    /// The folder it extracts into.
+    pub target: PathBuf,
+    /// How far it is, 0 to 1.
+    pub progress: f32,
+}
+
+impl Extraction {
+    pub fn start(installer: PathBuf, target: PathBuf) -> Extraction {
+        let (send, receive) = mpsc::channel();
+        let folder = target.clone();
+        std::thread::spawn(move || {
+            let result = extract(&installer, &folder, |fraction| {
+                let _ = send.send(Message::Progress(fraction));
+            });
+            let _ = send.send(Message::Done(result));
+        });
+        Extraction { receive, target, progress: 0.0 }
+    }
+
+    /// Takes in how far the extraction is; once it has ended, its result.
+    pub fn poll(&mut self) -> Option<Result<String, String>> {
+        loop {
+            match self.receive.try_recv() {
+                Ok(Message::Progress(fraction)) => self.progress = fraction,
+                Ok(Message::Done(result)) => return Some(result),
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => return Some(Err("The extraction stopped unexpectedly.".into())),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -108,6 +201,27 @@ mod tests {
         let listing = " - \"tmp/setup.dll\" [temp] [en-US]\n - \"app/gorky17.exe\"\n - \"app/dat/a.dat\" [pl-PL] (1 MiB)\n - \"app/dat/b.dat\" [pl-PL]\n - \"app/x\" [en-US]\n";
         assert_eq!(language(listing).as_deref(), Some("pl-PL"));
         assert_eq!(language(" - \"app/gorky17.exe\" (2 MiB)\n"), None);
+    }
+
+    #[test]
+    fn reads_the_percentages() {
+        let mut percentages = Percentages::default();
+        assert_eq!(percentages.read(b"\r\x1b[K[>      ]  0.0%   109 MiB/s\r\x1b[K[==>    ] 25.0%   364 MiB/s"), Some(0.25));
+        // A number cut in two by the end of a piece.
+        assert_eq!(percentages.read(b"\r\x1b[K[===>   ] 5"), None);
+        assert_eq!(percentages.read(b"0.0% "), Some(0.5));
+        assert_eq!(percentages.read(b"  300 MiB/s\r\x1b[K"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runs_a_tool() {
+        let run_shell = |script: &str| {
+            let mut out = Vec::new();
+            run(Path::new("/bin/sh"), &["-c".as_ref(), script.as_ref()], |piece| out.extend_from_slice(piece)).map(|()| out)
+        };
+        assert_eq!(run_shell("echo out; echo note >&2"), Ok(b"out\n".to_vec()));
+        assert_eq!(run_shell("echo first >&2; echo last >&2; exit 1"), Err("innoextract failed: last".into()));
     }
 
     #[test]
