@@ -4,6 +4,7 @@
 //! project's), and the game runs from the root, as `RunGame.sh` starts it (the runtime takes the
 //! current folder as its root when no exe is given).
 
+use settings::release;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -46,7 +47,7 @@ pub fn folder(root: &Path, value: &str) -> PathBuf {
 }
 
 /// Whether `folder` holds the game: its `gorky17.exe` (no more is checked; releases differ by
-/// store and language). Ok: a note for the player; Err: what is wrong.
+/// store and language). Ok: a note for the player, with the game's language; Err: what is wrong.
 pub fn check_game(folder: &Path) -> Result<String, String> {
     if folder.as_os_str().is_empty() {
         return Err("Choose the installed game's folder (Browse…), or extract the game from GOG's installer.".into());
@@ -57,7 +58,10 @@ pub fn check_game(folder: &Path) -> Result<String, String> {
     if !folder.join("gorky17.exe").is_file() {
         return Err(format!("No gorky17.exe in {}: choose the folder of the installed game.", folder.display()));
     }
-    Ok(format!("Found the game in {}.", folder.display()))
+    Ok(match release::language(folder) {
+        Some(code) => format!("Found the game in {}. Language: {}.", folder.display(), release::language_name(&code)),
+        None => format!("Found the game in {}. Language: unknown (no {}), so the port's own texts are in English.", folder.display(), release::GOG_INFO),
+    })
 }
 
 /// Whether `folder` holds GOG's soundtrack: at least one `.mp3` (the runtime takes GOG's names
@@ -212,8 +216,11 @@ mod tests {
         std::fs::write(folder.join("gorky17.exe"), b"").unwrap();
         std::fs::write(folder.join("01 Start Menu Theme.MP3"), b"").unwrap();
         let (game, music) = (check_game(&folder), check_soundtrack(&folder));
+        std::fs::write(folder.join(release::GOG_INFO), b"{\"languages\": [\"pl-PL\"]}").unwrap();
+        let polish = check_game(&folder);
         std::fs::remove_dir_all(&folder).unwrap();
-        assert!(game.is_ok());
+        assert!(game.unwrap().contains("Language: unknown"));
+        assert!(polish.unwrap().ends_with("Language: Polish."));
         assert!(music.unwrap().starts_with("Found 1 music files"));
     }
 

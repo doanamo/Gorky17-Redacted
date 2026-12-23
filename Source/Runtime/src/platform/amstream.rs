@@ -463,7 +463,7 @@ mod tests {
     /// states them (AsfInfo.py: 480x256, 6.7 s), pictures up to the end.
     #[test]
     fn decodes_logo_asf() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game/avi/logo.asf");
+        let path = crate::testing::game_folder().join("avi/logo.asf");
         let mut video = crate::platform::mac::ffmpeg::Video::open(&path).expect("logo.asf");
         assert_eq!((video.width, video.height), (480, 256));
         assert!((video.duration - 6.7).abs() < 0.1, "duration {}", video.duration);
@@ -486,7 +486,7 @@ mod tests {
     /// the processed pictures come in the same number and at the same times as the decoder's.
     #[test]
     fn lookahead_queue_keeps_every_picture() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game/avi/logo.asf");
+        let path = crate::testing::game_folder().join("avi/logo.asf");
         let mut plain = crate::platform::mac::ffmpeg::Decoder::open(&path).expect("logo.asf");
         let mut times = Vec::new();
         while let Some((t, _)) = plain.next_luma() {

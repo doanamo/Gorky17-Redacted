@@ -46,7 +46,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Data/enemy_damage.txt` | The enemy attack damage table, built into the program (`enemy_damage.rs`) | Yes |
 | `Data/Fonts/` | The fonts the port draws with, built into the program: the replacements for the game's pixel fonts, its caption pictures and its 3D battle font, each in its own folder with its licence (Jura, Josefin Sans, TT2020, Oswald) | Yes |
 | `Source/SaveFile/` | The saves' archives (`3 - Lab.sav`: the game's files of a save in one zip), their names, the packing of the original's loose saves; shared by the runtime and the launcher | Yes |
-| `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini` | Yes |
+| `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini`; also tells the game's language (`release.rs`) | Yes |
 | `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs with a revert per setting, the game and soundtrack folders checked, Play, the battle replays (`RUNTIME.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
 | `Source/Version.txt` | The port's version, its one source: `settings::VERSION` reads it for the game's and the launcher's title bars | Yes |

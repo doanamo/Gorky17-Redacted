@@ -135,9 +135,9 @@ group_smoke() {
     # The runtime's unit tests (cargo test: free ranges, heap, virtual memory, registry, files,
     # clock, dialog, ddraw, ffmpeg, display, ...), on the objects Build.sh made.
     set +e
-    GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
+    GORKY_OBJECTS="$root/Build/Objects" GORKY_GAME_FOLDER="$game" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "299 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "298 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -157,7 +157,7 @@ group_smoke() {
     cargo test --offline --quiet --manifest-path Source/SaveFile/Cargo.toml > "$d/save_file_tests.txt" 2>&1
     cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
-    expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "9 passed"
+    expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "10 passed"
     expect "save file tests passed"            "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/save_file_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "3 passed"
     expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "20 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.

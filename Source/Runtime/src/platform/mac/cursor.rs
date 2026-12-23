@@ -504,12 +504,12 @@ mod tests {
 
     #[test]
     fn mouse_sprites_decode_from_the_game_files() {
-        // mouse.spr in Game/dat/common/sprite.dat: a directory (16 bytes, then 160 per file:
+        // mouse.spr in the game's dat/common/sprite.dat: a directory (16 bytes, then 160 per file:
         // offset, size, file time, name), the file: "spr1", 0, frame count, then the frame
         // table (offset from the file's start, dims), as load_sprite_set keeps it in memory.
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Game/dat/common/sprite.dat");
-        let Ok(dat) = std::fs::read(path) else {
-            eprintln!("skipped: no {path}");
+        let path = crate::testing::game_folder().join("dat/common/sprite.dat");
+        let Ok(dat) = std::fs::read(&path) else {
+            eprintln!("skipped: no {}", path.display());
             return;
         };
         let name = dat.windows(10).position(|w| w == b"mouse.spr\0").expect("mouse.spr in the archive");

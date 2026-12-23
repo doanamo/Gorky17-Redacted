@@ -35,6 +35,7 @@ pub const VERSION: &str = include_str!("../../Version.txt").trim_ascii();
 pub mod app_name;
 mod document;
 mod kinds;
+pub mod release;
 mod table;
 
 pub use document::Document;

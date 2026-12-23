@@ -16,3 +16,11 @@ pub mod battle_replay;
 pub mod weaken;
 pub mod hurt;
 pub mod dialogue_skip;
+
+/// The player's copy of the game, for the unit tests that read its files: the folder
+/// TestRuntime.sh gives in GORKY_GAME_FOLDER (the one chosen in the launcher), else the project's
+/// `Game/`.
+#[cfg(test)]
+pub fn game_folder() -> std::path::PathBuf {
+    std::env::var_os("GORKY_GAME_FOLDER").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game"), Into::into)
+}

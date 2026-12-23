@@ -12,10 +12,9 @@
 //! (`CheckCorrections.py`). Off: `--no-fixed-texts`.
 //!
 //! **Which language:** GOG sells the game in English, German, Spanish, French, Polish and Russian,
-//! one release (installer) per language, all with the same `gorky17.exe`. Each install names its
-//! language in GOG's `goggame-1207658744.info` next to the exe (`"languages": ["pl-PL"]`); its
-//! first two letters pick the lines of `text_localization.txt`. Without that file, or for a language the file
-//! has no line for, the English text is shown.
+//! one release (installer) per language. The release's language (`settings::release`, from GOG's
+//! file next to the exe) picks the lines of `text_localization.txt`. Without GOG's file, or for a
+//! language `text_localization.txt` has no line for, the English text is shown.
 //!
 //! **The game's bytes:** the game's texts are in its release's Windows code page (string.tab of
 //! the Polish release is Windows-1250, and its fonts draw those bytes), so a text is turned from
@@ -23,6 +22,7 @@
 
 use bridge::canvas::{GameFile, game_file_read_line, read_line_buffer};
 use bridge::{Flow, GameStr};
+use settings::release;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,8 +56,6 @@ const MENU_FONT_KEYS: [&str; 10] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADE
 
 /// The texts, built in.
 const FILE: &str = include_str!("../../../../Data/text_localization.txt");
-/// GOG's file next to the exe that names the release's language.
-const GOG_INFO: &str = "goggame-1207658744.info";
 /// The language every key has, shown when the release's language has no text.
 const ENGLISH: &str = "en";
 /// The key of a correction of the game's texts.
@@ -88,9 +86,8 @@ impl Texts {
     /// The texts in the language of the release in `game` (the exe's folder); without the
     /// corrections of the game's texts when `original`.
     pub fn new(game: &Path, original: bool) -> Texts {
-        let language = std::fs::read_to_string(game.join(GOG_INFO)).ok().and_then(|info| language_of(&info));
-        let language = language.unwrap_or_else(|| {
-            eprintln!("gorky17: texts: no language in {GOG_INFO}, English used");
+        let language = release::language(game).unwrap_or_else(|| {
+            eprintln!("gorky17: texts: no language in {}, English used", release::GOG_INFO);
             ENGLISH.to_string()
         });
         let mut texts = Texts::for_language(&language);
@@ -182,15 +179,6 @@ pub fn read_line(file: GameFile, buffer: Option<GameStr>, size: u32) -> Flow<Opt
 /// Where `needle` first starts in `text`.
 fn find(text: &[u8], needle: &[u8]) -> Option<usize> {
     text.windows(needle.len()).position(|window| window == needle)
-}
-
-/// The language of a goggame-*.info file: the two letters of its first `"languages"` entry, lower case.
-fn language_of(info: &str) -> Option<String> {
-    let after = &info[info.find("\"languages\"")?..];
-    let after = &after[after.find('[')? + 1..];
-    let code = &after[after.find('"')? + 1..];
-    let code = &code[..code.find(['"', '-'])?];
-    (code.len() == 2).then(|| code.to_ascii_lowercase())
 }
 
 /// The lines of `text_localization.txt` as (key, language, text); comments and empty lines left out.
@@ -305,13 +293,5 @@ mod tests {
         assert!(!polish.texts.contains_key(CORRECTION));
         assert_eq!(Texts::for_language("en").correct(b"807=Od\xb3ona przed\n"), None);
         assert!(Texts::for_language("xx").corrections.is_empty());
-    }
-
-    #[test]
-    fn language_from_gog_info() {
-        let info = "{\n \"gameId\": \"1207658744\",\n \"language\": \"Polish\",\n \"languages\": [\n  \"pl-PL\"\n ],\n}";
-        assert_eq!(language_of(info).as_deref(), Some("pl"));
-        assert_eq!(language_of("{\"languages\": [\"en-US\"]}").as_deref(), Some("en"));
-        assert_eq!(language_of("{}"), None);
     }
 }
