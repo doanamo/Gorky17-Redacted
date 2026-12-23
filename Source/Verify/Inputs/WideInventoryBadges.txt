@@ -1,0 +1,21 @@
+# InventoryBadges.txt in a wide frame (item_icons.rs, item_badges.rs; ReproBattle.sh
+# --widescreen-width 854 --no-wide-menu): loads the battle repro save, opens the inventory,
+# carries the pistol from the bag to the hand slot, closes it and opens the item list.
+# Coordinates are in the 854 frame, the inventory's in its own 640. Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu: onto "load"
+60 click left
+100 move 320 299    # slot 1 ("battle")
+110 click left      # loads it
+200 move 71 447     # the backpack button
+210 click left      # the inventory opens (screen 2), a 640 screen
+250 move 120 93     # onto the pistol (the second cell, right of the rifle)
+260 click left      # picks it up
+262 move 120 240
+264 move 200 260
+266 move 260 268    # over the hand slot
+290 click left      # puts it in the hand
+300 move 200 400    # off the items
+330 key escape      # closes it
+350 move 243 447    # the item list button
+360 click left      # the item list opens
+400 move 500 100    # off the panel

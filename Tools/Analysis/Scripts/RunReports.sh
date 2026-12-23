@@ -125,6 +125,8 @@ expect "facing arrows: phase += step per drawing" "$(grep -c '_DAT_00651c9c = _D
 expect "facing arrows: size from the phase's sine" "$(grep -c 'fsin((float10)_DAT_00651c9c)' "$FA" | tr -d ' ')" 1
 # The sprite packs: one pixel format in all (RUNTIME.md, "Files in `Saves/`": the r-files).
 expect "sprite packs: their pixel formats" "$($P/SpritePackFormats.py "$(dirname "$EXE")" | tail -1)" "68 packs, formats: 1"
+# The items' pictures: a large one and an icon (RUNTIME.md, "The items' icons").
+expect "sprites: the items' sets" "$($P/ItemPictures.py | tail -1)" "93 sets of two frames, 83 of them items"
 # The JPEG pictures in the sprite packs: how they were compressed (RUNTIME.md, "Full colour").
 expect "sprite packs: their JPEGs" "$($P/JpegBackgrounds.py "$(dirname "$EXE")" | tail -1 | sed -E 's/, sizes \{[^}]*\}//')" "jpegs 71, sampling {1x1 1x1 1x1: 12, 2x2 1x1 1x1: 59}, frames {baseline: 71}, luma DC steps {1: 12, 12: 12, 3: 47}"
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434

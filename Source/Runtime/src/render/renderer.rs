@@ -74,7 +74,8 @@ pub fn shadow_drawn(sprites: bridge::sprites::SpriteSet, x: i32, y: i32, frame: 
     if crate::render::pictures::shadow(sprites, x, y, frame) {
         return Flow::Done(());
     }
-    Flow::RunOriginal
+    // An item's icon's, drawn into a picture that is read (render/portraits.rs).
+    crate::render::portraits::draw_shadow(sprites, x, y, frame)
 }
 
 /// Notes `width` × `height` at `x`, `y` as a rectangle the game or the port may darken by

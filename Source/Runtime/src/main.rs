@@ -465,6 +465,9 @@ pub struct State {
     /// --no-upscale-portraits: the portraits magnified as the game drew them, not drawn again
     /// upscaled by MetalFX at the window's resolution (render/portraits.rs).
     pub upscale_portraits: bool,
+    /// --no-detailed-item-icons: the items' icons from the game's small frames, not their large
+    /// pictures (render/item_icons.rs).
+    pub detailed_item_icons: bool,
     /// --no-gpu-interface: the interface's sprites (but the portraits) painted sharp with the
     /// rest of the interface pass, the pass's picture read at its Unlock, not noted and drawn
     /// again on the GPU from frames upscaled once with the pass left unread (render/pictures.rs).
@@ -1122,6 +1125,7 @@ fn game() {
         upscale_interface: on("--upscale-interface"),
         upscale_cursor: on("--upscale-cursor"),
         upscale_portraits: on("--upscale-portraits"),
+        detailed_item_icons: on("--detailed-item-icons"),
         upscale_whole_map: on("--upscale-whole-map"),
         full_colour: on("--full-colour"),
         deblock_scenery: on("--deblock-scenery"),

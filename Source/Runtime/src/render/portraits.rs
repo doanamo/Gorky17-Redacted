@@ -10,6 +10,8 @@
 //! (86×90 for dialogues, 51×70, 39×47 normal and greyed) or a speaker's or monster's one (86×90
 //! or 92×85). The items' pictures there have two frames.
 //!
+//! **Items' icons** (item_icons.rs) and their shadows (`draw_shadow`) take the same way.
+//!
 //! **Finer small frames:** a hero's 39×47 frames (the battle panel, normal and greyed) are a
 //! coarser, separately coloured drawing of the dialogue frame's head. The window draws, in their
 //! place, the dialogue frame's part that frames the head as they do (`DETAIL_CROP`, the same
@@ -26,9 +28,11 @@
 //! back what was under them, so neither the twin nor the interface layer has the pixel
 //! portrait. Pixels something drew over since (the bars over a hero who has acted, a tooltip)
 //! stay as the game drew them, and the window leaves them out. Portraits are taken out last
-//! drawn first, so one drawn over another gives back the other's pixels. A twin keeps its
+//! drawn first, the letters among them (fonts.rs `strip_all`), so one drawn over another gives
+//! back the other's pixels. A twin keeps its
 //! portraits (`fonts::Shown`) as it keeps its letters; a later Lock that writes into a kept
-//! portrait's cell takes those pixels from it, and one with none of its own pixels left goes.
+//! portrait's cell takes those pixels from it, and one with none of its own pixels left goes, as
+//! does one a whole screen's picture is drawn over (`covered`).
 //!
 //! **Drawn again:** the window draws each portrait over the interface in its place among the
 //! letters and pictures (display.rs, `draw_pictures`), as a rectangle of its shown pixels each
@@ -44,11 +48,11 @@
 //! slots and keep theirs.
 
 use bridge::Flow;
-use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame};
+use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame, sprite_shadow_draw};
 use std::sync::{Arc, Mutex};
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
-use crate::render::pictures::{Look, Picture, rgb};
+use crate::render::pictures::{Detail, Look, Picture, rgb};
 
 /// The frames of a portrait set, as (width, height): a hero's, then a speaker's or monster's.
 const HERO_FRAMES: [(usize, usize); 4] = [(86, 90), (51, 70), (39, 47), (39, 47)];
@@ -88,7 +92,7 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     if !enabled() || !is_portrait(set) {
         return None;
     }
-    Some(crate::render::pictures::look(f, || Look::new(f.clone(), fades(f.width, f.height), None, detail(set, frame))))
+    Some(crate::render::pictures::look(f, || Look::new(f.clone(), fades(f.width, f.height), None, detail(set, frame).map(|frame| Detail { frame, alpha: None, reduces: false }))))
 }
 
 /// A portrait where the game drew it, its cell's corner in the pixels of the picture it went
@@ -111,6 +115,11 @@ impl Portrait {
         self.shown.iter().zip(&self.frame().pixels).any(|(&s, p)| s && p.is_some())
     }
 
+    /// Whether all it covers lies in `rect` (x0, y0, x1, y1).
+    fn inside(&self, rect: [i32; 4]) -> bool {
+        self.whole.rect().is_none_or(|r| r[0] >= rect[0] && r[1] >= rect[1] && r[2] <= rect[2] && r[3] <= rect[3])
+    }
+
     /// The window's pictures of it: a rectangle of its shown pixels each (`shown_rects`), the
     /// rectangle its clip.
     pub fn pieces(&self) -> impl Iterator<Item = Picture> + '_ {
@@ -131,22 +140,73 @@ pub struct Drawn {
     cell: Vec<Option<(u16, u16)>>,
 }
 
+impl Drawn {
+    /// Its place in the drawing order (`pictures::next_order`).
+    pub fn order(&self) -> u64 {
+        self.picture.whole.order
+    }
+}
+
 /// The portraits drawn since the renderer last took them, and those drawn into the scaled
 /// panel's own picture (`panel_begin`).
 static DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
-/// At most this many wait for the renderer: portraits drawn into no twin are dropped past it.
-const MAX_DRAWN: usize = 64;
+/// The rectangle (x0, y0, x1, y1) of a whole screen's picture drawn since the renderer last took
+/// the portraits (`covered`).
+static COVERED: Mutex<Option<[i32; 4]>> = Mutex::new(None);
 
-/// Part of the hook on `draw_sprite_frame` (f_0041b920): a portrait's frame is drawn by the
-/// game and noted.
+/// At most this many wait for the renderer: portraits drawn into no twin are dropped past it.
+const MAX_DRAWN: usize = 128;
+
+/// Part of the hook on `draw_sprite_frame` (f_0041b920): a portrait's frame, or an item's icon
+/// (item_icons.rs), is drawn by the game and noted.
 pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> Flow {
     if part.is_some() || crate::render::pictures::own_pictures() {
         return Flow::RunOriginal;
     }
     let Some(f) = guest_frame(set, frame) else { return Flow::RunOriginal };
-    let Some(look) = look(set, frame, &f) else { return Flow::RunOriginal };
+    let Some(look) = crate::render::pictures::special(set, frame, &f) else { return Flow::RunOriginal };
+    note(look, x, y, || draw_sprite_frame::original(set, x, y, frame, part))
+}
+
+/// Part of the hook on `sprite_shadow_draw` (f_0041bdb0), after the interface pass's
+/// (pictures.rs `shadow`): an item's icon's shadow is drawn by the game and noted as the icon is,
+/// so the window draws it from the shape it shows.
+pub fn draw_shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> Flow {
+    if !crate::render::item_icons::is_icon(set, frame) || crate::render::pictures::own_pictures() {
+        return Flow::RunOriginal;
+    }
+    let Some(look) = crate::render::pictures::shadow_look(set, frame) else { return Flow::RunOriginal };
+    note(look, x, y + crate::render::item_icons::SHADOW_DOWN, || sprite_shadow_draw::original(set, x, y, frame))
+}
+
+/// The size of a whole screen's picture (the inventory's).
+const SCREEN: (u32, u32) = (640, 480);
+
+/// Part of the hook on `draw_sprite_frame` (f_0041b920), before the sprite is drawn: one that fills
+/// the screen (the inventory draws its background first, each time it draws) covers every portrait
+/// drawn before it. Told apart by their pixels alone, those of an item's icon moved with the mouse
+/// that happen to equal what is there now would stay shown behind it.
+pub fn covered(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) {
+    let screen = set.frame(frame).is_some_and(|(dims, _)| (dims & 0x7fff, dims >> 16) == SCREEN);
+    if !screen || part.is_some() || crate::render::pictures::own_pictures() {
+        return;
+    }
+    let Some((false, row, column)) = SPRITE_TARGET.start().and_then(|s| crate::render::fonts::in_picture(s, SPRITE_TARGET.pitch().get())) else { return };
+    if !guest_frame(set, frame).is_some_and(|f| f.pixels.iter().all(Option::is_some)) {
+        return;
+    }
+    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get() + 1, SPRITE_CLIP.bottom().get() + 1];
+    let rect = [x.max(clip[0]) + column, y.max(clip[1]) + row, (x + SCREEN.0 as i32).min(clip[2]) + column, (y + SCREEN.1 as i32).min(clip[3]) + row];
+    DRAWN.lock().unwrap().retain(|d| !d.picture.inside(rect));
+    *COVERED.lock().unwrap() = Some(rect);
+}
+
+/// Runs `draw`, which draws `look`'s whole frame at `x`, `y` of the sprites' target, and notes it.
+/// Left to the game (`draw` not run) in a picture the window doesn't draw over.
+fn note(look: Arc<Look>, x: i32, y: i32, draw: impl FnOnce()) -> Flow {
+    let f = look.frame.clone();
     let pitch = SPRITE_TARGET.pitch().get();
     let Some((panel, row, column)) = SPRITE_TARGET.start().and_then(|s| crate::render::fonts::in_picture(s, pitch)) else {
         return Flow::RunOriginal;
@@ -161,7 +221,7 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
             before.push(if inside(dx, dy) { read(x + dx, y + dy) } else { None });
         }
     }
-    draw_sprite_frame::original(set, x, y, frame, part);
+    draw();
     let cell = before
         .iter()
         .enumerate()
@@ -241,6 +301,7 @@ pub fn take_panel_drawn() -> Vec<Drawn> {
 /// Drops the portraits waiting for the renderer (a frame shown without them).
 pub fn drop_drawn() {
     DRAWN.lock().unwrap().clear();
+    *COVERED.lock().unwrap() = None;
 }
 
 /// The panel's own picture is about to be drawn: nothing noted for it yet.
@@ -283,13 +344,14 @@ pub fn strip(drawn: Vec<Drawn>, picture: &mut [u16], columns: usize) -> Vec<Port
 }
 
 /// An Unlock of a twin that keeps `kept` (`before`: guest memory at the Lock, `after`: now,
-/// `columns` wide; `after` not yet stripped of `drawn`): the pixels written since go from the
-/// kept portraits, a kept one with none of its own pixels left goes, then the portraits drawn
-/// since are taken out of `after` and kept, each replacing one of the same picture in the same
-/// place.
-pub fn unlock(kept: &mut Vec<Portrait>, drawn: Vec<Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
+/// `columns` wide, nothing taken out of it yet): the pixels written since go from the kept
+/// portraits, and a kept one with none of its own pixels left, or `covered` since, goes.
+pub fn written(kept: &mut Vec<Portrait>, before: &[u16], after: &[u16], columns: usize) {
     if before.len() != after.len() {
         kept.clear();
+    }
+    if let Some(rect) = COVERED.lock().unwrap().take() {
+        kept.retain(|p| !p.inside(rect));
     }
     for p in kept.iter_mut() {
         for i in 0..p.shown.len() {
@@ -299,8 +361,12 @@ pub fn unlock(kept: &mut Vec<Portrait>, drawn: Vec<Drawn>, before: &[u16], after
         }
     }
     kept.retain(Portrait::any_shown);
+}
+
+/// Keeps the portraits `new`, each replacing one of the same picture in the same place.
+pub fn keep(kept: &mut Vec<Portrait>, new: Vec<Portrait>) {
     let key = |p: &Portrait| (p.whole.x, p.whole.y, p.whole.look.as_ref().map(|l| l.key));
-    for p in strip(drawn, after, columns) {
+    for p in new {
         kept.retain(|k| key(k) != key(&p));
         kept.push(p);
     }
@@ -381,10 +447,11 @@ mod tests {
         let (d, mut screen) = drawn();
         let mut kept = Vec::new();
         let before = screen.clone();
-        unlock(&mut kept, vec![d], &before, &mut screen, 4);
+        written(&mut kept, &before, &screen, 4);
+        keep(&mut kept, strip(vec![d], &mut screen, 4));
         let before = screen.clone();
         screen[5] = 1;
-        unlock(&mut kept, Vec::new(), &before, &mut screen, 4);
+        written(&mut kept, &before, &screen, 4);
         assert_eq!(kept[0].shown, vec![false, true, true, true]);
         screen[9] = 1;
         screen[10] = 1;
@@ -392,7 +459,7 @@ mod tests {
         let mut after = before.clone();
         after[9] = 2;
         after[10] = 2;
-        unlock(&mut kept, Vec::new(), &before, &mut after, 4);
+        written(&mut kept, &before, &after, 4);
         assert!(kept.is_empty());
     }
 

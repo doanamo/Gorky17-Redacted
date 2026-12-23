@@ -60,15 +60,37 @@ pub struct Look {
     pub fade: bool,
     /// A soft shadow's alpha per pixel (its pixels black); None: opaque where it has a pixel.
     pub alpha: Option<Vec<u8>>,
-    /// A finer picture of the whole frame (a hero's small frame cut from the dialogue frame),
-    /// drawn instead where the window gives the frame at least its pixels.
-    pub detail: Option<Arc<Frame>>,
+    /// A finer picture of the whole frame, drawn instead where the window has the pixels.
+    pub detail: Option<Detail>,
+}
+
+/// A look's finer picture: a hero's small frame cut from the dialogue frame (portraits.rs), an
+/// item's icon and its shadow from the item's large picture (item_icons.rs).
+pub struct Detail {
+    pub frame: Arc<Frame>,
+    /// A soft shadow's alpha per pixel, as `Look::alpha`.
+    pub alpha: Option<Vec<u8>>,
+    /// Drawn wherever the look is enlarged, its pixels averaged where the window gives the frame
+    /// fewer than it has; else only where it gives at least those.
+    pub reduces: bool,
 }
 
 impl Look {
-    pub fn new(frame: Arc<Frame>, fade: bool, alpha: Option<Vec<u8>>, detail: Option<Arc<Frame>>) -> Look {
-        let key = frame_key(&frame, fade) ^ alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
+    pub fn new(frame: Arc<Frame>, fade: bool, alpha: Option<Vec<u8>>, detail: Option<Detail>) -> Look {
+        let alpha_key = |alpha: &Option<Vec<u8>>| alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
+        let detail_key = detail.as_ref().map_or(0, |d| (frame_key(&d.frame, false) ^ alpha_key(&d.alpha)).rotate_left(1));
+        let key = frame_key(&frame, fade) ^ alpha_key(&alpha) ^ detail_key;
         Look { frame, key, fade, alpha, detail }
+    }
+
+    /// The frame and alpha the window makes the look's textures of at `out` pixels: its finer
+    /// picture or its own.
+    pub fn source(&self, out: (usize, usize)) -> (&Frame, Option<&[u8]>) {
+        let enlarged = out.0 > self.frame.width && out.1 > self.frame.height;
+        match &self.detail {
+            Some(d) if (d.reduces && enlarged) || (out.0 >= d.frame.width && out.1 >= d.frame.height) => (&d.frame, d.alpha.as_deref()),
+            _ => (&self.frame, self.alpha.as_deref()),
+        }
     }
 }
 
@@ -77,6 +99,12 @@ static LOOKS: LazyLock<Mutex<HashMap<usize, (Arc<Frame>, Arc<Look>)>>> = LazyLoc
 
 /// At most this many looks are kept; past it they are all made again as they are drawn.
 const MAX_LOOKS: usize = 2048;
+
+/// The look of `set`'s `frame` (decoded `f`) when it is one drawn again in any picture, read or
+/// not: a portrait or an item's icon.
+pub fn special(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
+    crate::render::portraits::look(set, frame, f).or_else(|| crate::render::item_icons::look(set, frame, f))
+}
 
 /// `frame`'s look, made by `make` the first time.
 pub fn look(frame: &Arc<Frame>, make: impl FnOnce() -> Look) -> Arc<Look> {
@@ -201,7 +229,7 @@ pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<R
         captured.push((f, part));
         return true;
     }
-    let look = crate::render::portraits::look(set, frame, &f).unwrap_or_else(|| plain(&f));
+    let look = special(set, frame, &f).unwrap_or_else(|| plain(&f));
     note(Some(look), part, (x, y), [1.0; 4])
 }
 
@@ -281,8 +309,8 @@ static SHADOW_SCRATCH: Mutex<Option<(bridge::renderer::Pixels, u32)>> = Mutex::n
 /// `set`'s `frame`'s soft shadow as a look, made once: the game's shadow drawn into a white
 /// scratch picture (`sprite_shadow_draw`, the frame at its corner, so its darkened rows lie 3
 /// lower), each pixel's darkening read as alpha (`darkening`). It depends on the frame's shape
-/// alone.
-fn shadow_look(set: SpriteSet, frame: u32) -> Option<Arc<Look>> {
+/// alone. An item's icon has a finer one, its large picture's (item_icons.rs).
+pub fn shadow_look(set: SpriteSet, frame: u32) -> Option<Arc<Look>> {
     let f = guest_frame(set, frame)?;
     let mut made = SHADOWS.lock().unwrap();
     if let Some((_, l)) = made.get(&(Arc::as_ptr(&f) as usize)) {
@@ -303,7 +331,7 @@ fn shadow_look(set: SpriteSet, frame: u32) -> Option<Arc<Look>> {
     let after = scratch.bytes(3 * pitch as i32).with_slice(width * height, |p| p.to_vec());
     let alpha: Vec<u8> = after.iter().map(|&a| if a == 0xffff { 0 } else { darkening(0xffff, a) }).collect();
     let black = Arc::new(Frame { width, height, pixels: alpha.iter().map(|&a| (a > 0).then_some(0u16)).collect() });
-    let l = Arc::new(Look::new(black, false, Some(alpha), None));
+    let l = Arc::new(Look::new(black, false, Some(alpha), crate::render::item_icons::shadow_detail(set, frame, &f)));
     if made.len() >= MAX_LOOKS {
         made.clear();
     }
@@ -431,6 +459,46 @@ pub fn upscaler_input_coloured(frame: &Frame, fade: bool, alpha: Option<&[u8]>, 
     (colour, shape)
 }
 
+/// `upscaler_input`'s colours and shape (`width` × `height`) at `out` pixels, each the mean of
+/// what it covers, the colours weighted by the shape: a finer picture where the window has fewer
+/// pixels than it.
+pub fn reduced(colour: &[u8], shape: &[u8], (width, height): (usize, usize), out: (usize, usize)) -> (Vec<u8>, Vec<u8>) {
+    // The pixels an output pixel covers along a side, each with its share.
+    let spans = |from: usize, to: usize| -> Vec<Vec<(usize, f32)>> {
+        let step = from as f32 / to as f32;
+        (0..to)
+            .map(|o| {
+                let (a, b) = (o as f32 * step, (o + 1) as f32 * step);
+                (a as usize..(b.ceil() as usize).min(from)).map(|i| (i, (b.min(i as f32 + 1.0) - a.max(i as f32)).max(0.0))).collect()
+            })
+            .collect()
+    };
+    let (columns, rows) = (spans(width, out.0), spans(height, out.1));
+    let (mut colours, mut shapes) = (Vec::with_capacity(out.0 * out.1 * 4), Vec::with_capacity(out.0 * out.1 * 4));
+    for row in &rows {
+        for column in &columns {
+            let (mut sum, mut plain, mut alpha, mut area) = ([0.0f32; 3], [0.0f32; 3], 0.0, 0.0);
+            for &(y, sy) in row {
+                for &(x, sx) in column {
+                    let (i, share) = ((y * width + x) * 4, sx * sy);
+                    let a = shape[i] as f32 * share;
+                    (0..3).for_each(|k| {
+                        sum[k] += colour[i + k] as f32 * a;
+                        plain[k] += colour[i + k] as f32 * share;
+                    });
+                    alpha += a;
+                    area += share;
+                }
+            }
+            let c = if alpha > 0.0 { sum.map(|s| s / alpha) } else { plain.map(|s| s / area) };
+            colours.extend_from_slice(&[c[0].round() as u8, c[1].round() as u8, c[2].round() as u8, 255]);
+            let a = (alpha / area).round() as u8;
+            shapes.extend_from_slice(&[a, a, a, 255]);
+        }
+    }
+    (colours, shapes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,6 +534,16 @@ mod tests {
         let (colour, shape) = upscaler_input(&frame, false, None);
         assert_eq!(&colour[4..8], &[0, 0, 255, 255]);
         assert_eq!(&shape, &[255, 255, 255, 255, 0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_reduced_picture_averages_what_it_covers() {
+        // Red and transparent (its colour not counted), over two blues.
+        let colour = [[0, 0, 255, 255], [0, 200, 0, 255], [100, 0, 0, 255], [200, 0, 0, 255]].concat();
+        let shape = [[255; 4], [0, 0, 0, 255], [255; 4], [255; 4]].concat();
+        let (c, s) = reduced(&colour, &shape, (2, 2), (1, 2));
+        assert_eq!(c, [0, 0, 255, 255, 150, 0, 0, 255]);
+        assert_eq!(s, [128, 128, 128, 255, 255, 255, 255, 255]);
     }
 
     #[test]

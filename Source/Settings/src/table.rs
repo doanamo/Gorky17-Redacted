@@ -296,6 +296,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "detailed-item-icons",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Draws the items' icons (the inventory, the battle panel, the item list) from the large pictures the inventory shows for a selected item, with more detail. Off: the game's small icons.",
+    },
+    Setting {
+        section: "Picture",
         name: "smooth-scenery-animation",
         default: "true",
         kind: Kind::Switch,

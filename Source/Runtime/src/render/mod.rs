@@ -12,6 +12,7 @@ pub mod scale;
 pub mod text_edges;
 pub mod fonts;
 pub mod portraits;
+pub mod item_icons;
 pub mod pictures;
 pub mod caption;
 pub mod depth_calibration;

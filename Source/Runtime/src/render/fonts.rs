@@ -611,8 +611,9 @@ pub fn panel_end() -> Shown {
     }
     let portraits = crate::render::portraits::take_panel_drawn();
     let intact = room.with_slice(columns * PANEL_ROWS as usize, |picture| {
-        shown.portraits = crate::render::portraits::strip(portraits, picture, columns);
-        strip(&drawn, picture, columns)
+        let (intact, portraits) = strip_all(&drawn, portraits, picture, columns);
+        shown.portraits = portraits;
+        intact
     });
     for (d, _) in drawn.iter().zip(&intact).filter(|(_, ok)| **ok) {
         shown.add(d);
@@ -675,11 +676,12 @@ impl Shown {
     /// pixels the game wrote again is dropped. A pass left unread wrote no pixels, so its letters
     /// and pictures go when most of their rectangle is written (the inventory drawn over the
     /// location's last frame: its panel, HP and the hero's brackets stayed over the inventory).
-    /// The portraits drawn since (`portraits`) go the same way (`portraits::unlock`).
+    /// The portraits drawn since (`portraits`) go the same way (`strip_all`).
     pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
-        crate::render::portraits::unlock(&mut self.portraits, portraits, before, after, columns);
+        crate::render::portraits::written(&mut self.portraits, before, after, columns);
         self.pictures.retain(|p| !p.rect().is_some_and(|r| rect_written_over(r, before, after, columns)));
-        let intact = strip(&drawn, after, columns);
+        let (intact, new) = strip_all(&drawn, portraits, after, columns);
+        crate::render::portraits::keep(&mut self.portraits, new);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
         // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
         // again (then they come back among `drawn`) or covered them. One partly covered later
@@ -797,6 +799,25 @@ fn rect_written_over(r: [i32; 4], before: &[u16], after: &[u16], columns: usize)
         before[row + x0..row + x1].iter().zip(&after[row + x0..row + x1]).filter(|(b, a)| b != a).count()
     }).sum();
     written * 2 > (x1 - x0) * (y1 - y0) as usize
+}
+
+/// Takes the letters `drawn` and the `portraits` out of `picture` (`columns` wide), the last drawn
+/// first: a letter over a portrait (an item's badges) gives back the portrait's pixels before the
+/// portrait looks for them, and the other way round. Whether each letter was intact (`strip`), and
+/// the portraits still shown.
+fn strip_all(drawn: &[Drawn], portraits: Vec<crate::render::portraits::Drawn>, picture: &mut [u16], columns: usize) -> (Vec<bool>, Vec<crate::render::portraits::Portrait>) {
+    let (mut intact, mut shown) = (Vec::new(), Vec::new());
+    let mut end = drawn.len();
+    // Both are in the drawing order.
+    for p in portraits.into_iter().rev() {
+        let start = drawn[..end].partition_point(|d| d.order < p.order());
+        intact.splice(0..0, strip(&drawn[start..end], picture, columns));
+        end = start;
+        shown.extend(crate::render::portraits::strip(vec![p], picture, columns));
+    }
+    intact.splice(0..0, strip(&drawn[..end], picture, columns));
+    shown.reverse();
+    (intact, shown)
 }
 
 /// Takes the letters `drawn` that nothing drew over out of `picture` (`columns` wide): their

@@ -251,6 +251,7 @@ pub fn install() {
             let moved = wide_menu::slot_picture_x(x);
             loading::drawn(set, moved, y, frame);
             portrait::bars(set, moved, y, frame, part);
+            crate::render::portraits::covered(set, moved, y, frame, part);
             if let done @ Flow::Done(()) = crate::render::portraits::draw(set, moved, y, frame, part) {
                 return done;
             }

@@ -1552,9 +1552,7 @@ impl Gpu {
                 Some(look) => {
                     let (w, h) = (look.frame.width, look.frame.height);
                     let out = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
-                    // The finer picture where the frame has at least its pixels (MetalFX only enlarges).
-                    let source = look.detail.as_deref().filter(|d| out.0 >= d.width && out.1 >= d.height).unwrap_or(&look.frame);
-                    let Some(textures) = self.textures(look, source, out) else { continue };
+                    let Some(textures) = self.textures(look, out) else { continue };
                     // The frame's corner on whole pixels, a frame column or row's edge there.
                     let (fx, fy) = (p.x - p.part[0], p.y - p.part[1]);
                     let (left, top) = ((x + fx as f32 * scale).round(), (y + fy as f32 * scale).round());
@@ -1597,11 +1595,11 @@ impl Gpu {
         cache.white.clone().map(|t| (t.clone(), t))
     }
 
-    /// A look's textures at `out` pixels (`Portraits`) from `frame` (its frame or its finer one,
-    /// which `out` decides), made at its first drawing at that size: its colours and its shape,
+    /// A look's textures at `out` pixels (`Portraits`) from its frame or its finer one (`source`,
+    /// averaged down first where it has more pixels: MetalFX only enlarges), made at its first drawing at that size: its colours and its shape,
     /// upscaled by MetalFX on the window's queue before the frame's command buffer (with
     /// `--log-bridge` or `--log-frame-timing`, a line each).
-    fn textures(&self, look: &crate::render::pictures::Look, frame: &crate::platform::mac::cursor::Frame, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
+    fn textures(&self, look: &crate::render::pictures::Look, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
         let mut cache = self.portraits.borrow_mut();
         if let Some(made) = cache.textures.get(&(look.key, out.0, out.1)) {
             return made.clone();
@@ -1612,7 +1610,13 @@ impl Gpu {
         if cache.scalers.len() >= PORTRAITS_KEPT {
             cache.scalers.clear();
         }
-        let (w, h) = (frame.width, frame.height);
+        let (frame, alpha) = look.source(out);
+        let (mut colour, mut shape) = crate::render::pictures::upscaler_input(frame, look.fade, alpha);
+        let (mut w, mut h) = (frame.width, frame.height);
+        if out.0 < w || out.1 < h {
+            (colour, shape) = crate::render::pictures::reduced(&colour, &shape, (w, h), out);
+            (w, h) = out;
+        }
         // Drawn at the frame's own size, there is nothing to upscale.
         let scaler = cache.scalers.entry(((w, h), out)).or_insert_with(|| {
             if out == (w, h) {
@@ -1622,7 +1626,6 @@ impl Gpu {
             made.map_err(|e| eprintln!("gorky17: warning: pictures {w}x{h} drawn at {}x{} without MetalFX: {e}", out.0, out.1)).ok()
         });
         let usage = scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |s| s.input_usage);
-        let (colour, shape) = crate::render::pictures::upscaler_input(frame, look.fade, look.alpha.as_deref());
         let upload = |bytes: &[u8]| {
             let t = crate::render::renderer::shared_texture(&self.device, w, h, usage).ok()?;
             let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
