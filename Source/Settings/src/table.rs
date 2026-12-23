@@ -466,7 +466,14 @@ pub const SETTINGS: &[Setting] = &[
         name: "sharp-zoom",
         default: "true",
         kind: Kind::Switch,
-        description: "Lucky's critical-hit zoom is drawn sharp at the window's size and moves smoothly. Off: as the original, the game stretches its 640x480 picture.",
+        description: "The zoom in cutscenes and of critical hits is drawn sharp at the window's size, its scenery as smooth as unzoomed. Off: as the original, the game stretches its 640x480 picture.",
+    },
+    Setting {
+        section: "Motion",
+        name: "eased-zoom",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The camera starts and stops gently when it zooms in or out. Off: as the original, it zooms at an even speed.",
     },
     Setting {
         section: "Motion",

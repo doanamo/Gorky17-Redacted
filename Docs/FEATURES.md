@@ -33,7 +33,8 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Selection brackets** around the active hero follow the hero as drawn. `screen_rects.rs`. Off: `--no-smooth-brackets`.
 - **Flames and state labels** over characters (burning, poisoned, ...) follow them as drawn, also while the camera moves. `screen_rects.rs`. Off: `--no-smooth-status`.
 - **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--no-smooth-projectiles`.
-- **Zoom** (Lucky's critical hits): the game's hardware zoom drawn on Metal at the window's size, blended. `zoom.rs`. Off: `--no-sharp-zoom`, `--no-smooth-camera`.
+- **Zoom** (cutscenes, critical hits): drawn from the whole map as the unzoomed picture is, so as sharp and its water as smooth, blended between ticks. `zoom.rs`, `background_plane.rs`. Off: `--no-sharp-zoom`, `--no-smooth-camera`.
+- **Eased zoom**: the zoom, and a cutscene's camera move with it, starts and stops gently, in the original's time; its framing stays on the map. `camera.rs`. Off: `--no-eased-zoom`.
 - **Interaction markers**: the pulsing arrows on places to examine or use grow and shrink smoothly, centred on their place (Metal). `area_markers.rs`. Off: `--no-smooth-markers`.
 - **Screen shake** by game time. `screen_shake.rs`. Off: `--no-steady-shakes`.
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--no-smooth-popups`.
@@ -41,7 +42,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Picture
 - **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX (the interface: "Upscaled interface"). `render/renderer.rs`, `display.rs`. Off: `--no-metal` (`--msaa`, `--filter`, `--no-perspective-textures`).
 - **Render scale**: 3D drawn at about 1440 lines (960 in Low Power Mode), upscaled bicubic; the interface stays native. `render/scale.rs`. Off: `--render-scale off` (`auto|RATIO|HEIGHTp`, `--metal-scale`, `--upscale-filter`, `--upscale-sharpness`).
-- **Whole-map scenery**: each location's background and depths upscaled once at load (MetalFX, colour-guided depths), animations (water) once per frame, drawn between pixels: steady scrolling, smooth cuts behind scenery; F1, zoom keep the game's. `background_plane.rs`. Off: `--no-upscale-whole-map`.
+- **Whole-map scenery**: each location's background and depths upscaled once at load (MetalFX, colour-guided depths), animations (water) once per frame, drawn between pixels: steady scrolling and zooming, smooth cuts behind scenery; F1 keeps the game's. `background_plane.rs`. Off: `--no-upscale-whole-map`.
 - **Full colour**: scenery and 3D textures in their files' 8-bit colours (JPEG scenery, texture palettes) instead of 16-bit; scenery and animations stored in 16 bits smoothed within their steps, zoomed too: no bands in dark gradients. `full_colour.rs`, `deband.rs`. Off: `--no-full-colour`.
 - **Deblocked scenery**: with full colour, the JPEG scenery's 8×8 block edges and ringing smoothed once at load, each block kept within its file's quantization steps, so no grid shows in flat and dark areas. `full_colour.rs`, `background_plane.rs`. Off: `--no-deblock-scenery`.
 - **Smooth scenery animation**: the location's animated scenery (water), with the whole-map scenery, crossfaded from each picture to the next over as long as the last one lasted, smooth at any frame rate. `background_plane.rs`. Off: `--no-smooth-scenery-animation`.

@@ -10,39 +10,42 @@
 //! own, then locks the picture, blits the colours (`camera_draw_background`) and draws the
 //! sprites over them.
 //!
-//! **Here** (Direct3D on Metal, MetalFX filter, not zoomed): the renderer holds the map's
-//! colours upscaled by MetalFX and its depths as they are (`Renderer::background_map`), and
-//! draws both at the camera's position between pixels. With no background sprite enabled, both
-//! Locks are skipped (as if they failed: the game then skips everything in them). Otherwise they
-//! stay for the sprites only: the blits are skipped, the sprites' frames are drawn over the plane
-//! upscaled as the map (`draw_sprite`), and their depths, written into memory filled with a value
-//! they are told apart from, are painted over the plane's at the Unlock.
+//! **Here** (Direct3D on Metal, MetalFX filter): the renderer holds the map's colours upscaled by
+//! MetalFX and its depths upscaled along them (`Renderer::background_map`), and draws both as the
+//! camera sees them, between pixels and at any zoom (zoom.rs, `View`). The colour Lock is always
+//! skipped (as if it failed: the game then skips everything in it), and the background sprites'
+//! frames are drawn over the plane upscaled as the map (`draw_sprites`). The depth Lock is
+//! skipped too unless a background sprite has depths of its own (.spz): then its blit is
+//! skipped, and the sprites' depths, written into memory filled with a value they are told apart
+//! from, are painted over the plane's at the Unlock.
 //! The scenery's depths the shadow pass and its feet calibration read come from the map then
 //! (`Renderer::scenery_values`, `scenery_depth`). F1's original look, the Software Renderer, the
-//! zoom and the other filters keep the game's blits; `--no-upscale-whole-map` keeps them
-//! everywhere.
+//! other filters, `--no-skip-empty-locks` and, while zoomed, `--no-sharp-zoom` keep the game's
+//! blits; `--no-upscale-whole-map` keeps them everywhere.
 
 use std::hash::{Hash, Hasher};
 
 use bridge::camera::{Camera, CAMERA, WHOLE_BACKGROUND};
 use bridge::location::BackgroundSprite;
-use bridge::sprites::{SpriteSet, SPRITE_CLIP, SPRITE_TARGET};
+use bridge::sprites::SpriteSet;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::platform::mac::cursor::Frame as SpriteFrame;
 use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
 use bridge::Flow;
 
-use crate::render::renderer::{widen565, Mem, Renderer};
+use crate::render::renderer::{fill_picture, widen565, Mem, Renderer, PLANE_DEPTH_FILL};
+use crate::render::zoom::View;
 
 /// Pixels sampled across a whole picture for its key (a grid this many a side).
 const KEY_GRID: i32 = 64;
 
-/// A frame the plane draws: the camera's whole-pixel position and the blit's clip rectangle
-/// (inclusive).
+/// A frame the plane draws: the map as the camera sees it, inside a clip rectangle of the screen
+/// (game pixels, inclusive).
 struct Frame {
-    at: [i32; 2],
+    view: View,
     clip: [i32; 4],
 }
 
@@ -63,17 +66,18 @@ fn layout(camera: Camera, layer: Layer) -> Layout {
 }
 
 /// The frame the plane draws now, and the renderer drawing it, if it may: the switch on, Direct3D
-/// on Metal with MetalFX, not drawing in the original's look, not zoomed, no row spans, a map
-/// (made now if new).
+/// on Metal with MetalFX, not drawing in the original's look, no row spans, a map (made now if
+/// new).
 fn frame() -> Option<(Frame, &'static mut Renderer)> {
     let s = crate::state();
-    if !s.upscale_whole_map || crate::render::original_look::drawing() {
+    if !s.upscale_whole_map || crate::render::original_look::drawing() || crate::render::empty_locks::ORIGINAL_LOCKS.load(Ordering::Relaxed) {
         return None;
     }
     let camera = CAMERA;
-    // Zoomed, the game draws the background into the camera's zoom buffer, stretched by the
-    // hardware zoom's Blt (zoom.rs); row spans clip the blits in a way not known.
-    if camera.drawing_zoomed().get() || camera.row_spans().get() != 0 {
+    let view = View::now();
+    let zoomed = view.zoom > 1.0;
+    // Row spans clip the blits in a way not known.
+    if (zoomed && s.software_zoom) || camera.row_spans().get() != 0 {
         return None;
     }
     let (w, h) = (camera.map_width().get(), camera.map_height().get());
@@ -81,15 +85,19 @@ fn frame() -> Option<(Frame, &'static mut Renderer)> {
         return None;
     }
     let key = key(camera, w, h)?;
-    let at = [camera.x().get(), camera.y().get()];
-    let clip = [camera.clip_left().get(), camera.clip_top().get(), camera.clip_right().get(), camera.clip_bottom().get()];
+    // Zoomed, the camera's clip rectangle is the part of the unzoomed picture that fills the frame.
+    let clip = if zoomed {
+        [0, 0, crate::game::widescreen::active() as i32 - 1, 479]
+    } else {
+        [camera.clip_left().get(), camera.clip_top().get(), camera.clip_right().get(), camera.clip_bottom().get()]
+    };
     let renderer = s.ddraw.metal.as_mut().filter(|r| r.plane_wanted())?;
     let size = (w as usize, h as usize);
     let colours = || map_colours(camera, w, h).map(|m| m.values.clone()).unwrap_or_else(|| picture(camera, w, h, Layer::Colours).iter().map(|&p| 0xff00_0000 | widen565(p)).collect());
     if !renderer.background_map(key, size, colours, || Some(picture(camera, w, h, Layer::Depths))) {
         return None;
     }
-    Some((Frame { at, clip }, renderer))
+    Some((Frame { view, clip }, renderer))
 }
 
 /// The render target's and its Z-buffer's memory.
@@ -100,9 +108,15 @@ fn target() -> Option<(Mem, Mem)> {
     }
 }
 
-/// True when a background sprite (.ba, .aba) draws this frame: then the Locks stay, for it.
-fn sprites_draw() -> bool {
-    bridge::world::objects(4096).any(|o| o.enabled().get() != 0 && o.is_background_sprite())
+/// The background sprites (.ba, .aba) that draw this frame, in the game's order.
+fn sprites() -> impl Iterator<Item = BackgroundSprite> {
+    bridge::world::objects(4096).filter(|o| o.enabled().get() != 0).filter_map(|o| o.as_background_sprite())
+}
+
+/// True when a background sprite writes depths of its own this frame: then the Z-buffer's Lock
+/// stays, for it.
+fn sprites_have_depths() -> bool {
+    sprites().any(|s| s.depth_sprites().get().is_some_and(|set| set.frame_count().get() > 0))
 }
 
 /// Hook on `lock_depths`: location_frame's depth pass, with the plane's depths drawn instead of
@@ -118,10 +132,10 @@ pub fn lock_depths(_pointer: u32, _pitch: u32, _flag: u32) -> Flow<bool> {
         }
         return Flow::RunOriginal;
     };
-    if sprites_draw() {
+    if sprites_have_depths() {
         return Flow::RunOriginal;
     }
-    if renderer.plane_depths(t, z, f.at, f.clip, false) {
+    if renderer.plane_depths(t, z, f.view, f.clip, false) {
         Flow::Done(false)
     } else {
         renderer.plane_off();
@@ -130,14 +144,18 @@ pub fn lock_depths(_pointer: u32, _pitch: u32, _flag: u32) -> Flow<bool> {
 }
 
 /// Hook on `camera_draw_depths`, in a Z-buffer Lock taken for the background sprites: the
-/// plane's depths instead of the blit's. (The debug key U's call into the colour picture keeps
-/// the game's way: that Lock is the picture's.)
-pub fn draw_depths(_camera: Camera) -> Flow {
+/// plane's depths instead of the blit's. Zoomed, the sprites write into the camera's zoom buffer,
+/// which the game then stretches into the Z-buffer: it is filled as the Z-buffer is, so there too
+/// only their depths differ.
+pub fn draw_depths(camera: Camera) -> Flow {
     let Some(((f, renderer), (t, z))) = frame().zip(target()) else { return Flow::RunOriginal };
     if !renderer.is_locked(z) {
         return Flow::RunOriginal;
     }
-    if renderer.plane_depths(t, z, f.at, f.clip, true) {
+    if renderer.plane_depths(t, z, f.view, f.clip, true) {
+        if let Some(buffer) = camera.target().get().filter(|_| camera.drawing_zoomed().get()) {
+            fill_picture(buffer.address(), camera.pitch().get(), PLANE_DEPTH_FILL);
+        }
         // The blit's MMX copies leave the x87 stack emptied: so does the plane.
         bridge::emms();
         Flow::Done(())
@@ -148,29 +166,16 @@ pub fn draw_depths(_camera: Camera) -> Flow {
 }
 
 /// empty_locks.rs, at location_frame's colour Lock: true when the Lock is skipped because the
-/// plane draws the background's colours and no background sprite draws over them.
+/// plane draws the background's colours, and the background sprites over them.
 pub fn skip_colour_lock() -> bool {
-    if sprites_draw() {
+    let Some(((f, renderer), (t, z))) = frame().zip(target()) else { return false };
+    if !renderer.plane_colours(t, Some(z), f.view, f.clip) {
         return false;
     }
-    let Some(((f, renderer), (t, z))) = frame().zip(target()) else { return false };
-    renderer.plane_colours(t, Some(z), f.at, f.clip, false)
-}
-
-/// Hook on `camera_draw_background`, in a colour Lock taken for the background sprites: the
-/// plane instead of the blit.
-pub fn draw(_camera: Camera) -> Flow {
-    let Some(((f, renderer), (t, z))) = frame().zip(target()) else { return Flow::RunOriginal };
-    if !renderer.is_locked(t) {
-        return Flow::RunOriginal;
+    for sprite in sprites() {
+        draw_sprite(sprite, renderer, (t, z), &f);
     }
-    if renderer.plane_colours(t, Some(z), f.at, f.clip, true) {
-        // The blit's MMX copies leave the x87 stack emptied: so does the plane.
-        bridge::emms();
-        Flow::Done(())
-    } else {
-        Flow::RunOriginal
-    }
+    true
 }
 
 /// A background sprite's animation as drawn: the frame it shows and the one before, each with its
@@ -193,24 +198,17 @@ static ANIMATIONS: LazyLock<Mutex<HashMap<(BackgroundSprite, SpriteSet), Animati
 /// At most this many animations are followed; past it they all start again.
 const MAX_ANIMATIONS: usize = 512;
 
-/// Hook on `background_sprite_draw`, in a colour Lock that got the plane: the sprite's frame is
-/// drawn over the plane by the renderer, upscaled as the map is (`Renderer::plane_sprite`),
-/// instead of written sharp into memory. With `smooth-scenery-animation` it is crossfaded from
-/// the frame before over as many draws as that frame lasted (`fade`): the game steps the
-/// animation slower than the frames are drawn. Its depths keep the game's way.
-pub fn draw_sprite(sprite: BackgroundSprite) -> Flow {
+/// A background sprite's frame, unless hidden, over the plane just drawn, upscaled as the map is
+/// (`Renderer::plane_sprite`), as `background_sprite_draw` draws it sharp into memory. With
+/// `smooth-scenery-animation` it is crossfaded from the frame before over as many draws as that
+/// frame lasted (`fade`): the game steps the animation slower than the frames are drawn.
+fn draw_sprite(sprite: BackgroundSprite, renderer: &mut Renderer, (t, z): (Mem, Mem), f: &Frame) {
     if sprite.hidden().get() != 0 {
-        return Flow::RunOriginal;
+        return;
     }
-    let (Some(set), Some(x), Some(y), Some(index)) = (sprite.sprites().get(), sprite.x().get(), sprite.y().get(), sprite.frame().get()) else { return Flow::RunOriginal };
-    // Only into the location's picture the plane was drawn into.
-    let Some((t, z)) = target() else { return Flow::RunOriginal };
-    if SPRITE_TARGET.pixels().get().map(|p| p.address()) != Some(t.pixels) {
-        return Flow::RunOriginal;
-    }
-    let Some(renderer) = crate::state().ddraw.metal.as_mut().filter(|r| r.is_locked(t)) else { return Flow::RunOriginal };
+    let (Some(set), Some(x), Some(y), Some(index)) = (sprite.sprites().get(), sprite.x().get(), sprite.y().get(), sprite.frame().get()) else { return };
     let index = index.get();
-    let Some(frame) = crate::platform::mac::cursor::guest_frame(set, index) else { return Flow::RunOriginal };
+    let Some(frame) = crate::platform::mac::cursor::guest_frame(set, index) else { return };
     let key = crate::render::pictures::plain(&frame).key;
     let at = [x.get(), y.get()];
     let (key, wide) = match sprite_colours(&frame, key, at) {
@@ -218,8 +216,6 @@ pub fn draw_sprite(sprite: BackgroundSprite) -> Flow {
         None => (key, None),
     };
     let now: Shown = (frame, key, at, wide);
-    let origin = [SPRITE_TARGET.origin_x().get(), SPRITE_TARGET.origin_y().get()];
-    let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
     let (before, weight) = if crate::state().smooth_scenery_animation {
         let mut all = ANIMATIONS.lock().unwrap();
         if all.len() >= MAX_ANIMATIONS {
@@ -241,12 +237,12 @@ pub fn draw_sprite(sprite: BackgroundSprite) -> Flow {
         (None, 1.0)
     };
     let before = before.unwrap_or_else(|| now.clone());
-    if renderer.plane_sprite(t, Some(z), [on_screen(&now, origin), on_screen(&before, origin)], weight, clip) { Flow::Done(()) } else { Flow::RunOriginal }
+    renderer.plane_sprite(t, Some(z), [layer(&now), layer(&before)], weight, f.view, f.clip);
 }
 
-/// A frame shown, its corner moved from the map to the picture whose corner is map point `origin`.
-fn on_screen((frame, key, at, wide): &Shown, origin: [i32; 2]) -> (&SpriteFrame, u64, [i32; 2], Option<&[u32]>) {
-    (frame, *key, [at[0] - origin[0], at[1] - origin[1]], wide.as_deref().map(|v| v.as_slice()))
+/// A frame shown, as the renderer takes it.
+fn layer((frame, key, at, wide): &Shown) -> (&SpriteFrame, u64, [i32; 2], Option<&[u32]>) {
+    (frame, *key, *at, wide.as_deref().map(|v| v.as_slice()))
 }
 
 /// Each animated scenery frame's colours as drawn, by its look's key, its map point and the map's.
@@ -451,7 +447,7 @@ fn colours(camera: Camera, w: i32, h: i32, pixels: &[u16]) -> Vec<u32> {
     out
 }
 
-/// For the zoom's stretch (ddraw.rs): what puts the map's colours (`colours`) into the zoom
+/// For the zoom's stretch (ddraw.rs), where the plane isn't used: what puts the map's colours (`colours`) into the zoom
 /// buffer's row `y` from column `x` (its `pixels`, `out` their values), which the game blitted
 /// there from the map moved by the camera's position (`camera_blit`), where a pixel is still
 /// the map's. Looked up once per stretch.

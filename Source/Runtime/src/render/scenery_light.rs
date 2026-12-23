@@ -33,8 +33,8 @@
 //!
 //! **Where an object stands:** a character's feet as the shadows find them (`note_feet`, from
 //! the shadow caster hook in render/shadows/penumbra.rs); an object with none (an item on the
-//! ground, an actor casting no shadow) by its draw's lowest point on screen. Zoomed, the screen
-//! no longer maps onto the map by the camera's position: each object keeps its last light.
+//! ground, an actor casting no shadow) by its draw's lowest point on screen, taken back onto the
+//! map through the zoom (zoom.rs, `View`).
 //!
 //! **Limits:** a painting mixes light with surface colour (a white wall
 //! reads as lit, a dark floor as shadowed), which the softening and the limits keep from going far.
@@ -325,8 +325,7 @@ struct State {
     follow: f32,
     /// The seconds since the frame before.
     step: f32,
-    /// Each object's last light: for the other parts of it drawn in the same frame, and for
-    /// zoomed frames.
+    /// Each object's last light: for the other parts of it drawn in the same frame.
     last: HashMap<WorldObject, Last>,
     dinghy: Option<Dinghy>,
 }
@@ -444,23 +443,20 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     let (strength, sigma, debug) = (s.scenery_light_strength, s.scenery_light_depth, s.scenery_light_debug);
     let now = s.clock.now();
     let object = OBJECT.get();
-    let camera = CAMERA;
-    let zoomed = camera.drawing_zoomed().get();
+    let view = crate::render::zoom::View::now();
     let at = object.and_then(|o| FEET.with_borrow(|f| f.get(&o).copied())).or_else(|| {
         vertices.iter().max_by(|a, b| a.y.total_cmp(&b.y)).map(|v| [v.x, v.y])
     });
     let light = STATE.with_borrow_mut(|st| {
-        if zoomed {
-            return object.and_then(|o| st.last.get(&o)).map(|l| l.light);
-        }
         st.update(now);
         let mean = st.mean?.map(f32::exp);
         let at = at?;
-        let place = [camera.x().get() as f32 + at[0], camera.y().get() as f32 + at[1]];
-        let top = vertices.iter().fold(0.0f32, |t, v| t.max(at[1] - v.y));
+        // The object's place and size on the map (map pixels).
+        let place = view.map_point(at);
+        let top = vertices.iter().fold(0.0f32, |t, v| t.max(at[1] - v.y)) / view.zoom;
         let before = object.and_then(|o| st.last.get_mut(&o));
         let (left_end, right_end) = vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.x), b.max(v.x)));
-        let wide = before.as_ref().map_or(0.0, |l| l.wide).max(right_end - left_end);
+        let wide = before.as_ref().map_or(0.0, |l| l.wide).max((right_end - left_end) / view.zoom);
         let spread = spread_of(wide);
         let mut height = HEIGHT;
         if let Some(l) = before {
@@ -523,7 +519,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         });
         if is_dinghy {
             let (top, bottom) = vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.y), b.max(v.y)));
-            st.dinghy = Some(Dinghy { frame: st.frame, place, size: [right_end - left_end, bottom - top], light: body });
+            st.dinghy = Some(Dinghy { frame: st.frame, place, size: [(right_end - left_end) / view.zoom, (bottom - top) / view.zoom], light: body });
         }
         let (body, legs) = if s.scenery_light { (body, legs) } else { ([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS]) };
         if let Some(o) = object {
@@ -533,7 +529,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         }
         Some((body, legs, lit))
     })?;
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0, LEG_SPACING.1], rim: object.filter(|_| s.rim_light).map(|o| (if BODY.get() { light.2 } else { Rim { colour: [0.0; 3], ..light.2 } }, o)), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], rim: object.filter(|_| s.rim_light).map(|o| (if BODY.get() { light.2 } else { Rim { colour: [0.0; 3], ..light.2 } }, o)), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {

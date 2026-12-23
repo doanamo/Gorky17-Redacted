@@ -274,32 +274,38 @@ fragment float4 fragment_paint_upscaled(Plain in [[stage_in]], const device uint
 }
 
 // The location's background drawn from its whole map (background_plane.rs), upscaled once:
-// each twin pixel's place in the game's picture (`Fit`, moved with the world) seen from the
-// camera's whole-pixel position `camera`, sampled bilinear from `map` (the map's `map_size`
-// pixels, upscaled). Only inside the blit's clip rectangle (`clip_from` to `clip_to` in game
-// pixels, the end exclusive; the frame's width at most): outside it the game keeps what is there
-// (the panel's rows, which it redraws only when they change), and so it does outside the map
-// (the camera may go 50 rows below it, where the panel lies).
-struct Plane { float2 size; float prescale; float smooth; float2 shift; float2 camera; float2 map_size; float2 clip_from; float2 clip_to; };
+// each twin pixel's place in the game's picture (`Fit`, moved with the world), its map point
+// (`map_point`) sampled bilinear from `map` (the map's `map_size` pixels, upscaled). Only inside
+// the clip rectangle (`clip_from` to `clip_to` in game pixels, the end exclusive; the frame's
+// width at most): outside it the game keeps what is there (the panel's rows, which it redraws
+// only when they change), and so it does outside the map (the camera may go 50 rows below it,
+// where the panel lies) by more than `past` map pixels (zoomed; the map's edge is repeated there).
+struct Plane {
+    float2 size; float prescale; float smooth; float2 shift; float2 camera; float2 map_size; float2 clip_from; float2 clip_to;
+    float2 centre; float pull; float past;
+};
+// The map point seen at game position `game`: from the camera's whole-pixel position `camera`,
+// zoomed around the frame's middle `centre` (`pull`: 1 / the zoom, less 1; zoom.rs, `View`).
+static float2 map_point(constant Plane &p, float2 game) { return p.camera + game + (game - p.centre) * p.pull; }
+static bool on_map(constant Plane &p, float2 at) { return all(at >= -p.past) && all(at <= p.map_size + p.past); }
 
 fragment float4 fragment_background_plane(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
                                           texture2d<float> map [[texture(0)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
-    float2 at = p.camera + game;
-    if (any(game < p.clip_from) || any(game >= p.clip_to)) discard_fragment();
-    if (any(at < 0.0) || any(at > p.map_size)) discard_fragment();
+    float2 at = map_point(p, game);
+    if (any(game < p.clip_from) || any(game >= p.clip_to) || !on_map(p, at)) discard_fragment();
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
     return float4(map.sample(linear, at / p.map_size).rgb, 1.0);
 }
 
 // A background sprite over the plane (background_plane.rs): its frame now and the frame before
-// it (each `size` game pixels, its corner at game pixel `at` of the picture), upscaled as the map
+// it (each `size` map pixels, its corner at map point `at`), upscaled as the map
 // is, sampled bilinear, each premultiplied by its upscaled shape and crossfaded (`t`: the frame
 // now's weight); moved with the world and clipped as the plane.
 struct PlaneSprite { Plane plane; float2 at; float2 size; float2 before_at; float2 before_size; float t; float unused; };
 
-float4 sprite_layer(texture2d<float> colour, texture2d<float> shape, float2 game, float2 at, float2 size) {
-    float2 uv = (game - at) / size;
+float4 sprite_layer(texture2d<float> colour, texture2d<float> shape, float2 map, float2 at, float2 size) {
+    float2 uv = (map - at) / size;
     if (any(uv < 0.0) || any(uv >= 1.0)) return float4(0.0);
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
     float a = shape.sample(linear, uv).r;
@@ -311,8 +317,9 @@ fragment float4 fragment_plane_sprite(Plain in [[stage_in]], constant PlaneSprit
                                       texture2d<float> before_colour [[texture(2)]], texture2d<float> before_shape [[texture(3)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / s.plane.size - s.plane.shift;
     if (any(game < s.plane.clip_from) || any(game >= s.plane.clip_to)) discard_fragment();
-    float4 now = sprite_layer(colour, shape, game, s.at, s.size);
-    float4 before = s.t < 1.0 ? sprite_layer(before_colour, before_shape, game, s.before_at, s.before_size) : float4(0.0);
+    float2 map = map_point(s.plane, game);
+    float4 now = sprite_layer(colour, shape, map, s.at, s.size);
+    float4 before = s.t < 1.0 ? sprite_layer(before_colour, before_shape, map, s.before_at, s.before_size) : float4(0.0);
     float4 o = mix(before, now, s.t);
     if (o.a <= 0.0) discard_fragment();
     return o;
@@ -351,18 +358,17 @@ fragment Depth fragment_paint_depth(Plain in [[stage_in]], const device float *d
     return o;
 }
 
-// The location's background's depths drawn from its whole depth map (background_plane.rs): at
-// the camera's whole-pixel position `camera`, moved with the world, inside the blit's clip
-// rectangle and the map only (the colour plane's `Plane`), each twin pixel's depth from `depths`
+// The location's background's depths drawn from its whole depth map (background_plane.rs), placed
+// as the colours (`Plane`), each twin pixel's depth from `depths`
 // (the map's depths upscaled by `recut_depths`, or the game's own values), nearest.
 fragment Depth fragment_plane_depth(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
                                     texture2d<float> depths [[texture(0)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
-    float2 at = p.camera + game;
-    if (any(game < p.clip_from) || any(game >= p.clip_to) || any(at < 0.0) || any(at >= p.map_size)) discard_fragment();
+    float2 at = map_point(p, game);
+    if (any(game < p.clip_from) || any(game >= p.clip_to) || !on_map(p, at)) discard_fragment();
     float2 scale = float2(depths.get_width(), depths.get_height()) / p.map_size;
     Depth o;
-    o.depth = depths.read(min(uint2(at * scale), uint2(depths.get_width() - 1, depths.get_height() - 1))).r;
+    o.depth = depths.read(min(uint2(max(at, 0.0) * scale), uint2(depths.get_width() - 1, depths.get_height() - 1))).r;
     return o;
 }
 
@@ -459,20 +465,22 @@ kernel void recut_depths(texture2d<float> depths [[texture(0)]], texture2d<float
 
 // The scenery's depths for the shadow pass (render/shadows/map.rs) as the game's Z-buffer would
 // hold them, one float (0..1) per game pixel (`GAME_COLS` × 480, `out`): the depth map at the
-// camera's whole-pixel position inside the clip rectangle and the map; elsewhere, and where the
+// pixel's middle (`map_point`) inside the clip rectangle and the map; elsewhere, and where the
 // world objects wrote their own depths this frame (`objects`, 0..1; negative where none), those.
 // `objects` is all negative but for the objects' pixels, `outside` the value outside (far).
-struct PlaneScenery { float2 camera; float2 map_size; float2 clip_from; float2 clip_to; float outside; uint use_objects; };
+struct PlaneScenery { Plane plane; float outside; uint use_objects; };
+static float low_depth(texture2d<float> depths, constant Plane &p, uint2 g) {
+    return depths.read(uint2(clamp(map_point(p, float2(g) + 0.5), 0.0, p.map_size - 1.0))).r;
+}
 kernel void plane_scenery(texture2d<float> depths [[texture(0)]], const device float *objects [[buffer(0)]],
                           device float *out [[buffer(1)]], constant PlaneScenery &p [[buffer(2)]],
                           uint2 g [[thread_position_in_grid]]) {
     if (g.x >= GAME_COLS || g.y >= 480) return;
     uint i = g.y * GAME_COLS + g.x;
     float2 game = float2(g) + 0.5;
-    float2 at = p.camera + float2(g);
     float z = p.outside;
-    if (all(game >= p.clip_from) && all(game < p.clip_to) && all(at >= 0.0) && all(at < p.map_size))
-        z = depths.read(uint2(at)).r;
+    if (all(game >= p.plane.clip_from) && all(game < p.plane.clip_to) && on_map(p.plane, map_point(p.plane, game)))
+        z = low_depth(depths, p.plane, g);
     if (p.use_objects != 0 && objects[i] >= 0.0) z = objects[i];
     out[i] = z;
 }
@@ -569,11 +577,10 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
         // The scenery's depth as the depth twin got it from the upscaled map (`fragment_plane_depth`,
         // edges cut along the colours), unless a background sprite wrote its own here (the
         // scenery's game-pixel depth is then not the map's).
-        float2 at = plane.camera + g;
-        if (all(g >= plane.clip_from) && all(g < plane.clip_to) && all(at >= 0.0) && all(at < plane.map_size)
-                && abs(zs - low.read(uint2(at)).r) < 1e-6) {
+        float2 at = map_point(plane, g);
+        if (all(g >= plane.clip_from) && all(g < plane.clip_to) && on_map(plane, at) && abs(zs - low_depth(low, plane, gp)) < 1e-6) {
             float2 scale = float2(fine.get_width(), fine.get_height()) / plane.map_size;
-            zs = fine.read(min(uint2(at * scale), uint2(fine.get_width() - 1, fine.get_height() - 1))).r;
+            zs = fine.read(min(uint2(max(at, 0.0) * scale), uint2(fine.get_width() - 1, fine.get_height() - 1))).r;
         }
     }
     bool character = d < zs - 0.0002;

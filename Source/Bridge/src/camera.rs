@@ -250,8 +250,8 @@ pub fn camera_load_background();
 #[game_function(0x0043_07b0, thiscall, sure, hook = replace)]
 pub fn camera_draw_depths(this: Camera);
 
-/// Camera object 0x54c100 (this): blits the background's colours into what it draws into (+0x50, the locked render target or the zoom buffer), whole or piece by piece through camera_blit (location_frame's colour pass, before the world objects' sprites); hooked (background_plane.rs: drawn on the GPU instead).
-#[game_function(0x0043_0830, thiscall, sure, hook = replace)]
+/// Camera object 0x54c100 (this): blits the background's colours into what it draws into (+0x50, the locked render target or the zoom buffer), whole or piece by piece through camera_blit (location_frame's colour pass, before the world objects' sprites); not reached while background_plane.rs draws on the GPU instead.
+#[game_function(0x0043_0830, thiscall, sure)]
 pub fn camera_draw_background(this: Camera);
 
 /// Camera object 0x54c100 (this): (x, y, width, height, source, target, target pitch) copies a picture's rectangle at map x, y to the target, moved by the camera's position and clipped to its clip rectangle (and to row spans while +0x40 is set); opaque, MMX copies when allowed.

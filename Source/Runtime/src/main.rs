@@ -165,6 +165,9 @@ pub struct State {
     /// --no-smooth-camera: the location's camera drawn where the last tick left it, as the original
     /// (camera.rs; by default blended between the last two ticks).
     pub tick_camera: bool,
+    /// --no-eased-zoom: the zoom and the camera's move with it at an even speed, as the original
+    /// (camera.rs; by default they start and stop gently).
+    pub even_zoom: bool,
     /// --whole-pixel-camera: the blended camera rounded to whole pixels (camera.rs; by default
     /// smooth between them on the Direct3D path, the world drawn moved by the fraction).
     pub whole_pixel_camera: bool,
@@ -1008,6 +1011,7 @@ fn game() {
         affine_textures: !on("--perspective-textures"),
         tick_mouse: !on("--smooth-mouse"),
         tick_camera: !on("--smooth-camera"),
+        even_zoom: !on("--eased-zoom"),
         whole_pixel_camera: flag("--whole-pixel-camera"),
         fraction_at_draw: flag("--fraction-at-draw"),
         tick_characters: !on("--smooth-characters"),

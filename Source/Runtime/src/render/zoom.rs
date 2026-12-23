@@ -12,15 +12,62 @@
 //! characters follow the zoom through the projection either way, and the background's depths are
 //! always stretched on the CPU into the 640×480 Z-buffer.
 //!
-//! **Here:** on the Direct3D path ddraw.rs reports `DDCAPS_BLTSTRETCH`, so the game takes the
-//! graphics card's way, and the `Blt` is drawn on Metal at the window's resolution with the
-//! picture's filter (render/renderer.rs, `stretch`). Its rectangle is in whole pixels, which would
-//! put the background up to a pixel (two at 2×) off the characters; `exact_rect` gives the
-//! exact one instead, from the camera's scale. The zoom also moves between ticks (camera.rs).
-//! A JPEG map's pixels are stretched in their 8-bit colours (background_plane.rs, `zoom_wide`).
-//! `--no-sharp-zoom` keeps the CPU's way (no stretch-blits reported).
+//! **Here:** the background is drawn on the GPU from the whole map (background_plane.rs), and the
+//! zoom is only a part of where each map point lies on the screen: `View`, the one place that
+//! says it, for the drawing, the shadows and the scenery's light. Nothing else changes with the
+//! zoom, so the picture is as sharp and its water as smooth as unzoomed. The zoom also moves
+//! between ticks, starting and stopping gently (camera.rs).
+//!
+//! Where the plane isn't used (`--no-upscale-whole-map`, another filter), ddraw.rs reports
+//! `DDCAPS_BLTSTRETCH`, so the game takes the graphics card's way, and the `Blt` is drawn on
+//! Metal at the window's resolution with the picture's filter (render/renderer.rs, `stretch`).
+//! Its rectangle is in whole pixels, which would put the background up to a pixel (two at 2×)
+//! off the characters; `exact_rect` gives the exact one instead, from the camera's scale.
+//! `--no-sharp-zoom` keeps the CPU's way (no stretch-blits reported, no plane while zoomed).
 
 use bridge::camera::CAMERA;
+
+/// Where the map lies on the screen: seen from the camera's whole-pixel position `camera` (the
+/// map point at the unzoomed picture's corner), zoomed around the frame's middle `centre`.
+/// Screen points are game pixels, before the world's shift (camera.rs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub camera: [i32; 2],
+    pub centre: [f32; 2],
+    pub zoom: f32,
+}
+
+impl View {
+    /// The game's camera as it draws now.
+    pub fn now() -> View {
+        let zoom = CAMERA.scale().get();
+        View {
+            camera: [CAMERA.x().get(), CAMERA.y().get()],
+            centre: [(crate::game::widescreen::active() / 2) as f32, 240.0],
+            // Below 1 the game draws unzoomed.
+            zoom: if zoom.is_finite() { zoom.max(1.0) } else { 1.0 },
+        }
+    }
+
+    /// How far a map point is pulled to the middle for each pixel it lies off it (0 unzoomed:
+    /// written so, an unzoomed point is exactly the camera's plus the screen's).
+    pub fn pull(&self) -> f32 {
+        1.0 / self.zoom - 1.0
+    }
+
+    /// The map point at screen point `at` (the shaders' `map_point`).
+    pub fn map_point(&self, at: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|k| self.camera[k] as f32 + at[k] + (at[k] - self.centre[k]) * self.pull())
+    }
+
+    /// The screen point of map point `at`.
+    pub fn screen_point(&self, at: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|k| {
+            let unzoomed = at[k] - self.camera[k] as f32;
+            unzoomed + (unzoomed - self.centre[k]) * (self.zoom - 1.0)
+        })
+    }
+}
 
 /// The visible rectangle at `scale` as `camera_update_view` (f_00430070) works it out: for each
 /// axis, half the screen minus half the screen divided by the scale, truncated (`_ftol`), at
@@ -53,7 +100,20 @@ pub fn exact_rect(rect: [u32; 4]) -> Option<[f32; 4]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{game_rect, game_rect_of};
+    use super::{View, game_rect, game_rect_of};
+
+    #[test]
+    fn a_view_zooms_around_the_middle() {
+        let view = View { camera: [1237, 48], centre: [427.0, 240.0], zoom: 1.5 };
+        assert_eq!(view.map_point([427.0, 240.0]), [1664.0, 288.0]);
+        assert_eq!(view.map_point([577.0, 240.0])[0].round(), 1764.0);
+        let there = view.screen_point(view.map_point([10.0, 470.0]));
+        assert!((there[0] - 10.0).abs() < 1e-2 && (there[1] - 470.0).abs() < 1e-2, "{there:?}");
+        // Unzoomed, exactly the camera's position further.
+        let still = View { zoom: 1.0, ..view };
+        assert_eq!(still.map_point([10.3, 470.7]), [1247.3, 518.7]);
+        assert_eq!(still.screen_point([1247.0, 518.0]), [10.0, 470.0]);
+    }
 
     #[test]
     fn zoom_rectangles_as_the_game_truncates_them() {
