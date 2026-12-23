@@ -575,7 +575,8 @@ pub fn enabled() -> bool {
 }
 
 /// Hook on `cursor_text_draw`: in a battle the unit's info as a card beside the unit; true when
-/// done (nothing drawn while a caller collects the unit), false for the original.
+/// done (nothing drawn while a caller collects the unit, or when the card is already drawn under
+/// an open popup: attack_cards.rs), false for the original.
 pub fn hover_info(unit: Option<Unit>) -> bool {
     if CAPTURED.with(|c| c.get()).is_some() {
         // The name the aiming mode then draws at the mouse goes too (the card shows it).
@@ -585,7 +586,9 @@ pub fn hover_info(unit: Option<Unit>) -> bool {
     }
     match unit {
         Some(unit) if enabled() => {
-            draw_cards(vec![(unit, Vec::new(), None)]);
+            if !super::attack_cards::beneath() {
+                draw_cards(vec![(unit, Vec::new(), None)]);
+            }
             true
         }
         _ => false,

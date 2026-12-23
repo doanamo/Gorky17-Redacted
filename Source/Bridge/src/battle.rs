@@ -35,6 +35,23 @@ impl BattleMode {
     pub fn as_aim_mode(self) -> AimMode {
         AimMode(self.0)
     }
+    /// The mode as the normal mode, for the normal mode's own object (`NORMAL_MODE`).
+    pub fn as_normal_mode(self) -> NormalMode {
+        NormalMode(self.0)
+    }
+}
+
+/// The battle's normal mode's object (`NORMAL_MODE`).
+#[game_struct]
+pub struct NormalMode {
+    /// While set the draw shows no unit's info (what sets it is not known).
+    #[at(0x8)]
+    info_off: bool,
+    /// The object under the mouse, none while the mouse is on the panel or its popups (each
+    /// update); its info is drawn last, over the panel, when its class shows one
+    /// (`cursor_text_draw`).
+    #[at(0x12d8)]
+    pointed: Option<Unit>,
 }
 
 /// The aiming mode's object (`enter_aim_mode`): the weapon, the tiles it reaches, the tiles its

@@ -1,0 +1,24 @@
+# A unit's card beside an open popup of the battle panel (attack_cards.rs, "Under the screens and
+# popups"): as BattleAttackCards.txt, Sullivan's rocket hits the spider; then the weapon skills
+# popup opens over the spider and the mouse goes to the part of its squares right of the popup:
+# the popup covers the card (frames 1624 on, --metal --save-screens).
+# Usage: INPUT=Source/Verify/Inputs/BattleCardsPopup.txt Source/Verify/Repro/ReproBattle.sh
+#   --background --deterministic --quit-after-frames 1700
+#   --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 300 330   # a tile next to Cole Sullivan
+1060 click left     # he walks there
+1250 move 125 445   # the attack box (now the rocket launcher)
+1260 click left     # attack mode
+1300 move 90 250    # on the spider
+1340 click left     # fires
+1590 move 621 450   # the weapon skills button
+1610 click left
+1622 move 162 217   # the spider, right of the popup

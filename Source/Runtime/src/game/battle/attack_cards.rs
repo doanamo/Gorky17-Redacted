@@ -40,15 +40,23 @@
 //! the player always sees it end. A second hit while it shows starts it again from what it shows.
 //! **Drawn** with the cards the modes draw (the aiming mode's preview, the hovered unit), so they
 //! never overlap; in a frame where no mode draws cards, after the current mode's draw
-//! (`location_mode_draw`). `--no-unit-cards` turns them off with the cards.
+//! (`location_mode_draw`).
+//! **Under the screens and popups:** the cards belong to the board, so while a screen over it is
+//! the current mode (the level-up, the victory, the battle summary, the game over) or one of the
+//! panel's popups is open, every card is drawn before the mode's draw, which then covers it: the
+//! targets' and the unit's under the mouse, whose info the normal mode draws after its panel. A
+//! hit that raises a hero's level opens the level-up screen while its targets' cards still show.
+//! `--no-unit-cards` turns them off with the cards.
 
 use super::unit_cards;
 use bridge::Flow;
-use bridge::battle::{GRID, Unit, attack_start};
+use bridge::battle::{AIM_MODE, BATTLE_SUMMARY, CURRENT_MODE, GAME_OVER_MODE, GRID, NORMAL_MODE, Unit, VICTORY_MODE, attack_start};
 use super::enemy_moves;
 use bridge::characters::{ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::items::Item;
 use bridge::location::location_mode_draw;
+use bridge::panel::{ITEM_LIST_OPEN, STATS_OPEN, STATS_POPUP, WEAPON_SKILLS_OPEN};
+use bridge::place;
 use std::cell::{Cell, RefCell};
 
 /// How long the cards stay once the attack is over, the longest they wait for a projectile's
@@ -119,6 +127,8 @@ thread_local! {
     static ATTACKS: RefCell<Vec<Attack>> = const { RefCell::new(Vec::new()) };
     /// Set when the cards were drawn in this frame's mode draw.
     static DRAWN: Cell<bool> = const { Cell::new(false) };
+    /// Set while a mode draws over this frame's cards, already drawn.
+    static BENEATH: Cell<bool> = const { Cell::new(false) };
 }
 
 fn now() -> f64 {
@@ -341,12 +351,39 @@ pub fn add_targets(cards: &mut Vec<(Unit, Vec<unit_cards::Row>, Option<i32>)>) {
     }
 }
 
-/// Hook on `location_mode_draw`: the original (the current mode's draw), then the attack's cards
-/// when the mode drew no cards and the cards are on (not in a drawing in the original's look,
-/// where drawing them would drop the attack's cards: `targets`).
+/// True when the mode about to draw covers the cards: a screen over the board, or an open popup
+/// of the panel (not while aiming, whose preview is drawn with the targets' cards).
+fn covered_by_mode() -> bool {
+    let Some(mode) = CURRENT_MODE.get() else { return false };
+    let screens = [place(STATS_POPUP), place(VICTORY_MODE), place(BATTLE_SUMMARY), place(GAME_OVER_MODE)];
+    screens.contains(&place(mode)) || (mode != AIM_MODE && (ITEM_LIST_OPEN.get() || WEAPON_SKILLS_OPEN.get() || STATS_OPEN.get()))
+}
+
+/// The unit whose info the normal mode is about to draw, if it is the current mode.
+fn pointed_unit() -> Option<Unit> {
+    let mode = CURRENT_MODE.get().filter(|&mode| mode == NORMAL_MODE)?.as_normal_mode();
+    mode.pointed().get().filter(|unit| !mode.info_off().get() && unit.object().shows_info())
+}
+
+/// True while a mode draws over this frame's cards: the unit's info it draws is already there
+/// (unit_cards.rs, `hover_info`).
+pub fn beneath() -> bool {
+    BENEATH.with(|b| b.get())
+}
+
+/// Hook on `location_mode_draw`: the original (the current mode's draw), with the cards before it
+/// when it covers them, else the attack's cards after it when the mode drew no cards. Only when
+/// the cards are on (not in a drawing in the original's look, where drawing them would drop the
+/// attack's cards: `targets`).
 pub fn mode_draw() -> Flow {
-    DRAWN.with(|d| d.set(false));
+    let beneath = unit_cards::enabled() && covered_by_mode();
+    if beneath {
+        unit_cards::draw_cards(pointed_unit().map(|unit| (unit, Vec::new(), None)).into_iter().collect());
+    }
+    DRAWN.with(|d| d.set(beneath));
+    BENEATH.with(|b| b.set(beneath));
     location_mode_draw::original();
+    BENEATH.with(|b| b.set(false));
     if unit_cards::enabled() && !DRAWN.with(|d| d.get()) && ATTACKS.with(|a| !a.borrow().is_empty()) {
         unit_cards::draw_cards(Vec::new());
     }
