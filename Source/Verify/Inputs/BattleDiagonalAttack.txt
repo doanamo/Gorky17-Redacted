@@ -1,0 +1,21 @@
+# An attack straight on after a diagonal walk (turn_speed.rs): loads the battle repro save, walks
+# into the battle as Battle.txt does, then Cole Sullivan walks one square diagonally and throws a
+# stun grenade (most weapons reach only straight) at the empty square after it the same way. He
+# must not turn before the throw: no `turn end: …` in the log, and the angle in --log-camera's
+# lines stays. Frames are deterministic-run frames.
+# Usage: INPUT=Source/Verify/Inputs/BattleDiagonalAttack.txt Source/Verify/Repro/ReproBattle.sh
+#   --background --deterministic --log-camera --no-refuse-empty-attacks
+#   --repair-items "1000;equip cw_bomb_stun.s Sullivan" --quit-after-frames 1500
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 364 201   # a tile diagonally next to Sullivan (up on the screen)
+1060 click left     # he walks there
+1200 move 125 445   # the attack box (the grenade)
+1210 click left     # attack mode
+1240 move 322 143   # the next tile the same way
+1250 click left     # he throws it there

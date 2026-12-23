@@ -18,12 +18,15 @@
 //! its angle set to the nearest quarter turn in one tick. With `--smooth-turning` it is drawn
 //! turning there (`still_to_turn`, added by characters.rs for each drawing). The angle itself is
 //! the original's at once: it decides the side and back bonus, and replays record it.
+//! - A unit with a turn still in its queue (an attack's or a push's, queued just before) isn't put
+//!   straight: that turn sets its facing, and one that walked diagonally and attacks the same way
+//!   would turn away from its target and back.
 //!
 //! The model's turning animation is the game's. Each turn on the spot logs `turn speed: …`,
 //! each unit put straight `turn end: …`.
 
 use bridge::battle::{self, ACTION_TURN, Unit};
-use bridge::characters::{self, Character};
+use bridge::characters::{self, ACTION_QUEUE_LENGTH, Character};
 use bridge::{Flow, program};
 use std::f32::consts::{PI, TAU};
 use std::sync::Mutex;
@@ -102,13 +105,25 @@ struct Straighten {
 /// The units put straight in the last ticks.
 static STRAIGHTENED: Mutex<Vec<Straighten>> = Mutex::new(Vec::new());
 
-/// Runs `fighter_face` (for battle_replay's hook on it): a unit it turns at once is drawn turning.
+/// True while a turn on the spot waits in the character's queue.
+fn turn_queued(this: Character) -> bool {
+    let (next, end) = (this.queue_read().get(), this.queue_write().get());
+    let count = (end + ACTION_QUEUE_LENGTH - next) % ACTION_QUEUE_LENGTH;
+    (0..count).any(|k| this.queued(next + k).kind().get() == ACTION_TURN)
+}
+
+/// Runs `fighter_face` (for battle_replay's hook on it): a unit it turns at once is drawn turning,
+/// or left as it is when a queued turn is about to set its facing.
 pub fn face(unit: Unit, x: i32, y: i32, at_once: u32) {
     let this = unit.character();
+    let smooth = at_once != 0 && crate::state().smooth_turning && battle::BATTLE_RUNNING.get() != 0;
+    if smooth && turn_queued(this) {
+        return;
+    }
     let angle = || this.angle().get_checked().map(|angle| angle.get());
     let before = angle();
     battle::fighter_face::original(unit, x, y, at_once);
-    if at_once == 0 || !crate::state().smooth_turning || battle::BATTLE_RUNNING.get() == 0 {
+    if !smooth {
         return;
     }
     let (Some(before), Some(after)) = (before, angle()) else { return };
