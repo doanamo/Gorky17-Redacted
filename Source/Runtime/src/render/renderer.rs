@@ -861,8 +861,7 @@ fn blend_pipeline(device: &ProtocolObject<dyn MTLDevice>, library: &ProtocolObje
 const ORIGINAL_BLENDS: [(u32, u32); 7] = [(1, 4), (1, 5), (2, 2), (2, 4), (2, 5), (5, 6), (9, 1)];
 
 /// A renderer's shaders and the pipelines made with it, all that takes long when macOS has not
-/// kept them compiled from an earlier run of the same program file (a third of a second): apart from the
-/// renderer so another thread can compile them ahead (`Shaders::original`).
+/// kept them compiled from an earlier run (half a second): apart from the renderer so another thread can compile them ahead (`Shaders::original`).
 pub struct Shaders {
     samples: usize,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
