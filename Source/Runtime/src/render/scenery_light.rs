@@ -272,6 +272,8 @@ pub struct Rim {
     pub from: [f32; 2],
     /// How far it reaches into the body, in game pixels.
     pub width: f32,
+    /// How tall the body is, in game pixels.
+    pub tall: f32,
 }
 
 /// The body's light, the legs' and the rim's.
@@ -464,7 +466,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             // Eased from the frame before's; where it stands is already.
             let from = last.map_or(now, |l| l.light.2);
             let ease = |a: f32, b: f32| a + (b - a) * st.follow;
-            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width) };
+            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height) };
         }
         let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW));
         let ground = cells.ground(place);
@@ -877,7 +879,7 @@ fn rim(around: [[f32; 3]; RIM_WAYS], reach: f32, from: [f32; 2]) -> Rim {
     let faint = RIM_FAINT * smoothstep(RIM_DIM, reach) * (1.0 - (-l / RIM_BESIDE).exp());
     let strength = faint + (RIM_FULL - RIM_FAINT) * near_light * (1.0 - (-(l / RIM_BRIGHT).powi(2)).exp());
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
-    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light }
+    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light, tall: 0.0 }
 }
 
 /// The factor on the game's colours for the light `local` against the mean `mean` (both linear):

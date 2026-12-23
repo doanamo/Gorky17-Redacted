@@ -40,12 +40,13 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // the light gives way to the body's within one more row. `scale.xy`: game pixels per twin pixel.
 // `rim`: the light along its outline (linear), where `scale.z` is above 0: the object's number in
 // `outlines` (`fragment_outline`); `rim_from.xy` where it stands (right, down), z how far it
-// reaches into the body (game pixels).
+// reaches into the body and w how tall that is (game pixels).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
+#define RIM_LEGS 0.5
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
@@ -155,7 +156,10 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // Fading out toward the character's root on the ground, none below it: on the boots it drew
         // their outline on the ground.
         float above = s.feet.y - (in.position.y * s.scale.y - 0.5);
-        float3 rim = s.rim.rgb * shade * smoothstep(0.0, RIM_ROOT, above);
+        // And weaker down the legs, as light from above: as strong from head to foot it was a line
+        // drawn around the figure.
+        float high = mix(RIM_LEGS, 1.0, smoothstep(0.1, 0.75, above / max(s.rim_from.w, 1.0)));
+        float3 rim = s.rim.rgb * shade * high * smoothstep(0.0, RIM_ROOT, above);
         if (any(rim > 0.0)) rim *= rim_light(s, outlines, in.position.xyz);
         // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
         // On dark cloth it stays as bright as on a middling one (RIM_DARKEST), in the cloth's tint.
