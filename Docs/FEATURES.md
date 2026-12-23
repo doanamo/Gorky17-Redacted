@@ -34,7 +34,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Flames and state labels** over characters (burning, poisoned, ...) follow them as drawn, also while the camera moves. `screen_rects.rs`. Off: `--no-smooth-status`.
 - **Projectiles and effects**: their points are blended; sprite frames stay per tick. `effects.rs`. Off: `--no-smooth-projectiles`.
 - **Zoom** (cutscenes, critical hits): drawn from the whole map as the unzoomed picture is, so as sharp and its water as smooth, blended between ticks. `zoom.rs`, `background_plane.rs`. Off: `--no-sharp-zoom`, `--no-smooth-camera`.
-- **Eased zoom**: the zoom, and a cutscene's camera move with it, starts and stops gently, in the original's time; its framing stays on the map. `camera.rs`. Off: `--no-eased-zoom`.
+- **Eased zoom**: the zoom, and a cutscene's camera move with it, starts and stops gently, in the original's time, and goes straight to its final place instead of being pushed along the map's edge on the way. `camera.rs`. Off: `--no-eased-zoom`.
 - **Interaction markers**: the pulsing arrows on places to examine or use grow and shrink smoothly, centred on their place (Metal). `area_markers.rs`. Off: `--no-smooth-markers`.
 - **Screen shake** by game time. `screen_shake.rs`. Off: `--no-steady-shakes`.
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--no-smooth-popups`.

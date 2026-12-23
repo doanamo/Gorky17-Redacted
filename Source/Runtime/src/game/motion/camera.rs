@@ -45,14 +45,16 @@
 //! and the other way round.
 //! The game zooms at an even speed, starting and stopping at once. With `eased-zoom` the zoom
 //! shown goes from where it is to the game's goal over the same ticks, but gently at both ends
-//! (`gently`), and so does a DOLLY's move that zooms, so that both stay together; the game's own
-//! zoom and camera, which its decisions see, go evenly as ever. The zoom shown is then not the
-//! tick's, nor is the range the camera may be in at it: the position is kept in the range of
-//! the zoom shown here (`within`), and the game's own clamp to whole pixels is off meanwhile.
+//! (`gently`); the game's own zoom and camera, which its decisions see, go evenly as ever. The
+//! camera meanwhile goes in step with the zoom shown, straight to where it will be at the end
+//! (`Pan`): a DOLLY's goal, or where it is, put on the map as the view at the end of the zoom
+//! allows. The game keeps the view on the map tick by tick instead: zooming out near the map's
+//! edge it runs into the edge on the way and slides along it. The range the camera may be in is
+//! the shown zoom's then (`within`), and the game's own clamp to whole pixels is off meanwhile.
 //! `--no-smooth-camera` turns this off (the original). `--log-camera` (a study) prints a line per
 //! drawing (its fields: `before_draw`).
 
-use bridge::camera::{CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_DOLLY, CAMERA_DOLLY_ON, CAMERA_UNCLAMPED, CameraGlide, ZOOM, ZOOM_TARGET, camera_build_projection, camera_set_scale};
+use bridge::camera::{CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_DOLLY, CAMERA_DOLLY_ON, CAMERA_UNCLAMPED, CameraGlide, ZOOM, ZOOM_STEP, ZOOM_TARGET, camera_build_projection, camera_set_scale};
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, TICKS, TICK_FRACTION};
 use bridge::Flow;
 use std::cell::Cell;
@@ -195,10 +197,39 @@ struct ZoomMove {
 }
 
 impl ZoomMove {
-    /// The zoom to show when the game's is `zoom`.
-    fn at(&self, zoom: f32) -> f64 {
-        let done = (zoom - self.start) as f64 / (self.goal - self.start) as f64;
-        if zoom == self.goal { zoom as f64 } else { self.from + (self.goal as f64 - self.from) * gently(done) }
+    /// How much of the move is shown done (0 to 1) when the game's zoom is `zoom`.
+    fn done(&self, zoom: f32) -> f64 {
+        if zoom == self.goal { 1.0 } else { gently((zoom - self.start) as f64 / (self.goal - self.start) as f64) }
+    }
+
+    /// The zoom to show when `done` of the move is.
+    fn at(&self, done: f64) -> f64 {
+        self.from + (self.goal as f64 - self.from) * done
+    }
+}
+
+/// The camera's way while the zoom is shown eased: from where the picture was to where it will
+/// be, in step with the zoom shown. The range the camera may be in grows with the zoom, but less
+/// and less (`axis_within`), so a straight way between two places in range stays in range.
+#[derive(Clone, Copy, Debug)]
+struct Pan {
+    /// How far the picture was from the destination at its start, and how much of the zoom was
+    /// done then.
+    lag: (f64, f64),
+    since: f64,
+    /// A DOLLY's destination; none: the camera stays where it was, `held`, as far as the map lets it.
+    dolly: Option<(f64, f64)>,
+    held: (f64, f64),
+    /// The game's camera at the start; a DOLLY's: after its last tick. While it is there (or put
+    /// back on the map from there) nothing else moves it.
+    game: (i32, i32),
+}
+
+impl Pan {
+    /// The position to show with the destination `to`, when `done` of the zoom is.
+    fn at(&self, to: (f64, f64), done: f64) -> (f64, f64) {
+        let left = if self.since < 1.0 { ((1.0 - done) / (1.0 - self.since)).clamp(0.0, 1.0) } else { 0.0 };
+        (to.0 + self.lag.0 * left, to.1 + self.lag.1 * left)
     }
 }
 
@@ -232,12 +263,15 @@ struct Track {
     shown: Option<(i32, i32)>,
     /// The game's zoom after the last tick (zoom.rs), and how it goes to its goal.
     zoom_game: f32,
+    zoom_goal: f32,
     zoom_move: Option<ZoomMove>,
     /// The zoom to show after the last three ticks, oldest first, and as shown.
     zoom: [f64; 3],
     zoom_shown: Option<f32>,
-    /// Where the picture was when the DOLLY's move under way started, if it is eased.
-    dolly_from: Option<(f64, f64)>,
+    /// How much of the zoom's move was shown done after the last tick (1: none under way), and
+    /// the camera's way with it.
+    zoom_done: f64,
+    pan: Option<Pan>,
     /// The game's clamp of the camera (`CAMERA_UNCLAMPED`) to put back after the drawing.
     unclamped: Option<u8>,
     /// The map's size at the last drawing: another map is a cut.
@@ -253,12 +287,13 @@ impl Track {
     /// A cut: the camera at the whole pixel `now`, not blended from before.
     fn cut(&mut self, now: (i32, i32)) {
         self.axes = [Axis::at(now.0), Axis::at(now.1)];
+        self.current = (self.axes[0].pos, self.axes[1].pos);
+        self.pan = None;
         self.hold();
     }
 
-    /// No blending from earlier ticks: the axes' position as it is.
+    /// No blending from earlier ticks: the last one's position as it is.
     fn hold(&mut self) {
-        self.current = (self.axes[0].pos, self.axes[1].pos);
         self.previous = self.current;
         self.before = self.current;
     }
@@ -268,12 +303,7 @@ impl Track {
     fn step(&mut self, now: (i32, i32), glide: Option<(f64, f64)>, dolly_on: bool) {
         // A DOLLY's move ran in this tick if it was on before it (it turns itself off on its
         // last tick).
-        let ran = self.dolly || dolly_on;
-        let dolly = match self.dolly_from {
-            // (`step_zoom` ran before: the zoom to show at this tick.)
-            Some(from) if ran => Some(within(dolly_eased(from), self.zoom[2], false)),
-            _ => dolly_exact(ran, now),
-        };
+        let dolly = dolly_exact(self.dolly || dolly_on, now);
         let glide = glide.and_then(|g| exact_if(g, now));
         self.source = if dolly.is_some() { "dolly" } else if glide.is_some() { "glide" } else { "tracked" };
         let exact = dolly.or(glide);
@@ -283,31 +313,90 @@ impl Track {
         self.before = self.previous;
         self.previous = self.current;
         self.current = (self.axes[0].pos, self.axes[1].pos);
+        self.step_pan(now, dolly_on);
+    }
+
+    /// The camera's way with the zoom at this tick (`Pan`), instead of the game's (`step_zoom`
+    /// ran before, and the axes have followed the game's).
+    fn step_pan(&mut self, now: (i32, i32), dolly_on: bool) {
+        let Some(pan) = &mut self.pan else { return };
+        let goal = self.zoom_goal as f64;
+        let ran = self.dolly || dolly_on;
+        let (to, own) = match pan.dolly {
+            Some(to) if ran => {
+                pan.game = now;
+                (to, true)
+            }
+            Some(to) if now == pan.game => (to, true),
+            None if whole(within((pan.game.0 as f64, pan.game.1 as f64), self.zoom_game as f64, true)) == now => (within(pan.held, goal, false), true),
+            // Something else moves the camera: on to where that leads.
+            _ => (within(self.current, goal, false), false),
+        };
+        self.current = pan.at(to, self.zoom_done);
+        self.source = "zoom";
+        if self.zoom_done < 1.0 || dolly_on {
+            return;
+        }
+        self.pan = None;
+        if own {
+            // It stays exactly there, not on the game's whole pixel.
+            for (axis, (to, n)) in self.axes.iter_mut().zip([(to.0, now.0), (to.1, now.1)]) {
+                if (to - n as f64).abs() <= 1.0 {
+                    *axis = Axis { pos: to, vel: 0.0, mode: Mode::Stopped, ..*axis };
+                }
+            }
+        }
+    }
+
+    /// A zoom, or a DOLLY during one, starts to be shown eased: the camera's way with it, from
+    /// the picture as last shown. `dolly`: the DOLLY's destination, if one runs. `since`: how much
+    /// of the zoom is done.
+    fn start_pan(&mut self, dolly: Option<(f64, f64)>, since: f64) {
+        let held = (self.axes[0].pos, self.axes[1].pos);
+        let to = dolly.unwrap_or_else(|| within(held, self.zoom_goal as f64, false));
+        let lag = (self.current.0 - to.0, self.current.1 - to.1);
+        self.pan = Some(Pan { lag, since, dolly, held, game: self.game });
     }
 
     /// A new tick left the game's zoom at `zoom` on its way to `goal`: the zoom to show, eased if
-    /// `eased`.
-    fn step_zoom(&mut self, zoom: f32, goal: f32, eased: bool) {
+    /// `eased`. True when a move to a new goal started.
+    fn step_zoom(&mut self, zoom: f32, goal: f32, eased: bool) -> bool {
         let shown = self.zoom[2];
-        if !eased || zoom == self.zoom_game && self.zoom_move.is_none() {
-            self.zoom_move = None;
-        } else if zoom != self.zoom_game && self.zoom_move.is_none_or(|m| m.goal != goal) {
-            // A move that started in this tick, also in the middle of another.
+        // Also in the middle of another move.
+        let starts = eased && goal != self.zoom_game && self.zoom_move.is_none_or(|m| m.goal != goal);
+        if starts {
             self.zoom_move = Some(ZoomMove { start: self.zoom_game, goal, from: shown });
+        } else if !eased {
+            self.zoom_move = None;
         }
-        let to = self.zoom_move.map_or(zoom as f64, |m| m.at(zoom));
+        self.zoom_done = self.zoom_move.map_or(1.0, |m| m.done(zoom));
+        let to = self.zoom_move.map_or(zoom as f64, |m| m.at(self.zoom_done));
         if zoom == goal {
             self.zoom_move = None;
         }
         self.zoom = [self.zoom[1], shown, to];
         self.zoom_game = zoom;
+        self.zoom_goal = goal;
+        starts
+    }
+
+    /// `step_zoom`, and the camera's way started with it or with a DOLLY that just `started`.
+    fn step_zoom_and_way(&mut self, zoom: f32, goal: f32, eased: bool, started: bool, dolly_on: bool) {
+        let since = self.zoom_done;
+        let starts = self.step_zoom(zoom, goal, eased);
+        if starts || started && self.zoom_done < 1.0 {
+            self.start_pan(dolly_on.then(|| dolly_end(zoom, goal)), if starts { 0.0 } else { since });
+        }
     }
 
     /// No blending from an earlier zoom: the game's as it is.
     fn cut_zoom(&mut self, zoom: f32) {
         self.zoom = [zoom as f64; 3];
         self.zoom_game = zoom;
+        self.zoom_goal = zoom;
         self.zoom_move = None;
+        self.zoom_done = 1.0;
+        self.pan = None;
     }
 
     /// Before a drawing at tick `tick`, with the game's camera at `now` and its zoom `zoom`:
@@ -323,20 +412,17 @@ impl Track {
         if started && !dolly_on {
             self.cut_next = true;
         }
-        if started {
-            self.dolly_from = (eased && dolly_on && goal != self.zoom_game).then_some(self.current);
-        }
         self.dolly_progress = progress;
         match self.tick.map(|last| tick.wrapping_sub(last)) {
             Some(0) if now == self.game && zoom == self.zoom_game => {}
             Some(1) => {
-                self.step_zoom(zoom, goal, eased);
+                self.step_zoom_and_way(zoom, goal, eased, started && dolly_on, dolly_on);
                 self.step(now, glide, dolly_on);
             }
             // Several ticks at once (a slow frame): the axes carry on at their speed through the
             // ticks missed, and the last one is shown as it is.
             Some(ticks) if ticks <= GAP && ticks > 1 => {
-                self.step_zoom(zoom, goal, eased);
+                self.step_zoom_and_way(zoom, goal, eased, started && dolly_on, dolly_on);
                 self.zoom = [self.zoom[2]; 3];
                 for axis in &mut self.axes {
                     axis.pos += axis.vel * (ticks - 1) as f64;
@@ -467,12 +553,18 @@ fn dolly_exact(ran: bool, n: (i32, i32)) -> Option<(f64, f64)> {
     exact_if((at(CAMERA_DOLLY.start_x().get(), CAMERA_DOLLY.goal_x().get()), at(CAMERA_DOLLY.start_y().get(), CAMERA_DOLLY.goal_y().get())), n)
 }
 
-/// Where a DOLLY's move that is shown eased puts the camera at this tick, from `from`, where the
-/// picture was at its start.
-fn dolly_eased(from: (f64, f64)) -> (f64, f64) {
-    let p = gently(CAMERA_DOLLY.progress().get() as f64);
-    let at = |from: f64, goal: i32| from + (goal as f64 - from) * p;
-    (at(from.0, CAMERA_DOLLY.goal_x().get()), at(from.1, CAMERA_DOLLY.goal_y().get()))
+/// Where the DOLLY under way will leave the camera, the game's zoom being `zoom` on its way to
+/// `goal`: its goal, put on the map as the zoom at its end allows.
+fn dolly_end(zoom: f32, goal: f32) -> (f64, f64) {
+    let ticks = ((1.0 - CAMERA_DOLLY.progress().get()) / CAMERA_DOLLY.step().get().max(1e-3)).ceil();
+    let change = ZOOM_STEP.get().abs() * ticks;
+    let end = zoom + (goal - zoom).clamp(-change, change);
+    within((CAMERA_DOLLY.goal_x().get() as f64, CAMERA_DOLLY.goal_y().get() as f64), end as f64, false)
+}
+
+/// A position on whole pixels.
+fn whole((x, y): (f64, f64)) -> (i32, i32) {
+    (x as i32, y as i32)
 }
 
 /// Position `at` kept in the range the camera may be in at `zoom`: `camera_update_view`'s clamp
@@ -647,7 +739,7 @@ pub fn after_draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, EXACT_SLACK, Track, axis_within, blend, clamped, ease, exact_if, gently};
+    use super::{Axis, EXACT_SLACK, Pan, Track, axis_within, blend, clamped, ease, exact_if, gently};
 
     #[test]
     fn blends_between_pixels() {
@@ -804,6 +896,26 @@ mod tests {
         t.step_zoom(1.1, 1.5, false);
         assert_eq!(t.zoom[2] as f32, 1.1);
         assert_eq!((gently(0.0), gently(0.5), gently(1.0)), (0.0, 0.5, 1.0));
+    }
+
+    #[test]
+    fn a_zoom_out_at_the_map_s_edge_goes_straight_to_its_end() {
+        // The first cutscene at 854: from 1237 at 1.5 toward 1225, but the map lets the unzoomed
+        // view go to 1146 only.
+        let edge = |at: f64, zoom: f64| axis_within(at, 854, 2000.0, zoom, false);
+        let to = edge(1225.0, 1.0);
+        assert_eq!(to, 1146.0);
+        let pan = Pan { lag: (1237.0 - to, 0.0), since: 0.0, dolly: Some((to, 0.0)), held: (1237.0, 0.0), game: (1237, 0) };
+        let mut last = 1237.0;
+        for k in 0..=100 {
+            let done = k as f64 / 100.0;
+            let x = pan.at((to, 0.0), done).0;
+            // Never at the edge on the way, and as far on as the zoom.
+            assert_eq!(edge(x, 1.5 - 0.5 * done), x, "at {done}");
+            assert!(x <= last && (x - (1237.0 - 91.0 * done)).abs() < 1e-9);
+            last = x;
+        }
+        assert_eq!(last, 1146.0);
     }
 
     #[test]

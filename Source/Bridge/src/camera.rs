@@ -201,6 +201,8 @@ pub struct View3d {
 pub const VIEW_3D: View3d = View3d(fixed(0x005a_5b50));
 /// Where the zoom is going (`zoom_to`).
 pub const ZOOM_TARGET: Var<f32> = Var::at(0x0051_dff0);
+/// How far the zoom goes toward ZOOM_TARGET each tick (`zoom_to`).
+pub const ZOOM_STEP: Var<f32> = Var::at(0x0059_2848);
 /// The screen shake's counter (`shake_start`): `location_frame` shakes while it is not 0 and takes one off per drawn frame.
 pub const SHAKE_COUNTER: Var<u32> = Var::at(0x0059_286c);
 /// Non-zero while the camera may go past the map's edges (`location_frame` sets it while it shakes).
