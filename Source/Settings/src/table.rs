@@ -263,7 +263,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "upscale-interface",
         default: "true",
         kind: Kind::Switch,
-        description: "Draws the game's interface (menus, the battle panel, the inventory, dialogues) enlarged and smoothed by MetalFX, separately from the portraits. Off: the sharp filter, the game's pixels as crisp blocks.",
+        description: "Draws the game's interface (menus, the battle panel, the inventory, dialogues, the loading spinner) enlarged and smoothed by MetalFX, separately from the portraits. Off: the sharp filter, the game's pixels as crisp blocks.",
     },
     Setting {
         section: "Picture",

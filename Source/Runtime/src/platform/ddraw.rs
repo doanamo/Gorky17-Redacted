@@ -264,6 +264,11 @@ impl DirectDraw {
         }
     }
 
+    /// Whether guest address `address` lies in the screen's own picture (the primary surface).
+    pub fn on_screen(&self, address: u32) -> bool {
+        self.surfaces.iter().any(|s| s.caps & DDSCAPS_PRIMARYSURFACE != 0 && (s.pixels..s.pixels + s.pitch * s.height).contains(&address))
+    }
+
     /// A screen-sized surface's memory (640×480, or wider with widescreen), for render/renderer.rs.
     fn mem(&mut self, addr: u32) -> Option<crate::render::renderer::Mem> {
         let s = self.surface(addr)?;
@@ -884,7 +889,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                                 crate::platform::mac::display::save_video_window(&folder.join(format!("window_{:06}.bmp", dd.screen_updates)), &frame, width, v);
                             }
                         }
-                        crate::platform::mac::display::submit_frame_with_video(frame, width, video);
+                        // The loading spinner, which the window draws again (loading.rs).
+                        let spinner = crate::game::menus::loading::shown();
+                        if let (Some(folder), Some(spinner)) = (s.save_screens.as_deref(), spinner.as_deref()) {
+                            if crate::save_now(s.screens_every, s.screens_from, dd.screen_updates) {
+                                crate::platform::mac::display::save_picture_window(&folder.join(format!("window_{:06}.bmp", dd.screen_updates)), &frame, width, spinner);
+                            }
+                        }
+                        crate::platform::mac::display::submit_screen(frame, width, video, spinner);
                     }
                     if s.trace {
                         let hash = picture_hash(dd.surface(this).expect("primary"));

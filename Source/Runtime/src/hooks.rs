@@ -240,10 +240,12 @@ pub fn install() {
             if state().trace_sprites {
                 studies::trace_sprite(set, x, y, frame);
             }
-            // The slot picture's frame moved (wide_menu.rs), then the panel's marks (they never
-            // take the call), the portraits (render/portraits.rs), the location captions
+            // The slot picture's frame moved (wide_menu.rs), then the panel's marks and the loading
+            // spinner's note (they never take the call), the portraits (render/portraits.rs), the
+            // location captions
             // (render/caption.rs), the cursor, then the interface's other sprites.
             let moved = wide_menu::slot_picture_x(x);
+            loading::drawn(set, moved, y, frame);
             portrait::bars(set, moved, y, frame, part);
             if let done @ Flow::Done(()) = crate::render::portraits::draw(set, moved, y, frame, part) {
                 return done;

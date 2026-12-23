@@ -759,6 +759,11 @@ impl Shown {
         Shown { ink: vec![(0, Vec::new()); letters.len()], letters, ..Shown::default() }
     }
 
+    /// One `picture` alone, over a frame's own pixels (loading.rs).
+    pub fn picture(picture: crate::render::pictures::Picture) -> Shown {
+        Shown { pictures: vec![picture], ..Shown::default() }
+    }
+
     /// Nothing to draw again.
     pub fn is_empty(&self) -> bool {
         self.letters.is_empty() && self.portraits.is_empty() && self.pictures.is_empty()

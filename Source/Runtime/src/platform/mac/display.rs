@@ -71,7 +71,9 @@ pub const HEIGHT: usize = 480;
 /// A frame for the window: a picture from guest memory (`width` × 480), or a finished texture
 /// from the Direct3D path (render/renderer.rs).
 enum Frame {
-    Picture(Vec<u16>, usize, Option<Layer>, Option<VideoPicture>),
+    /// With the panel layer, the video picture and what the window draws again over it (the
+    /// loading spinner, loading.rs).
+    Picture(Vec<u16>, usize, Option<Layer>, Option<VideoPicture>, Option<Arc<Shown>>),
     /// The texture, its frame number (`ready` and `done` in `Metal`) and the game pixels it
     /// covers across, of which the frame shows the first `width` (widescreen.rs); the panel
     /// layer; and the interface pass's pixels (`columns.of` × 480, 0xAARRGGBB, alpha where the
@@ -235,7 +237,7 @@ pub fn metal() -> Result<&'static Metal, String> {
 }
 /// The last picture handed to the presenter (`submit_picture` drops repeats).
 static LAST: Mutex<Option<Vec<u16>>> = Mutex::new(None);
-/// The fps overlay's text generation last handed over with a picture (`submit_frame`).
+/// The fps overlay's text generation last handed over with a picture (`submit_screen`).
 static OVERLAY_SUBMITTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 /// Whether the presenter has been woken for a frame it hasn't taken yet (so only one wake-up).
 static PENDING: AtomicBool = AtomicBool::new(false);
@@ -264,7 +266,7 @@ pub fn submit(pixels: u32, pitch: u32) {
 /// the window draws as its own layer.
 pub fn submit_with_video(pixels: u32, pitch: u32, video: Option<VideoPicture>) {
     let width = picture_width(pitch);
-    submit_frame(read_picture_sized(pixels, pitch, width), width, video);
+    submit_screen(read_picture_sized(pixels, pitch, width), width, video, None);
 }
 
 /// The frame's own width (widescreen.rs: 640, or wider on the location in full screen).
@@ -806,15 +808,13 @@ pub fn submit_picture(picture: Vec<u16>) {
 
 /// The same for a picture `width` × 480 (widescreen).
 pub fn submit_picture_sized(picture: Vec<u16>, width: usize) {
-    submit_frame(picture, width, None);
+    submit_screen(picture, width, None, None);
 }
 
-/// A frame already read (`read_picture_sized`), with its video picture (ddraw.rs).
-pub fn submit_frame_with_video(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
-    submit_frame(picture, width, video);
-}
-
-fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
+/// A frame already read (`read_picture_sized`), with its video picture and what the window draws
+/// again over it (`shown`: the pixels it stands for are in `picture` too, so an equal picture has
+/// an equal `shown`) (ddraw.rs).
+pub fn submit_screen(picture: Vec<u16>, width: usize, video: Option<VideoPicture>, shown: Option<Arc<Shown>>) {
     {
         let mut last = LAST.lock().unwrap();
         // With the fps overlay a repeated picture is shown again when the overlay's text has
@@ -833,7 +833,7 @@ fn submit_frame(picture: Vec<u16>, width: usize, video: Option<VideoPicture>) {
     }
     let layer = NEXT_LAYER.lock().unwrap().take();
     let fade = FADE.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some((Frame::Picture(picture, width, layer, video), fade));
+    *FRAME.lock().unwrap() = Some((Frame::Picture(picture, width, layer, video, shown), fade));
     wake_presenter();
 }
 
@@ -903,6 +903,23 @@ pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, vi
         let bytes: Vec<u8> = video.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
         if let Err(e) = save_bmp_bgra(&input, &bytes, video.full_width, video.full_height) {
             eprintln!("gorky17: warning: can't save {}: {e}", input.display());
+        }
+    });
+}
+
+/// `--save-screens`: the screen's picture with `shown` drawn again over it (the loading spinner),
+/// as the window would show it in a `VIDEO_WINDOW` screen, as a 24-bit BMP at `path`.
+pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize, shown: &Shown) {
+    thread_local! {
+        static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no window pictures: {e}")).ok();
+    }
+    GPU.with(|gpu| {
+        let Some(gpu) = gpu else { return };
+        gpu.upload_sized(picture, width);
+        let (w, h) = VIDEO_WINDOW;
+        let result = gpu.render_offscreen_overlay(w, h, width, None, None, None, None, Some(shown), false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
+        if let Err(e) = result {
+            eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
     });
 }
@@ -2089,9 +2106,9 @@ impl Presenter {
         PENDING.store(false, Ordering::Release);
         let Some((frame, fade)) = FRAME.lock().unwrap().take() else { return false };
         let (finished, columns, layer, interface, video, letters) = match frame {
-            Frame::Picture(picture, width, layer, video) => {
+            Frame::Picture(picture, width, layer, video, shown) => {
                 self.gpu.upload_sized(&picture, width);
-                (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, None, video, None)
+                (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, None, video, shown)
             }
             Frame::Texture(t, n, columns, layer, interface, letters) => (Some((t.0, n)), columns, layer, interface, None, Some(letters)),
         };
