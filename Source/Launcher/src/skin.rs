@@ -214,13 +214,13 @@ impl Skin {
         self.framed(ui, Look::Button, PLAIN, |ui| ui.add_enabled(enabled, egui::Button::new(text.into())))
     }
 
-    /// A large screwed plate to click, `light` over its middle.
-    pub fn large_button(&self, ui: &mut Ui, text: egui::RichText, size: Vec2, light: Option<Color32>) -> Response {
+    /// A large screwed plate to click, `light` over its middle; greyed out while not `enabled`.
+    pub fn large_button(&self, ui: &mut Ui, enabled: bool, text: egui::RichText, size: Vec2, light: Option<Color32>) -> Response {
         let behind = ui.painter().add(egui::Shape::Noop);
         let over = ui.painter().add(egui::Shape::Noop);
-        let response = ui.add(egui::Button::new(text).min_size(size));
-        ui.painter().set(behind, self.plate.shape(response.rect, PLAIN));
-        if let Some(light) = light {
+        let response = ui.add_enabled(enabled, egui::Button::new(text).min_size(size));
+        ui.painter().set(behind, self.plate.shape(response.rect, if enabled { PLAIN } else { PLAIN.gamma_multiply(0.5) }));
+        if let Some(light) = light.filter(|_| enabled) {
             ui.painter().set(over, egui::Shape::rect_filled(response.rect.shrink(9.0), 0.0, light));
         }
         response

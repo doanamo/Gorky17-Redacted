@@ -97,6 +97,13 @@ pub fn list(folder: &Path) -> Vec<Save> {
     saves
 }
 
+/// The newest of `saves`, which Continue loads: the one the game's own Continue takes, by when it
+/// was written, the quick save included, the lowest slot on a tie.
+pub fn newest(saves: &[Save]) -> Option<&Save> {
+    let slot = |save: &Save| save.name.parse::<u32>().unwrap_or(u32::MAX);
+    saves.iter().max_by(|a, b| a.written.cmp(&b.written).then(slot(b).cmp(&slot(a))))
+}
+
 /// How long ago `time` was, in words: "just now", "5 minutes ago", "3 hours ago", "2 days ago".
 pub fn age(time: SystemTime, now: SystemTime) -> String {
     let seconds = now.duration_since(time).map_or(0, |d| d.as_secs());
@@ -143,6 +150,9 @@ mod tests {
         let labels: Vec<&str> = saves.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, ["Quick save", "Slot 2", "Slot 4"]);
         assert_eq!((saves[1].name.as_str(), saves[1].file()), ("2", folder.join("2 - Łódź.sav").as_path()));
+        // Continue takes the newest, not the first listed, and nothing without saves.
+        assert_eq!(newest(&saves).map(|s| s.name.as_str()), Some("2"));
+        assert!(newest(&[]).is_none());
         // The wide picture when there is one, else the load menu's.
         assert_eq!((saves[0].picture(), saves[1].picture(), saves[2].picture()), (Some(Vec::new()), Some(b"wide".to_vec()), None));
         assert_eq!((saves[1].typed.as_str(), saves[1].chapter.as_str()), ("Łódź", "04_city"));

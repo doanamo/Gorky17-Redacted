@@ -22,9 +22,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-/// The tabs and the sections of Settings.ini each shows.
+/// The tabs and the sections of Settings.ini each shows (Start picks settings of its own too).
 const TABS: &[(&str, &[&str])] = &[
-    ("Start", &[]),
+    ("Start", &["Launcher"]),
     ("Saves", &[]),
     ("Display", &["Display", "Widescreen"]),
     ("Graphics", &["Picture", "Textures", "Effects", "Models", "Shadows", "Lighting", "Motion"]),
@@ -43,7 +43,7 @@ const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), 
 const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
 /// The settings the Start tab shows after the window's full screen, in this order.
-const START: &[&str] = &["skip-intro-videos", "start-look"];
+const START: &[&str] = &["skip-intro-videos", "start-look", "keep-launcher-open"];
 
 /// The Start tab's introduction for players.
 const INTRO: &str = include_str!("intro.txt");
@@ -134,7 +134,6 @@ struct Launcher {
     typing: HashMap<&'static str, String>,
     tab: usize,
     fullscreen: bool,
-    keep_open: bool,
     /// The last error or note, shown above the Play button.
     status: Option<(String, bool)>,
     replays: Vec<replays::Replay>,
@@ -201,7 +200,6 @@ impl Launcher {
             entries: settings::SETTINGS.iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
             typing: HashMap::new(),
             tab: 0,
-            keep_open: false,
             status,
             pictures: HashMap::new(),
             picked_turns: HashMap::new(),
@@ -269,12 +267,12 @@ impl Launcher {
     }
 
     /// Every improvement off and the values of the original game: as no settings file, but the
-    /// folders kept.
+    /// folders and the launcher's own settings kept.
     fn original_game(&mut self) {
         let values: Vec<_> = self
             .entries
             .iter()
-            .filter(|e| !matches!(e.kind, Kind::Folder))
+            .filter(|e| !matches!(e.kind, Kind::Folder) && !settings::LAUNCHER_ONLY.contains(&e.name))
             .map(|e| {
                 let original = settings::ORIGINAL_VALUES.iter().find(|o| o.0 == e.name).map(|o| o.1);
                 (e.name, if settings::is_switch(e.default) { "false" } else { original.unwrap_or(e.default) })
@@ -297,10 +295,29 @@ impl Launcher {
             options.extend(["--settings", file.as_str()]);
         }
         match game::start(&self.program, &self.root, self.fullscreen, &options) {
-            Ok(()) if !self.keep_open => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Ok(()) if self.document.get("keep-launcher-open") != "true" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Ok(()) => self.status = Some(("The game started.".into(), false)),
             Err(e) => self.status = Some((e, true)),
         }
+    }
+
+    /// Starts the game straight in the save `name`.
+    fn load(&mut self, ctx: &egui::Context, name: &str) {
+        self.play(ctx, &["--skip-intro-videos", "--load", name]);
+    }
+
+    /// Reads the saves again: the game may have written some since. The picture of one written
+    /// anew is read again too, and a deletion not confirmed yet is dropped (its slot may hold
+    /// another save now).
+    fn refresh_saves(&mut self) {
+        let saves = saves::list(&self.root.join("Saves"));
+        for old in &self.saves {
+            if !saves.iter().any(|new| new.file() == old.file() && new.written == old.written) {
+                self.pictures.remove(old.file());
+            }
+        }
+        self.saves = saves;
+        self.deleting = None;
     }
 
     /// Asks for the game's folder, before anything else: without it there is no game to start and
@@ -583,7 +600,7 @@ impl Launcher {
         ui.horizontal(|ui| {
             ui.heading("Your saves");
             if skin.button(ui, "Refresh").clicked() {
-                self.saves = saves::list(&self.root.join("Saves"));
+                self.refresh_saves();
             }
             if skin.button(ui, "Open folder").on_hover_text("Shows the Saves folder in the system's file manager").clicked() {
                 if let Err(e) = game::open_folder(&self.root.join("Saves")) {
@@ -676,18 +693,16 @@ impl Launcher {
             self.deleting = ask;
         }
         if let Some(index) = delete {
-            let folder = self.root.join("Saves");
             let save = &self.saves[index];
             self.status = Some(match saves::delete(save) {
                 Ok(()) => (format!("Deleted {}.", if save.typed.is_empty() { &save.label } else { &save.typed }), false),
                 Err(e) => (e, true),
             });
-            self.deleting = None;
-            self.saves = saves::list(&folder);
+            self.refresh_saves();
         }
         if let Some(index) = load {
             let name = self.saves[index].name.clone();
-            self.play(&ui.ctx().clone(), &["--skip-intro-videos", "--load", &name]);
+            self.load(&ui.ctx().clone(), &name);
         }
     }
 
@@ -799,15 +814,15 @@ impl Launcher {
         }
     }
 
-    /// The bar at the bottom: Play, whether the launcher stays open, the game's build and Close.
+    /// The bar at the bottom: Play, Continue (the newest save), the game's build and Close.
     fn play_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             // Green while the game folder holds the game, red (with what is wrong) while not.
             let check = self.check_game();
             let light = if check.is_ok() { egui::Color32::from_rgba_unmultiplied(40, 150, 50, 110) } else { egui::Color32::from_rgba_unmultiplied(190, 30, 30, 110) };
-            let text = egui::RichText::new("Play").size(22.0).strong().color(egui::Color32::WHITE);
-            let response = skin.large_button(ui, text, egui::vec2(140.0, 44.0), Some(light));
+            let text = |text: &str| egui::RichText::new(text).size(22.0).strong().color(egui::Color32::WHITE);
+            let response = skin.large_button(ui, true, text("Play"), egui::vec2(140.0, 44.0), Some(light));
             let response = match &check {
                 Ok(_) => response,
                 Err(e) => response.on_hover_text(e),
@@ -815,13 +830,26 @@ impl Launcher {
             if response.clicked() {
                 self.play(&ctx, &[]);
             }
-            ui.add_space(4.0);
-            skin.checkbox(ui, &mut self.keep_open, "Keep the launcher open");
+            let newest = saves::newest(&self.saves);
+            let response = skin.large_button(ui, newest.is_some(), text("Continue"), egui::vec2(140.0, 44.0), Some(light));
+            let response = match (&check, newest) {
+                (_, None) => response.on_disabled_hover_text("No save to continue yet"),
+                (Err(e), _) => response.on_hover_text(e),
+                (Ok(_), Some(save)) => {
+                    let name = if save.typed.is_empty() { save.label.clone() } else { format!("{} ({})", save.typed, save.label) };
+                    response.on_hover_text(format!("Loads your newest save: {name}, saved {}", saves::age(save.written, std::time::SystemTime::now())))
+                }
+            };
+            if response.clicked()
+                && let Some(name) = newest.map(|save| save.name.clone())
+            {
+                self.load(&ctx, &name);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if skin.large_button(ui, egui::RichText::new("Close").size(18.0), egui::vec2(100.0, 44.0), None).clicked() {
+                if skin.large_button(ui, true, egui::RichText::new("Close").size(18.0), egui::vec2(100.0, 44.0), None).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                // The game's build, centred in the room between the checkbox and Close.
+                // The game's build, centred in the room between Continue and Close.
                 // A narrow window has no room for it.
                 if let Some((built, commit, version)) = game::build(&self.program)
                     && ui.available_width() > 170.0
@@ -869,6 +897,10 @@ fn range_hint(kind: Kind) -> String {
 impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_extraction(ui.ctx());
+        // Back from the game, perhaps with a new save for Continue and the Saves tab.
+        if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            self.refresh_saves();
+        }
         let Some(skin) = self.skin.clone() else { return self.ask_ui(ui) };
         let skin = &*skin;
         skin.backdrop(ui, ui.max_rect());

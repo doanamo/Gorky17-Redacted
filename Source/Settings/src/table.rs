@@ -28,6 +28,7 @@ pub struct Setting {
 
 pub const SECTIONS: &[Section] = &[
     Section { name: "Files", description: "" },
+    Section { name: "Launcher", description: "" },
     Section { name: "Display", description: "" },
     Section { name: "Widescreen", description: "" },
     Section { name: "Picture", description: "" },
@@ -61,6 +62,13 @@ pub const SETTINGS: &[Setting] = &[
         default: "",
         kind: Kind::Folder,
         description: "Location of the game's files (the folder with gorky17.exe): from the project's folder or a full path. Empty until chosen (the launcher asks for it).",
+    },
+    Setting {
+        section: "Launcher",
+        name: "keep-launcher-open",
+        default: "false",
+        kind: Kind::Switch,
+        description: "Keeps the launcher open after it starts the game. Off: it closes.",
     },
     Setting {
         section: "Display",

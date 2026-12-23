@@ -8,10 +8,15 @@ pub use ::settings::{effective, on, original, player, read, value};
 
 #[cfg(test)]
 mod tests {
-    use ::settings::{default, defaults, is_switch};
+    use ::settings::{LAUNCHER_ONLY, default, is_switch};
 
     const MAIN: &str = include_str!("main.rs");
     const FEATURES: &str = include_str!("../../../Docs/FEATURES.md");
+
+    /// The game's settings (all but the launcher's own) and their defaults.
+    fn defaults() -> Vec<(&'static str, &'static str)> {
+        ::settings::defaults().into_iter().filter(|(name, _)| !LAUNCHER_ONLY.contains(name)).collect()
+    }
 
     /// The names main.rs reads with `call("--name"`.
     fn read_by(call: &str) -> Vec<&'static str> {

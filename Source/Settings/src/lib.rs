@@ -39,7 +39,7 @@ pub mod release;
 mod table;
 
 pub use document::Document;
-pub use kinds::{Kind, MAC_ONLY, kind};
+pub use kinds::{Kind, LAUNCHER_ONLY, MAC_ONLY, kind};
 pub use table::{SECTIONS, SETTINGS, Section, Setting};
 
 use std::path::Path;
@@ -222,7 +222,7 @@ pub fn player(path: &Path, legacy: &Path, write: bool) -> (Vec<String>, Vec<Stri
     let document = Document::open(path, legacy);
     let mut out = Vec::new();
     let mut problems = document.problems();
-    for s in SETTINGS {
+    for s in SETTINGS.iter().filter(|s| !LAUNCHER_ONLY.contains(&s.name)) {
         let v = document.get(s.name);
         if v == s.default {
             continue;
@@ -271,7 +271,7 @@ pub fn switches(text: &str) -> (Vec<String>, Vec<String>) {
         let switch = is_switch(value);
         match default(name) {
             None => problems.push(format!("no setting named {name}")),
-            _ if value.is_empty() => {}
+            _ if value.is_empty() || LAUNCHER_ONLY.contains(&name) => {}
             Some(d) if d == value => {}
             Some(d) if is_switch(d) != switch => {
                 let kind = if switch { "a value such as" } else { "true or false, not" };
@@ -315,7 +315,7 @@ pub fn value<T>(args: &[String], switch: &str, parse: impl Fn(&str) -> Option<T>
 /// switches, else the default), as a settings file.
 pub fn effective(args: &[String]) -> String {
     let mut out = String::from("; The settings in force when this battle was recorded: every setting, as the game read it.\n");
-    for (name, default) in defaults() {
+    for (name, default) in defaults().into_iter().filter(|(name, _)| !LAUNCHER_ONLY.contains(name)) {
         let switch = format!("--{name}");
         let current = if is_switch(default) { on(args, &switch).to_string() } else { value(args, &switch, |v| Some(v.to_string())) };
         out.push_str(&format!("{name} = {current}\n"));
@@ -401,14 +401,15 @@ mod tests {
         assert_eq!(player(&path, &legacy, true), (Vec::new(), Vec::new()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), file_text(|n| default(n).unwrap().to_string(), &[]));
         // An older file: its values kept, the settings it lacks at their defaults, others kept.
-        std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nstun-resistance = true\nfuture-thing = 3\n").unwrap();
+        std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nstun-resistance = true\nkeep-launcher-open = true\nfuture-thing = 3\n").unwrap();
         let (switches, problems) = player(&path, &legacy, false);
         assert!(switches.len() == 3 && switches.contains(&"--fps".into()) && switches.windows(2).any(|w| w == ["--msaa", "8"]), "left out or empty: the default, not off: {switches:?}");
+        assert!(super::switches("keep-launcher-open = true\n").0.iter().all(|s| !s.contains("launcher")), "the launcher's own setting is not the game's");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(std::fs::read_to_string(&path).unwrap().starts_with("msaa = 8"), "not written without write");
         player(&path, &legacy, true);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("; (default: 4)\nmsaa = 8\n") && text.contains("\nfps = true\n") && text.contains("\nfuture-thing = 3\n"), "{text}");
+        assert!(text.contains("; (default: 4)\nmsaa = 8\n") && text.contains("\nfps = true\n") && text.contains("\nkeep-launcher-open = true\n") && text.contains("\nfuture-thing = 3\n"), "{text}");
         assert!(text.contains("; (default: true)\nstun-resistance =\n") && text.contains("\nlow-power =\n"), "a value at its default written empty, to follow a later default: {text}");
         // The legacy file is read only while the player's is missing.
         std::fs::remove_file(&path).unwrap();

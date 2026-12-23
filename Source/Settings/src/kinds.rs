@@ -37,6 +37,10 @@ impl Kind {
 /// cursor): the launcher hides them elsewhere.
 pub const MAC_ONLY: &[&str] = &["metal", "mac-cursor"];
 
+/// Settings of the launcher itself: the game is never given them, a replay doesn't record them
+/// and the launcher's "Original game" leaves them.
+pub const LAUNCHER_ONLY: &[&str] = &["keep-launcher-open"];
+
 /// What the setting `name` accepts (on or off for a name that is no setting).
 pub fn kind(name: &str) -> Kind {
     crate::setting(name).map_or(Kind::Switch, |s| s.kind)
@@ -80,8 +84,8 @@ mod tests {
                 assert!(presets.iter().all(|p| accepts(p)), "{name}: a preset its check refuses");
             }
         }
-        for name in MAC_ONLY {
-            assert!(crate::default(name).is_some(), "MAC_ONLY: {name} is no setting");
+        for name in MAC_ONLY.iter().chain(LAUNCHER_ONLY) {
+            assert!(crate::default(name).is_some(), "MAC_ONLY or LAUNCHER_ONLY: {name} is no setting");
         }
     }
 
