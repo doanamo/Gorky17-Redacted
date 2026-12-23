@@ -28,6 +28,7 @@
 //! weight steps once a tick: lifted and put down in 10 steps of a few units. So the weight is
 //! blended too, and on the tick the release ends (the game clears the state, the weight and the
 //! offset at once) the last offset is drawn shrinking to nothing, as the next step would have.
+//! By default claw_lift.rs draws the held one by the claw's height instead of the weight.
 //!
 //! `--no-smooth-characters` turns this off (the original). With `--log-camera` (a study) a line per
 //! character and drawing: the tick's values and the ones shown, and one per hold.

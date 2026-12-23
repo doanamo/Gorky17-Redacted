@@ -744,6 +744,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "fix-claw-lift",
+        default: "true",
+        kind: Kind::Switch,
+        description: "A character the Cutter Pill or the Hornet lifts in its attack goes up and down with the claw or the sting. Off: as the original, it rises after the claw and is back on the ground while the claw is still up.",
+    },
+    Setting {
+        section: "Fixes",
         name: "steady-arrow-pulse",
         default: "true",
         kind: Kind::Switch,

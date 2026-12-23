@@ -49,6 +49,7 @@
 //! `--no-unit-cards` turns them off with the cards.
 
 use super::unit_cards;
+use crate::game::motion::claw_lift;
 use bridge::Flow;
 use bridge::battle::{AIM_MODE, BATTLE_SUMMARY, CURRENT_MODE, GAME_OVER_MODE, GRID, NORMAL_MODE, Unit, VICTORY_MODE, attack_start};
 use super::enemy_moves;
@@ -196,6 +197,12 @@ pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: 
     let first = attacker.map(|a| a.character().queue_write().get());
     // Its steps are those attack_start queues; an enemy's plan queues them in their place in it.
     let result = attack_start::original(this, attacker, from_x, from_y, to_x, to_y, weapon, flag);
+    if result == 0
+        && let (Some(attacker), Some(first)) = (attacker, first)
+    {
+        // Before anything reads the steps' waits.
+        claw_lift::attack_queued(attacker.character(), first, attacker.character().queue_write().get());
+    }
     if result == 0
         && unit_cards::enabled()
         && let (Some(attacker), Some(weapon), Some(first)) = (attacker, weapon, first)

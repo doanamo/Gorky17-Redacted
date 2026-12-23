@@ -250,6 +250,9 @@ pub struct State {
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
     pub double_hits: bool,
+    /// --no-fix-claw-lift: a character held up by the Cutter Pill or the Hornet rises and falls
+    /// on a fixed ramp of ticks, as the original, not with the claw (claw_lift.rs).
+    pub claw_lift: bool,
     /// --no-fix-weapon-effects: the heroes' flamethrower and Ion Rifle shots start at a fixed
     /// height above the shooter's feet, as the original, not at the gun (gun_height.rs).
     pub shots_from_the_gun: bool,
@@ -1050,6 +1053,7 @@ fn game() {
         stun_guns: on("--stun-gun-darts"),
         loot: on("--dynamic-loot").then(|| setting("--loot-difficulty", game::items::dynamic_loot::difficulty)),
         double_hits: on("--split-double-hits"),
+        claw_lift: on("--fix-claw-lift"),
         shots_from_the_gun: on("--fix-weapon-effects"),
         boss_attack_camera: on("--fix-boss-attack-camera"),
         fire_combo: on("--flammable-combo"),
