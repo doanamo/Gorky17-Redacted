@@ -30,7 +30,7 @@
 #   all      every group (smoke too), a few side by side (TEST_JOBS=N: how many)
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
-# Before a commit, run only the groups that test what changed, if any; `all` before a merge into main.
+# Before a commit, run only the groups that test what changed, if any; `all` before merging a change to game code into main.
 # Default output folder: Build/Tests/Runtime (one subfolder per group).
 # Picture hashes are not committed: they change with the game's language and release, not only
 # with our code. Each run records them in <out>/values/<group>.txt; `--baseline Dir` compares
