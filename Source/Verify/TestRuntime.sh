@@ -638,6 +638,15 @@ group_replay() {
     rec="$(find "$d/give_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "items given: item lines" "$(grep -cE '^item tr_.* owner sullivan ' "$rec/replay.txt")" 9
     expect "items given: played" "$(play "$d/give_play.txt" - --deterministic)" "code 0: 2 turn boundaries compared, 0 differed"
+    # The port's heavy battle (--level, a new game; BattleSqueaker.txt ends the heroes' turns): a
+    # restore that takes a unit off the grid twice writes over the memory before the grid, here a
+    # model's faces, and the Software Renderer stops at the next drawing.
+    run "$d/port.txt" --deterministic --skip-videos --level 01__port_heavy --input Source/Verify/Inputs/BattleSqueaker.txt \
+        --quit-after-frames 4500 --saves "$d/port_saves"
+    rec="$(find "$d/port_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    expect "port battle from 2 heroes: restored without a stray write, drawn" \
+        "$(play "$d/port_from.txt" "2 heroes" --deterministic --skip-videos --level 01__port_heavy --replay-to "3 heroes"), $(grep -c 'replay: restore ' "$d/port_from.txt" || true) problems" \
+        "code 0: restored turn 2 heroes: ok|2 turn boundaries compared, 0 differed, 0 problems"
     wait $real || true
     expect "first battle played in real time (no --deterministic)" "$(cat "$d/play_real_result.txt")" "code 0: 6 turn boundaries compared, 0 differed"
 }

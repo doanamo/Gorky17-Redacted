@@ -1060,11 +1060,15 @@ pub fn fighter_update();
 #[game_function(0x0048_e970, untyped, sure)]
 pub fn fighter_tick();
 
-/// Fastcall on a unit: takes it off the grid squares it covers (its size from `exposed`: 1, 4 or 9) and sets its grid_x and grid_y to -1.
+/// Thiscall on a unit, (x, y, unused): puts it on (x, y) (grid_x, grid_y) and the squares its size covers, wherever it was before (it leaves no other square: `unit_grid_move` does); a hero's action cost (+0x2460c) becomes 0.
+#[game_function(0x0048_eb70, thiscall, sure)]
+pub fn unit_grid_place(unit: Unit, x: i32, y: i32, unused: u32);
+
+/// Fastcall on a unit: takes it off the grid squares it covers (its size from `exposed`: 1, 4 or 9) and sets its grid_x and grid_y to -1. Only for a unit on the grid: the game doesn't check, and for one off it clears memory outside the grid. A hero's action cost (+0x2460c) becomes 0.
 #[game_function(0x0048_ed20, fastcall, sure)]
 pub fn unit_grid_remove(unit: Unit);
 
-/// Thiscall on a unit, (x, y, unused): takes it off its grid square and puts it on (x, y) (grid_x, grid_y); the enemy planner moves the enemy to each square it tries, then back.
+/// Thiscall on a unit, (x, y, unused): takes it off its grid square and puts it on (x, y) (grid_x, grid_y); the enemy planner moves the enemy to each square it tries, then back. Only for a unit on the grid, as `unit_grid_remove`; `unit_grid_place` for one off it.
 #[game_function(0x0048_eed0, thiscall, sure)]
 pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
 

@@ -26,7 +26,7 @@
 //! two blocks of one object in a turn file both apply, so an edit can be a block added at the end.
 //!
 //! Restoring writes the properties back. A unit's square goes through the game's own
-//! `unit_grid_remove` / `unit_grid_move`, the hand through `hero_update_held`, an owner through
+//! `unit_grid_remove` / `unit_grid_place`, the hand through `hero_update_held`, an owner through
 //! `set_item_owner`; an object the snapshot lacks (dead and removed, used up) is marked deleted
 //! and taken off the grid. String variables are compared but not written (they hold addresses).
 
@@ -418,9 +418,12 @@ pub fn capture(point: Point) -> Snapshot {
 /// A unit's square, when it is one of the grid's (off the grid it is -1, -1; before a unit is
 /// first placed it can hold anything).
 fn on_grid(unit: Unit) -> Option<(i32, i32)> {
-    let grid = battle::GRID.get()?;
     let (x, y) = (unit.grid_x().get(), unit.grid_y().get());
-    ((0..grid.width().get()).contains(&x) && (0..grid.height().get()).contains(&y)).then_some((x, y))
+    in_grid(x, y).then_some((x, y))
+}
+
+fn in_grid(x: i32, y: i32) -> bool {
+    battle::GRID.get().is_some_and(|grid| (0..grid.width().get()).contains(&x) && (0..grid.height().get()).contains(&y))
 }
 
 /// A unit's properties besides its variables.
@@ -480,8 +483,22 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
     let mut problems = Vec::new();
     let live = live_objects();
     let find = |name: &str| live.get(name).copied();
-    // Units off the grid first, so that a square another one leaves is free when units move.
-    let mut moves = Vec::new();
+    // What the snapshot lacks is gone by then: dead and removed, or used up.
+    for (name, object) in &live {
+        if snapshot.named(name) || object.deleted().get() != 0 {
+            continue;
+        }
+        if let Some(unit) = Unit::of(*object) {
+            if on_grid(unit).is_some() {
+                battle::unit_grid_remove(unit);
+            }
+            unit.away().set(1);
+            object.deleted().set(1);
+        } else if let Some(item) = object.as_item() {
+            item.deleted().set(1);
+        }
+    }
+    restore_squares(snapshot, &live);
     for block in &snapshot.blocks {
         let name = block.name.as_str();
         let Some(object) = find(name) else {
@@ -495,17 +512,6 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
                     problems.push(format!("{name}: not a unit here"));
                     continue;
                 };
-                // A unit not on the grid then ("- -") is left where it is: it is placed by the
-                // game (enemies appearing).
-                let square = block.get("grid").and_then(|w| Some((w.first()?.parse::<i32>().ok()?, w.get(1)?.parse::<i32>().ok()?)));
-                if let Some((x, y)) = square
-                    && on_grid(unit) != Some((x, y))
-                {
-                    if on_grid(unit).is_some() {
-                        battle::unit_grid_remove(unit);
-                    }
-                    moves.push((unit, x, y));
-                }
                 restore_unit(unit, block, &find, &mut problems, name);
             }
             "item" => {
@@ -536,26 +542,6 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
             }
         }
     }
-    for (unit, x, y) in moves {
-        if x >= 0 && y >= 0 {
-            battle::unit_grid_move(unit, x, y, 0);
-        }
-    }
-    // What the snapshot lacks is gone by then: dead and removed, or used up.
-    for (name, object) in &live {
-        if snapshot.named(name) || object.deleted().get() != 0 {
-            continue;
-        }
-        if let Some(unit) = Unit::of(*object) {
-            if on_grid(unit).is_some() {
-                battle::unit_grid_remove(unit);
-            }
-            unit.away().set(1);
-            object.deleted().set(1);
-        } else if let Some(item) = object.as_item() {
-            item.deleted().set(1);
-        }
-    }
     let bestiary = snapshot.bestiary();
     for (k, (id, slots)) in bestiary.iter().enumerate() {
         let kind = BESTIARY.kind(k as u32);
@@ -574,6 +560,52 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
         }
     }
     RAND_SEED.set(snapshot.seed());
+    problems.extend(wrong_squares(&live));
+    problems
+}
+
+/// Puts the units on the snapshot's squares. All that change theirs leave the grid before any is
+/// placed: leaving clears a square, whoever stands there by then. Before `restore_unit`, since
+/// leaving and placing clear a hero's action cost.
+fn restore_squares(snapshot: &Snapshot, live: &BTreeMap<String, WorldObject>) {
+    let mut moves = Vec::new();
+    for block in snapshot.blocks.iter().filter(|b| matches!(b.kind.as_str(), "hero" | "enemy")) {
+        let (Some(unit), Some(grid)) = (live.get(&block.name).and_then(|o| Unit::of(*o)), block.get("grid")) else { continue };
+        // Off the grid then ("- -"): dead, or an enemy the game places when it appears.
+        let square = || Some((grid.first()?.parse::<i32>().ok()?, grid.get(1)?.parse::<i32>().ok()?));
+        let square = square().filter(|&(x, y)| in_grid(x, y));
+        if on_grid(unit) == square {
+            continue;
+        }
+        if on_grid(unit).is_some() {
+            battle::unit_grid_remove(unit);
+        }
+        moves.extend(square.map(|(x, y)| (unit, x, y)));
+    }
+    for (unit, x, y) in moves {
+        battle::unit_grid_place(unit, x, y, 0);
+    }
+}
+
+/// The units in play whose squares on the grid don't hold them, as problems (one out of play, as
+/// the first battle's `bt`, has a square but isn't on it).
+fn wrong_squares(live: &BTreeMap<String, WorldObject>) -> Vec<String> {
+    let Some(grid) = battle::GRID.get() else { return Vec::new() };
+    let mut problems = Vec::new();
+    for (name, object) in live {
+        let Some(unit) = Unit::of(*object).filter(|unit| object.enabled().get() != 0 && unit.away().get() == 0) else { continue };
+        let Some((x, y)) = on_grid(unit) else { continue };
+        let side = match unit.exposed().get_checked().map(|size| size.get()) {
+            Some(4) => 2,
+            Some(9) => 3,
+            _ => 1,
+        };
+        for (x, y) in (x..x + side).flat_map(|x| (y..y + side).map(move |y| (x, y))) {
+            if grid.cell(x, y).is_some_and(|cell| cell.unit != Some(*object)) {
+                problems.push(format!("{name}: square {x} {y} doesn't hold it"));
+            }
+        }
+    }
     problems
 }
 
