@@ -447,7 +447,7 @@ echo "== Our names for the game's functions (the bridge's #[game_function] decla
 $P/CheckFunctionNames.py Source/Bridge/src "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=579 sure=360 guess=219"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=584 sure=366 guess=218"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py "$(dirname "$EXE")"/avi/*.asf > "$logs/Videos.txt"

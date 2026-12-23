@@ -237,6 +237,9 @@ pub struct State {
     /// --no-fix-corner-walking: a walk round a blocked corner can get stuck, as in the original
     /// (walk_corners.rs).
     pub fix_corner_walking: bool,
+    /// --no-party-follows-levels: companions left on another level of a location stay there, below
+    /// or above the leader, as in the original (party_level.rs).
+    pub party_follows_levels: bool,
     /// --no-stun-gun-darts: the museum observatory's chest holds its Stun Gun whatever the
     /// party has, as the original (stun_guns.rs; by default darts for a party with one).
     pub stun_guns: bool,
@@ -1043,6 +1046,7 @@ fn game() {
         stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
         fix_corner_walking: on("--fix-corner-walking"),
+        party_follows_levels: on("--party-follows-levels"),
         stun_guns: on("--stun-gun-darts"),
         loot: on("--dynamic-loot").then(|| setting("--loot-difficulty", game::items::dynamic_loot::difficulty)),
         double_hits: on("--split-double-hits"),

@@ -47,6 +47,14 @@ pub fn run_scriptlet_command();
 #[game_function(0x0047_8e20, cdecl, guess)]
 pub fn start_scriptlet(name: GameStr);
 
+/// Script command TestActorMapChange(region, grid): every hero standing in the region of that name goes over to that walk grid (`Character::walk_area`); the locations with two levels run it on every update; hooked (party_level.rs).
+#[game_function(0x004b_eea0, cdecl, sure, hook = replace)]
+pub fn test_actor_map_change(args: ScriptArgs);
+
+/// Script command SetActorMap(name, grid): puts a hero on a walk grid (`Character::walk_area`).
+#[game_function(0x004b_ef70, untyped, sure)]
+pub fn set_actor_map();
+
 /// Script command StartScriptlet(name): start_scriptlet with the string argument (8-byte {type 4, string} entries); registered with the name at 0x4be311.
 #[game_function(0x004b_f560, untyped, sure)]
 pub fn script_start_scriptlet();
@@ -101,6 +109,14 @@ impl ScriptArgs {
 }
 
 impl ScriptArg {
+    /// Its string, when it is one.
+    pub fn string(self) -> Option<GameStr> {
+        (self.kind().get() == 4).then(|| std::num::NonZeroU32::new(self.value().get()).map(GameStr))?
+    }
+    /// Its integer, when it is one.
+    pub fn integer(self) -> Option<u32> {
+        (self.kind().get() == 1).then(|| self.value().get())
+    }
     pub fn set_integer(self, value: u32) {
         self.kind().set(1);
         self.value().set(value);

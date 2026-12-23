@@ -14,7 +14,7 @@ use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_pr
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
-use crate::game::{span_patch, texts, walk_corners};
+use crate::game::{party_level, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
@@ -117,10 +117,22 @@ pub fn install() {
         battle::unit_action_start::replace(enemy_moves::action_start),
         // An enemy winding up its attack: its waits end by its hit, an enemy aiming ahead holds
         // its animation (aim_ahead.rs).
-        bridge::characters::character_update::replace(aim_ahead::character_update),
+        // A companion on its way to the leader's level goes on once there (party_level.rs).
+        bridge::characters::character_update::replace(|this| {
+            party_level::character_tick(this);
+            aim_ahead::character_update(this)
+        }),
+        bridge::characters::walk_to_point::replace(|x, y, angle| Flow::Done(party_level::party_walk(x, y, angle))),
+        bridge::script::test_actor_map_change::replace(|args| {
+            party_level::change_tested(args);
+            Flow::RunOriginal
+        }),
         // A narrow map zoomed to fit a wide frame: the walk's path and steps in the 640 view
         // (widescreen.rs); the step round blocked corners (walk_corners.rs).
         bridge::characters::character_walk_path::replace(|this, a, b, c, d, e, f| {
+            if party_level::walk_held(this, c as i32, d as i32) {
+                return Flow::Done(1);
+            }
             Flow::Done(widescreen::in_original_view(|| bridge::characters::character_walk_path::original(this, a, b, c, d, e, f)))
         }),
         bridge::characters::character_walk_step::replace(|this| {
@@ -174,6 +186,7 @@ pub fn install() {
         }),
         bridge::program::start_ticks::entry(crate::render::caption::clock_started),
         location::level_init::entry(|| {
+            party_level::location_started();
             enemy_health::level_made();
             double_hit::level_made();
             stun_resistance::level_made();

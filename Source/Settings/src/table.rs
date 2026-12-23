@@ -702,6 +702,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "party-follows-levels",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Companions follow the hero up and down stairs, gantries and walkways. Off: as the original, one left on another level walks below or above the hero.",
+    },
+    Setting {
+        section: "Fixes",
         name: "fix-boss-attack-camera",
         default: "true",
         kind: Kind::Switch,

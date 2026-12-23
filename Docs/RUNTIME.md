@@ -584,6 +584,13 @@ In full screen the location (walks and battles) and the main menu are as wide as
 - **Port** (`walk_corners.rs`): when the next step leads into the lower half of a blocked square with the one below open, the square above counts as open during the original's step, which then moves to the one below as it does for an open one.
 - **Check:** `--log-camera` prints the characters' places. A save at that point: a click on the exit leaves the room; with `--no-fix-corner-walking` the hero stays.
 
+### The party on two levels
+- **Original:** a location has one walk grid, or two where a walkway crosses over ground (`01_port`, `03_museum_oldship`, `05_laboratory`; the script of `03_museum_forgotten` names the regions below, but it has none). Every character is on one of them, saved with its place, and finds its way on that grid only. It changes grids when it stands in a region of the location's script (`TestActorMapChange("MapGoUp", 1)`, `("MapGoDown", 0)`, on every update); at a crossing the squares are open on both.
+- **How the party splits:** the party's walk picks each companion a free square around the target, up to 15 squares away on the leader's grid, and leaves one standing that is near enough on the map. A companion whose square lies short of the region stays on the old grid when the leader changes. From then on its squares are still picked on the leader's grid but its way is found on its own, so it walks below or above the leader until it happens to cross the region.
+- **Port** (`party_level.rs`): at each party walk, a companion on another grid than the leader walks to the region that leads to the leader's, by the shortest way over both grids, and from there to its square. If there is no such way, it walks as in the original. A walk ends up to a step short of its point, so it aims at a square whose neighbours are in the region too: at the region's edge it could stop outside and never change. The original's order must be held back, not replaced: a character that has started one refuses another until its first step is done.
+- **Limit:** nothing happens between clicks: a companion left behind sets off at the next one.
+- **Check:** a save with the party split (the hero on the port's gantry, the others below): a click on the gantry logs `party levels: … walks by …` for each, and `--log-camera` prints their heights (0 on the ground, 135 on the gantry).
+
 ### Width patches
 - **Mechanism:** a `width` line adds the frame's extra width (optionally scaled) to one instruction's immediate; `TestRecompiler.sh` checks them.
 - **The mouse reaches the game unclamped past 640,** but edge-scroll, ground clicks and cursor text assume 640; they are patched. Inputs `WideEdge.txt`, `WideClick.txt`.

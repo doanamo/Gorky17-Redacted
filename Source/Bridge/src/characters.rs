@@ -350,10 +350,62 @@ pub struct WalkGrid {
     cells: u32,
 }
 
+/// A region of the location (a named polygon on the map that its scripts test).
+#[game_struct]
+pub struct WalkRegion {}
+
+impl WalkRegion {
+    /// The location's region of that name.
+    pub fn find(name: &[u8]) -> Option<WalkRegion> {
+        crate::value::with_game_str(name, find_region)
+    }
+    /// Whether a map point lies in it.
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        region_contains(self, x, y) != 0
+    }
+}
+
+/// A link between two squares of the walk grids (a ladder, stairs), which a path may take either
+/// way.
+#[game_struct]
+pub struct WalkLink {
+    /// The next link.
+    #[at(0x124)]
+    next: Option<WalkLink>,
+    /// Its first square's column and row (each 16 bits).
+    #[at(0x12e)]
+    first: u32,
+    /// Its last square's column and row (each 16 bits).
+    #[at(0x132)]
+    last: u32,
+    /// Non-zero while a path may take it.
+    #[at(0x140)]
+    enabled: u32,
+}
+
+impl WalkLink {
+    /// Its first and last squares.
+    pub fn ends(self) -> ((i32, i32), (i32, i32)) {
+        let square = |v: u32| (i32::from(v as i16), i32::from((v >> 16) as i16));
+        (square(self.first().get()), square(self.last().get()))
+    }
+}
+
+/// The location's links, in list order.
+pub fn walk_links() -> impl Iterator<Item = WalkLink> {
+    /// More than any location has (a guard against a broken list).
+    const MOST: usize = 1000;
+    std::iter::successors(Var::<Option<WalkLink>>::at(0x006c_5a6c).get(), |l| l.next().get()).take(MOST)
+}
+
 /// A walk grid cell's flags (its first value) that a step needs, both set, to enter the square.
 pub const WALK_CELL_OPEN: u32 = 3;
 
 impl WalkGrid {
+    /// The map's columns and rows, without the border.
+    pub fn size(self) -> (i32, i32) {
+        ((self.columns().get() as i32 - 2).max(0), (self.rows().get() as i32 - 2).max(0))
+    }
     /// The flags of the map's square (x, y), those of the border (-1, and one past the last)
     /// included; None beyond it.
     pub fn cell(self, x: i32, y: i32) -> Option<Var<u32>> {
@@ -379,6 +431,23 @@ impl Character {
         let area = self.walk_area().get();
         if area >= WALK_GRID_COUNT { None } else { Var::<Option<WalkGrid>>::at(WALK_GRIDS + 4 * area).get() }
     }
+    /// The map point it stands on, in whole pixels.
+    pub fn map_point(self) -> Option<(i32, i32)> {
+        let place = [self.x().get_checked()?, self.y().get_checked()?, self.z().get_checked()?];
+        crate::value::with_stack_bytes(&[0; 20], |at| {
+            let (x, y) = (Var::<f32>::at(at.get()), Var::<f32>::at(at.get() + 4));
+            let point = crate::world::Point(at.checked_add(8)?);
+            for (to, from) in point.coordinates().into_iter().zip(place) {
+                to.set(from.get());
+            }
+            world_to_map(x, y, point);
+            Some((x.get() as i32, y.get() as i32))
+        })
+    }
+    /// Whether it has nothing to do: no current step and none queued.
+    pub fn stands(self) -> bool {
+        self.action().get().is_none() && self.queue_read().get() == self.queue_write().get()
+    }
     /// The map point (whole pixels, as the walk step truncates them) its next walk step leads to.
     pub fn next_walk_point(self) -> Option<(i32, i32)> {
         let place = [self.x().get_checked()?, self.y().get_checked()?, self.z().get_checked()?];
@@ -400,6 +469,10 @@ impl Character {
 #[game_function(0x0042_6a80, untyped, guess)]
 pub fn character_queue_path_steps();
 
+/// Thiscall (map x, y, the final angle as a float's bits (-1.0: none), force): walks a character from where it stands (`character_walk_path`); 0 when there is no way or, without force, when it is busy.
+#[game_function(0x0042_72c0, thiscall, sure)]
+pub fn character_walk_to(this: Character, x: i32, y: i32, angle: u32, force: u32) -> u32;
+
 /// Queues a character's walk along the grid path to a map point (thiscall, 6 arguments, not
 /// studied; `walk_to_point`, a script's walk, the walk to a used object): its path squares go
 /// to the screen (map − camera − half the frame, times the zoom, plus half the frame, truncated)
@@ -410,9 +483,10 @@ pub fn character_walk_path(this: Character, a: u32, b: u32, c: u32, d: u32, e: u
 
 /// The party's walk to a map point (x, y and a float: -1.0 for a ground click): the leader's path
 /// on the walking grid (the nearest free square within 4 of a blocked one), the others' after it
-/// (`character_walk_path`); true when there is one (`ground_point_act` plays its yes or no sound).
-#[game_function(0x0042_7780, untyped, guess)]
-pub fn walk_to_point();
+/// (`character_walk_path`); true when there is one (`ground_point_act` plays its yes or no sound);
+/// hooked (party_level.rs).
+#[game_function(0x0042_7780, cdecl, sure, hook = replace)]
+pub fn walk_to_point(x: i32, y: i32, angle: u32) -> u32;
 
 /// Thiscall on a character (attachment name, ...): queues `ACTION_EFFECT`.
 #[game_function(0x0042_7ce0, untyped, sure)]
@@ -555,6 +629,14 @@ pub fn character_draw_fading();
 /// A character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into the screen rectangle and the nearest depth (the screen_ fields); screen_rects.rs calls it again when drawing the selection brackets and the status.
 #[game_function(0x0042_a930, thiscall, sure)]
 pub fn character_screen_rect(this: Character);
+
+/// Thiscall on a region (map x, y): whether the point lies in its polygon.
+#[game_function(0x0047_97f0, thiscall, sure)]
+pub fn region_contains(this: WalkRegion, x: i32, y: i32) -> u32;
+
+/// (name) -> the location's region of that name, or none.
+#[game_function(0x0047_a0f0, cdecl, sure)]
+pub fn find_region(name: GameStr) -> Option<WalkRegion>;
 
 /// The world point under a screen point (out: 3 floats; x, y, ints; a ground height): the
 /// camera's ray to the ground through the current 3D projection, its width and its zoom.
