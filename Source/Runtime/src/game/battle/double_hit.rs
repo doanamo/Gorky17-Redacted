@@ -1,15 +1,15 @@
 //! double_hit.rs: the attacks whose animation strikes twice deal their damage in two blows, one
-//! at each strike: Garcia's Short Attack (two slashes) and the Squeaker's attack. Off:
-//! `--no-split-double-hits`.
+//! at each strike: Garcia's Short Attack (two slashes), the Sphinx's (two bites) and the Squeaker's
+//! attack. Off: `--no-split-double-hits`.
 //!
 //! **The original** (`RUNTIME.md`, "Double attacks"): an attack deals its damage in one impact
 //! (`weapon_hit`) when its effect starts, `attackEffectDelay` ticks into the animation. Garcia's
-//! second slash makes a second impact 19 ticks later that only shows the hit (`apply` 0, no
-//! damage); the Squeaker's second strike makes none.
+//! second slash and the Sphinx's second bite make a second impact 19 ticks later that only shows
+//! the hit (`apply` 0, no damage); the Squeaker's second strike makes none.
 //!
 //! **The hook** (`replace` on `weapon_hit`): for these attacks' classes, the first impact deals
 //! the rolled damage's larger half. The rest lands at the second strike: at the attack's own
-//! second impact, made a damaging one (Garcia), or, when none comes, from the location's tick a
+//! second impact, made a damaging one (Garcia, the Sphinx), or, when none comes, from the location's tick a
 //! fixed number of ticks after the first (the Squeaker: from its animation's second strike
 //! sound). The second blow lists the units in the hit area again and deals each the rest; a unit
 //! the first killed is away and takes nothing. A level made in between drops it. Its damage
@@ -25,10 +25,13 @@ use bridge::{Flow, Var, place};
 
 /// The attacks that strike twice: their class (`Item::attack_kind`, the template's
 /// `classType`) and the most ticks from the first strike to the second.
-const DOUBLE_ATTACKS: [(i32, u32); 2] = [
+const DOUBLE_ATTACKS: [(i32, u32); 3] = [
     // Garcia's Short Attack (`wp_garciashort.ss`): its own second impact comes after 19, with
     // the second slash's sound.
     (0x65, 25),
+    // The Sphinx's bites (`wp_sphinxshort.ss`): its own second impact comes after
+    // 19, as the jaws close again.
+    (0x6d, 25),
     // The Squeaker's attack (`wp_squeaker.ss`): no second impact. `squeaker.ani` plays its
     // strike sound at frames 422 and 449 of `atakL`, a frame a tick, and the first impact comes
     // 2 ticks after the first sound, so the second strike lands 27 ticks after the first.

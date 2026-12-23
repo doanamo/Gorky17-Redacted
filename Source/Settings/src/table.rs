@@ -740,7 +740,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "split-double-hits",
         default: "true",
         kind: Kind::Switch,
-        description: "Attacks that strike twice (Garcia's two slashes, the Squeaker's double strike) deal half their damage at each strike, with a number for each. Off: as the original, all of it at the first.",
+        description: "Attacks that strike twice (Garcia's two slashes, the Sphinx's two bites, the Squeaker's double strike) deal half their damage at each strike, with a number for each. Off: as the original, all of it at the first.",
     },
     Setting {
         section: "Fixes",
