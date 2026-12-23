@@ -15,8 +15,8 @@
 //! picture is read back when the summary first shows it.
 //!
 //! **The light:** the game's own on the model, which stands still in the world: every enemy faces
-//! the same way, so it falls on each from the same side. Around the outline runs a pale green light, as in the
-//! heroes' portraits beside them.
+//! the same way, so it falls on each from the same side. Along the outline's right
+//! side runs a strong red light, to look menacing beside the heroes' green-lit portraits.
 
 use bridge::battle::{BATTLE_RUNNING, BATTLE_SUMMARY, Unit};
 use bridge::camera::{CAMERA, VIEW_3D, VIEW_SCALES, ZOOM, camera_build_projection};
@@ -66,8 +66,8 @@ const RAISED: f32 = 0.2;
 /// How far the figure is turned from the camera, to the picture's left (radians).
 const TURNED: f32 = 0.6;
 
-/// The light: a factor on the game's, and the outline's (linear, from the upper right).
-const LIGHT: ApartLight = ApartLight { body: 1.0, rim: [0.30, 0.52, 0.46], from: [0.8, -0.6], reach: 0.02 };
+/// The light: a factor on the game's, and the outline's (linear, from the right and a little above).
+const LIGHT: ApartLight = ApartLight { body: 1.0, rim: [2.6, 0.10, 0.06], from: [0.9, -0.43], reach: 0.045 };
 
 /// How many times a kind is seen before its picture is made (its textures are upscaled by then).
 const SEEN: u32 = 10;

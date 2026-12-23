@@ -173,8 +173,18 @@ fn shell_sizes(points: usize, tris: &[[u32; 3]]) -> Vec<usize> {
     (0..points as u32).map(|p| size[first(&mut shell, p) as usize]).collect()
 }
 
-/// The subdivision of `faces` (`steps` times; sharp from `crease_cos`).
-pub fn build(faces: &[Face], crease_cos: f32, corner: Option<CornerRule>, steps: u32) -> LoopLayout {
+/// Whether a point is a spike's (a sting, a claw): all its edges (`edges`, the ways from it to its
+/// neighbours) run within `most` degrees of their middle.
+fn is_spike(edges: &[[f32; 3]], most: f32) -> bool {
+    let ways: Vec<[f32; 3]> = edges.iter().filter_map(|&e| normalize(e)).collect();
+    let middle = normalize(std::array::from_fn(|i| ways.iter().map(|w| w[i]).sum()));
+    let cos = most.to_radians().cos();
+    ways.len() >= 3 && middle.is_some_and(|m| ways.iter().all(|&w| dot(w, m) > cos))
+}
+
+/// The subdivision of `faces` (`steps` times; sharp from `crease_cos`; `corner` and `spike`: the
+/// points a model of its own settings keeps in place, `Named`).
+pub fn build(faces: &[Face], crease_cos: f32, corner: Option<CornerRule>, spike: Option<f32>, steps: u32) -> LoopLayout {
     let mut slot_of: QuickMap<u32, u32> = QuickMap::default();
     let mut slots: Vec<(u32, u8)> = Vec::new();
     for (f, face) in faces.iter().enumerate() {
@@ -235,6 +245,15 @@ pub fn build(faces: &[Face], crease_cos: f32, corner: Option<CornerRule>, steps:
             _ => false,
         })
         .collect();
+    // A spike's point (`spike`, a model's own) stays put too, its edges as smooth as before: it
+    // stays round and ends in a point. Smoothed as any other, the point is drawn far back between
+    // its neighbours, and the spike ends in a round nose.
+    let mut near_at: Vec<Vec<[f32; 3]>> = vec![Vec::new(); slots.len()];
+    for &(a, b) in edge_faces.keys() {
+        near_at[a as usize].push(sub(at(b), at(a)));
+        near_at[b as usize].push(sub(at(a), at(b)));
+    }
+    let is_spike: Vec<bool> = near_at.iter().map(|edges| spike.is_some_and(|most| is_spike(edges, most))).collect();
     // A kept corner lying on the border of a large shell (a collar's end on the pontoon's hull)
     // moves as that border point does, or it would stand off the rounded shell.
     let follows: Vec<Option<u32>> = (0..slots.len() as u32)
@@ -280,6 +299,7 @@ pub fn build(faces: &[Face], crease_cos: f32, corner: Option<CornerRule>, steps:
         let mut rules: Vec<Stencil> = Vec::with_capacity(n + edges.len());
         for v in 0..n {
             let rule_of = |v: usize| -> Vec<(u32, f32)> { match near_sharp[v].len() {
+                _ if is_spike.get(v).copied().unwrap_or(false) => vec![(v as u32, 1.0)],
                 0 | 1 if near[v].len() >= 3 => {
                     let m = near[v].len();
                     let beta = if m == 3 { 3.0 / 16.0 } else { 3.0 / (8.0 * m as f32) };
@@ -532,7 +552,7 @@ mod tests {
     fn a_subdivided_cube_has_no_cracks_and_stays_inside() {
         let (faces, vertices, drawn) = cube_draw();
         for (crease, steps) in [(60.0f32, 1), (60.0, 2), (150.0, 1), (150.0, 2), (150.0, 3)] {
-            let layout = build(&faces, crease.to_radians().cos(), None, steps);
+            let layout = build(&faces, crease.to_radians().cos(), None, None, steps);
             let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0).expect("subdivided");
             assert_eq!(i.len() / 3, faces.len() * 4usize.pow(steps));
             // Every edge, by its ends' exact bits, is shared by exactly two triangles.
@@ -553,6 +573,29 @@ mod tests {
         }
     }
     #[test]
+    fn a_spike_keeps_its_point() {
+        // A closed pyramid on a square base from -1 to 1, `tall` high: its point stays when it is a
+        // spike (its sides 8° from the middle), and is rounded off when it is a blunt one (35°)
+        // or the model has no spikes.
+        let spire = |tall: f32| {
+            let base = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+            let mut faces: Vec<Face> = (0..4).map(|k| super::super::tests::face([k as u32, (k as u32 + 1) % 4, 4], [base[k], base[(k + 1) % 4], [0.0, 0.0, tall]])).collect();
+            faces.push(super::super::tests::face([0, 2, 1], [base[0], base[2], base[1]]));
+            faces.push(super::super::tests::face([0, 3, 2], [base[0], base[3], base[2]]));
+            faces
+        };
+        for (tall, spike, stays) in [(10.0, Some(25.0), true), (2.0, Some(25.0), false), (10.0, None, false)] {
+            let faces = spire(tall);
+            for steps in 1..=2 {
+                let layout = build(&faces, 150f32.to_radians().cos(), None, spike, steps);
+                let place: Vec<[f32; 4]> = layout.slots.iter().map(|&(f, k)| { let [x, y, z] = faces[f as usize].at[k as usize]; [x, y, z, 0.0] }).collect();
+                let point = place.iter().position(|p| p[2] == tall).expect("the point");
+                assert_eq!(layout.image.of(point, &place) == place[point], stays, "{tall} high, {steps} steps");
+            }
+        }
+    }
+
+    #[test]
     fn an_open_box_keeps_its_rim_corners() {
         // The cube without its top (z = 1): its rim is a border turning 90° at each corner, which
         // must stay put (a corner), with or without the size kept (the pontoon's collars bulged).
@@ -562,7 +605,7 @@ mod tests {
         let drawn: Vec<[u16; 3]> = open.iter().map(|&f| drawn[f]).collect();
         let rule = |most_faces| Some(CornerRule { turn: 60.0, most_faces, follow: 0.0 });
         for keep in [0.0, 3.0] {
-            let layout = build(&faces, 150f32.to_radians().cos(), rule(faces.len()), 1);
+            let layout = build(&faces, 150f32.to_radians().cos(), rule(faces.len()), None, 1);
             let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("subdivided");
             for (x, y) in [(200.0, 200.0), (200.0, 400.0), (400.0, 200.0), (400.0, 400.0)] {
                 assert!(v.iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01 && (p.z - 3.0).abs() < 0.0001), "keep {keep}: corner {x}, {y} moved");
@@ -581,7 +624,7 @@ mod tests {
         let mut faces: Vec<Face> = faces.into_iter().filter(|f| f.at.iter().any(|p| p[2] < 0.0)).collect();
         let boxed = faces.len();
         faces.push(super::super::tests::face([1000, 1001, 1002], [[1.25, 1.0, 1.0], [6.0, 1.0, 1.0], [1.25, 6.0, 1.0]]));
-        let layout = build(&faces, 150f32.to_radians().cos(), Some(CornerRule { turn: 60.0, most_faces: boxed - 1, follow: 0.5 }), 1);
+        let layout = build(&faces, 150f32.to_radians().cos(), Some(CornerRule { turn: 60.0, most_faces: boxed - 1, follow: 0.5 }), None, 1);
         let place: Vec<[f32; 4]> = layout.slots.iter().map(|&(f, k)| { let [x, y, z] = faces[f as usize].at[k as usize]; [x, y, z, 0.0] }).collect();
         for (i, &(f, _)) in layout.slots.iter().enumerate() {
             let rim = place[i][2] > 0.0;
@@ -693,7 +736,7 @@ mod tests {
         };
         let (welded_faces, welded_vertices) = weld_uv(&faces, &drawn, &vertices, 0.02, |_| 0);
         for (steps, keep) in [(1, 0.0), (2, 0.0), (2, 3.0)] {
-            let layout = build(&faces, 60f32.to_radians().cos(), None, steps);
+            let layout = build(&faces, 60f32.to_radians().cos(), None, None, steps);
             let (plain, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let (welded, _) = smooth(&welded_faces, &drawn, &welded_vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let ((plain_jump, _), (jump, du)) = (measure(&plain), measure(&welded));
@@ -745,7 +788,7 @@ mod tests {
         let (faces, vertices, drawn) = barrel();
         assert_eq!(faces.len(), 28);
         for (steps, keep) in [(1, 0.0), (1, 3.0), (2, 3.0)] {
-            let layout = build(&faces, 60f32.to_radians().cos(), None, steps);
+            let layout = build(&faces, 60f32.to_radians().cos(), None, None, steps);
             let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let (mut lid, mut side, mut rmin, mut rmax, mut lmin, mut lmax) = (0, 0, f32::MAX, 0.0f32, f32::MAX, 0.0f32);
             for x in &v {

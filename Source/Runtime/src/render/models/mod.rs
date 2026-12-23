@@ -141,6 +141,8 @@ struct Part {
     weld: Option<f32>,
     /// Loop's corners (`loop_subdivision::build`), from `SMOOTH_MODELS`.
     corner: Option<CornerRule>,
+    /// Its spikes' angle (`Named::spike`).
+    spike: Option<f32>,
 }
 
 /// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
@@ -250,7 +252,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     // A character's (or named actor's) own model only, not the weapon in its hands.
     let named = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
     let smoothed = BODY.get() && (named.is_some() || smoothed_object(object));
-    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), ..p })) } else { None });
+    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), ..p })) } else { None });
 }
 
 /// The object whose part is drawn: for a character's body the character itself (`BODY_OF`),
@@ -353,6 +355,9 @@ struct Named {
     weld: Option<f32>,
     /// Loop's corners (None: moved along their edges).
     corner: Option<CornerRule>,
+    /// A point whose edges all run within this many degrees of their middle stays put as a
+    /// spike's (None: rounded off).
+    spike: Option<f32>,
 }
 
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
@@ -377,10 +382,13 @@ struct Named {
 /// The barrel's texture corners also disagree by up to 0.013 where its faces meet (an artist's
 /// slips; its real seams are 0.1 and more apart): on facets the jumps read as edges, on the
 /// curved sides as broken bands, so corners within 0.02 are joined (`weld_uv`).
-const SMOOTH_MODELS: [Named; 3] = [
-    Named { name: "beczka", crease: Some(60.0), keep: None, weld: Some(0.02), corner: None },
-    Named { name: "sfinks", crease: Some(90.0), keep: Some(1.0), weld: None, corner: None },
-    Named { name: "ponton", crease: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }) },
+/// The Hornet impales with its sting (`hornet`), which was rounded off to a blunt nose: the points
+/// of the sting and the feet (edges 9–13° from their middle; the next sharpest is at 48°) stay put.
+const SMOOTH_MODELS: [Named; 4] = [
+    Named { name: "beczka", crease: Some(60.0), keep: None, weld: Some(0.02), corner: None, spike: None },
+    Named { name: "sfinks", crease: Some(90.0), keep: Some(1.0), weld: None, corner: None, spike: None },
+    Named { name: "ponton", crease: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None },
+    Named { name: "hornet", crease: None, keep: None, weld: None, corner: None, spike: Some(25.0) },
 ];
 
 /// A model named in `SMOOTH_MODELS`: its own settings (the name read once per model).
@@ -426,7 +434,7 @@ fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
     }
     let ((a, ta), (b, tb)) = (crate::render::shadows::map::transform_values(VIEW_TRANSFORM), crate::render::shadows::map::transform_values(MESH_TRANSFORM));
     let transform = Transform { a, ta, b, tb };
-    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None, weld: None, corner: None })
+    Some(Part { list: place(list), faces, transform, perspective, crease: None, keep: None, weld: None, corner: None, spike: None })
 }
 
 /// `--log-smooth`: how finely a new layout is cut (some parts, the feet and
@@ -550,7 +558,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             let ids = ids_hash(faces);
             let steps = st.smooth_steps;
             if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
-                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.corner, steps));
+                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.corner, part.spike, steps));
             }
             loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
         })
