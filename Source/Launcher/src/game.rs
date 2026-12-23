@@ -59,8 +59,8 @@ pub fn check_game(folder: &Path) -> Result<String, String> {
         return Err(format!("No gorky17.exe in {}: choose the folder of the installed game.", folder.display()));
     }
     Ok(match release::language(folder) {
-        Some(code) => format!("Found the game in {}\n\nLanguage: {}", folder.display(), release::language_name(&code)),
-        None => format!("Found the game in {}\n\nLanguage: unknown (no {}), so the port's own texts are in English", folder.display(), release::GOG_INFO),
+        Some(code) => format!("Found the game in {}\nLanguage: {}", folder.display(), release::language_name(&code)),
+        None => format!("Found the game in {}\nLanguage: unknown (no {}), so the port's own texts are in English", folder.display(), release::GOG_INFO),
     })
 }
 
@@ -220,7 +220,7 @@ mod tests {
         let polish = check_game(&folder);
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(game.unwrap().contains("Language: unknown"));
-        assert!(polish.unwrap().ends_with("\n\nLanguage: Polish"));
+        assert!(polish.unwrap().ends_with("\nLanguage: Polish"));
         assert!(music.unwrap().starts_with("Found 1 music files"));
     }
 
