@@ -42,6 +42,15 @@ impl Picture {
             self.pixels[row * self.width..][x..(x + width).min(self.width)].fill([0; 4]);
         }
     }
+
+    /// Copies the `width` × `height` part at `from` over the one at `to`.
+    fn copy(&mut self, from: (usize, usize), to: (usize, usize), width: usize, height: usize) {
+        if let Some(part) = self.crop(from.0, from.1, width, height) {
+            for (row, pixels) in part.pixels.chunks(width).enumerate() {
+                self.pixels[(to.1 + row) * self.width + to.0..][..width].copy_from_slice(pixels);
+            }
+        }
+    }
 }
 
 /// Every picture the launcher uses.
@@ -85,7 +94,11 @@ pub fn load(folder: &Path) -> Result<Art, String> {
     let rows = [(18, 90), (123, 88), (226, 90)].map(|(y, height)| part("raport.spr", &raport, 20, y, 560, height));
     let [first, second, third] = rows;
     let (stats, message) = (sprites.sprite("herostats.spr", 17)?, sprites.sprite("ebox.spr", 0)?);
-    let button = sprites.sprite("ebox.spr", 1)?;
+    let mut button = part("ebox.spr", &sprites.sprite("ebox.spr", 1)?, 7, 8, 145, 16)?;
+    // The lower right screw reaches into this part and cuts off its bright edges: they go on over it
+    // to the corner.
+    button.copy((137, 14), (141, 14), 4, 2);
+    button.copy((144, 11), (144, 13), 1, 2);
     let mut inset = part("herostats.spr", &sprites.sprite("herostats.spr", 18)?, 0, 0, 62, 73)?;
     inset.clear(4, 4, 54, 65);
     let mut other = Archive::open(&common.join("other.dat"))?;
@@ -95,7 +108,7 @@ pub fn load(folder: &Path) -> Result<Art, String> {
         line: part("raport.spr", &raport, 20, 114, 560, 8)?,
         bar: part("raport.spr", &raport, 0, 336, 621, 50)?,
         plate: stats,
-        button: part("ebox.spr", &button, 7, 8, 145, 16)?,
+        button,
         inset,
         handle: sprites.sprite("weaponskill.spr", 1)?,
         slot: part("ebox.spr", &message, 12, 24, 18, 20)?,
@@ -315,6 +328,14 @@ mod tests {
         assert_eq!((keyed.width, keyed.height, keyed.pixels), (2, 1, vec![RED, [0; 4]]));
         assert_eq!(texture(&data, false).unwrap().pixels[1], [0, 0, 0, 255]);
         assert!(texture(&data[..data.len() - 2], true).is_none(), "cut short");
+    }
+
+    #[test]
+    fn copies_a_part() {
+        let pixels = (0..6).map(|i| [i; 4]).collect();
+        let mut picture = Picture { width: 3, height: 2, pixels };
+        picture.copy((0, 0), (2, 0), 1, 2);
+        assert_eq!(picture.pixels.iter().map(|p| p[0]).collect::<Vec<_>>(), [0, 1, 0, 3, 4, 3]);
     }
 
     #[test]
