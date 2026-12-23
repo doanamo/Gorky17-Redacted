@@ -23,7 +23,7 @@
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks
 #   replay   battle replays: the first battle recorded, played back from its start (also in real
 #            time) and from each turn's snapshot, an item handed over mid-turn
-#   levelup  a battle replay with a level-up
+#   levelup  a battle replay with a level-up, also one in a counter-attack
 #   hotel    a battle replay of the hotel entrance, with several enemies' plans at once
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   recompiler  the recompiler's tests (Tools/Recompiler/TestRecompiler.sh)
@@ -669,6 +669,28 @@ group_levelup() {
     sed -i '' 's/^distractors 0$/distractors 3/' "$rec/base/battle.txt"
     expect "Distractors made before: set at the start" "$(grep -c '^distractors 3$' "$rec/base/battle.txt") $(play "$d/distractors.txt" - --deterministic)" \
         "1 code 0: 6 turn boundaries compared, 0 differed"
+    # Item lines are played with the action they were noted before. Two edited copies, Sullivan
+    # with his pistol in hand (12 rounds) and the spider next to him, played side by side:
+    # - he always counters and is one point short of level 3: the counter-attack's ammo line
+    #   comes before the level-up's while the spider stays busy until the level-up is over;
+    # - he shoots enraged at a neighbour, which starts with the camera's close-up, the attacker
+    #   not busy yet: the ammo line must not be played before the shot has taken its round.
+    local pistol='item repair_0_cw_rocket_launcher\n  place 1\n  var place 1\nitem su_pistol\n  place 11\n  var place 11\nhero sullivan\n  hand su_pistol\n'
+    local counter="$d/counter" closeup="$d/closeup" ammo='item su_am_pistol owner Sullivan place 1 count 11'
+    rm -rf "$counter" "$closeup"; cp -R "$first_levelup" "$counter"; cp -R "$first_levelup" "$closeup"
+    printf "$pistol  var counterAttack f100\n  var experience 499\n" >> "$counter/turns/001-enemies.txt"
+    awk -v ammo="$ammo" '{print} /^turn 1 enemies /{print "counter sullivan su_pistol 5 6"; print ammo; print "levelup sullivan 0 0 2 1 0 0"}' "$first_levelup/replay.txt" > "$counter/replay.txt"
+    printf "$pistol  enraged 1\n" >> "$closeup/turns/002-heroes.txt"
+    awk -v ammo="$ammo" '/^defend /{print "attack sullivan su_pistol 5 6"; print ammo; next} {print}' "$first_levelup/replay.txt" > "$closeup/replay.txt"
+    (rec="$closeup"; play_saves="$d/closeup_saves"; play "$d/closeup.txt" "2 heroes" --deterministic --replay-to "2 enemies" --quit-after-frames 3000) > "$d/closeup_result.txt" &
+    local beside=$!
+    rec="$counter"
+    expect "level-up in a counter-attack: played" \
+        "$(play "$d/counter.txt" "1 enemies" --deterministic --replay-to "2 heroes" --quit-after-frames 3500) $(grep -oE 'replay:   (sullivan: var (level|luck|accuracy)|su_am_pistol: var counter) f?[0-9]+' "$d/counter.txt" | sed 's/.* var //' | paste -sd, -)" \
+        "code 0: restored turn 1 enemies: ok|2 turn boundaries compared, 1 differed accuracy f92,luck f34,level 3,counter 11"
+    wait $beside || true
+    expect "attack with a close-up: one round used" "$(cat "$d/closeup_result.txt") $(grep -oE 'su_am_pistol: var counter [0-9]+' "$d/closeup.txt")" \
+        "code 0: restored turn 2 heroes: ok|1 turn boundaries compared, 1 differed su_am_pistol: var counter 11"
     rec="$first_levelup"
 }
 

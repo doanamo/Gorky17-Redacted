@@ -11,7 +11,8 @@
 //! 3. **Actions:** each recorded action is carried out by the game function it ended in, once
 //!    the game is ready for it (the heroes' turn idle in the normal mode; a counter-attack when
 //!    the game has entered the aim mode for it), with the recorded seed set first. Item lines
-//!    are applied as they come. No mouse or key input is made.
+//!    are noted just before the action that follows them, and are applied once the game is ready
+//!    for that action. No mouse or key input is made.
 //! 4. **Checking:** at each turn boundary the live state is compared with the recorded snapshot
 //!    (`replay: turn P: N differences` and each one), then the recorded seed is set (with
 //!    `--replay-resync` the whole snapshot is restored).
@@ -323,6 +324,13 @@ fn hero_named(name: &str) -> Option<Unit> {
     object_named(name).filter(|o| o.is_hero()).and_then(Unit::of)
 }
 
+/// The action the item lines from `next` on were noted before (the line at `next` itself when it
+/// is no item line); none before a turn line, the battle's end or the replay's.
+fn following_action(lines: &[Line], next: usize) -> Option<&Action> {
+    let line = lines[next.min(lines.len())..].iter().find(|l| !matches!(l, Line::Act { action, .. } if action.is_item_change()));
+    if let Some(Line::Act { action, .. }) = line { Some(action) } else { None }
+}
+
 /// The location's tick in a battle: the next action, when the game is ready for it.
 pub fn tick_battle(point: Point) {
     let Some(mut p) = take() else { return };
@@ -337,9 +345,8 @@ pub fn tick_battle(point: Point) {
     }
     // A level-up with no line of its own (a replay recorded before they were noted): accepted
     // with no points spent, so the playback goes on; the next boundary shows the stats.
-    let next = p.lines.get(p.next);
-    let its_line = matches!(next, Some(Line::Act { action: a, .. }) if matches!(a, Action::LevelUp { .. }) || a.is_item_change());
-    if level_up_waiting() && !its_line {
+    let following = following_action(&p.lines, p.next).cloned();
+    if level_up_waiting() && !matches!(following, Some(Action::LevelUp { .. })) {
         put(p);
         eprintln!("gorky17: replay: a level-up the replay holds no line for: accepted with no points spent");
         accept_level_up();
@@ -360,11 +367,16 @@ pub fn tick_battle(point: Point) {
         return;
     };
     let heroes_ready = point.side == Side::Heroes && ENEMY_TURN_RUNNING.get() == 0 && CURRENT_MODE.get() == Some(NORMAL_MODE) && super::all_settled();
-    let ready = match &action {
-        Action::Counter { .. } => ENEMY_TURN_RUNNING.get() != 0 && CURRENT_MODE.get() == Some(AIM_MODE),
-        a if a.is_item_change() => super::all_idle(),
-        Action::LevelUp { .. } => level_up_waiting(),
-        _ => heroes_ready,
+    // An item line is ready with the action it was noted before. Waiting for idle units instead
+    // would never end in the enemies' turn (the attacker stays busy until a counter-attack and
+    // its level-up are over), and would end too early in an attack that starts with the camera's
+    // close-up (its attacker not busy yet): the shot would then take its round from the count
+    // just written.
+    let ready = match &following {
+        Some(Action::Counter { .. }) => ENEMY_TURN_RUNNING.get() != 0 && CURRENT_MODE.get() == Some(AIM_MODE),
+        Some(Action::LevelUp { .. }) => level_up_waiting(),
+        Some(_) => heroes_ready,
+        None => super::all_idle(),
     };
     if !ready {
         put(p);
