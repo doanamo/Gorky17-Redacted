@@ -22,13 +22,15 @@
 //! preview's dim colour (the bar's own red or green at `PULSE_DIM`) until it has shrunk away
 //! (attack_cards.rs, "The lost health").
 //! **Layout:** each card hangs from a point on the board that stays put while the unit animates
-//! and the mouse moves: under its tile, `FEET_DROP` of the way from the tile's middle (where
-//! its feet stand) to its lowest corner on the screen (a large monster's several tiles count as
-//! one), the card centred across it and its top `FEET_GAP` below. The point is the tile
+//! and the mouse moves: under its body's place in the world (the middle of its tiles while it
+//! stands), `FEET_DROP` of the way from there to its tiles' lowest corner on the screen (a large
+//! monster's several tiles count as one). The tiles the grid gives an enemy are no anchor: it is
+//! put on its last ones when its plan is made (enemy_moves.rs), before it attacks and walks.
+//! The card is centred across the point, its top `FEET_GAP` below. The point is the tile
 //! picking run backwards: the game's own `screen_to_world` gives the ground under a screen
 //! point, its offset from the grid's origin divided onto the grid's axes gives the place in
 //! tiles before `screen_to_ground` truncates it, and Newton's method finds the screen point of
-//! the tile's middle, the widescreen zoom put back around it. It starts from the picture's middle,
+//! the place, the widescreen zoom put back around it. It starts from the picture's middle,
 //! never from the unit's screen rectangle: the picking takes whole pixels, so the search ends
 //! within a pixel or so of where it began its last step, and a start that moves with the
 //! animation frames (a large monster's rectangle changes with each) would move the card with them.
@@ -47,6 +49,7 @@ use bridge::battle::{
 };
 use bridge::camera::CAMERA;
 use bridge::canvas::{draw_text, get_string, text_width};
+use bridge::characters::Character;
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::interface::{HEALTH_BAR_SPRITES, TOOLTIP_TEXT, cursor_text_draw};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH, SCREEN_FORMAT};
@@ -189,7 +192,13 @@ fn card(unit: Unit, rows: Vec<Row>, damage: Option<i32>) -> Card {
 /// A screen point (of the unzoomed picture, as the picking takes it: whole pixels) on the
 /// battle grid, in tiles, before the picking truncates it to a tile (`screen_to_ground`).
 fn screen_to_grid(x: i32, y: i32) -> (f64, f64) {
-    let world = world_at((x + CAMERA.x().get()) as f32, (y + CAMERA.y().get()) as f32).map(f64::from);
+    world_to_grid(world_at((x + CAMERA.x().get()) as f32, (y + CAMERA.y().get()) as f32))
+}
+
+/// A world point's place on the battle grid, in tiles (tile x, y spans x to x + 1; off the grid
+/// too).
+fn world_to_grid(world: [f32; 3]) -> (f64, f64) {
+    let world = world.map(f64::from);
     let origin = GRID_ORIGIN.coordinates().map(|v| v.get() as f64);
     let along = |axis: bridge::world::Point| {
         let a = axis.coordinates().map(|v| v.get() as f64);
@@ -197,6 +206,13 @@ fn screen_to_grid(x: i32, y: i32) -> (f64, f64) {
         if length == 0.0 { 0.0 } else { (0..3).map(|k| (world[k] - origin[k]) * a[k]).sum::<f64>() / length }
     };
     (along(GRID_X_AXIS), along(GRID_Y_AXIS))
+}
+
+/// Where a character's body is on the battle grid, in tiles: the middle of the tiles it covers
+/// when it stands still, between them while it walks.
+pub fn body_place(character: Character) -> Option<(f64, f64)> {
+    let [x, y, z, _] = character.placement()?;
+    Some(world_to_grid([x.get(), y.get(), z.get()]))
 }
 
 /// Where on the screen (the unzoomed picture) a place on the grid is, and the grid's slope there
@@ -245,16 +261,18 @@ pub fn footprint(unit: Unit) -> Option<Tiles> {
     Some(held.fold((first, first), |((x0, y0), (x1, y1)), (x, y)| ((x0.min(x), y0.min(y)), (x1.max(x), y1.max(y)))))
 }
 
-/// The point a unit's card hangs from: below the middle of the tiles it stands on, `FEET_DROP`
-/// of the way to their lowest corner on the screen (the corners from the slope at the middle),
-/// the widescreen zoom put back. A target killed by an attack under way is off the grid: the
-/// tiles it last stood on (attack_cards.rs). Without the grid or the tiles (or where the grid
-/// can't be inverted) its screen rectangle's bottom middle.
+/// The point a unit's card hangs from: below its body's place, `FEET_DROP` of the way to the
+/// lowest corner on the screen of the tiles it covers there (the corners from the slope at the
+/// place), the widescreen zoom put back. The grid only tells how many tiles it covers, and the
+/// place of what is no fighter (the museum terminal); a target killed by an attack under way is
+/// off the grid: the tiles it last had (attack_cards.rs). Without the grid or the tiles (or
+/// where the grid can't be inverted) its screen rectangle's bottom middle.
 fn feet(unit: Unit) -> (i32, i32) {
     let c = unit.character();
     let fallback = ((c.screen_left().get() + c.screen_right().get()) / 2, c.screen_bottom().get());
     let Some(((x0, y0), (x1, y1))) = footprint(unit).or_else(|| super::attack_cards::last_tiles(unit)) else { return fallback };
-    let middle = ((x0 + x1 + 1) as f64 / 2.0, (y0 + y1 + 1) as f64 / 2.0);
+    let tiles_middle = ((x0 + x1 + 1) as f64 / 2.0, (y0 + y1 + 1) as f64 / 2.0);
+    let middle = Some(c).filter(|_| unit.object().is_fighter()).and_then(body_place).unwrap_or(tiles_middle);
     let half = ((x1 - x0 + 1) as f64 / 2.0, (y1 - y0 + 1) as f64 / 2.0);
     let guess = (PROJECTION_WIDTH.get() as f64 / 2.0, PROJECTION_HEIGHT.get() as f64 / 2.0);
     let Some(((x, y), slope)) = grid_to_screen(middle, guess) else { return fallback };

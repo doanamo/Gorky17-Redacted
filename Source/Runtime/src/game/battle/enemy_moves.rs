@@ -846,15 +846,9 @@ fn appeared(unit: Unit, first: u32) {
 /// The grid square a character of `side` squares stands on, from its place in the world (the
 /// middle of the squares it covers; off the grid too).
 fn square_of(character: Character, side: i32) -> Option<Square> {
-    let world = [character.x().get_checked()?.get(), character.y().get_checked()?.get(), character.z().get_checked()?.get()].map(f64::from);
-    let origin = battle::GRID_ORIGIN.coordinates().map(|v| v.get() as f64);
-    let along = |axis: bridge::world::Point| {
-        let a = axis.coordinates().map(|v| v.get() as f64);
-        let length: f64 = a.iter().map(|v| v * v).sum();
-        if length == 0.0 { 0.0 } else { (0..3).map(|k| (world[k] - origin[k]) * a[k]).sum::<f64>() / length }
-    };
+    let (x, y) = super::unit_cards::body_place(character)?;
     let corner = |middle: f64| (middle - side as f64 / 2.0 + 0.5).floor() as i32;
-    Some((corner(along(battle::GRID_X_AXIS)), corner(along(battle::GRID_Y_AXIS))))
+    Some((corner(x), corner(y)))
 }
 
 /// Whether `enemy_turn_update` is in its main phase (no effect phase, no enemies appearing, no

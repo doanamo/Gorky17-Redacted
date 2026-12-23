@@ -26,8 +26,8 @@
 //! until no lost health is shrinking. What the attacker does afterwards does not count. At most
 //! `MAX_SECONDS` from the animation's start, and `WAIT_SECONDS` from the call to it. A target
 //! killed by the hit keeps its card (empty health bar) but does not hold the cards up with its
-//! death and fade-out. The game takes a dead fighter off the grid at once, so its card stays
-//! below the tiles it last stood on.
+//! death and fade-out. The game takes a dead fighter off the grid at once, so its card's
+//! size on the board comes from the tiles it last had.
 //! **Several attacks** are followed at once: an enemy's attack starts when its plan is committed,
 //! long before it plays, and with simultaneous enemies (enemy_moves.rs) the next enemies' plans
 //! are committed meanwhile, their steps held back in the queue (so an attacker may have no
@@ -331,7 +331,7 @@ fn latest<T>(unit: Unit, get: impl Fn(&Attack, usize) -> Option<T>) -> Option<T>
     })
 }
 
-/// The tiles a target of an attack under way last stood on: a killed target's card stays there
+/// The tiles a target of an attack under way last had, for a killed target's card
 /// (unit_cards.rs, `feet`).
 pub fn last_tiles(unit: Unit) -> Option<unit_cards::Tiles> {
     latest(unit, |attack, i| attack.tiles[i])
