@@ -576,6 +576,9 @@ pub struct State {
     /// `--scenery-light-depth F`: the depth gate, in Z: scenery this much nearer or farther than
     /// the ground under the drawn object's feet counts 1/e as much (default 0.05).
     pub scenery_light_depth: f32,
+    /// `--flame-behind-characters`: the flame over a burning character doesn't burn on those in
+    /// front of it (the default; off with --no-flame-behind-characters; render/flame.rs).
+    pub flame_behind_characters: bool,
     /// `--rim-light`: a stylised back-light along the characters' outlines (the default; off with
     /// --no-rim-light; render/scenery_light.rs).
     pub rim_light: bool,
@@ -1165,6 +1168,7 @@ fn game() {
         scenery_light: on("--scenery-light"),
         scenery_light_strength: setting("--scenery-light-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=1.0).contains(v))),
         scenery_light_depth: value("--scenery-light-depth").and_then(|v| v.parse().ok()).filter(|v: &f32| *v > 0.0).unwrap_or(0.05),
+        flame_behind_characters: on("--flame-behind-characters"),
         rim_light: on("--rim-light"),
         rim_light_strength: setting("--rim-light-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         scenery_light_debug: value("--scenery-light-debug").and_then(|v| v.parse().ok()).unwrap_or(0),

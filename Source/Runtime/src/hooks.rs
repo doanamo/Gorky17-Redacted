@@ -343,7 +343,12 @@ pub fn install() {
             }
             Flow::Done(())
         }),
-        characters::character_status_draw::replace(|this| bare_screen::status_draw(|| screen_rects::status(this, status_label::status_draw))),
+        characters::character_status_draw::replace(|this| bare_screen::status_draw(|| {
+            crate::render::flame::status(this, || match screen_rects::status(this, status_label::status_draw) {
+                Flow::RunOriginal => Flow::Done(characters::character_status_draw::original(this)),
+                done => done,
+            })
+        })),
         characters::character_draw::replace(|this| match claw_lift::draw(this) {
             Flow::RunOriginal => shock_fade::draw(this),
             done => done,
@@ -365,6 +370,10 @@ pub fn install() {
         sprites::draw_sprite::replace(|x, y, width, height, colour, u0, v0, u1, v1, flag| {
             if bridge::caller() == bridge::location::AREA_MARKER_SPRITE {
                 area_markers::draw(x, y, width, || sprites::draw_sprite::original(x, y, width, height, colour, u0, v0, u1, v1, flag));
+                return Flow::Done(());
+            }
+            if bridge::caller() == bridge::characters::FLAME_SPRITE {
+                crate::render::flame::draw(|| sprites::draw_sprite::original(x, y, width, height, colour, u0, v0, u1, v1, flag));
                 return Flow::Done(());
             }
             if version_label::capture((x, y, width, height, colour, u0, v0, u1, v1, flag)) {

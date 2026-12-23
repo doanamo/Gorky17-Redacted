@@ -371,10 +371,11 @@ thread_local! {
     static FEET: RefCell<HashMap<WorldObject, [f32; 2]>> = RefCell::new(HashMap::new());
 }
 
-/// Whether anything needs the scenery's light: the light on the characters or the rim light.
+/// Whether anything needs the lit bodies: the light on the characters, the rim light or a flame
+/// kept off the characters in front of it (flame.rs), which needs only their outlines.
 fn on() -> bool {
     let s = crate::state();
-    s.scenery_light || s.rim_light
+    s.scenery_light || s.rim_light || s.flame_behind_characters
 }
 
 /// A location was loaded (depth_calibration.rs).
@@ -443,17 +444,18 @@ pub struct Light {
     /// The feet on screen (game pixels, before the world's shift) and the grid's spacing.
     pub feet: [f32; 2],
     pub spacing: [f32; 2],
-    /// The light along the object's outline, and whose outline it is (all the
-    /// object draws is one shape).
-    pub rim: Option<(Rim, WorldObject)>,
+    /// The object whose outline the draw is part of (all it draws is one shape), and the light
+    /// along it.
+    pub outline: Option<WorldObject>,
+    pub rim: Option<Rim>,
     /// What to show: 0 the picture, 1 the light alone, 2 the rim light alone.
     pub debug: u32,
 }
 
 impl Light {
     /// The same for a draw that takes no part in its object's outline.
-    pub fn without_rim(self) -> Light {
-        Light { rim: None, ..self }
+    pub fn without_outline(self) -> Light {
+        Light { outline: None, rim: None, ..self }
     }
 }
 
@@ -475,7 +477,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     let at = object.and_then(|o| FEET.with_borrow(|f| f.get(&o).copied())).or_else(|| {
         vertices.iter().max_by(|a, b| a.y.total_cmp(&b.y)).map(|v| [v.x, v.y])
     });
-    let light = STATE.with_borrow_mut(|st| {
+    let light = if !s.scenery_light && !s.rim_light { None } else { STATE.with_borrow_mut(|st| {
         st.update(now);
         let mean = st.mean?.map(f32::exp);
         let at = at?;
@@ -556,8 +558,10 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             }
         }
         Some((body, legs, lit))
-    })?;
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], rim: object.filter(|_| s.rim_light).map(|o| (light.2.on(KIND.get()), o)), debug: match debug { 0 => 0, 3 => 2, _ => 1 } })
+    }) };
+    let unlit = light.is_none();
+    let light = light.unwrap_or(([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS], Rim::default()));
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {

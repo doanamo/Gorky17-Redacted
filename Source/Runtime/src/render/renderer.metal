@@ -40,18 +40,21 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // the light gives way to the body's within one more row. `scale.xy`: game pixels per twin pixel.
 // `rim`: the light along its outline (linear), where `scale.z` is above 0: the object's number in
 // `outlines` (`fragment_outline`); `rim_from.xy` where it stands (right, down), z how far it
-// reaches into the body and w how tall that is (game pixels).
+// reaches into the body and w how tall that is (game pixels). `flame`, on the flame over a burning
+// character (render/flame.rs; `flame_fades.x` above 0): the places (half their number in
+// `outlines`, less 1) of the bodies it leaves out (x, y) and of those it covers whatever their
+// depths (z, w), as 64 bits each; it fades by its alpha (`flame_fades.x` 1) or its colours (2).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; };
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
-// The pass's lit bodies and what they hold, drawn before it (`Renderer::draw_outlines`): the
+// The pass's bodies, drawn before it (`Renderer::draw_outlines`): the
 // object's number in the top 8 bits, its depth below.
 fragment uint fragment_outline(Out in [[stage_in]], constant uint &object [[buffer(0)]]) {
     return (object << 24) | uint(saturate(in.position.z) * 16777215.0);
@@ -98,6 +101,29 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at)
         if (i == 4 && open == 0.0) return 0.0;
     }
     return pow(open / max(all, 1e-3), 4.0) * 1.35;
+}
+
+static bool among(uint2 bits, uint texel) {
+    uint i = (texel >> 25) - 1;                     // a body and its weapon alike; none: past the end
+    return i < 64 && (bits[i / 32] >> (i % 32) & 1) != 0;
+}
+
+// The flame at a pixel: how much of it is left (the share of the pixels around, weighted as a tent,
+// without a body it leaves out), and its depth: on a body it covers, a little before that body's
+// (its depth differs between a pixel's samples), so that only what hides the body hides the flame.
+#define FLAME_BEFORE (8.0 / 65535.0)
+static float flame_left(constant Shading &s, texture2d<uint> outlines, float2 at, thread float &depth) {
+    int2 here = int2(at), last = int2(outlines.get_width(), outlines.get_height()) - 1;
+    uint own = outlines.read(uint2(clamp(here, int2(0), last))).r;
+    if (among(s.flame.zw, own)) depth = min(depth, float(own & 0xffffff) / 16777215.0 - FLAME_BEFORE);
+    float left = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            uint texel = outlines.read(uint2(clamp(here + int2(x, y), int2(0), last))).r;
+            left += among(s.flame.xy, texel) ? 0.0 : float((2 - abs(x)) * (2 - abs(y))) / 16.0;
+        }
+    }
+    return left;
 }
 
 // The scenery's light at a pixel (`Shading`): between the legs' grid's four nearest samples,
@@ -176,6 +202,12 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-rim), 1.0 / 2.2);
     }
     Shaded o;
+    float depth = in.position.z;
+    if (s.flame_fades.x != 0) {
+        float left = flame_left(s, outlines, in.position.xy, depth);
+        if (left == 0.0) discard_fragment();
+        if (s.flame_fades.x == 1) c.a *= left; else c.rgb *= left;
+    }
     o.color = saturate(c);
     // The original hardware look, a blend that leaves the source's colour of what lies under it:
     // that share, for the twin's alpha (renderer.rs, `through_colour`).
@@ -183,7 +215,7 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     // The game's Z-buffer has 16 bits, and the game writes the backgrounds' depths into it: a
     // triangle lying on the ground (the battle grid) passes the test only if its depth is
     // rounded to 16 bits as well, as the hardware did.
-    o.depth = round(saturate(in.position.z) * 65535.0) / 65535.0;
+    o.depth = round(saturate(depth) * 65535.0) / 65535.0;
     return o;
 }
 

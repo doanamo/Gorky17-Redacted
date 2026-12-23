@@ -379,6 +379,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "The flamethrower's flame and the Ion Rifle's beam come out of the gun's barrel. Off: as the original, they start above or below it, by a different amount in each battle (most visible in Lucky's zoom).",
     },
     Setting {
+        section: "Effects",
+        name: "flame-behind-characters",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The flames on a burning character stay behind the characters in front of it. Off: as the original, they can cut through them.",
+    },
+    Setting {
         section: "Models",
         name: "smooth-models",
         default: "true",

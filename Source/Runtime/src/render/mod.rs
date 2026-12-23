@@ -1,6 +1,6 @@
 //! Rendering: the game's Direct3D 6 drawing done by Metal (`renderer`), and what improves it: the
 //! render scale, sharp 3D text, the zoom, the screen locks, smooth models (`models`), see-through models drawn whole (`whole_fade`), shadow maps
-//! and their soft edges (`shadows`), the characters lit by the scenery (`scenery_light`), upscaled and new textures (`textures`), the pictures' 8-bit
+//! and their soft edges (`shadows`), the characters lit by the scenery (`scenery_light`), the flame over a burning one (`flame`), upscaled and new textures (`textures`), the pictures' 8-bit
 //! colours (`full_colour`).
 
 // Unsafe: Metal (objc2 bindings), and vertex data handed to it as bytes.
@@ -27,4 +27,5 @@ pub mod deblock;
 pub mod deband;
 pub mod shadows;
 pub mod scenery_light;
+pub mod flame;
 pub mod textures;
