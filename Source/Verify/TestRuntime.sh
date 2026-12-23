@@ -593,7 +593,8 @@ group_replay() {
         "battle.txt,enemies.txt,heroes.txt,items.txt,objects.txt 4 1"
     expect "first battle recorded: turn 2's file holds only what changed" \
         "$(grep -cE '^  ' "$rec/turns/002-heroes.txt" | awk '{print ($1 < 100) ? "under 100 lines" : $1 " lines"}') $(grep -c '^item ' "$rec/turns/002-heroes.txt")" "under 100 lines 0"
-    expect "first battle recorded: the spider's plans and hits" "$(grep -cE '^  (plan|hit) ' "$rec/replay.txt")" 5
+    # A hero's hit, then the Sphinx's two attacks: a plan and a hit for each of the two bites.
+    expect "first battle recorded: the Sphinx's plans and hits" "$(grep -cE '^  (plan|hit) ' "$rec/replay.txt")" 7
     # Played in real time too, which takes as long as the battle did: beside the others here.
     (play_saves="$d/play_real_saves"; play "$d/play_real.txt" -) > "$d/play_real_result.txt" &
     local real=$!
