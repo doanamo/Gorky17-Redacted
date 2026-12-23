@@ -959,6 +959,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Places sounds by where they are across the whole wide screen. Off: sounds on the right are quieter, as on a 640 screen.",
     },
     Setting {
+        section: "Audio",
+        name: "resume-music",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Continues the exploration music after a battle, and each side's battle music at its next turn, where it stopped. Off: as the original, they start from the beginning each time.",
+    },
+    Setting {
         section: "Soundtrack",
         name: "high-quality-soundtrack",
         default: "true",

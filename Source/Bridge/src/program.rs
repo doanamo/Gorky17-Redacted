@@ -87,7 +87,7 @@ pub fn options_save();
 pub fn options_load();
 
 /// Starts a new game: resets the game's state, runs the GameStart script, starts every object, change_location(0).
-#[game_function(0x0041_1800, untyped, guess)]
+#[game_function(0x0041_1800, untyped, guess, hook = entry)]
 pub fn new_game_start();
 
 /// Reads a value of the game's registry key into a buffer (rmode, 0x84 bytes).

@@ -33,8 +33,9 @@ struct Sound {
     halted: bool,
     volume: u32,
     pan: u32,
-    /// Loaded by the game's music player (load_music): Cmd+M turns it off.
-    music: bool,
+    /// The track's name, loaded by the game's music player (load_music): Cmd+M turns it off, and
+    /// it may go on where it stopped (resume_music.rs).
+    music: Option<String>,
 }
 
 impl Sound {
@@ -49,6 +50,13 @@ impl Sound {
             Some((_, 0)) => QSTAT_PLAYING,
             Some((t, plays)) if now < t + self.length() * plays => QSTAT_PLAYING,
             Some(_) => QSTAT_DONE,
+        }
+    }
+
+    /// It stops now (halted, unloaded or Miles shut down): notes where, if it is music playing.
+    fn note_stop(&self, now: Duration) {
+        if let (Some(name), Some((t, _)), false) = (&self.music, self.started, self.halted) {
+            crate::state().resume_music.stopped(name, position(now.saturating_sub(t), self.length()));
         }
     }
 
@@ -77,6 +85,11 @@ impl Miles {
         let i = (handle.checked_sub(SOUND_HANDLES)? / 4) as usize;
         self.sounds.get(i)?.as_ref().map(|_| i)
     }
+}
+
+/// Where in a track of `length` that plays for ever it is after playing for `played`.
+fn position(played: Duration, length: Duration) -> Duration {
+    Duration::from_nanos((played.as_nanos() % length.as_nanos().max(1)) as u64)
 }
 
 /// A sound file in memory in the mixer's format, with a line describing it.
@@ -199,6 +212,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
                 a.stop_all(now);
             }
             for snd in m.sounds.iter_mut().flatten() {
+                snd.note_stop(now);
                 if snd.started.is_some() {
                     snd.halted = true;
                 }
@@ -239,7 +253,9 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
                 if let Some(a) = m.audio.as_mut() {
                     a.stop(now, h);
                 }
-                m.sounds[i] = None;
+                if let Some(snd) = m.sounds[i].take() {
+                    snd.note_stop(now);
+                }
             }
             c.ret(1, 0);
         }
@@ -249,14 +265,16 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             let ok = match m.index(h) {
                 Some(i) => {
                     let snd = m.sounds[i].as_mut().unwrap();
-                    snd.started = Some((now, plays));
+                    let at = snd.music.as_deref().map(|name| crate::state().resume_music.start_at(name)).unwrap_or_default();
+                    snd.started = Some((now.saturating_sub(at), plays));
                     snd.halted = false;
                     let (l, r) = snd.sides();
                     if let Some(a) = m.audio.as_mut() {
-                        a.play(now, h, snd.samples.clone(), plays, l, r, snd.music);
+                        a.play(now, h, snd.samples.clone(), at, plays, l, r, snd.music.is_some());
                     }
                     if trace {
-                        eprintln!("  sound {h:#x} plays {} at {} ms", if plays == 0 { "for ever".to_string() } else { format!("{plays}x") }, now.as_millis());
+                        let from = if at.is_zero() { String::new() } else { format!(" from {} ms", at.as_millis()) };
+                        eprintln!("  sound {h:#x} plays {} at {} ms{from}", if plays == 0 { "for ever".to_string() } else { format!("{plays}x") }, now.as_millis());
                     }
                     1
                 }
@@ -268,6 +286,7 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
             let h = c.arg(0);
             if let Some(i) = m.index(h) {
                 let snd = m.sounds[i].as_mut().unwrap();
+                snd.note_stop(now);
                 if snd.started.is_some() {
                     snd.halted = true;
                 }
@@ -326,7 +345,7 @@ mod tests {
         wav.extend_from_slice(&pcm);
         let (samples, what) = decode(&wav).unwrap();
         assert_eq!(what, "WAV, 22050 Hz, 1 channel(s), 16 bits");
-        let mut snd = Sound { samples: Arc::new(samples), started: None, halted: false, volume: 127, pan: 64, music: false };
+        let mut snd = Sound { samples: Arc::new(samples), started: None, halted: false, volume: 127, pan: 64, music: None };
         assert!((snd.length().as_secs_f64() - 0.5).abs() < 0.002);
         // Status by the clock: loaded, playing twice its length, then done.
         let t = Duration::from_secs(10);
@@ -334,6 +353,8 @@ mod tests {
         snd.started = Some((t, 2));
         assert_eq!(snd.status(t + Duration::from_millis(990)), QSTAT_PLAYING);
         assert_eq!(snd.status(t + Duration::from_millis(1010)), QSTAT_DONE);
+        // Where a track that plays for ever is: in its second round, 0.1 s in.
+        assert_eq!(position(Duration::from_millis(600), Duration::from_millis(500)), Duration::from_millis(100));
         // Volume and pan: full, centre; quiet, hard left.
         assert_eq!(snd.sides(), (1.0, 1.0));
         snd.volume = 0x3f;

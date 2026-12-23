@@ -121,7 +121,7 @@ fn set_point(point: Point) {
 }
 
 /// True when a folder name of dat/ is a battle's (`NN__name`), as change_location tells them.
-fn is_battle_folder(name: &[u8]) -> bool {
+pub fn is_battle_folder(name: &[u8]) -> bool {
     name.len() > 5 && name[2] == b'_' && name[3] == b'_'
 }
 

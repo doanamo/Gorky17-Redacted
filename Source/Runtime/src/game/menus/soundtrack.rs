@@ -24,7 +24,8 @@
 //! change their sound).
 //!
 //! **Music marked as music:** whatever Miles loads while the original runs is a music track, so
-//! miles.rs marks it, the soundtrack's or the game's, for Cmd+M (audio.rs, music on and off).
+//! miles.rs marks it with the track's name, the soundtrack's or the game's, for Cmd+M (audio.rs,
+//! music on and off) and for going on where it stopped (resume_music.rs).
 
 use bridge::sound::{MILES_ON, MusicPlayer};
 use bridge::{Flow, GameStr};
@@ -67,8 +68,8 @@ pub struct Soundtrack {
     folder: Option<PathBuf>,
     /// The track load_music is about to give to AIL_quick_load_mem.
     pending: Option<String>,
-    /// load_music's original is running: what Miles loads now is music.
-    loading: bool,
+    /// load_music's original is running: what Miles loads now is this track (lowercase).
+    loading: Option<String>,
     /// The OST as mastered, not at the game's loudness (match-soundtrack-volume off).
     own_levels: bool,
     /// Decoded OST tracks, levelled, by game name (None: none in the folder or not decodable),
@@ -88,17 +89,17 @@ impl Soundtrack {
 /// the original, marking what it loads as music.
 pub fn load_music(player: MusicPlayer, slot: u32, name: Option<GameStr>, once: u32) -> Flow {
     note_track(player, slot, name);
-    crate::state().soundtrack.loading = true;
+    crate::state().soundtrack.loading = Some(name.map(read_name).unwrap_or_default().to_ascii_lowercase());
     bridge::sound::load_music::original(player, slot, name, once);
     let st = &mut crate::state().soundtrack;
-    st.loading = false;
+    st.loading = None;
     st.pending = None;
     Flow::Done(())
 }
 
-/// Whether load_music's original is running (miles.rs: the sound loaded now is music).
-pub fn loading_music() -> bool {
-    crate::state().soundtrack.loading
+/// The track load_music's original is loading (miles.rs: the sound loaded now is that music).
+pub fn loading_music() -> Option<String> {
+    crate::state().soundtrack.loading.clone()
 }
 
 /// Notes the track load_music's original will load, when the soundtrack is on.

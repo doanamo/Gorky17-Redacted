@@ -29,6 +29,18 @@ pub fn music_player_set_voice_volume();
 #[game_function(0x0040_ec00, untyped, sure)]
 pub fn music_player_set_music_volume();
 
+/// Unloads the track in a slot of the music player (this, slot) and clears the slot's name.
+#[game_function(0x0040_ec70, thiscall, sure)]
+pub fn music_unload(this: MusicPlayer, slot: u32);
+
+/// Whether the game's archives have a music track ("%s.mp3"); change_location asks it first with the location's own name, right before it starts its music; hooked (resume_music.rs).
+#[game_function(0x0040_ecd0, thiscall, sure, hook = replace)]
+pub fn music_track_exists(this: MusicPlayer, name: Option<GameStr>) -> bool;
+
+/// Plays a location's track (this, name, a double it ignores, 1 = for ever): unloads slots 1-3, loads it into slot 0 and starts it, unless slot 0 holds it already (it plays on); for "battle*" also loads "<name>_enemy" into slot 1.
+#[game_function(0x0040_edc0, thiscall, sure)]
+pub fn music_play_location(this: MusicPlayer, name: Option<GameStr>, a: u32, b: u32, forever: u32);
+
 /// Loads a music track ("%s.mp3") into a slot of the music player and gives it to Miles (AIL_quick_load_mem).
 #[game_function(0x0040_eed0, thiscall, sure, hook = replace)]
 pub fn load_music(this: MusicPlayer, slot: u32, name: Option<GameStr>, once: u32);

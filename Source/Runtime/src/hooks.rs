@@ -12,7 +12,7 @@
 use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
-use crate::game::menus::{console, continue_game, loading, quick_save, save_info, scroll_pan, soundtrack, version_label, video_skip};
+use crate::game::menus::{console, continue_game, loading, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
 use crate::game::{span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, wide_menu};
@@ -192,7 +192,11 @@ pub fn install() {
         battle::bestiary_known::replace(stun_resistance::known),
         canvas::game_file_read_line::replace(texts::read_line),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
-        menu::load_game::replace(stun_guns::load),
+        menu::load_game::replace(|path| {
+            resume_music::game_started();
+            stun_guns::load(path)
+        }),
+        bridge::program::new_game_start::entry(resume_music::game_started),
         menu::save_game::replace(save_info::save),
         menu::capture_menu_thumbnail::replace(save_info::capture),
         script::script_preprocess_file::replace(|file, found| match stun_guns::preprocess(file, found) {
@@ -512,6 +516,7 @@ pub fn install() {
         bridge::input::key_pressed::replace(video_skip::key_pressed),
         shadows::shadow_texture_create::replace(render::shadows::resolution::create),
         sound::load_music::replace(soundtrack::load_music),
+        sound::music_track_exists::replace(resume_music::location_entered),
     ]);
 }
 

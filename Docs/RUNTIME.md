@@ -652,6 +652,14 @@ Entry point `soundtrack.rs`.
 - **Loudness** is matched to the game's track RMS without exceeding full scale.
 - **Not checked:** `screenoff4` loaded through the music path.
 
+### Music: going on where it stopped
+Entry point `resume_music.rs`.
+- **The music player** has a location's track in slot 0, in a battle the enemies' (`<track>_enemy`) in slot 1, one-off music (victory, game over, level-up) in slot 2 and `screenoff4` in slot 3. A change of slot halts the old track and plays the new one from its beginning; only its counter fades, not the volume. Entering a battle replaces the exploration track in slot 0, and leaving it loads that track anew.
+- **Same track, no restart:** a location whose track slot 0 already holds lets it play on, also when a save is loaded there.
+- **Which track:** the location's own name, else `01_port` and `03_museum` for `01_port_*` and `03_museum_*`, else in a battle `battle3` for a boss and `battle` or `battle2` at random. Other locations without a track (`04_city_*`, `05_laboratory_*`) change nothing, so after a battle the original loops the summary's `statistics` there, and the menu's music after a load from the menu.
+- **Port** (`resume-music`): where an exploration or battle track stops is kept by its name, and it fades in from there over half a second. A loaded save (also the retry after a lost battle) or a new game forgets every position, a battle's start those of the battle tracks; both unload slot 0 so that the track starts again even when it is the same. The city's and laboratory's other locations get their area's track.
+- **Check:** unit tests; `--trace` prints each start with its position (`sound … plays for ever at … ms from … ms`): the battle save with `End turn` clicks, `--victory` and the summary's Close shows the turns' tracks and the way back.
+
 ### The game's videos
 `AsfInfo.py` (log `Logs/Videos.txt`).
 - **15 ASF files:** 14 MS-MPEG-4 v3 + WMA v1; `incubus.asf` MS-MPEG-4 v1 + MP3. All 15 fps, sound 44.1 kHz stereo. **AVFoundation can't decode ASF/WMV;** hence FFmpeg.

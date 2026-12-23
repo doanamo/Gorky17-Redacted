@@ -641,6 +641,8 @@ pub struct State {
     pub miles: platform::miles::Miles,
     /// GOG's soundtrack instead of the game's music (soundtrack.rs; --high-quality-soundtrack, --no-high-quality-soundtrack).
     pub soundtrack: game::menus::soundtrack::Soundtrack,
+    /// Exploration and battle music goes on where it stopped (resume_music.rs; --no-resume-music).
+    pub resume_music: game::menus::resume_music::ResumeMusic,
     /// The port's own texts in the release's language, and its corrections of the game's
     /// (texts.rs; --no-fixed-texts: the game's texts as they are, typos included).
     pub texts: game::texts::Texts,
@@ -1193,6 +1195,7 @@ fn game() {
         amstream: platform::amstream::AmStream::default(),
         miles: platform::miles::Miles::default(),
         soundtrack,
+        resume_music: game::menus::resume_music::ResumeMusic::new(on("--resume-music")),
         texts,
     });
     if state().bag_rows {
