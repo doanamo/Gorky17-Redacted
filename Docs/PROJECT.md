@@ -70,7 +70,7 @@ Source/Build.sh                               # the game and the launcher, incre
 ./RunGame.sh [options]                        # builds when anything changed, then runs Build/Game (build log: Build/Logs/Build.txt)
 ./RunLauncher.sh                              # builds when anything changed (only the launcher while no game folder is chosen), then runs Build/Launcher (--first-start: as a new player first sees it, the settings untouched)
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)
-Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; `all` includes the recompiler's; groups listed in its header
+Source/Verify/TestRuntime.sh [group|all]      # runtime tests: smoke by default; `all` includes the recompiler's (on battery it saves energy and takes longer: let it); groups listed in its header
 Source/Verify/CheckBoundary.sh                # no raw game addresses, offsets or registers in the runtime, unsafe only in platform modules (part of smoke; its host list may only shrink)
 Source/Verify/Repro/ReplayBattle.sh REPLAY|latest [--from POINT] [--to POINT] [--then quit|play]   # plays a battle replay back (POINT: "2h" or "2 heroes", "1e", "last e", ...)
 Tools/RepairSaveHealth.sh SAVES              # one-off: puts back character health raised by older enemy-health builds, quick-saves slot 31

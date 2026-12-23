@@ -28,6 +28,7 @@
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   recompiler  the recompiler's tests (Tools/Recompiler/TestRecompiler.sh)
 #   all      every group (smoke too), a few side by side (TEST_JOBS=N: how many)
+#            on battery only on the efficiency cores: slower, for far less energy
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
 # Before a commit, run only the groups that test what changed, if any; `all` before merging a change to game code into main.
@@ -134,8 +135,14 @@ group_smoke() {
     expect "program built"                     "$(test -x "$P" && echo yes)" yes
     # The runtime's unit tests (cargo test: free ranges, heap, virtual memory, registry, files,
     # clock, dialog, ddraw, ffmpeg, display, ...), on the objects Build.sh made.
+    # Compiled first, then run out of `all`'s background work on battery (-B; no effect
+    # otherwise): macOS delays its timers, and a test of the screen's refreshes needs them on time.
     set +e
-    GORKY_OBJECTS="$root/Build/Objects" GORKY_GAME_FOLDER="$game" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
+    (
+        export GORKY_OBJECTS="$root/Build/Objects" GORKY_GAME_FOLDER="$game"
+        unit_tests=(cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml)
+        "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
+    ) > "$d/unit_tests.txt" 2>&1
     set -e
     expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "344 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
@@ -1112,6 +1119,13 @@ build_program() {
 }
 
 if [ "${groups[*]}" = all ]; then
+    # On battery, this process and all it starts (the builds too) run as background work, which
+    # macOS keeps on the efficiency cores. TEST_JOBS stays: there, fewer at a time only take
+    # longer, for the same energy (RUNTIME.md, "Tests and repros").
+    if pmset -g ps | grep -q "'Battery Power'"; then
+        echo "== On battery: efficiency cores only (slower, saves energy)"
+        taskpolicy -b -p $$
+    fi
     build_program
     # Every group in a process of its own, TEST_JOBS at a time (default 4: more only heats a
     # laptop, as each game keeps a core busy), in this order: `save` and `build`, which others wait
