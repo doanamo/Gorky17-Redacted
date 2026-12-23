@@ -92,7 +92,7 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     if !enabled() || !is_portrait(set) {
         return None;
     }
-    Some(crate::render::pictures::look(f, || Look::new(f.clone(), fades(f.width, f.height), None, detail(set, frame).map(|frame| Detail { frame, alpha: None, reduces: false }))))
+    Some(crate::render::pictures::look(f, || Look::new(f.clone(), fades(f.width, f.height), None, detail(set, frame).map(|frame| Detail { frame, alpha: None, reduces: false, ready: None }))))
 }
 
 /// A portrait where the game drew it, its cell's corner in the pixels of the picture it went

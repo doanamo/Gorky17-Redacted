@@ -477,6 +477,11 @@ pub struct State {
     /// --no-detailed-item-icons: the items' icons from the game's small frames, not their large
     /// pictures (render/item_icons.rs).
     pub detailed_item_icons: bool,
+    /// --no-detailed-enemy-pictures: the battle summary's defeated enemies as the game's small
+    /// pictures, not drawn from their models (render/enemy_pictures.rs).
+    pub detailed_enemy_pictures: bool,
+    /// --dump-enemy-pictures FOLDER: each such picture saved there as it is made.
+    pub dump_enemy_pictures: Option<std::path::PathBuf>,
     /// --no-gpu-interface: the interface's sprites (but the portraits) painted sharp with the
     /// rest of the interface pass, the pass's picture read at its Unlock, not noted and drawn
     /// again on the GPU from frames upscaled once with the pass left unread (render/pictures.rs).
@@ -705,7 +710,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1144,6 +1149,8 @@ fn game() {
         upscale_cursor: on("--upscale-cursor"),
         upscale_portraits: on("--upscale-portraits"),
         detailed_item_icons: on("--detailed-item-icons"),
+        detailed_enemy_pictures: on("--detailed-enemy-pictures"),
+        dump_enemy_pictures: value("--dump-enemy-pictures").map(std::path::PathBuf::from),
         upscale_whole_map: on("--upscale-whole-map"),
         full_colour: on("--full-colour"),
         deblock_scenery: on("--deblock-scenery"),

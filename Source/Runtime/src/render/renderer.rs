@@ -48,6 +48,9 @@ use std::ptr::NonNull;
 use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
 
+mod apart;
+pub use apart::{Apart, ApartDraw, ApartLight};
+
 const H: usize = HEIGHT;
 
 /// The game's surfaces' width in pixels: 640, or wider with widescreen (widescreen.rs, fixed for
@@ -401,6 +404,13 @@ struct Pass {
     commands: CommandBuffer,
     encoder: Encoder,
 }
+
+/// The legs' grid of the scenery's light (`Shading`).
+const LEGS: usize = crate::render::scenery_light::LEG_COLUMNS * crate::render::scenery_light::LEG_ROWS;
+
+/// The shader's `Shading`, field by field.
+#[repr(C)]
+struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4]);
 
 /// A body's draw of the open pass: its object's number (`Renderer::outline_number`) and
 /// its vertices and indices in the pass's buffers.
@@ -813,6 +823,8 @@ pub struct Renderer {
     outlines: Option<Texture>,
     outlines_depth: Option<Texture>,
     outline: Pipeline,
+    /// The pipelines of the models drawn apart (`apart.rs`), by blend.
+    apart_pipelines: HashMap<BlendKey, Pipeline>,
     vertex_arena: std::cell::RefCell<Arena>,
 }
 
@@ -878,8 +890,12 @@ struct BlendsAhead {
 // SAFETY: a Metal library may be used from any thread (Apple's documentation).
 unsafe impl Send for BlendsAhead {}
 
-/// A blend compiled ahead, on its way to the renderer.
-struct CompiledBlend(BlendKey, Pipeline);
+/// A blend compiled ahead, on its way to the renderer; the last one is a model's drawn apart
+/// (`apart.rs`), without blending.
+enum CompiledBlend {
+    Frame(BlendKey, Pipeline),
+    Apart(BlendKey, Pipeline),
+}
 // SAFETY: a Metal pipeline state may be used from any thread (Apple's documentation).
 unsafe impl Send for CompiledBlend {}
 
@@ -902,9 +918,14 @@ impl BlendsAhead {
         let Ok(metal) = crate::platform::mac::display::metal() else { return };
         for key in BlendsAhead::keys() {
             let Ok(pipeline) = blend_pipeline(&metal.device, &self.library, self.samples, false, key) else { return };
-            if sender.send(CompiledBlend(key, pipeline)).is_err() {
+            if sender.send(CompiledBlend::Frame(key, pipeline)).is_err() {
                 return;
             }
+        }
+        let key = BlendKey::opaque(true);
+        if let Ok(pipeline) = blend_pipeline(&metal.device, &self.library, apart::SAMPLES, true, key) {
+            // Nobody waits for it when the renderer is gone.
+            _ = sender.send(CompiledBlend::Apart(key, pipeline));
         }
     }
 }
@@ -1256,6 +1277,7 @@ impl Renderer {
             outlines: None,
             outlines_depth: None,
             outline,
+            apart_pipelines: HashMap::new(),
             vertex_arena: std::cell::RefCell::new(Arena { current: None, pool: Reuse::new() }),
         })
     }
@@ -2586,10 +2608,6 @@ impl Renderer {
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
-        #[repr(C)]
-        struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4]);
-        use crate::render::scenery_light::{LEG_COLUMNS, LEG_ROWS};
-        const LEGS: usize = LEG_COLUMNS * LEG_ROWS;
         // A font drawn with a blend that ignores the source's alpha (the status labels' additive
         // one) must be black outside its letters, as the game's texture is.
         let premultiplied = !(blend.enabled && matches!(blend.source, 5 | 6 | 11));
@@ -2808,15 +2826,26 @@ impl Renderer {
         }
     }
 
+    /// Takes the next blend compiled ahead, waiting for it; false when there are no more.
+    fn next_compiled(&mut self) -> bool {
+        match self.blends_ahead.as_ref().map(|ahead| ahead.recv()) {
+            Some(Ok(CompiledBlend::Frame(key, pipeline))) => _ = self.pipelines.insert(key, pipeline),
+            Some(Ok(CompiledBlend::Apart(key, pipeline))) => _ = self.apart_pipelines.insert(key, pipeline),
+            _ => {
+                self.blends_ahead = None;
+                return false;
+            }
+        }
+        true
+    }
+
     /// The pipeline for a blend (D3DBLEND factors) and our one vertex format.
     fn pipeline(&mut self, key: BlendKey) -> Pipeline {
         // A pass that writes no colour is the same whatever its blend.
         let key = if key.colour { key } else { BlendKey::opaque(false) };
         while !self.pipelines.contains_key(&key) && BlendsAhead::keys().any(|k| k == key) {
-            let Some(ahead) = &self.blends_ahead else { break };
-            match ahead.recv() {
-                Ok(CompiledBlend(key, pipeline)) => _ = self.pipelines.insert(key, pipeline),
-                Err(_) => self.blends_ahead = None,
+            if !self.next_compiled() {
+                break;
             }
         }
         if let Some(p) = self.pipelines.get(&key) {

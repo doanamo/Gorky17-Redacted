@@ -55,7 +55,7 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
         return None;
     }
     Some(crate::render::pictures::look(f, || {
-        let detail = large(set, f).map(|frame| Detail { frame: Arc::new(frame), alpha: None, reduces: true });
+        let detail = large(set, f).map(|frame| Detail { frame: Arc::new(frame), alpha: None, reduces: true, ready: None });
         Look::new(f.clone(), false, None, detail)
     }))
 }
@@ -67,7 +67,7 @@ pub fn shadow_detail(set: SpriteSet, frame: u32, f: &Frame) -> Option<Detail> {
         return None;
     }
     let (frame, alpha) = shadow(&large(set, f)?, f.height);
-    Some(Detail { frame: Arc::new(frame), alpha: Some(alpha), reduces: true })
+    Some(Detail { frame: Arc::new(frame), alpha: Some(alpha), reduces: true, ready: None })
 }
 
 /// `set`'s large picture fitted into its icon's frame `icon`.

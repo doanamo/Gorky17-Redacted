@@ -1380,6 +1380,13 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 // The dots around the active hero's square: one line instead (square_marks.rs).
                 let marks = read.as_deref().map_or(Draw::Keep, square_marks::replace);
                 match (read, dd.target_mems()) {
+                    // A character drawn for its picture (enemy_pictures.rs): recorded, not drawn.
+                    (Some(v), _) if crate::render::enemy_pictures::recording() => {
+                        if let (4, Some(own)) = (kind, indices) {
+                            let (v, i) = crate::render::models::refine(kind, &v, Some(&own), c.arg(5)).unwrap_or((v, own));
+                            crate::render::enemy_pictures::record(v, i, &dd.render_states, texture);
+                        }
+                    }
                     (Some(_), Some((t, d))) if !matches!(marks, Draw::Keep) => {
                         if let (Draw::Mesh(line), Some(m)) = (marks, dd.metal.as_mut()) {
                             m.draw(t, d, D3DPT_TRIANGLELIST, &line.points, Some(&line.triangles), &dd.render_states, None, Some((&line.covered.0, &line.covered.1)), None);

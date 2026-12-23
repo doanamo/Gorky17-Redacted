@@ -73,6 +73,9 @@ pub struct Detail {
     /// Drawn wherever the look is enlarged, its pixels averaged where the window gives the frame
     /// fewer than it has; else only where it gives at least those.
     pub reduces: bool,
+    /// Its colours and shape as `upscaler_input` makes them, when it has finer ones than `frame`
+    /// and `alpha` (enemy_pictures.rs).
+    pub ready: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Look {
@@ -83,14 +86,16 @@ impl Look {
         Look { frame, key, fade, alpha, detail }
     }
 
-    /// The frame and alpha the window makes the look's textures of at `out` pixels: its finer
-    /// picture or its own.
-    pub fn source(&self, out: (usize, usize)) -> (&Frame, Option<&[u8]>) {
+    /// What the window makes the look's textures of at `out` pixels, its finer picture or its
+    /// own: the size, and the colours and shape (`upscaler_input`).
+    pub fn source(&self, out: (usize, usize)) -> ((usize, usize), (Vec<u8>, Vec<u8>)) {
         let enlarged = out.0 > self.frame.width && out.1 > self.frame.height;
-        match &self.detail {
-            Some(d) if (d.reduces && enlarged) || (out.0 >= d.frame.width && out.1 >= d.frame.height) => (&d.frame, d.alpha.as_deref()),
-            _ => (&self.frame, self.alpha.as_deref()),
-        }
+        let (frame, alpha, ready) = match &self.detail {
+            Some(d) if (d.reduces && enlarged) || (out.0 >= d.frame.width && out.1 >= d.frame.height) => (&d.frame, &d.alpha, d.ready.as_ref()),
+            _ => (&self.frame, &self.alpha, None),
+        };
+        let input = ready.cloned().unwrap_or_else(|| upscaler_input(frame, self.fade, alpha.as_deref()));
+        ((frame.width, frame.height), input)
     }
 }
 
@@ -101,9 +106,10 @@ static LOOKS: LazyLock<Mutex<HashMap<usize, (Arc<Frame>, Arc<Look>)>>> = LazyLoc
 const MAX_LOOKS: usize = 2048;
 
 /// The look of `set`'s `frame` (decoded `f`) when it is one drawn again in any picture, read or
-/// not: a portrait or an item's icon.
+/// not: a defeated enemy's picture, a portrait or an item's icon.
 pub fn special(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
-    crate::render::portraits::look(set, frame, f).or_else(|| crate::render::item_icons::look(set, frame, f))
+    let enemy = crate::render::enemy_pictures::look(set, frame, f);
+    enemy.or_else(|| crate::render::portraits::look(set, frame, f)).or_else(|| crate::render::item_icons::look(set, frame, f))
 }
 
 /// `frame`'s look, made by `make` the first time.

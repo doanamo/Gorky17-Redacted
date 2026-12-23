@@ -835,9 +835,33 @@ pub const GAME_OVER_SCREEN: GameOverScreen = GameOverScreen(crate::value::fixed(
 /// game_over_draw's call of screen_rect_draw (its picture).
 pub const GAME_OVER_PICTURE_DRAW: crate::Caller = crate::Caller(0x0045_46f4);
 
+/// The enemies of one kind a hero defeated, as the battle summary shows them.
+#[game_struct]
+pub struct SummaryKill {
+    /// The kind's picture (`icons\\` by the table at 0x523f00), none without one.
+    #[at(0x0)]
+    picture: Option<crate::sprites::SpriteSet>,
+    /// The kind's id (`Unit::id`).
+    #[at(0x4)]
+    kind: u32,
+    #[at(0x8)]
+    count: i32,
+}
+
+/// A hero's row of the battle summary.
+#[game_struct]
+pub struct SummaryRow {
+    #[at(0x0, stride = 0xc)]
+    kill: [SummaryKill],
+}
+
 /// The battle summary (a mode).
 #[game_struct]
 pub struct BattleSummary {
+    /// What each hero of the party defeated (`battle_summary_start` fills in as many kills as
+    /// the hero's list has, the rest are left from an earlier battle).
+    #[at(0x4, stride = 0x78)]
+    row: [SummaryRow],
     /// The box's place.
     #[at(0x260)]
     x: i32,
@@ -848,7 +872,20 @@ pub struct BattleSummary {
     scroll_x: i32,
 }
 
+/// The most heroes the summary has rows for, and the kinds a row has room for.
+const SUMMARY_ROWS: u32 = 5;
+const SUMMARY_KILLS: u32 = 10;
+
 impl BattleSummary {
+    /// Whether it is the current mode.
+    pub fn is_open(self) -> bool {
+        CURRENT_MODE.get().is_some_and(|m| m.0 == self.0)
+    }
+    /// The kinds of enemy whose picture `set` is (two kinds can share one).
+    pub fn kinds_shown_by(self, set: crate::sprites::SpriteSet) -> impl Iterator<Item = u32> {
+        let kills = (0..SUMMARY_ROWS).flat_map(move |r| (0..SUMMARY_KILLS).map(move |k| self.row(r).kill(k)));
+        kills.filter(move |k| k.picture().get() == Some(set)).map(|k| k.kind().get())
+    }
     /// Its scroll bar (a widget inside the mode; one hero's row per step, 102 pixels apart).
     pub fn scroll(self) -> crate::panel::ScrollWidget {
         crate::panel::ScrollWidget(self.0.saturating_add(0x268))

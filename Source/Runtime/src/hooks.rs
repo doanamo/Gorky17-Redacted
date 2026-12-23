@@ -27,6 +27,10 @@ use bridge::{
 /// A mesh part's faces: `--log-meshes` prints it, the smoothing and the scenery's light note the
 /// part, the shadow maps take its faces.
 fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> Flow {
+    if render::enemy_pictures::recording() {
+        render::models::note_part(faces, count);
+        return Flow::RunOriginal;
+    }
     studies::log_mesh(faces, count, function);
     render::models::note_part(faces, count);
     render::scenery_light::note_part(faces, count);
@@ -349,9 +353,12 @@ pub fn install() {
                 done => done,
             })
         })),
-        characters::character_draw::replace(|this| match claw_lift::draw(this) {
-            Flow::RunOriginal => shock_fade::draw(this),
-            done => done,
+        characters::character_draw::replace(|this| {
+            render::enemy_pictures::before_draw(this);
+            match claw_lift::draw(this) {
+                Flow::RunOriginal => shock_fade::draw(this),
+                done => done,
+            }
         }),
         characters::character_turn_step::replace(turn_speed::step),
         menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),
@@ -435,7 +442,9 @@ pub fn install() {
         battle::selection_brackets_draw::replace(screen_rects::brackets),
         sprites::sprite_draw_world::replace(effects::sprite),
         models::model_transform_matrix::replace(effects::model),
-        models::set_model_transform::replace(effects::transform),
+        models::set_model_transform::replace(|point, angle, scale| {
+            if render::enemy_pictures::recording() { Flow::RunOriginal } else { effects::transform(point, angle, scale) }
+        }),
         interface::item_tooltip_set::replace(item_tooltip::show),
         canvas::draw_menu_char::replace(text_edges::draw_char),
         canvas::glyph_blit::replace(fonts::blit),
@@ -518,6 +527,9 @@ pub fn install() {
         shadows::shadow_texture_upload::replace(render::shadows::penumbra::upload),
         models::object_draw::replace(|model, a, b, c, d, e| {
             render::models::note_model(model);
+            if render::enemy_pictures::recording() {
+                return Flow::RunOriginal;
+            }
             render::scenery_light::note_model();
             if matches!(render::whole_fade::draw(model, a, b, c, d, e), Flow::RunOriginal) {
                 models::object_draw::original(model, a, b, c, d, e);

@@ -95,6 +95,10 @@ pub struct Character {
     /// rectangle; the status draw puts the "Flame" sprite at it).
     #[at(0x325c)]
     screen_depth: f32,
+    /// Above 0 while it is covered in ice (frozen): `character_draw` then draws only the ice's
+    /// pass over the model.
+    #[at(0x3268)]
+    ice: i32,
     /// The queued step it is doing, if any: `character_update` (f_004262d0) asks each tick
     /// whether it is done (f_00424df0), then starts the next.
     #[at(0x2_4568)]

@@ -1774,9 +1774,7 @@ impl Gpu {
         if cache.scalers.len() >= PORTRAITS_KEPT {
             cache.scalers.clear();
         }
-        let (frame, alpha) = look.source(out);
-        let (mut colour, mut shape) = crate::render::pictures::upscaler_input(frame, look.fade, alpha);
-        let (mut w, mut h) = (frame.width, frame.height);
+        let ((mut w, mut h), (mut colour, mut shape)) = look.source(out);
         if out.0 < w || out.1 < h {
             (colour, shape) = crate::render::pictures::reduced(&colour, &shape, (w, h), out);
             (w, h) = out;

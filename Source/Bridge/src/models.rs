@@ -32,6 +32,9 @@ pub struct Transform {
 /// World to camera (view_matrix_pointers gives it): with MESH_TRANSFORM, a mesh's point in
 /// camera space is VIEW_TRANSFORM (MESH_TRANSFORM (p)).
 pub const VIEW_TRANSFORM: Transform = Transform(fixed(0x0064_8b40));
+/// The world as scripts and characters have it (x, y the ground, z up) to the space the view is
+/// set in (y up), set by camera_build_projection.
+pub const WORLD_TRANSFORM: Transform = Transform(fixed(0x006b_6b08));
 /// The mesh being drawn to the world (model_matrix_pointers gives it).
 pub const MESH_TRANSFORM: Transform = Transform(fixed(0x0064_8c20));
 /// What shadow_project_caster leaves for the caster: its box's space to camera space.

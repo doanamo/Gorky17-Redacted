@@ -303,6 +303,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "detailed-enemy-pictures",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Shows the defeated enemies in the battle summary as detailed pictures of their 3D models. Off: the game's small pictures.",
+    },
+    Setting {
+        section: "Picture",
         name: "smooth-scenery-animation",
         default: "true",
         kind: Kind::Switch,

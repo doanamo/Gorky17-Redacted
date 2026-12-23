@@ -191,8 +191,13 @@ pub const VIEW_SCALES: ViewScales = ViewScales(fixed(0x0051_ecc0));
 /// The 3D camera of camera_build_projection's perspective branch.
 #[game_struct]
 pub struct View3d {
+    /// What the picture's height is stretched by (1: square pixels).
+    #[at(0x4)]
+    aspect: f32,
+    /// Across the whole map's width, in degrees.
     #[at(0x14)]
     field_of_view: f32,
+    /// Both points in WORLD_TRANSFORM's space, stored z, y, x.
     #[at(0x18, inline)]
     target: Point,
     #[at(0x24, inline)]
