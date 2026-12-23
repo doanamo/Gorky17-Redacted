@@ -1165,10 +1165,27 @@ fn frame_light(frame: &Frame) -> Option<Light> {
     }
 }
 
+/// `compile_ahead`'s thread, until its result is taken.
+static AHEAD: std::sync::Mutex<Option<std::thread::JoinHandle<Result<Gpu, String>>>> = std::sync::Mutex::new(None);
+
+/// Makes the GPU side on a thread of its own as the game starts: made at the first shadow, it held
+/// up the first location by 0.1 s when macOS had not kept its shaders compiled.
+pub fn compile_ahead() {
+    *AHEAD.lock().unwrap() = Some(std::thread::spawn(Gpu::new));
+}
+
 fn gpu_or_new(gpu: &mut Option<Gpu>) -> Option<&mut Gpu> {
     if gpu.is_none() {
-        match Gpu::new() {
-            Ok(g) => *gpu = Some(g),
+        let ahead = AHEAD.lock().unwrap().take();
+        let made = match ahead {
+            Some(thread) => thread.join().unwrap_or_else(|_| Err("making it failed".into())),
+            None => Gpu::new(),
+        };
+        match made {
+            Ok(g) => {
+                eprintln!("gorky17: shadow map: {MAP_SIZE} x {MAP_SIZE}");
+                *gpu = Some(g);
+            }
             Err(e) => {
                 eprintln!("gorky17: warning: shadow map: {e}");
                 return None;
@@ -1267,6 +1284,10 @@ struct Gpu {
     facing_depth: Option<Texture>,
 }
 
+// SAFETY: Metal objects may be used from any thread (Apple's documentation), and the rest is
+// plain data; it is moved to the game thread once, before its first use (`compile_ahead`).
+unsafe impl Send for Gpu {}
+
 impl Gpu {
     fn new() -> Result<Gpu, String> {
         use objc2_foundation::NSString;
@@ -1353,7 +1374,6 @@ impl Gpu {
                 .collect::<Result<Vec<_>, _>>()?;
             (t, levels)
         };
-        eprintln!("gorky17: shadow map: {MAP_SIZE} x {MAP_SIZE}");
         Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, smooth_pipeline, smoothed: None, smoothed_from: None, vertices: crate::render::renderer::Reuse::new(), owner, min_map, min_levels, min_first, min_next, maps: 0, facing_pipeline, facing: None, facing_depth: None })
     }
 

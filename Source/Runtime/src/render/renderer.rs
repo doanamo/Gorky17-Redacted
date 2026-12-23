@@ -655,6 +655,8 @@ pub struct Renderer {
     /// 16-bit texel to BGRA 8, all 65536 values, by channel masks (`convert_texel`).
     texel_tables: HashMap<[u32; 4], Vec<u32>>,
     pipelines: HashMap<BlendKey, Pipeline>,
+    /// The blends still being compiled ahead (`BlendsAhead`); None once all have come.
+    blends_ahead: Option<std::sync::mpsc::Receiver<CompiledBlend>>,
     depth_states: HashMap<(u32, bool), Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
     samplers: HashMap<(u32, u32, u32, u32), Retained<ProtocolObject<dyn MTLSamplerState>>>,
     /// `--texture-scale` above 1: textures upscaled by MetalFX (render/textures/upscale.rs).
@@ -856,9 +858,55 @@ fn blend_pipeline(device: &ProtocolObject<dyn MTLDevice>, library: &ProtocolObje
     device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_3d: {e}"))
 }
 
-/// The blends (D3DBLEND source and destination) the game draws with, compiled ahead for the
-/// original hardware look; any other is compiled at its first draw.
-const ORIGINAL_BLENDS: [(u32, u32); 7] = [(1, 4), (1, 5), (2, 2), (2, 4), (2, 5), (5, 6), (9, 1)];
+/// The blends (D3DBLEND source and destination) the game draws with, those of the main menu first,
+/// compiled ahead (`game_blends`); any other is compiled at its first draw.
+const GAME_BLENDS: [(u32, u32); 7] = [(2, 2), (1, 4), (2, 5), (1, 5), (2, 4), (9, 1), (5, 6)];
+
+/// The draws without blending and `GAME_BLENDS`.
+fn game_blends() -> impl Iterator<Item = BlendKey> {
+    let blends = GAME_BLENDS.map(|(source, destination)| BlendKey { enabled: true, source, destination, colour: true });
+    [BlendKey::opaque(true)].into_iter().chain(blends)
+}
+
+/// The port's blends, compiled ahead on a thread of their own: compiled at its first draw, each
+/// held up a frame in the middle of the game by 12-20 ms when macOS had not kept it.
+struct BlendsAhead {
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    samples: usize,
+}
+// SAFETY: a Metal library may be used from any thread (Apple's documentation).
+unsafe impl Send for BlendsAhead {}
+
+/// A blend compiled ahead, on its way to the renderer.
+struct CompiledBlend(BlendKey, Pipeline);
+// SAFETY: a Metal pipeline state may be used from any thread (Apple's documentation).
+unsafe impl Send for CompiledBlend {}
+
+impl BlendsAhead {
+    /// `game_blends` and the depth-only pass of `ModelPass::Depths`.
+    fn keys() -> impl Iterator<Item = BlendKey> {
+        game_blends().chain([BlendKey::opaque(false)])
+    }
+
+    /// Each is sent as it is ready, so a draw waits only for its own.
+    fn start(self) -> std::sync::mpsc::Receiver<CompiledBlend> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || self.compile(sender));
+        receiver
+    }
+
+    /// Stops at an error (the draw that needs the blend compiles it again and reports it) and when
+    /// the renderer is gone.
+    fn compile(self, sender: std::sync::mpsc::Sender<CompiledBlend>) {
+        let Ok(metal) = crate::platform::mac::display::metal() else { return };
+        for key in BlendsAhead::keys() {
+            let Ok(pipeline) = blend_pipeline(&metal.device, &self.library, self.samples, false, key) else { return };
+            if sender.send(CompiledBlend(key, pipeline)).is_err() {
+                return;
+            }
+        }
+    }
+}
 
 /// A renderer's shaders and the pipelines made with it, all that takes long when macOS has not
 /// kept them compiled from an earlier run (half a second): apart from the renderer so another thread can compile them ahead (`Shaders::original`).
@@ -1053,8 +1101,7 @@ impl Shaders {
         let clear_pipelines = [a?, b?, c?];
         let mut pipelines = HashMap::new();
         if plain {
-            let blends = ORIGINAL_BLENDS.map(|(source, destination)| BlendKey { enabled: true, source, destination, colour: true });
-            for key in [BlendKey::opaque(true)].into_iter().chain(blends) {
+            for key in game_blends() {
                 pipelines.insert(key, blend_pipeline(device, &library, samples, plain, key)?);
             }
         }
@@ -1068,7 +1115,10 @@ impl Renderer {
     /// the largest the GPU supports up to it).
     pub fn new(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter) -> Result<Renderer, String> {
         let shaders = Shaders::compile(affine, samples, false, cols())?;
-        Renderer::make((affine, samples, filter), fixed_scale, false, shaders)
+        let blends = BlendsAhead { library: shaders.library.clone(), samples: shaders.samples };
+        let mut renderer = Renderer::make((affine, samples, filter), fixed_scale, false, shaders)?;
+        renderer.blends_ahead = Some(blends.start());
+        Ok(renderer)
     }
 
     /// The renderer of the original hardware look (render/original_look.rs): Direct3D as a
@@ -1130,6 +1180,7 @@ impl Renderer {
             textures: HashMap::new(),
             texel_tables: HashMap::new(),
             pipelines,
+            blends_ahead: None,
             depth_states: HashMap::new(),
             samplers: HashMap::new(),
             texture_dump: crate::state().dump_textures.clone().map(crate::testing::texture_study::TextureDump::new),
@@ -2750,6 +2801,15 @@ impl Renderer {
 
     /// The pipeline for a blend (D3DBLEND factors) and our one vertex format.
     fn pipeline(&mut self, key: BlendKey) -> Pipeline {
+        // A pass that writes no colour is the same whatever its blend.
+        let key = if key.colour { key } else { BlendKey::opaque(false) };
+        while !self.pipelines.contains_key(&key) && BlendsAhead::keys().any(|k| k == key) {
+            let Some(ahead) = &self.blends_ahead else { break };
+            match ahead.recv() {
+                Ok(CompiledBlend(key, pipeline)) => _ = self.pipelines.insert(key, pipeline),
+                Err(_) => self.blends_ahead = None,
+            }
+        }
         if let Some(p) = self.pipelines.get(&key) {
             return p.clone();
         }

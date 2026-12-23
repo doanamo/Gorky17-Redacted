@@ -1051,6 +1051,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         dd.metal = Some(r);
                         let width = crate::game::widescreen::width() as usize;
                         dd.hardware_shaders = Some(std::thread::spawn(move || crate::render::renderer::Shaders::original(width)));
+                        if s.shadow_maps {
+                            crate::render::shadows::map::compile_ahead();
+                        }
                     }
                     Err(e) => {
                         eprintln!("gorky17: fatal: Direct3D on Metal: {e}");
