@@ -19,8 +19,8 @@
 //! over a wider place and no light of its own at the legs, and who stands in the dinghy takes the
 //! dinghy's. All on the CPU: a few dozen cells a draw (a few hundred for a wide one), no GPU pass.
 //!
-//! **The rim light** (`--no-rim-light`; characters, the weapons in their hands and chests, not
-//! see-through bodies): a stylised back-light along the outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
+//! **The rim light** (`--no-rim-light`; characters, the weapons in their hands, chests and
+//! the large items the smooth models name, not see-through bodies): a stylised back-light along the outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
 //! in its colour, and brighter than the backdrop, to lift the figure off it. The shader finds the
 //! outline in the bodies the pass draws (`Renderer::draw_outlines`) and fades the light
 //! where the light above is dark: a leg in a hard shadow has none.
@@ -48,7 +48,7 @@ use bridge::battle::{ACTION_TURN, ACTION_WALK};
 use bridge::characters::{ACTION_QUEUE_LENGTH, BODY_DRAW, Character, WEAPON_DRAW, body_owner};
 use bridge::items::{ITEM_DRAW, ITEM_PULSE_DRAW};
 use bridge::location::DRAWING_OBJECT;
-use bridge::models::{MeshFaces, is_mesh_index_list, is_mesh_part_draw};
+use bridge::models::{MeshFaces, Model, is_mesh_index_list, is_mesh_part_draw};
 use bridge::sprites::SpriteSet;
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
 use bridge::world::WorldObject;
@@ -312,12 +312,12 @@ pub struct Rim {
 }
 
 impl Rim {
-    /// An object's rim light as it falls on this model of it; an item but a chest has none.
+    /// An object's rim light as it falls on this model of it; a small item has none.
     fn on(self, kind: Kind) -> Rim {
         match kind {
-            Kind::Body | Kind::Chest => self,
+            Kind::Body | Kind::LargeItem => self,
             Kind::Weapon => Rim { width: self.width * WEAPON_RIM_WIDTH, weapon: true, ..self },
-            Kind::Item => Rim { colour: [0.0; 3], ..self },
+            Kind::SmallItem => Rim { colour: [0.0; 3], ..self },
         }
     }
 }
@@ -327,8 +327,9 @@ impl Rim {
 enum Kind {
     Body,
     Weapon,
-    Chest,
-    Item,
+    /// A chest, or an item the smooth models name (the oxygen cylinders, a barrel).
+    LargeItem,
+    SmallItem,
 }
 
 /// The body's light, the legs' and the rim's.
@@ -362,7 +363,7 @@ thread_local! {
     /// The character whose body it is.
     static CHARACTER: Cell<Option<Character>> = const { Cell::new(None) };
     /// What it is, which decides its rim light.
-    static KIND: Cell<Kind> = const { Cell::new(Kind::Item) };
+    static KIND: Cell<Kind> = const { Cell::new(Kind::SmallItem) };
     /// Its object: a character's own body its character, else the location's object drawing
     /// (the weapon in a character's hands: the character).
     static OBJECT: Cell<Option<WorldObject>> = const { Cell::new(None) };
@@ -396,15 +397,15 @@ pub fn new_frame() {
 
 /// From the hook on `object_draw`, before it draws: whether the model that follows is lit, and
 /// whose it is.
-pub fn note_model() {
+pub fn note_model(model: Model) {
     if on() {
         let from = caller();
         LIT_MODEL.set(CURRENT_SCREEN.get() == SCREEN_LOCATION && [BODY_DRAW, WEAPON_DRAW, ITEM_DRAW, ITEM_PULSE_DRAW].contains(&from));
         KIND.set(match from {
             BODY_DRAW => Kind::Body,
             WEAPON_DRAW => Kind::Weapon,
-            _ if crate::state().rim_light && DRAWING_OBJECT.get().and_then(|o| o.as_item()).is_some_and(|i| i.is_chest()) => Kind::Chest,
-            _ => Kind::Item,
+            _ if crate::state().rim_light && DRAWING_OBJECT.get().and_then(|o| o.as_item()).is_some_and(|i| i.is_chest() || crate::render::models::is_named(model)) => Kind::LargeItem,
+            _ => Kind::SmallItem,
         });
         CHARACTER.set(if from == BODY_DRAW { body_owner() } else { None });
         OBJECT.set(if from == BODY_DRAW { CHARACTER.get().map(|c| c.object()) } else { DRAWING_OBJECT.get() });
@@ -456,10 +457,10 @@ pub struct Light {
 
 impl Light {
     /// The same for a see-through draw: a fading body has no rim light, takes no part in an
-    /// outline and doesn't hide a flame; a chest pulsing near a hero keeps its outline and its
+    /// outline and doesn't hide a flame; a large item pulsing near a hero keeps its outline and its
     /// rim light, which pulses with it.
     pub fn see_through(self) -> Light {
-        if matches!(KIND.get(), Kind::Chest) { self } else { Light { outline: None, rim: None, ..self } }
+        if matches!(KIND.get(), Kind::LargeItem) { self } else { Light { outline: None, rim: None, ..self } }
     }
 }
 

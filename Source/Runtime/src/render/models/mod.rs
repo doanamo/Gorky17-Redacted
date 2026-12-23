@@ -39,8 +39,9 @@
 //!
 //! 5. **Shading**: the game's vertex colours are shaded smoothly (`Shade`).
 //!
-//! Only heroes and fighters are smoothed, by their class, and animated scenery named in
-//! `SMOOTH_ACTORS`, not the rest of the scenery (`smoothed_object`).
+//! Only heroes and fighters are smoothed, by their class, animated scenery named in
+//! `SMOOTH_ACTORS`, not the rest of the scenery (`smoothed_object`), and the models named in
+//! `SMOOTH_MODELS`, also as items on the ground.
 //!
 //! Not yet: the shadow map and the characters' own lighting still use the coarse faces
 //! (render/shadows/map.rs `mesh_faces`).
@@ -49,6 +50,7 @@ mod loop_subdivision;
 
 use crate::render::renderer::Vertex;
 use bridge::characters::{BODY_DRAW, body_owner};
+use bridge::items::{ITEM_DRAW, ITEM_PULSE_DRAW};
 use bridge::location::DRAWING_OBJECT;
 use bridge::models::{
     DRAW_NUMBER, MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, Model, VERTEX_CACHE, VERTEX_CACHE_SIZE, VIEW_TRANSFORM,
@@ -159,6 +161,10 @@ thread_local! {
     static REPEAT: RefCell<Option<Repeat>> = const { RefCell::new(None) };
     static MODEL: std::cell::Cell<Option<Model>> = const { std::cell::Cell::new(None) };
     static BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The model is an item's on the ground.
+    static ITEM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `smoothed_model`'s answers, until the next location.
+    static MODELS: RefCell<QuickMap<Place, Option<Named>>> = RefCell::new(QuickMap::default());
     /// The character whose body the model is (`BODY`).
     static BODY_OF: std::cell::Cell<Option<WorldObject>> = const { std::cell::Cell::new(None) };
     /// The rounded layouts of the parts seen, by face list.
@@ -191,13 +197,14 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
 
 /// From the hook on `object_draw` (f_0044d310), before it draws: the model whose parts follow,
 /// and whether it is a character's own body (drawn by `character_draw_model`, f_0042a080, from
-/// `characters::BODY_DRAW`), and whose. The weapon in its hands is drawn from elsewhere and left
-/// alone (weapons, mostly right angles, come out inflated).
+/// `characters::BODY_DRAW`), and whose, or an item's on the ground. The weapon in a character's
+/// hands is drawn from elsewhere and left alone (weapons, mostly right angles, come out inflated).
 pub fn note_model(model: Model) {
     if on() {
         let from = caller();
         MODEL.set(Some(model));
         BODY.set(from == BODY_DRAW);
+        ITEM.set(from == ITEM_DRAW || from == ITEM_PULSE_DRAW);
         BODY_OF.set(if BODY.get() { body_owner().map(|c| c.object()) } else { None });
         if crate::state().log_smooth {
             log_model(model, from);
@@ -249,10 +256,16 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
         return;
     }
     let object = drawn_object();
-    // A character's (or named actor's) own model only, not the weapon in its hands.
-    let named = if BODY.get() { MODEL.get().and_then(smoothed_model) } else { None };
-    let smoothed = BODY.get() && (named.is_some() || smoothed_object(object));
+    // A character's (or named actor's) own model, not the weapon in its hands; of the items only
+    // the models named.
+    let named = named_model();
+    let smoothed = named.is_some() || BODY.get() && smoothed_object(object);
     PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), ..p })) } else { None });
+}
+
+/// The settings of the model drawing, a body's or an item's, if it is named in `SMOOTH_MODELS`.
+fn named_model() -> Option<Named> {
+    MODEL.get().filter(|_| BODY.get() || ITEM.get()).and_then(smoothed_model)
 }
 
 /// The object whose part is drawn: for a character's body the character itself (`BODY_OF`),
@@ -293,7 +306,7 @@ fn smoothed_object(object: Option<WorldObject>) -> bool {
 }
 
 /// `--log-smooth`: each object drawing meshes, once: its id, name (its class's name method),
-/// whether it draws as a character, and its part's face count (to tell which objects are
+/// whether it is smoothed, and its part's face count (to tell which objects are
 /// crates).
 fn log_object(faces: i32) {
     thread_local! {
@@ -307,11 +320,11 @@ fn log_object(faces: i32) {
         eprintln!("gorky17: smooth: object 0x0 (none) faces {faces}");
         return;
     };
-    let character = BODY.get() && (MODEL.get().and_then(smoothed_model).is_some() || smoothed_object(object));
+    let smoothed = named_model().is_some() || BODY.get() && smoothed_object(object);
     let name = o.name_text();
     let model = MODEL.get();
     eprintln!(
-        "gorky17: smooth: object {:#x} kind {} name {name:?} character {character} faces {faces} from {:#x} model {} {:?}",
+        "gorky17: smooth: object {:#x} kind {} name {name:?} smoothed {smoothed} faces {faces} from {:#x} model {} {:?}",
         place(o),
         o.id().get(),
         caller(),
@@ -384,18 +397,29 @@ struct Named {
 /// curved sides as broken bands, so corners within 0.02 are joined (`weld_uv`).
 /// The Hornet impales with its sting (`hornet`), which was rounded off to a blunt nose: the points
 /// of the sting and the feet (edges 9–13° from their middle; the next sharpest is at 48°) stay put.
-const SMOOTH_MODELS: [Named; 4] = [
+/// The oxygen cylinders (`butlatlen`, an item in the port): two six-sided bottles. 80°: their sides
+/// (60° apart), shoulders and necks round, their bottoms (90°) and the valves' tops stay edges.
+const SMOOTH_MODELS: [Named; 5] = [
     Named { name: "beczka", crease: Some(60.0), keep: None, weld: Some(0.02), corner: None, spike: None },
     Named { name: "sfinks", crease: Some(90.0), keep: Some(1.0), weld: None, corner: None, spike: None },
     Named { name: "ponton", crease: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None },
     Named { name: "hornet", crease: None, keep: None, weld: None, corner: None, spike: Some(25.0) },
+    Named { name: "butlatlen", crease: Some(80.0), keep: None, weld: None, corner: None, spike: None },
 ];
 
-/// A model named in `SMOOTH_MODELS`: its own settings (the name read once per model).
+/// Whether a model is named in `SMOOTH_MODELS`: as an item on the ground it is a large, rounded
+/// thing, unlike the weapons and small items.
+pub fn is_named(model: Model) -> bool {
+    smoothed_model(model).is_some()
+}
+
+/// A location was loaded (depth_calibration.rs): another model may lie where one was.
+pub fn new_location() {
+    MODELS.with_borrow_mut(|m| m.clear());
+}
+
+/// A model named in `SMOOTH_MODELS`: its own settings (the name read once per model and location).
 fn smoothed_model(model: Model) -> Option<Named> {
-    thread_local! {
-        static MODELS: RefCell<QuickMap<Place, Option<Named>>> = RefCell::new(QuickMap::default());
-    }
     if let Some(answer) = MODELS.with_borrow(|m| m.get(&place(model)).copied()) {
         return answer;
     }

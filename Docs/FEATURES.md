@@ -63,7 +63,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Electrified fade-out**: the current over a stunned character fades out over its last 0.4 s, still moving, and is gone when the original cuts it, instead of vanishing in one frame (Metal). `shock_fade.rs`. Off: `--no-fading-shock`.
 
 ## Models
-- **Smooth models**: characters and some animated scenery as curved surfaces (Loop subdivision), the pontoon close to its outline, sharp edges rounded, colours shaded smoothly, the barrel's label unbroken. `render/models/`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
+- **Smooth models**: characters, barrels, oxygen cylinders and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly, the barrel's label unbroken. `render/models/`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
 - **Whole fades**: items pulsing near a hero and dying enemies' bodies fade as one solid shape, without their hidden faces showing through (Metal). `whole_fade.rs`. Off: `--no-whole-fades`.
 
 ## Shadows
@@ -72,7 +72,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Lighting
 - **Light from the scenery**: characters, the weapons in their hands and items on the ground take light and colour from the scenery they stand in: darker in shadow (the legs most), brighter and tinted on lit ground. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).
-- **Rim light**: a thin back-light along the outlines of characters, chests and, thinner, the weapons in characters' hands, fading softly inward and weaker down the legs, as in films, lifts them off the background; only on the side of the strongest light, in the colour of the light around the character, bright close to the source, faint farther off, none in the dark or in the scenery's shadow. `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
+- **Rim light**: a thin, soft back-light along characters, their weapons, chests, barrels and oxygen cylinders, on the side of the strongest light and in its colour: bright close to it, none in the dark. `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
 - **Flames behind characters**: the flame over a burning character burns behind those standing in front of it, instead of cutting through them where the burning one reaches past. `render/flame.rs`. Off: `--no-flame-behind-characters`.
 
 ## Widescreen (full screen)

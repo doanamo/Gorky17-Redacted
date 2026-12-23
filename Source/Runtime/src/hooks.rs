@@ -534,7 +534,7 @@ pub fn install() {
             if render::enemy_pictures::recording() {
                 return Flow::RunOriginal;
             }
-            render::scenery_light::note_model();
+            render::scenery_light::note_model(model);
             if matches!(render::whole_fade::draw(model, a, b, c, d, e), Flow::RunOriginal) {
                 models::object_draw::original(model, a, b, c, d, e);
             }
