@@ -106,7 +106,7 @@ Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and t
 
 ## The original hardware look
 
-`ProfileTrabant.sh bridge NAME --start-look hardware` (1024×768): 4.3–4.4 ms a frame, the GPU busy 2.1–2.2 ms of it, the game thread waiting 1.2 ms for it: every Lock reads the picture back, as nothing the game draws is left out, and the 2D goes into a sharp picture of its own. While a switch fades, each frame is drawn in both looks.
+`ProfileTrabant.sh bridge NAME --start-look hardware` (1024×768): 4.3–4.4 ms a frame, the GPU busy 2.1–2.2 ms of it, the game thread waiting 1.2 ms for it: every Lock reads the picture back, as nothing the game draws is left out, and the 2D goes into a sharp picture of its own. While a switch fades, each frame is drawn in both looks. The first frame of the first switch takes 5–6 ms. Its shaders, compiled in the background from the start (`RUNTIME.md`, "The original's look drawn again"), take about a third of a second when macOS has not kept them; to measure that case, run a copy of `Build/Game` re-signed with a new identifier (`codesign -f -s - -i NAME`).
 
 ## Render scale
 

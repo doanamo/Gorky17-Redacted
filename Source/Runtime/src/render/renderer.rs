@@ -535,6 +535,13 @@ struct BlendKey {
     colour: bool,
 }
 
+impl BlendKey {
+    /// Without blending; the factors, which then say nothing, always the same.
+    fn opaque(colour: bool) -> BlendKey {
+        BlendKey { enabled: false, source: 2, destination: 1, colour }
+    }
+}
+
 /// How the draws of a model faded as a whole are drawn (`Renderer::set_model_pass`;
 /// render/whole_fade.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -810,26 +817,94 @@ fn function(library: &ProtocolObject<dyn MTLLibrary>, name: &str) -> Result<Reta
     library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| format!("no {name} in the shader"))
 }
 
-impl Renderer {
-    /// Sets up the GPU side. `affine`: the original's straight (not perspective-correct)
-    /// interpolation; `fixed_scale`: a fixed resolution (1-8); `samples`: multisampling (1 = off;
-    /// the largest the GPU supports up to it).
-    pub fn new(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter) -> Result<Renderer, String> {
-        Renderer::make(affine, fixed_scale, samples, filter, false)
+/// The pipeline of a 3D draw (`Renderer::pipeline`).
+fn blend_pipeline(device: &ProtocolObject<dyn MTLDevice>, library: &ProtocolObject<dyn MTLLibrary>, samples: usize, plain: bool, key: BlendKey) -> Result<Pipeline, String> {
+    let d = MTLRenderPipelineDescriptor::new();
+    d.setVertexFunction(Some(&*function(library, "vertex_3d")?));
+    d.setFragmentFunction(Some(&*function(library, "fragment_3d")?));
+    d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+    d.setRasterSampleCount(samples);
+    // SAFETY: attachment 0 exists.
+    let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+    a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+    // The back buffer has no alpha (RGB 565): ours stays 1, so DESTALPHA reads 1 as on Windows.
+    a.setWriteMask(if key.colour { MTLColorWriteMask::Red | MTLColorWriteMask::Green | MTLColorWriteMask::Blue } else { MTLColorWriteMask::None });
+    if key.enabled {
+        let (source, destination) = both_factors(key.source, key.destination);
+        a.setBlendingEnabled(true);
+        a.setSourceRGBBlendFactor(blend_factor(source));
+        a.setSourceAlphaBlendFactor(blend_factor(source));
+        a.setDestinationRGBBlendFactor(blend_factor(destination));
+        a.setDestinationAlphaBlendFactor(blend_factor(destination));
+        if plain {
+            a.setSourceRGBBlendFactor(opaque_destination(source));
+            a.setDestinationRGBBlendFactor(opaque_destination(destination));
+        }
+    }
+    if plain && key.colour {
+        // The twin's alpha: how much of what lay under the triangles still shows (`Crisp`).
+        let (source, destination) = if key.enabled { through_factors(key.source, key.destination) } else { (MTLBlendFactor::Zero, MTLBlendFactor::Zero) };
+        if !key.enabled {
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::Zero);
+        }
+        a.setSourceAlphaBlendFactor(source);
+        a.setDestinationAlphaBlendFactor(destination);
+        a.setWriteMask(MTLColorWriteMask::All);
+    }
+    device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_3d: {e}"))
+}
+
+/// The blends (D3DBLEND source and destination) the game draws with, compiled ahead for the
+/// original hardware look; any other is compiled at its first draw.
+const ORIGINAL_BLENDS: [(u32, u32); 7] = [(1, 4), (1, 5), (2, 2), (2, 4), (2, 5), (5, 6), (9, 1)];
+
+/// A renderer's shaders and the pipelines made with it, all that takes long when macOS has not
+/// kept them compiled from an earlier run of the same program file (a third of a second): apart from the
+/// renderer so another thread can compile them ahead (`Shaders::original`).
+pub struct Shaders {
+    samples: usize,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    pipelines: HashMap<BlendKey, Pipeline>,
+    clear_pipelines: [Pipeline; 3],
+    paint: Pipeline,
+    paint_upscaled: Pipeline,
+    plane: Pipeline,
+    plane_depth: Pipeline,
+    plane_sprite: Pipeline,
+    plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 3],
+    paint_overlay: Pipeline,
+    paint_depth: Pipeline,
+    shrink: Pipeline,
+    shrink_color: Pipeline,
+    sixteen_bit: Pipeline,
+    crisp: Option<Crisp>,
+    stretch: Pipeline,
+    stretch_upscaled: Pipeline,
+    shadow: Pipeline,
+    shadow_light: Pipeline,
+    shadow_light_low: Pipeline,
+    outline: Pipeline,
+    light_upscale: Pipeline,
+    apply_light: Pipeline,
+}
+// SAFETY: Metal libraries, pipeline states and textures may be used from any thread (Apple's
+// documentation), and the rest is plain data; one thread at a time holds them.
+unsafe impl Send for Shaders {}
+
+impl Shaders {
+    /// The original hardware look's (`Renderer::original`), for surfaces `w` pixels wide. Reads
+    /// nothing of the game's state, so any thread can call it.
+    pub fn original(w: usize) -> Result<Shaders, String> {
+        Shaders::compile(true, 1, true, w)
     }
 
-    /// The renderer of the original hardware look (render/original_look.rs): Direct3D as a
-    /// graphics card of the time drew it, `height` lines high whatever the window's size: no
-    /// multisampling, no perspective correction (the game turns it off), the game's textures as
-    /// they are, 16-bit colours.
-    pub fn original(height: u32) -> Result<Renderer, String> {
-        Renderer::make(true, Some(height as f32 / H as f32), 1, Filter::Sharp, true)
-    }
-
-    fn make(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter, plain: bool) -> Result<Renderer, String> {
-        let samples_asked = samples;
-        let metal = crate::platform::mac::display::metal()?;
-        let (device, queue) = (metal.device.clone(), metal.queue.clone());
+    /// `samples`: the multisampling asked for; `plain`: for the original hardware look; `w`: the
+    /// surfaces' width.
+    fn compile(affine: bool, samples: u32, plain: bool, w: usize) -> Result<Shaders, String> {
+        let device = &crate::platform::mac::display::metal()?.device;
         let samples = [8, 4, 2, 1].into_iter().find(|&n| n <= samples.max(1) as usize && device.supportsTextureSampleCount(n)).unwrap_or(1);
         let (depth_texture_type, depth_read) = if samples > 1 { ("depth2d_ms<float>", "depth.read(p, s)") } else { ("depth2d<float>", "depth.read(p)") };
         let source = SHADER
@@ -837,17 +912,10 @@ impl Renderer {
             .replace("DEPTH_TEXTURE", depth_texture_type)
             .replace("SAMPLES", &samples.to_string());
         // The surfaces' width (widescreen.rs): GAME_W game pixels across.
-        let w = cols();
         let source = format!("#define DEPTH_READ(p, s) {depth_read}\n#define GAME_W {w}.0\n#define GAME_HALF_W {}.0\n#define GAME_LAST {}\n#define GAME_COLS {w}\n{source}", w / 2, w - 1);
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .map_err(|e| format!("the Direct3D shader doesn't compile: {e}"))?;
-        let size = match fixed_scale {
-            // Not lowered by the render scale.
-            Some(s) if plain => ((cols() as f32 * s).round() as u32, (H as f32 * s).round() as u32),
-            _ => wanted_size(fixed_scale),
-        };
-        let depth = depth_texture(&device, size, samples)?;
         let pipeline = |vertex: &str, fragment: &str, colors: &[MTLPixelFormat], depth: bool, mask: MTLColorWriteMask| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             if depth {
@@ -984,6 +1052,46 @@ impl Renderer {
         };
         let [a, b, c] = clear_pipelines;
         let clear_pipelines = [a?, b?, c?];
+        let mut pipelines = HashMap::new();
+        if plain {
+            let blends = ORIGINAL_BLENDS.map(|(source, destination)| BlendKey { enabled: true, source, destination, colour: true });
+            for key in [BlendKey::opaque(true)].into_iter().chain(blends) {
+                pipelines.insert(key, blend_pipeline(device, &library, samples, plain, key)?);
+            }
+        }
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, light_upscale, apply_light })
+    }
+}
+
+impl Renderer {
+    /// Sets up the GPU side. `affine`: the original's straight (not perspective-correct)
+    /// interpolation; `fixed_scale`: a fixed resolution (1-8); `samples`: multisampling (1 = off;
+    /// the largest the GPU supports up to it).
+    pub fn new(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter) -> Result<Renderer, String> {
+        let shaders = Shaders::compile(affine, samples, false, cols())?;
+        Renderer::make((affine, samples, filter), fixed_scale, false, shaders)
+    }
+
+    /// The renderer of the original hardware look (render/original_look.rs): Direct3D as a
+    /// graphics card of the time drew it, `height` lines high whatever the window's size: no
+    /// multisampling, no perspective correction (the game turns it off), the game's textures as
+    /// they are, 16-bit colours. `shaders`: `Shaders::original`'s.
+    pub fn original(height: u32, shaders: Shaders) -> Result<Renderer, String> {
+        Renderer::make((true, 1, Filter::Sharp), Some(height as f32 / H as f32), true, shaders)
+    }
+
+    /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
+    fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
+        let (affine, _, filter) = asked;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, light_upscale, apply_light } = shaders;
+        let metal = crate::platform::mac::display::metal()?;
+        let (device, queue) = (metal.device.clone(), metal.queue.clone());
+        let size = match fixed_scale {
+            // Not lowered by the render scale.
+            Some(s) if plain => ((cols() as f32 * s).round() as u32, (H as f32 * s).round() as u32),
+            _ => wanted_size(fixed_scale),
+        };
+        let depth = depth_texture(&device, size, samples)?;
         let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
         let shrunk_depth = texture(&device, MTLPixelFormat::RG32Float, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
         let white = texture(&device, MTLPixelFormat::BGRA8Unorm, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared)?;
@@ -998,7 +1106,7 @@ impl Renderer {
             plain,
             crisp,
             samples,
-            asked: (affine, samples_asked, filter),
+            asked,
             power: Power::Standard,
             filter,
             upscaler: None,
@@ -1022,7 +1130,7 @@ impl Renderer {
             model_pass: ModelPass::Normal,
             textures: HashMap::new(),
             texel_tables: HashMap::new(),
-            pipelines: HashMap::new(),
+            pipelines,
             depth_states: HashMap::new(),
             samplers: HashMap::new(),
             texture_dump: crate::state().dump_textures.clone().map(crate::testing::texture_study::TextureDump::new),
@@ -2387,11 +2495,10 @@ impl Renderer {
             };
             dump.covered(surface, (t.width(), t.height()), self.size.0 as f32 / cols() as f32, &triangles);
         }
-        let blend = BlendKey {
-            enabled: state(D3DRENDERSTATE_ALPHABLENDENABLE, 0) != 0,
-            source: state(D3DRENDERSTATE_SRCBLEND, 2),
-            destination: state(D3DRENDERSTATE_DESTBLEND, 1),
-            colour: self.model_pass != ModelPass::Depths,
+        let colour = self.model_pass != ModelPass::Depths;
+        let blend = match state(D3DRENDERSTATE_ALPHABLENDENABLE, 0) {
+            0 => BlendKey::opaque(colour),
+            _ => BlendKey { enabled: true, source: state(D3DRENDERSTATE_SRCBLEND, 2), destination: state(D3DRENDERSTATE_DESTBLEND, 1), colour },
         };
         let pipeline = self.pipeline(blend);
         let (function, write) = if state(D3DRENDERSTATE_ZENABLE, 1) != 0 { (state(D3DRENDERSTATE_ZFUNC, 4), state(D3DRENDERSTATE_ZWRITEENABLE, 1) != 0) } else { (8, false) };
@@ -2647,41 +2754,7 @@ impl Renderer {
         if let Some(p) = self.pipelines.get(&key) {
             return p.clone();
         }
-        let d = MTLRenderPipelineDescriptor::new();
-        d.setVertexFunction(Some(&*function(&self.library, "vertex_3d").expect("vertex_3d")));
-        d.setFragmentFunction(Some(&*function(&self.library, "fragment_3d").expect("fragment_3d")));
-        d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-        d.setRasterSampleCount(self.samples);
-        // SAFETY: attachment 0 exists.
-        let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
-        a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        // The back buffer has no alpha (RGB 565): ours stays 1, so DESTALPHA reads 1 as on Windows.
-        a.setWriteMask(if key.colour { MTLColorWriteMask::Red | MTLColorWriteMask::Green | MTLColorWriteMask::Blue } else { MTLColorWriteMask::None });
-        if key.enabled {
-            let (source, destination) = both_factors(key.source, key.destination);
-            a.setBlendingEnabled(true);
-            a.setSourceRGBBlendFactor(blend_factor(source));
-            a.setSourceAlphaBlendFactor(blend_factor(source));
-            a.setDestinationRGBBlendFactor(blend_factor(destination));
-            a.setDestinationAlphaBlendFactor(blend_factor(destination));
-            if self.plain {
-                a.setSourceRGBBlendFactor(opaque_destination(source));
-                a.setDestinationRGBBlendFactor(opaque_destination(destination));
-            }
-        }
-        if self.plain && key.colour {
-            // The twin's alpha: how much of what lay under the triangles still shows (`Crisp`).
-            let (source, destination) = if key.enabled { through_factors(key.source, key.destination) } else { (MTLBlendFactor::Zero, MTLBlendFactor::Zero) };
-            if !key.enabled {
-                a.setBlendingEnabled(true);
-                a.setSourceRGBBlendFactor(MTLBlendFactor::One);
-                a.setDestinationRGBBlendFactor(MTLBlendFactor::Zero);
-            }
-            a.setSourceAlphaBlendFactor(source);
-            a.setDestinationAlphaBlendFactor(destination);
-            a.setWriteMask(MTLColorWriteMask::All);
-        }
-        let p = self.device.newRenderPipelineStateWithDescriptor_error(&d).expect("Direct3D on Metal: no pipeline");
+        let p = blend_pipeline(&self.device, &self.library, self.samples, self.plain, key).expect("Direct3D on Metal: no pipeline");
         self.pipelines.insert(key, p.clone());
         p
     }

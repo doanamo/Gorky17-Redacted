@@ -186,6 +186,9 @@ pub struct DirectDraw {
     /// The original hardware look's renderer (render/original_look.rs), made when first drawn;
     /// `metal` while that look is drawn.
     hardware: Option<crate::render::renderer::Renderer>,
+    /// Its shaders, compiled on a thread of their own from when the port's renderer is made: compiled
+    /// at the first switch to the look, they froze the picture.
+    hardware_shaders: Option<std::thread::JoinHandle<Result<crate::render::renderer::Shaders, String>>>,
 }
 
 impl DirectDraw {
@@ -297,10 +300,16 @@ impl DirectDraw {
         [&mut self.metal, &mut self.aside, &mut self.hardware].into_iter().flatten()
     }
 
-    /// Makes the original hardware look's renderer if there is none yet; false if it can't be.
+    /// Makes the original hardware look's renderer if there is none yet, waiting for its shaders if
+    /// they are still being compiled; false if it can't be made.
     fn hardware_ready(&mut self) -> bool {
         if self.hardware.is_none() {
-            match crate::render::renderer::Renderer::original(crate::state().hardware_look_height) {
+            use crate::render::renderer::{Renderer, Shaders};
+            let shaders = match self.hardware_shaders.take() {
+                Some(thread) => thread.join().unwrap_or_else(|_| Err("compiling its shaders failed".into())),
+                None => Shaders::original(crate::game::widescreen::width() as usize),
+            };
+            match shaders.and_then(|shaders| Renderer::original(crate::state().hardware_look_height, shaders)) {
                 Ok(r) => self.hardware = Some(r),
                 Err(e) => eprintln!("gorky17: warning: the original hardware look: {e}"),
             }
@@ -1038,7 +1047,11 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             dd.render_target = target;
             if s.direct3d && dd.metal.is_none() {
                 match crate::render::renderer::Renderer::new(s.affine_textures, s.direct3d_scale, s.msaa, s.filter) {
-                    Ok(r) => dd.metal = Some(r),
+                    Ok(r) => {
+                        dd.metal = Some(r);
+                        let width = crate::game::widescreen::width() as usize;
+                        dd.hardware_shaders = Some(std::thread::spawn(move || crate::render::renderer::Shaders::original(width)));
+                    }
                     Err(e) => {
                         eprintln!("gorky17: fatal: Direct3D on Metal: {e}");
                         std::process::exit(1);
