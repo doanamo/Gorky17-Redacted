@@ -706,15 +706,17 @@ Entry point `resume_music.rs`.
 - **Never skips a picture:** it waits instead, so output matches a single-threaded run. Measure with `ProfileVideo.sh` (`PERFORMANCE.md`).
 
 ### Video layer
-- **The cinematics are letterboxed 16:9 by line doubling:** the game writes each of 180 rows to every other screen row (rows 60–418), leaving black lines. The source is not interlaced (a 360-row render shrunk to 180), so the missing rows exist nowhere and must be upscaled.
+- **The cinematics are letterboxed 16:9 by line doubling:** the game writes each of 180 rows to every other screen row (rows 60–418), leaving black lines. The source is not interlaced (a 360-row render shrunk to 180), so the missing rows exist nowhere and must be upscaled. The layer keeps the game's rows as they are and interpolates only those between: a scaler that centres the doubled picture blends every row, costs about a tenth of the detail across the lines and stands half a line off the original's picture when F1 switches.
 - **`topware` and `logo` are drawn 1:1, centred.**
 - **The game never clears the rows between:** they keep what the screen held. After the Direct3D bridge has drawn, that is its black as left in memory, marked (`0x0821`, `render/renderer.rs`), not 0; whether and when it shows depends on timing (the opening after played start-up videos, at full speed). The layer takes both as black; without the layer the window shows the raw interlaced 640 picture.
 - **Check:** `StudyVideos.sh`, `ReproVideo.sh`; `newgame` group.
 - **Not checked on screen:** the 12 in-game cinematics other than the opening.
 
-### Denoise, deblocking and grain
+### Dither, denoise, deblocking and grain
+- **The opening's dark scenes carry a 4×4 ordered dither** from their 16-bit render, a weave about ten times as strong as the picture's own detail at its frequencies (1/4 cycle a pixel down, 1/4 and 1/2 across); its bright scenes, `intro` and `guard2` have none. It is removed first, by taking out those waves alone where they are weak enough to be dither: a denoise takes the weave for strong noise and, set for that, wipes out ridges, far windows and wall texture with it.
 - **The source grain** is ~3× stronger in dark areas and mostly carried over in still shots (the codec copies unchanged blocks until refresh, which flickers). It is almost all in luma.
 - **Why filter at all:** MetalFX sharpens raw grain into a zigzag texture and MS-MPEG-4 blocks (8×8, no in-loop deblocking) into a grid; so deblock, then temporal average where still, then non-local means, then add grain **after** MetalFX.
+- **Faint detail is no stronger than the noise** at 640×180, and non-local means takes both. Only its colours are taken whole (the coloured speckle goes); most of the luma it removes is given back (`video-detail`), so the fine grey noise left is the price of the texture. The temporal average's motion limits are tight for the same reason: looser ones blur faint detail that moves with the camera.
 - **Non-local means runs on the GPU** (a compute kernel on its own queue, the worker waiting for it): on the CPU it was the cutscenes' main cost, about two cores. Its pictures match the CPU filter's except ±1 in about 0.1% of luma values (float rounding, `exp`).
 - **Check:** `StudyVideos.sh` (`--processed` dumps; `Video*.py` scripts). Costs: `PERFORMANCE.md`.
 - **Not checked on screen:** the 12 in-game cinematics other than the opening.

@@ -702,7 +702,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -892,6 +892,8 @@ fn main() {
     }
     let nlmeans = setting("--video-nlmeans", |v| v.parse::<f32>().ok().filter(|f| *f >= 0.0));
     platform::mac::display::VIDEO_NLMEANS.store(nlmeans.to_bits(), Relaxed);
+    let detail = setting("--video-detail", |v| v.parse::<f32>().ok().filter(|f| (0.0..=1.0).contains(f)));
+    platform::mac::display::VIDEO_DETAIL.store(detail.to_bits(), Relaxed);
     if flag("--log-video-waits") {
         crate::platform::mac::ffmpeg::LOG_WAITS.store(true, Relaxed);
     }
@@ -900,6 +902,7 @@ fn main() {
     }
     platform::mac::display::VIDEO_DEBLOCK.store(setting("--video-deblock", |v| v.parse::<u32>().ok().filter(|v| *v <= 32)), Relaxed);
     platform::mac::display::VIDEO_GRAIN.store(setting("--video-grain", |v| v.parse::<u32>().ok().filter(|v| *v <= 32)), Relaxed);
+    platform::mac::display::VIDEO_REMOVE_DITHER.store(on("--video-remove-dither"), Relaxed);
     platform::mac::display::ORIGINAL_VIDEO_LINES.store(!on("--enhanced-videos"), Relaxed);
     // A study that needs no game: --dump-video FILE OUT [--processed | --chroma] (testing/studies.rs), after the
     // video layer's options above.

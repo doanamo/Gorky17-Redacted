@@ -94,7 +94,8 @@ pub struct Decoder {
     /// The converter to BGRA 8 at full precision (no dithering, chroma interpolated), the
     /// video's own size: `source`.
     full_scaler: *mut sys::SwsContext,
-    /// `source` (denoised, `display::denoise`) to `full`'s height, bicubic; null if the same.
+    /// `source` (denoised) to `full`'s size, bicubic, with `--video-prescale`; null without it
+    /// (the same size, or `display::double_rows`).
     doubler: *mut sys::SwsContext,
     /// The picture at full precision, the video's size, before the doubling.
     source: Vec<u32>,
@@ -102,7 +103,7 @@ pub struct Decoder {
     /// window's video layer (display.rs), not the game's dithered RGB 565 copy.
     pub full: Vec<u32>,
     /// `full`'s size (`display::video_full_size`: twice the height, the rows a line-doubled
-    /// picture fills, and any `--video-prescale`; made by FFmpeg's bicubic scaler before MetalFX).
+    /// picture fills, and any `--video-prescale`).
     pub full_width: u32,
     pub full_height: u32,
     stream: i32,
@@ -215,7 +216,7 @@ impl Decoder {
             if v.full_scaler.is_null() {
                 return Err("no converter to BGRA".into());
             }
-            if (v.full_width, v.full_height) != (v.width, v.height) {
+            if v.full_width != v.width {
                 v.doubler = sys::sws_getContext(
                     v.width as i32,
                     v.height as i32,
@@ -264,6 +265,9 @@ impl Decoder {
                     dst.as_ptr(),
                     pitch.as_ptr(),
                 );
+                if crate::platform::mac::display::VIDEO_REMOVE_DITHER.load(std::sync::atomic::Ordering::Relaxed) {
+                    crate::platform::mac::display::remove_dither(&mut rgb, self.width as usize, self.height as usize);
+                }
                 let deblock = crate::platform::mac::display::VIDEO_DEBLOCK.load(std::sync::atomic::Ordering::Relaxed);
                 crate::platform::mac::display::deblock(&mut rgb, self.width as usize, self.height as usize, deblock);
                 let means = if crate::platform::mac::display::video_lookahead() > 0 { crate::platform::mac::display::window_means(&rgb, self.width as usize, self.height as usize) } else { Vec::new() };
@@ -387,9 +391,14 @@ impl Decoder {
         let strength = crate::platform::mac::display::video_nlmeans();
         if strength > 0.0 {
             let noise = crate::platform::mac::display::noise_level(&self.ahead[k].rgb, w, h);
+            let detail = crate::platform::mac::display::video_detail();
+            let before = if detail > 0.0 { self.source.clone() } else { Vec::new() };
             crate::platform::mac::display::nlmeans(&mut self.source, w, h, noise, strength);
+            crate::platform::mac::display::restore_detail(&mut self.source, &before, detail);
         }
-        if self.doubler.is_null() {
+        if self.doubler.is_null() && self.full_height != self.height {
+            crate::platform::mac::display::double_rows(&self.source, &mut self.full, w);
+        } else if self.doubler.is_null() {
             self.full.copy_from_slice(&self.source);
         } else {
             // SAFETY: the scaler was made for these sizes and formats; the buffers are that big.

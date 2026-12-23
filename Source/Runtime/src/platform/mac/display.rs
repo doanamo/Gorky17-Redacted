@@ -284,7 +284,7 @@ pub static ORIGINAL_VIDEO_LINES: AtomicBool = AtomicBool::new(false);
 /// How the video layer is scaled (`--video-filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VideoFilter {
-    /// FFmpeg's bicubic scaler doubles the picture's height (the rows it fills line-doubled),
+    /// The picture's height is doubled (`double_rows`: the rows it fills line-doubled),
     /// then MetalFX scales that evenly both ways to the screen: the default.
     MetalFx,
     /// MetalFX straight from the picture's own rows (twice the scale down as across).
@@ -317,8 +317,9 @@ pub fn video_filter() -> VideoFilter {
 
 /// `denoise_window`: a neighbour's pixel counts only while it differs from the centre's by up to
 /// this × the noise level (`noise_level`), within `CHANGE_LIMITS` levels: bigger is motion or a
-/// cut, not grain.
-const CHANGE_FACTOR: f32 = 3.0;
+/// cut, not grain. Tight (as `WINDOW_MOTION_FACTOR`): faint detail that moves is averaged away
+/// long before the eye sees a ghost of it.
+const CHANGE_FACTOR: f32 = 2.0;
 const CHANGE_LIMITS: (f32, f32) = (2.0, 24.0);
 
 /// The noise level of a picture (`width` × `height`, 0xAARRGGBB), in levels of 255: the median
@@ -354,6 +355,28 @@ pub static VIDEO_NLMEANS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 
 pub fn video_nlmeans() -> f32 {
     f32::from_bits(VIDEO_NLMEANS.load(Ordering::Relaxed))
+}
+
+/// `--video-detail F`: how much of the luma that `nlmeans` takes away is given back
+/// (`restore_detail`; f32 bits, 0-1), from the settings (main.rs).
+pub static VIDEO_DETAIL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn video_detail() -> f32 {
+    f32::from_bits(VIDEO_DETAIL.load(Ordering::Relaxed))
+}
+
+/// Gives `share` of the luma difference between a picture before its spatial denoise (`before`)
+/// and after it (`pixels`) back to the denoised one, the same on all three channels. At the
+/// cinematics' 640×180, faint texture (walls, far windows, ridges) is no stronger than the
+/// noise, and the denoise takes both; the noise left beside it is fine and grey, while the
+/// coloured speckle stays removed.
+pub fn restore_detail(pixels: &mut [u32], before: &[u32], share: f32) {
+    let luma = |v: u32| 0.299 * ((v >> 16) & 0xff) as f32 + 0.587 * ((v >> 8) & 0xff) as f32 + 0.114 * (v & 0xff) as f32;
+    for (v, &b) in pixels.iter_mut().zip(before) {
+        let d = share * (luma(b) - luma(*v));
+        let c = |k: u32| (((*v >> k) & 0xff) as f32 + d).round().clamp(0.0, 255.0) as u32;
+        *v = 0xff00_0000 | c(16) << 16 | c(8) << 8 | c(0);
+    }
 }
 
 /// `nlmeans`' patch radius (5×5 patches: the grain's blotches are bigger than a pixel, so the
@@ -558,6 +581,120 @@ pub fn denoise_window_with(pictures: &[&[u32]], means: &[&[[f32; 3]]], center: u
     });
 }
 
+/// `--video-remove-dither`: the video layer's dither removal (`remove_dither`). From the settings
+/// (main.rs).
+pub static VIDEO_REMOVE_DITHER: AtomicBool = AtomicBool::new(false);
+
+/// `remove_dither`: how far its window reaches each way (pixels), and the strength (levels) up
+/// to which a wave at the dither's frequencies is taken for dither: a stronger one is the
+/// picture's own (a grid of windows, an edge) and stays, wholly from twice that.
+const DITHER_REACH: usize = 8;
+const DITHER_LIMIT: f32 = 4.0;
+
+/// Removes the ordered dither the cinematics' dark scenes were rendered with (16-bit colour, a
+/// 4×4 pattern: VideoSpectrum.py), a weave the denoise would take for strong noise and blur the
+/// picture's detail away with. The pattern is made of three waves, 1/4 cycle a pixel across and
+/// down (both diagonals) and 1/2 across with 1/4 down: around each pixel (a Gaussian window)
+/// each wave's strength and phase in the luma are measured and that wave is taken out of all
+/// three channels. Everything at other frequencies stays as it is. `pixels` is `width` ×
+/// `height`, 0xAARRGGBB, in place.
+pub fn remove_dither(pixels: &mut [u32], width: usize, height: usize) {
+    if width <= 2 * DITHER_REACH || height <= 2 * DITHER_REACH || pixels.len() < width * height {
+        return;
+    }
+    const TAPS: usize = 2 * DITHER_REACH + 1;
+    let mut window: [f32; TAPS] = std::array::from_fn(|i| (-0.5 * ((i as f32 - DITHER_REACH as f32) / 3.0).powi(2)).exp());
+    let total: f32 = window.iter().sum();
+    window.iter_mut().for_each(|v| *v /= total);
+    let n = width * height;
+    let luma: Vec<f32> = pixels[..n].iter().map(|&v| 0.299 * ((v >> 16) & 0xff) as f32 + 0.587 * ((v >> 8) & 0xff) as f32 + 0.114 * (v & 0xff) as f32).collect();
+    // The waves' phases in quarter turns: at column x and row y, `across` * x + `down` * y. The
+    // third is its own mirror image across (1/2 cycle a pixel), so all three count twice (the
+    // wave and its conjugate).
+    const COS: [f32; 4] = [1.0, 0.0, -1.0, 0.0];
+    const SIN: [f32; 4] = [0.0, 1.0, 0.0, -1.0];
+    let mut dither = vec![0.0f32; n];
+    let (mut re, mut im) = (vec![0.0f32; n], vec![0.0f32; n]);
+    let mut padded = vec![0.0f32; width + 2 * DITHER_REACH];
+    // Past an edge the blurs repeat the picture's last (or first) 4 pixels, one period of the
+    // pattern, so the waves go on there in phase.
+    let inside = |at: usize, size: usize| {
+        if at < DITHER_REACH {
+            at % 4
+        } else if at < DITHER_REACH + size {
+            at - DITHER_REACH
+        } else {
+            size - 4 + (at - DITHER_REACH - size) % 4
+        }
+    };
+    for (across, down) in [(1, 1), (1, 3), (2, 1)] {
+        for y in 0..height {
+            for x in 0..width {
+                let phase = (across * x + down * y) % 4;
+                re[y * width + x] = luma[y * width + x] * COS[phase];
+                im[y * width + x] = -luma[y * width + x] * SIN[phase];
+            }
+        }
+        for part in [&mut re, &mut im] {
+            // Across, then down.
+            for row in part.chunks_exact_mut(width) {
+                padded.iter_mut().enumerate().for_each(|(i, v)| *v = row[inside(i, width)]);
+                row.fill(0.0);
+                for (t, &weight) in window.iter().enumerate() {
+                    for (o, &v) in row.iter_mut().zip(&padded[t..]) {
+                        *o += weight * v;
+                    }
+                }
+            }
+            let across = part.clone();
+            part.fill(0.0);
+            for (y, row) in part.chunks_exact_mut(width).enumerate() {
+                for (t, &weight) in window.iter().enumerate() {
+                    let from = inside(y + t, height);
+                    for (o, &v) in row.iter_mut().zip(&across[from * width..]) {
+                        *o += weight * v;
+                    }
+                }
+            }
+        }
+        for y in 0..height {
+            for x in 0..width {
+                let i = y * width + x;
+                let phase = (across * x + down * y) % 4;
+                let strength = 2.0 * (re[i] * re[i] + im[i] * im[i]).sqrt();
+                let share = 1.0 - (strength / DITHER_LIMIT - 1.0).clamp(0.0, 1.0);
+                dither[i] += 2.0 * share * (re[i] * COS[phase] - im[i] * SIN[phase]);
+            }
+        }
+    }
+    for (v, d) in pixels.iter_mut().zip(&dither) {
+        let c = |k: u32| (((*v >> k) & 0xff) as f32 - d).round().clamp(0.0, 255.0) as u32;
+        *v = 0xff00_0000 | c(16) << 16 | c(8) << 8 | c(0);
+    }
+}
+
+/// Doubles a video picture's height (`width` pixels a row, 0xAARRGGBB) the way the game puts it on
+/// the screen: every row of `source` stays as it is, on the even rows of `out`, and the odd ones,
+/// which the game leaves black, are interpolated from the 6 rows around them (half-way between
+/// two rows, the usual 6-tap weights). A scaler that centres the picture instead makes every row
+/// of the result a blend of source rows, which costs detail.
+pub fn double_rows(source: &[u32], out: &mut [u32], width: usize) {
+    const WEIGHTS: [i32; 6] = [3, -25, 150, 150, -25, 3]; // of 256
+    let height = source.len() / width.max(1);
+    for (y, pair) in out.chunks_exact_mut(2 * width).take(height).enumerate() {
+        let (kept, between) = pair.split_at_mut(width);
+        kept.copy_from_slice(&source[y * width..][..width]);
+        let rows: [&[u32]; 6] = std::array::from_fn(|i| &source[(y + i).saturating_sub(2).min(height - 1) * width..][..width]);
+        for (x, v) in between.iter_mut().enumerate() {
+            let c = |k: u32| {
+                let sum: i32 = rows.iter().zip(WEIGHTS).map(|(row, weight)| weight * ((row[x] >> k) & 0xff) as i32).sum();
+                (((sum + 128) >> 8).clamp(0, 255) as u32) << k
+            };
+            *v = 0xff00_0000 | c(16) | c(8) | c(0);
+        }
+    }
+}
+
 /// `--video-deblock N`: the video layer's deblocking (`deblock`), smoothing steps of up to N
 /// levels at the compression's 8×8 block edges; 0 = off. From the settings (main.rs).
 pub static VIDEO_DEBLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -628,8 +765,8 @@ pub fn deblock(pixels: &mut [u32], width: usize, height: usize, limit: u32) {
 
 /// `denoise_window`'s motion limit: this × the noise level, within the limits (levels). Both
 /// pictures' means carry grain, so a change of the noise level itself is still grain.
-const WINDOW_MOTION_FACTOR: f32 = 1.0;
-const WINDOW_MOTION_LIMITS: (f32, f32) = (1.5, 4.0);
+const WINDOW_MOTION_FACTOR: f32 = 0.5;
+const WINDOW_MOTION_LIMITS: (f32, f32) = (0.7, 4.0);
 
 /// `--video-grain N`: film grain over the upscaled video, N levels at most, in the dark
 /// (`fragment_video`); 0 = none. From the settings (main.rs).
@@ -640,7 +777,7 @@ pub static VIDEO_GRAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomic
 /// shading, not as edges to sharpen into zigzags. 1 (the default): only the doubled height.
 pub static VIDEO_PRESCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
-/// The size of the full-precision picture FFmpeg makes for the video layer from a picture
+/// The size of the full-precision picture made for the video layer from a picture
 /// `width` × `height` (ffmpeg.rs): twice the height, the rows it fills line-doubled (unless
 /// MetalFX takes the picture's own rows, `--video-filter metalfx-direct`), and then
 /// `--video-prescale` times larger.
@@ -2475,6 +2612,45 @@ mod tests {
         let before = q.clone();
         super::deblock(&mut q, w, h, 8);
         assert_eq!(q, before, "a step off the grid stays");
+    }
+
+    /// The dither removal takes a 4×4 ordered dither's weave out, up to the picture's edges, and
+    /// leaves other texture and strong edges as they are.
+    #[test]
+    fn dither_is_removed_and_detail_kept() {
+        let (w, h) = (96, 64);
+        let grey = |v: i32| 0xff00_0000 | (v as u32) << 16 | (v as u32) << 8 | v as u32;
+        // A weave of 1/4 cycle down and 1/2 across, 3 levels strong.
+        let weave = |x: usize, y: usize| if (x + y / 2) % 2 == 0 { 3 } else { -3 };
+        let mut p: Vec<u32> = (0..w * h).map(|i| grey(60 + weave(i % w, i / w))).collect();
+        super::remove_dither(&mut p, w, h);
+        assert!(p.iter().all(|&v| ((v & 0xff) as i32 - 60).abs() <= 1), "the weave is left");
+        // Texture 3 pixels wide and an edge, without a weave.
+        let plain: Vec<u32> = (0..w * h).map(|i| grey(60 + if i % w >= 48 { 80 } else { 0 } + if i / w / 3 % 2 == 0 { 4 } else { 0 })).collect();
+        let mut q = plain.clone();
+        super::remove_dither(&mut q, w, h);
+        assert!(q.iter().zip(&plain).all(|(a, b)| ((a & 0xff) as i32 - (b & 0xff) as i32).abs() <= 1), "the picture changed");
+    }
+
+    /// The doubled picture has the game's rows as they are and the rows between interpolated.
+    #[test]
+    fn doubled_rows_keep_the_games_lines() {
+        let (w, h) = (8, 12);
+        let source: Vec<u32> = (0..w * h).map(|i| { let v = 10 * (i / w) as u32; 0xff00_0000 | v << 16 | v << 8 | v }).collect();
+        let mut out = vec![0; 2 * w * h];
+        super::double_rows(&source, &mut out, w);
+        for y in 0..h {
+            assert_eq!(&out[2 * y * w..][..w], &source[y * w..][..w], "row {y}");
+        }
+        assert_eq!(out[11 * w] & 0xff, 55, "half-way between rows 5 and 6");
+    }
+
+    /// The restored detail is luma only: the denoised colours stay.
+    #[test]
+    fn restored_detail_is_grey() {
+        let mut p = vec![0xff40_4040u32, 0xff40_4040];
+        super::restore_detail(&mut p, &[0xff4a_4a4a, 0xff40_4040], 0.5);
+        assert_eq!(p, [0xff45_4545, 0xff40_4040]);
     }
 
     /// The look-ahead denoise averages noise that changes from picture to picture where nothing

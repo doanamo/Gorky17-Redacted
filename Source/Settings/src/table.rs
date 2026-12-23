@@ -1080,6 +1080,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Enhanced video",
+        name: "video-remove-dither",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Removes the fine weave (16-bit dithering) from videos' dark scenes, keeping their detail. Off: the weave stays, and the denoise blurs more to hide it.",
+    },
+    Setting {
+        section: "Enhanced video",
         name: "video-deblock",
         default: "8",
         kind: Kind::Integer { min: 0, max: 32 },
@@ -1091,6 +1098,13 @@ pub const SETTINGS: &[Setting] = &[
         default: "0.7",
         kind: Kind::Number { min: 0.0, max: 10.0 },
         description: "How much videos are denoised (0: off).",
+    },
+    Setting {
+        section: "Enhanced video",
+        name: "video-detail",
+        default: "0.8",
+        kind: Kind::Number { min: 0.0, max: 1.0 },
+        description: "How much fine detail videos keep when denoised, 0-1 (0: smoothest, 1: all of it, with its fine noise).",
     },
     Setting {
         section: "Enhanced video",
