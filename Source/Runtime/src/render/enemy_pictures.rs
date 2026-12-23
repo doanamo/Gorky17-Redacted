@@ -11,8 +11,8 @@
 //! **How:** the game draws the character once more (`character_draw`), with the camera and the
 //! character's angle set for the picture (`pose`) and put back after. The draws it sends are recorded
 //! (`record`, from ddraw.rs), not drawn, and nothing else learns of them. Then the renderer draws
-//! them into a picture of their own (renderer/apart.rs), fitted by the shape they cover (`fit`); a small
-//! enemy fills less of it (`share`). The
+//! them into a picture of their own (renderer/apart.rs), fitted by the shape they cover (`fit`); all but
+//! the largest enemies fill less of it (`share`). The
 //! picture is read back when the summary first shows it.
 //!
 //! **The light:** the game's own on the model, which stands still in the world: every enemy faces
@@ -45,10 +45,10 @@ const ABOVE_IT: f32 = 5.0;
 
 /// An enemy at least this large (its height or width, whichever is more, in the world's units over
 /// the location's `CHARACTER_SCALE`; a man is about 670) fills the picture. A smaller one is drawn
-/// smaller, by how much smaller it is to a power: at its true size (1) the smallest, under a third
-/// of this, would show no detail.
-const FILLS: f32 = 500.0;
-const SMALLER: f32 = 0.75;
+/// smaller, by the square root of how much smaller it is: in true proportion a man would fill two
+/// thirds of it and the smallest, a seventh of this, would show no detail.
+const FILLS: f32 = 1000.0;
+const SMALLER: f32 = 0.5;
 
 /// Where the camera stands for a picture, in the view's units.
 #[derive(Clone, Copy)]
@@ -386,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_small_figure_leaves_room() {
+    fn a_smaller_figure_leaves_room() {
         // The same figure in two locations: another scale of the view and of its characters.
         let turned = |s: f32| [0.0, 0.0, s, s, 0.0, 0.0, 0.0, s, 0.0];
         let small = share(0.1 * 0.0057 * FILLS / 2.0, turned(0.0057), 0.1);
