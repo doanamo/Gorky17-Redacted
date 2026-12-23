@@ -23,9 +23,9 @@
 //! - a few heavier drops that fall almost straight down from the wound, the larger splats;
 //! - a little spray out of the other side, short-lived.
 //!
-//! Landed drops stay a second and then fade slowly over ten (`tick_or_draw`: while a
+//! Landed drops stay two seconds and then fade slowly over twenty (`tick_or_draw`: while a
 //! ParticleHit ticks and draws, the game's particle counter end and fade start, 40 and 10 ticks,
-//! shared by every particle system, are set to 330 and 30 and put back after).
+//! shared by every particle system, are set to 660 and 60 and put back after).
 //!
 //! Every drop has its own size, speed, angle and start point, so no two hits look the same. The
 //! game's tick and draw are the original's; besides the seeding, only a landed drop's sprite
@@ -50,10 +50,10 @@ use bridge::world::{self, Point};
 use std::cell::Cell;
 
 /// While a ParticleHit ticks and draws, the game's particle counter end and fade start are set
-/// to ours: a splat stays for a second, then fades slowly over ten (30 ticks a second; the
+/// to ours: a splat stays for two seconds, then fades slowly over twenty (30 ticks a second; the
 /// game's are 40 and 10 for every particle system).
-const SLOW_END: i32 = 330;
-const SLOW_FADE_FROM: i32 = 30;
+const SLOW_END: i32 = 660;
+const SLOW_FADE_FROM: i32 = 60;
 
 /// How many drops for each particle of the original (the game's counts are small), at most MAX.
 const MULTIPLY: u32 = 7;

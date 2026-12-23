@@ -340,7 +340,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "blood-mist",
         default: "true",
         kind: Kind::Switch,
-        description: "Blood sprays in many small drops, a mist and heavy drops, and splats fade away over ten seconds. Off: the game's own blood.",
+        description: "Blood sprays in many small drops, a mist and heavy drops, and splats fade away over twenty seconds. Off: the game's own blood.",
     },
     Setting {
         section: "Effects",
