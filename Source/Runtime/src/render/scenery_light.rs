@@ -118,7 +118,7 @@ const RIM_BESIDE: f32 = 0.007;
 /// the brightest rim of all.
 const RIM_BRIGHT: f32 = 0.028;
 /// How far it reaches into the body (game pixels): faint, and a little wider close to the light.
-const RIM_WIDTH: (f32, f32) = (2.4, 2.9);
+const RIM_WIDTH: (f32, f32) = (3.0, 3.6);
 /// The light reaching a character (`Surroundings::reach`) between which the rim goes from none to
 /// faint, and from faint to full.
 const RIM_DIM: (f32, f32) = (0.04, 0.12);

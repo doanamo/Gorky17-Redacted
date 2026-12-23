@@ -93,7 +93,7 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at)
         // Inside the figure, most of it, the farthest alone tell.
         if (i == 4 && open == 0.0) return 0.0;
     }
-    return pow(open / max(all, 1e-3), 2.6);
+    return pow(open / max(all, 1e-3), 4.0) * 1.35;
 }
 
 // The scenery's light at a pixel (`Shading`): between the legs' grid's four nearest samples,
@@ -162,10 +162,11 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         float3 rim = s.rim.rgb * shade * high * smoothstep(0.0, RIM_ROOT, above);
         if (any(rim > 0.0)) rim *= rim_light(s, outlines, in.position.xyz);
         // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
-        // On dark cloth it stays as bright as on a middling one (RIM_DARKEST), in the cloth's tint.
+        // On cloth darker than a middling one (RIM_DARKEST) it dims only half as much as the cloth, in
+        // its tint: as bright as on the middling one, it looked painted on black.
         float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
         // Little of its colour: a sheen has the light's (a rusty barrel's rim was orange).
-        rim *= mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, RIM_DARKEST / luminance(cloth));
+        rim *= mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, pow(RIM_DARKEST / luminance(cloth), 0.5));
         // Added so that it nears white softly: a plain sum was cut off there on bright textures.
         float3 under = pow(saturate(c.rgb), 2.2);
         c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-rim), 1.0 / 2.2);
