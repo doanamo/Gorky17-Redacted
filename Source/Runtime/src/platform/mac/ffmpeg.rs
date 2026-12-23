@@ -265,6 +265,7 @@ impl Decoder {
                     dst.as_ptr(),
                     pitch.as_ptr(),
                 );
+                crate::platform::mac::display::cover_part_block(&mut rgb, self.width as usize, self.height as usize);
                 if crate::platform::mac::display::VIDEO_REMOVE_DITHER.load(std::sync::atomic::Ordering::Relaxed) {
                     crate::platform::mac::display::remove_dither(&mut rgb, self.width as usize, self.height as usize);
                 }

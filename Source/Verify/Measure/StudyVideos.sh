@@ -70,7 +70,7 @@ expect "colour: grain and flicker by plane" "$(grep -oE 'luma grain.*' "$logs/Ch
 $P/VideoNoiseByLevel.py Build/Repro/VideoScreens/video_008000.bmp Build/Repro/VideoScreens/video_016000.bmp > "$logs/NoiseByLevel.txt"
 nl() { grep "video_$1.bmp" "$logs/NoiseByLevel.txt" | grep -oE "$2: [0-9]+ px, high-pass [0-9.]+" | sed 's/.*high-pass //'; }
 expect "noise: dark scene, levels 0-23"    "$(nl 008000 0-23)" "2.70"
-expect "noise: bright scene, levels 0-23"  "$(nl 016000 0-23)" "0.51"
+expect "noise: bright scene, levels 0-23"  "$(nl 016000 0-23)" "0.50"
 expect "noise: bright scene, levels 96-255" "$(nl 016000 96-255)" "0.97"
 
 # The denoise on the opening (introkon), each part off and on (without deblocking, as when it
@@ -89,8 +89,8 @@ dump deblock &
 wait
 $P/VideoFlicker.py $D/off.luma $D/undithered.luma $D/lookahead.luma $D/nlmeans.luma $D/default.luma > "$logs/Flicker.txt"
 fl() { grep "^RESULT Denoise/$1.luma" "$logs/Flicker.txt" | grep -oE 'grain.*'; }
-expect "denoise: off"                      "$(fl off)"       "grain 2.20, flicker 0.95, coarse flicker 1.00"
-expect "denoise: dither removal alone"     "$(fl undithered)" "grain 1.52, flicker 0.91, coarse flicker 1.00"
+expect "denoise: off"                      "$(fl off)"       "grain 2.17, flicker 0.94, coarse flicker 1.00"
+expect "denoise: dither removal alone"     "$(fl undithered)" "grain 1.52, flicker 0.90, coarse flicker 1.00"
 expect "denoise: look-ahead alone"         "$(fl lookahead)" "grain 1.41, flicker 0.62, coarse flicker 0.78"
 expect "denoise: non-local means alone"    "$(fl nlmeans)"   "grain 1.37, flicker 0.87, coarse flicker 1.00"
 expect "denoise: both (the default)"       "$(fl default)"   "grain 1.26, flicker 0.62, coarse flicker 0.78"
@@ -114,12 +114,12 @@ result() { grep -oE "$2.*" "$logs/$1.txt"; }
 expect "dither: dark scenes as decoded"    "$(result SpectrumDark weave)" "weave 90.5, around it 16.6"
 expect "dither: removed"                   "$(result SpectrumUndithered weave)" "weave 9.1, around it 14.9"
 expect "dither: bright scenes as decoded"  "$(result SpectrumBright weave)" "weave 3.6, around it 4.1"
-expect "detail kept: dark scenes"          "$(result DetailDark 'fine detail')" "fine detail kept 0.86, medium 0.91"
+expect "detail kept: dark scenes"          "$(result DetailDark 'fine detail')" "fine detail kept 0.87, medium 0.91"
 expect "detail kept: bright scenes"        "$(result DetailBright 'fine detail')" "fine detail kept 0.97, medium 0.99"
 Source/Verify/Repro/ReproVideo.sh --skip-videos-after 45 > "$logs/ReproVideoDefault.txt"
 $P/VideoLines.py Build/Repro/VideoScreens 004800 012800 > "$logs/Lines.txt"
-expect "lines kept: dark scene"            "$(result Lines '004800.*')" "004800: detail kept along the lines 0.48, across them 0.71"
-expect "lines kept: bright scene"          "$(result Lines '012800.*')" "012800: detail kept along the lines 0.61, across them 0.71"
+expect "lines kept: dark scene"            "$(result Lines '004800.*')" "004800: detail kept along the lines 0.48, across them 0.72"
+expect "lines kept: bright scene"          "$(result Lines '012800.*')" "012800: detail kept along the lines 0.62, across them 0.71"
 
 # The compression's 8x8 blocks: the step at block edges against inside blocks in flat areas
 # (VideoBlocks.py; 1 = no grid), as decoded, after the denoise, and with deblocking (the default).
@@ -130,7 +130,7 @@ wait
 $P/VideoFlicker.py $D/deblock.luma > "$logs/FlickerDeblock.txt"
 bl() { grep -oE 'across bright [^;]*ratio [0-9.]+|down dark [^;]*ratio [0-9.]+|down bright [^;]*ratio [0-9.]+' "$logs/Blocks_$1.txt" | grep -oE '[0-9.]+$' | paste -sd' ' -; }
 expect "blocks: as decoded (across bright, down dark, down bright)" "$(bl Video_introkon)"   "1.31 1.32 1.44"
-expect "blocks: after the denoise"         "$(bl Denoise_default)" "1.63 1.34 1.47"
+expect "blocks: after the denoise"         "$(bl Denoise_default)" "1.63 1.34 1.46"
 expect "blocks: with deblocking (the default)" "$(bl Denoise_deblock)" "1.27 1.18 1.26"
-expect "denoise: with deblocking (the default)" "$(grep -oE 'grain.*' "$logs/FlickerDeblock.txt")" "grain 1.24, flicker 0.63, coarse flicker 0.67"
+expect "denoise: with deblocking (the default)" "$(grep -oE 'grain.*' "$logs/FlickerDeblock.txt")" "grain 1.24, flicker 0.62, coarse flicker 0.67"
 expect_summary "StudyVideos"

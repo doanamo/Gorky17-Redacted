@@ -16,7 +16,7 @@ import VideoBands  # noqa: E402
 
 WIDTH, HEIGHT, TOP = 640, 180, 60
 SCALE = 3024 / WIDTH
-WINDOW_TOP = 98  # the video's first row in the 3024x1898 window (fit_video)
+WINDOW_TOP = 117  # the video's first row in the 3024x1898 window (fit_video)
 
 
 def luma(row, x):

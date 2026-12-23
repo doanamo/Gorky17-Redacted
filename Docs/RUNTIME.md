@@ -707,6 +707,7 @@ Entry point `resume_music.rs`.
 
 ### Video layer
 - **The cinematics are letterboxed 16:9 by line doubling:** the game writes each of 180 rows to every other screen row (rows 60–418), leaving black lines. The source is not interlaced (a 360-row render shrunk to 180), so the missing rows exist nowhere and must be upscaled. The layer keeps the game's rows as they are and interpolates only those between: a scaler that centres the doubled picture blends every row, costs about a tenth of the detail across the lines and stands half a line off the original's picture when F1 switches.
+- **The cinematics' last 4 rows are streaks,** in the file itself: 180 rows end half-way through an 8-row block of the compression, which the encoder filled with much the same row over and over. The layer leaves them out (what isn't a whole block), so the picture is 640:352, a little wider than 16:9; the original's look shows them.
 - **`topware` and `logo` are drawn 1:1, centred.**
 - **The game never clears the rows between:** they keep what the screen held. After the Direct3D bridge has drawn, that is its black as left in memory, marked (`0x0821`, `render/renderer.rs`), not 0; whether and when it shows depends on timing (the opening after played start-up videos, at full speed). The layer takes both as black; without the layer the window shows the raw interlaced 640 picture.
 - **Check:** `StudyVideos.sh`, `ReproVideo.sh`; `newgame` group.
