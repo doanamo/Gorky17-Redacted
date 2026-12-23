@@ -259,8 +259,12 @@ impl Item {
     pub fn object(self) -> WorldObject {
         WorldObject(self.0)
     }
-    /// True for a chest that is open and empty. A chest (`ci_box.s`, the only script with a
-    /// `cnt_itm`) has `funcID`, what a click on it does, 1 while closed, 7 while open with items
+    /// True for a chest (`ci_box.s`, the only script with a `cnt_itm`).
+    pub fn is_chest(self) -> bool {
+        let Some(script) = self.object().script().get() else { return false };
+        script.entries(1000).any(|e| e.value_type().get() == crate::script::SCRIPT_INT && e.name_text().as_deref() == Some("cnt_itm"))
+    }
+    /// True for a chest (`is_chest`) that is open and empty. A chest has `funcID`, what a click on it does, 1 while closed, 7 while open with items
     /// in it, and 2 with `cnt_itm` 0 once open and empty (its `Open` on an empty chest,
     /// `chest_take_items` once the last row is taken).
     pub fn is_empty_open_chest(self) -> bool {

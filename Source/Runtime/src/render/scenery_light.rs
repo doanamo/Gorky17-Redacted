@@ -19,8 +19,8 @@
 //! over a wider place and no light of its own at the legs, and who stands in the dinghy takes the
 //! dinghy's. All on the CPU: a few dozen cells a draw (a few hundred for a wide one), no GPU pass.
 //!
-//! **The rim light** (`--no-rim-light`; solid bodies only): a stylised back-light along a
-//! character's outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
+//! **The rim light** (`--no-rim-light`; characters, the weapons in their hands and chests, not
+//! see-through bodies): a stylised back-light along the outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
 //! in its colour, and brighter than the backdrop, to lift the figure off it. The shader finds the
 //! outline in the bodies the pass draws (`Renderer::draw_outlines`) and fades the light
 //! where the light above is dark: a leg in a hard shadow has none.
@@ -312,10 +312,10 @@ pub struct Rim {
 }
 
 impl Rim {
-    /// A character's rim light as it falls on this model of it; an item has none.
+    /// An object's rim light as it falls on this model of it; an item but a chest has none.
     fn on(self, kind: Kind) -> Rim {
         match kind {
-            Kind::Body => self,
+            Kind::Body | Kind::Chest => self,
             Kind::Weapon => Rim { width: self.width * WEAPON_RIM_WIDTH, weapon: true, ..self },
             Kind::Item => Rim { colour: [0.0; 3], ..self },
         }
@@ -327,6 +327,7 @@ impl Rim {
 enum Kind {
     Body,
     Weapon,
+    Chest,
     Item,
 }
 
@@ -402,6 +403,7 @@ pub fn note_model() {
         KIND.set(match from {
             BODY_DRAW => Kind::Body,
             WEAPON_DRAW => Kind::Weapon,
+            _ if crate::state().rim_light && DRAWING_OBJECT.get().and_then(|o| o.as_item()).is_some_and(|i| i.is_chest()) => Kind::Chest,
             _ => Kind::Item,
         });
         CHARACTER.set(if from == BODY_DRAW { body_owner() } else { None });
@@ -453,9 +455,11 @@ pub struct Light {
 }
 
 impl Light {
-    /// The same for a draw that takes no part in its object's outline.
-    pub fn without_outline(self) -> Light {
-        Light { outline: None, rim: None, ..self }
+    /// The same for a see-through draw: a fading body has no rim light, takes no part in an
+    /// outline and doesn't hide a flame; a chest pulsing near a hero keeps its outline and its
+    /// rim light, which pulses with it.
+    pub fn see_through(self) -> Light {
+        if matches!(KIND.get(), Kind::Chest) { self } else { Light { outline: None, rim: None, ..self } }
     }
 }
 

@@ -1392,9 +1392,8 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         crate::render::shadows::map::collect(kind, &v, indices.as_deref(), &dd.render_states);
                         let wireframe = crate::render::models::wireframe_draw(kind, indices.as_deref(), c.arg(5));
                         let light = crate::render::scenery_light::light(kind, c.arg(5), &v);
-                        // A see-through body has no rim light and doesn't hide a flame.
                         let solid = dd.render_states.get(&D3DRENDERSTATE_ALPHABLENDENABLE).copied().unwrap_or(0) == 0;
-                        let light = light.map(|l| if solid { l } else { l.without_outline() });
+                        let light = light.map(|l| if solid { l } else { l.see_through() });
                         let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5));
                         let mut states = dd.render_states.clone();
                         if wireframe {
