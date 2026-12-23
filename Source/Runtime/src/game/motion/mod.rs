@@ -5,6 +5,7 @@
 //! electrified look's fade-out.
 
 pub mod camera;
+pub mod camera_return;
 pub mod frame_time;
 pub mod characters;
 pub mod effects;

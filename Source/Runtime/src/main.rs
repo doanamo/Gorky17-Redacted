@@ -168,6 +168,9 @@ pub struct State {
     /// --no-eased-zoom: the zoom and the camera's move with it at an even speed, as the original
     /// (camera.rs; by default they start and stop gently).
     pub even_zoom: bool,
+    /// --no-smooth-camera-return: after a cutscene the camera jumps to the hero, as the original
+    /// (camera_return.rs; by default it glides there).
+    pub camera_return_jumps: bool,
     /// --whole-pixel-camera: the blended camera rounded to whole pixels (camera.rs; by default
     /// smooth between them on the Direct3D path, the world drawn moved by the fraction).
     pub whole_pixel_camera: bool,
@@ -1019,6 +1022,7 @@ fn game() {
         tick_mouse: !on("--smooth-mouse"),
         tick_camera: !on("--smooth-camera"),
         even_zoom: !on("--eased-zoom"),
+        camera_return_jumps: !on("--smooth-camera-return"),
         whole_pixel_camera: flag("--whole-pixel-camera"),
         fraction_at_draw: flag("--fraction-at-draw"),
         tick_characters: !on("--smooth-characters"),

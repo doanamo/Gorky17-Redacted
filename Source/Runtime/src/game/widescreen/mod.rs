@@ -40,6 +40,7 @@ use bridge::battle::{
     BattleMode, BattleSummary, CURRENT_MODE, GAME_OVER_MODE, GAME_OVER_PICTURE_DRAW, GAME_OVER_SCREEN, SUMMARY_CLOSE_RECT, SUMMARY_CLOSE_RECT_UNMOVED,
     ScreenMessage, VICTORY_MODE,
 };
+use crate::game::motion::camera_return;
 use bridge::camera::{
     CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_CENTRE_X, CENTRE_PARTY_CAMERA_MOVE, CENTRE_UNIT_CAMERA_MOVE, FOLLOW_CAMERA_MOVE, CAMERA_UNCLAMPED, Camera, CameraGlide, SCRIPTLET_CAMERA_JUMP, ZOOM, ZOOM_TARGET,
 };
@@ -697,17 +698,29 @@ pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
 }
 
 /// Replacement hook for `camera_move_to`: as `camera_glide`, only for the scriptlet runner's jump;
-/// in a room that keeps its floor in view (`floor_kept`), the follow's moves go down instead.
+/// in a room that keeps its floor in view (`floor_kept`), the follow's moves go down instead, and
+/// after a cutscene the follow brings the camera back to the hero (camera_return.rs).
 pub fn camera_jump(this: Camera, x: i32, y: i32) -> Flow {
     let from = caller();
     if from != SCRIPTLET_CAMERA_JUMP {
         let follow = from == FOLLOW_CAMERA_MOVE;
-        if (follow || from == CENTRE_UNIT_CAMERA_MOVE || from == CENTRE_PARTY_CAMERA_MOVE) && floor_kept(this.scale().get() as f64, this.map_height().get()) {
-            let y = if follow { follow_down(this.y().get(), lowest_row(this)) } else { lowest_row(this) };
-            bridge::camera::camera_move_to::original(this, x, y);
+        if !follow && from != CENTRE_UNIT_CAMERA_MOVE && from != CENTRE_PARTY_CAMERA_MOVE {
+            return Flow::RunOriginal;
+        }
+        let mut to = (x, y);
+        if floor_kept(this.scale().get() as f64, this.map_height().get()) {
+            to.1 = if follow { follow_down(this.y().get(), lowest_row(this)) } else { lowest_row(this) };
+        }
+        if follow {
+            to = camera_return::follow(this, to);
+        } else if camera_return::stays(this, to) {
             return Flow::Done(());
         }
-        return Flow::RunOriginal;
+        if to == (x, y) {
+            return Flow::RunOriginal;
+        }
+        bridge::camera::camera_move_to::original(this, to.0, to.1);
+        return Flow::Done(());
     }
     let moved = script_move_x(x, y, "jump");
     if moved == x {

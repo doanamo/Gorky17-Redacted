@@ -488,7 +488,7 @@ impl Track {
 
 thread_local! {
     static TRACK: Cell<Track> = Cell::new(Track::default());
-    /// Where the glide's tick (`glide_update`) meant to put the camera, until the next drawing.
+    /// Where a glide's tick meant to put the camera (`meant`), until the next drawing.
     static GLIDE: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
     static START: std::time::Instant = std::time::Instant::now();
 }
@@ -570,7 +570,7 @@ fn whole((x, y): (f64, f64)) -> (i32, i32) {
 /// Position `at` kept in the range the camera may be in at `zoom`: `camera_update_view`'s clamp
 /// before its truncations, so that the picture's edge stays on the map's while the zoom changes;
 /// `whole`: with them, for a drawing on whole pixels, which the game's clamp must not move.
-fn within((x, y): (f64, f64), zoom: f64, whole: bool) -> (f64, f64) {
+pub fn within((x, y): (f64, f64), zoom: f64, whole: bool) -> (f64, f64) {
     let below = if CAMERA_BELOW_MAP_ON.get() { CAMERA_BELOW_MAP.get() as f64 / zoom } else { 0.0 };
     let below = if whole { below.trunc() } else { below };
     let (w, h) = (CAMERA.view_width().get(), CAMERA.view_height().get());
@@ -600,8 +600,14 @@ pub fn glide_update(this: CameraGlide) -> Flow {
         let (sx, sy) = (this.start_x().get() as f64, this.start_y().get() as f64);
         (sx + (gx - sx) * s, sy + (gy - sy) * s)
     };
-    GLIDE.with(|g| g.set(Some(at)));
+    meant(at);
     Flow::RunOriginal
+}
+
+/// A glide's tick (the game's, or camera_return.rs's) puts the camera at `at`, between whole
+/// pixels, before the truncation.
+pub fn meant(at: (f64, f64)) {
+    GLIDE.with(|g| g.set(Some(at)));
 }
 
 /// Whether the camera at `n` is at the edge of the range `camera_update_view` clamps it to

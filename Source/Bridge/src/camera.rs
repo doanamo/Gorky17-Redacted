@@ -24,6 +24,8 @@ pub const FOLLOW_CAMERA_MOVE: Caller = Caller(0x0045_c155);
 /// screen's centre).
 pub const CENTRE_UNIT_CAMERA_MOVE: Caller = Caller(0x0045_bb3f);
 pub const CENTRE_PARTY_CAMERA_MOVE: Caller = Caller(0x0045_bcdd);
+/// The scriptlet command GUI_NORMAL's `return_control`: a cutscene gives the player control again.
+pub const CUTSCENE_RETURN_CONTROL: Caller = Caller(0x0047_6c23);
 
 /// A camera glide (a script's camera move), moved by `camera_glide_update` once per tick.
 #[game_struct]
@@ -259,6 +261,10 @@ pub fn camera_draw_background(this: Camera);
 /// Camera object 0x54c100 (this): (x, y, width, height, source, target, target pitch) copies a picture's rectangle at map x, y to the target, moved by the camera's position and clipped to its clip rectangle (and to row spans while +0x40 is set); opaque, MMX copies when allowed.
 #[game_function(0x0043_08b0, untyped, sure)]
 pub fn camera_blit();
+
+/// Gives the player control (the walk's mode, or the battle's): the party rebuilt, the camera on the active hero at once (camera_centre_unit), the heroes' actions cleared; called on entering a location, by the scriptlet commands GUI_NORMAL and GUI_ENABLE and by a script command (0x4c18c0); hooked (camera_return.rs).
+#[game_function(0x0045_a410, cdecl, sure, hook = replace)]
+pub fn return_control();
 
 /// Per tick: the camera on a unit (its point on the map minus CAMERA_CENTRE_X and 240, truncated), then the unit's vtable +0x5c.
 #[game_function(0x0045_ba90, untyped, guess)]

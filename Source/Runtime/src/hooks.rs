@@ -13,7 +13,7 @@ use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
-use crate::game::motion::{area_markers, blood, camera, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
+use crate::game::motion::{area_markers, blood, camera, camera_return, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
 use crate::game::{span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
@@ -372,6 +372,7 @@ pub fn install() {
         bridge::camera::camera_glide_init::replace(widescreen::camera_glide),
         bridge::camera::camera_glide_update::replace(camera::glide_update),
         bridge::camera::camera_move_to::replace(widescreen::camera_jump),
+        bridge::camera::return_control::replace(camera_return::return_control),
         fades::screen_copy::replace(|| widescreen::without_mmx("screen_copy", fades::screen_copy::original)),
         fades::screen_copy_for_fade::replace(|first| widescreen::without_mmx("screen_copy_for_fade", || fades::screen_copy_for_fade::original(first))),
         fades::screen_copy_for_fade_2::replace(|first| {

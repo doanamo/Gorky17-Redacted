@@ -484,6 +484,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
+        name: "smooth-camera-return",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The camera glides back to the selected character after a cutscene. Off: as the original, it jumps there at once.",
+    },
+    Setting {
+        section: "Motion",
         name: "smooth-markers",
         default: "true",
         kind: Kind::Switch,
