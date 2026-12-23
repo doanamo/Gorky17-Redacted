@@ -309,14 +309,14 @@ fn bounds(vertices: impl Iterator<Item = Vertex>) -> Option<([f32; 3], [f32; 3])
 }
 
 /// How the drawn `vertices` go into a picture of `size` pixels (`Renderer::draw_apart`'s `place`): `share`
-/// times as large as fits, in the middle, standing at the bottom as the game's pictures do, the depths over most of 0 to 1.
+/// times as large as fits, in the middle of the room below the name, the depths over most of 0 to 1.
 fn fit(vertices: impl Iterator<Item = Vertex>, size: (usize, usize), share: f32) -> Option<([f32; 3], [f32; 3])> {
     let (low, high) = bounds(vertices)?;
     let extent: [f32; 3] = std::array::from_fn(|i| high[i] - low[i]);
-    let (w, h, margin) = (size.0 as f32, size.1 as f32, MARGIN * SCALE as f32);
-    let scale = share * ((w - 2.0 * margin) / extent[0]).min((h - margin - ABOVE_IT * SCALE as f32) / extent[1]);
+    let (w, h, margin, top) = (size.0 as f32, size.1 as f32, MARGIN * SCALE as f32, ABOVE_IT * SCALE as f32);
+    let scale = share * ((w - 2.0 * margin) / extent[0]).min((h - margin - top) / extent[1]);
     let deep = 0.9 / extent[2].max(1e-9);
-    Some(([scale, scale, deep], [w / 2.0 - (low[0] + high[0]) / 2.0 * scale, h - margin - high[1] * scale, 0.05 - low[2] * deep]))
+    Some(([scale, scale, deep], [w / 2.0 - (low[0] + high[0]) / 2.0 * scale, (top + h - margin) / 2.0 - (low[1] + high[1]) / 2.0 * scale, 0.05 - low[2] * deep]))
 }
 
 /// `set`'s `frame` (decoded `f`) as the look of a defeated enemy's picture, while the summary is
@@ -372,7 +372,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_figure_stands_in_the_middle_at_the_bottom() {
+    fn a_figure_fills_the_room_below_the_name() {
         let at = |x: f32, y: f32, z: f32| Vertex { x, y, z, ..Vertex::default() };
         let size = (PICTURE.0 * SCALE, PICTURE.1 * SCALE);
         let (scale, shift) = fit([at(100.0, 50.0, 0.4), at(110.0, 90.0, 0.6)].into_iter(), size, 1.0).unwrap();
@@ -392,13 +392,13 @@ mod tests {
         let small = share(0.1 * 0.0057 * FILLS / 2.0, turned(0.0057), 0.1);
         assert!((small - 0.5f32.powf(SMALLER)).abs() < 1e-4 && (small - share(0.002 * FILLS / 2.0, turned(0.002), 1.0)).abs() < 1e-4);
         assert_eq!((share(0.0057 * FILLS * 1.001, turned(0.0057), 1.0), share(0.0057 * FILLS * 4.0, turned(0.0057), 1.0), share(1.0, [0.0; 9], 1.0)), (1.0, 1.0, 1.0));
-        // It still stands at the bottom, in the middle.
+        // It is in the middle of the room below the name.
         let at = |x: f32, y: f32| Vertex { x, y, z: 0.5, ..Vertex::default() };
         let size = (PICTURE.0 * SCALE, PICTURE.1 * SCALE);
         let figure = || [at(100.0, 50.0), at(140.0, 90.0)].into_iter();
         let ((full, _), (half, shift)) = (fit(figure(), size, 1.0).unwrap(), fit(figure(), size, 0.5).unwrap());
         assert!((half[0] - full[0] / 2.0).abs() < 1e-3 && (120.0 * half[0] + shift[0] - size.0 as f32 / 2.0).abs() < 0.01);
-        assert!((90.0 * half[1] + shift[1] - (size.1 as f32 - MARGIN * SCALE as f32)).abs() < 0.01);
+        assert!((70.0 * half[1] + shift[1] - (size.1 as f32 + (ABOVE_IT - MARGIN) * SCALE as f32) / 2.0).abs() < 0.01);
     }
 
     #[test]
