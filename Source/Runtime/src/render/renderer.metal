@@ -166,7 +166,9 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
         // Little of its colour: a sheen has the light's (a rusty barrel's rim was orange).
         rim *= mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, RIM_DARKEST / luminance(cloth));
-        c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(pow(saturate(c.rgb), 2.2) + rim, 1.0 / 2.2);
+        // Added so that it nears white softly: a plain sum was cut off there on bright textures.
+        float3 under = pow(saturate(c.rgb), 2.2);
+        c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-rim), 1.0 / 2.2);
     }
     Shaded o;
     o.color = saturate(c);
