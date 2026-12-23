@@ -307,6 +307,9 @@ pub struct State {
     /// --no-smooth-markers: the pulsing markers on places to examine or use drawn in whole
     /// pixels, as the original (area_markers.rs; by default at the pulse's exact size).
     pub whole_pixel_markers: bool,
+    /// --no-smooth-square-outline: the light around the active hero's square drawn as the
+    /// original's dots (square_marks.rs; by default one continuous line).
+    pub dotted_square_outline: bool,
     /// --no-smooth-arrows: the facing arrows drawn with the game's own texture (facing_arrows.rs;
     /// by default our smooth, symmetrical one, render/textures/arrow.rs).
     pub original_arrows: bool,
@@ -1080,6 +1083,7 @@ fn game() {
         software_zoom: !on("--sharp-zoom"),
         frame_arrows: !on("--steady-arrow-pulse"),
         whole_pixel_markers: !on("--smooth-markers"),
+        dotted_square_outline: !on("--smooth-square-outline"),
         original_arrows: !on("--smooth-arrows"),
         frame_shake: !on("--steady-shakes"),
         timer_flip: !on("--vsync"),

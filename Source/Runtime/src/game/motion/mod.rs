@@ -14,6 +14,7 @@ pub mod ui_mouse;
 pub mod screen_shake;
 pub mod facing_arrows;
 pub mod area_markers;
+pub mod square_marks;
 pub mod popup_slide;
 pub mod screen_rects;
 pub mod shock_fade;

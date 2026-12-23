@@ -520,6 +520,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
+        name: "smooth-square-outline",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Makes the light running around the active hero's square in battles one smooth glowing line. Off: as the original, separate dots.",
+    },
+    Setting {
+        section: "Motion",
         name: "steady-shakes",
         default: "true",
         kind: Kind::Switch,

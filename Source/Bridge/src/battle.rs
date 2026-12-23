@@ -1025,15 +1025,15 @@ pub fn square_frame_draw(x: i32, y: i32, red: f32, green: f32, blue: f32);
 #[game_function(0x0047_d0e0, cdecl, guess, hook = replace)]
 pub fn battle_square_draw(x: i32, y: i32, red: f32, green: f32, blue: f32, height: f32, flag: u32);
 
-/// Works out the orange corner marks around a battle square (x, y), the active hero's (the
-/// battle modes' draws): their points into 0x6979f8 on, pulsing; `selection_marks_draw` draws
-/// them. Hooked (bare_screen.rs).
-#[game_function(0x0047_d9a0, cdecl, guess, hook = replace)]
+/// Works out the 50 orange dots running around a battle square (x, y), the active hero's, once a
+/// tick: the square's corners into 0x6979f8 on, the dots from 0x697228 on;
+/// `selection_marks_draw` draws them. Hooked (bare_screen.rs, square_marks.rs).
+#[game_function(0x0047_d9a0, cdecl, sure, hook = replace)]
 pub fn square_marks_draw(x: i32, y: i32);
 
 /// Draws the marks `square_marks_draw` worked out, with the texture sel.3df (loaded at its first
-/// call), each frame from the battle modes' draws; hooked (bare_screen.rs).
-#[game_function(0x0047_de60, cdecl, guess, hook = replace)]
+/// call), each frame from the battle modes' draws; hooked (bare_screen.rs, square_marks.rs).
+#[game_function(0x0047_de60, cdecl, sure, hook = replace)]
 pub fn selection_marks_draw();
 
 /// Queues an attack's steps on the attacker (attacker, weapon, from x, y, to x, y), by the weapon's class: `ACTION_ATTACK_BEGIN`, a turn to the target, the animation (`ACTION_PLAY`, such as the soldiers' "attack_sniper"), an `ACTION_WAIT` of a tuning variable's ticks, the hit (`ACTION_CALL` of attack_effect_start with the attack kind, the squares and the weapon), the effects (`ACTION_EFFECT`, the muzzle flash) and waits around it, `ACTION_ATTACK_END`. The Invisible's (class 0x78): "short_attack", a call that makes it opaque (`fighter_set_opacity`, 255), `ACTION_DRAW_STATE` 6 (its fade-in), the wait to the hit (tuning variable at 0x6b5cd4), the hit, a wait of 40 ticks, `ACTION_DRAW_STATE` 6 (its fade-out, over in about 17 ticks), a wait of 80 ticks, `ACTION_END_STATE`, a call that makes it unseen (`fighter_set_opacity`, 0).

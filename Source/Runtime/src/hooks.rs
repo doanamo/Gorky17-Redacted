@@ -13,7 +13,7 @@ use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
-use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, ui_mouse};
+use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
 use crate::game::{party_level, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
@@ -417,11 +417,14 @@ pub fn install() {
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),
-        battle::square_marks_draw::replace(|_, _| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        battle::square_marks_draw::replace(|x, y| {
+            square_marks::placed(x, y);
+            if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }
+        }),
         bridge::effects::walk_target_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         location::active_area_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         battle::walk_mode_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
-        battle::selection_marks_draw::replace(|| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        battle::selection_marks_draw::replace(|| if bare_screen::hidden() { Flow::Done(()) } else { square_marks::draw() }),
         battle::square_frame_draw::replace(|_, _, _, _, _| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         battle::facing_arrows_draw::replace(|field_x, field_y| {
             if bare_screen::hidden() {

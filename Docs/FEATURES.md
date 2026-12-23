@@ -38,6 +38,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Eased zoom**: the zoom, and a cutscene's camera move with it, starts and stops gently, in the original's time, and goes straight to its final place instead of being pushed along the map's edge on the way. `camera.rs`. Off: `--no-eased-zoom`.
 - **Camera back after cutscenes**: glides from the cutscene's last view to the selected character instead of jumping there; cutscenes that end on a dark screen still cut. `camera_return.rs`. Off: `--no-smooth-camera-return`.
 - **Interaction markers**: the pulsing arrows on places to examine or use grow and shrink smoothly, centred on their place (Metal). `area_markers.rs`. Off: `--no-smooth-markers`.
+- **Active hero's square**: the light running around it in battles is one smooth glowing line instead of separate dots, as thick on all four sides (Metal). `square_marks.rs`. Off: `--no-smooth-square-outline`.
 - **Screen shake** by game time. `screen_shake.rs`. Off: `--no-steady-shakes`.
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--no-smooth-popups`.
 

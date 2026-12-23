@@ -256,6 +256,7 @@ fn with_original_state(draw: impl FnOnce()) {
         software_zoom = true,
         frame_arrows = true,
         whole_pixel_markers = true,
+        dotted_square_outline = true,
         original_arrows = true,
         frame_shake = true,
         original_text_edges = true,

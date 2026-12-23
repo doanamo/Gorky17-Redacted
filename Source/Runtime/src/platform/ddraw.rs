@@ -38,6 +38,7 @@ use bridge::windows::directx::*;
 use bridge::Var;
 use bridge::windows::types::Rect;
 use bridge::windows::{Buffer, WinCall, address_of, at};
+use crate::game::motion::square_marks::{self, Draw};
 use crate::platform::heap::Heap;
 
 /// The one display mode: the game accepts only 640×480 at more than 8 and at most 16 bits.
@@ -1375,7 +1376,15 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 let (kind, fvf, vertices, count) = (c.arg(1), c.arg(2), c.arg(3), c.arg(4));
                 let indices: Option<Vec<u16>> = (method == "DrawIndexedPrimitive").then(|| c.arg_buffer(5, 2 * c.arg(6)).map(|b| b.words()).unwrap_or_default());
                 let texture = dd.surface(dd.texture0).map(|t| crate::render::renderer::TextureSource { surface: t.addr, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, format: t.format, facing_arrow: crate::game::motion::facing_arrows::drawing() });
-                match (read_vertices(fvf, vertices, count, dd.texture_set), dd.target_mems()) {
+                let read = read_vertices(fvf, vertices, count, dd.texture_set);
+                // The dots around the active hero's square: one line instead (square_marks.rs).
+                let marks = read.as_deref().map_or(Draw::Keep, square_marks::replace);
+                match (read, dd.target_mems()) {
+                    (Some(_), Some((t, d))) if !matches!(marks, Draw::Keep) => {
+                        if let (Draw::Mesh(line), Some(m)) = (marks, dd.metal.as_mut()) {
+                            m.draw(t, d, D3DPT_TRIANGLELIST, &line.points, Some(&line.triangles), &dd.render_states, None, Some((&line.covered.0, &line.covered.1)), None);
+                        }
+                    }
                     (Some(mut v), Some((t, d))) => {
                         if dd.texture_set == 1 {
                             crate::game::motion::shock_fade::dim_pass(&mut v);

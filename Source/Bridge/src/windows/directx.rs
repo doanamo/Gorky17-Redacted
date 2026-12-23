@@ -210,6 +210,9 @@ pub const D3DDD_DEVICERENDERBITDEPTH: u32 = 0x80;
 pub const D3DCOLOR_RGB: u32 = 2;
 pub const DDBD_16: u32 = 0x400;
 
+/// D3DPRIMITIVETYPE: separate triangles.
+pub const D3DPT_TRIANGLELIST: u32 = 4;
+
 /// Render states (D3DRENDERSTATETYPE) and the wireframe fill mode.
 pub const D3DRENDERSTATE_ZENABLE: u32 = 7;
 pub const D3DRENDERSTATE_FILLMODE: u32 = 8;
