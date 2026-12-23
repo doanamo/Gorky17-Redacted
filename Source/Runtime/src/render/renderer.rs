@@ -266,6 +266,8 @@ struct Target {
     color: Texture,
     /// With multisampling: the picture with all its samples, which the GPU draws into.
     samples: Option<Texture>,
+    /// The original hardware look's: the picture with its 2D sharp (`Crisp`), once drawn into.
+    crisp: Option<Texture>,
     /// Drawn by the GPU since guest memory last got its picture.
     newer: bool,
     /// The interface was painted over the picture without shrinking it first (`lock`, the
@@ -300,6 +302,28 @@ struct Target {
     /// again in their replacement fonts and upscaled (fonts.rs, pictures.rs).
     letters: crate::render::fonts::Shown,
 }
+
+/// The original hardware look's sharp 2D. The game draws its interface, texts and scenery itself,
+/// 640×480 pixels, into the picture its triangles go to: in a twin at 1024×768 each of them
+/// covers 1.6 pixels, a blur. So such a target has a second picture (`Target::crisp`), `CRISP`
+/// times the game's size: the game's pixels are painted there as whole blocks, and what the
+/// triangles did to the twin, at its resolution, is laid over it before the game's next pixels
+/// (`lay_3d`), in the order the game drew them. The window, the screenshots and the game's own
+/// reading of the picture take this one.
+struct Crisp {
+    /// The twin as it was before the triangles drawn since (`before_3d`), whose surface is `over`.
+    before: Option<Texture>,
+    over: Option<u32>,
+    paint: Pipeline,
+    stretch: Pipeline,
+    lay: Pipeline,
+    /// Sets the twin's alpha to 1: in this look it holds how much of the picture before the
+    /// triangles still shows through them (`through_factors`).
+    whole: Pipeline,
+}
+
+/// `Crisp`'s pixels per game pixel, each way: whole, and about a large screen's.
+const CRISP: usize = 4;
 
 /// A part of a twin the GPU drew over, in game pixels (`Renderer::drawn_over`).
 #[derive(Clone, Copy)]
@@ -567,6 +591,8 @@ pub struct Renderer {
     /// The original hardware look's renderer (`original`): its size is `fixed_scale`'s alone, its
     /// colours the game's 16 bits, on the screen too.
     plain: bool,
+    /// With `plain`: its sharp 2D.
+    crisp: Option<Crisp>,
     /// Samples per pixel (multisampling, `--msaa`); 1 = off.
     samples: usize,
     /// What `new` was asked for (`--no-perspective-textures`, `--msaa`, `--filter`), and the power
@@ -897,6 +923,17 @@ impl Renderer {
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
         let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], false, MTLColorWriteMask::All)?;
         let sixteen_bit = pipeline("vertex_full", "fragment_sixteen_bit", &bgra, false, MTLColorWriteMask::All)?;
+        let crisp = match plain {
+            true => Some(Crisp {
+                before: None,
+                over: None,
+                paint: pipeline("vertex_full", "fragment_paint", &bgra, false, MTLColorWriteMask::All)?,
+                stretch: pipeline("vertex_full", "fragment_stretch", &bgra, false, MTLColorWriteMask::All)?,
+                lay: pipeline("vertex_full", "fragment_lay_3d", &bgra, false, MTLColorWriteMask::All)?,
+                whole: pipeline("vertex_full", "fragment_whole", &bgra, false, MTLColorWriteMask::Alpha)?,
+            }),
+            false => None,
+        };
         let stretch = pipeline("vertex_full", "fragment_stretch", &bgra, true, MTLColorWriteMask::All)?;
         let stretch_upscaled = pipeline("vertex_full", "fragment_stretch_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let shadow = {
@@ -958,6 +995,7 @@ impl Renderer {
             size,
             fixed_scale,
             plain,
+            crisp,
             samples,
             asked: (affine, samples_asked, filter),
             power: Power::Standard,
@@ -1115,7 +1153,7 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
+            self.targets.push(Target { surface: target.surface, color, samples, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
         }
         let index = self.target_index(target.surface).expect("target");
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -1472,6 +1510,7 @@ impl Renderer {
             }
             return 0;
         }
+        self.paint_crisp(index, &s.needed, pixels, (y0, y1), shift);
         if let (Some(k), 0) = (kept, differ) {
             self.repeat_paint(encoder, index, k, &s.changed, shift);
             return n;
@@ -1988,12 +2027,14 @@ impl Renderer {
             values[row..row + x1].fill(l);
             values[row + x2..row + cols].fill(r);
         }
+        self.lay_3d();
         let encoder = self.encoder(target, depth);
         let mut fit = self.fit();
         // The stretch covers the frame's first `width` game pixels of the twin.
         fit[0] *= width.clamp(1, cols as u32) as f32 / cols as f32;
         let magnified = (fit[0] / (rect[2] - rect[0]).max(1.0)).min(fit[1] / (rect[3] - rect[1]).max(1.0));
         let params = [fit[0], fit[1], magnified.floor().max(1.0), fit[3], rect[0], rect[1], rect[2], rect[3]];
+        self.stretch_crisp(target.surface, &values, params, magnified);
         let depth_state = self.depth_state(8, false);
         match self.upscaled(key, values.clone()) {
             Some(upscaled) => {
@@ -2250,6 +2291,9 @@ impl Renderer {
                 }
             }
         }
+        if flags & 1 != 0 {
+            self.before_3d(target, depth);
+        }
         let encoder = self.encoder(target, depth);
         let state = self.cached_depth_state(8, flags & 2 != 0);
         encoder.setRenderPipelineState(&self.clear_pipelines[pipeline]);
@@ -2259,7 +2303,7 @@ impl Renderer {
         for r in rects {
             #[repr(C)]
             struct Clear([f32; 4], [f32; 4], f32, [f32; 3]);
-            let u = Clear(r.map(|v| v as f32), [c[0], c[1], c[2], 1.0], z.clamp(0.0, 1.0), [0.0; 3]);
+            let u = Clear(r.map(|v| v as f32), [c[0], c[1], c[2], if self.plain { 0.0 } else { 1.0 }], z.clamp(0.0, 1.0), [0.0; 3]);
             // SAFETY: buffer 0 is the shader's `Clear` (48 bytes with padding).
             unsafe {
                 encoder.setVertexBytes_length_atIndex(NonNull::from(&u).cast(), std::mem::size_of::<Clear>(), 0);
@@ -2367,6 +2411,9 @@ impl Renderer {
             }
         }
         let sampler = self.sampler(state(D3DRENDERSTATE_TEXTUREMAG, 2), state(D3DRENDERSTATE_TEXTUREMIN, 2), state(D3DRENDERSTATE_TEXTUREADDRESSU, 1), state(D3DRENDERSTATE_TEXTUREADDRESSV, 1));
+        if blend.colour {
+            self.before_3d(target, depth);
+        }
         let encoder = self.encoder(target, depth);
         if let (Some(surface), Some(pass)) = (texture_surface, &self.pass) {
             if let Some(t) = self.textures.get_mut(&surface) {
@@ -2399,7 +2446,7 @@ impl Renderer {
             Some((rim, object)) => (rim, self.outline_number(object)),
             None => Default::default(),
         };
-        let (body, feet, scale, legs) = match light {
+        let (body, feet, mut scale, legs) = match light {
             Some(l) => {
                 let [r, g, b] = l.body;
                 let shift = self.world().unwrap_or([0.0; 2]);
@@ -2412,6 +2459,9 @@ impl Renderer {
             }
             None => ([1.0, 1.0, 1.0, 0.0], [0.0, f32::MAX, 1.0, 1.0], [0.0; 4], [[1.0; 4]; LEGS]),
         };
+        if self.plain && blend.enabled && through_colour(blend.source, blend.destination) {
+            scale[3] = 1.0;
+        }
         let ([r, g, b], [right, down]) = (rim.colour, rim.from);
         let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall]);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
@@ -2607,16 +2657,28 @@ impl Renderer {
         // The back buffer has no alpha (RGB 565): ours stays 1, so DESTALPHA reads 1 as on Windows.
         a.setWriteMask(if key.colour { MTLColorWriteMask::Red | MTLColorWriteMask::Green | MTLColorWriteMask::Blue } else { MTLColorWriteMask::None });
         if key.enabled {
-            let (source, destination) = match (key.source, key.destination) {
-                (12, _) => (5, 6), // BOTHSRCALPHA
-                (13, _) => (6, 5), // BOTHINVSRCALPHA
-                (s, d) => (s, d),
-            };
+            let (source, destination) = both_factors(key.source, key.destination);
             a.setBlendingEnabled(true);
             a.setSourceRGBBlendFactor(blend_factor(source));
             a.setSourceAlphaBlendFactor(blend_factor(source));
             a.setDestinationRGBBlendFactor(blend_factor(destination));
             a.setDestinationAlphaBlendFactor(blend_factor(destination));
+            if self.plain {
+                a.setSourceRGBBlendFactor(opaque_destination(source));
+                a.setDestinationRGBBlendFactor(opaque_destination(destination));
+            }
+        }
+        if self.plain && key.colour {
+            // The twin's alpha: how much of what lay under the triangles still shows (`Crisp`).
+            let (source, destination) = if key.enabled { through_factors(key.source, key.destination) } else { (MTLBlendFactor::Zero, MTLBlendFactor::Zero) };
+            if !key.enabled {
+                a.setBlendingEnabled(true);
+                a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+                a.setDestinationRGBBlendFactor(MTLBlendFactor::Zero);
+            }
+            a.setSourceAlphaBlendFactor(source);
+            a.setDestinationAlphaBlendFactor(destination);
+            a.setWriteMask(MTLColorWriteMask::All);
         }
         let p = self.device.newRenderPipelineStateWithDescriptor_error(&d).expect("Direct3D on Metal: no pipeline");
         self.pipelines.insert(key, p.clone());
@@ -3520,6 +3582,7 @@ impl Renderer {
                 self.depth_cache_current = Some(surface.surface);
             }
         } else if self.target_index(surface.surface).is_some() {
+            self.lay_3d();
             let encoder = self.encoder(surface, depth);
             let index = self.target_index(surface.surface).expect("target");
             let shift = if surface.surface == target.surface && !overlay { shift } else { [0.0; 2] };
@@ -3537,6 +3600,7 @@ impl Renderer {
         let Some((index, color)) = index else { return };
         self.settle_light();
         self.end_pass();
+        self.lay_3d();
         let want_depth = depth.is_some() && self.depth_newer;
         let commands = self.encode_shrink(index, want_depth);
         commands.commit();
@@ -3588,11 +3652,13 @@ impl Renderer {
         encoder.setRenderPipelineState(if depths { &self.shrink } else { &self.shrink_color });
         // SAFETY: textures 0 and 1 and buffer 0 as the shader declares them.
         unsafe {
-            encoder.setFragmentTexture_atIndex(Some(&self.targets[index].color), 0);
+            let color = if depths { self.targets[index].color.clone() } else { self.finished(index) };
+            encoder.setFragmentTexture_atIndex(Some(&color), 0);
             if depths {
                 encoder.setFragmentTexture_atIndex(Some(&self.depth), 1);
             }
-            let fit = self.fit();
+            let mut fit = self.fit();
+            (fit[0], fit[1]) = (color.width() as f32, color.height() as f32);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
@@ -3667,8 +3733,9 @@ impl Renderer {
     fn twin_copy(&mut self, surface: u32) -> std::io::Result<Option<Texture>> {
         self.settle_light();
         self.end_pass();
+        self.lay_3d();
         let Some(i) = self.target_index(surface) else { return Ok(None) };
-        let source = self.targets[i].color.clone();
+        let source = self.finished(i);
         let copy = texture(&self.device, MTLPixelFormat::BGRA8Unorm, source.width(), source.height(), self.copy_usage(), MTLStorageMode::Shared).map_err(std::io::Error::other)?;
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         self.encode_copy(&commands, &source, &copy);
@@ -3769,7 +3836,8 @@ impl Renderer {
     /// Target `i`'s picture copied into a texture for the window, which the game's queue signals
     /// `ready` for with the frame number returned.
     fn copy_for_window(&mut self, i: usize) -> (Texture, u64) {
-        let source = self.targets[i].color.clone();
+        self.lay_3d();
+        let source = self.finished(i);
         let (w, h) = (source.width(), source.height());
         // A copy the window no longer reads (all its frames done), or a new one: the game never
         // waits for the window. At most 4 are kept; a dropped one lives on while the window's
@@ -3868,8 +3936,156 @@ impl Renderer {
         }
     }
 
+    /// The picture target `i` shows: its twin, or in the original hardware look the one with the
+    /// sharp 2D (`Crisp`; `lay_3d` first).
+    fn finished(&self, i: usize) -> Texture {
+        let t = &self.targets[i];
+        t.crisp.as_ref().unwrap_or(&t.color).clone()
+    }
+
+    /// A pass over target `index`'s sharp picture (`Crisp`), in a command buffer of its own;
+    /// nothing but such passes touches it, so they run in the order they are committed.
+    fn crisp_pass(&mut self, index: usize) -> (CommandBuffer, Encoder, [f32; 2]) {
+        let (w, h) = (cols() * CRISP, H * CRISP);
+        let new = self.targets[index].crisp.is_none();
+        if new {
+            let t = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private);
+            self.targets[index].crisp = Some(t.expect("Direct3D on Metal: no texture for the sharp picture"));
+        }
+        let (commands, encoder) = self.colour_pass(self.targets[index].crisp.as_ref().expect("made above"), new);
+        (commands, encoder, [w as f32, h as f32])
+    }
+
+    /// A pass that draws over `picture`, black first if it is `new`.
+    fn colour_pass(&self, picture: &Texture, new: bool) -> (CommandBuffer, Encoder) {
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachment 0 exists; the texture is live.
+        unsafe {
+            let a = pass.colorAttachments().objectAtIndexedSubscript(0);
+            a.setTexture(Some(picture));
+            a.setLoadAction(if new { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+            a.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+            a.setStoreAction(MTLStoreAction::Store);
+        }
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        (commands, encoder)
+    }
+
+    /// The game's pixels painted into target `index`'s twin (`needed`, among the rows `y0..y1`),
+    /// into its sharp picture: whole blocks, so none of their neighbours' colours is needed.
+    fn paint_crisp(&mut self, index: usize, needed: &[u8], pixels: &[u16], (y0, y1): (usize, usize), shift: [f32; 2]) {
+        if self.crisp.is_none() {
+            return;
+        }
+        let end = (crate::game::widescreen::active() as usize).min(cols());
+        let values = self.values_buffer(cols() * H * 4);
+        // SAFETY: a buffer no command buffer uses (`values_buffer`), of that many values.
+        let out = unsafe { contents_mut::<u32>(&values, cols() * H) };
+        out.fill(0);
+        let mut bounds = [cols(), H, 0, 0];
+        for y in y0..y1 {
+            let row = y * cols()..y * cols() + end;
+            for (x, ((o, &n), &p)) in out[row.clone()].iter_mut().zip(&needed[row.clone()]).zip(&pixels[row]).enumerate() {
+                if n != 0 {
+                    *o = 0xff00_0000 | widen565(p);
+                    bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x + 1), bounds[3].max(y + 1)];
+                }
+            }
+        }
+        if bounds[0] >= bounds[2] {
+            return;
+        }
+        let (commands, encoder, [w, h]) = self.crisp_pass(index);
+        // One game pixel more on every side, for a shifted picture.
+        let [x1, y1, x2, y2] = [bounds[0].saturating_sub(1), bounds[1].saturating_sub(1), (bounds[2] + 1).min(cols()), (bounds[3] + 1).min(H)].map(|v| v * CRISP);
+        encoder.setScissorRect(MTLScissorRect { x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
+        let fit = [w, h, CRISP as f32, 0.0, shift[0], shift[1]];
+        self.crisp_draw(&commands, &encoder, |c| &c.paint, Some(&values), &fit);
+    }
+
+    /// The hardware zoom's `stretch` into the sharp picture of `surface`'s twin, from the same
+    /// `values`; `params` and `magnified` are the twin's.
+    fn stretch_crisp(&mut self, surface: u32, values: &[u32], mut params: [f32; 8], magnified: f32) {
+        let Some(index) = self.target_index(surface).filter(|_| self.crisp.is_some()) else { return };
+        let buffer = self.values_buffer(values.len() * 4);
+        // SAFETY: a buffer no command buffer uses (`values_buffer`), of that many values.
+        unsafe { contents_mut::<u32>(&buffer, values.len()) }.copy_from_slice(values);
+        let larger = (H * CRISP) as f32 / self.size.1 as f32;
+        params[0] *= (cols() * CRISP) as f32 / self.size.0 as f32;
+        params[1] *= larger;
+        params[2] = (magnified * larger).floor().max(1.0);
+        let (commands, encoder, _) = self.crisp_pass(index);
+        self.crisp_draw(&commands, &encoder, |c| &c.stretch, Some(&buffer), &params);
+    }
+
+    /// Ends a pass of the sharp picture's: its one triangle, with `values` as buffer 0 and
+    /// `params` as buffer 1.
+    fn crisp_draw<P>(&mut self, commands: &CommandBuffer, encoder: &Encoder, pipeline: impl Fn(&Crisp) -> &Pipeline, values: Option<&Buffer>, params: &P) {
+        encoder.setRenderPipelineState(pipeline(self.crisp.as_ref().expect("the hardware look's")));
+        // SAFETY: the buffers as the shaders declare them; 3 vertices make the triangle.
+        unsafe {
+            if let Some(v) = values {
+                encoder.setFragmentBuffer_offset_atIndex(Some(v), 0, 0);
+            }
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of::<P>(), 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
+        commands.commit();
+        if let Some(v) = values {
+            self.value_buffers.borrow_mut().keep(v.clone(), commands.clone());
+        }
+        self.committed("sharp 2D", commands);
+    }
+
+    /// Triangles (or a clear) are about to be drawn into `target`'s twin: the twin as it is now is
+    /// kept, for `lay_3d` to tell what they did.
+    fn before_3d(&mut self, target: Mem, depth: Option<Mem>) {
+        if self.crisp.as_ref().is_none_or(|c| c.over == Some(target.surface)) {
+            return;
+        }
+        self.lay_3d();
+        // Made and filled from memory, if it is new.
+        let _ = self.encoder(target, depth);
+        self.end_pass();
+        let index = self.target_index(target.surface).expect("target");
+        let color = self.targets[index].color.clone();
+        let (w, h) = (color.width(), color.height());
+        let kept = self.crisp.as_mut().and_then(|c| c.before.take());
+        let before = kept.unwrap_or_else(|| texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no texture"));
+        let copy = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
+        let blit = copy.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
+        // SAFETY: same size and format.
+        unsafe { blit.copyFromTexture_toTexture(&color, &before) };
+        blit.endEncoding();
+        copy.commit();
+        let (commands, encoder) = self.colour_pass(&color, false);
+        self.crisp_draw(&commands, &encoder, |c| &c.whole, None, &0u32);
+        if let Some(c) = self.crisp.as_mut() {
+            (c.before, c.over) = (Some(before), Some(target.surface));
+        }
+    }
+
+    /// What the triangles drawn since `before_3d` did to the twin, laid over its sharp picture:
+    /// before the game's next pixels go over them, and before the picture is read.
+    fn lay_3d(&mut self) {
+        let Some(surface) = self.crisp.as_mut().and_then(|c| c.over.take()) else { return };
+        let Some(index) = self.target_index(surface) else { return };
+        self.end_pass();
+        let color = self.targets[index].color.clone();
+        let (commands, encoder, [w, h]) = self.crisp_pass(index);
+        // SAFETY: textures 0 and 1 as the shader declares them.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&color), 0);
+            encoder.setFragmentTexture_atIndex(self.crisp.as_ref().and_then(|c| c.before.as_deref()), 1);
+        }
+        let prescale = (h / self.size.1 as f32).floor().max(1.0);
+        self.crisp_draw(&commands, &encoder, |c| &c.lay, None, &[w, h, prescale, 0.0]);
+    }
+
     /// Saves the original hardware look's frame drawn into `surface`, `width` game pixels wide, at
-    /// its own resolution (F2's and F3's pictures).
+    /// its sharp picture's size (`Crisp`; F2's and F3's pictures).
     pub fn save_original(&mut self, surface: u32, width: usize, path: &std::path::Path) -> std::io::Result<()> {
         let Some(copy) = self.twin_copy(surface)? else { return Err(std::io::Error::other("no picture drawn")) };
         let (w, h) = (copy.width(), copy.height());
@@ -4076,6 +4292,46 @@ pub(crate) fn primitive(kind: u32, vertices: usize, indices: Option<&[u16]>) -> 
         _ => return None,
     };
     Some((p, indices.map(|i| i.to_vec())))
+}
+
+/// D3DBLEND's two modes that name both factors, as the pair they stand for.
+fn both_factors(source: u32, destination: u32) -> (u32, u32) {
+    match source {
+        12 => (5, 6), // BOTHSRCALPHA
+        13 => (6, 5), // BOTHINVSRCALPHA
+        s => (s, destination),
+    }
+}
+
+/// `blend_factor` where the twin's alpha isn't the back buffer's (`Crisp`): it reads as 1.
+fn opaque_destination(f: u32) -> MTLBlendFactor {
+    match f {
+        7 => MTLBlendFactor::One,
+        8 | 11 => MTLBlendFactor::Zero,
+        f => blend_factor(f),
+    }
+}
+
+/// The blend of the twin's alpha that keeps how much of the picture under a draw still shows
+/// through it (`Crisp`): the share of the destination's colour the draw's own blend leaves, one
+/// number for its three channels (`through_colour`). A source times the destination's colour
+/// leaves the source's share of it too.
+fn through_factors(source: u32, destination: u32) -> (MTLBlendFactor, MTLBlendFactor) {
+    let (source, destination) = both_factors(source, destination);
+    let kept = match destination {
+        1 | 8 => MTLBlendFactor::Zero,
+        3 | 5 => MTLBlendFactor::SourceAlpha,
+        4 | 6 => MTLBlendFactor::OneMinusSourceAlpha,
+        _ => MTLBlendFactor::One,
+    };
+    (if source == 9 { MTLBlendFactor::DestinationAlpha } else { MTLBlendFactor::Zero }, kept)
+}
+
+/// Whether that share is the source's colour, which the shader then gives as its alpha: only
+/// where the blend itself doesn't read the alpha.
+fn through_colour(source: u32, destination: u32) -> bool {
+    let (source, destination) = both_factors(source, destination);
+    (source == 9 || matches!(destination, 3 | 4)) && !matches!(source, 5 | 6 | 11) && !matches!(destination, 5 | 6)
 }
 
 fn blend_factor(f: u32) -> MTLBlendFactor {

@@ -173,6 +173,9 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     }
     Shaded o;
     o.color = saturate(c);
+    // The original hardware look, a blend that leaves the source's colour of what lies under it:
+    // that share, for the twin's alpha (renderer.rs, `through_colour`).
+    if (s.scale.w != 0.0) o.color.a = dot(o.color.rgb, float3(1.0 / 3.0));
     // The game's Z-buffer has 16 bits, and the game writes the backgrounds' depths into it: a
     // triangle lying on the ground (the battle grid) passes the test only if its depth is
     // rounded to 16 bits as well, as the hardware did.
@@ -890,6 +893,24 @@ fragment float4 fragment_sixteen_bit(Plain in [[stage_in]], texture2d<float> col
     const float3 levels = float3(31.0, 63.0, 31.0);
     return float4(round(color.read(uint2(in.position.xy)).rgb * levels) / levels, 1.0);
 }
+
+// The original hardware look's 3D over its sharp 2D picture (renderer.rs, `Crisp`), `under`:
+// `now`, the twin with the triangles drawn, enlarged with sharp bilinear (`p.z` the whole number
+// each of its pixels is blown up by, `p.xy` the picture's size). Where they let the picture under
+// them through (`now`'s alpha), it is the sharp one's detail that shows, not the twin's own
+// (`before`): the ground under a shadow or the battle's squares stays as sharp as beside it.
+fragment float4 fragment_lay_3d(Plain in [[stage_in]], float4 under [[color(0)]], texture2d<float> now [[texture(0)]],
+                                texture2d<float> before [[texture(1)]], constant float4 &p [[buffer(1)]]) {
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
+    float2 size = float2(now.get_width(), now.get_height());
+    float2 texel = in.position.xy * size / p.xy;
+    float2 d = fract(texel) - 0.5;
+    float range = 0.5 - 0.5 / p.z;
+    float2 at = (floor(texel) + (d - clamp(d, -range, range)) * p.z + 0.5) / size;
+    float4 n = now.sample(linear, at);
+    return float4(saturate(n.rgb + n.a * (under.rgb - before.sample(linear, at).rgb)), 1.0);
+}
+fragment float4 fragment_whole(Plain in [[stage_in]]) { return float4(1.0); }
 
 // The same without the depths: a Lock that only needs the colours (the Z-buffer's depths are
 // read back, or painted afresh, at the Z-buffer's own Lock).
