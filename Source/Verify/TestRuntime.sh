@@ -22,7 +22,7 @@
 #            and armour left out of the plain list, scrolling lists with the trackpad
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks
 #   replay   battle replays: the first battle recorded, played back from its start (also in real
-#            time) and from each turn's snapshot, an item handed over mid-turn
+#            time) and from each turn's snapshot, an item handed over mid-turn, barrels gone by a turn
 #   levelup  a battle replay with a level-up, also one in a counter-attack
 #   hotel    a battle replay of the hotel entrance, with several enemies' plans at once
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
@@ -137,7 +137,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" GORKY_GAME_FOLDER="$game" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "342 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "343 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -647,6 +647,19 @@ group_replay() {
     expect "port battle from 2 heroes: restored without a stray write, drawn" \
         "$(play "$d/port_from.txt" "2 heroes" --deterministic --skip-videos --level 01__port_heavy --replay-to "3 heroes"), $(grep -c 'replay: restore ' "$d/port_from.txt" || true) problems" \
         "code 0: restored turn 2 heroes: ok|2 turn boundaries compared, 0 differed, 0 problems"
+    # What is gone by a turn stays gone (01__port_silos, a new game: its barrels are obstacles on
+    # the grid): turn 1 edited so that a barrel has exploded, another stands on its square and an
+    # enemy is dying; Ovitz pushes that barrel (only one the grid holds can be), and the
+    # playback's next turn lists the other two as gone.
+    run "$d/barrels.txt" --deterministic --skip-intro-videos --skip-dialogues --level 01__port_silos --quit-after-frames 400 --saves "$d/barrels_saves"
+    rec="$(find "$d/barrels_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    printf 'push ovitz 4 6\nend\nturn 1 enemies seed 0x00000001 snapshot turns/001-enemies.txt\nturn 2 heroes seed 0x00000001 snapshot turns/002-heroes.txt\n' >> "$rec/replay.txt"
+    printf 'gone object 01sl_barrel1\nobject 01sl_barrel2\n  grid 4 6\nhero ovitz\n  grid 4 5\nenemy 01sl_rc2\n  grid - -\n  away 1\n  var hp 0\n' >> "$rec/turns/001-heroes.txt"
+    expect "a gone barrel, one on its square, a dying enemy: restored" \
+        "$(play "$d/barrels_play.txt" "1 heroes" --deterministic --skip-dialogues --level 01__port_silos --replay-to "2 heroes" --quit-after-frames 3000 | cut -d'|' -f1)" "code 0: restored turn 1 heroes: ok"
+    expect "a gone barrel, one on its square, a dying enemy: the next turn" \
+        "$(awk '/^gone (object|enemy) /; /^object 01sl_barrel2$/{p=1; next} /^[a-z]/{p=0} p && /grid/{print "barrel2" $0}' "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)/turns/001-enemies.txt" | sort | paste -sd'|' -)" \
+        "barrel2  grid 4 7|gone enemy 01sl_rc2|gone object 01sl_barrel1"
     wait $real || true
     expect "first battle played in real time (no --deterministic)" "$(cat "$d/play_real_result.txt")" "code 0: 6 turn boundaries compared, 0 differed"
 }

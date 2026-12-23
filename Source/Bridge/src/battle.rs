@@ -528,6 +528,11 @@ impl Unit {
     pub fn of(object: crate::world::WorldObject) -> Option<Unit> {
         object.is_fighter().then(|| Unit(object.0))
     }
+    /// An obstacle (`is_obstacle`: it has a fighter's fields and stands on the grid as one) as a
+    /// battle unit; none for anything else.
+    pub fn of_obstacle(object: crate::world::WorldObject) -> Option<Unit> {
+        object.is_obstacle().then(|| Unit(object.0))
+    }
     /// True when its class queues its plan with a commit of its own (vtable 0xe4; three fighter
     /// classes, 0x50d290, 0x50d378 and 0x50d718: one queues up to two attacks, one is put on its
     /// last square at the commit), not `enemy_plan_commit`.

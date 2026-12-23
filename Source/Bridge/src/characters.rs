@@ -257,6 +257,11 @@ impl WorldObject {
         ];
         FIGHTERS.contains(&crate::machine::rd32(self.0.get()))
     }
+    /// An obstacle of a battle: `.obs` (barrels, breakable crates; class 0x50e1f8) and `.obs_i`
+    /// (0x50e2e0). Built on the fighters' base, with its fields and most of its methods.
+    pub fn is_obstacle(self) -> bool {
+        matches!(crate::machine::rd32(self.0.get()), 0x0050_e1f8 | 0x0050_e2e0)
+    }
     /// The heroes' class (0x50a244): a fighter the player leads.
     pub fn is_hero_class(self) -> bool {
         crate::machine::rd32(self.0.get()) == 0x0050_a244

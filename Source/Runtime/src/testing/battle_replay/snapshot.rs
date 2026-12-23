@@ -5,13 +5,13 @@
 //! `var hp 116`): a few battle-wide ones (point, seed, active hero, the Decoys' Distractors
 //! made, bestiary), then a block per object of the level's list (`objects`), by its name and
 //! kind:
-//! - **hero**, **enemy** (every other unit: monsters, fighting objects such as barrels): its
-//!   grid square, the flags and turn counters the game keeps outside the script (away, the
-//!   states' turns and their attacker, defending, acted, counter flags, appearing), hand and
-//!   armour, for an enemy the stuns it resists (stun_resistance.rs), and for a hero the turn's
-//!   action cost and its weapon levels;
+//! - **hero**, **enemy** (every other fighter): its grid square, the flags and turn counters
+//!   the game keeps outside the script (away, the states' turns and their attacker, defending,
+//!   acted, counter flags, appearing), hand and armour, for an enemy the stuns it resists
+//!   (stun_resistance.rs), and for a hero the turn's action cost and its weapon levels;
 //! - **item**: id, owner, place, deleted, enabled;
-//! - **object** (any other with a script): deleted, enabled;
+//! - **object** (any other with a script): deleted, enabled, and for an obstacle (a barrel, a
+//!   crate) its grid square and away;
 //! - and for each, every **script variable** of its script instance (health, action points,
 //!   experience, place and angle, ammo counts, the AI's settings, the level's counters...): the
 //!   game keeps most of its combat state there, so one generic list covers it. A name the script
@@ -27,8 +27,9 @@
 //!
 //! Restoring writes the properties back. A unit's square goes through the game's own
 //! `unit_grid_remove` / `unit_grid_place`, the hand through `hero_update_held`, an owner through
-//! `set_item_owner`; an object the snapshot lacks (dead and removed, used up) is marked deleted
-//! and taken off the grid. String variables are compared but not written (they hold addresses).
+//! `set_item_owner`; an object the snapshot lacks (dead and removed, exploded, used up) is marked
+//! deleted and taken off the grid, and one dying at the snapshot (away, its body still there)
+//! ends its fade-out. String variables are compared but not written (they hold addresses).
 
 use super::format::{word, words, Point};
 use crate::game::battle::stun_resistance;
@@ -51,9 +52,9 @@ const BESTIARY_SLOTS: i32 = 9;
 /// The kinds of blocks, in file order: the kind's word, its base file, what the file holds.
 pub const KINDS: [(&str, &str, &str); 4] = [
     ("hero", "heroes.txt", "the heroes"),
-    ("enemy", "enemies.txt", "the units that are not heroes (enemies, fighting objects such as barrels)"),
+    ("enemy", "enemies.txt", "the fighters that are not heroes"),
     ("item", "items.txt", "the items (the heroes', the enemies' weapons, those lying in chests or on the ground)"),
-    ("object", "objects.txt", "the other objects with a script (the level, its triggers and props)"),
+    ("object", "objects.txt", "the other objects with a script (the level, its triggers and props, obstacles such as barrels)"),
 ];
 /// The base's battle-wide lines.
 const BATTLE_FILE: &str = "battle.txt";
@@ -403,6 +404,10 @@ pub fn capture(point: Point) -> Snapshot {
         } else if !variables(object).is_empty() {
             props.push(Prop::new("deleted", [object.deleted().get()]));
             props.push(Prop::new("enabled", [object.enabled().get()]));
+            if let Some(obstacle) = Unit::of_obstacle(object) {
+                props.push(grid_prop(obstacle));
+                props.push(Prop::new("away", [obstacle.away().get()]));
+            }
             "object"
         } else {
             continue;
@@ -426,14 +431,24 @@ fn in_grid(x: i32, y: i32) -> bool {
     battle::GRID.get().is_some_and(|grid| (0..grid.width().get()).contains(&x) && (0..grid.height().get()).contains(&y))
 }
 
+/// An object that stands on the battle grid, a fighter or an obstacle, as a unit.
+fn grid_unit(object: WorldObject) -> Option<Unit> {
+    Unit::of(object).or_else(|| Unit::of_obstacle(object))
+}
+
+/// A unit's `grid` property: its square, `- -` off the grid.
+fn grid_prop(unit: Unit) -> Prop {
+    match on_grid(unit) {
+        Some((x, y)) => Prop::new("grid", [x, y]),
+        None => Prop::new("grid", ["-", "-"]),
+    }
+}
+
 /// A unit's properties besides its variables.
 fn unit_props(props: &mut Vec<Prop>, unit: Unit) {
     let c = unit.character();
     let o = unit.object();
-    props.push(match on_grid(unit) {
-        Some((x, y)) => Prop::new("grid", [x, y]),
-        None => Prop::new("grid", ["-", "-"]),
-    });
+    props.push(grid_prop(unit));
     props.push(Prop::new("away", [unit.away().get()]));
     props.push(Prop::new("enabled", [o.enabled().get()]));
     props.push(Prop::new("deleted", [o.deleted().get()]));
@@ -483,12 +498,13 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
     let mut problems = Vec::new();
     let live = live_objects();
     let find = |name: &str| live.get(name).copied();
-    // What the snapshot lacks is gone by then: dead and removed, or used up.
+    // What the snapshot lacks is gone by then: dead and removed, exploded, or used up. An object
+    // no snapshot holds (without a script) is left alone.
     for (name, object) in &live {
         if snapshot.named(name) || object.deleted().get() != 0 {
             continue;
         }
-        if let Some(unit) = Unit::of(*object) {
+        if let Some(unit) = grid_unit(*object) {
             if on_grid(unit).is_some() {
                 battle::unit_grid_remove(unit);
             }
@@ -496,6 +512,8 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
             object.deleted().set(1);
         } else if let Some(item) = object.as_item() {
             item.deleted().set(1);
+        } else if !variables(*object).is_empty() {
+            object.deleted().set(1);
         }
     }
     restore_squares(snapshot, &live);
@@ -512,7 +530,11 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
                     problems.push(format!("{name}: not a unit here"));
                     continue;
                 };
+                let alive = unit.away().get() == 0;
                 restore_unit(unit, block, &find, &mut problems, name);
+                if alive {
+                    end_death(unit, block);
+                }
             }
             "item" => {
                 let Some(item) = object.as_item() else { continue };
@@ -533,6 +555,15 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
                 }
             }
             _ => {
+                if let Some(obstacle) = Unit::of_obstacle(object) {
+                    let alive = obstacle.away().get() == 0;
+                    if let Some(away) = block.int("away") {
+                        obstacle.away().set(away as u32);
+                    }
+                    if alive {
+                        end_death(obstacle, block);
+                    }
+                }
                 if let Some(deleted) = block.int("deleted") {
                     object.deleted().set(deleted as u32);
                 }
@@ -569,8 +600,9 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
 /// leaving and placing clear a hero's action cost.
 fn restore_squares(snapshot: &Snapshot, live: &BTreeMap<String, WorldObject>) {
     let mut moves = Vec::new();
-    for block in snapshot.blocks.iter().filter(|b| matches!(b.kind.as_str(), "hero" | "enemy")) {
-        let (Some(unit), Some(grid)) = (live.get(&block.name).and_then(|o| Unit::of(*o)), block.get("grid")) else { continue };
+    for block in &snapshot.blocks {
+        // No `grid`: not a unit, or an obstacle in a replay recorded before its square was noted.
+        let (Some(unit), Some(grid)) = (live.get(&block.name).and_then(|o| grid_unit(*o)), block.get("grid")) else { continue };
         // Off the grid then ("- -"): dead, or an enemy the game places when it appears.
         let square = || Some((grid.first()?.parse::<i32>().ok()?, grid.get(1)?.parse::<i32>().ok()?));
         let square = square().filter(|&(x, y)| in_grid(x, y));
@@ -593,7 +625,7 @@ fn wrong_squares(live: &BTreeMap<String, WorldObject>) -> Vec<String> {
     let Some(grid) = battle::GRID.get() else { return Vec::new() };
     let mut problems = Vec::new();
     for (name, object) in live {
-        let Some(unit) = Unit::of(*object).filter(|unit| object.enabled().get() != 0 && unit.away().get() == 0) else { continue };
+        let Some(unit) = grid_unit(*object).filter(|unit| object.enabled().get() != 0 && unit.away().get() == 0) else { continue };
         let Some((x, y)) = on_grid(unit) else { continue };
         let side = match unit.exposed().get_checked().map(|size| size.get()) {
             Some(4) => 2,
@@ -607,6 +639,22 @@ fn wrong_squares(live: &BTreeMap<String, WorldObject>) -> Vec<String> {
         }
     }
     problems
+}
+
+/// True for a block of a unit dying at the snapshot: marked away by its death, with no health
+/// left, its body not yet removed.
+fn dying(block: &Block) -> bool {
+    block.int("away").is_some_and(|away| away != 0) && block.int("var hp").is_some_and(|hp| hp <= 0) && block.int("deleted") == Some(0)
+}
+
+/// Puts a unit recorded dying at the last step of its death, the fade-out's end: its queue of
+/// steps is not recorded, and without them the body would stay. The game's next tick removes it.
+fn end_death(unit: Unit, block: &Block) {
+    if dying(block) {
+        let body = unit.character();
+        body.opacity().set(1);
+        body.fading().set(1);
+    }
 }
 
 /// Writes the block's variables back, by their keys (`NAME@2` for a script's second variable of
@@ -813,7 +861,7 @@ mod tests {
             text,
             "# Gorky 17 battle replay: turn 2 heroes (RUNTIME.md, \"Battle replays\")\npoint 2 heroes\nseed 0x00000001\n\
              gone item bandage\n# the heroes\nhero Cole\n  grid 1 3\n  skill 3 2 10\n\
-             # the units that are not heroes (enemies, fighting objects such as barrels)\nenemy spider\n  - grid\n\
+             # the fighters that are not heroes\nenemy spider\n  - grid\n\
              enemy Distractor\n  # new: not in the base, every property\n  grid 4 4\n"
         );
         assert_eq!(expand(&base, &Snapshot::parse(&text)), now);
@@ -836,6 +884,16 @@ mod tests {
         let b = Snapshot::parse("point 1 heroes\nseed 0x00000001\nhero Cole\n  grid 1 3\n  var hp 10\n  var ap 4\n  var name s:y\n");
         assert_eq!(differences(&a, &b), vec!["Cole: grid 1 3 (recorded grid 1 2)", "Cole: var ap 4 (recorded var ap 5)", "item gun: missing (recorded)"]);
         assert!(differences(&a, &a).is_empty());
+    }
+
+    #[test]
+    fn a_dying_unit_is_away_without_health() {
+        let dying_with = |props: &str| dying(&Snapshot::parse(&format!("enemy fang\n{props}")).blocks[0]);
+        assert!(dying_with("  away 1\n  deleted 0\n  var hp 0\n"));
+        assert!(!dying_with("  away 1\n  deleted 0\n  var hp 5\n")); // hidden by a cutscene
+        assert!(!dying_with("  away 0\n  deleted 0\n  var hp 0\n"));
+        assert!(!dying_with("  away 1\n  deleted 1\n  var hp 0\n"));
+        assert!(!dying_with("  deleted 0\n  var hp 0\n")); // an obstacle of an older replay
     }
 
     #[test]
